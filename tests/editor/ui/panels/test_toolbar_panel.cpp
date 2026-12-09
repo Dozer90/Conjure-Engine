@@ -36,7 +36,6 @@
 #include <format>
 #include <initializer_list>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,15 +53,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     /// <summary>
     /// One frame with the main menu bar above the strip, as the workspace draws them, in a kit frame.
     /// </summary>
@@ -637,7 +627,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         // 3.16.12: the shared edge is in the enabled half's colour, and the step's own three other sides dim while it
         // is disabled. The checkpoint showed High contrast's live Snap with a grey (disabled) right side. Read from the
         // rasterised frame, so a draw-order or clip mistake shows as it would on screen.
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             editor_test::headless_editor editor = {};
             editor.context().user_settings().activeTheme = std::string(name);
@@ -1076,7 +1066,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         {
             // Open, it is the kit's alone: zero canary and zero stock items in every built-in theme at 100 and 150 %.
             kit_test::kit_probe_scope probe;
-            for (const std::string_view name : theme_names()) {
+            for (const std::string_view name : kit_test::builtin_theme_names()) {
                 editor.context().user_settings().activeTheme = std::string(name);
                 editor.context().sync_themes();
                 for (const f32 scale : {1.0f, 1.5f}) {
@@ -1189,7 +1179,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
         editor_test::ui_kit uiKit;
         draw_strip(editor, toolbar, &gizmo, scope);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             REQUIRE(editor.context().themes().active().name == name);

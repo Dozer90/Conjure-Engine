@@ -28,7 +28,6 @@
 #include <functional>
 #include <limits>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -43,15 +42,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::kit;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     constexpr std::array<f32, 2> SCALES = {1.0f, 1.5f};
 
     // Where the pickers of these tests are drawn: their top left corner.
@@ -586,7 +576,7 @@ TEST_SUITE("editor/kit/colour_picker") {
               rect::at(math::vec2(10.0f, 420.0f), math::vec2(340.0f, 61.0f)));
         };
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             for (const f32 scale : SCALES) {
                 CAPTURE(name);
                 CAPTURE(scale);
@@ -627,7 +617,7 @@ TEST_SUITE("editor/kit/colour_picker") {
         (void) frame.frame(body);
         REQUIRE(frame.kit().record().count(widget_kind::COLOUR_PICKER) == 1);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             for (const f32 scale : SCALES) {
                 CAPTURE(name);
                 CAPTURE(scale);
@@ -1529,7 +1519,7 @@ TEST_SUITE("editor/kit/colour_picker") {
         // its accent edge on an accent fill. A handle's edge is muted now; the selected one's is the accent, OVERLINE
         // thick, with a line of panel between it and the stop's colour.
         kit_test::kit_test_frame frame;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name), 1.0f);
             const token_set &tokens = frame.kit().tokens();

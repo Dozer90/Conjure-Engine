@@ -1,5 +1,7 @@
 #include "conjure/testing/doctest.h"
 
+#include "kit/support/kit_test_support.h"
+
 #include "conjure/core/types.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/theme.h"
@@ -12,7 +14,6 @@
 #include <limits>
 #include <numbers>
 #include <optional>
-#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -32,15 +33,6 @@ namespace {
         const theme *found = find_builtin_theme(name);
         REQUIRE(found != nullptr);
         return *found;
-    }
-
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
     }
 
     constexpr theme_colour WHITE = {255, 255, 255, 255};
@@ -711,7 +703,7 @@ TEST_SUITE("editor/kit/tokens") {
     }
 
     TEST_CASE("make_token_set - copies every role, the five new ones and the status text from each built-in") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const token_set tokens = make_token_set(value);
@@ -745,7 +737,7 @@ TEST_SUITE("editor/kit/tokens") {
     }
 
     TEST_CASE("make_token_set - the derived states keep their text readable and the constants never change") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const token_set tokens = make_token_set(value);
@@ -789,7 +781,7 @@ TEST_SUITE("editor/kit/tokens") {
         // sit on, whose held step lies between rest and hovered. Before, a pressed framed button lay between rest and
         // hovered in four themes, a pressed ghost lightened past its hover (CONTROL_HOVERED), and the accent fill
         // darkened under the pointer while a toggle that is on lightened.
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const token_set tokens = make_token_set(value);
@@ -883,7 +875,7 @@ TEST_SUITE("editor/kit/tokens") {
     }
 
     TEST_CASE("make_token_set - hovered goes towards a partner on the ink's side or the ink's pole, held away") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const theme_colours &roles = value.colours;
@@ -1087,7 +1079,7 @@ TEST_SUITE("editor/kit/tokens") {
         // more chromatic in each dark built-in, its hue within a few degrees: the five the images showed and the nine
         // added with their own accents (editor UX round 2, OWNER ADDENDUM: more built-in themes). High contrast is
         // not one of them.
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             if (name == "High contrast") {
                 continue;
             }
@@ -1452,7 +1444,7 @@ TEST_SUITE("editor/kit/tokens") {
               2,
             },
         }};
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const theme_colours &roles = value.colours;
@@ -2032,7 +2024,7 @@ TEST_SUITE("editor/kit/tokens") {
     }
 
     TEST_CASE("make_token_set - the disabled edge shows on the control fill, the panel and a field, dimmer than rest") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const theme_colours &roles = value.colours;
@@ -2167,7 +2159,7 @@ TEST_SUITE("editor/kit/tokens") {
     }
 
     TEST_CASE("derive_state_steps - the families' steps, the ink's pole and the between fallback") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const token_set tokens = make_token_set(value);
@@ -2342,7 +2334,7 @@ TEST_SUITE("editor/kit/tokens") {
     }
 
     TEST_CASE("make_token_set - sizes scale to whole pixels at 100, 125, 150 and 200 percent") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             const theme &value = builtin(name);
             for (const f32 uiScale : {1.0f, 1.25f, 1.5f, 2.0f}) {
                 CAPTURE(name);
@@ -2453,7 +2445,7 @@ TEST_SUITE("editor/kit/tokens") {
     }
 
     TEST_CASE("make_token_set - dimmed text is faint where it lies 2.5:1 from text, High contrast's steps to #a3a3a3") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const theme_colours &roles = value.colours;
@@ -2512,7 +2504,7 @@ TEST_SUITE("editor/kit/tokens") {
         constexpr std::array<colour_token, 3> ROW_FILLS = {
             colour_token::PANEL, colour_token::GHOST_HOVERED, colour_token::GHOST_HELD,
         };
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = builtin(name);
             const token_set tokens = make_token_set(value);

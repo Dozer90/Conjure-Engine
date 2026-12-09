@@ -24,7 +24,6 @@
 
 #include <array>
 #include <cmath>
-#include <ranges>
 #include <set>
 #include <string>
 #include <string_view>
@@ -37,15 +36,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::kit;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     [[nodiscard]] theme_colour to_colour(const ImVec4 &value) noexcept {
         const auto channel = [](f32 component) noexcept {
             return static_cast<u8>(std::lround(component * 255.0f));
@@ -306,7 +296,7 @@ TEST_SUITE("editor/kit/kit_context") {
         // kit's disabled text it made an enabled shortcut darker than a disabled label beside it in High contrast.
         CHECK(row(ImGuiCol_TextDisabled).token == colour_token::FAINT);
         CHECK(row(ImGuiCol_TextDisabled).group == stock_group::PRIMITIVE);
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const theme &value = kit_test::builtin(name);
             const token_set tokens = make_token_set(value);
@@ -326,7 +316,7 @@ TEST_SUITE("editor/kit/kit_context") {
         CHECK(row(ImGuiCol_PopupBg).token == colour_token::POPUP);
         CHECK(row(ImGuiCol_ModalWindowDimBg).token == colour_token::SHADE);
         CHECK(row(ImGuiCol_NavWindowingDimBg).group == stock_group::HIDDEN);
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const token_set tokens = make_token_set(kit_test::builtin(name));
             for (const stock_style style : {stock_style::COMPAT, stock_style::CANARY}) {
@@ -425,7 +415,7 @@ TEST_SUITE("editor/kit/kit_context") {
     }
 
     TEST_CASE("apply_stock_style - the COMPAT look keeps ImGui's text readable on every background a state picks") {
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const token_set tokens = make_token_set(kit_test::builtin(name));
             for (const stock_colour &entry : stock_colours()) {

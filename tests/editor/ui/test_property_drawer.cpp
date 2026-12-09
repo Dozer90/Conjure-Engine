@@ -27,7 +27,6 @@
 #include <limits>
 #include <numbers>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -43,15 +42,6 @@ using conjure::core::reflect::field_kind;
 using conjure::core::reflect::field_unit;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     constexpr f32 GRID_WIDTH = 400.0f;
 
     using section_body = std::function<void(kit::property_section &section)>;
@@ -1893,7 +1883,7 @@ TEST_SUITE("editor/ui/property_drawer") {
         type.name = "test.everything";
         type.fields = fields;
         property_drawer_registry registry = {};
-        for (const std::string_view theme : theme_names()) {
+        for (const std::string_view theme : kit_test::builtin_theme_names()) {
             CAPTURE(theme);
             kit_test::kit_test_frame frame(math::vec2(800.0f, 1600.0f));
             frame.kit().apply_theme(kit_test::builtin(theme), 1.0f);

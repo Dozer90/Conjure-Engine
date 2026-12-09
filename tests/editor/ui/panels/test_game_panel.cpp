@@ -36,7 +36,6 @@
 #include <array>
 #include <cmath>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,15 +48,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     /// <summary>
     /// One frame of the panel in a window pinned at the top left of the display, 'size' large; 'other' also draws
     /// a window over the rest of the display, so the cursor can be over a window that is not the panel's.
@@ -666,7 +656,7 @@ TEST_SUITE("editor/ui/panels/game_panel") {
                 (void) editor.ok("play.start");
                 (void) editor.ok("play.pause");
             }
-            for (const std::string_view name : theme_names()) {
+            for (const std::string_view name : kit_test::builtin_theme_names()) {
                 editor.context().user_settings().activeTheme = std::string(name);
                 editor.context().sync_themes();
                 REQUIRE(editor.context().themes().active().name == name);

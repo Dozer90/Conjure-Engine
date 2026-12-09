@@ -29,7 +29,6 @@
 #include <array>
 #include <cmath>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,15 +44,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     ecs::entity entity_of(editor_test::headless_editor &editor, const std::string &guid) {
         return editor.scene().find_guid(*core::uuid::parse(guid));
     }
@@ -1717,7 +1707,7 @@ TEST_SUITE("editor/ui/panels/hierarchy_panel") {
         right_click(editor, panel, scope, row_point("Asleep"));
         REQUIRE(record().find("create_child") != nullptr);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             REQUIRE(editor.context().themes().active().name == name);

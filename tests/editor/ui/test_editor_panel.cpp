@@ -40,7 +40,6 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -636,15 +635,6 @@ namespace {
     // The keys of the tab menu's items (editor_workspace.cpp), in their order, with their labels.
     constexpr std::string_view TAB_MENU_ITEMS[] = {"close", "close_others", "undock", "reset_layout"};
     constexpr std::string_view TAB_MENU_LABELS[] = {"Close", "Close others", "Undock", "Reset layout"};
-
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
 
     /// <summary>
     /// The window of the popup open; nullptr unless exactly one is open.
@@ -2192,7 +2182,7 @@ TEST_SUITE("editor/ui/editor_panel") {
             REQUIRE(narrow->TabBar != nullptr);
             CHECK(narrow->TabBar->WidthAllTabsIdeal > narrow->TabBar->BarRect.GetWidth());
             REQUIRE(bench.window(DECORATED).DockNode == bench.window("persist").DockNode);
-            for (const std::string_view name : theme_names()) {
+            for (const std::string_view name : kit_test::builtin_theme_names()) {
                 CAPTURE(name);
                 bench.editor().context().themes().request(name);
                 bench.frames(2);
@@ -2222,7 +2212,7 @@ TEST_SUITE("editor/ui/editor_panel") {
             chrome_bench bench(scale);
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
             bench.frames(3);
-            for (const std::string_view name : theme_names()) {
+            for (const std::string_view name : kit_test::builtin_theme_names()) {
                 CAPTURE(name);
                 CAPTURE(scale);
                 bench.editor().context().themes().request(name);

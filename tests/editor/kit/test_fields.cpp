@@ -34,7 +34,6 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -52,15 +51,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::kit;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     /// <summary>
     /// The edit_results of a field summed over frames.
     /// </summary>
@@ -1469,7 +1459,7 @@ TEST_SUITE("editor/kit/fields") {
         const rect thumbnailBounds = rect::at(slotBounds.min, math::vec2(22.0f, 22.0f));
         kit_test::kit_test_frame frame;
         std::string asset = "cell_open";
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             frame.kit().apply_theme(kit_test::builtin(name));
             const theme_colour panel = colour_of(frame, colour_token::PANEL);
             for (const theme_colour &sample : VALUES) {
@@ -3334,7 +3324,7 @@ TEST_SUITE("editor/kit/fields") {
         (void) frame.frame(body);
         kit_test::kit_probe_scope probe;
         for (const f32 scale : {1.0f, 1.5f}) {
-            for (const std::string_view name : theme_names()) {
+            for (const std::string_view name : kit_test::builtin_theme_names()) {
                 CAPTURE(name);
                 CAPTURE(scale);
                 frame.kit().apply_theme(kit_test::builtin(name), scale);

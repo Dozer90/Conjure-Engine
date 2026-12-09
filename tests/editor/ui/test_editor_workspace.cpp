@@ -74,7 +74,6 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -90,15 +89,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     /// <summary>
     /// Counts the items ImGui registers in the main menu bar and in popup windows by whether the canary was pushed on
     /// the stock-widget colours as they were submitted (PlotLines, which nothing else pushes): what a stock widget
@@ -4348,7 +4338,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(coverage.covered > 0);
             CHECK(coverage.uncovered == 0);
         };
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             for (const f32 scale : {1.0f, 1.5f}) {
@@ -4424,7 +4414,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
             CHECK(coverage.covered > 0);
             CHECK(coverage.uncovered == 0);
         };
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             for (const f32 scale : {1.0f, 1.5f}) {

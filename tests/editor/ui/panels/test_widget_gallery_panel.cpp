@@ -29,7 +29,6 @@
 #include <cmath>
 #include <format>
 #include <limits>
-#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -50,15 +49,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     // Tall and wide enough for the whole gallery at 150 %, so the sweeps draw every section.
     constexpr ImVec2 GALLERY_SIZE = ImVec2(1800.0f, 8400.0f);
 
@@ -465,7 +455,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         constexpr theme_colour THUMBNAIL = {0xd6, 0xdb, 0xe3, 0xff};      // its asset slot's preview
         gallery_bench bench;
         bench.draw();
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             bench.kit.apply_theme(kit_test::builtin(name));
             bench.draw();
@@ -713,7 +703,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         bench.draw();
         kit_test::kit_probe_scope probe;
         for (const f32 scale : {1.0f, 1.5f}) {
-            for (const std::string_view name : theme_names()) {
+            for (const std::string_view name : kit_test::builtin_theme_names()) {
                 CAPTURE(name);
                 CAPTURE(scale);
                 bench.kit.apply_theme(kit_test::builtin(name), scale);
@@ -759,7 +749,7 @@ TEST_SUITE("editor/ui/panels/widget_gallery_panel") {
         const auto sweep = [&] {
             kit_test::kit_probe_scope probe;
             for (const f32 scale : {1.0f, 1.5f}) {
-                for (const std::string_view name : theme_names()) {
+                for (const std::string_view name : kit_test::builtin_theme_names()) {
                     CAPTURE(name);
                     CAPTURE(scale);
                     bench.kit.apply_theme(kit_test::builtin(name), scale);

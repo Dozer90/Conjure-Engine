@@ -40,7 +40,6 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -83,15 +82,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     constexpr std::string_view TRANSFORM = "conjure.scene.local_transform";
     constexpr std::string_view NAME = "conjure.scene.name";
     constexpr std::string_view SPRITE = "conjure.renderer.sprite";
@@ -2793,7 +2783,7 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         activate(editor, panel, scope, record().find(inspector_panel::SETTINGS_KEY)->id);
         click_menu_item(editor, panel, scope, inspector_panel::ADVANCED_ITEM);
         REQUIRE(panel.advanced());
-        for (const std::string_view theme : theme_names()) {
+        for (const std::string_view theme : kit_test::builtin_theme_names()) {
             for (const f32 uiScale : {1.0f, 1.5f}) {
                 CAPTURE(theme);
                 CAPTURE(uiScale);

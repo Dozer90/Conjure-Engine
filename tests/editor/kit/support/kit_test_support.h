@@ -11,6 +11,7 @@
 
 #include "editor/kit/item_probe.h"
 
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,16 @@ namespace kit_test {
     /// A built-in theme by name; fails the case when there is none.
     /// </summary>
     [[nodiscard]] const conjure::editor::theme &builtin(std::string_view name);
+
+    /// <summary>
+    /// The names of every built-in theme in builtin_themes()' order, a view that allocates nothing: the per-theme
+    /// sweeps run the nine added themes as they do the six originals (editor UX round 2, OWNER ADDENDUM: more built-in
+    /// themes). The goldens and the structural references stay on the first six (GOLDEN_THEMES).
+    /// </summary>
+    [[nodiscard]] inline auto builtin_theme_names() {
+        return conjure::editor::builtin_themes() |
+          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
+    }
 
     /// <summary>
     /// A headless kit frame: an ImGui context (imgui_frame_scope) at a display size, a current kit context with a

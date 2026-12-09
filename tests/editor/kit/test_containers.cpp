@@ -32,7 +32,6 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -51,15 +50,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::kit;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     constexpr f32 CAPTION_CELL = 11.0f * 0.6f;      // one character of the 11 px caption in fixed_text_metrics
 
     [[nodiscard]] theme_colour colour_of(kit_test::kit_test_frame &frame, colour_token token) {
@@ -652,7 +642,7 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_canary_enabled(true);
         (void) frame.frame([] {});
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             probe.reset();
@@ -2900,7 +2890,7 @@ TEST_SUITE("editor/kit/containers") {
             }
         };
         for (const f32 scale : {1.0f, 1.5f}) {
-            for (const std::string_view name : theme_names()) {
+            for (const std::string_view name : kit_test::builtin_theme_names()) {
                 CAPTURE(name);
                 CAPTURE(scale);
                 frame.kit().apply_theme(kit_test::builtin(name), scale);
@@ -3757,7 +3747,7 @@ TEST_SUITE("editor/kit/containers") {
         CHECK(std::abs(path->bounds.centre().y - prefab.bounds.centre().y) <= 1.0f);
         // The path in the prefab tone reads on the banner in every built-in (3.16.12, the v9 images), the nine added
         // themes too (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             const token_set tokens = make_token_set(kit_test::builtin(name));
             CHECK(theme_contrast_ratio(tokens.colour(colour_token::PREFAB), tokens.colour(colour_token::PREFAB_SOFT)) >=
@@ -4176,7 +4166,7 @@ TEST_SUITE("editor/kit/containers") {
         };
         // The bundled fonts, so the group's detail is drawn.
         const std::array<std::filesystem::path, 1> folders = {editor_test::bundled_font_folder()};
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             frame.kit().apply_theme(kit_test::builtin(name));
             CONJURE_REQUIRE_OK(frame.kit().type().try_rebuild(kit_test::builtin(name), 1.0f, folders));

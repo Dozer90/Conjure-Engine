@@ -29,7 +29,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -68,15 +67,6 @@ namespace {
         options.withProject = false;
         options.userSettingsJson = std::move(userSettingsJson);
         return options;
-    }
-
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
     }
 
     /// <summary>
@@ -688,7 +678,7 @@ TEST_SUITE("editor/ui/start_screen") {
         editor_test::ui_kit uiKit;
         draw_frame(editor, screen, scope);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             editor.context().user_settings().activeTheme = std::string(name);
             editor.context().sync_themes();
             REQUIRE(editor.context().themes().active().name == name);

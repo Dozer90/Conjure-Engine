@@ -59,7 +59,6 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -80,15 +79,6 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
-    /// <summary>
-    /// The names of every built-in theme in builtin_themes()' order: the sweeps run the nine added themes as they do
-    /// the six originals (editor UX round 2, OWNER ADDENDUM: more built-in themes).
-    /// </summary>
-    [[nodiscard]] auto theme_names() {
-        return conjure::editor::builtin_themes() |
-          std::views::transform([](const conjure::editor::theme &entry) { return std::string_view(entry.name); });
-    }
-
     /// <summary>
     /// One frame of the panel in a window pinned to (0, 0) and 'size', inside a kit frame of the test's ui_kit, as the
     /// workspace draws it: every panel's update first.
@@ -1811,7 +1801,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         editor_test::ui_kit uiKit;
         draw_pinned(editor, panel, scope);
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             CAPTURE(name);
             use_theme(editor, name);
             scope.set_mouse(panel.rect_min() + panel.rect_size() * 0.5f, false);
@@ -2631,7 +2621,7 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         const math::vec2 size(1000.0f, 700.0f);
         draw_at(editor, panel, scope, size);
         kit_test::kit_probe_scope probe;
-        for (const std::string_view name : theme_names()) {
+        for (const std::string_view name : kit_test::builtin_theme_names()) {
             use_theme(editor, name);
             for (const f32 scale : {1.0f, 1.5f}) {
                 uiKit.kit().apply_theme(editor.context().themes().active(), scale);
