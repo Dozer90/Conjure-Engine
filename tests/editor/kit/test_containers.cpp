@@ -3755,11 +3755,9 @@ TEST_SUITE("editor/kit/containers") {
         const record_item *path = with_text(frame, "prefabs/cell");
         REQUIRE(path != nullptr);
         CHECK(std::abs(path->bounds.centre().y - prefab.bounds.centre().y) <= 1.0f);
-        // The path in the prefab tone reads on the banner in every built-in (3.16.12, the v9 images).
-        constexpr std::array<std::string_view, 6> builtins = {
-            "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
-        };
-        for (const std::string_view name : builtins) {
+        // The path in the prefab tone reads on the banner in every built-in (3.16.12, the v9 images), the nine added
+        // themes too (editor UX round 2, OWNER ADDENDUM: more built-in themes).
+        for (const std::string_view name : theme_names()) {
             CAPTURE(name);
             const token_set tokens = make_token_set(kit_test::builtin(name));
             CHECK(theme_contrast_ratio(tokens.colour(colour_token::PREFAB), tokens.colour(colour_token::PREFAB_SOFT)) >=
