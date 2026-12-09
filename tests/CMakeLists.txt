@@ -164,13 +164,6 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
     set_tests_properties(native_api.generator_tool PROPERTIES LABELS "tools" TIMEOUT 120)
-    # The widget kit's review triptych for the owner's checkpoints (tools/kit_triptych.py, 04b 3.16.10 item 5): its PNG
-    # codec, area resampling, CIEDE2000, text mask and command lines.
-    add_test(NAME kit.triptych_tool
-        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_kit_triptych.py"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-    )
-    set_tests_properties(kit.triptych_tool PROPERTIES LABELS "tools" TIMEOUT 120)
 
     # Generated files held equal to their generators, each with the generator's own self-test. The editor's
     # application icon (docs/handbook/brand.md): the .ico and the embedded PNGs must match what

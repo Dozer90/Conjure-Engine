@@ -34,33 +34,31 @@
 //
 // What differs between runs or builds by design (a wall clock, a frame time, the build's configuration) is masked
 // before the comparison: mask_area() paints a fixed hatch over it in the actual image, so the reference holds the
-// same hatch and the rest of the frame is compared to the pixel. text_mask() gives the pixels the frame drew text in,
-// which tools/kit_triptych.py hatches in the owner's mockup comparison.
+// same hatch and the rest of the frame is compared to the pixel.
 //
 // Main thread, with a current ImGui context whose last frame ended (ImGui::GetDrawData()).
 
 namespace kit_test {
 
     /// <summary>
-    /// A built-in theme, the name its golden files take ("Deep Ocean", "deep_ocean") and the name of the owner's render
-    /// of the mockup in it ("deep-ocean", docs/assets/editor_mockup/deep-ocean.jxl).
+    /// A built-in theme and the name its golden files take ("Deep Ocean", "deep_ocean").
     /// </summary>
     struct golden_theme {
         std::string_view name = {};
         std::string_view file = {};
-        std::string_view mockup = {};
     };
 
     /// <summary>
-    /// The six built-in themes in the order the goldens draw them.
+    /// The six original built-in themes, the first six of builtin_themes(), in the order the goldens draw them; the
+    /// themes added after them get no goldens.
     /// </summary>
     inline constexpr std::array<golden_theme, 6> GOLDEN_THEMES = {{
-        {"Midnight", "midnight", "midnight"},
-        {"Autumn", "autumn", "autumn"},
-        {"Deep Ocean", "deep_ocean", "deep-ocean"},
-        {"Aurora", "aurora", "aurora"},
-        {"Synthwave", "synthwave", "synthwave"},
-        {"High contrast", "high_contrast", "high-contrast"},
+        {"Midnight", "midnight"},
+        {"Autumn", "autumn"},
+        {"Deep Ocean", "deep_ocean"},
+        {"Aurora", "aurora"},
+        {"Synthwave", "synthwave"},
+        {"High contrast", "high_contrast"},
     }};
 
     /// <summary>
@@ -78,12 +76,6 @@ namespace kit_test {
     /// The period of the mask's diagonal hatch, in pixels (half of it in each grey).
     /// </summary>
     inline constexpr conjure::u32 MASK_PERIOD = 8;
-
-    /// <summary>
-    /// The colours of text_mask(): white where the frame drew text, black elsewhere.
-    /// </summary>
-    inline constexpr conjure::core::rgba8 TEXT_MASK_ON = {0xff, 0xff, 0xff, 0xff};
-    inline constexpr conjure::core::rgba8 TEXT_MASK_OFF = {0x00, 0x00, 0x00, 0xff};
 
     /// <summary>
     /// Shows a built-in theme at a UI scale with the bundled fonts, as the editor would: the editor's active theme
@@ -128,19 +120,6 @@ namespace kit_test {
     void mask_area(conjure::core::image &image, const conjure::editor::kit::rect &area);
 
     /// <summary>
-    /// Where the last frame drew text, as a width x height image in TEXT_MASK_ON and TEXT_MASK_OFF: the bounds of
-    /// every triangle that samples a glyph of the font atlas (neither its white pixel, which shapes and icons sample,
-    /// nor its baked lines), clipped to its command's rectangle, in the display's pixels.
-    /// </summary>
-    [[nodiscard]] conjure::core::image text_mask(conjure::u32 width, conjure::u32 height);
-
-    /// <summary>
-    /// Marks 'area' (rounded outwards, clamped) in a text_mask() image as masked too, so the triptych hatches what the
-    /// golden masked.
-    /// </summary>
-    void add_to_text_mask(conjure::core::image &textMask, const conjure::editor::kit::rect &area);
-
-    /// <summary>
     /// The effort a reference is encoded at, libjxl's default (1 fastest .. 10 smallest; a lossless file holds the same
     /// pixels at every effort). On the Deep Ocean layout at 150 % (2400 x 1300) in a Debug build on eight workers,
     /// effort 2 wrote 434,730 bytes in 0.3 s, effort 4 345,381 in 2 s, effort 7 232,852 in 9 s and effort 9 217,340 in
@@ -149,7 +128,7 @@ namespace kit_test {
     inline constexpr conjure::u32 REFERENCE_EFFORT = 7;
 
     /// <summary>
-    /// Reads a lossless image the goldens keep (a reference, a render of the owner's mockup): a JPEG XL file, decoded
+    /// Reads a lossless image the goldens keep (a reference): a JPEG XL file, decoded
     /// as it is stored (it is tagged sRGB), on 'jobs' when it has workers. Fails with NOT_FOUND when the file does not
     /// exist, IO_FAILURE when it cannot be read, INVALID_ARGUMENT when it is not JPEG XL (a PNG under a .jxl name
     /// included), as texture_asset::decode when the decoder refuses it, and with UNSUPPORTED in a build without the
@@ -176,11 +155,6 @@ namespace kit_test {
     /// The folder of the kit's golden references: tests/editor/data/kit_golden.
     /// </summary>
     [[nodiscard]] std::filesystem::path golden_reference_root();
-
-    /// <summary>
-    /// The owner's render of the mockup in a theme: docs/assets/editor_mockup/<mockup>.jxl (the README there).
-    /// </summary>
-    [[nodiscard]] std::filesystem::path mockup_render_of(const golden_theme &theme);
 
     /// <summary>
     /// The folder a failing comparison writes its actual and difference images under: <test output>/kit_golden.

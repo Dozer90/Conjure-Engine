@@ -233,15 +233,12 @@ endif()
 # .cs.template files it writes a new script from; cases compare what it writes with both (also without scripting: the
 # command and its embedded copies exist in every configuration).
 set(editorDataDirectory "${CMAKE_CURRENT_SOURCE_DIR}/data")
-set(editorMockupDirectory "${PROJECT_SOURCE_DIR}/docs/assets/editor_mockup")
 set(editorProtocolDocument "${PROJECT_SOURCE_DIR}/docs/generated/editor_protocol.json")
 set(editorLanguageProbe "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/LanguageVersionProbe.cs")
 set(editorGameProjectTemplate "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Game/Game.csproj")
 set(editorScriptTemplates "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Scripts")
 target_compile_definitions(conjure_editor_tests PRIVATE
     CONJURE_EDITOR_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorDataDirectory}>"
-    # The owner's renders of the editor mockup, which the kit goldens decode for tools/kit_triptych.py.
-    CONJURE_EDITOR_MOCKUP_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorMockupDirectory}>"
     CONJURE_EDITOR_PROTOCOL_DOCUMENT="$<PATH:CMAKE_PATH,NORMALIZE,${editorProtocolDocument}>"
     CONJURE_EDITOR_TEST_LANGUAGE_PROBE="$<PATH:CMAKE_PATH,NORMALIZE,${editorLanguageProbe}>"
     CONJURE_EDITOR_TEST_GAME_PROJECT_TEMPLATE="$<PATH:CMAKE_PATH,NORMALIZE,${editorGameProjectTemplate}>"
@@ -312,7 +309,7 @@ endif()
 #
 # The widget kit's conformance suite (04b 3.16.10) carries the label kit_conformance, so a run can select it (ctest -L
 # kit_conformance): the cases whose name carries the [kit_conformance] tag (the enforcement sweeps and their mechanism,
-# the reverse pass, the structural mockup comparison and the stock colour table), the [kit_visual] cases (the goldens,
+# the reverse pass, the structural layout comparison and the stock colour table), the [kit_visual] cases (the goldens,
 # also labelled kit_visual, with 600 s, the golden timeout of 08_testing.md 8.3) and the style checker's entries
 # (tests/CMakeLists.txt), which hold the editor's sources to the kit-only include rule. The goldens' label holds no
 # "golden": the nightly GPU golden jobs select -L golden, a regular expression, and must not find them. The test

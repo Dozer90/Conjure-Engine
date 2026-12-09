@@ -68,9 +68,10 @@
 //
 //   bin/conjure_editor_tests -tc="*[kit_visual]*" --conjure-update-golden
 //
-// and review the changed images before committing them (08_testing.md 6.2). The same run leaves what
-// tools/kit_triptych.py reads, as PNG: each layout's render and text mask, and the owner's mockup renders decoded. The
-// helpers' own cases come first.
+// and review the changed images before committing them (08_testing.md 6.2). Every run also leaves each layout's
+// unmasked render as review.png beside its masked render.png, the image the owner approves (editor UX round 2,
+// section 0: the editor's own renders are the reference, the mockup triptych is retired). The helpers' own cases come
+// first.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -155,23 +156,6 @@ namespace {
 
     [[nodiscard]] core::rgba8 rgba_of(const theme_colour &colour) noexcept {
         return core::rgba8{colour.r, colour.g, colour.b, colour.a};
-    }
-
-    /// <summary>
-    /// How many pixels of a text mask inside 'area' are marked (TEXT_MASK_ON).
-    /// </summary>
-    [[nodiscard]] usize marked_in(const core::image &mask, const kit::rect &area) {
-        usize marked = 0;
-        const u32 right = std::min(mask.width(), static_cast<u32>(area.max.x));
-        const u32 bottom = std::min(mask.height(), static_cast<u32>(area.max.y));
-        for (u32 y = static_cast<u32>(area.min.y); y < bottom; ++y) {
-            for (u32 x = static_cast<u32>(area.min.x); x < right; ++x) {
-                if (mask.pixel(x, y) == kit_test::TEXT_MASK_ON) {
-                    ++marked;
-                }
-            }
-        }
-        return marked;
     }
 
     /// <summary>
@@ -390,13 +374,14 @@ namespace {
     /// <summary>
     /// What the default layout draws that differs between runs or builds, which the golden masks:
     /// - each console line's time, the local time it was logged at (its 12-cell column, arrange_log_line);
-    /// - the status bar right of its leading segments: the build's configuration ("Debug", "Development") and the
-    ///   frame rate, both trailing, so their width moves the segments beside them;
-    /// - the Scene view's stats chip's "cpu" line, the frames' measured CPU time.
+    /// - the status bar from its first trailing segment to its right end: the build's configuration ("Debug",
+    ///   "Development"), backend and GPU, and the frame rate ('build' is the status bar's BUILD segment);
+    /// - the Scene view's stats card's "cpu" line, the frames' measured CPU time, when the card is drawn.
     /// </summary>
     [[nodiscard]] std::vector<kit::rect> volatile_areas(
       const kit::kit_context &kit,
-      const kit_test::grid_sweeper_layout &layout
+      const kit_test::grid_sweeper_layout &layout,
+      std::string_view build
     ) {
         std::vector<kit::rect> areas = {};
         const kit::frame_record &record = kit.record();
@@ -423,20 +408,25 @@ namespace {
         );
         CHECK(lines == static_cast<usize>(expected));
 
+        // editor UX round 2, item 17: the "persist on Stop" label the mask began after is gone; the mask begins at the
+        // strip's first trailing LABEL, the configuration, backend and GPU, and runs to the strip's right end.
         const kit::record_item *strip = layout.find(kit::widget_kind::CONTAINER, status_bar::STRIP_KEY);
         REQUIRE(strip != nullptr);
-        const kit::record_item *pins = label_holding(record, strip->bounds, "persist on Stop");
-        REQUIRE(pins != nullptr);
-        areas.push_back(kit::rect{math::vec2(pins->bounds.max.x, strip->bounds.min.y), strip->bounds.max});
+        REQUIRE_FALSE(build.empty());
+        const kit::record_item *trailing = label_holding(record, strip->bounds, build);
+        REQUIRE(trailing != nullptr);
+        areas.push_back(kit::rect{math::vec2(trailing->bounds.min.x, strip->bounds.min.y), strip->bounds.max});
 
+        // editor UX round 2, item 8: Info is off by default, so the stats card is masked only when it is drawn (the
+        // card a cut-short overlay draw shows with Info off holds its partial line alone, no cpu line).
         const kit::record_item *stats = layout.find(kit::widget_kind::OVERLAY, viewport_panel::STATS_KEY);
-        REQUIRE(stats != nullptr);
-        const kit::record_item *cpu = label_holding(record, stats->bounds, "cpu ");
-        REQUIRE(cpu != nullptr);
-        areas.push_back(kit::rect{
-          math::vec2(stats->bounds.min.x, cpu->bounds.min.y),
-          math::vec2(stats->bounds.max.x, cpu->bounds.max.y),
-        });
+        const kit::record_item *cpu = stats != nullptr ? label_holding(record, stats->bounds, "cpu ") : nullptr;
+        if (cpu != nullptr) {
+            areas.push_back(kit::rect{
+              math::vec2(stats->bounds.min.x, cpu->bounds.min.y),
+              math::vec2(stats->bounds.max.x, cpu->bounds.max.y),
+            });
+        }
         return areas;
     }
 #endif
@@ -642,7 +632,9 @@ TEST_SUITE("editor/kit/golden") {
         CHECK(kit_test::KIT_LIMITS.maxCluster == 8);
         CHECK(kit_test::KIT_LIMITS.maxMeanAbsoluteError == 0.25f);
 
-        // Every theme's file name, as the references are named, and its mockup render's.
+        // Every theme's file name, as the references are named.
+        // editor UX round 2, section 0: the mockup renders are no longer read (the triptych is retired), so a golden
+        // theme names no mockup render (was mockup_render_of(Deep Ocean) == <mockup dir>/deep-ocean.jxl).
         // editor UX round 2, OWNER ADDENDUM 'More built-in themes': the golden themes are the first six built-ins in
         // order; the added themes get no goldens (was GOLDEN_THEMES.size() == builtin_themes().size()).
         REQUIRE(builtin_themes().size() >= kit_test::GOLDEN_THEMES.size());
@@ -656,8 +648,7 @@ TEST_SUITE("editor/kit/golden") {
         }
         const kit_test::golden_theme &deepOcean = kit_test::GOLDEN_THEMES[2];
         CHECK(deepOcean.name == "Deep Ocean");
-        const std::filesystem::path mockups = std::filesystem::path(CONJURE_EDITOR_MOCKUP_DIR);
-        CHECK(kit_test::mockup_render_of(deepOcean) == mockups / "deep-ocean.jxl");
+        CHECK(deepOcean.file == "deep_ocean");
     }
 
     TEST_CASE("kit_golden - content_width ends past the last column that differs from the rightmost one") {
@@ -754,39 +745,6 @@ TEST_SUITE("editor/kit/golden") {
         (void) frame.frame(body);
         const kit_test::frame_capture third = kit_test::capture_frame(midnight.colours.panel);
         CHECK_FALSE(std::equal(first.image.pixels().begin(), first.image.pixels().end(), third.image.pixels().begin()));
-    }
-
-    TEST_CASE("kit_golden - text_mask marks the frame's glyphs, not its shapes or icons, and takes masked areas") {
-        const std::filesystem::path fonts = editor_test::bundled_font_folder();
-        kit_test::kit_test_frame frame(math::vec2(320.0f, 120.0f));
-        kit::kit_context &kit = frame.kit();
-        const std::array<std::filesystem::path, 1> folders = {fonts};
-        CONJURE_REQUIRE_OK(kit.type().try_rebuild(kit_test::builtin("Midnight"), 1.0f, folders));
-        kit.set_metrics(nullptr);
-
-        const kit::rect block{math::vec2(10.0f, 10.0f), math::vec2(110.0f, 40.0f)};
-        const kit::rect ring{math::vec2(10.0f, 60.0f), math::vec2(110.0f, 100.0f)};
-        const kit::rect icon{math::vec2(130.0f, 12.0f), math::vec2(146.0f, 28.0f)};
-        const kit::rect text{math::vec2(170.0f, 10.0f), math::vec2(300.0f, 40.0f)};
-        (void) frame.frame([&]() {
-            const kit::painter paint = kit::painter::window();
-            paint.fill(block, kit::colour_token::ACCENT, 6.0f);
-            paint.stroke(ring, kit::colour_token::LINE2, 8.0f, 1.0f);
-            paint.icon("search", icon.min, icon.width(), kit::colour_token::BODY_TEXT);
-            kit::label({"Golden", kit::type_role::HEADING, kit::colour_token::STRONG}, text);
-        });
-        core::image mask = kit_test::text_mask(320, 120);
-        REQUIRE(mask.width() == 320);
-        REQUIRE(mask.height() == 120);
-        CHECK(marked_in(mask, text) > 100);
-        CHECK(marked_in(mask, block) == 0);
-        CHECK(marked_in(mask, ring) == 0);
-        CHECK(marked_in(mask, icon) == 0);
-        CHECK(marked_in(mask, kit::rect{math::vec2(0.0f, 0.0f), math::vec2(320.0f, 120.0f)}) == marked_in(mask, text));
-
-        // A masked area joins the mask, rounded outwards.
-        kit_test::add_to_text_mask(mask, kit::rect{math::vec2(20.5f, 70.0f), math::vec2(30.0f, 80.0f)});
-        CHECK(marked_in(mask, ring) == 10 * 10);
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -919,28 +877,6 @@ TEST_SUITE("editor/kit/golden") {
         CHECK(created.passed);
         CHECK(created.referenceWritten);
         CHECK(std::filesystem::is_regular_file(absent.reference));
-    }
-
-    TEST_CASE("kit_golden - the owner's six mockup renders decode, and are left as PNG for the triptych [kit_visual]") {
-        // docs/assets/editor_mockup: the 1600 x 900 artboard at 1.25 times, High contrast's render 2 px shorter
-        // (tools/kit_triptych.py, MOCKUP_TOP). The triptych reads PNG alone, so each is left decoded in the test
-        // output as kit_golden/mockup/<mockup>.png.
-        core::jobs::job_system_desc desc = {};
-        desc.workerCount = 2;
-        core::jobs::job_system jobs = {};
-        CONJURE_REQUIRE_OK(jobs.start(desc));
-        const std::filesystem::path folder = kit_test::golden_output_root() / "mockup";
-        std::error_code failure = {};
-        std::filesystem::create_directories(folder, failure);
-        REQUIRE_MESSAGE(!failure, failure.message());
-        for (const kit_test::golden_theme &entry : kit_test::GOLDEN_THEMES) {
-            CAPTURE(entry.name);
-            const core::result<core::image> mockup = kit_test::load_jpeg_xl(kit_test::mockup_render_of(entry), &jobs);
-            CONJURE_REQUIRE_OK(mockup);
-            CHECK(mockup.value().width() == 2000);
-            CHECK(mockup.value().height() == (entry.mockup == "high-contrast" ? 1123u : 1125u));
-            CONJURE_CHECK_OK(mockup.value().save_png(folder / std::format("{}.png", entry.mockup)));
-        }
     }
 
     /*===========================================================================*/
@@ -1083,11 +1019,12 @@ TEST_SUITE("editor/kit/golden") {
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("kit_golden - the Grid Sweeper default layout in six themes at 100 and 150 % matches [kit_visual]") {
-        // The structural comparison's fixture and arrangement (the mockup's tabs open, its panels in front, the tree at
-        // its top), at the client area times the scale. Each render also leaves itself (render.png, masked) and its
-        // text mask (text_mask.png, with the masked areas) in the test output, a pair from the same run for
-        // tools/kit_triptych.py. Every render is made before any comparison: the console lists the log, and update
-        // mode logs a WARN for each reference it writes, which a later render would show.
+        // The structural comparison's fixture and arrangement (its tabs open, its panels in front, the tree at its
+        // top), at the client area times the scale. Each render also leaves itself in the test output twice, from the
+        // same capture: render.png, masked as compared, and review.png, unmasked, what the editor really shows, which
+        // the owner approves (editor UX round 2, section 0: it replaces the retired triptych's render and text mask).
+        // Every render is made before any comparison: the console lists the log, and update mode logs a WARN for each
+        // reference it writes, which a later render would show.
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
         editor_test::headless_editor_options options = {};
         options.projectName = "grid_sweeper";
@@ -1117,17 +1054,16 @@ TEST_SUITE("editor/kit/golden") {
                 CHECK(capture.stats.outOfRangeTriangles == 0);
                 CHECK(capture.stats.callbacksSkipped == 0);
                 core::image image = capture.image;
-                core::image text = kit_test::text_mask(image.width(), image.height());
-                for (const kit::rect &area : volatile_areas(kit, layout)) {
+                const std::string_view build = workspace.status().segment(status_segment::BUILD);
+                for (const kit::rect &area : volatile_areas(kit, layout, build)) {
                     kit_test::mask_area(image, area);
-                    kit_test::add_to_text_mask(text, area);
                 }
                 const std::string variant = kit_test::golden_variant(entry.file, scale);
                 const std::filesystem::path folder = kit_test::golden_output_root() / "layout" / variant;
                 std::error_code failure = {};
                 std::filesystem::create_directories(folder, failure);
                 REQUIRE_MESSAGE(!failure, failure.message());
-                CONJURE_CHECK_OK(text.save_png(folder / "text_mask.png"));
+                CONJURE_CHECK_OK(capture.image.save_png(folder / "review.png"));
                 CONJURE_CHECK_OK(image.save_png(folder / "render.png"));
                 renders.emplace_back(variant, std::move(image));
             }

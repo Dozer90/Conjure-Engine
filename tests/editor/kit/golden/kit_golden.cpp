@@ -20,7 +20,6 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -69,48 +68,6 @@ namespace kit_test {
               clamped(std::ceil(area.max.x), width),
               clamped(std::ceil(area.max.y), height),
             };
-        }
-
-        /// <summary>
-        /// Fills a box of an image with one colour.
-        /// </summary>
-        void fill_box(core::image &image, const pixel_box &box, const core::rgba8 &colour) noexcept {
-            for (u32 y = box.top; y < box.bottom; ++y) {
-                for (u32 x = box.left; x < box.right; ++x) {
-                    image.set_pixel(x, y, colour);
-                }
-            }
-        }
-
-        /// <summary>
-        /// The atlas coordinates of the baked anti-aliased lines (ImGui's PackIdLines rectangle), which shapes sample
-        /// like the white pixel; an empty rectangle when the atlas has none.
-        /// </summary>
-        [[nodiscard]] ImVec4 baked_lines_of(const ImFontAtlas &atlas) noexcept {
-            if (atlas.PackIdLines < 0) {
-                return ImVec4(1.0f, 1.0f, 0.0f, 0.0f);
-            }
-            const ImFontAtlasCustomRect &lines = atlas.CustomRects[atlas.PackIdLines];
-            return ImVec4(
-              static_cast<f32>(lines.X) * atlas.TexUvScale.x,
-              static_cast<f32>(lines.Y) * atlas.TexUvScale.y,
-              static_cast<f32>(lines.X + lines.Width) * atlas.TexUvScale.x,
-              static_cast<f32>(lines.Y + lines.Height) * atlas.TexUvScale.y
-            );
-        }
-
-        /// <summary>
-        /// True when a vertex samples a glyph: it is drawn (alpha above 0) and its coordinate is neither the atlas's
-        /// white pixel nor inside its baked lines.
-        /// </summary>
-        [[nodiscard]] bool samples_glyph(const ImDrawVert &vertex, const ImVec2 &white, const ImVec4 &lines) noexcept {
-            if (((vertex.col >> IM_COL32_A_SHIFT) & 0xFFu) == 0) {
-                return false;
-            }
-            const bool onWhite = vertex.uv.x == white.x && vertex.uv.y == white.y;
-            const bool onLines = vertex.uv.x >= lines.x && vertex.uv.x <= lines.z && vertex.uv.y >= lines.y &&
-              vertex.uv.y <= lines.w;
-            return !onWhite && !onLines;
         }
 
         /// <summary>
@@ -304,58 +261,6 @@ namespace kit_test {
         }
     }
 
-    core::image text_mask(u32 width, u32 height) {
-        core::image mask(width, height);
-        mask.fill(TEXT_MASK_OFF);
-        const ImDrawData *drawData = ImGui::GetDrawData();
-        REQUIRE(drawData != nullptr);
-        const ImFontAtlas &atlas = *ImGui::GetIO().Fonts;
-        const ImVec2 white = atlas.TexUvWhitePixel;
-        const ImVec4 lines = baked_lines_of(atlas);
-        const ImVec2 origin = drawData->DisplayPos;
-        const ImVec2 scale = drawData->FramebufferScale;
-        const auto to_target = [&](f32 x, f32 y) {
-            return math::vec2((x - origin.x) * scale.x, (y - origin.y) * scale.y);
-        };
-        for (const ImDrawList *list : drawData->CmdLists) {
-            for (const ImDrawCmd &command : list->CmdBuffer) {
-                if (command.UserCallback != nullptr || command.GetTexID() != atlas.TexID) {
-                    continue;
-                }
-                const kit::rect clip{
-                  to_target(command.ClipRect.x, command.ClipRect.y),
-                  to_target(command.ClipRect.z, command.ClipRect.w),
-                };
-                for (u32 element = 0; element + 2 < command.ElemCount; element += 3) {
-                    kit::rect glyph{math::vec2(FLT_MAX, FLT_MAX), math::vec2(-FLT_MAX, -FLT_MAX)};
-                    bool sampled = true;
-                    for (u32 corner = 0; corner < 3; ++corner) {
-                        const ImDrawIdx index = list->IdxBuffer[static_cast<int>(command.IdxOffset + element + corner)];
-                        const ImDrawVert &vertex = list->VtxBuffer[static_cast<int>(command.VtxOffset + index)];
-                        sampled = sampled && samples_glyph(vertex, white, lines);
-                        const math::vec2 at = to_target(vertex.pos.x, vertex.pos.y);
-                        glyph.min = math::vec2(std::min(glyph.min.x, at.x), std::min(glyph.min.y, at.y));
-                        glyph.max = math::vec2(std::max(glyph.max.x, at.x), std::max(glyph.max.y, at.y));
-                    }
-                    if (!sampled) {
-                        continue;
-                    }
-                    const kit::rect shown{
-                      math::vec2(std::max(glyph.min.x, clip.min.x), std::max(glyph.min.y, clip.min.y)),
-                      math::vec2(std::min(glyph.max.x, clip.max.x), std::min(glyph.max.y, clip.max.y)),
-                    };
-                    fill_box(mask, pixels_of(shown, width, height), TEXT_MASK_ON);
-                }
-            }
-        }
-        return mask;
-    }
-
-    void add_to_text_mask(core::image &textMask, const kit::rect &area) {
-        fill_box(textMask, pixels_of(area, textMask.width(), textMask.height()), TEXT_MASK_ON);
-    }
-
-
     /*===========================================================================*/
     /*===========================================================================*/
     // References
@@ -430,10 +335,6 @@ namespace kit_test {
 
     std::filesystem::path golden_reference_root() {
         return std::filesystem::path(CONJURE_EDITOR_TEST_DATA_DIR) / "kit_golden";
-    }
-
-    std::filesystem::path mockup_render_of(const golden_theme &theme) {
-        return std::filesystem::path(CONJURE_EDITOR_MOCKUP_DIR) / std::format("{}.jxl", theme.mockup);
     }
 
     std::filesystem::path golden_output_root() {
