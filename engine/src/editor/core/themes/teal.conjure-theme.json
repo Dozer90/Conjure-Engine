@@ -4,7 +4,7 @@
   "base": "dark",
   "colours": {
     "panel": "#162322", "head": "#202d2c", "sunken": "#121f1e", "tabbar": "#101d1c", "menu": "#101d1c",
-    "line": "#263332", "line2": "#0d1a19", "control": "#243130", "controlLine": "#303e3d",
+    "line": "#263332", "line2": "#0d1a19", "control": "#243130", "controlLine": "#334140",
     "text": "#c9ced8", "strong": "#e8ebf0", "muted": "#9aa1ad", "faint": "#6f7682",
     "accent": "#0caba3", "accentSoft": "#045954", "accentText": "#ffffff",
     "play": "#e8a23b", "playSoft": "#4a3714", "playText": "#ffc56b",
