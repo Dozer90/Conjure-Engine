@@ -132,7 +132,18 @@ Conventions: reverse-Z everywhere (near = 1, far = 0, `GreaterOrEqual`), classic
 `registerSpaceIsDescriptorSet`, a volatile constant buffer at `b0` and 16 bytes of push constants at `b1` in
 space 0 (32 for `imgui.hlsl`, whose own block mirrors `gpu::imgui_constants`: the display rectangle and a flags
 word, compared with the C++ side by `test_gpu_types.cpp`), the material set in space 1, matrices uploaded verbatim
-from glm and consumed with `mul(vector, matrix)` under `-Zpr`.
+from glm and consumed with `mul(vector, matrix)`.
+
+Every shader reads a buffer matrix row by row on both backends: `shared/common.hlsli` declares
+`#pragma pack_matrix(row_major)` for the D3D12 and the Vulkan build, and the DXIL build also passes `-Zpr`. The
+column-major glm memory therefore arrives transposed, which `mul(vector, matrix)` undoes. The pragma must precede the
+first matrix declaration, so every shader reaches its matrices through `common.hlsli`; without it glslang, which has
+no `-Zpr`, would read the transpose of what D3D12 reads. Push constants are declared with
+`CONJURE_PUSH_CONSTANTS(name, slot)`, a register-bound `cbuffer` on D3D12 and a `[[vk::push_constant]]` block with
+no register on Vulkan. Shared shader headers take no texture or sampler parameter, because glslang without its
+optimizer would store one into a variable that Vulkan refuses; `shadows.hlsli` reads the shadow maps through four
+functions `forward_pbr.hlsl` defines. The [RHI](rhi.md#shader-pipeline) chapter has the build side,
+and `test_shader_asset.cpp` scans every SPIR-V blob for all three rules.
 
 #### The back-buffer clear
 
@@ -213,12 +224,12 @@ when the texture changes), so a handle taken before the resize follows it.
 
 ### Assets and importers
 
-The five asset types (`mesh`, `texture`, `material`, `model`, `environment`) have CPU-only loaders (no device
-in `finalise`) and four importers (glTF with cgltf, textures with stb and libjxl, `.cmat` JSON, `.hdr` with the CPU
-IBL bake). `register_asset_types(types, importers, jobs)` registers them; the engine's `renderer_subsystem`
-subscribes to `asset_manager` events and calls `upload_*` on LOADED / RELOADED and `release_*` on UNLOADED.
-The glTF adapter makes the model the primary asset with meshes, materials and textures as sub-assets with stable
-uuids and declared dependencies, so a blocking load of the model brings everything
+The five asset types (`mesh`, `texture`, `material`, `model`, `environment`) have CPU-only loaders (no device in
+`finalise`) and four importers (glTF with cgltf, textures with stb and libjxl, `.cmat` JSON, `.hdr` read by the
+engine's own Radiance reader, then the CPU IBL bake). `register_asset_types(types, importers, jobs)` registers them;
+the engine's `renderer_subsystem` subscribes to `asset_manager` events and calls `upload_*` on LOADED / RELOADED and
+`release_*` on UNLOADED. The glTF adapter makes the model the primary asset with meshes, materials and textures as
+sub-assets with stable uuids and declared dependencies, so a blocking load of the model brings everything
 (`tests/integration/test_assets_renderer_headless.cpp` proves the whole path on the null device).
 A point or spot light without a glTF `range` gets `sqrt(intensity / GLTF_LIGHT_RANGE_CUTOFF)`, clamped to
 `[GLTF_MIN_LIGHT_RANGE, GLTF_MAX_LIGHT_RANGE]` (`range_from_intensity` in `import/gltf_importer.cpp`), with a
@@ -247,15 +258,99 @@ option: a primitive without `TEXCOORD_0` gets the same tangents under the defaul
 > caller can also tell the user that normal maps will not work on the result, as the importer does.
 
 Every source image goes through `import/image_loader.cpp`, which routes by signature: JPEG XL to libjxl
-(`import/jpeg_xl_decoder.cpp`), the rest to stb_image. The JPEG XL decoder converts an `SRGB` texture's colour
-profile to sRGB through skcms and keeps a `LINEAR` texture's samples as stored, puts PQ and HLG reference white
-(203 nits) at 1.0, reduces deeper colour and alpha to their high byte like a 16-bit PNG, applies orientation,
-divides premultiplied alpha out before converting, keeps the first animation frame, and checks the image size, the
-extra channels and every layer's size from the headers while holding libjxl to a memory budget derived from the
-image size, the same on any number of workers; the texture and environment importers run it on the job system.
-`TEXTURE_IMPORTER_VERSION` is 2 since JPEG XL. The codec's internals (allocation and threading hooks, the colour
-plan, libjxl's XYB-to-ICC limitation, the resource limits, the binary cost) are in
+(`import/jpeg_xl_decoder.cpp`), a Radiance `.hdr` (first line `#?RADIANCE` or `#?RGBE`) to the engine's own reader
+in the same file, the rest (PNG, JPEG, TGA, BMP, GIF) to stb_image. The JPEG XL decoder converts an `SRGB`
+texture's colour profile to sRGB through skcms and keeps a `LINEAR` texture's samples as stored, puts PQ and HLG
+reference white (203 nits) at 1.0, reduces deeper colour and alpha to their high byte like a 16-bit PNG, applies
+orientation, divides premultiplied alpha out before converting, keeps the first animation frame, and checks the
+image size, the extra channels and every layer's size from the headers while holding libjxl to a memory budget
+derived from the image size, the same on any number of workers; the texture and environment importers run it on
+the job system. `TEXTURE_IMPORTER_VERSION` is 2 since JPEG XL. The codec's internals (allocation and threading
+hooks, the colour plan, libjxl's XYB-to-ICC limitation, the resource limits, the binary cost) are in
 [JPEG XL](../project-reference/third-party-dependencies/jpeg-xl.md#9-the-renderers-codec).
+
+#### The Radiance reader
+
+The renderer decodes Radiance `.hdr` files itself instead of through stb_image. GCC 15 at `-O2` and above
+miscompiles the flat-scanline loop of stb_image's HDR loader: the loop ends after the first row, so an uncompressed
+file decoded to one row followed by uninitialised memory, and two bakes of the same file differed. The reader
+(`decode_radiance` in `import/image_loader.cpp`) serves both `decode_hdr_rgb` and `decode_rgba8`:
+
+- It takes the header and scanline formats stb_image takes. The header lines up to the first empty one must
+  include `FORMAT=32-bit_rle_rgbe`, and the others are skipped. The resolution line must be
+  `-Y <height> +X <width>`, the only orientation stb_image reads.
+- It converts the same way, mantissa times 2^(exponent - 136) and black for exponent 0. Every product is exact in
+  a float, so a file stb_image read correctly decodes to the same floats on every platform.
+- It decides run-length or flat per scanline, as Radiance's own reader does. stb_image reads every later scanline
+  as flat once the first one is, so it mangles a file that mixes both kinds. The one difference: a later flat
+  scanline that starts with the non-normalised pixel `2, 2, <128` is taken here as a run-length marker.
+- It checks the size limit (`texture_asset::MAX_DIMENSION`, `INVALID_ARGUMENT`) and a data-size floor, the fewest
+  bytes the scanlines of that width can take, before it allocates the pixels.
+- It refuses a truncated file, a run-length scanline of another width and a run that is empty or longer than its
+  scanline with `DECODE_FAILED`, where stb_image would read on or fill the rest with unread bytes.
+- `decode_rgba8` reduces the floats as stb_image reduces HDR: each channel to the power 1/2.2, times 255, rounded
+  half up and clamped, alpha opaque.
+
+stb_image still decodes every other format here, and `core::image::load_png` uses it too. That function refuses
+data without the PNG signature, so no engine path hands a Radiance file to stb_image.
+
+### Ambient occlusion
+
+`passes/ssao_pass.cpp` adds three compute passes at half resolution. The textures are `ao_half` and `ao_blurred_h`
+(`R16_FLOAT`), `ao_depth_half` (`R16_FLOAT`, linear view depth) and `ao_blurred` (`R8_UNORM`).
+
+1. `ssao_gtao` (`ssao_gtao.hlsl`) evaluates each AO texel at the full-resolution texel `2i + 1` on each axis, with
+   that texel's own depth and normal. It writes the visibility unclamped into `ao_half`, and the texel's linear
+   view depth into `ao_depth_half` for the forward shader's bilateral upsample.
+2. `ssao_blur_h` averages 4 consecutive texels along x and keeps the unclamped mean in `ao_blurred_h`.
+3. `ssao_blur_v` does the same along y, clamps the mean, applies `pow(ao, intensity)` (intensity 0 turns the term
+   off) and writes `ao_blurred`, the term the forward pass reads.
+
+The estimator is `shared/gtao.hlsli`: 2 slices of 4 steps per side, rotated by a 4x4 pattern that cycles over 16
+frames. The header stays in the subset `tests/renderer/hlsl_shim.h` maps, so `test_gtao_reference.cpp` compiles the
+code the GPU runs and checks it on analytic depth.
+
+- Angles in a slice are measured from V, the direction from the surface to the camera, and are positive toward
+  the slice's +direction. The horizon found along +direction bounds the positive side and the one along
+  -direction the negative side. The slice axis is unit length.
+- Each slice is weighted by `|V.z| / (1 - dot(V, d)^2)`, where `d` is the slice's view-space direction. That is
+  how far the slice plane turns around V per radian of screen angle. Its mean over the screen angles is exactly 1,
+  so an unoccluded surface averages to 1 at the centre and at the edges of the screen.
+- A horizon sample is snapped to the centre of the depth texel it falls in, so the position rebuilt there is that
+  texel's own point.
+- A sample fades toward the slice's tangent plane on its side as its distance grows, up to the falloff radius
+  `radius * (1 + thickness)`. A fading occluder therefore lowers the horizon the same way at any viewing angle. A
+  step past the screen ends the search.
+- The visibility is not clamped to 1, only kept non-negative. A tilted unoccluded surface exceeds 1 in some
+  rotations of the pattern and falls below it in others, and only the mean over the 16 rotations is 1. Clamping
+  before the blur would grey open surfaces, which is why `ao_half` and `ao_blurred_h` are `R16_FLOAT`.
+
+The two blur passes together cover every 4x4 block of the pattern once. At the texture's borders the window
+slides inward instead of repeating the border texel. Each tap is weighted by how close its linear depth is to the
+depth the centre's surface has at that tap, within 10 % of the centre's depth. Device depth is affine in screen
+position on any plane, so the centre's device-depth gradient along the axis predicts every tap of the same plane.
+The gradient comes from the side of the centre that changes less, so a depth edge on one side does not tilt it.
+The taps of a floor that recedes steeply then weigh alike.
+
+### Local-light shadows
+
+Where a spot or point light's shadow is read is `shared/shadow_lookup.hlsli`, which `shadows.hlsli` includes. The
+receiver is first pushed toward the light along its normal by `shadow_settings::normalOffsetTexels` texels. A
+point light's six faces are consecutive atlas tiles in the order +X, -X, +Y, -Y, +Z, -Z. Their matrices come from
+`local_light_clip_from_world` (`shadows/local_light_projection.h`, `CUBE_FACE_FORWARD` and `CUBE_FACE_UP`): each
+is a 90 degree perspective whose frustum is exactly the set of directions `point_light_face` picks it for. That
+function picks the largest axis, x before y before z on a tie, so the two must change together.
+
+| Rule | Function | What it prevents |
+|---|---|---|
+| The face is picked from the normal-offset point, the point the projection reads | `local_shadow_receiver` | a receiver projected outside its face's tile, a lit band beside the cube's edge |
+| A PCF or PCSS tap whose uv leaves the face moves to the world point at the same depth in the face's projection and reads the face that holds that point, at its own uv and depth | `local_shadow_tap`, `shadow_tap_position` | taps clamped to the edge texel, so the two sides of an edge filtered different texels |
+| A PCSS blocker read on a neighbouring face becomes the depth the centre's face holds for it | `local_shadow_blocker_depth` | a penumbra estimate from depths of two different projections |
+| Every atlas uv is clamped half a texel inside its tile | `atlas_uv` | a bilinear comparison at a tile's edge reading the neighbouring tile, another face or light |
+
+A spot's taps stay on its tile. `test_shadow_lookup_reference.cpp` compiles the header natively and checks it
+against the renderer's own face matrices; a step PCSS still shows past a cube-face edge is under
+[Open items](#open-items).
 
 ### Implementation details
 
@@ -317,6 +412,9 @@ acquire or present without losing the device (`test_renderer_failures.cpp`).
   guards the 10k-instance frame on the null device.
 - The real-device image of the `feature_test` early scene is a local check until the golden pipeline 
   exists.
+- A point light's PCSS shadow still shows a small step about 9 to 12 cm past a cube-face edge. The seam case in
+  `test_renderer_gpu.cpp` checks the floor from 7.5 cm before the edge to about 1 cm past it, so it does not cover
+  that step.
 
 ### Related
 
@@ -356,9 +454,22 @@ events. `model_asset -> prefab` is the engine's job over
 <!-- doc-content:testing:start -->
 `tests/renderer/` holds one file per public header plus the topic files (`culling`,
 `draw_list_builder`, `cascade_builder`, `shadow_atlas_allocator`, `render_graph`, `transient_pool`,
-`gpu_types`, `tonemap_reference`, `exposure_math`, `pipeline_cache`, `gpu_resource_cache`, `warn_latch`,
-`display_encoding`, `renderer_null_frame`, `renderer_failures`, `renderer_gpu`). Everything runs on the null device;
-the `[gpu]` cases use WARP and skip without `precondition::SOFTWARE_GPU_ADAPTER`.
+`gpu_types`, `tonemap_reference`, `gtao_reference`, `shadow_lookup_reference`, `exposure_math`, `pipeline_cache`,
+`gpu_resource_cache`, `warn_latch`, `display_encoding`, `renderer_null_frame`, `renderer_failures`,
+`renderer_gpu`). Everything runs on the null device; the `[gpu]` cases use WARP and skip without
+`precondition::SOFTWARE_GPU_ADAPTER`, except the cases that name the software Vulkan adapter. Those draw on the
+CPU Vulkan driver (lavapipe) with the validation layer on and skip without
+`precondition::SOFTWARE_VULKAN_ADAPTER` (`make_software_vulkan_renderer`). They are compiled only where the Vulkan
+backend is (`CONJURE_RHI_VULKAN`), so a tree without it, such as the default Windows one, does not list them.
+
+The shader code that runs on the GPU is also tested natively where it can be. `test_tonemap_reference.cpp`,
+`test_display_encoding.cpp`, `test_gtao_reference.cpp` and `test_shadow_lookup_reference.cpp` compile
+`tonemap.hlsli`, `colour.hlsli`, `gtao.hlsli` and `shadow_lookup.hlsli` through `hlsl_shim.h` and check them on
+every platform. On WARP, `test_renderer_gpu.cpp` checks the AO of a floor seen from eye height (white in the open,
+dark at a wall's foot, even out to the screen's edges, off at intensity 0) and a point light's shadow across two
+cube edges under `HARD`, `PCF` and `PCSS`. On the software Vulkan adapter it draws lit spheres in perspective and
+a cube's shadows under a sun, a spot and a point light. `test_shader_asset.cpp` scans every built SPIR-V blob for
+the matrix layout, push-constant bindings and stored textures.
 
 The display encoding is covered at three levels. `test_display_encoding.cpp` checks the pure decisions and the
 shader's sRGB functions. On the null device, `test_renderer.cpp` checks the back-buffer clear (its order, the

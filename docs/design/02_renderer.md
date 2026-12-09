@@ -34,7 +34,7 @@ rhi (wave 2): device / swapchain / shader_library over nvrhi backends null | d3d
 | R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The static shader permutation axes are `ALPHA_MASK` (forward PS, prepass PS, shadow VS/PS) and `ENCODE_SRGB` on the blit PS, which encodes the linear LDR sample for an `RGBA8_UNORM` target such as the editor's swapchain (as built 2026-11-17, code sweep F400 option B). Blend mode is pipeline state, not a shader permutation. Every permutation is enumerated in CMake and created at `renderer::create` ("fail at init, never mid-frame"); the C++ list of what is loaded is `shader_asset`'s table (R18). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
 | R8 | **Vertex layout: two streams.** Stream 0 = position `RGB32_FLOAT` (12 B). Stream 1 = normal `RGBA16_SNORM` (w = tangent sign), tangent `RGBA16_SNORM`, uv0 `RG32_FLOAT`, uv1 `RG16_FLOAT`, colour `RGBA8_UNORM` (32 B). Indices `R32_UINT`. | Shadow and depth-only passes bind stream 0 only (one third of the bandwidth of an interleaved layout) while keeping full-precision positions and UV0. Meshes without colours get white, without uv1 get zero, so no permutations. |
 | R9 | **Shadows**: directional = 4 stabilised cascades in a `D32_FLOAT` `Texture2DArray` (2048^2 per slice, tunable), practical split lambda 0.7, texel snapping; spot/point = one 4096^2 `D32_FLOAT` atlas with a quadtree tile allocator (1024 / 512 / 256 tiles), point lights take 6 tiles. Filter is **per light**: `HARD`, `PCF` (16-tap rotated Poisson), `PCSS`; `DEFAULT` resolves to `shadow_settings::defaultFilter` so the editor can flip all lights at once. | Two shadow SRVs for the whole scene; fixed budgets mean no in-frame allocation; per-light filter lets the sun use PCSS while cheap point lights stay hard. |
-| R10 | **SSAO = GTAO-style horizon search at half resolution** (2 slices x 4 steps), 4x4 interleaved rotation pattern, separable depth-aware 4-tap blur, bilateral upsample in the forward shader. Output `R8_UNORM`. No temporal filter in v1. | Matches the brief; temporal filtering needs motion vectors and history, deferred to the TAA work item. |
+| R10 | **SSAO = GTAO-style horizon search at half resolution** (2 slices x 4 steps), 4x4 interleaved rotation pattern, separable depth-aware 4-tap blur, bilateral upsample in the forward shader. The GTAO pass and the horizontal blur hold the unclamped visibility in `R16_FLOAT`; the vertical blur clamps the mean, applies the intensity and writes the `R8_UNORM` term the forward pass reads (as built 2026-12-09, 3.7). No temporal filter in v1. | Matches the brief; temporal filtering needs motion vectors and history, deferred to the TAA work item. A tilted unoccluded surface exceeds 1 in some rotations of the pattern and falls below it in others; only the mean over the 16 rotations is 1, so clamping each rotation before the blur would grey open surfaces. |
 | R11 | **HDR chain**: 256-bin log-luminance histogram auto-exposure (50th-90th percentile) with up/down adaptation speeds, or manual EV100; 6-mip bloom (13-tap downsample with Karis average on mip 0, 3x3 tent upsample); tonemap `ACES_FITTED`, `REINHARD_EXTENDED`, `AGX`, `NONE`, chosen by uniform. Tonemap curves live in `tonemap.hlsli`, written in a C++-compilable subset and unit-tested natively. | All three customer operators plus a pass-through for pixel-exact 2D games. CPU-testable curves catch regressions without a GPU. |
 | R12 | **2D**: `WORLD` sprites draw into HDR after blended meshes (depth-tested, premultiplied alpha); `SCREEN` sprites draw after tonemap into the LDR target in pixel space. Orthographic cameras are `projection_type::ORTHOGRAPHIC`; every 3D pass is projection-agnostic. A view with `view_flags::NO_POST_PROCESS` skips exposure, bloom and the operator (exposure 1, sRGB encode only). | No second renderer. A Pac-Man-class game is a 3D frame whose 3D passes are culled by the graph because they have no inputs, with colours untouched. |
 | R13 | **IBL baked on the CPU inside the environment importer** (equirect -> 512^2 cubemap -> SH9 irradiance -> 128^2 x 6-mip GGX prefiltered specular; job-parallel per face; deterministic) and stored in the cooked `.cenv`; the 256^2 `RG16_FLOAT` split-sum BRDF LUT is baked once on the GPU at renderer creation. (Cross-area resolution R34: importers run on worker threads without a device and must be deterministic, so a GPU bake at import is impossible under the asset pipeline's rules.) | Load is upload-only; cooked projects never re-bake; the bake is unit-testable headless and byte-identical across runs and worker counts, and across machines for a source whose decode has no CPU-dependent step (a Radiance `.hdr`, a lossless linear-sRGB JPEG XL; 3.13 item 6, which proposes how every JPEG XL sky gets there), which the content-hash cache requires. |
@@ -45,6 +45,7 @@ rhi (wave 2): device / swapchain / shader_library over nvrhi backends null | d3d
 | R18 | **The renderer loads its shaders through `shader_asset`'s built-in table** (sweep-2026-11-12 F395). `pipeline_cache` maps every graphics and compute variant, and the blit, to one program of `shader_asset::built_in_programs()`; `imgui_renderer` takes the `imgui` program. Each is found with `find_built_in`, checked whole with `validate` (every stage in the shader library's index, before a device shader of the program exists) and only then created stage by stage (`engine/src/renderer/shader_program_loader.h`). No other renderer source names a shader blob. Two lists remain: `engine/shaders/CMakeLists.txt` (what the build compiles) and the C++ table (what the renderer loads). | Before, the table was a third copy nothing read, so it could drift from what `pipeline_cache` loaded without a test noticing. With one C++ list a missing program or stage fails `renderer::create` with `SHADER_NOT_FOUND`, and the tests hold the two remaining lists against each other in both directions (`test_shader_asset`) and every variant against the table (`test_pipeline_cache`). The table is also where custom programs will enter (11). `validate` reads the index only: a blob the index lists but the directory lacks is still found at load, with the same error code. |
 | R19 | **A render-path warning is logged when its condition starts** (sweep-2026-11-12 F612), not again while the condition lasts, and it is armed again once a frame has seen the condition end; the end itself is not logged. The condition is "over the budget", never the count: views beyond `MAX_VIEWS`, lights beyond `MAX_LIGHTS_PER_VIEW` and sprites beyond `MAX_SPRITES_PER_FRAME` warn when the overflow goes from none to some and stay silent while it grows or shrinks. A camera that had to be clamped and a render target the renderer does not know are kept per view index (one bit each). A swapchain that refuses the acquire or the present without the device being lost warns once and is armed again by the next acquire or present that succeeds. The counts stay readable every frame in `render_stats`: `viewsSkipped`, `lightsDropped` and `spritesDropped` (new with this decision; before, only the renderer's own `sprite_batcher::dropped_count()` knew). Renderer only: `warn_latch` / `view_warn_latch` in `engine/src/renderer/warn_latch.h`, and a flag of the same rule inside the public `sprite_batcher`. A latch learns only from a frame that looks at its condition; section 6 lists what each frame looks at. | Before, the overflow warnings followed the *count* ("once per change"), so a count that moves every frame, the normal case for sprites, logged every frame; the unknown-target, acquire and present warnings were logged every frame for as long as their cause lasted (a minimised window is seconds of `OUT_OF_DATE`). A log that repeats one line sixty times a second hides every other line and costs the frame. A shared rate limiter in `core` (the physics module has a private one) was considered and left for the day more modules need one. |
 | R20 | **`gltf_import_options::generateTangents` decides how a primitive without a usable `TANGENT` gets its tangents** (sweep-2026-11-12 F391; the owner chose to implement the option rather than remove it). `true`, the default: from the `TEXCOORD_0` derivatives, as before. `false`: from the normal alone, a unit vector perpendicular to it with handedness +1. The choice is the third parameter of `mesh_asset::from_geometry`, `tangent_generation::FROM_UVS` (its default, what every other caller gets) or `FROM_NORMAL`; the importer passes one or the other. The packed vertex holds a tangent either way (R8): no vertex flag or material flag marks a normal-only tangent and no shader changed, so a normal map on such a mesh is applied in a direction that has nothing to do with the texture. The importer says so instead: a mesh gets **one import warning** when a lit material with a normal texture is drawn by a primitive whose tangents were built that way, naming the mesh and each such material once. `GLTF_IMPORTER_VERSION` is 3. Limits, all stated where the option is documented: with `false` tangents are decided per primitive, as the decision words it ("primitives without TANGENT"): a primitive with a `TANGENT` (one per vertex) keeps it and the others of its mesh are built, by `mesh_asset::from_geometry` when no primitive has one and by the importer (`detail::missing_tangents`) when only some have; with `true` the whole-mesh rule stays, so a mesh keeps the file's tangents only when every primitive has them and otherwise has all of them generated from the UVs; one exception holds under either value: a mesh with `TANGENT` on some primitives only in which a primitive lacks `NORMAL` has its normals generated per face inside `from_geometry`, so none of the file's tangents is kept and with `false` the warning says so; the warning looks at the materials the file gives the mesh (a primitive after the first `MAX_MATERIAL_SLOTS` draws with the material of the last slot; an unlit material never samples its normal texture and is skipped), not at a material assigned later; and it follows the option, so with `true` a primitive without `TEXCOORD_0`, which ends up with the same normal-only tangents, is not reported. Until this decision a mesh kept the file's tangents only when every primitive had them; under the default value it still does, because F391 decided the `false` case only. | Before, the option was parsed, written to every `.meta` and documented as a setting, but tangents were generated from the UVs whatever it said, and its only effect was a warning on every import saying so. The warning was chosen over a material flag that switches normal mapping off: the flag needs a shader branch, a material field and a `.cmat` key for a case the author fixes by turning the option on or exporting tangents. The version is bumped although no project assets exist yet, because the bump invalidates the cached imports of developer build trees and test caches. |
+| R27 | **Vulkan 1.3 is the floor** (as built 2026-12-09). The instance asks for 1.3 (`REQUIRED_API_VERSION` in `backends/vulkan/device_vulkan.cpp`, which also drives the loader check and the physical-device filter). Only devices of API 1.3 or later that offer `timelineSemaphore`, `dynamicRendering` and `synchronization2` are candidates, and both 1.3 features are enabled. After the device is created the backend checks that the dispatcher holds `vkCmdPipelineBarrier2`, `vkCmdBeginRendering` and `vkCmdEndRendering`, and fails `device::create` with `DEVICE_CREATION_FAILED` naming the first one that is null. `VK_KHR_swapchain` is enabled only for a device created with a window: the instance enables `VK_KHR_surface`, which the swapchain extension requires, for a window only. `swapchain::create` on a Vulkan device created headless is `SWAPCHAIN_CREATION_FAILED`. The extension choice and the entry-point check are header-only rules (`backends/vulkan/vulkan_device_rules.h`) that `tests/rhi/test_device.cpp` runs on every platform. The SPIR-V target stays `vulkan1.2` (R14, 3.12). | NVRHI records every command list with the 1.3 core commands `vkCmdPipelineBarrier2` and `vkCmdBeginRendering` / `vkCmdEndRendering`, and builds its graphics pipelines with no render pass. A driver returns 1.3 commands only to an instance that asked for 1.3. Under the 1.2 instance a spec-conforming driver (Mesa's lavapipe) returned none, and the first barrier called a null dispatcher slot. No test recorded a Vulkan command list until the golden tests ran on lavapipe. Checking at creation turns that crash into an error the engine, and a test's precondition probe, can handle. |
 
 ### 1.2 Explicit non-goals for v1
 Skinning, GPU-driven culling/indirect draws, TAA, order-independent transparency, block-compressed
@@ -304,8 +305,8 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `shadow_atlas` | GFX xN | instances | `shadow_atlas` D32 4096^2 | one viewport/scissor per tile |
 | `depth_prepass` | GFX | instances | `depth` D32, `view_normals` RG16_SNORM (octahedral) | reverse-Z, `GreaterOrEqual` |
 | `light_cull` | COMP | `depth`, lights | `tile_lists` (2 x 64 uint per tile), `tile_counts` | min/max depth per tile; list A depth-bounded (opaque), list B unbounded (blend + sprites) |
-| `ssao_gtao` | COMP | `depth`, `view_normals` | `ao_half` R8 | half res |
-| `ssao_blur` | COMP x2 | `ao_half`, `depth` | `ao_blurred` R8 | separable, depth-aware |
+| `ssao_gtao` | COMP | `depth`, `view_normals` | `ao_half` R16F (unclamped visibility), `ao_depth_half` R16F (linear view depth) | half res |
+| `ssao_blur` | COMP x2 | `ao_half` then `ao_blurred_h`, `depth` | `ao_blurred_h` R16F, then `ao_blurred` R8 | separable, depth-aware; `ssao_blur_h` keeps the unclamped mean, `ssao_blur_v` clamps it and applies `pow(ao, intensity)` |
 | `forward_opaque` | GFX | shadows, lists, AO, IBL, materials | `hdr` RGBA16F (depth loaded, `Equal` test) | opaque then masked |
 | `skybox` | GFX | env cubemap | `hdr` | depth `GreaterOrEqual` against far; culled without environment |
 | `forward_blend` | GFX | as opaque, list B | `hdr` | back-to-front, depth test on, write off |
@@ -346,7 +347,33 @@ culling for split-screen scenes whose halves are different worlds; the union sta
 Filtering (`shadows.hlsli`): `HARD` 1 comparison tap; `PCF` 16-tap
 Poisson disk rotated by a per-pixel interleaved-gradient-noise angle, radius `shadows.pcfRadiusTexels`
 (default 1.5); `PCSS` 16-tap blocker search -> penumbra `(dReceiver - dBlocker) * sourceRadius /
-dBlocker` -> 16-tap PCF with that radius, clamped to 8 texels. All taps use `SampleCmpLevelZero`.
+dBlocker` -> 16-tap PCF with that radius, clamped to 8 texels. The filter taps use `SampleCmpLevelZero`; the
+PCSS blocker search reads the stored depths point-sampled. `shadows.hlsli` takes no texture or sampler parameter
+(3.12): its includer defines four reads of the maps, `shadow_cascade_compare`, `shadow_cascade_depth`,
+`shadow_atlas_compare` and `shadow_atlas_depth` (`forward_pbr.hlsl`).
+
+Where a local light is read is `shared/shadow_lookup.hlsli`, which `shadows.hlsli` includes (as built
+2026-12-09). The receiver is first pushed toward the light along its normal by `shadows.normalOffsetTexels`
+texels (default 1.5; a texel spans `gpu_shadow_tile::params.w` world units per unit of distance from the light,
+the same on every face of a point light). A point light's six faces are consecutive tiles in the order +X, -X,
++Y, -Y, +Z, -Z (`shadows/local_light_projection.h`, `CUBE_FACE_FORWARD` and `CUBE_FACE_UP`), each a 90 degree
+perspective whose frustum is exactly the set of directions `point_light_face` picks it for: the largest axis, x
+before y before z on a tie.
+
+- The face is picked from the normal-offset point, the point the face's projection reads, so the projected
+  receiver always lies inside its face's tile.
+- A PCF or PCSS tap whose uv leaves the centre's face is moved to the world point at the same depth in the centre
+  face's projection (`shadow_tap_position`) and read from the face that holds that point, at its own uv and
+  depth. The filter continues across the cube's edges instead of reading the centre face's edge texel.
+- A PCSS blocker read on a neighbouring face is converted to the reverse-Z depth the centre's face holds for it
+  (`local_shadow_blocker_depth`) before the penumbra estimate.
+- A spot's taps stay on its tile.
+- Every atlas uv is clamped half a texel inside its tile (`atlas_uv`), so a bilinear comparison at a tile's edge
+  never reads the neighbouring tile, which belongs to another face or another light.
+
+`tests/renderer/test_shadow_lookup_reference.cpp` compiles the header natively against the renderer's own face
+matrices. Open: PCSS still shows a step about 9 to 12 cm past a cube-face edge. The `[gpu]` seam test checks the
+profile from 7.5 cm before the edge to about 1 cm past it, so it does not cover that step.
 
 ### 3.5 BRDF (`brdf.hlsli`)
 Cook-Torrance: GGX NDF, height-correlated Smith visibility, Schlick Fresnel with
@@ -360,10 +387,10 @@ ambient. Emissive adds `emissiveFactor * emissiveStrength * emissiveTexture`. Al
 sRGB decode happens through `_SRGB` texture formats only.
 
 ### 3.6 IBL bake (`import/ibl_baker`, CPU, runs inside `environment_importer::import` on a worker; R34)
-1. Equirect `.hdr` (stb_image float) or JPEG XL (libjxl, any sample type converted to linear sRGB, PQ and HLG
-   with 1.0 at 203 nits, 3.13), every sample read as finite and non-negative (NaN and negative as 0, above
-   `MAX_ENVIRONMENT_RADIANCE`, the largest float / 2^16, as that bound, so no float sum of the bake overflows; finite
-   HDR radiance below it is kept) -> 512^2 float cubemap (bilinear equirect lookup per face texel), then a
+1. Equirect Radiance `.hdr` (the engine's own reader, 3.13) or JPEG XL (libjxl, any sample type converted to linear
+   sRGB, PQ and HLG with 1.0 at 203 nits, 3.13), every sample read as finite and non-negative (NaN and negative as 0,
+   above `MAX_ENVIRONMENT_RADIANCE`, the largest float / 2^16, as that bound, so no float sum of the bake overflows;
+   finite HDR radiance below it is kept) -> 512^2 float cubemap (bilinear equirect lookup per face texel), then a
    6-level box-filtered mip chain, all integrated unclipped and stored as RGBA16F clamped to [0, 65504] last. Faces are independent, so the baker uses `job_system::parallel_for` over
    faces when a job system is available and loops inline otherwise; the output is bit-identical either way. The
    bake's own arithmetic is the same on every machine; a JPEG XL source may not be (3.13 item 6).
@@ -379,9 +406,35 @@ null device produces identical draw lists and stats because nothing depends on G
 ### 3.7 GTAO
 Half resolution. Per pixel: view position from reverse-Z depth, normal from `view_normals`, 2 slice
 directions rotated by the 4x4 interleaved pattern (16-frame cycle), 4 horizon steps per side with
-world radius `ssao.radius` (default 1.0 m) projected and clamped to 128 px, thickness heuristic 0.5,
-cosine-weighted visibility integral, `pow(ao, ssao.intensity)`. Blur: 4-tap depth-aware per axis.
-Forward shader upsamples with 4 bilinear taps weighted by depth proximity.
+world radius `ssao.radius` (default 1.0 m) projected and clamped to 128 px, thickness heuristic
+`ssao.thickness` (default 0.5), cosine-weighted visibility integral, `pow(ao, ssao.intensity)`. Blur: 4-tap
+depth-aware per axis. Forward shader upsamples with 4 bilinear taps weighted by depth proximity.
+
+As built (2026-12-09). The estimator is `shared/gtao.hlsli`, kept in the subset `tests/renderer/hlsl_shim.h`
+maps, so `tests/renderer/test_gtao_reference.cpp` compiles the code the GPU runs and checks it on analytic depth.
+`ssao_gtao.hlsl` evaluates each AO texel at the full-resolution texel `2i + 1` on each axis, with that texel's own
+depth and normal.
+
+- Angles in a slice are measured from V (surface to camera) and are positive toward the slice's +direction. The
+  horizon found along +direction bounds the positive side, the one along -direction the negative side, and the
+  slice axis is unit length.
+- Each slice is weighted by `|V.z| / (1 - dot(V, d)^2)` for the view-space slice direction `d`: how far the slice
+  plane turns around V per radian of screen angle. Its mean over the screen angles is exactly 1, so an unoccluded
+  surface averages to 1 at the centre and the edges of the screen alike.
+- Each horizon sample is snapped to the centre of the depth texel it falls in, so the position rebuilt there is
+  that texel's own point. A sample fades toward the slice's tangent plane on its side with its distance (falloff
+  radius `radius * (1 + thickness)`), so a fading occluder lowers the horizon the same way at any viewing angle. A
+  step past the screen ends the search.
+- The visibility is not clamped to 1, only kept non-negative: a tilted unoccluded surface exceeds 1 in some
+  slices and falls below it in others. `ao_half` is `R16_FLOAT`.
+
+The blur reads 4 consecutive texels per axis (`i - 1` to `i + 2`), so the two passes cover every 4x4 block of the
+pattern once. At the texture's borders the window slides inward instead of repeating the border texel. Each tap's
+linear depth is compared with the depth the centre's surface has at that tap: device depth is affine in screen
+position on a plane, so the centre's device-depth gradient along the axis (taken from the side that changes less)
+predicts every tap of the same plane. The tolerance is 10 % of the centre's linear depth, so the taps of a floor
+receding steeply weigh alike. `ssao_blur_h` keeps the unclamped mean in `R16_FLOAT`; `ssao_blur_v` clamps it,
+applies `pow(ao, ssao.intensity)` (intensity 0 turns the term off) and writes `R8_UNORM`.
 
 ### 3.8 Exposure, bloom, tonemap
 Histogram over log2 luminance in `[-10, +16]` EV, 16x16 groups with groupshared atomics.
@@ -486,23 +539,48 @@ axes whose cartesian product is enumerated. Per permutation two custom commands 
 - SPIR-V (`CONJURE_RHI_VULKAN`), glslang default: `glslang -D -S <vert|frag|comp> -e <entry> -V
   --target-env vulkan1.2 --hlsl-iomap --auto-map-locations --shift-texture-binding 0
   --shift-sampler-binding 128 --shift-ubo-binding 256 --shift-uav-binding 384
-  --shift-ssbo-binding 0 -DCONJURE_VULKAN=1 -D<defines> -I<include dirs> --depfile <out>.d
-  -o <out>.spv` (`-g` in Debug, `-Os` otherwise). With `CONJURE_SPIRV_COMPILER=dxc` the equivalent
+  --shift-ssbo-binding 0 -DCONJURE_VULKAN=1 -DCONJURE_GLSLANG=1 -D<defines> -I<include dirs>
+  --depfile <out>.d -o <out>.spv` (`-g` in Debug; no optimisation flag in any configuration, because the
+  fetched glslang is built with `ENABLE_OPT OFF` and `-Os` fails with "optimizer not linked"; the driver
+  optimises the SPIR-V when it builds the pipeline). With `CONJURE_SPIRV_COMPILER=dxc` the equivalent
   is `dxc -spirv -fspv-target-env=vulkan1.2 -fvk-t-shift 0 all -fvk-s-shift 128 all -fvk-b-shift 256
   all -fvk-u-shift 384 all`.
 
 The shifts equal NVRHI's default `VulkanBindingOffsets` (t=0, s=128, b=256, u=384); read-only
 `StructuredBuffer` (SSBO class in glslang) shares the texture offset 0, which is where NVRHI binds
 `StructuredBuffer_SRV`. Register `spaceN` is descriptor set N (`registerSpaceIsDescriptorSet =
-true` everywhere). Push constants are declared as
-`CONJURE_PUSH_CONSTANTS cbuffer draw_constants : register(b1, space0)` where the macro expands to
-`[[vk::push_constant]]` under `CONJURE_VULKAN` and nothing under `CONJURE_D3D12`. NVRHI's Vulkan
-backend flips Y via a negative viewport height, so shaders never invert Y. Shaders are written to
-the HLSL 2018 subset both compilers accept: no templates, no wave intrinsics, no 16-bit types, no
-`enum class`. The function writes `index.json` entries
-`{ name, entry, stage, defines, dxil, spirv, sourceHash }` and makes `conjure_shaders` a dependency of
-`conjure_renderer` and its tests. Missing compilers: `dxc` from the Windows SDK or a fetched DXC
-release; `glslang` via FetchContent pinned to the last tag that ships the HLSL front-end.
+true` everywhere). NVRHI's Vulkan backend flips Y via a negative viewport height, so shaders never
+invert Y. Shaders are written to the HLSL 2018 subset both compilers accept: no templates, no wave
+intrinsics, no 16-bit types, no `enum class`. Three more rules hold for every shader (as built 2026-12-09,
+all in `shared/common.hlsli` or forced by the glslang build):
+
+- Matrices are read row by row. `common.hlsli` declares `#pragma pack_matrix(row_major)` when
+  `CONJURE_D3D12` or `CONJURE_VULKAN` is defined. The pragma must come before the first matrix declaration,
+  which is why every shader reaches its matrices through `common.hlsli`. dxc's `-Zpr` (on the DXIL and the
+  `dxc -spirv` command lines) already did this, so DXIL is unchanged. glslang has no
+  `-Zpr` and read every buffer matrix with HLSL's column-major default, the transpose of what D3D12 sees, so
+  every perspective vertex left the clip volume on Vulkan. The glm matrices are uploaded verbatim (column-major
+  memory), arrive transposed and transform as `mul(vector, matrix)` (2.5).
+- Push constants are declared as `CONJURE_PUSH_CONSTANTS(draw_constants, b1) { ... };`. The function-like
+  macro expands to `cbuffer name : register(slot, space0)` under `CONJURE_D3D12` (root constants through
+  NVRHI) and to `[[vk::push_constant]] cbuffer name` with no register under `CONJURE_VULKAN`: a push-constant
+  block has no descriptor binding, and `--hlsl-iomap` would give a registered block one, which SPIR-V for
+  Vulkan does not allow (VUID-StandaloneSpirv-DescriptorSet-06491).
+- No texture or sampler is passed to a function. Without its optimizer glslang stores such a parameter into a
+  function-local variable, which Vulkan SPIR-V does not allow (VUID-StandaloneSpirv-OpTypeImage-06924) and only
+  the optimizer's legalisation would remove. Shared code reaches its resources through functions the includer
+  defines instead (`shadows.hlsli`, 3.4). `CONJURE_GLSLANG`, defined on glslang's command line only, covers the
+  one read the sources still shape for glslang: `forward_pbr.hlsl` reads the shadow maps' stored depths through
+  a second declaration of the same binding (`[[vk::binding]]` with the slots `mesh_pass.hlsli` names). dxc
+  `-spirv` legalises on its own and compiles what D3D12 does.
+
+`tests/renderer/test_shader_asset.cpp` scans every SPIR-V blob of the built index for the three: no matrix
+member decorated `RowMajor` (SPIR-V names HLSL's row-by-row layout `ColMajor`), no `Binding` or `DescriptorSet`
+on a push-constant variable, and no store through a pointer to an image, a sampler or a sampled image.
+
+The function writes `index.json` entries `{ name, entry, stage, defines, dxil, spirv, sourceHash }` and makes
+`conjure_shaders` a dependency of `conjure_renderer` and its tests. Missing compilers: `dxc` from the Windows
+SDK or a fetched DXC release; `glslang` via FetchContent pinned to the last tag that ships the HLSL front-end.
 
 The `SHADERS` list of `engine/shaders/CMakeLists.txt` says what is compiled. What the renderer loads is
 the second and last list, `shader_asset`'s built-in table (R18): one `shader_program_desc` per program
@@ -519,8 +597,35 @@ a table entry nothing resolves fails `test_pipeline_cache` (sweep-2026-11-12 F39
 `detail::decode_rgba8` and `detail::decode_hdr_rgb` are the only decoders of source images; `texture_asset::decode`,
 the texture importer, glTF images and `equirect_image::decode_hdr` all go through them. A file is routed by its
 signature, never its name: JPEG XL (ISO/IEC 18181; `JxlSignatureCheck`, codestream `FF 0A` or the container's
-signature box) goes to libjxl, everything else to stb_image (PNG, JPEG, TGA, BMP, GIF, Radiance `.hdr`). The JPEG XL
-path (`conjure/renderer/jpeg_xl.h` for the public encoder and signature check):
+signature box) goes to libjxl, a Radiance `.hdr` (a first line `#?RADIANCE` or `#?RGBE`, the test stb_image
+applies) to the engine's own reader in `image_loader.cpp`, everything else to stb_image (PNG, JPEG, TGA, BMP, GIF).
+
+The Radiance reader (as built 2026-12-09) replaces stb_image's because GCC 15 at `-O2` and above miscompiles the
+flat-scanline loop of `stbi__hdr_load`: jump threading leaves the loop after the first row, so an uncompressed
+file decoded to its first row followed by uninitialised memory, and two bakes of one file differed. The reader
+takes the header and scanline formats stb_image takes and converts the
+same way (mantissa x 2^(exponent - 136), black for exponent 0; every product is exact in a float), so a file
+stb_image read correctly decodes to the same floats on every platform:
+
+- The header lines up to the first empty one must include `FORMAT=32-bit_rle_rgbe`; the others (comments,
+  `EXPOSURE`, ...) are skipped. The resolution line must be `-Y <height> +X <width>`, the only orientation
+  stb_image reads.
+- Each scanline is run-length or flat, decided per scanline as Radiance's own reader does. stb_image reads every
+  later scanline as flat once the first one is (at widths 8 to 32767), so it mangles a file that mixes both; the
+  one difference is a later flat scanline that starts with the non-normalised pixel `2, 2, <128`, which this
+  reader takes as a run-length marker.
+- The size limit (`texture_asset::MAX_DIMENSION`, `INVALID_ARGUMENT`) and a data-size floor (the fewest bytes the
+  scanlines of that width can take, else `DECODE_FAILED`) are checked before the pixels are allocated.
+- A truncated file, a run-length scanline of another width and a run that is empty or longer than its scanline
+  fail with `DECODE_FAILED`, instead of being read past the end or filled with unread bytes.
+- `decode_rgba8` reduces the floats as stb_image reduces HDR: each channel to the power 1/2.2, times 255,
+  rounded half up and clamped, alpha opaque.
+
+stb_image still decodes the other formats here, and `core::image::load_png` (golden images, editor icons) decodes
+through it too, but that function refuses data without the PNG signature, so no engine path hands a Radiance file
+to stb_image. Its HDR loader is still compiled (`third_party/src/stb_impl.c` does not define `STBI_NO_HDR`).
+
+The JPEG XL path (`conjure/renderer/jpeg_xl.h` for the public encoder and signature check):
 
 1. Before any frame is decoded (`INVALID_ARGUMENT`; input above 2 GiB is refused first, as for stb): the basic info
    against `texture_asset::MAX_DIMENSION` and at most 16 extra channels, and every layer against `MAX_DIMENSION` in a
@@ -1005,7 +1110,7 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 
 | Situation | Behaviour |
 |---|---|
-| Backend not compiled in / API refuses | `device::create` -> `error::UNSUPPORTED` / `error::DEVICE_CREATION_FAILED` with the backend message; engine tries the next backend, then `NULL_DEVICE` in headless mode. |
+| Backend not compiled in / API refuses | `device::create` -> `error::UNSUPPORTED` / `error::DEVICE_CREATION_FAILED` with the backend message; engine tries the next backend, then `NULL_DEVICE` in headless mode. On Vulkan the API also refuses when no device offers Vulkan 1.3 with `dynamicRendering` and `synchronization2`, or the driver withholds a recording entry point (R27). |
 | Device removed (`DXGI_ERROR_DEVICE_REMOVED`, `VK_ERROR_DEVICE_LOST`, NVRHI `Fatal` message) | `device::is_lost()` becomes true; `swapchain::present` / `renderer::render` return `rhi_error::DEVICE_LOST`; the engine logs, calls `renderer::on_device_lost()` (recording stops, GPU mirrors dropped) and quits with `exit_code::DEVICE_LOST`. Device recreation and re-upload is a v2 item (R8, `06_engine_loop.md` 6). |
 | Missing shader / permutation / pipeline creation failure | `renderer::create` fails with `error::SHADER_NOT_FOUND` or `error::PIPELINE_CREATION_FAILED` naming the key. A program is looked up in `shader_asset`'s table and validated whole before one of its shaders is created (R18), so the key named is the first stage of that program the library's index lacks. Nothing is lazily created at frame time. |
 | glTF parse error, missing buffer, bad accessor, non-triangle topology | `gltf_importer::import` -> `error_code::PARSE_FAILURE` / `error_code::NOT_FOUND` / `error_code::UNSUPPORTED`; unknown extensions are `warnings`, never failures, and so is a mesh imported with `generateTangents = false` whose lit material has a normal texture (R20). |
@@ -1126,7 +1231,11 @@ reusable by game modules for their own compute shaders.
 rhi: `test_texture_format` (bytes per pixel and `is_depth/is_srgb` for every enumerator, NVRHI mapping round trip),
 `test_null_device` (create/destroy, capabilities, 100 execute/garbage-collect cycles, every resource type creatable, `is_lost` false),
 `test_device_lost` (injected `Fatal` message sets `is_lost`), `test_null_swapchain` (acquire cycles indices, present ok, resize to 0 rejected, back buffers non-null),
-`test_shader_library` (index parse, hit, unknown name/entry/defines -> `NOT_FOUND`, corrupt index -> `PARSE_FAILURE`, reload drops cache).
+`test_shader_library` (index parse, hit, unknown name/entry/defines -> `NOT_FOUND`, corrupt index -> `PARSE_FAILURE`, reload drops cache),
+`test_device` (also the Vulkan device rules of R27 on every platform: a headless device enables no `VK_KHR_swapchain`
+and a windowed one requires it, and the entry-point check names the first recording entry point the driver withheld),
+`test_swapchain` (where the Vulkan backend is compiled, a `[gpu]` case under `precondition::SOFTWARE_VULKAN_ADAPTER`
+records barriers, a clear, a render pass and a read-back on a CPU Vulkan device; R27).
 
 renderer: `test_camera` (reverse-Z near -> 1 and far -> 0 for perspective and ortho, aspect handling, frustum planes contain known points, viewport ray hits the expected world point),
 `test_render_scene_pair` (swap semantics, `allocate_meshes` from 8 jobs covers every slot exactly once, `clear` keeps capacity),
@@ -1141,15 +1250,32 @@ renderer: `test_camera` (reverse-Z near -> 1 and far -> 0 for perspective and or
 `test_texture_asset` (mip count, sRGB vs linear format, 1x1 edge, box filter of a checker is mid-grey in linear space, decode failure -> error, `.ctex` round trip),
 `test_jpeg_xl` (encoder round trips lossless and lossy, every pixel layout and sample type, a 16-bit file equal to the same 16-bit PNG, Display P3, linear and ICC files converted, all eight orientations, the first animation frame, premultiplied alpha divided out before conversion (grey included) and by libjxl, into integers or float scanlines, when nothing converts afterwards, 16-bit alpha next to 8-bit colour, which is rounded when converted, PQ and HLG in reference-white units (decoded, lossy, premultiplied, baked, as sRGB textures), NaN and infinite float samples made finite, truncated and corrupt files told apart, oversize images and layers, too many extra channels and an over-budget frame refused, the same refusal or decode near the memory limit on 0, 1, 2 and 8 workers, header-declared ICC and box sizes allocating nothing, the same bytes on 0, 1 and 8 workers, signature routing),
 `test_material_asset` (defaults equal glTF defaults, json round trip, texture flags from missing refs),
-`test_environment_asset` (CPU bake of a constant environment returns the radiance in SH band 0 and a constant prefiltered chain, two bakes are byte-identical, inline and 8-worker bakes are byte-identical, `.cenv` round trip, a 1e5 sun integrated unclipped, NaN, infinite and overflowing radiance baked finite),
+`test_environment_asset` (CPU bake of a constant environment returns the radiance in SH band 0 and a constant prefiltered chain, two bakes are byte-identical, inline and 8-worker bakes are byte-identical, `.cenv` round trip, a 1e5 sun integrated unclipped, NaN, infinite and overflowing radiance baked finite;
+Radiance files through the engine's reader (3.13): flat files at every width, the same file cooked twice and after a
+JPEG XL decode, run-length and flat scanlines mixed, `#?RGBE` and skipped header lines, malformed and oversized
+headers, truncated and corrupt scanlines, the 8-bit reduction),
 `test_gltf_importer` (fixtures: node tree, material factors, missing normals/tangents generated, `generateTangents = false` builds tangents from the normal and warns once per mesh with a lit normal-mapped material, also through the asset importer's settings, with `generateTangents = false` a primitive keeps the file's TANGENT when others of its mesh have none (the default generates them all from the UVs) unless the mesh's normals are generated (R20), strips triangulated, unsupported extension warns, missing buffer -> error, points -> `UNSUPPORTED`, 16-bit indices widened),
 `test_sprite_batcher` (sort by space/layer/order/texture, run count, pixel-space transform, cap at `MAX_SPRITES_PER_FRAME` dropping world sprites before screen sprites, the overflow WARN logged when the overflow starts and re-armed by a build within the cap or an empty one but not by `clear()`; R19),
 `test_warn_latch` (due when the condition starts, silent while it lasts, due again after it ended; one latch per view index, an index left alone keeps its state, an index of `MAX_VIEWS` or more asserts and changes nothing; R19),
 `test_debug_draw` (box emits 24 vertices, sphere/frustum counts, timed entries expire, concurrent append from 8 jobs),
 `test_tonemap_reference` (ACES/Reinhard/AgX monotonic, 0 -> 0, large input <= 1, Reinhard reaches 1 at the white point, `NONE` is identity below 1),
+`test_gtao_reference` (`shared/gtao.hlsli` compiled natively through `hlsl_shim.h` on analytic depth; R10, 3.7: a
+slice's visibility is the cosine integral between its own two horizons, horizons below the tangent plane count as the
+plane, the slice axis is unit length away from the screen centre, the slice weight is 1 on the view axis and averages
+to 1 over the screen angles, the search reads depth at texel centres and ends where it leaves the screen, a fading
+occluder lifts the horizon from the tangent plane, an open floor seen at a grazing angle averages to full visibility
+at the centre and the edges, the estimate is not clamped before the blur, a floor darkens toward its crease with a
+wall),
+`test_shadow_lookup_reference` (`shared/shadow_lookup.hlsli` compiled natively against the renderer's own face
+matrices from `shadows/local_light_projection.h`; 3.4: every direction projects inside the face picked for it, a point
+light's receiver reads the face that holds its normal-offset point, a filter tap past a face's edge or a cube corner
+reads the face that holds the tap's point, a spot's tap keeps its tile, a blocker read in another face is converted to
+the receiver's face, an atlas tap at a tile's edge stays half a texel inside it),
 `test_exposure_math` (EV100 <-> luminance, `exposure` formula, adaptation converges with up/down speeds),
 `test_pipeline_cache` (every graphics and compute variant resolves to a built-in program of `shader_asset` and its pipeline carries that program's stages, no built-in program is unused, a program with a missing stage is refused before any of its shaders is created, the loader's failure paths, binding-set key equality; R18),
-`test_shader_asset` (the table's programs, lookup by name and permutation, every program validates against the compiled index and the index holds nothing else but the rhi fullscreen-triangle pair, `validate` names the missing key),
+`test_shader_asset` (the table's programs, lookup by name and permutation, every program validates against the compiled index and the index holds nothing else but the rhi fullscreen-triangle pair, `validate` names the missing key,
+every built SPIR-V blob reads its matrices row by row, binds no push-constant block and stores no texture or sampler,
+3.12),
 `test_gpu_resource_cache` (upload from a worker thread resolves after one frame, stale generation -> fallback and one WARN, deferred release after `bufferCount + 1` frames),
 `test_renderer_null_frame` (10,000 instances, 64 lights, 4 shadowed: expected `passNames` in order, draw/instance counts, zero views is a no-op, `NO_POST_PROCESS` culls exposure/bloom, headless view targeting the swapchain is skipped),
 `test_renderer_failures` (missing shader -> `SHADER_NOT_FOUND` naming the key, `MAX_LIGHTS_PER_VIEW` clamp, device lost -> `DEVICE_LOST` and no further recording; R19: view and light overflows warn when they start and not when their count changes, an unknown render target warns once per view index, `spritesDropped` counts every frame),
@@ -1161,6 +1287,14 @@ The renderer tests' null device runs under NVRHI's validation layer (`renderer_t
 holding a `log_capture`. The allocation gates (`null_frame` frames 3 to 10 and extraction, the rebuilt render
 graph, the timer ring) use the raw null device (`make_raw_device`, `make_raw_headless_renderer`) so they measure
 the renderer, not the validation layer's own bookkeeping (sweep-2026-11-12 F171).
+
+The `[gpu]` cases of `test_renderer_gpu` pin the as-built GTAO and local-light lookup on WARP (3.4, 3.7): the AO
+view of a floor seen from eye height is white in the open, dark at a wall's foot and even out to the screen's
+edges, intensity 0 turns the term off, and a point light's shadow on the floor is continuous across two cube edges
+under `HARD`, `PCF` and `PCSS`. Two cases under `precondition::SOFTWARE_VULKAN_ADAPTER` draw lit spheres in
+perspective and a cube's shadows under a sun, a spot and a point light on the CPU Vulkan device with the validation
+layer on (3.12, R27). They are registered only where the Vulkan backend is compiled (`#if CONJURE_RHI_VULKAN`), as
+the rhi recording case is, so a tree without Vulkan, such as the default Windows one, neither runs nor skips them.
 
 benchmarks (`tests/benchmarks`): `bench_culling_10k`, `bench_draw_list_10k` (< 2 ms cull + sort + batch),
 `bench_render_graph_compile`, `bench_render_null_frame` (full `render()` CPU time for the 10k scene, target < 3 ms).

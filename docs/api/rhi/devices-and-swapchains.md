@@ -113,7 +113,7 @@ Fill a `device_desc` and call `device::create()`. The description is kept verbat
 | `enableGpuValidation` | `false` | D3D12 GPU-based validation; needs `enableDebugLayer` or the description is `INVALID_DESC` |
 | `adapterIndex` | `0` | index among the hardware adapters, fastest first; software adapters are not counted |
 | `preferSoftwareAdapter` | `false` | WARP on D3D12, a CPU driver on Vulkan: deterministic, GPU-free, for tests and CI |
-| `window` | headless | Vulkan only: picks the surface extensions for the window kind; ignored by D3D12 and the null device |
+| `window` | headless | Vulkan only: picks the surface extensions for the window kind, and only a device created with a window can create a swapchain; ignored by D3D12 and the null device |
 | `nullBackBufferTransferDestination` | `true` | null device only: `false` gives its swapchains back buffers that cannot be transfer destinations, like a Vulkan surface without `TRANSFER_DST`, so a test runs the render-pass path of whoever writes them (see [Testing without a GPU](#testing-without-a-gpu)) |
 | `nullMaxTextureDimension2d` | `16384` | null device only: the `maxTextureDimension2d` it reports, so a test can stand in for a GPU with a smaller limit (a Vulkan GPU at the 4096 minimum); it is only reported, and the null device does not refuse a larger texture; 0 is `INVALID_DESC` |
 
@@ -122,6 +122,12 @@ Fill a `device_desc` and call `device::create()`. The description is kept verbat
 `enableGpuValidation` without the debug layer, a null device with `nullMaxTextureDimension2d` 0) and
 `rhi_error::DEVICE_CREATION_FAILED` when the API refuses; the message quotes the API's reason, for example an
 adapter index past the last adapter.
+
+> [!IMPORTANT]
+> The Vulkan backend needs Vulkan 1.3: a loader and a device of 1.3 or later whose driver offers dynamic rendering
+> and synchronization2. Without one, `create()` fails with `DEVICE_CREATION_FAILED` and says what was missing.
+> On Vulkan, pass the window you will present to in `device_desc::window`. A device created headless has no
+> swapchain support, and `swapchain::create` on it fails with `SWAPCHAIN_CREATION_FAILED`.
 
 Once you have a device: `run_garbage_collection()` once per frame releases what finished command lists no
 longer need, `wait_idle()` blocks until the GPU is idle, the last present included (and marks the device lost

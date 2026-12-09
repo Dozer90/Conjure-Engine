@@ -96,7 +96,8 @@ engine/src/rhi/
   texture_format.cpp, texture_format_mapping.h   names, parsing, constexpr NVRHI mapping (static_assert round trip)
   backends/null/                   null_device, null_resources, null_command_list, null_swapchain
   backends/d3d12/                  device_d3d12, swapchain_d3d12 (DXGI + nvrhi::d3d12)
-  backends/vulkan/                 device_vulkan, swapchain_vulkan, vulkan_loader, vulkan_common.h
+  backends/vulkan/                 device_vulkan, swapchain_vulkan, vulkan_loader, vulkan_common.h,
+                                   vulkan_device_rules.h (header-only device rules, tested on every platform)
 ```
 
 ### 3.2 Device over `device_backend`
@@ -181,6 +182,25 @@ device), so nothing links against the Vulkan loader and a machine without it fai
 `DEVICE_CREATION_FAILED` naming the libraries tried. `device_vulkan.cpp` builds instance (surface extensions
 chosen from `device_desc::window.kind`), physical device, device and queues over `nvrhi::vulkan::createDevice`.
 
+Vulkan 1.3 is the floor. NVRHI records every command list with the 1.3 core commands `vkCmdPipelineBarrier2` and
+`vkCmdBeginRendering` / `vkCmdEndRendering`, and builds its graphics pipelines with no render pass. A driver
+returns 1.3 commands only to an instance that asked for 1.3; a spec-conforming driver such as Mesa's returns no
+pointer for a core command above the instance's version, and the first barrier would call a null dispatcher slot.
+One constant, `REQUIRED_API_VERSION`, drives the loader check, the instance's `apiVersion` and the physical-device
+filter. Device creation runs these steps:
+
+| Step | Rule |
+|---|---|
+| Loader | `vkEnumerateInstanceVersion` must exist and report 1.3 or later, else `DEVICE_CREATION_FAILED` |
+| Instance | `VkApplicationInfo::apiVersion` is 1.3 |
+| Physical device | a candidate reports API 1.3 or later, has a queue family with graphics and compute, and offers `timelineSemaphore` (NVRHI's queues wait on timeline semaphores), `dynamicRendering` and `synchronization2`. CPU devices are candidates only when `preferSoftwareAdapter` is set, and then the only ones; candidates rank discrete, integrated, virtual, then any other type |
+| Features | `timelineSemaphore`, `dynamicRendering` and `synchronization2` are enabled, beside the descriptor-indexing and buffer-device-address features the device offers |
+| Extensions | `select_device_extensions` in `vulkan_device_rules.h`: `VK_KHR_swapchain` for a device created with a window only (the instance enables `VK_KHR_surface`, which the swapchain extension requires, for a window only), `VK_KHR_portability_subset` whenever offered (mandatory on MoltenVK), `VK_EXT_debug_marker` when offered and the debug layer is on. A windowed device without `VK_KHR_swapchain` is `DEVICE_CREATION_FAILED` |
+| Entry points | after `vkCreateDevice` and the dispatcher's device stage, `first_missing_entry_point` checks `vkCmdPipelineBarrier2`, `vkCmdBeginRendering` and `vkCmdEndRendering`; the first one the dispatcher holds null destroys the device and fails creation with `DEVICE_CREATION_FAILED` naming it |
+
+`swapchain::create` on a Vulkan device created headless is `SWAPCHAIN_CREATION_FAILED`: create the device with the
+window it presents to. The SPIR-V the shader build writes still targets `vulkan1.2`, which a 1.3 device accepts.
+
 ### 3.7 Shader library
 
 `shader_library.cpp` parses `index.json` with `core::json`: `version` must be 1, `shaders` an array, every
@@ -227,13 +247,37 @@ an empty element) and registers one custom command per blob. The blob stem is
 | Column | Compiler and flags |
 |---|---|
 | DXIL (`CONJURE_RHI_D3D12`) | `dxc -T <vs|ps|cs>_6_5 -E <entry> -HV 2018 -Zpr -WX -D CONJURE_D3D12=1 -D<defines> -I <dirs> -Fo <out>.dxil`; `-Zi -Qembed_debug` outside Distribution, `-O3` in it |
-| SPIR-V, glslang (default) | `glslang -D -S <vert|frag|comp> -e <entry> -V --target-env vulkan1.2 --hlsl-iomap --auto-map-locations --shift-texture-binding 0 --shift-sampler-binding 128 --shift-ubo-binding 256 --shift-uav-binding 384 --shift-ssbo-binding 0 -DCONJURE_VULKAN=1 ... -o <out>.spv`; `-g` in Debug, `-Os` otherwise |
+| SPIR-V, glslang (default) | `glslang -D -S <vert|frag|comp> -e <entry> -V --target-env vulkan1.2 --hlsl-iomap --auto-map-locations --shift-texture-binding 0 --shift-sampler-binding 128 --shift-ubo-binding 256 --shift-uav-binding 384 --shift-ssbo-binding 0 -DCONJURE_VULKAN=1 -DCONJURE_GLSLANG=1 ... -o <out>.spv`; `-g` in Debug and no optimisation flag in any configuration: the fetched glslang is built with `ENABLE_OPT OFF`, so `-Os` would fail with "optimizer not linked", and the driver optimises the SPIR-V when it builds the pipeline |
 | SPIR-V, `CONJURE_SPIRV_COMPILER=dxc` | `dxc -spirv -fspv-target-env=vulkan1.2 -fvk-t-shift 0 all -fvk-s-shift 128 all -fvk-b-shift 256 all -fvk-u-shift 384 all ...` |
 
 The shifts equal NVRHI's default `VulkanBindingOffsets`; read-only `StructuredBuffer` (SSBO class in
 glslang) shares offset 0 with textures, which is where NVRHI binds `StructuredBuffer_SRV`. Configuration
 flags are one generator expression per flag with `COMMAND_EXPAND_LISTS`, because a `;` inside one expression
 would be split before evaluation.
+
+The glslang build needs three things from the shader sources, so that the DXIL and SPIR-V blobs read their
+resources alike. The first two live in `engine/shaders/shared/common.hlsli`, and the
+[Shaders](../../api/rhi/shaders.md#writing-hlsl-that-compiles-on-every-backend) page shows how a shader uses them:
+
+- **Matrix layout.** glslang has no counterpart of dxc's `-Zpr`, and would read every buffer matrix with HLSL's
+  column-major default, the transpose of what D3D12 sees. `common.hlsli` declares
+  `#pragma pack_matrix(row_major)` when `CONJURE_D3D12` or `CONJURE_VULKAN` is defined, before any matrix is
+  declared, so both blob sets read matrices row by row. The DXIL build still passes `-Zpr`, and its output is
+  unchanged.
+- **Push constants.** `CONJURE_PUSH_CONSTANTS(name, slot)` is a function-like macro. Under `CONJURE_D3D12` it is
+  `cbuffer name : register(slot, space0)`, root constants through NVRHI. Under `CONJURE_VULKAN` it is
+  `[[vk::push_constant]] cbuffer name` with no register: a push-constant block has no descriptor binding, and
+  `--hlsl-iomap` would give a registered block one, which SPIR-V for Vulkan does not allow.
+- **No optimizer.** Without its optimizer glslang cannot legalise HLSL: a texture or sampler passed to a function
+  becomes a store into a function-local variable, which Vulkan refuses. Shared headers therefore reach their
+  resources through functions the including shader defines (`shadows.hlsli` reads the shadow maps through four
+  such hooks). The glslang command alone defines `CONJURE_GLSLANG`, for the one read the sources still shape for
+  it: `forward_pbr.hlsl` reads the shadow maps' stored depths through a second declaration of the same binding.
+  `dxc -spirv` legalises on its own.
+
+`tests/renderer/test_shader_asset.cpp` scans every SPIR-V blob of the built index for all three: matrices laid
+out as the DXIL build reads them, no descriptor binding on a push-constant block and no texture or sampler stored
+into a variable.
 
 Compilers: `dxc` through `CONJURE_DXC_EXECUTABLE`, then the newest Windows SDK (`Windows Kits/10/bin/<version>/x64`
 from the registry root, Program Files and `CMAKE_WINDOWS_KITS_10_DIR`), the Vulkan SDK and `PATH`; `glslang`
@@ -276,8 +320,8 @@ and `conjure_renderer` depend on it.
 |---|---|---|
 | Backend not compiled | `core::error_code::UNSUPPORTED` | `device::create` |
 | Out-of-range backend, `enableGpuValidation` without debug layer, zero swapchain size, buffer count outside 2..16, non-presentable format, window kind the backend cannot present to | `rhi_error::INVALID_DESC` (message names the field) | `device::create`, `swapchain::create`, `resize` |
-| API refuses the device (no adapter at `adapterIndex`, no Vulkan loader) | `rhi_error::DEVICE_CREATION_FAILED` with the API's text | `device::create` |
-| API refuses to create or resize the swapchain | `rhi_error::SWAPCHAIN_CREATION_FAILED` | `swapchain::create`, `resize` |
+| API refuses the device (no adapter at `adapterIndex`, no Vulkan loader, no Vulkan 1.3 device with `dynamicRendering` and `synchronization2`, a windowed Vulkan device without `VK_KHR_swapchain`, a recording entry point the driver withheld) | `rhi_error::DEVICE_CREATION_FAILED` with the API's text or the missing name | `device::create` |
+| API refuses to create or resize the swapchain, or a Vulkan device created without a window is asked for one | `rhi_error::SWAPCHAIN_CREATION_FAILED` | `swapchain::create`, `resize` |
 | Device removed, `Fatal` message, failed `waitForIdle` | `rhi_error::DEVICE_LOST`; `is_lost()` sticky | every swapchain call afterwards |
 | Surface changed or empty (Vulkan), or a failed resize left no back buffers (every backend) | `rhi_error::OUT_OF_DATE` | `acquire`, `present`, `resize` |
 | Acquire or present refused for another reason (`DXGI_ERROR_INVALID_CALL`, unexpected `VkResult`) | `rhi_error::PRESENT_FAILED` | `present`, `acquire` |
@@ -290,13 +334,13 @@ Programmer errors (a null pointer, use after `reload()`) assert; nothing throws.
 
 | Item | State |
 |---|---|
-| Vulkan at run time | compile-checked only (Windows CI builds with `CONJURE_RHI_VULKAN=OFF`); unverified until it runs on lavapipe in CI. Treat every Vulkan behaviour in section 4 as the intended contract, not a proven one |
+| Vulkan at run time | device creation and command recording run on a CPU driver (Mesa's lavapipe) in `conjure_rhi_tests`, the renderer's `[gpu]` cases and the golden tests; the swapchain path is still compile-checked only (Windows CI builds with `CONJURE_RHI_VULKAN=OFF`). Treat every Vulkan swapchain behaviour above as the intended contract, not a proven one |
 | macOS surfaces | `COCOA` handles are `INVALID_DESC` on Vulkan until a `VK_EXT_metal_surface` / MoltenVK path exists |
 | Device-loss recovery | v1 marks the device lost and the engine quits; recreating device, swapchain and GPU mirrors is a v2 item |
 | Block-compressed formats | `BC1_SRGB`, `BC5_UNORM`, `BC7_SRGB` are reserved; nothing produces them until the cook step |
 | Style exceptions | the NVRHI header includes in the four null-device tests need a `third_party_in_tests` section in `tools/style_exceptions.json` |
 | glslang HLSL front-end | deprecated upstream; the pinned tag keeps it, `CONJURE_SPIRV_COMPILER=dxc` is the exit |
-| Skip accounting | `tools/ctest_check_skips.py` flags a *Not Run* outside the allow-list in CI; the `SOFTWARE_GPU_ADAPTER` cases carry no label, so a machine that silently skips every `[gpu]` case is flagged only through the JUnit report |
+| Skip accounting | `tools/ctest_check_skips.py` flags a *Not Run* outside the allow-list in CI; the `SOFTWARE_GPU_ADAPTER` and `SOFTWARE_VULKAN_ADAPTER` cases carry no label, so a machine that silently skips every `[gpu]` case is flagged only through the JUnit report |
 
 ### Related
 
@@ -333,13 +377,15 @@ safe from any thread because NVRHI's validation layer and the drivers call it fr
 `tests/rhi/` builds `conjure_rhi_tests` with `conjure_add_test_module(rhi ... DEPS conjure::thirdparty::nvrhi)`:
 one `test_<header>.cpp` per public header plus the topic files (`test_null_device.cpp`,
 `test_device_lost.cpp`, `test_null_swapchain.cpp`, `test_shader_library.cpp`). `rhi_test_support.h` provides
-`null_device_desc()`, `software_device_desc()` (D3D12 + `preferSoftwareAdapter`), `make_null_device()`,
-`make_software_device()`, `small_swapchain_desc()` and `headless_window()`.
+`null_device_desc()`, `software_device_desc()` (D3D12 + `preferSoftwareAdapter`), `software_vulkan_device_desc()`
+(Vulkan + `preferSoftwareAdapter`), `make_null_device()`, `make_software_device()`,
+`make_software_vulkan_device()`, `small_swapchain_desc()` and `headless_window()`.
 
 | Aspect | How |
 |---|---|
 | GPU-free default | every case runs on the null device; `conjure_rhi_tests` is green on every CI platform |
 | `[gpu]` cases | start with `CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER)`; `rhi_test_support.cpp` installs the probe from a static initialiser (tries WARP once per process, console muted) so they skip with exit 77 where no software adapter or no D3D12 backend exists ([Testing and Benchmarks](../development/testing-and-benchmarks.md) section 6). They create a WARP device, clear and present a headless composition swapchain for six frames, resize it, force a failed resize (32768 x 32768, past the D3D12 limit) to check `OUT_OF_DATE` until the next resize succeeds, and open the built index to check the DXIL column is selected |
+| Vulkan on a CPU driver | where the Vulkan backend is compiled, `test_swapchain.cpp` holds a `[gpu]` case under `precondition::SOFTWARE_VULKAN_ADAPTER` (probe in `rhi_test_support.cpp`: one CPU Vulkan device per process, console muted; Mesa's lavapipe, which `VK_DRIVER_FILES` can select). It records barriers, a clear, a render pass with the fullscreen triangle and a read-back, which crashed at the first barrier under a 1.2 instance. It skips where the loader finds no CPU driver and is not compiled on Windows, where Vulkan is off. `test_device.cpp` runs the header-only rules of `vulkan_device_rules.h` on every platform: the extension choice for headless and windowed devices, and the entry-point check naming the first entry point the driver withheld |
 | Shader pipeline | `add_dependencies(conjure_rhi_tests conjure_shaders)`; `test_shader_library.cpp` opens the real `index.json` from `CONJURE_TEST_SHADER_DIR` and checks the blob magic (`DXBC` or `0x07230203`); every other case writes its own index into a `temp_directory` |
 | NVRHI in tests | `test_null_device.cpp`, `test_null_swapchain.cpp`, `test_device_lost.cpp` and `test_swapchain.cpp` include `<nvrhi/nvrhi.h>` because the null device is an `nvrhi::IDevice` reachable only through `native_device()`: the sanctioned exception to "no third-party headers in tests", to be listed in `tools/style_exceptions.json` once a `third_party_in_tests` section exists |
 | Null-device switches and probes | `test_null_swapchain.cpp` checks that back buffers take transfers by default and that, with `nullBackBufferTransferDestination = false`, `back_buffer_transfer_destination()` stays false across a resize and every transfer into a back buffer logs an error naming the operation while other textures take theirs quietly; `test_device.cpp` checks the reported `nullMaxTextureDimension2d` and `INVALID_DESC` for 0; `test_null_device.cpp` and `test_null_device_stats.cpp` check `lastTextureClearColour` and `lastPushConstants`, their zero defaults and their reset |

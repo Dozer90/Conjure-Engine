@@ -37,7 +37,8 @@ engine/src/rhi/
   texture_format.cpp, texture_format_mapping.h   names, parsing and the constexpr NVRHI mapping
   backends/null/                   null_device, null_resources, null_command_list, null_swapchain
   backends/d3d12/                  device_d3d12, swapchain_d3d12 (DXGI + nvrhi::d3d12)
-  backends/vulkan/                 device_vulkan, swapchain_vulkan, vulkan_loader (compile-only on Windows CI)
+  backends/vulkan/                 device_vulkan, swapchain_vulkan, vulkan_loader (compile-only on Windows CI),
+                                   vulkan_device_rules.h (header-only device rules, tested on every platform)
 engine/shaders/                    fullscreen_triangle.hlsl, shared/common.hlsli, CMakeLists.txt (conjure_shaders; added by
                                    engine/CMakeLists.txt when CONJURE_WITH_RENDERER, independent of this module)
 cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderIndex.cmake writes index.json at build time

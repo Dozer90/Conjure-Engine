@@ -28,7 +28,7 @@ A device runs on one of three backends; the engine picks the first compiled one 
 | Backend | `graphics_backend` | Compiled when | Use |
 |---|---|---|---|
 | Direct3D 12 | `D3D12` | Windows, `CONJURE_RHI_D3D12` (on by default) | shipping on Windows; `preferSoftwareAdapter` gives WARP for tests |
-| Vulkan | `VULKAN` | `CONJURE_RHI_VULKAN` (on by default off Windows) | Linux, macOS through MoltenVK |
+| Vulkan | `VULKAN` | `CONJURE_RHI_VULKAN` (on by default off Windows) | Linux, macOS through MoltenVK; needs a Vulkan 1.3 driver |
 | Null | `NULL_DEVICE` | always | tests and headless tools: a complete device that records what you asked of it and draws nothing |
 
 Asking for a backend that is not compiled in fails with `core::error_code::UNSUPPORTED`; everything else the

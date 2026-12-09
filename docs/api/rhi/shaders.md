@@ -134,7 +134,7 @@ The same HLSL source compiles to DXIL with `dxc` and to SPIR-V with `glslang`, s
 ```hlsl
 #include "common.hlsli"
 
-CONJURE_PUSH_CONSTANTS cbuffer draw_constants : register(b1, space0) {
+CONJURE_PUSH_CONSTANTS(draw_constants, b1) {
     float4 gColour;
 };
 
@@ -145,10 +145,19 @@ float4 ps_main(float4 position : SV_Position) : SV_Target0 {
 
 | Convention | Why |
 |---|---|
-| `CONJURE_PUSH_CONSTANTS cbuffer ... : register(b1, space0)` | expands to `[[vk::push_constant]]` under `CONJURE_VULKAN` and to nothing under `CONJURE_D3D12`, so one declaration is root constants on D3D12 and a push-constant block on Vulkan |
+| `#include "common.hlsli"` before any matrix | it sets the matrix layout for both backends (below), and that only works before the first matrix is declared |
+| `CONJURE_PUSH_CONSTANTS(name, slot) { ... };` | one declaration for push constants: a constant buffer in register `slot` of space 0 on D3D12 (root constants), a push-constant block on Vulkan. The Vulkan block gets no register, because a push-constant block has no descriptor binding |
+| `mul(vector, matrix)` | every matrix in a constant or structured buffer is read row by row on both backends. A column-major matrix uploaded as it is (glm's) arrives transposed, so multiply the vector on the left |
+| Textures and samplers stay global | do not pass a texture or a sampler to a function. The SPIR-V build cannot remove such a parameter, and Vulkan refuses the result. A shared header asks the shader that includes it for a function that does the read, as `shadows.hlsli` does |
 | `register(tN, spaceS)`, `register(bN, spaceS)` | register space `S` is descriptor set `S` on Vulkan; the SPIR-V build shifts bindings so NVRHI finds them without per-shader tables |
-| `CONJURE_D3D12` / `CONJURE_VULKAN` | defined as 1 by the matching build; branch on them only for API differences |
+| `CONJURE_D3D12` / `CONJURE_VULKAN` | defined as 1 by the matching build; branch on them only for API differences. `CONJURE_GLSLANG` is defined only when glslang compiles the SPIR-V, for the rare read that must be shaped for it |
 | No Y flip | NVRHI's Vulkan backend flips Y through the viewport; clip-space code is shared |
+
+> [!WARNING]
+> A shader that declares a matrix before it includes `common.hlsli` reads that matrix transposed on Vulkan only.
+> The D3D12 build passes the same layout on the command line, so the mistake shows on one backend and not the
+> other. The engine's tests scan only the engine's own SPIR-V blobs for this, so run your module's shaders on
+> Vulkan as well.
 
 ## The index and the blob columns
 
@@ -173,7 +182,7 @@ is for the build's incremental rebuilds; `shader_library` ignores it. When
 | Device backend | Column used | Blob format |
 |---|---|---|
 | D3D12 | `dxil` | DXIL container (starts with `DXBC`), built by `dxc` with `-T vs_6_5` / `ps_6_5` / `cs_6_5` |
-| Vulkan | `spirv` | SPIR-V for `vulkan1.2`, built by `glslang` (or `dxc -spirv` with `CONJURE_SPIRV_COMPILER=dxc`) |
+| Vulkan | `spirv` | SPIR-V for `vulkan1.2`, built by `glslang` (or `dxc -spirv` with `CONJURE_SPIRV_COMPILER=dxc`); the device itself needs Vulkan 1.3 ([Devices and swapchains](devices-and-swapchains.md#creating-a-device)) |
 | Null | `dxil`, else `spirv` | whichever exists; the null device checks that a blob is non-empty and never parses it |
 
 `entry_count()` is the number of entries in the index including those without a blob for this backend;

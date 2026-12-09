@@ -10,7 +10,8 @@ Design: `docs/design/02_renderer.md`; cross-area decisions: `docs/design/09_cros
 
 Public: `conjure::core`, `conjure::rhi`, `conjure::assets`. Never `ecs` or `scene` (R7): the
 components in `components.h` are plain reflected structs the engine registers.
-Private: NVRHI (through `rhi::device::native_device()`), cgltf, stb (image and HDR decoding), libjxl
+Private: NVRHI (through `rhi::device::native_device()`), cgltf, stb (PNG, JPEG, TGA, BMP and GIF decoding;
+Radiance `.hdr` files have the engine's own reader, see "Image decoding and JPEG XL"), libjxl
 (`conjure::thirdparty::jxl`: JPEG XL decoding and encoding, every configuration) and Dear ImGui (only with
 `CONJURE_BUILD_EDITOR`, never in Distribution).
 
@@ -189,7 +190,36 @@ Conventions: reverse-Z everywhere (near = 1, far = 0, `GreaterOrEqual`), classic
 with `registerSpaceIsDescriptorSet`, a volatile constant buffer at `b0` and 16 bytes of push constants
 at `b1` in space 0 (32 for `imgui.hlsl`: `gpu::imgui_constants`, the display rectangle and a flags word,
 compared with the shader by `test_gpu_types.cpp`), the material set in space 1, matrices uploaded verbatim
-from glm and consumed with `mul(vector, matrix)` under `-Zpr`.
+from glm and consumed with `mul(vector, matrix)`.
+
+### Matrix layout and the SPIR-V build
+
+Every shader reads a matrix in a constant or structured buffer row by row, on D3D12 and Vulkan alike: HLSL row i
+is the i-th four floats of the memory, so a column-major glm matrix arrives transposed and `mul(vector, matrix)`
+equals glm's `matrix * vector`. `shared/common.hlsli` states it with `#pragma pack_matrix(row_major)` (under
+`CONJURE_D3D12` or `CONJURE_VULKAN`; the native reference tests define neither and hold no matrix). dxc also gets
+`-Zpr`, so DXIL is unchanged; glslang has no such switch and read every buffer matrix transposed before the
+pragma, which threw every perspective vertex out of the clip volume on Vulkan. The pragma must come before the
+first matrix declaration, which is why every shader reaches its matrices through `common.hlsli` (through
+`gpu_types.hlsli` for most). A new shader that declares a matrix before that include reads it transposed on
+Vulkan only.
+
+Two more rules come from the glslang build, which runs without its optimizer (cmake/ConjureShaders.cmake):
+
+- `CONJURE_PUSH_CONSTANTS(name, slot) { ... };` declares a push-constant block: a `cbuffer` in register `slot` of
+  space 0 on D3D12, `[[vk::push_constant]] cbuffer` with no register on Vulkan, where a bound push-constant
+  block is invalid SPIR-V.
+- A shared header takes no texture or sampler parameter; glslang would store it into a local variable that
+  Vulkan refuses. `shadows.hlsli` reads the shadow maps through four hooks `forward_pbr.hlsl` defines
+  (`shadow_cascade_compare`, `shadow_cascade_depth`, `shadow_atlas_compare`, `shadow_atlas_depth`), and the
+  glslang build alone (`CONJURE_GLSLANG`) reads the stored depths through a second declaration of each map's
+  binding, whose slots `mesh_pass.hlsli` names.
+
+`test_shader_asset.cpp` scans every SPIR-V blob of the built index for all three (no matrix member decorated
+`RowMajor`, which is SPIR-V's name for HLSL's column-by-column layout; no binding on a push-constant variable; no
+store of an image or sampler), and two `[gpu]` cases in `test_renderer_gpu.cpp` draw lit spheres and shadows on
+the software Vulkan adapter under the validation layer. Those two, and their validation-layer helper, are compiled
+only with the Vulkan backend (`#if CONJURE_RHI_VULKAN`), as the rhi recording case is.
 
 ### Display encoding
 
@@ -278,6 +308,20 @@ holding the id follows the resize.
   atlas tile across frames; without it the tile identity is a hash of the light's attributes.
 - The AO upsample is a 4-tap bilateral filter over the half-resolution AO and a half-resolution view
   depth the GTAO pass writes (`ao_depth_half`, bound at `t9` of the mesh view set).
+- The GTAO output (`ao_half`) and the horizontal blur (`ao_blurred_h`) are `R16_FLOAT` and hold the unclamped
+  visibility; only the vertical blur clamps the mean, applies `pow(ao, intensity)` and writes the `R8_UNORM`
+  term (R10 first named `R8_UNORM` as the output). A tilted unoccluded surface exceeds 1 in some rotations of the
+  pattern, so clamping before the blur's mean greyed it. The estimator itself (`shared/gtao.hlsli`: horizons on
+  their own sides, a unit slice axis, each slice weighted by how far it turns around V per radian of screen angle,
+  samples at depth texel centres, faded samples falling toward the slice's tangent plane) and the blur's sliding
+  window and predicted-depth weights are recorded in `02_renderer.md` 3.7.
+- A local light's shadow is read through `shared/shadow_lookup.hlsli`: a point light's face is picked from the
+  normal-offset point, PCF and PCSS taps that leave a face read the neighbouring face, blocker depths from a
+  neighbour are converted to the centre face, and atlas reads are inset half a texel (`02_renderer.md` 3.4). The
+  face matrices live in `shadows/local_light_projection.*`, shared by `renderer.cpp` and
+  `test_shadow_lookup_reference.cpp`. PCSS still steps about 9 to 12 cm past a cube-face edge.
+- Radiance `.hdr` files are decoded by the engine's own reader, not stb_image (see "Image decoding and JPEG XL";
+  `02_renderer.md` 3.13).
 - The exposure histogram meters the view's viewport rectangle only; its origin and size travel in
   the draw push constants.
 
@@ -285,8 +329,23 @@ holding the id follows the resize.
 
 `import/image_loader.cpp` holds the only two source-image decoders (`detail::decode_rgba8`, `detail::decode_hdr_rgb`);
 `texture_asset::decode`, the texture importer, glTF images and `equirect_image::decode_hdr` share them. They route by
-signature (`is_jpeg_xl`): JPEG XL to `import/jpeg_xl_decoder.cpp`, the rest to stb_image. Only the three
-`import/jpeg_xl_*.cpp` files include libjxl:
+signature: JPEG XL (`is_jpeg_xl`) to `import/jpeg_xl_decoder.cpp`, a Radiance file (`is_radiance`: a first line
+`#?RADIANCE` or `#?RGBE`, stb_image's own test) to `decode_radiance` in the same file, the rest to stb_image.
+
+The engine reads Radiance files itself because GCC 15 at `-O2` and above miscompiles stb_image's flat-scanline loop
+(jump threading leaves it after the first row): an uncompressed `.hdr` decoded to one row followed by uninitialised
+memory, and two bakes of the same file differed. `decode_radiance` takes the header and scanline formats stb_image
+takes and converts with the same exponent rule, so a file stb_image read correctly decodes to the same floats; it
+decides run-length or flat per scanline as Radiance does (stb_image keeps reading flat once the first scanline is);
+it checks `texture_asset::MAX_DIMENSION` and a data-size floor (`smallest_scanline` per row) before allocating; and
+it refuses truncated or corrupt scanlines with `DECODE_FAILED` instead of reading past the end. `decode_rgba8`
+reduces its floats as stb_image reduces HDR (`reduce_radiance`: gamma 1/2.2, rounded half up, opaque). stb_image's
+HDR loader is still compiled (`third_party/src/stb_impl.c`), but neither decoder nor `core::image::load_png` (PNG
+signature only) hands it a Radiance file. `test_environment_asset.cpp` covers flat files at every width, a file
+cooked twice and after a JPEG XL decode, mixed scanlines, header variants, malformed and oversized headers,
+truncated data and the 8-bit reduction.
+
+Only the three `import/jpeg_xl_*.cpp` files include libjxl:
 
 | File | Holds |
 | --- | --- |
@@ -339,10 +398,13 @@ using a refused texture rebind that slot to its fallback (white, flat normal or 
 
 `tests/renderer/` holds one file per public header plus the topic files of the design (`culling`,
 `draw_list_builder`, `cascade_builder`, `shadow_atlas_allocator`, `render_graph`, `transient_pool`,
-`gpu_types`, `tonemap_reference`, `exposure_math`, `pipeline_cache`, `gpu_resource_cache`,
-`warn_latch`, `display_encoding`, `renderer_null_frame`, `renderer_failures`, `renderer_gpu`). Everything
-runs on the null device; the
-`[gpu]` cases use WARP and skip without `precondition::SOFTWARE_GPU_ADAPTER`. Test glTF, PNG, HDR,
+`gpu_types`, `tonemap_reference`, `gtao_reference`, `shadow_lookup_reference`, `exposure_math`,
+`pipeline_cache`, `gpu_resource_cache`, `warn_latch`, `display_encoding`, `renderer_null_frame`,
+`renderer_failures`, `renderer_gpu`). Everything runs on the null device; the `[gpu]` cases use WARP and skip
+without `precondition::SOFTWARE_GPU_ADAPTER`, except those that name the software Vulkan adapter, which draw on
+the CPU Vulkan driver under the validation layer, skip without `precondition::SOFTWARE_VULKAN_ADAPTER` and are
+compiled only where the Vulkan backend is (`CONJURE_RHI_VULKAN`). The
+`*_reference` files compile the shared shader headers natively through `hlsl_shim.h`. Test glTF, PNG, HDR,
 JPEG XL and ICC inputs are generated in the tests (no binary assets): `test_jpeg_xl.cpp` writes every JPEG XL
 layout through the private encoder, a 16-bit PNG and ICC v2 profiles by hand. The allocation gates
 (`CONJURE_CHECK_NO_ALLOCATIONS`) live next to the code they pin: the whole frame and extraction plus
