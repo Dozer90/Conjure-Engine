@@ -2,6 +2,9 @@
 
 #include "editor_test_support.h"
 
+#include "conjure/testing/log_category.h"
+#include "conjure/testing/test_environment.h"
+
 #include "editor/kit/typography.h"
 #include "editor/kit/view_frame.h"
 #include "kit/golden/grid_sweeper_layout.h"
@@ -43,6 +46,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <optional>
@@ -54,8 +58,9 @@
 // The default layout as a whole (docs/design/04b_editor_widget_kit.md 3.16.10 items 3 and 5): the Grid Sweeper scene
 // the mockup shows (Cell (19) selected, play paused, four pins) in the editor's 1600 x 867 client area, with every
 // panel migrated in phases 1 to 4a in front of its node in turn, swept for stock ink in six themes at 100 and 150 %
-// with the data the phase 4a gaps filled shown, and compared structurally with the hand-written references of 3.16.3
-// in tests/editor/data/kit_mockup.
+// with the data the phase 4a gaps filled shown, and compared structurally with the references captured from the
+// owner-approved editor in tests/editor/data/kit_layout (editor UX round 2, section 0: no longer the hand-written ones
+// of 3.16.3).
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -405,8 +410,9 @@ namespace {
     /// What the data gaps of phase 4a (3.16.11) put on the default layout while play is paused with the fixture's
     /// pins: each console line's time first; the Persist table's pinned field before and after its edit (at 100 %:
     /// at 150 % the edit column cuts the runs after the value before) and who changed it, the fixture's commands
-    /// coming from a protocol client; the inspector's Layer slot, the prefab banner with its override count and
-    /// Revert beside Apply; the Scene view's stats chip with the frames' CPU time.
+    /// coming from a protocol client; the inspector's Layer row (editor UX round 2, item 13a), the prefab banner with
+    /// its override count and Revert beside Apply; the Scene view's stats chip with the frames' CPU time (shown only
+    /// with Info on, item 8: the sweep turns it on).
     /// </summary>
     void check_new_data(const kit::kit_context &kit, const kit_test::grid_sweeper_layout &session, f32 scale) {
         const std::vector<std::string> lines = texts_of(kit, kit::widget_kind::LOG_ROW);
@@ -437,18 +443,42 @@ namespace {
     }
 
     /*-----------------------------------------------------------------------*/
-    // The structural references
+    // The structural references (editor UX round 2, section 0: captured from the owner-approved editor's frame
+    // record into tests/editor/data/kit_layout, version 2; the mockup's hand-measured geometry is gone)
 
     /// <summary>
-    /// A rectangle given as [x, y, w, h] in a reference.
+    /// Finds the rectangle of a region a reference entry's "within" names that is not an entry matched before;
+    /// nullopt when there is none.
     /// </summary>
-    [[nodiscard]] kit::rect region_of(const core::json::value &value) {
-        REQUIRE(value.is_array());
-        REQUIRE(value.size() == 4);
-        return kit::rect::at(
-          math::vec2(value[0].as_f32(), value[1].as_f32()),
-          math::vec2(value[2].as_f32(), value[3].as_f32())
-        );
+    using region_lookup = std::function<std::optional<kit::rect>(std::string_view)>;
+
+    /// <summary>
+    /// Is handed each reference entry whose selector found an item: the entry's index in the reference's items, the
+    /// entry and the item.
+    /// </summary>
+    using entry_visitor = std::function<void(usize, const core::json::value &, const kit::record_item &)>;
+
+    /// <summary>
+    /// The rectangle keys an entry may give, in the order a reference writes them.
+    /// </summary>
+    constexpr std::array<std::string_view, 6> RECT_KEYS = {"x", "y", "w", "h", "right", "bottom"};
+
+    /// <summary>
+    /// The token keys an entry may give: the colour tokens it was filled, edged and written with, and its type role.
+    /// </summary>
+    constexpr std::array<std::string_view, 4> TOKEN_KEYS = {"fill", "line", "text", "role"};
+
+    /// <summary>
+    /// The rectangle the panel window registered as 'registry' ("###<registry>") took in the last frame; nullopt when
+    /// there is no such window.
+    /// </summary>
+    [[nodiscard]] std::optional<kit::rect> panel_window(std::string_view registry) {
+        const std::string name = "###" + std::string(registry);
+        const ImGuiWindow *window = ImGui::FindWindowByName(name.c_str());
+        if (window == nullptr) {
+            return std::nullopt;
+        }
+        return kit::rect::at(math::vec2(window->Pos.x, window->Pos.y), math::vec2(window->Size.x, window->Size.y));
     }
 
     [[nodiscard]] bool contains(const kit::rect &outer, const kit::rect &inner) noexcept {
@@ -458,25 +488,31 @@ namespace {
 
     /// <summary>
     /// The record item a reference entry's selector names: its kind and key, optionally the token it was filled or
-    /// written with, a region it lies in ("inside", or "within" an entry matched before), and which of the matches
-    /// ("nth", in the record's order). nullptr when there is none.
+    /// written with, a region it lies in ("within" an entry matched before, else the panel window 'windows' finds by
+    /// that name), and which of the matches ("nth", in the record's order). nullptr when there is none, or when
+    /// "within" names neither.
     /// </summary>
     [[nodiscard]] const kit::record_item *select(
       const kit::frame_record &record,
       const core::json::value &selector,
-      const std::map<std::string, kit::rect, std::less<>> &matched
+      const std::map<std::string, kit::rect, std::less<>> &matched,
+      const region_lookup &windows
     ) {
         const std::string_view kind = selector["kind"].as_string();
         const std::string_view key = selector["key"].as_string();
-        std::optional<kit::rect> inside = std::nullopt;
         if (selector.contains("inside")) {
-            inside = region_of(selector["inside"]);
+            // editor UX round 2, section 0: hand-measured regions are gone; an entry still holding one names its
+            // panel window with "within" instead, so it finds nothing rather than matching without its region.
+            return nullptr;
         }
         std::optional<kit::rect> within = std::nullopt;
         if (selector.contains("within")) {
-            const auto found = matched.find(selector["within"].as_string());
-            REQUIRE_MESSAGE(found != matched.end(), selector["within"].as_string());
-            within = found->second;
+            const std::string_view region = selector["within"].as_string();
+            const auto found = matched.find(region);
+            within = found != matched.end() ? std::optional<kit::rect>(found->second) : windows(region);
+            if (!within.has_value()) {
+                return nullptr;
+            }
         }
         const i64 nth = selector["nth"].as_i64(0);
         i64 seen = 0;
@@ -488,9 +524,6 @@ namespace {
                 continue;
             }
             if (selector.contains("text") && kit::to_string(item.text) != selector["text"].as_string()) {
-                continue;
-            }
-            if (inside.has_value() && !contains(*inside, item.bounds)) {
                 continue;
             }
             if (within.has_value() && !contains(*within, item.bounds)) {
@@ -505,51 +538,154 @@ namespace {
     }
 
     /// <summary>
-    /// Compares one edge or size of a reference rectangle, when the reference gives it, within the tolerance.
+    /// Matches a reference's entries against a frame record in order, handing each found item to 'visit'; returns
+    /// the names of the entries whose selector finds nothing.
     /// </summary>
-    void check_edge(const core::json::value &rect, std::string_view edge, f32 actual, f32 tolerance) {
-        if (!rect.contains(edge)) {
-            return;
+    [[nodiscard]] std::vector<std::string> match_entries(
+      const kit::frame_record &record,
+      const core::json::value &reference,
+      const region_lookup &windows,
+      const entry_visitor &visit
+    ) {
+        std::vector<std::string> missing = {};
+        std::map<std::string, kit::rect, std::less<>> matched = {};
+        usize index = 0;
+        for (const core::json::value entry : reference["items"]) {
+            const std::string_view name = entry["name"].as_string();
+            const kit::record_item *found = select(record, entry["select"], matched, windows);
+            if (found == nullptr) {
+                missing.emplace_back(name);
+            } else {
+                visit(index, entry, *found);
+                matched.emplace(std::string(name), found->bounds);
+            }
+            ++index;
         }
-        CAPTURE(edge);
-        CAPTURE(actual);
-        CHECK(std::abs(actual - rect[edge].as_f32()) <= tolerance);
+        return missing;
     }
 
     /// <summary>
-    /// Compares a recorded item with its reference entry: its rectangle within the file's tolerance, its tokens and
-    /// type role by name.
+    /// The edge or size of 'bounds' a rectangle key names (RECT_KEYS).
+    /// </summary>
+    [[nodiscard]] f32 edge_of(const kit::rect &bounds, std::string_view key) {
+        if (key == "x") {
+            return bounds.min.x;
+        }
+        if (key == "y") {
+            return bounds.min.y;
+        }
+        if (key == "w") {
+            return bounds.width();
+        }
+        if (key == "h") {
+            return bounds.height();
+        }
+        if (key == "right") {
+            return bounds.max.x;
+        }
+        REQUIRE(key == "bottom");
+        return bounds.max.y;
+    }
+
+    /// <summary>
+    /// The name of the token or type role of 'item' a token key names (TOKEN_KEYS).
+    /// </summary>
+    [[nodiscard]] std::string_view token_of(const kit::record_item &item, std::string_view key) {
+        if (key == "fill") {
+            return kit::to_string(item.fill);
+        }
+        if (key == "line") {
+            return kit::to_string(item.line);
+        }
+        if (key == "text") {
+            return kit::to_string(item.text);
+        }
+        REQUIRE(key == "role");
+        return kit::to_string(item.role);
+    }
+
+    /// <summary>
+    /// Compares a recorded item with its reference entry: each edge or size the entry gives within the file's
+    /// tolerance, each token and the type role it gives by name.
     /// </summary>
     void check_entry(const kit::record_item &item, const core::json::value &entry, f32 tolerance) {
-        if (entry.contains("rect")) {
-            const core::json::value rect = entry["rect"];
-            check_edge(rect, "x", item.bounds.min.x, tolerance);
-            check_edge(rect, "y", item.bounds.min.y, tolerance);
-            check_edge(rect, "w", item.bounds.width(), tolerance);
-            check_edge(rect, "h", item.bounds.height(), tolerance);
-            check_edge(rect, "right", item.bounds.max.x, tolerance);
-            check_edge(rect, "bottom", item.bounds.max.y, tolerance);
-        }
-        if (!entry.contains("tokens")) {
-            return;
+        const core::json::value rect = entry["rect"];
+        for (const std::string_view edge : RECT_KEYS) {
+            if (rect.contains(edge)) {
+                const f32 actual = edge_of(item.bounds, edge);
+                CAPTURE(edge);
+                CAPTURE(actual);
+                CHECK(std::abs(actual - rect[edge].as_f32()) <= tolerance);
+            }
         }
         const core::json::value tokens = entry["tokens"];
-        if (tokens.contains("fill")) {
-            CHECK(kit::to_string(item.fill) == tokens["fill"].as_string());
-        }
-        if (tokens.contains("line")) {
-            CHECK(kit::to_string(item.line) == tokens["line"].as_string());
-        }
-        if (tokens.contains("text")) {
-            CHECK(kit::to_string(item.text) == tokens["text"].as_string());
-        }
-        if (tokens.contains("role")) {
-            CHECK(kit::to_string(item.role) == tokens["role"].as_string());
+        for (const std::string_view token : TOKEN_KEYS) {
+            if (tokens.contains(token)) {
+                CAPTURE(token);
+                CHECK(token_of(item, token) == tokens[token].as_string());
+            }
         }
     }
 
+    /// <summary>
+    /// The capture mode (section 0): rewrites in 'reference' only the rect keys (RECT_KEYS) and token keys
+    /// (TOKEN_KEYS) each entry already has, from the item its selector finds in 'record'; names, selectors, notes and
+    /// every other member stay as they are, and no key is added. Returns the names of the entries whose selector
+    /// finds nothing, left unchanged: a person edits or removes such an entry, citing its spec item.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> capture_reference(
+      core::json::document &reference,
+      const kit::frame_record &record,
+      const region_lookup &windows
+    ) {
+        // Read from a copy: the pointers write into 'reference' while its entries are walked.
+        const core::json::document source = reference;
+        const auto rewrite = [&](usize index, const core::json::value &entry, const kit::record_item &item) {
+            const core::json::value rect = entry["rect"];
+            for (const std::string_view edge : RECT_KEYS) {
+                if (!rect.contains(edge)) {
+                    continue;
+                }
+                // Whole pixels stay integers, as a person writes them.
+                const f32 actual = edge_of(item.bounds, edge);
+                const std::string pointer = std::format("/items/{}/rect/{}", index, edge);
+                const bool whole = std::round(actual) == actual;
+                const bool written = whole ? reference.set_pointer(pointer, static_cast<i64>(actual))
+                                           : reference.set_pointer(pointer, actual);
+                REQUIRE_MESSAGE(written, pointer);
+            }
+            const core::json::value tokens = entry["tokens"];
+            for (const std::string_view token : TOKEN_KEYS) {
+                if (tokens.contains(token)) {
+                    const std::string pointer = std::format("/items/{}/tokens/{}", index, token);
+                    REQUIRE_MESSAGE(reference.set_pointer(pointer, token_of(item, token)), pointer);
+                }
+            }
+        };
+        return match_entries(record, source.root(), windows, rewrite);
+    }
+
+    /// <summary>
+    /// Writes a captured reference over its file as 4-space pretty JSON with a final newline, and logs one WARN
+    /// naming the file.
+    /// </summary>
+    void write_reference(const core::json::document &reference, const std::filesystem::path &file) {
+        const std::string text = reference.to_string(true);
+        REQUIRE_FALSE(text.empty());
+        std::ofstream output(file, std::ios::binary | std::ios::trunc);
+        REQUIRE(output.is_open());
+        output << text << '\n';
+        output.close();
+        REQUIRE_FALSE(output.fail());
+        CONJURE_LOG_WARN(
+          testing::LOG_TESTING,
+          "structural reference {} rewritten from the frame record (--conjure-update-golden)",
+          file.generic_string()
+        );
+    }
+
     [[nodiscard]] std::filesystem::path reference_file(std::string_view file) {
-        return editor_test::fixture_directory().parent_path() / "kit_mockup" / std::format("layout_{}.json", file);
+        return editor_test::fixture_directory().parent_path() / "kit_layout" / std::format("layout_{}.json", file);
     }
 #endif
 }
@@ -735,10 +871,13 @@ TEST_SUITE("editor/ui/default_layout") {
 #endif
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-    TEST_CASE("default_layout - the Grid Sweeper layout matches the mockup's structural references in six themes "
-      "[kit_conformance]") {
-        // 3.16.10 item 5: the frame record's rectangles within 1 px of 3.16.3 at 1600 x 867, fills and edges as token
-        // names, fonts as type roles; where the build departs from 3.16.3 on purpose the reference follows the ruling.
+    TEST_CASE("default_layout - the Grid Sweeper layout matches the approved editor's structural references in six "
+      "themes [kit_conformance]") {
+        // 3.16.10 item 5: the frame record's rectangles within 1 px of the references at 1600 x 867, fills and edges
+        // as token names, fonts as type roles. editor UX round 2, section 0: the references are the approved editor's
+        // (tests/editor/data/kit_layout, version 2), no longer the mockup's 3.16.3; with --conjure-update-golden the
+        // case captures them instead (capture_reference), run only from the build whose Midnight render the owner
+        // approved, never to make a failing run pass. They stay the six golden themes (THEMES).
         const std::filesystem::path fonts = editor_test::bundled_font_folder();
         editor_test::headless_editor_options options = {};
         options.projectName = "grid_sweeper";
@@ -772,6 +911,8 @@ TEST_SUITE("editor/ui/default_layout") {
         // The references show the tree's top, the scene's row first, as the mockup does.
         hierarchy_tree_at_top(session);
 
+        const region_lookup windows = panel_window;
+        const bool capture = testing::environment().updateGoldens;
         for (const theme_file &entry : THEMES) {
             CAPTURE(entry.name);
             session.show(entry.name, 1.0f);
@@ -779,7 +920,8 @@ TEST_SUITE("editor/ui/default_layout") {
             core::result<core::json::document> parsed = core::json::document::parse_file(file);
             REQUIRE_MESSAGE(parsed.has_value(), file.generic_string());
             const core::json::value reference = parsed.value().root();
-            REQUIRE(reference["version"].as_i64() == 1);
+            // editor UX round 2, section 0: version 2, the captured references (was 1, written by hand).
+            REQUIRE(reference["version"].as_i64() == 2);
             REQUIRE(reference["theme"].as_string() == entry.name);
             REQUIRE(reference["display"][0].as_f32() == DISPLAY.x);
             REQUIRE(reference["display"][1].as_f32() == DISPLAY.y);
@@ -788,14 +930,26 @@ TEST_SUITE("editor/ui/default_layout") {
             REQUIRE(tolerance == 1.0f);
             REQUIRE(reference["items"].size() > 50);
             const kit::frame_record &record = kit.record();
-            std::map<std::string, kit::rect, std::less<>> matched = {};
-            for (const core::json::value item : reference["items"]) {
-                const std::string_view name = item["name"].as_string();
+            std::vector<std::string> missing = {};
+            if (capture) {
+                core::json::document captured = parsed.value();
+                missing = capture_reference(captured, record, windows);
+                if (missing.empty()) {
+                    write_reference(captured, file);
+                }
+            } else {
+                const auto compare = [&](usize, const core::json::value &item, const kit::record_item &found) {
+                    const std::string_view name = item["name"].as_string();
+                    CAPTURE(name);
+                    check_entry(found, item, tolerance);
+                };
+                missing = match_entries(record, reference, windows, compare);
+            }
+            // An entry whose selector finds nothing fails in both modes: a person edits or removes it, citing its
+            // spec item (the capture then writes nothing).
+            for (const std::string &name : missing) {
                 CAPTURE(name);
-                const kit::record_item *found = select(record, item["select"], matched);
-                REQUIRE_MESSAGE(found != nullptr, name);
-                check_entry(*found, item, tolerance);
-                matched.emplace(std::string(name), found->bounds);
+                FAIL_CHECK("no item of the frame record matches the entry's selector");
             }
         }
 
@@ -817,10 +971,114 @@ TEST_SUITE("editor/ui/default_layout") {
         REQUIRE(picture != nullptr);
         CHECK(picture->bounds.min.y == 130.0f);
         CHECK(picture->bounds.height() == 476.0f);
+        // editor UX round 2, item 8: Info is off by default, so the default layout shows no stats card (the
+        // references' stats chip entry is gone), while the view-axes disc still shows.
+        CHECK(session.find(kit::widget_kind::OVERLAY, "stats") == nullptr);
+        CHECK(session.find(kit::widget_kind::OVERLAY, "view_axes") != nullptr);
         // The console's time column (3.16.3, .log) is no item of its own: a line's text leads with its time.
         const kit::record_item *line = session.find(kit::widget_kind::LOG_ROW, "row");
         REQUIRE(line != nullptr);
         CHECK(starts_with_time(kit.record().text_of(*line)));
+    }
+
+    TEST_CASE("default_layout - capture rewrites only the keys an entry gives and fails a selector that finds "
+      "nothing") {
+        // editor UX round 2, section 0: the structural case's capture mode on an in-memory reference (no file is
+        // written). An entry keeps its name, selector and note; only the rect and token keys it already gives take
+        // the recorded item's values, and none is added. An entry whose selector finds nothing (a removed widget, a
+        // "within" naming no entry or panel window, a hand-measured "inside" region left over from version 1) is named
+        // and left as it was.
+        kit::frame_record record;
+        record.begin_frame(1);
+        kit::record_item play = {};
+        play.kind = kit::widget_kind::TOGGLE;
+        play.bounds = kit::rect::at(math::vec2(745.0f, 34.0f), math::vec2(34.0f, 26.0f));
+        play.fill = kit::colour_token::PLAY_SOFT;
+        play.line = kit::colour_token::CONTROL_LINE;
+        play.text = kit::colour_token::PLAY_TEXT;
+        play.role = kit::type_role::CONTROL;
+        (void) record.add(play, "play.play");
+        // Two rows keyed alike, the first in the Console's window, the second in Persist's at a half pixel.
+        kit::record_item row = {};
+        row.kind = kit::widget_kind::TABLE_ROW;
+        row.bounds = kit::rect::at(math::vec2(960.0f, 640.0f), math::vec2(600.0f, 22.0f));
+        row.text = kit::colour_token::BODY_TEXT;
+        (void) record.add(row, "row");
+        row.bounds = kit::rect::at(math::vec2(10.0f, 660.5f), math::vec2(900.0f, 22.0f));
+        row.text = kit::colour_token::MUTED;
+        (void) record.add(row, "row");
+        const region_lookup windows = [](std::string_view registry) -> std::optional<kit::rect> {
+            if (registry == "persist") {
+                return kit::rect::at(math::vec2(0.0f, 607.0f), math::vec2(946.0f, 236.0f));
+            }
+            if (registry == "console") {
+                return kit::rect::at(math::vec2(947.0f, 607.0f), math::vec2(653.0f, 236.0f));
+            }
+            return std::nullopt;
+        };
+        constexpr std::string_view REFERENCE = R"({
+            "version": 2,
+            "items": [
+                {"name": "Play", "select": {"kind": "toggle", "key": "play.play"}, "rect": {"x": 0, "w": 0},
+                  "tokens": {"fill": "clear", "role": "body"}, "note": "kept"},
+                {"name": "A pin's row", "select": {"kind": "table_row", "key": "row", "within": "persist"},
+                  "rect": {"y": 0, "bottom": 0}, "tokens": {"text": "clear"}},
+                {"name": "Play's own row", "select": {"kind": "table_row", "key": "row", "within": "Play"},
+                  "rect": {"x": 3}},
+                {"name": "The pill", "select": {"kind": "button", "key": "persist"}, "rect": {"x": 5, "y": 6},
+                  "tokens": {"fill": "persistSoft"}},
+                {"name": "Nowhere", "select": {"kind": "table_row", "key": "row", "within": "no_such_panel"},
+                  "rect": {"x": 7}},
+                {"name": "Hand-measured", "select": {"kind": "table_row", "key": "row", "inside": [0, 0, 1600, 867]},
+                  "rect": {"x": 9}}
+            ]
+        })";
+        core::result<core::json::document> parsed = core::json::document::parse(REFERENCE);
+        CONJURE_REQUIRE_OK(parsed);
+        const core::json::document before = parsed.value();
+        core::json::document reference = parsed.value();
+
+        const std::vector<std::string> missing = capture_reference(reference, record, windows);
+        CHECK(missing == std::vector<std::string>{"Play's own row", "The pill", "Nowhere", "Hand-measured"});
+        const core::json::value items = reference.root()["items"];
+        REQUIRE(items.size() == 6);
+        // Play: x and w rewritten, nothing added; fill and role rewritten, line and text not added.
+        const core::json::value captured = items[0];
+        CHECK(captured["name"] == before.root()["items"][0]["name"]);
+        CHECK(captured["select"] == before.root()["items"][0]["select"]);
+        CHECK(captured["note"].as_string() == "kept");
+        CHECK(captured["rect"].size() == 2);
+        CHECK(captured["rect"]["x"].as_f32() == 745.0f);
+        CHECK(captured["rect"]["w"].as_f32() == 34.0f);
+        CHECK(captured["tokens"].size() == 2);
+        CHECK(captured["tokens"]["fill"].as_string() == "playSoft");
+        CHECK(captured["tokens"]["role"].as_string() == "control");
+        // The row within Persist's window, not the Console's first: its top and bottom, a half pixel kept.
+        const core::json::value pinRow = items[1];
+        CHECK(pinRow["rect"].size() == 2);
+        CHECK(pinRow["rect"]["y"].as_f32() == 660.5f);
+        CHECK(pinRow["rect"]["bottom"].as_f32() == 682.5f);
+        CHECK(pinRow["tokens"]["text"].as_string() == "muted");
+        // The entries that found nothing are as they were.
+        for (const usize index : {usize{2}, usize{3}, usize{4}, usize{5}}) {
+            CAPTURE(index);
+            CHECK(items[index] == before.root()["items"][index]);
+        }
+        CHECK(reference.root()["version"].as_i64() == 2);
+
+        // Compared with the record, the captured entries match within no tolerance; the others still fail.
+        std::vector<std::string> compared = {};
+        const std::vector<std::string> stillMissing = match_entries(
+          record,
+          reference.root(),
+          windows,
+          [&](usize, const core::json::value &entry, const kit::record_item &item) {
+              compared.emplace_back(entry["name"].as_string());
+              check_entry(item, entry, 0.0f);
+          }
+        );
+        CHECK(compared == std::vector<std::string>{"Play", "A pin's row"});
+        CHECK(stillMissing == missing);
     }
 #endif
 

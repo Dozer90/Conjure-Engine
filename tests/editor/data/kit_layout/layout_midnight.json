@@ -1,14 +1,14 @@
 {
-  "version": 1,
-  "theme": "Autumn",
+  "version": 2,
+  "theme": "Midnight",
   "display": [
     1600,
     867
   ],
   "scale": 1.0,
   "tolerance": 1,
-  "source": "written by hand from docs/design/04b_editor_widget_kit.md 3.16.3 (the mockup's geometry at 1:1, less the 33 px caption); where the build departs on purpose, the entry follows the 3.16.12 ruling and its note says so. Rectangles are the frame record's, in px of the 1600 x 867 client area; a missing edge or size is not compared (text-sized widths, places 3.16.3 does not fix). Colours are token names, fonts type roles; text is not compared.",
-  "fixture": "Grid Sweeper (tests/editor/data/commands/build_grid_sweeper.json): Cell (19) selected, play paused, four pins; the mockup's tabs open (History, Profiler and AI session), Persist and Console in front",
+  "source": "captured from the editor's frame record of the owner-approved build (<commit>, <date>) by the structural case run with --conjure-update-golden, which rewrites only the rect and token keys an entry already has (DESIGN.md section 0: the approved editor, not the mockup, is the reference since 2026-12-09). Rectangles are the frame record's, in px of the 1600 x 867 client area; a missing edge or size is not compared. Colours are token names, fonts type roles; text is not compared. 'within' names an entry matched before or a panel window by its registry name.",
+  "fixture": "Grid Sweeper (tests/editor/data/commands/build_grid_sweeper.json): Cell (19) selected, play paused, four pins, Info off; the mockup's tabs open (History, Profiler and AI session), Persist and Console in front",
   "items": [
     {
       "name": "Menu bar",
@@ -64,6 +64,23 @@
       "note": "its fill is the chrome.status gradient, no colour token"
     },
     {
+      "name": "Toolbar: Select",
+      "select": {
+        "kind": "toggle",
+        "key": "tool.select"
+      },
+      "rect": {
+        "x": 12,
+        "y": 34,
+        "w": 28,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "clear"
+      },
+      "note": "item 1: the tools group is Select, Move, Rotate, Scale; Select picks with no handles"
+    },
+    {
       "name": "Toolbar: Move",
       "select": {
         "kind": "toggle",
@@ -80,7 +97,7 @@
         "text": "accentText",
         "role": "control"
       },
-      "note": "the tools group's first button: the mockup's Select and Rect have no tool behind them (3.16.12)"
+      "note": "Move, the default tool, lit; second in the tools group after Select (item 1)"
     },
     {
       "name": "Toolbar: Rotate",
@@ -115,10 +132,26 @@
       }
     },
     {
-      "name": "Toolbar: Pivot",
+      "name": "Toolbar: the space toggle",
+      "select": {
+        "kind": "icon_button",
+        "key": "space"
+      },
+      "rect": {
+        "y": 34,
+        "w": 28,
+        "h": 26
+      },
+      "tokens": {
+        "fill": "clear"
+      },
+      "note": "item 2: the globe or the cube, alone in its segmented group after the tools; replaces the Pivot button"
+    },
+    {
+      "name": "Toolbar: Snap",
       "select": {
         "kind": "button",
-        "key": "pivot"
+        "key": "snap"
       },
       "rect": {
         "y": 34,
@@ -126,32 +159,15 @@
       },
       "tokens": {
         "fill": "control",
-        "line": "controlLine",
-        "text": "text",
-        "role": "control"
-      }
+        "line": "controlLine"
+      },
+      "note": "item 3: the magnet, no label, joined to its step field; accent while snapping"
     },
     {
-      "name": "Toolbar: Play",
-      "select": {
-        "kind": "icon_button",
-        "key": "play.play"
-      },
-      "rect": {
-        "y": 34,
-        "w": 34,
-        "h": 26
-      },
-      "tokens": {
-        "text": "play"
-      },
-      "note": "Play resumes a paused game: live in the play colour (3.16.12)"
-    },
-    {
-      "name": "Toolbar: Pause, on while paused",
+      "name": "Toolbar: Play/Pause, on while paused",
       "select": {
         "kind": "toggle",
-        "key": "play.pause"
+        "key": "play.play"
       },
       "rect": {
         "y": 34,
@@ -161,7 +177,8 @@
       "tokens": {
         "fill": "playSoft",
         "text": "playText"
-      }
+      },
+      "note": "item 4: one toggle, Play in Edit mode, Pause while playing, lit while paused (the Pause button is gone)"
     },
     {
       "name": "Toolbar: Step",
@@ -186,23 +203,6 @@
         "w": 34,
         "h": 26
       }
-    },
-    {
-      "name": "Toolbar: the Persist pill",
-      "select": {
-        "kind": "button",
-        "key": "persist"
-      },
-      "rect": {
-        "y": 34,
-        "h": 26
-      },
-      "tokens": {
-        "fill": "persistSoft",
-        "line": "persist",
-        "text": "persist"
-      },
-      "note": "the mockup's state text, Undo, Redo and separator are left out (3.16.12)"
     },
     {
       "name": "Toolbar: Layout",
@@ -426,41 +426,40 @@
     {
       "name": "Scene: 2D, on",
       "select": {
-        "kind": "button",
+        "kind": "toggle",
         "key": "2d"
       },
       "rect": {
         "x": 271,
         "y": 101,
+        "w": 24,
         "h": 24
       },
       "tokens": {
         "fill": "accentSoft",
-        "line": "accent",
         "text": "accentText",
         "role": "control"
       },
-      "note": "a small value button in the accent tone while on, as Snap (3.16.12)"
+      "note": "item 7: a small icon toggle in the accent tone while on, its name in a tooltip"
     },
     {
       "name": "Scene: Orthographic, disabled in 2D",
       "select": {
-        "kind": "button",
+        "kind": "toggle",
         "key": "orthographic"
       },
       "rect": {
         "y": 101,
+        "w": 24,
         "h": 24
       },
       "tokens": {
-        "fill": "control",
-        "line": "disabledLine",
         "text": "disabledText"
       },
-      "note": "2D is always orthographic (3.16.12)"
+      "note": "item 7: an icon toggle; 2D is always orthographic (3.16.12)"
     },
     {
-      "name": "Scene: Shaded",
+      "name": "Scene: Shading, Lit",
       "select": {
         "kind": "button",
         "key": "shaded"
@@ -470,55 +469,78 @@
         "h": 24
       },
       "tokens": {
-        "fill": "control",
-        "line": "controlLine"
+        "role": "control"
       },
-      "note": "the mockup's Shaded menu, an unpressed small value button labelled with the shading mode (Lit) instead of the word Shaded (mockup not sacred, 3.16.12)"
+      "note": "item 7: the shading icon with a dropdown arrow; the mode is its accessible name and tooltip"
     },
     {
-      "name": "Scene: Grid, ticked",
+      "name": "Scene: Grid, on",
       "select": {
-        "kind": "checkbox",
+        "kind": "toggle",
         "key": "grid"
       },
       "rect": {
-        "h": 22
+        "y": 101,
+        "w": 24,
+        "h": 24
       },
       "tokens": {
-        "fill": "accentFill",
-        "role": "body"
-      }
+        "fill": "accentSoft",
+        "text": "accentText",
+        "role": "control"
+      },
+      "note": "item 7: an icon toggle (was a checkbox)"
     },
     {
-      "name": "Scene: Gizmos, ticked",
+      "name": "Scene: Gizmos, on",
       "select": {
-        "kind": "checkbox",
+        "kind": "toggle",
         "key": "gizmos"
       },
       "rect": {
-        "h": 22
+        "y": 101,
+        "w": 24,
+        "h": 24
       },
       "tokens": {
-        "fill": "accentFill",
-        "role": "body"
+        "fill": "accentSoft",
+        "text": "accentText",
+        "role": "control"
       },
-      "note": "the mockup's fourth flag, after Physics (3.16.12, phase 4b)"
+      "note": "item 7: an icon toggle (was a checkbox), after Bounds and Physics"
+    },
+    {
+      "name": "Scene: Info, off",
+      "select": {
+        "kind": "toggle",
+        "key": "info"
+      },
+      "rect": {
+        "y": 101,
+        "w": 24,
+        "h": 24
+      },
+      "tokens": {
+        "fill": "clear"
+      },
+      "note": "item 8: Info, off by default, after Gizmos (no stats card while off)"
     },
     {
       "name": "Scene: Focus",
       "select": {
-        "kind": "button",
+        "kind": "icon_button",
         "key": "focus"
       },
       "rect": {
         "right": 1251,
         "y": 101,
+        "w": 24,
         "h": 24
       },
       "tokens": {
-        "fill": "control",
-        "line": "controlLine"
-      }
+        "fill": "clear"
+      },
+      "note": "item 7: an icon button after the separator"
     },
     {
       "name": "Scene: the picture",
@@ -535,24 +557,7 @@
       "tokens": {
         "line": "play"
       },
-      "note": "the play border, 2 px of play inside, while paused"
-    },
-    {
-      "name": "Scene: the stats chip",
-      "select": {
-        "kind": "overlay",
-        "key": "stats"
-      },
-      "rect": {
-        "x": 275,
-        "y": 142
-      },
-      "tokens": {
-        "fill": "overlay",
-        "line": "line",
-        "role": "mono_small"
-      },
-      "note": "GPU milliseconds and draw calls are data gaps; a 1 px line edge keeps it apart from an empty picture (3.16.12)"
+      "note": "the play border, 2 px of play inside, while paused; drawn last, over every overlay (item 10)"
     },
     {
       "name": "Scene: the view-axes disc",
@@ -569,22 +574,6 @@
       "tokens": {
         "fill": "overlay",
         "line": "line"
-      }
-    },
-    {
-      "name": "Scene: the play banner",
-      "select": {
-        "kind": "overlay",
-        "key": "play"
-      },
-      "rect": {
-        "right": 1247,
-        "bottom": 596,
-        "h": 24
-      },
-      "tokens": {
-        "fill": "playSoft",
-        "text": "playText"
       }
     },
     {
@@ -719,7 +708,7 @@
         "w": 340,
         "h": 136
       },
-      "note": "padding 10 10 8, rows 26, 22 (the guid's line with the Layer slot), 28 (the prefab banner) and 24 apart by 6; the column's whole 340 under its overlay scrollbar (3.16.12: a flush panel's body scrolls under it)"
+      "note": "padding 10 10 8, rows 26, 28 (the prefab banner) and 24 apart by 6 (item 13: no guid line); the column's whole 340 under its overlay scrollbar (3.16.12: a flush panel's body scrolls under it)"
     },
     {
       "name": "Inspector: the enabled checkbox",
@@ -770,39 +759,25 @@
         "fill": "control",
         "line": "controlLine",
         "role": "control"
-      }
+      },
+      "note": "an icon button with its accessible name, no text, left of the settings button (item 12)"
     },
     {
-      "name": "Inspector: the guid line",
+      "name": "Inspector: the settings button",
       "select": {
-        "kind": "label",
-        "key": "",
-        "within": "Inspector: entity block",
-        "nth": 0
-      },
-      "rect": {
-        "x": 1270,
-        "y": 142,
-        "h": 16
-      },
-      "tokens": {
-        "text": "muted",
-        "role": "mono_small"
-      },
-      "note": "centred in the 22 px line the Layer slot sets; its width is the text's (3.16.12)"
-    },
-    {
-      "name": "Inspector: the Layer slot",
-      "select": {
-        "kind": "button",
-        "key": "layer"
+        "kind": "icon_button",
+        "key": "settings"
       },
       "rect": {
         "right": 1590,
-        "y": 139,
-        "h": 22
+        "y": 107,
+        "w": 28,
+        "h": 26
       },
-      "note": "a compact ghost dropdown of the layers at the guid line's end (3.16.12)"
+      "tokens": {
+        "fill": "clear"
+      },
+      "note": "item 12: the ⋮ button at the header row's end, opening the Advanced menu"
     },
     {
       "name": "Inspector: the prefab banner",
@@ -855,6 +830,43 @@
       "note": "Revert and Apply share the row; Open is left out: no prefab edit mode (3.16.12)"
     },
     {
+      "name": "Inspector: the Entity section",
+      "select": {
+        "kind": "section",
+        "key": "#entity_section"
+      },
+      "rect": {
+        "x": 1260,
+        "y": 206,
+        "w": 340,
+        "h": 28
+      },
+      "tokens": {
+        "fill": "head",
+        "text": "strong",
+        "role": "heading"
+      },
+      "note": "item 13a: above the components, styled as one, open by default"
+    },
+    {
+      "name": "Inspector: the Layer row",
+      "select": {
+        "kind": "property_row",
+        "key": "layer"
+      },
+      "rect": {
+        "x": 1270,
+        "y": 242,
+        "w": 320,
+        "h": 22
+      },
+      "tokens": {
+        "text": "muted",
+        "role": "body"
+      },
+      "note": "item 13a: Layer is a property of the Entity section, its value a dropdown"
+    },
+    {
       "name": "Inspector: the Transform section",
       "select": {
         "kind": "section",
@@ -871,7 +883,7 @@
         "text": "strong",
         "role": "heading"
       },
-      "note": "the components the entity was given come first, its own ones after them (3.16.12)"
+      "note": "the components the entity was given, after the Entity section (item 13a)"
     },
     {
       "name": "Inspector: Position",
@@ -957,12 +969,7 @@
       "select": {
         "kind": "container",
         "key": "tools",
-        "inside": [
-          0,
-          607,
-          946,
-          236
-        ]
+        "within": "persist"
       },
       "rect": {
         "x": 0,
@@ -996,12 +1003,7 @@
         "kind": "table_header",
         "key": "header",
         "nth": 0,
-        "inside": [
-          0,
-          607,
-          946,
-          236
-        ]
+        "within": "persist"
       },
       "rect": {
         "x": 10,
@@ -1018,12 +1020,7 @@
         "kind": "table_header",
         "key": "header",
         "nth": 1,
-        "inside": [
-          0,
-          607,
-          946,
-          236
-        ]
+        "within": "persist"
       },
       "rect": {
         "x": 170,
@@ -1036,12 +1033,7 @@
         "kind": "table_header",
         "key": "header",
         "nth": 2,
-        "inside": [
-          0,
-          607,
-          946,
-          236
-        ]
+        "within": "persist"
       },
       "rect": {
         "x": 350
@@ -1054,12 +1046,7 @@
         "kind": "table_header",
         "key": "header",
         "nth": 3,
-        "inside": [
-          0,
-          607,
-          946,
-          236
-        ]
+        "within": "persist"
       },
       "rect": {
         "x": 750,
@@ -1072,12 +1059,7 @@
         "kind": "table_header",
         "key": "header",
         "nth": 4,
-        "inside": [
-          0,
-          607,
-          946,
-          236
-        ]
+        "within": "persist"
       },
       "rect": {
         "x": 910,
@@ -1090,12 +1072,7 @@
         "kind": "table_row",
         "key": "row",
         "nth": 0,
-        "inside": [
-          0,
-          607,
-          946,
-          236
-        ]
+        "within": "persist"
       },
       "rect": {
         "x": 0,
@@ -1128,12 +1105,7 @@
       "select": {
         "kind": "container",
         "key": "tools",
-        "inside": [
-          947,
-          607,
-          653,
-          236
-        ]
+        "within": "console"
       },
       "rect": {
         "x": 947,
@@ -1219,12 +1191,7 @@
         "kind": "log_row",
         "key": "row",
         "nth": 0,
-        "inside": [
-          947,
-          607,
-          653,
-          236
-        ]
+        "within": "console"
       },
       "rect": {
         "x": 947,
