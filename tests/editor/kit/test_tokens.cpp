@@ -649,7 +649,12 @@ TEST_SUITE("editor/kit/tokens") {
         for (usize index = 0; index < METRIC_COUNT; ++index) {
             const metric size = static_cast<metric>(index);
             CAPTURE(index);
-            CHECK(metric_base_value(size) > 0.0f);
+            if (size == metric::GAP_VECTOR) {
+                // editor UX round 2, item 14g: a vector's components abut, so its gap is the one metric of 0.
+                CHECK(metric_base_value(size) == 0.0f);
+            } else {
+                CHECK(metric_base_value(size) > 0.0f);
+            }
             names.insert(to_string(size));
         }
         CHECK(names.size() == METRIC_COUNT);
@@ -658,6 +663,27 @@ TEST_SUITE("editor/kit/tokens") {
         CHECK(is_radius(metric::RADIUS_FIELD));
         CHECK_FALSE(is_radius(metric::OVERLINE));
         CHECK_FALSE(is_radius(metric::COUNT));
+    }
+
+    TEST_CASE("metric - ICON_XLARGE is 18 px") {
+        // editor UX round 2, items 2 and 3: the toolbar's space toggle draws the owner's icons at 18 px.
+        CHECK(metric_base_value(metric::ICON_XLARGE) == 18.0f);
+        CHECK(to_string(metric::ICON_XLARGE) == "icon_xlarge");
+        CHECK_FALSE(is_radius(metric::ICON_XLARGE));
+        CHECK(make_token_set(builtin("Midnight")).px(metric::ICON_XLARGE) == 18.0f);
+        CHECK(make_token_set(builtin("Midnight"), 1.5f).px(metric::ICON_XLARGE) == 27.0f);
+        // The icon sizes from the largest down.
+        CHECK(metric_base_value(metric::ICON_XLARGE) > metric_base_value(metric::ICON_LARGE));
+    }
+
+    TEST_CASE("metric - GAP_VECTOR is 0: a vector's components abut") {
+        // editor UX round 2, item 14g (owner 2026-12-09): no gap between a vector's components, at any scale.
+        CHECK(metric_base_value(metric::GAP_VECTOR) == 0.0f);
+        CHECK(to_string(metric::GAP_VECTOR) == "gap_vector");
+        for (const f32 scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+            CAPTURE(scale);
+            CHECK(make_token_set(builtin("Midnight"), scale).px(metric::GAP_VECTOR) == 0.0f);
+        }
     }
 
     TEST_CASE("type_role - ten roles with the faces, weights and sizes of 3.16.2") {

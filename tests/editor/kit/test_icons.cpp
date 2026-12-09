@@ -171,13 +171,20 @@ namespace {
 
     // The mockup's icons, plus check.tick: the checkbox's tick (3.16.12), the kit's one glyph the mockup does not
     // draw, shown to the owner in the Widget gallery.
-    constexpr std::array<std::string_view, 32> SPEC_NAMES = {
+    // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
+    // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button.
+    constexpr std::array<std::string_view, 45> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
         "entity.scene", "entity.camera", "entity.script", "entity.group", "entity.prefab", "tab.scene", "tab.game",
         "component.transform", "component.sprite", "component.script", "check.tick",
+        "space.global", "space.local", "snap.magnet", "view.2d", "view.orthographic", "view.shading", "view.grid",
+        "view.bounds", "view.physics", "view.gizmos", "view.info", "view.focus", "action.more",
     };
+
+    // The owner's icons (editor UX round 2, UPDATE), shipped as his path data.
+    constexpr std::array<std::string_view, 3> OWNER_ICONS = {"space.global", "space.local", "snap.magnet"};
 }
 
 TEST_SUITE("editor/kit/icons") {
@@ -350,6 +357,87 @@ TEST_SUITE("editor/kit/icons") {
         CHECK(third.fill.literal == theme_colour{0xef, 0x5b, 0x4f, 0xff});
         CHECK(third.fillOpacity == doctest::Approx(0.25f));
         CHECK(third.strokeWidth == doctest::Approx(1.5f));
+    }
+
+    TEST_CASE("parse_icon_svg - fill-rule on the root, a group and a path, inherited and overridden, a bad value "
+      "refused by its path") {
+        SUBCASE("nonzero is SVG's initial value") {
+            const icon_parse_result parsed = parse_body("<path d=\"M0 0h4v4z\"/>");
+            REQUIRE_MESSAGE(parsed.ok(), describe(parsed.problems));
+            REQUIRE(parsed.value.elements.size() == 1);
+            CHECK(parsed.value.elements.front().fillRule == icon_fill_rule::NONZERO);
+        }
+        SUBCASE("the root's rule is inherited, a group overrides it for its descendants, a path for itself") {
+            const icon_parse_result parsed = parse_body(
+              "<path d=\"M0 0h4v4z\"/>"
+              "<g fill-rule=\"nonzero\"><path d=\"M0 0h4v4z\"/><path d=\"M0 0h4v4z\" fill-rule=\"evenodd\"/>"
+              "<g><path d=\"M0 0h4v4z\"/></g></g>"
+              "<path d=\"M0 0h4v4z\"/>",
+              " fill-rule=\"evenodd\""
+            );
+            REQUIRE_MESSAGE(parsed.ok(), describe(parsed.problems));
+            REQUIRE(parsed.value.elements.size() == 5);
+            CHECK(parsed.value.elements[0].fillRule == icon_fill_rule::EVENODD);     // from the root
+            CHECK(parsed.value.elements[1].fillRule == icon_fill_rule::NONZERO);     // the group's own rule
+            CHECK(parsed.value.elements[2].fillRule == icon_fill_rule::EVENODD);     // the path's own rule
+            CHECK(parsed.value.elements[3].fillRule == icon_fill_rule::NONZERO);     // through a nested group
+            CHECK(parsed.value.elements[4].fillRule == icon_fill_rule::EVENODD);     // the group's rule ends with it
+        }
+        SUBCASE("a value other than nonzero or evenodd is refused by its path; clip-rule stays outside the subset") {
+            const icon_parse_result parsed = parse_body(
+              "<path d=\"M0 0h4v4z\" fill-rule=\"inherit\"/><g fill-rule=\"EvenOdd\"><path d=\"M0 0h4v4z\"/></g>"
+              "<path d=\"M0 0h4v4z\" fill-rule=\"\"/><path d=\"M0 0h4v4z\" clip-rule=\"evenodd\"/>",
+              " fill-rule=\"odd\""
+            );
+            CHECK(has_problem(parsed, "svg.fill-rule", "expected nonzero or evenodd"));
+            CHECK(has_problem(parsed, "svg.path[0].fill-rule", "expected nonzero or evenodd"));
+            CHECK(has_problem(parsed, "svg.g[0].fill-rule", "expected nonzero or evenodd"));
+            CHECK(has_problem(parsed, "svg.path[1].fill-rule", "expected nonzero or evenodd"));
+            CHECK(has_problem(parsed, "svg.path[2].clip-rule", "unsupported attribute"));
+            CHECK(parsed.problems.size() == 5);
+            const std::string printed = describe(parsed.problems);
+            CHECK(printed.find("svg.path[0].fill-rule: expected nonzero or evenodd\n") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("parse_icon_svg - the owner's three icons load through the kit's SVG subset") {
+        testing::log_capture log;
+        kit_test::kit_test_frame frame;
+        icon_registry &icons = frame.kit().icons();
+        const theme_colour error = frame.kit().tokens().colour(colour_token::ERR);
+        for (const std::string_view name : OWNER_ICONS) {
+            CAPTURE(name);
+            const icon_definition *icon = icons.find(name);
+            REQUIRE(icon != nullptr);
+            // One path each, painted in the colour the widget passes (his files filled white through a class).
+            REQUIRE(icon->elements.size() == 1);
+            const icon_element &element = icon->elements.front();
+            CHECK(element.fill.kind == icon_paint_kind::CURRENT_COLOUR);
+            CHECK(element.stroke.kind == icon_paint_kind::NONE);
+            CHECK(element.fillRule == (name == "space.local" ? icon_fill_rule::EVENODD : icon_fill_rule::NONZERO));
+            if (name == "space.global") {
+                CHECK(icon->viewBox == rect{math::vec2(0.0f, 0.0f), math::vec2(30.0f, 30.0f)});
+                const auto subpaths = std::count_if(
+                  element.path.begin(),
+                  element.path.end(),
+                  [](const icon_command &command) {
+                      return command.kind == icon_command_kind::MOVE;
+                  }
+                );
+                CHECK(subpaths == 17);
+            } else {
+                CHECK(icon->viewBox == rect{math::vec2(0.0f, 0.0f), math::vec2(32.0f, 32.0f)});
+            }
+            // Drawn through the registry at the toolbar's sizes: a mesh, never the crossed box of a refused icon. The
+            // two with holes draw solid until the hole mesher lands, and with their holes after: either way a mesh.
+            for (const f32 size : {16.0f, 18.0f, 24.0f}) {
+                CAPTURE(size);
+                const std::vector<ImDrawVert> vertices = drawn_vertices(frame, name, size);
+                CHECK_FALSE(vertices.empty());
+                CHECK(count_colour(vertices, error) == 0);
+            }
+        }
+        CHECK(log.count(core::log_level::WARN) == 0);
     }
 
     TEST_CASE("parse_icon_svg - SVG's initial values: fill black, no stroke, a comment and a declaration skipped") {

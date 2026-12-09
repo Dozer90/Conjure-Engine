@@ -10,6 +10,8 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/selection_set.h"
 
+#include "conjure/core/assert.h"
+
 // ImGuizmo.h names ImGui's types without including imgui.h: imgui.h comes first.
 #include <imgui.h>
 #include <ImGuizmo.h>
@@ -79,6 +81,10 @@ namespace conjure::editor::ui {
                     return ImGuizmo::SCALE;
                 case gizmo_operation::UNIVERSAL:
                     return ImGuizmo::UNIVERSAL;
+                case gizmo_operation::SELECT:
+                    // draw() never hands ImGuizmo the Select tool: it has no handles.
+                    CONJURE_ASSERT(false, "to_imguizmo: the Select tool has no ImGuizmo operation");
+                    break;
             }
             return ImGuizmo::TRANSLATE;
         }
@@ -165,6 +171,8 @@ namespace conjure::editor::ui {
                 return "scale";
             case gizmo_operation::UNIVERSAL:
                 return "universal";
+            case gizmo_operation::SELECT:
+                return "select";
         }
         return "translate";
     }
@@ -226,6 +234,11 @@ namespace conjure::editor::ui {
             if (mDragging) {
                 end_drag(context);
             }
+            return false;
+        }
+        if (active_operation() == gizmo_operation::SELECT) {
+            // The Select tool has no handles: nothing is drawn, hovered or dragged, and the Scene view picks by click.
+            // A drag begun with another tool is not cut short: it keeps that tool (active_operation) until released.
             return false;
         }
         if (mAwaitRelease) {

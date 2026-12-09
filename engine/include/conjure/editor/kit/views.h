@@ -114,9 +114,11 @@ namespace conjure::editor::kit {
     /// <summary>
     /// One row of a tree (3.16.3, .hr): 22 tall, indented VIEW_ROW_INSET plus TREE_INDENT_BASE plus TREE_INDENT per
     /// depth; a 10 px chevron (or its space), the 14 px type icon, the name, then the trailing parts right-aligned: a
-    /// badge (an 11 px icon and a text in its tone: a pin and "entity", "2 pinned"), a count (muted: "64", a child
-    /// count) and the 6 px change dot in play. A slot whose data the caller does not have is left empty. A dimmed row
-    /// draws its name and its icon, every paint of it, in DIMMED_TEXT (3.16.12: one dim rule, the icon at 3:1 or more).
+    /// badge (an 11 px icon and a text in its tone: "cannot be applied"), a count (muted: "64", a child count), the
+    /// 11 px pin in persist and the 6 px change dot in play. A slot whose data the caller does not have is left empty;
+    /// with 'markers' the pin's and the dot's columns are kept even when empty, so a tree's pins and dots line up down
+    /// its rows (the Hierarchy in play). A dimmed row draws its name and its icon, every paint of it, in DIMMED_TEXT
+    /// (3.16.12: one dim rule, the icon at 3:1 or more).
     /// </summary>
     struct tree_row {
         std::string_view name = {};
@@ -142,6 +144,8 @@ namespace conjure::editor::kit {
         bool dimmed = false;                    // a disabled entity: its name and icon in DIMMED_TEXT (muted on a
                                                 // stepped fill)
         bool changed = false;                   // the change dot
+        bool pinned = false;                    // a filled persist.pin (ICON_STATUS) in persist, in its own column
+        bool markers = false;                   // keep the pin's and the dot's columns even when they are empty
         bool draggable = true;                  // false: never picked up (the scene's root row)
         bool iconSpace = false;                 // without an icon, keep its column so the name lines up with its
                                                 // siblings' (an entity of no particular type)
@@ -150,6 +154,8 @@ namespace conjure::editor::kit {
     /// <summary>
     /// Where the parts of a tree row land, each empty when the row has no such part. 'fill' is the row's fill and
     /// focus ring, inset VIEW_ROW_INSET from the row's sides; 'chevron' is also the area a click toggles the row in.
+    /// With tree_row::markers or tree_row::pinned, 'pin' and 'dot' are their reserved columns whether or not the row
+    /// draws them.
     /// </summary>
     struct tree_row_parts {
         rect fill = {};
@@ -159,6 +165,7 @@ namespace conjure::editor::kit {
         rect badgeIcon = {};
         rect badge = {};
         rect count = {};
+        rect pin = {};
         rect dot = {};
 
         [[nodiscard]] bool operator==(const tree_row_parts &) const = default;
@@ -167,10 +174,12 @@ namespace conjure::editor::kit {
     /// <summary>
     /// Places a tree row's parts in its rectangle 'area' (the view's whole width by ROW): the chevron at the row's
     /// indent, the icon GAP_ROW after it (or its empty column with iconSpace), the name GAP_ROW after that; from the
-    /// fill's end less VIEW_ROW_PADDING
-    /// leftwards the dot, GAP_CHECK, the count, GAP_ROW, the badge's text, GAP_ICON_TEXT and its icon, and GAP_ROW
-    /// before the name's end. The trailing parts keep their measured widths and the name takes what is left (an
-    /// ellipsis where it does not fit). Pure.
+    /// fill's end less VIEW_ROW_PADDING leftwards the dot, GAP_CHECK, the count, GAP_ROW, the badge's text,
+    /// GAP_ICON_TEXT and its icon, and GAP_ROW before the name's end. With 'markers' the end starts with the dot's
+    /// column (DOT), GAP_CHECK and the pin's column (ICON_STATUS), both kept when empty, then GAP_ICON_TEXT before the
+    /// count; without it a pinned row keeps the same two columns (the dot's drawn only when changed), so its pin sits
+    /// left of the dot with GAP_CHECK between, and a row with neither is laid out as it was before pins. The trailing
+    /// parts keep their measured widths and the name takes what is left (an ellipsis where it does not fit). Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API tree_row_parts arrange_tree_row(
       const tree_row &row,

@@ -157,12 +157,13 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// The span of a row's trailing parts (badge icon, badge, count, dot) by the row's height; empty without them.
+        /// The span of a row's trailing parts (badge icon, badge, count, pin, dot) by the row's height, the reserved
+        /// columns of a row with markers included; empty without them.
         /// </summary>
         [[nodiscard]] rect trailing_of(const tree_row_parts &parts, const rect &bounds) noexcept {
             f32 left = std::numeric_limits<f32>::infinity();
             f32 right = -std::numeric_limits<f32>::infinity();
-            for (const rect *part : {&parts.badgeIcon, &parts.badge, &parts.count, &parts.dot}) {
+            for (const rect *part : {&parts.badgeIcon, &parts.badge, &parts.count, &parts.pin, &parts.dot}) {
                 if (part->empty()) {
                     continue;
                 }
@@ -453,6 +454,9 @@ namespace conjure::editor::kit {
                 }
                 if (!row.count.empty()) {
                     paint.text_in(type_role::BODY, parts.count, look.ink(colour_token::MUTED), row.count);
+                }
+                if (row.pinned) {
+                    paint.icon("persist.pin", parts.pin.min, parts.pin.width(), look.ink(colour_token::PERSIST));
                 }
                 if (row.changed) {
                     paint.dot(parts.dot.centre(), parts.dot.width(), look.ink(colour_token::PLAY));

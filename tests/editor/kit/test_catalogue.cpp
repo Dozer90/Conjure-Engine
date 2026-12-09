@@ -1599,12 +1599,15 @@ TEST_SUITE("editor/kit/catalogue") {
 
     TEST_CASE("member_count - counts an aggregate's members, optional and nested ones too") {
         CHECK(member_count<badge_props>() == 2);
-        CHECK(member_count<button_props>() == 14);
+        // editor UX round 2, items 2, 3, 7 and 12: button_props gains its accessible name.
+        CHECK(member_count<button_props>() == 15);
         CHECK(member_count<progress_props>() == 3);
         CHECK(member_count<banner_props>() == 2);
-        CHECK(member_count<vector_field_props>() == 5);
+        // editor UX round 2, item 14f: vector_field_props gains the per-component persisted bits.
+        CHECK(member_count<vector_field_props>() == 6);
         CHECK(member_count<colour_picker_props>() == 3);
-        CHECK(member_count<tree_row>() == 19);
+        // editor UX round 2, item 15: tree_row gains pinned and markers.
+        CHECK(member_count<tree_row>() == 21);
     }
 
     TEST_CASE("prop_kind - every kind has a lower snake case name, and none outside the enumeration") {

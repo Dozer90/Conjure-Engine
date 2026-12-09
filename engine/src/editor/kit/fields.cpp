@@ -1192,8 +1192,8 @@ namespace conjure::editor::kit {
         if (components < 2 || components > 4) {
             return placed;
         }
-        // Tagged components lie GAP_VECTOR apart, as the owner's render draws them (15 px tag, 48 px field, 5 apart:
-        // three at 199 px); untagged ones are plain fields GAP_ROW apart (a matrix row).
+        // Tagged components lie GAP_VECTOR apart, which is 0: they abut, each field touching the next component's tag
+        // (owner 2026-12-09); untagged ones are plain fields GAP_ROW apart (a matrix row).
         const f32 gap = tokens.px(tagged ? metric::GAP_VECTOR : metric::GAP_ROW);
         const f32 tag = tagged ? tokens.px(metric::AXIS_TAG_WIDTH) : 0.0f;
         const f32 count = static_cast<f32>(components);
@@ -1270,6 +1270,9 @@ namespace conjure::editor::kit {
                 component.marks = props.marks;
                 if ((props.mixed & (1u << index)) != 0) {
                     component.marks |= field_mark_flags::MIXED;
+                }
+                if ((props.persisted & (1u << index)) != 0) {
+                    component.marks |= field_mark_flags::PERSISTED;
                 }
                 detail::join_results(result, number_field(KEYS[index], values[index], component, field));
             }

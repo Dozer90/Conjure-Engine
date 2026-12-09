@@ -42,6 +42,8 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CHECK(to_string(gizmo_operation::ROTATE) == "rotate");
         CHECK(to_string(gizmo_operation::SCALE) == "scale");
         CHECK(to_string(gizmo_operation::UNIVERSAL) == "universal");
+        // editor UX round 2, item 1: the Select tool, which has no handles.
+        CHECK(to_string(gizmo_operation::SELECT) == "select");
         gizmo_controller gizmo = {};
         CHECK(gizmo.operation() == gizmo_operation::TRANSLATE);
         CHECK(gizmo.space() == gizmo_space::WORLD);
@@ -306,6 +308,92 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         REQUIRE(local.has_value());
         CHECK(local->position.x > 0.1f);
         CONJURE_CHECK_APPROX(local->rotation, math::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    }
+
+    TEST_CASE("gizmo_controller - Select draws no handles and starts no drag") {
+        // editor UX round 2, item 1: the Select tool shows no gizmo, so nothing under the pointer is a handle and a
+        // press drags nothing (the Scene view picks by click instead); a drag begun with Move before Select was chosen
+        // finishes as a move.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Centre");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        const math::vec2 centre = math::vec2(320.0f, 240.0f);
+        // One frame; the vertices the gizmo drew into the viewport window.
+        const auto frame = [&](const math::vec2 &mouse, bool down) {
+            scope.set_mouse(mouse, down);
+            scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+            ImGui::Begin("viewport");
+            const int before = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+            const bool moved = gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            const int drawn = ImGui::GetWindowDrawList()->VtxBuffer.Size - before;
+            ImGui::End();
+            scope.end_frame();
+            // Nothing drawn, nothing moved.
+            if (drawn == 0) {
+                CHECK_FALSE(moved);
+            }
+            return drawn;
+        };
+        const auto position_x = [&] {
+            const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+            const std::optional<math::transform> local = editor.scene().local_transform_of(entity);
+            REQUIRE(local.has_value());
+            return local->position.x;
+        };
+
+        // Move draws its handles, and the pointer at the centre is over one.
+        for (int index = 0; index < 3; ++index) {
+            CHECK(frame(centre, false) > 0);
+        }
+        REQUIRE(gizmo.is_over());
+
+        // Select: nothing drawn, nothing hovered, no axis lit.
+        gizmo.set_operation(gizmo_operation::SELECT);
+        CHECK(gizmo.active_operation() == gizmo_operation::SELECT);
+        for (int index = 0; index < 3; ++index) {
+            CHECK(frame(centre, false) == 0);
+            CHECK_FALSE(gizmo.is_over());
+            CHECK_FALSE(gizmo.lit_axis().has_value());
+        }
+        // A press and a drag where the handle was: no drag, no transaction, no command, the entity where it was.
+        const usize undoBefore = editor.context().undo().size();
+        const f32 before = position_x();
+        CHECK(frame(centre, true) == 0);
+        CHECK(frame(centre + math::vec2(30.0f, 0.0f), true) == 0);
+        CHECK(frame(centre + math::vec2(60.0f, 0.0f), true) == 0);
+        CHECK(frame(centre + math::vec2(60.0f, 0.0f), false) == 0);
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore);
+        CHECK(gizmo.manipulation_count() == 0);
+        CHECK(position_x() == before);
+
+        // A drag begun with Move keeps moving when Select is chosen during it, and ends as one move on the release.
+        gizmo.set_operation(gizmo_operation::TRANSLATE);
+        for (int index = 0; index < 3; ++index) {
+            (void) frame(centre, false);
+        }
+        REQUIRE(gizmo.is_over());
+        (void) frame(centre, true);
+        (void) frame(centre + math::vec2(30.0f, 0.0f), true);
+        REQUIRE(gizmo.is_dragging());
+        gizmo.set_operation(gizmo_operation::SELECT);
+        CHECK(gizmo.active_operation() == gizmo_operation::TRANSLATE);
+        CHECK(frame(centre + math::vec2(60.0f, 0.0f), true) > 0);
+        CHECK(gizmo.is_dragging());
+        (void) frame(centre + math::vec2(60.0f, 0.0f), false);
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK_FALSE(editor.context().undo().has_transaction(0));
+        CHECK(editor.context().undo().size() == undoBefore + 1);
+        CHECK(position_x() > before + 0.1f);
+        // Released, Select applies: no handles again.
+        CHECK(gizmo.active_operation() == gizmo_operation::SELECT);
+        CHECK(frame(centre, false) == 0);
+        CHECK_FALSE(gizmo.is_over());
     }
 
     TEST_CASE("gizmo_controller - end_drag with the button up leaves the gizmo usable at once") {

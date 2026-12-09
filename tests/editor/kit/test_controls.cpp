@@ -1092,6 +1092,85 @@ TEST_SUITE("editor/kit/controls") {
         CHECK(kit_test::count_vertices(playList, colour_of(frame, colour_token::PLAY)) > 0);
     }
 
+    TEST_CASE("button - an icon-only button records its name as its text, a labelled one its label") {
+        const fixed_text_metrics metrics;
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        // The name is never drawn: an icon-only button measures its padding and its icon, with or without one.
+        const button_props snap = {.icon = "snap.magnet", .name = "Snap"};
+        CHECK(measure(snap, metrics, tokens) == math::vec2(10.0f + 14.0f + 10.0f, 26.0f));
+        CHECK(measure(snap, metrics, tokens) == measure(button_props{.icon = "snap.magnet"}, metrics, tokens));
+
+        kit_test::kit_test_frame frame;
+        frame.kit().set_metrics(&metrics);
+        const math::vec2 origin(60.0f, 60.0f);
+        const ImGuiWindow *window = frame.frame([&] {
+            ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y));
+            (void) button("snap", snap);
+        });
+        const record_item &item = recorded(frame, "snap");
+        CHECK(item.kind == widget_kind::BUTTON);
+        CHECK(frame.kit().record().text_of(item) == "Snap");
+        // The name is recorded, not painted: the content drawn is the 14 px icon alone, 10 px in.
+        const rect content = kit_test::vertex_bounds(
+          kit_test::window_draw_list(window),
+          colour_of(frame, colour_token::BODY_TEXT)
+        );
+        CHECK(content.min.x >= origin.x + 10.0f - 1.0f);
+        CHECK(content.max.x <= origin.x + 24.0f + 1.0f);
+        (void) frame.frame([&] {
+            (void) button("layout", {.label = "Layout", .name = "Not drawn"});
+            (void) button("bare", {.icon = "snap.magnet"});
+        });
+        // A labelled button records the label it draws, as before; its name is not recorded.
+        CHECK(frame.kit().record().text_of(recorded(frame, "layout")) == "Layout");
+        CHECK(frame.kit().record().text_of(recorded(frame, "bare")).empty());
+        frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("icon_button - SMALL is 24 x 24 at 100 and 150 %") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        CHECK(size_of(icon_button_size::SMALL, tokens) == math::vec2(24.0f, 24.0f));
+        const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        CHECK(size_of(icon_button_size::SMALL, large) == math::vec2(36.0f, 36.0f));
+        const fixed_text_metrics metrics;
+        CHECK(measure(icon_button_props{.size = icon_button_size::SMALL}, metrics, tokens) == math::vec2(24.0f, 24.0f));
+        CHECK(measure(toggle_props{.size = icon_button_size::SMALL}, metrics, large) == math::vec2(36.0f, 36.0f));
+
+        // The Scene view's options strip: icon buttons and toggles at the small size, their 14 px icons centred.
+        kit_test::kit_test_frame frame;
+        const math::vec2 origin(40.0f, 40.0f);
+        const icon_button_props focus = {
+          .icon = "view.focus",
+          .label = "Focus (F)",
+          .size = icon_button_size::SMALL,
+          .iconSize = metric::ICON,
+        };
+        const ImGuiWindow *window = frame.frame([&] {
+            ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y));
+            (void) icon_button("focus", focus);
+        });
+        CHECK(recorded(frame, "focus").bounds == rect::at(origin, math::vec2(24.0f, 24.0f)));
+        const rect icon = kit_test::vertex_bounds(
+          kit_test::window_draw_list(window),
+          colour_of(frame, colour_token::BODY_TEXT)
+        );
+        CHECK(icon.min.x >= origin.x + 5.0f - 1.0f);
+        CHECK(icon.max.x <= origin.x + 19.0f + 1.0f);
+        CHECK(icon.min.y >= origin.y + 5.0f - 1.0f);
+        CHECK(icon.max.y <= origin.y + 19.0f + 1.0f);
+        const toggle_props grid = {
+          .icon = "view.grid",
+          .label = "Grid",
+          .size = icon_button_size::SMALL,
+          .iconSize = metric::ICON,
+          .on = true,
+        };
+        (void) frame.frame([&] {
+            (void) toggle("grid", grid);
+        });
+        CHECK(recorded(frame, "grid").bounds.size() == math::vec2(24.0f, 24.0f));
+    }
+
     TEST_CASE("toggle - off is a ghost icon, on takes the tone's soft fill and text in every state") {
         kit_test::kit_test_frame frame;
         struct expected_tone {

@@ -673,6 +673,73 @@ TEST_SUITE("editor/kit/views") {
         CHECK(pair.badge.max.x == doctest::Approx(pair.count.min.x - 6.0f));
     }
 
+    TEST_CASE("arrange_tree_row - markers reserve the pin and dot columns, the count left of them, at 100 and 150 %") {
+        // editor UX round 2, item 15: in play the Hierarchy keeps a dot column and a pin column on every row, so its
+        // pins and dots line up down the tree whatever each row shows.
+        const fixed_text_metrics metrics;      // BODY: 7.2 px a character
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        const rect area = rect::at(math::vec2(0.0f, 0.0f), math::vec2(262.0f, 22.0f));
+
+        // From the end (8 inside the fill, at 250): the dot (6), GAP_CHECK (5), the pin (11), GAP_ICON_TEXT (4), the
+        // count, kept whether the row is pinned, changed, both or neither.
+        const tree_row plain = {.name = "Board", .count = "64", .depth = 1, .markers = true};
+        const tree_row_parts reserved = arrange_tree_row(plain, area, metrics, tokens);
+        CHECK(reserved.dot == rect::at(math::vec2(244.0f, 8.0f), math::vec2(6.0f, 6.0f)));
+        CHECK(reserved.pin.min.x == 228.0f);
+        CHECK(reserved.pin.max.x == 239.0f);
+        CHECK(reserved.pin.width() == 11.0f);
+        CHECK(reserved.pin.height() == 11.0f);
+        CHECK(reserved.count.max.x == 224.0f);
+        CHECK(reserved.count.width() == doctest::Approx(2.0f * 7.2f));
+        CHECK(reserved.name.max.x == doctest::Approx(reserved.count.min.x - 6.0f));
+        tree_row marked = plain;
+        marked.pinned = true;
+        marked.changed = true;
+        CHECK(arrange_tree_row(marked, area, metrics, tokens) == reserved);
+        marked.changed = false;
+        CHECK(arrange_tree_row(marked, area, metrics, tokens) == reserved);
+
+        // No count: the name ends GAP_ROW before the pin's column.
+        const tree_row leaf = {.name = "Cell (19)", .depth = 2, .markers = true};
+        const tree_row_parts cell = arrange_tree_row(leaf, area, metrics, tokens);
+        CHECK(cell.pin == reserved.pin);
+        CHECK(cell.name.max.x == 222.0f);
+        // The badge (the theme editor's) still comes after the count, GAP_ROW apart.
+        const tree_row badged = {.name = "Board", .badge = "entity", .count = "64", .depth = 1, .markers = true};
+        const tree_row_parts withBadge = arrange_tree_row(badged, area, metrics, tokens);
+        CHECK(withBadge.count.max.x == 224.0f);
+        CHECK(withBadge.badge.max.x == doctest::Approx(withBadge.count.min.x - 6.0f));
+
+        // Without markers: a pinned row keeps the dot's column (drawn only when changed) and puts its pin left of it,
+        // GAP_CHECK between; a row that is neither pinned nor marked is laid out as before (no pin column).
+        const tree_row pinnedOnly = {.name = "Camera", .depth = 1, .pinned = true};
+        const tree_row_parts alone = arrange_tree_row(pinnedOnly, area, metrics, tokens);
+        CHECK(alone.pin.max.x == 239.0f);
+        CHECK(alone.dot == reserved.dot);
+        CHECK(alone.name.max.x == 222.0f);
+        tree_row pinnedChanged = pinnedOnly;
+        pinnedChanged.changed = true;
+        const tree_row_parts beside = arrange_tree_row(pinnedChanged, area, metrics, tokens);
+        CHECK(beside.dot == rect::at(math::vec2(244.0f, 8.0f), math::vec2(6.0f, 6.0f)));
+        CHECK(beside.pin.max.x == 239.0f);
+        const tree_row before = {.name = "Board", .count = "64", .depth = 1, .changed = true};
+        const tree_row_parts unmarked = arrange_tree_row(before, area, metrics, tokens);
+        CHECK(unmarked.pin.empty());
+        CHECK(unmarked.count.max.x == 239.0f);
+
+        // At 150 %: fill 6 to 387, the end 12 inside it at 375; the dot 9, GAP_CHECK 8, the pin 17, GAP_ICON_TEXT 6.
+        const fixed_text_metrics largeMetrics(0.6f, 1.5f);
+        const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        const rect wide = rect::at(math::vec2(0.0f, 0.0f), math::vec2(393.0f, 33.0f));
+        const tree_row_parts scaled = arrange_tree_row(plain, wide, largeMetrics, large);
+        CHECK(scaled.dot.min.x == 366.0f);
+        CHECK(scaled.dot.width() == 9.0f);
+        CHECK(scaled.pin.min.x == 341.0f);
+        CHECK(scaled.pin.max.x == 358.0f);
+        CHECK(scaled.count.max.x == 335.0f);
+        CHECK(scaled.name.max.x == doctest::Approx(scaled.count.min.x - 9.0f));
+    }
+
     TEST_CASE("arrange_tree_row - at 150 %, and a row too narrow for its parts keeps no negative width") {
         const fixed_text_metrics metrics(0.6f, 1.5f);
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"), 1.5f);
@@ -1085,6 +1152,62 @@ TEST_SUITE("editor/kit/views") {
         const record_item *board = item_with(frame, widget_kind::TREE_ROW, "Board");
         REQUIRE(board != nullptr);
         CHECK(frame.kit().record().text_of(*board) == "Board 64");
+    }
+
+    TEST_CASE("tree_view - a pinned row draws its pin in the persist colour and its dot in the play colour") {
+        // editor UX round 2, item 15: the Hierarchy in play shows a pin and a dot, no pin text; with markers a row that
+        // shows neither keeps their columns empty, and the hint shows over them.
+        kit_test::kit_test_frame frame;
+        load_fonts(frame);
+        tree_fixture tree;
+        tree.rows.push_back({.name = "Pinned", .icon = "entity.prefab", .count = "3", .changed = true,
+          .pinned = true, .markers = true});
+        tree.rows.push_back({.name = "Plain", .icon = "entity.prefab", .hint = "Not pinned", .markers = true});
+        tree.rows.push_back({.name = "Camera", .icon = "entity.camera", .pinned = true});
+        tree.props.size = math::vec2(262.0f, 300.0f);
+        const std::function<void()> body = [&] {
+            tree.draw();
+        };
+        frames(frame, body, 2);
+        const ImDrawList &list = *view_window(frame, "tree")->DrawList;
+        const theme_colour persist = colour_of(frame, colour_token::PERSIST);
+        const theme_colour play = colour_of(frame, colour_token::PLAY);
+        const auto parts_of = [&](std::string_view name, usize index) {
+            const record_item *item = item_with(frame, widget_kind::TREE_ROW, name);
+            REQUIRE(item != nullptr);
+            CHECK(frame.kit().record().text_of(*item) == (index == 0 ? "Pinned 3" : name));
+            return std::pair{*item, arrange_tree_row(tree.rows[index], item->bounds, frame.kit().metrics(),
+              frame.kit().tokens())};
+        };
+        // The pinned and changed row: the pin in its column in persist, the dot in its column in play.
+        const auto [pinnedItem, pinned] = parts_of("Pinned", 0);
+        const std::optional<rect> pin = bounds_in(list, persist, pinnedItem.bounds);
+        REQUIRE(pin.has_value());
+        CHECK(pin->min.x >= pinned.pin.min.x - 1.0f);
+        CHECK(pin->max.x <= pinned.pin.max.x + 1.0f);
+        const std::optional<rect> dot = bounds_in(list, play, pinnedItem.bounds);
+        REQUIRE(dot.has_value());
+        CHECK(dot->min.x >= pinned.dot.min.x - 1.0f);
+        CHECK(dot->max.x <= pinned.dot.max.x + 1.0f);
+        CHECK(pin->max.x < dot->min.x);
+        // A row with markers and nothing to show: neither colour, the columns kept.
+        const auto [plainItem, plainParts] = parts_of("Plain", 1);
+        CHECK_FALSE(bounds_in(list, persist, plainItem.bounds).has_value());
+        CHECK_FALSE(bounds_in(list, play, plainItem.bounds).has_value());
+        CHECK(plainParts.pin.min.x == pinned.pin.min.x);
+        CHECK(plainParts.dot.min.x == pinned.dot.min.x);
+        // Without markers, a pinned row's pin sits in the same column, in persist, left of its kept (undrawn) dot.
+        const auto [cameraItem, camera] = parts_of("Camera", 2);
+        const std::optional<rect> cameraPin = bounds_in(list, persist, cameraItem.bounds);
+        REQUIRE(cameraPin.has_value());
+        CHECK(cameraPin->max.x <= camera.pin.max.x + 1.0f);
+        CHECK(camera.pin.max.x == pinned.pin.max.x);
+        CHECK_FALSE(bounds_in(list, play, cameraItem.bounds).has_value());
+
+        // The hint shows over the reserved (empty) pin column of a row with markers.
+        frame.set_mouse(plainParts.pin.centre(), false);
+        frames(frame, body, 40);
+        CHECK(item_with(frame, widget_kind::LABEL, "Not pinned") != nullptr);
     }
 
     TEST_CASE("tree_view - hovered and held rows take the ghost steps, a selected row the selected steps (S1)") {

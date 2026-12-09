@@ -17,7 +17,8 @@
 // component.set_many on the local transforms (through the parents' inverse world matrices, pivoting at the
 // centroid) with the drag session as coalesce key; the release ends the transaction. Descendants of selected
 // entities follow their ancestor instead of receiving the delta themselves. A drag keeps the operation it began
-// with; a tool chosen meanwhile applies from the next drag.
+// with; a tool chosen meanwhile applies from the next drag. The Select tool (SELECT) draws no handles and starts no
+// drag: the Scene view still picks entities by click.
 //
 // ImGuizmo keeps one state for the whole process (the drag in progress, the handle hovered in the last frame) and one
 // style, not one per ImGui context. A gizmo drawn in another ImGui context than the last one (a project.open restart,
@@ -30,11 +31,16 @@
 
 namespace conjure::editor::ui {
 
+    /// <summary>
+    /// The gizmo's tool: TRANSLATE (Move), ROTATE, SCALE, UNIVERSAL (all three at once; no toolbar button reaches it),
+    /// and SELECT, which has no handles: the Select tool, under which the Scene view still picks by click.
+    /// </summary>
     enum class gizmo_operation : u8 {
         TRANSLATE = 0,
         ROTATE,
         SCALE,
-        UNIVERSAL
+        UNIVERSAL,
+        SELECT                  // no handles: the Select tool; the Scene view still picks by click
     };
 
     enum class gizmo_space : u8 {
@@ -58,7 +64,7 @@ namespace conjure::editor::ui {
     inline constexpr f32 GIZMO_HOVER_MIX = 0.45f;
 
     /// <summary>
-    /// The wire name of an operation ("translate").
+    /// The wire name of an operation ("translate", "select").
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(gizmo_operation operation) noexcept;
 
@@ -115,7 +121,8 @@ namespace conjure::editor::ui {
             /// Draws the gizmo for the current selection inside the viewport rectangle and applies the user's
             /// manipulation. Call once per frame between ImGui::Begin and End of the viewport window.
             /// Returns true in a frame that moved the selection (ImGuizmo reported a manipulation, or a drag's delta
-            /// was applied).
+            /// was applied). While SELECT is the active operation it draws nothing, reports no hover and starts no
+            /// drag; a drag begun with another tool before SELECT was chosen finishes with that tool.
             /// </summary>
             bool draw(editor_context &context, const math::vec2 &rectMin, const math::vec2 &rectSize);
 

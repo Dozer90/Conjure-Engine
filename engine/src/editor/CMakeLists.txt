@@ -422,6 +422,7 @@ conjure_add_module(editor_kit
 set(CONJURE_EDITOR_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/kit/icons")
 set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/action.add.svg
+    ${CONJURE_EDITOR_ICON_DIR}/action.more.svg
     ${CONJURE_EDITOR_ICON_DIR}/action.remove.svg
     ${CONJURE_EDITOR_ICON_DIR}/check.tick.svg
     ${CONJURE_EDITOR_ICON_DIR}/chevron.down.svg
@@ -443,6 +444,9 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/play.stop.svg
     ${CONJURE_EDITOR_ICON_DIR}/search.svg
     ${CONJURE_EDITOR_ICON_DIR}/snap.grid.svg
+    ${CONJURE_EDITOR_ICON_DIR}/snap.magnet.svg
+    ${CONJURE_EDITOR_ICON_DIR}/space.global.svg
+    ${CONJURE_EDITOR_ICON_DIR}/space.local.svg
     ${CONJURE_EDITOR_ICON_DIR}/tab.game.svg
     ${CONJURE_EDITOR_ICON_DIR}/tab.scene.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.move.svg
@@ -450,6 +454,15 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/tool.rotate.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.scale.svg
     ${CONJURE_EDITOR_ICON_DIR}/tool.select.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.2d.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.bounds.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.focus.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.gizmos.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.grid.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.info.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.orthographic.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.physics.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.shading.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.close.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.maximise.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.minimise.svg

@@ -32,7 +32,7 @@ namespace conjure::editor::kit {
 
         constexpr std::array<std::string_view, 4> BUTTON_LOOKS = {"framed", "ghost", "dashed", "primary"};
         constexpr std::array<std::string_view, 4> CONTROL_HEIGHTS = {"regular", "small", "tiny", "large"};
-        constexpr std::array<std::string_view, 3> ICON_BUTTON_SIZES = {"regular", "play", "header"};
+        constexpr std::array<std::string_view, 4> ICON_BUTTON_SIZES = {"regular", "play", "header", "small"};
         constexpr std::array<std::string_view, 2> SEPARATOR_DIRECTIONS = {"vertical", "horizontal"};
         constexpr std::array<std::string_view, 2> DROPDOWN_LOOKS = {"button", "field"};
         constexpr std::array<std::string_view, 3> TEXT_ALIGNS = {"left", "centre", "right"};
@@ -74,9 +74,10 @@ namespace conjure::editor::kit {
         /*===================================================================*/
         // Controls (controls.h)
 
-        constexpr std::array<prop_desc, 14> BUTTON_PROPS = {{
+        constexpr std::array<prop_desc, 15> BUTTON_PROPS = {{
             {"label", STRING, "", {}, BOUND, "The label (CONTROL)."},
             {"icon", ICON, "", {}, BOUND, "A leading icon; none when empty."},
+            {"name", STRING, "", {}, BOUND, "The accessible name of a button without a label, recorded, never drawn."},
             {"detail", STRING, "", {}, BOUND, "Muted text after the label (\"Default\")."},
             {"shortcut", STRING, "", {}, FIXED, "A shortcut hint after the detail (\"F\"), faint at rest."},
             {"look", ENUM, "framed", BUTTON_LOOKS, FIXED, "A value button, borderless, dashed or the accent."},
@@ -94,7 +95,8 @@ namespace conjure::editor::kit {
         constexpr std::array<prop_desc, 5> ICON_BUTTON_PROPS = {{
             {"icon", ICON, "", {}, BOUND, "The icon, centred."},
             {"label", STRING, "", {}, BOUND, "The accessible name, recorded and never drawn."},
-            {"size", ENUM, "regular", ICON_BUTTON_SIZES, FIXED, "28 x 26, 34 x 26 (play) or 22 x 22 (header)."},
+            {"size", ENUM, "regular", ICON_BUTTON_SIZES, FIXED,
+              "28 x 26, 34 x 26 (play), 22 x 22 (header) or 24 x 24 (small)."},
             {"iconSize", METRIC, "icon_large", {}, FIXED, "The icon's size."},
             {"iconColour", COLOUR_TOKEN, "text", {}, FIXED, "The icon's colour (play for the Play button)."},
         }};
@@ -239,12 +241,13 @@ namespace conjure::editor::kit {
             {"value", NUMBER, "", {}, EDITED, "The number (f64, f32, i64, i32 or u64)."},
         }};
 
-        constexpr std::array<prop_desc, 6> VECTOR_FIELD_PROPS = {{
+        constexpr std::array<prop_desc, 7> VECTOR_FIELD_PROPS = {{
             {"number", RECORD, "{}", {}, FIXED, "Every component's number field props."},
             {"marks", FLAGS, "none", FIELD_MARK_BITS, BOUND, "Every component's marks."},
             {"width", NUMBER, "0", {}, FIXED, "Its width in pixels; 0 takes the width left on the line."},
             {"tags", ENUM, "axes", VECTOR_TAGS, FIXED, "The components' tags: X Y Z W, R G B A, none, or X Y W H."},
             {"mixed", INTEGER, "0", {}, BOUND, "Bit k set: component k shows a mixed value."},
+            {"persisted", INTEGER, "0", {}, BOUND, "Bit k set: component k shows the persisted mark."},
             {"values", LIST, "", {}, EDITED, "The components (two to four)."},
         }};
 
@@ -391,7 +394,7 @@ namespace conjure::editor::kit {
         /*===================================================================*/
         // Views (views.h)
 
-        constexpr std::array<prop_desc, 19> TREE_ROW_PROPS = {{
+        constexpr std::array<prop_desc, 21> TREE_ROW_PROPS = {{
             {"name", STRING, "", {}, BOUND, "The row's name."},
             {"icon", ICON, "", {}, BOUND, "A type icon; none when empty."},
             {"badge", STRING, "", {}, BOUND, "Trailing text in the badge's tone."},
@@ -409,6 +412,8 @@ namespace conjure::editor::kit {
             {"heading", BOOL, "false", {}, FIXED, "The root row: heading in strong."},
             {"dimmed", BOOL, "false", {}, BOUND, "A disabled entity: its name and icon dimmed."},
             {"changed", BOOL, "false", {}, BOUND, "The change dot."},
+            {"pinned", BOOL, "false", {}, BOUND, "The filled pin in persist, in its own column."},
+            {"markers", BOOL, "false", {}, FIXED, "Keeps the pin's and the dot's columns when they are empty."},
             {"draggable", BOOL, "true", {}, FIXED, "False: never picked up."},
             {"iconSpace", BOOL, "false", {}, FIXED, "Without an icon, keeps its column."},
         }};

@@ -160,28 +160,44 @@ namespace conjure::editor::kit {
         }
         const f32 nameStart = cursor;
 
-        // Trailing, from the end leftwards: the dot, the count, the badge's text and icon.
+        // Trailing, from the end leftwards: the dot, the pin, the count, the badge's text and icon. With markers the
+        // dot's and the pin's columns are kept even when empty, so the pins and dots of a tree line up down its rows; a
+        // pinned row keeps the dot's column too, so its pin always sits left of it.
         f32 end = parts.fill.max.x - view_px(VIEW_ROW_PADDING, tokens);
         bool trailing = false;
-        if (row.changed) {
+        if (row.changed || row.markers || row.pinned) {
             const f32 dot = tokens.px(metric::DOT);
             parts.dot = square_at(end - dot, area, dot);
             end -= dot;
             trailing = true;
         }
-        if (!row.count.empty()) {
+        // After the pin's column the next part follows GAP_ICON_TEXT on, which the column already took.
+        bool joined = false;
+        if (row.pinned || row.markers) {
             if (trailing) {
+                end -= tokens.px(metric::GAP_CHECK);
+            }
+            const f32 pin = tokens.px(metric::ICON_STATUS);
+            parts.pin = square_at(end - pin, area, pin);
+            end -= pin + tokens.px(metric::GAP_ICON_TEXT);
+            trailing = true;
+            joined = true;
+        }
+        if (!row.count.empty()) {
+            if (trailing && !joined) {
                 end -= row.changed ? tokens.px(metric::GAP_CHECK) : gap;
             }
+            joined = false;
             const f32 width = text_width(metrics, type_role::BODY, row.count);
             parts.count = rect{math::vec2(end - width, area.min.y), math::vec2(end, area.max.y)};
             end -= width;
             trailing = true;
         }
         if (!row.badge.empty() || !row.badgeIcon.empty()) {
-            if (trailing) {
+            if (trailing && !joined) {
                 end -= parts.count.empty() ? tokens.px(metric::GAP_CHECK) : gap;
             }
+            joined = false;
             if (!row.badge.empty()) {
                 const f32 width = text_width(metrics, type_role::BODY, row.badge);
                 parts.badge = rect{math::vec2(end - width, area.min.y), math::vec2(end, area.max.y)};
@@ -197,7 +213,9 @@ namespace conjure::editor::kit {
             }
             trailing = true;
         }
-        const f32 nameEnd = trailing ? end - gap : parts.fill.max.x - view_px(VIEW_ROW_PADDING, tokens);
+        // The pin's column took GAP_ICON_TEXT after it; the name keeps GAP_ROW from the trailing parts in every case.
+        const f32 nameGap = joined ? gap - tokens.px(metric::GAP_ICON_TEXT) : gap;
+        const f32 nameEnd = trailing ? end - nameGap : parts.fill.max.x - view_px(VIEW_ROW_PADDING, tokens);
         parts.name = rect{math::vec2(nameStart, area.min.y), math::vec2(std::max(nameStart, nameEnd), area.max.y)};
         return parts;
     }

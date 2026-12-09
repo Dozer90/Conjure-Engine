@@ -292,7 +292,8 @@ namespace conjure::editor::kit {
     /// <summary>
     /// A vector field: one number field per component, each joined to its axis tag (.ax: AXIS_TAG_WIDTH 15 wide, radius
     /// RADIUS_FIELD on its outer side, AXIS text in axisText on the axis colour; 3.16.12: the tag and its field touch),
-    /// components GAP_VECTOR (5) apart. X, Y and Z take the axis colours; a fourth, W, takes muted.
+    /// the components abutting (GAP_VECTOR is 0: each field touches the next component's tag, owner 2026-12-09). X, Y
+    /// and Z take the axis colours; a fourth, W, takes muted.
     /// </summary>
     struct vector_field_props {
         // Every component's; its width and corners are the vector field's own.
@@ -302,6 +303,8 @@ namespace conjure::editor::kit {
         f32 width = 0.0f;                       // at the cursor: 0 takes the width left on the line
         vector_tags tags = vector_tags::AXES;
         u8 mixed = 0;                           // component k shows MIXED when bit k is set (marks' MIXED: every one)
+        u8 persisted = 0;                       // component k shows PERSISTED when bit k is set (marks' PERSISTED:
+                                                // every one): a pinned component of a value pinned in part
     };
 
     /// <summary>
@@ -315,10 +318,10 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// Where each component's tag and field land in a vector field of 'components' (2 to 4) placed at 'bounds' (pure):
-    /// boxes 2k and 2k + 1 of the row are component k's tag and field, the components GAP_VECTOR apart and the fields
-    /// taking what the tags leave. At 199 px a vector of three gives 15 px tags and 48 px fields (the owner's render;
-    /// 198, a 340 px inspector's values slot, gives fields of 47.67). With 'tagged' false (vector_tags::NONE) every tag
-    /// box is empty at its field's start, the field takes the whole component and the components lie GAP_ROW apart.
+    /// boxes 2k and 2k + 1 of the row are component k's tag and field, the components GAP_VECTOR apart (0: they abut)
+    /// and the fields taking what the tags leave. At 189 px a vector of three gives 15 px tags and 48 px fields, a
+    /// colour picker's channels; at 219 px, 58 px fields. With 'tagged' false (vector_tags::NONE) every tag box is
+    /// empty at its field's start, the field takes the whole component and the components lie GAP_ROW apart.
     /// </summary>
     [[nodiscard]] CONJURE_API row_arrangement arrange_vector(
       usize components,
@@ -509,7 +512,7 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// The width of one channel in a colour picker, its tag and its field, in pixels at 100 %: a component of a vector
-    /// field of three at 199 px (15 + 48). A picker is as wide as four of them GAP_VECTOR apart (267).
+    /// field of three at 189 px (15 + 48). A picker is as wide as four of them GAP_VECTOR apart, which abut (252).
     /// </summary>
     inline constexpr f32 COLOUR_CHANNEL_WIDTH = 63.0f;
 

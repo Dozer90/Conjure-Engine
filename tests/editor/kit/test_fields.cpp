@@ -1092,29 +1092,34 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(large == 9000000000);
     }
 
-    TEST_CASE("vector_field - 15 px axis tags joined to 48 px fields 5 apart at 199 px, each component edited alone") {
-        // The owner's render (3.16.12): a 15 px tag, its 48 px field, components 5 apart, so a 5-character value such
-        // as -1.25 shows whole.
+    TEST_CASE("vector_field - 15 px axis tags joined to 48 px fields, the components abutting at 189 px, each "
+      "component edited alone") {
+        // The owner's render (3.16.12): a 15 px tag, its 48 px field, so a 5-character value such as -1.25 shows whole.
+        // editor UX round 2, item 14g: the components abut (GAP_VECTOR 0, owner 2026-12-09), each field touching the
+        // next component's tag; three 63 px components are 189 px (199 with the old 5 px gaps).
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
-        const rect values = rect::at(math::vec2(106.0f, 40.0f), math::vec2(199.0f, 22.0f));
+        const rect values = rect::at(math::vec2(106.0f, 40.0f), math::vec2(189.0f, 22.0f));
         const row_arrangement placed = arrange_vector(3, values, tokens);
         REQUIRE(placed.count == 6);
         CHECK(placed.box(0) == slot_box{106.0f, 15.0f});
         CHECK(placed.box(1) == slot_box{121.0f, 48.0f});
-        CHECK(placed.box(2) == slot_box{174.0f, 15.0f});
-        CHECK(placed.box(3) == slot_box{189.0f, 48.0f});
-        CHECK(placed.box(5) == slot_box{257.0f, 48.0f});
+        CHECK(placed.box(2) == slot_box{169.0f, 15.0f});
+        CHECK(placed.box(3) == slot_box{184.0f, 48.0f});
+        CHECK(placed.box(5) == slot_box{247.0f, 48.0f});
         CHECK(placed.box(5).end() == values.max.x);
+        // editor UX round 2, item 14g: each field ends where the next component's tag starts.
+        CHECK(placed.box(1).end() == placed.box(2).start);
+        CHECK(placed.box(3).end() == placed.box(4).start);
         CHECK(placed.overflow == 0.0f);
-        // Two components share the width: (199 - 5) / 2 - 15.
-        CHECK(arrange_vector(2, rect::at(math::vec2(0.0f, 0.0f), math::vec2(199.0f, 22.0f)), tokens).box(1).extent ==
-          82.0f);
-        // At 150 % the tag and the gap scale and round as the metrics do (23 and 8).
+        // Two components share the width: 189 / 2 - 15 (editor UX round 2, item 14g: no gap between them).
+        CHECK(arrange_vector(2, rect::at(math::vec2(0.0f, 0.0f), math::vec2(189.0f, 22.0f)), tokens).box(1).extent ==
+          79.5f);
+        // At 150 % the tag scales and rounds as the metrics do (23); the gap stays 0 (editor UX round 2, item 14g).
         const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
         const rect wideBounds = rect::at(math::vec2(0.0f, 0.0f), math::vec2(298.0f, 33.0f));
         const row_arrangement wide = arrange_vector(3, wideBounds, large);
         CHECK(wide.box(0).extent == 23.0f);
-        CHECK(wide.box(2).start == (298.0f - 16.0f) / 3.0f + 8.0f);
+        CHECK(wide.box(2).start == 298.0f / 3.0f);
         CHECK(arrange_vector(1, values, tokens).count == 0);
         CHECK(arrange_vector(5, values, tokens).count == 0);
 
@@ -1137,7 +1142,8 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(record.count(widget_kind::NUMBER_FIELD) == 3);
         const record_item *y = record.find_id(yId);
         REQUIRE(y != nullptr);
-        CHECK(y->bounds == rect::at(math::vec2(189.0f, 40.0f), math::vec2(48.0f, 22.0f)));
+        // editor UX round 2, item 14g: Y's field starts right after its tag, the X field abutting that tag.
+        CHECK(y->bounds == rect::at(math::vec2(184.0f, 40.0f), math::vec2(48.0f, 22.0f)));
         CHECK(y->line == colour_token::PERSIST);
         CHECK(record.text_of(*y) == "-0.5");
         CHECK(record.text_of(recorded(frame, "position")) == "X Y Z");
@@ -1280,7 +1286,8 @@ TEST_SUITE("editor/kit/fields") {
         REQUIRE(channels != nullptr);
         CHECK(channels->kind == widget_kind::VECTOR_FIELD);
         CHECK(frame.kit().record().text_of(*channels) == "R G B A");
-        CHECK(channels->bounds.width() == 63.0f * 4.0f + 5.0f * 3.0f);
+        // editor UX round 2, item 14g: the channels abut, so the picker is 4 x 63 (the 3 x 5 px gaps are gone).
+        CHECK(channels->bounds.width() == 63.0f * 4.0f);
         // The hex field after the before and now chips, to the picker's right edge.
         CHECK(hex->bounds.max.x == channels->bounds.max.x);
         CHECK(hex->bounds.width() == channels->bounds.width() - 28.0f * 2.0f - 6.0f);
@@ -2706,6 +2713,70 @@ TEST_SUITE("editor/kit/fields") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("vector_field - persisted bits mark single components") {
+        // editor UX round 2, item 14f: a pin on one component of a vector (position.y) shows the persist border on that
+        // component's field alone; PERSISTED in the marks still marks every one (the whole value kept).
+        kit_test::kit_test_frame frame;
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        std::array<f32, 3> position = {1.0f, 2.0f, 3.0f};
+        const rect bounds = rect::at(math::vec2(106.0f, 60.0f), math::vec2(189.0f, 22.0f));
+        const auto lines = [&](const vector_field_props &props) {
+            (void) frame.frame([&] {
+                (void) vector_field("position", position, props, bounds);
+            });
+            return std::array<colour_token, 3>{
+              recorded(frame, "##x").line, recorded(frame, "##y").line, recorded(frame, "##z").line,
+            };
+        };
+        frame.set_mouse(math::vec2(700.0f, 500.0f), false);
+        const std::array<colour_token, 3> none = lines({});
+        CHECK(none[0] != colour_token::PERSIST);
+        CHECK(none[1] != colour_token::PERSIST);
+        CHECK(none[2] != colour_token::PERSIST);
+        const std::array<colour_token, 3> second = lines({.persisted = 0b010});
+        CHECK(second[0] == none[0]);
+        CHECK(second[1] == colour_token::PERSIST);
+        CHECK(second[2] == none[2]);
+        const std::array<colour_token, 3> ends = lines({.persisted = 0b101});
+        CHECK(ends[0] == colour_token::PERSIST);
+        CHECK(ends[1] == none[1]);
+        CHECK(ends[2] == colour_token::PERSIST);
+        const std::array<colour_token, 3> every = lines({.marks = field_mark_flags::PERSISTED});
+        const std::array<colour_token, 3> allPersisted = {
+          colour_token::PERSIST, colour_token::PERSIST, colour_token::PERSIST,
+        };
+        CHECK(every == allPersisted);
+        // Bits past the components mark nothing; mixed and persisted bits combine per component.
+        CHECK(lines({.persisted = 0b1000}) == none);
+        (void) frame.frame([&] {
+            (void) vector_field("position", position, {.mixed = 0b010, .persisted = 0b010}, bounds);
+        });
+        CHECK(recorded(frame, "##y").line == colour_token::PERSIST);
+        CHECK(frame.kit().record().text_of(recorded(frame, "##y")) == "2");
+
+        // Drawn, the pinned field's persist ring stays on its own field and the tags beside it: the Z tag right of the
+        // ring keeps its axis colour across its middle, and the Y tag its own, with the ring at most 1 px over them.
+        (void) frame.frame([&] {
+            (void) vector_field("position", position, {.persisted = 0b010}, bounds);
+        });
+        const testing::soft_raster raster = kit_test::rasterise_last_frame(frame);
+        const row_arrangement placed = arrange_vector(3, bounds, frame.kit().tokens());
+        const u32 middle = static_cast<u32>(bounds.centre().y);
+        const theme_colour axisY = colour_of(frame, colour_token::AXIS_Y);
+        const theme_colour axisZ = colour_of(frame, colour_token::AXIS_Z);
+        for (u32 x = static_cast<u32>(placed.box(4).start) + 1; x < static_cast<u32>(placed.box(4).end()) - 1; ++x) {
+            CAPTURE(x);
+            const core::rgba8 pixel = raster.pixel(x, middle - 8);
+            CHECK(shows(pixel, axisZ));
+        }
+        for (u32 x = static_cast<u32>(placed.box(2).start) + 1; x < static_cast<u32>(placed.box(2).end()) - 1; ++x) {
+            CAPTURE(x);
+            CHECK(shows(raster.pixel(x, middle - 8), axisY));
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("angle_field - one angle is a number field, more a vector with axis tags, each with the degree sign") {
         kit_test::kit_test_frame frame;
         const fixed_text_metrics metrics;
@@ -3109,7 +3180,8 @@ TEST_SUITE("editor/kit/fields") {
         REQUIRE(channels != nullptr);
         CHECK(frame.kit().record().text_of(*channels) == "R G B");
         // Three channels across the picker's width (as wide as four of COLOUR_CHANNEL_WIDTH).
-        CHECK(channels->bounds.width() == 63.0f * 4.0f + 5.0f * 3.0f);
+        // editor UX round 2, item 14g: the channels abut, so the picker is 4 x 63 (the 3 x 5 px gaps are gone).
+        CHECK(channels->bounds.width() == 63.0f * 4.0f);
         CHECK(frame.kit().record().text_of(recorded(frame, "##x")) == "2");
         // A value brighter than white stays.
         enter_text(recorded(frame, "##y").id, "3.5", draw);

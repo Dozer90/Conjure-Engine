@@ -258,21 +258,24 @@ TEST_SUITE("editor/kit/colour_picker") {
 
     TEST_CASE("arrange_colour_picker - four channels wide, its parts GAP_ROW apart, each only when asked for") {
         const colour_picker_parts all = parts_at_100(true, true, true);
-        // As wide as four channels (63: a vector component's 15 px tag and 48 px field) GAP_VECTOR apart: 267.
-        CHECK(all.area == rect::at(ORIGIN, math::vec2(267.0f, 150.0f)));
-        CHECK(all.hue == rect::at(math::vec2(10.0f, 166.0f), math::vec2(267.0f, 12.0f)));
-        CHECK(all.alpha == rect::at(math::vec2(10.0f, 184.0f), math::vec2(267.0f, 12.0f)));
+        // As wide as four channels (63: a vector component's 15 px tag and 48 px field) GAP_VECTOR apart.
+        // editor UX round 2, item 14g: the channels abut (GAP_VECTOR 0), so the picker is 4 x 63 = 252 (was 267).
+        CHECK(all.area == rect::at(ORIGIN, math::vec2(252.0f, 150.0f)));
+        CHECK(all.hue == rect::at(math::vec2(10.0f, 166.0f), math::vec2(252.0f, 12.0f)));
+        CHECK(all.alpha == rect::at(math::vec2(10.0f, 184.0f), math::vec2(252.0f, 12.0f)));
         // The before and now chips joined, then the hex to the right edge.
         CHECK(all.before == rect::at(math::vec2(10.0f, 202.0f), math::vec2(28.0f, 22.0f)));
         CHECK(all.now == rect::at(math::vec2(38.0f, 202.0f), math::vec2(28.0f, 22.0f)));
-        CHECK(all.hex == rect{math::vec2(72.0f, 202.0f), math::vec2(277.0f, 224.0f)});
-        CHECK(all.channels == rect::at(math::vec2(10.0f, 230.0f), math::vec2(267.0f, 22.0f)));
-        CHECK(all.size == math::vec2(267.0f, 242.0f));
+        // editor UX round 2, item 14g: 252 px wide.
+        CHECK(all.hex == rect{math::vec2(72.0f, 202.0f), math::vec2(262.0f, 224.0f)});
+        CHECK(all.channels == rect::at(math::vec2(10.0f, 230.0f), math::vec2(252.0f, 22.0f)));
+        CHECK(all.size == math::vec2(252.0f, 242.0f));
         // Each channel is a component of a vector field of four across that width: a 15 px tag and a 48 px field.
         const row_arrangement channels = arrange_vector(4, all.channels, make_token_set(kit_test::builtin("Midnight")));
         CHECK(channels.box(0) == slot_box{10.0f, 15.0f});
         CHECK(channels.box(1) == slot_box{25.0f, 48.0f});
-        CHECK(channels.box(7) == slot_box{229.0f, 48.0f});
+        // editor UX round 2, item 14g: the fourth channel's field starts 3 x 63 + 15 in, the channels abutting.
+        CHECK(channels.box(7) == slot_box{214.0f, 48.0f});
         // Without alpha the chips and channels move up a strip; without a before the now chip leads; without hex
         // (an HDR colour) the row holds the chips alone.
         const colour_picker_parts plain = parts_at_100(false, false, false);
@@ -281,15 +284,16 @@ TEST_SUITE("editor/kit/colour_picker") {
         CHECK(plain.hex.empty());
         CHECK(plain.now == rect::at(math::vec2(10.0f, 184.0f), math::vec2(28.0f, 22.0f)));
         CHECK(plain.channels.min.y == 212.0f);
-        CHECK(plain.size == math::vec2(267.0f, 224.0f));
+        CHECK(plain.size == math::vec2(252.0f, 224.0f));     // editor UX round 2, item 14g: 252 px wide
         // At 150 % every size scales.
         const token_set large = make_token_set(kit_test::builtin("Midnight"), 1.5f);
         const colour_picker_parts scaled = arrange_colour_picker(math::vec2(0.0f), true, true, true, large);
-        CHECK(scaled.area.width() == 95.0f * 4.0f + 8.0f * 3.0f);
+        // editor UX round 2, item 14g: four channels abutting (GAP_VECTOR 0 at every scale).
+        CHECK(scaled.area.width() == 95.0f * 4.0f);
         CHECK(scaled.area.height() == 225.0f);
         CHECK(scaled.hue.height() == 18.0f);
         CHECK(scaled.before.width() == 42.0f);
-        CHECK(measure(colour_picker_props{}, false, large) == math::vec2(404.0f, scaled.size.y));
+        CHECK(measure(colour_picker_props{}, false, large) == math::vec2(380.0f, scaled.size.y));
         // measure() has hex for an 8-bit colour and a float one, none for an HDR colour.
         const token_set normal = make_token_set(kit_test::builtin("Midnight"));
         CHECK(measure(colour_picker_props{.hdr = true}, true, normal).y ==

@@ -22,10 +22,10 @@
 // - the root is <svg viewBox="x y w h"> (xmlns, width and height are accepted and ignored);
 // - elements: path (every command; arcs become cubics), rect (x, y, width, height, rx, ry), circle, ellipse, line,
 //   polyline, polygon, and g, whose transform may only translate and scale;
-// - presentation attributes on any element: fill, stroke, stroke-width, stroke-linecap, stroke-linejoin,
-//   stroke-dasharray, fill-opacity and stroke-opacity are inherited as SVG inherits them; opacity is approximated:
-//   it multiplies into the fill and stroke opacity of the element and its descendants instead of compositing the group,
-//   so overlapping shapes, or a stroke over its own fill, show darker where they overlap;
+// - presentation attributes on any element: fill, fill-rule (nonzero or evenodd), stroke, stroke-width, stroke-linecap,
+//   stroke-linejoin, stroke-dasharray, fill-opacity and stroke-opacity are parsed and inherited as SVG inherits them;
+//   opacity is approximated: it multiplies into the fill and stroke opacity of the element and its descendants instead
+//   of compositing the group, so overlapping shapes, or a stroke over its own fill, show darker where they overlap;
 // - joins as SVG draws them with its initial miter limit of 4 (a sharper miter becomes a bevel), except that a corner
 //   whose bevel or round join lies within ICON_FLATTEN_TOLERANCE of the miter keeps the miter (a flattened curve);
 //   stroke-miterlimit itself is not supported;
@@ -153,6 +153,15 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
+    /// How a filled shape's subpaths decide what is inside: NONZERO (SVG's initial value) fills where the outlines
+    /// wind around a point any number of times other than zero, EVENODD where they cross an odd number of times.
+    /// </summary>
+    enum class icon_fill_rule : u8 {
+        NONZERO = 0,
+        EVENODD
+    };
+
+    /// <summary>
     /// One step of a path in absolute viewBox units: MOVE and LINE use points[0]; CUBIC uses points[0] and points[1]
     /// as control points and points[2] as its end; CLOSE uses none.
     /// </summary>
@@ -176,6 +185,7 @@ namespace conjure::editor::kit {
     struct icon_element {
         std::vector<icon_command> path = {};
         icon_paint fill = {};
+        icon_fill_rule fillRule = icon_fill_rule::NONZERO;
         icon_paint stroke = {};
         f32 strokeWidth = 1.0f;
         icon_line_cap cap = icon_line_cap::BUTT;

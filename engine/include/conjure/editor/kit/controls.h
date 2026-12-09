@@ -59,12 +59,13 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// The size of an icon button or toggle: REGULAR 28 x 26 (tools, history), PLAY 34 x 26 (the play group), HEADER
-    /// 22 x 22 (a header's action).
+    /// 22 x 22 (a header's action), SMALL 24 x 24 (the Scene view's options strip).
     /// </summary>
     enum class icon_button_size : u8 {
         REGULAR = 0,
         PLAY,
-        HEADER
+        HEADER,
+        SMALL
     };
 
     /// <summary>
@@ -93,11 +94,15 @@ namespace conjure::editor::kit {
     /// A button: an optional leading icon, the label (CONTROL), a muted detail ("Local", "Default"; MONO when it is a
     /// number, as Snap's "0.5"), a shortcut hint ("F") and a trailing chevron, in that order with GAP_ROW between
     /// them. The hint is faint at rest; hovered or held, and on a tone, it takes the detail's colour, which those fills
-    /// keep readable (3.16.12). A tone recolours a FRAMED or GHOST button (PERSIST: the Persist pill).
+    /// keep readable (3.16.12). A tone recolours a FRAMED or GHOST button (PERSIST: the Persist pill). A button
+    /// without a label (an icon-only one, such as the toolbar's Snap) records 'name' as its accessible name: never
+    /// drawn, it is the widget's text in the frame record, as an icon button's label is.
     /// </summary>
     struct button_props {
         std::string_view label = {};
         std::string_view icon = {};             // an icon name of the kit's registry ("snap.grid"); empty: none
+        std::string_view name = {};             // the accessible name, recorded as the widget's text when the label is
+                                                // empty (an icon-only button)
         std::string_view detail = {};
         std::string_view shortcut = {};
         button_look look = button_look::FRAMED;
@@ -124,7 +129,8 @@ namespace conjure::editor::kit {
     );
 
     /// <summary>
-    /// Paints a button in its scope and returns whether it was pressed.
+    /// Paints a button in its scope, records its name as its accessible name when it has no label, and returns whether
+    /// it was pressed.
     /// </summary>
     CONJURE_API bool draw(widget_scope &scope, const button_props &props);
 

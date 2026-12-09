@@ -272,6 +272,8 @@ namespace conjure::editor::kit {
                 return math::vec2(tokens.px(metric::PLAY_BUTTON_WIDTH), tokens.px(metric::ICON_BUTTON_HEIGHT));
             case icon_button_size::HEADER:
                 return math::vec2(tokens.px(metric::HEADER_ACTION), tokens.px(metric::HEADER_ACTION));
+            case icon_button_size::SMALL:
+                return math::vec2(tokens.px(metric::CONTROL_SMALL), tokens.px(metric::CONTROL_SMALL));
             case icon_button_size::REGULAR:
             default:
                 return math::vec2(tokens.px(metric::ICON_BUTTON_WIDTH), tokens.px(metric::ICON_BUTTON_HEIGHT));
@@ -289,6 +291,11 @@ namespace conjure::editor::kit {
 
     bool draw(widget_scope &scope, const button_props &props) {
         const bool pressed = scope.pressed();
+        if (props.label.empty()) {
+            // An icon-only button: its name is what the record knows it by, as an icon button's label is. A labelled
+            // button records its label when it draws it.
+            record_name(scope, props.name);
+        }
         if (scope.visible()) {
             paint_button(scope, props, scope.look(), props.open);
         }

@@ -27,9 +27,9 @@ namespace conjure::editor::kit {
         // An arc is split into pieces of at most a quarter turn, so each cubic stays close to the circle.
         constexpr f32 MAX_ARC_PIECE = std::numbers::pi_v<f32> * 0.5f;
 
-        constexpr std::array<std::string_view, 9> PRESENTATION_ATTRIBUTES = {
-            "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "opacity",
-            "fill-opacity", "stroke-opacity",
+        constexpr std::array<std::string_view, 10> PRESENTATION_ATTRIBUTES = {
+            "fill", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray",
+            "opacity", "fill-opacity", "stroke-opacity",
         };
 
         /*-------------------------------------------------------------------*/
@@ -182,6 +182,7 @@ namespace conjure::editor::kit {
         /// </summary>
         struct style_state {
             icon_paint fill = icon_paint{icon_paint_kind::LITERAL, colour_token::CLEAR, theme_colour{0, 0, 0, 255}};
+            icon_fill_rule fillRule = icon_fill_rule::NONZERO;
             icon_paint stroke = {};
             f32 strokeWidth = 1.0f;
             icon_line_cap cap = icon_line_cap::BUTT;
@@ -905,6 +906,16 @@ namespace conjure::editor::kit {
                         (entry.name == "fill" ? style.fill : style.stroke) = *paint;
                         return true;
                     }
+                    if (entry.name == "fill-rule") {
+                        if (entry.value == "nonzero") {
+                            style.fillRule = icon_fill_rule::NONZERO;
+                        } else if (entry.value == "evenodd") {
+                            style.fillRule = icon_fill_rule::EVENODD;
+                        } else {
+                            problem(attributePath, "expected nonzero or evenodd");
+                        }
+                        return true;
+                    }
                     if (entry.name == "stroke-linecap") {
                         if (entry.value == "butt") {
                             style.cap = icon_line_cap::BUTT;
@@ -1305,6 +1316,7 @@ namespace conjure::editor::kit {
                 ) {
                     icon_element element = {};
                     element.fill = style.fill;
+                    element.fillRule = style.fillRule;
                     element.stroke = style.stroke;
                     element.strokeWidth = style.strokeWidth * transform.width_scale();
                     element.cap = style.cap;

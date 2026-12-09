@@ -130,7 +130,7 @@ namespace conjure::editor::kit {
     /// alpha), a row of the before and now chips (the before chip empty without a before) and the hex field, or for an
     /// HDR colour, which no hex spells, its intensity in that place (the chips show the colour at its hue, so the
     /// intensity is what tells a brighter one apart), then the channels; GAP_ROW apart, as wide as four channels
-    /// (COLOUR_CHANNEL_WIDTH, GAP_VECTOR apart: 267 px at 100 %). 'size' is the whole picker's.
+    /// (COLOUR_CHANNEL_WIDTH, GAP_VECTOR apart, which abut: 252 px at 100 %). 'size' is the whole picker's.
     /// </summary>
     struct colour_picker_parts {
         rect area = {};
