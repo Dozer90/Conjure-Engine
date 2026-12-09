@@ -158,7 +158,9 @@ is its summary.
   CI step is the last of `style-and-headers`, reports all three projects, and runs the formatter of the
   SDK its `actions/setup-dotnet` step installed (8.0.x), selected by a `global.json` the step writes when
   the checkout has none.
-- Run everything with: `cmake --preset windows-msvc-debug && cmake --build --preset windows-msvc-debug && ctest --preset windows-msvc-debug`.
+- Run everything with `python tools/build.py --test` (the host's default preset; on Windows it imports the MSVC
+  environment itself). Configure Windows trees only through `tools/build.py`: a bare `cmake --preset` from a shell
+  without that environment caches empty compiler flags, and the next configure refuses the tree.
 
 ## 7. CMake
 

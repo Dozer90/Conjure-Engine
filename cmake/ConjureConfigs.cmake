@@ -38,10 +38,122 @@ if(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Development>:ProgramDatabase>")
 endif()
 
+# Sets <outVariable> to the problems of the cached C and C++ flags of a compiler with the MSVC front end (cl, and
+# clang-cl) for <configurations>, one list entry per language and configuration, or to an empty list. A
+# configuration compiles with CMAKE_<LANG>_FLAGS followed by CMAKE_<LANG>_FLAGS_<CONFIG>; Development and Distribution
+# read the RelWithDebInfo and Release flags while theirs are empty, as conjure_derive_config_flags() derives them. A
+# configuration with no flags at all is a problem, since CMake's MSVC defaults never leave both empty (Debug is
+# '/DWIN32 /D_WINDOWS /EHsc /Ob0 /Od /RTC1' for C++), and so is an optimising configuration without /O1, /O2 or /Ox,
+# whoever wrote its flags: Development is where the benchmarks are enforced. Flags chosen on purpose that keep an /O
+# switch pass. Other front ends (GCC, Clang, AppleClang) are not checked; their CMAKE_<LANG>_FLAGS is empty by default.
+function(conjure_msvc_flag_problems outVariable configurations)
+    set(problems "")
+    foreach(lang IN ITEMS C CXX)
+        if(NOT CMAKE_${lang}_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+            continue()
+        endif()
+        foreach(configuration IN LISTS configurations)
+            string(TOUPPER "${configuration}" configurationUpper)
+            set(configurationFlags "${CMAKE_${lang}_FLAGS_${configurationUpper}}")
+            if(configurationFlags STREQUAL "" AND configurationUpper STREQUAL "DEVELOPMENT")
+                set(configurationFlags "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
+            elseif(configurationFlags STREQUAL "" AND configurationUpper STREQUAL "DISTRIBUTION")
+                set(configurationFlags "${CMAKE_${lang}_FLAGS_RELEASE}")
+            endif()
+            string(STRIP "${CMAKE_${lang}_FLAGS} ${configurationFlags}" flags)
+            if(flags STREQUAL "")
+                list(APPEND problems "${lang} ${configuration}: no flags at all")
+            elseif(configurationUpper MATCHES "^(DEVELOPMENT|DISTRIBUTION|RELEASE|RELWITHDEBINFO|MINSIZEREL)$"
+                AND NOT flags MATCHES "(^|[ \t])[-/]O[12x]")
+                list(APPEND problems "${lang} ${configuration}: '${flags}' has no /O1, /O2 or /Ox")
+            endif()
+        endforeach()
+    endforeach()
+    set(${outVariable} "${problems}" PARENT_SCOPE)
+endfunction()
+
+# Sets <outVariable> to the command, run from the repository root, that gives the tree in CMAKE_BINARY_DIR a fresh
+# cache through tools/build.py. --fresh forgets every -D option given before, so the command passes the tree's
+# CONJURE_* cache entries again (any type but INTERNAL and STATIC, so a -D given without a type counts), quoted when
+# a value holds a space, a tab or a semicolon. The preset follows CMakePresets.json: windows-vs for a Visual Studio
+# <generator>, otherwise windows-msvc-asan when CONJURE_ENABLE_ASAN is set and the windows-msvc-* preset of
+# <buildType> (Debug when it is neither Development nor Distribution, as in a Ninja Multi-Config tree). When
+# <generator> is not the one that preset names, -G "<generator>" follows --fresh, so the tree keeps its generator.
+function(conjure_msvc_repair_command outVariable generator buildType)
+    if(generator MATCHES "^Visual Studio")
+        set(preset "windows-vs")
+        set(presetGenerator "Visual Studio 18 2026")
+    else()
+        set(presetGenerator "Ninja")
+        if(CONJURE_ENABLE_ASAN)
+            set(preset "windows-msvc-asan")
+        elseif(buildType STREQUAL "Development")
+            set(preset "windows-msvc-dev")
+        elseif(buildType STREQUAL "Distribution")
+            set(preset "windows-msvc-dist")
+        else()
+            set(preset "windows-msvc-debug")
+        endif()
+    endif()
+    set(options "")
+    if(NOT generator STREQUAL presetGenerator)
+        string(APPEND options " -G \"${generator}\"")
+    endif()
+    get_property(cacheEntries DIRECTORY PROPERTY CACHE_VARIABLES)
+    foreach(entry IN LISTS cacheEntries)
+        get_property(entryType CACHE "${entry}" PROPERTY TYPE)
+        if(NOT entry MATCHES "^CONJURE_" OR entryType STREQUAL "INTERNAL" OR entryType STREQUAL "STATIC")
+            continue()
+        endif()
+        set(option "-D${entry}=$CACHE{${entry}}")
+        if(option MATCHES "[ \t;]")
+            set(option "\"${option}\"")
+        endif()
+        string(APPEND options " ${option}")
+    endforeach()
+    string(CONCAT command "python tools/build.py --preset ${preset} --build-dir \"${CMAKE_BINARY_DIR}\" "
+        "--configure-only -- --fresh${options}")
+    set(${outVariable} "${command}" PARENT_SCOPE)
+endfunction()
+
 # Derive the custom configurations from the standard ones once the compiler is known.
 # CMAKE_<LANG>_FLAGS_<CONFIG> are initialised by project(), so the root CMakeLists.txt
 # calls conjure_derive_config_flags() immediately after project().
 function(conjure_derive_config_flags)
+    # A Ninja tree configured from a shell without the MSVC environment (cmake --preset or cmake -S . -B <tree>
+    # instead of tools/build.py, which imports vcvars64.bat) fails to find cl, but that first configure has already
+    # cached empty CMAKE_<LANG>_FLAGS and CMAKE_<LANG>_FLAGS_<CONFIG> (and empty linker flags). A later configure with
+    # the environment identifies MSVC yet never re-initialises a cached value, so Development would derive its flags
+    # from the empty RelWithDebInfo ones and build at /Od, and Debug would lose /RTC1 and the linker's /debug. The
+    # check runs before anything is derived, so such a tree is refused instead of building wrong, and the message
+    # gives the repair: only a fresh cache brings CMake's defaults back (conjure_msvc_repair_command). The linker
+    # flags are poisoned by the same failed configure, so the compiler-flag check stands in for them.
+    get_property(isMultiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+    if(isMultiConfig)
+        set(configurations "${CMAKE_CONFIGURATION_TYPES}")
+    else()
+        set(configurations "${CMAKE_BUILD_TYPE}")
+    endif()
+    conjure_msvc_flag_problems(flagProblems "${configurations}")
+    if(flagProblems)
+        conjure_msvc_repair_command(repairCommand "${CMAKE_GENERATOR}" "${CMAKE_BUILD_TYPE}")
+        list(JOIN flagProblems "\n  " flagProblemLines)
+        message(FATAL_ERROR
+            "The compiler flags cached in ${CMAKE_BINARY_DIR} are not CMake's MSVC defaults:\n"
+            "  ${flagProblemLines}\n"
+            "This tree was most likely configured first from a shell without the MSVC environment (cmake --preset "
+            "or cmake -S <source> -B <tree> instead of tools/build.py): that configure could not find cl and cached "
+            "empty compiler and linker flags, which CMake never initialises again, so Development would build at /Od "
+            "and Debug without /RTC1. If you set these flags yourself, keep every configuration's flags non-empty "
+            "and give every optimising configuration an /O1, /O2 or /Ox switch. Otherwise repair the tree from the "
+            "repository root with a fresh cache; --fresh forgets every -D option, so the command passes this tree's "
+            "CONJURE_* options again (add any other -D option it was configured with, and use its own preset if it "
+            "came from another one):\n"
+            "  ${repairCommand}\n"
+            "Configure Windows trees only through tools/build.py, which imports the MSVC environment itself."
+        )
+    endif()
+
     foreach(lang IN ITEMS C CXX)
         if(NOT CMAKE_${lang}_FLAGS_DEVELOPMENT)
             set(CMAKE_${lang}_FLAGS_DEVELOPMENT "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}"

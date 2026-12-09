@@ -134,6 +134,9 @@ BENCHMARKS/SAMPLES/MANAGED`, `CONJURE_RHI_D3D12/VULKAN`, `CONJURE_ENABLE_ASAN/UB
 `CONJURE_WARNINGS_AS_ERRORS`, `CONJURE_PLATFORM_GLFW`, `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC`,
 `CONJURE_TEST_GOLDEN_IMAGES`.
 Presets live in `CMakePresets.json`; `tools/build.py` wraps them and sets up MSVC on Windows.
+Configure Windows trees only through `tools/build.py`: a tree configured from a shell without the MSVC environment
+(a bare `cmake --preset`) caches empty compiler flags and is refused at configure time; repair it with
+`python tools/build.py --preset <preset> --build-dir <tree> --configure-only -- --fresh <its -D options again>`.
 
 ## 6. Definition of done (per task)
 

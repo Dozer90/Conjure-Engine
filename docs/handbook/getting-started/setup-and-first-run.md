@@ -29,7 +29,10 @@ Platform packages, as installed by `.github/workflows/ci.yml`:
   (GLFW needs the X11 and Wayland headers; `-DCONJURE_PLATFORM_GLFW=OFF` yields a null-only platform library for servers).
 - macOS 14: `brew install ninja`.
 - Windows: Visual Studio with the "Desktop development with C++" workload. `tools/build.py` finds it through
-  `vswhere.exe` and imports `vcvars64.bat` itself, so PowerShell, cmd and Git Bash all work.
+  `vswhere.exe` and imports `vcvars64.bat` itself, so PowerShell, cmd and Git Bash all work. Configure Windows
+  trees only through it: a tree first configured from a shell without that environment (a bare `cmake --preset`)
+  is refused at configure time and is repaired with `-- --fresh` and its `-D` options again
+  ([Configurations](../development/building-and-configuration.md#2-configurations)).
 
 <a id="2-clone-and-first-build"></a>
 

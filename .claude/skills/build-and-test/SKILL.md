@@ -13,7 +13,10 @@ python tools/build.py --test
 
 Configures the default preset for the host (`windows-msvc-debug`, `linux-gcc-debug`,
 `macos-debug`), builds everything and runs `ctest`. On Windows the script imports the MSVC
-environment itself, so it works from PowerShell, cmd or Git Bash.
+environment itself, so it works from PowerShell, cmd or Git Bash. Configure Windows trees only through
+`tools/build.py`: a tree configured from a shell without the MSVC environment (a bare `cmake --preset`) caches
+empty compiler flags and is refused at configure time; repair it with
+`python tools/build.py --preset <preset> --build-dir <tree> --configure-only -- --fresh <its -D options again>`.
 
 Useful variants:
 
@@ -78,10 +81,10 @@ build directory:
 python tools/build.py --build-dir build/<my-name> --target conjure_<module>_tests --test -R <module>
 ```
 
-Subsequent runs add `--no-configure` to skip the (slow) configure step. The equivalent raw
-commands, for a shell where `vcvars64.bat` is already imported, are `cmake --preset <preset> -B
-build/<my-name>`, `cmake --build build/<my-name> --target <target>` and
-`ctest --test-dir build/<my-name> -R <module>`.
+Subsequent runs add `--no-configure` to skip the (slow) configure step. Once the tree is configured, the
+equivalent raw commands are `cmake --build build/<my-name> --target <target>` and
+`ctest --test-dir build/<my-name> -R <module>` (on Windows in a shell where `vcvars64.bat` is imported); configure
+the tree through `tools/build.py`, never with a bare `cmake --preset` from a shell without that environment.
 
 A private tree is temporary (a full Debug tree is 11 to 13 GB): reuse its name across rounds and remove it
 once no further round will use it.

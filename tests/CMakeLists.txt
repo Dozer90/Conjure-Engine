@@ -267,7 +267,16 @@ set_tests_properties(build.managed_project_references PROPERTIES
 # integration/. Their patterns span lines and avoid spaces because CMake wraps the error text at spaces. The
 # link-flags entry includes cmake/ConjureConfigs.cmake and passes only when conjure_derive_config_flags() leaves
 # /INCREMENTAL:NO in the Development linker flags whether it derives them (EXE), finds the old /INCREMENTAL in the
-# cache (SHARED) or finds them right already (MODULE).
+# cache (SHARED) or finds them right already (MODULE). The two MSVC-flag entries include it as well: the rules entry
+# hands conjure_msvc_flag_problems() the flags of CMake's MSVC defaults, of flags chosen on purpose and of a tree
+# whose first configure ran without the MSVC environment, for cl, clang-cl and the GNU front end, and hands
+# conjure_msvc_repair_command() every generator and build type the preset choice tells apart, and passes only when
+# every problem list and repair command is the one expected; the refusal entry configures with the cache such a tree
+# has (a C++ compiler with the MSVC front end and empty flags) and passes only when conjure_derive_config_flags()
+# stops with the problem and a repair command that re-passes the CONJURE_* option given. Its pattern leaves the
+# preset open, since the probe runs with this tree's generator (windows-vs under Visual Studio), and may hold spaces:
+# CMake does not wrap the indented lines of a message. No compiler is involved: the front end is a variable the
+# probes set.
 set(configureProbeRoot "${CMAKE_CURRENT_BINARY_DIR}/configure_probe")
 set(configureProbeIncluder [=[
 cmake_minimum_required(VERSION 3.28)
@@ -292,6 +301,97 @@ foreach(kind IN ITEMS EXE SHARED MODULE)
     endif()
 endforeach()
 message(STATUS "probe: Development links with /INCREMENTAL:NO")
+]=])
+file(WRITE "${configureProbeRoot}/msvc_flag_rules/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 3.28)
+include("${CONJURE_PROBE_LIST}")
+project(conjure_configure_probe NONE)
+set(healthyCxx "CMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc" "CMAKE_CXX_FLAGS_DEBUG=/Ob0 /Od /RTC1"
+    "CMAKE_CXX_FLAGS_RELWITHDEBINFO=/O2 /Ob1 /DNDEBUG" "CMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG")
+set(healthyC "CMAKE_C_FLAGS=/DWIN32 /D_WINDOWS" "CMAKE_C_FLAGS_DEBUG=/Ob0 /Od /RTC1"
+    "CMAKE_C_FLAGS_RELWITHDEBINFO=/O2 /Ob1 /DNDEBUG" "CMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG")
+set_property(GLOBAL PROPERTY PROBE_FAILURES "")
+# Sets the C++ front end to <cxxFrontend> and the C one to <cFrontend> (empty: C is not enabled), then every
+# NAME=VALUE in ARGN, and compares the problems for <configurations>, joined with '|', with <expected>.
+function(probe_case label cxxFrontend cFrontend configurations expected)
+    set(CMAKE_CXX_COMPILER_FRONTEND_VARIANT "${cxxFrontend}")
+    set(CMAKE_C_COMPILER_FRONTEND_VARIANT "${cFrontend}")
+    foreach(assignment IN LISTS ARGN)
+        string(REGEX MATCH "^([^=]+)=(.*)$" unused "${assignment}")
+        set(${CMAKE_MATCH_1} "${CMAKE_MATCH_2}")
+    endforeach()
+    conjure_msvc_flag_problems(problems "${configurations}")
+    list(JOIN problems "|" actual)
+    if(NOT actual STREQUAL expected)
+        set_property(GLOBAL APPEND PROPERTY PROBE_FAILURES "${label}: '${actual}', expected '${expected}'")
+    endif()
+endfunction()
+probe_case("cl defaults, Debug" MSVC MSVC "Debug" "" ${healthyCxx} ${healthyC})
+probe_case("cl defaults, Development" MSVC MSVC "Development" "" ${healthyCxx} ${healthyC})
+probe_case("cl defaults, Distribution" MSVC MSVC "Distribution" "" ${healthyCxx} ${healthyC})
+probe_case("cl defaults, multi-config" MSVC MSVC "Debug;Development;Distribution" "" ${healthyCxx} ${healthyC})
+probe_case("Development flags already derived" MSVC "" "Development" "" ${healthyCxx}
+    "CMAKE_CXX_FLAGS_RELWITHDEBINFO=" "CMAKE_CXX_FLAGS_DEVELOPMENT=/O2 /Ob1 /DNDEBUG")
+probe_case("own flags keeping /O2" MSVC "" "Debug;Development" "" ${healthyCxx}
+    "CMAKE_CXX_FLAGS=/W4 /EHsc" "CMAKE_CXX_FLAGS_DEVELOPMENT=/O2 /Zi")
+probe_case("own flags spelt -Ox" MSVC "" "Distribution" "" ${healthyCxx} "CMAKE_CXX_FLAGS_DISTRIBUTION=-Ox")
+probe_case("own empty CMAKE_CXX_FLAGS, Debug" MSVC "" "Debug" "" ${healthyCxx} "CMAKE_CXX_FLAGS=")
+probe_case("own Development flags without /O" MSVC "" "Development"
+    "CXX Development: '/DWIN32 /D_WINDOWS /EHsc /Od /Ob1 /Zi' has no /O1, /O2 or /Ox" ${healthyCxx}
+    "CMAKE_CXX_FLAGS_DEVELOPMENT=/Od /Ob1 /Zi")
+probe_case("poisoned cl, Debug" MSVC MSVC "Debug" "C Debug: no flags at all|CXX Debug: no flags at all")
+probe_case("poisoned cl, Development" MSVC MSVC "Development"
+    "C Development: no flags at all|CXX Development: no flags at all"
+    "CMAKE_CXX_FLAGS_DEVELOPMENT=" "CMAKE_C_FLAGS_DEVELOPMENT=")
+probe_case("poisoned MSVC front end (clang-cl alike), multi-config" MSVC "" "Debug;Development"
+    "CXX Debug: no flags at all|CXX Development: no flags at all")
+probe_case("poisoned C beside healthy C++" MSVC MSVC "Development" "C Development: no flags at all" ${healthyCxx})
+probe_case("GNU front end with empty flags" GNU GNU "Debug;Development;Distribution" "")
+set(CONJURE_PROBE_SPACED "a b" CACHE STRING "")
+set(CONJURE_PROBE_PLAIN OFF CACHE BOOL "")
+set(CONJURE_PROBE_HIDDEN "x" CACHE INTERNAL "")
+# Checks that the repair command for <generator>, <buildType> and CONJURE_ENABLE_ASAN=<asan> names <preset>, carries
+# <generatorOption> right after --fresh and then the first -D option (quoted when its value holds a space, as the
+# probe's own CONJURE_PROBE_LIST may), re-passes the CONJURE_* cache entries and leaves the INTERNAL one out.
+function(probe_repair label generator buildType asan preset generatorOption)
+    set(CONJURE_ENABLE_ASAN "${asan}")
+    conjure_msvc_repair_command(command "${generator}" "${buildType}")
+    string(CONCAT expectedStart "python tools/build.py --preset ${preset} --build-dir \"${CMAKE_BINARY_DIR}\" "
+        "--configure-only -- --fresh${generatorOption} ")
+    string(FIND "${command}" "${expectedStart}" startAt)
+    string(LENGTH "${expectedStart}" startLength)
+    string(SUBSTRING "${command}" ${startLength} 3 firstOption)
+    if(NOT firstOption MATCHES "^\"?-D")
+        set(startAt -1)
+    endif()
+    string(FIND "${command}" " \"-DCONJURE_PROBE_SPACED=a b\"" spacedAt)
+    string(FIND "${command}" " -DCONJURE_PROBE_PLAIN=OFF" plainAt)
+    string(FIND "${command}" "CONJURE_PROBE_HIDDEN" hiddenAt)
+    if(NOT startAt EQUAL 0 OR spacedAt EQUAL -1 OR plainAt EQUAL -1 OR NOT hiddenAt EQUAL -1)
+        set_property(GLOBAL APPEND PROPERTY PROBE_FAILURES "${label}: '${command}', expected '${expectedStart}...'")
+    endif()
+endfunction()
+probe_repair("Ninja Debug" "Ninja" "Debug" "" windows-msvc-debug "")
+probe_repair("Ninja Development" "Ninja" "Development" "" windows-msvc-dev "")
+probe_repair("Ninja Distribution" "Ninja" "Distribution" "" windows-msvc-dist "")
+probe_repair("Ninja Debug with ASan" "Ninja" "Debug" ON windows-msvc-asan "")
+probe_repair("Ninja Multi-Config" "Ninja Multi-Config" "" "" windows-msvc-debug " -G \"Ninja Multi-Config\"")
+probe_repair("NMake Distribution" "NMake Makefiles" "Distribution" "" windows-msvc-dist " -G \"NMake Makefiles\"")
+probe_repair("Visual Studio of the preset" "Visual Studio 18 2026" "" "" windows-vs "")
+probe_repair("older Visual Studio" "Visual Studio 17 2022" "Debug" "" windows-vs " -G \"Visual Studio 17 2022\"")
+get_property(failures GLOBAL PROPERTY PROBE_FAILURES)
+if(failures)
+    list(JOIN failures "\n" failureLines)
+    message(FATAL_ERROR "MSVC flag rules:\n${failureLines}")
+endif()
+message(STATUS "probe: the MSVC flag rules hold")
+]=])
+file(WRITE "${configureProbeRoot}/msvc_flags_refused/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 3.28)
+include("${CONJURE_PROBE_LIST}")
+project(conjure_configure_probe NONE)
+conjure_derive_config_flags()
+message(STATUS "probe: the tree was not refused")
 ]=])
 
 function(conjure_add_configure_probe name probe listFile pattern)
@@ -336,4 +436,22 @@ conjure_add_configure_probe(development_links_without_incremental link_flags
     "-DCMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO=/debug /INCREMENTAL"
     "-DCMAKE_SHARED_LINKER_FLAGS_DEVELOPMENT=/debug /INCREMENTAL"
     "-DCMAKE_MODULE_LINKER_FLAGS_DEVELOPMENT=/debug /INCREMENTAL:NO"
+)
+conjure_add_configure_probe(msvc_flag_rules msvc_flag_rules
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureConfigs.cmake"
+    "probe: the MSVC flag rules hold"
+)
+string(CONCAT msvcRefusalPattern
+    "CXX Development: no flags at all.*"
+    "python tools/build.py --preset [a-z-]+ --build-dir .* --configure-only -- --fresh.* "
+    "-DCONJURE_WITH_PHYSICS=OFF"
+)
+conjure_add_configure_probe(msvc_flags_without_environment_fail_configure msvc_flags_refused
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureConfigs.cmake"
+    "${msvcRefusalPattern}"
+    -DCMAKE_CXX_COMPILER_FRONTEND_VARIANT=MSVC
+    -DCMAKE_BUILD_TYPE=Development
+    "-DCMAKE_CXX_FLAGS="
+    "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO="
+    -DCONJURE_WITH_PHYSICS=OFF
 )

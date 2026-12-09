@@ -70,6 +70,23 @@ skips `samples/feature_test/` when that directory is absent. When `CONJURE_WITH_
   enforced in Development (`tests/benchmarks/README.md`) and incremental linking adds padding and jump thunks that
   Distribution does not have. `/debug` stays; every Development relink of `conjure_shared` and of the test and
   benchmark executables is a full link, while Debug, the default of `tools/build.py`, keeps incremental linking.
+- Before it derives anything, `conjure_derive_config_flags()` refuses a tree whose cached flags are not usable with a
+  compiler of the MSVC front end (`cl` and `clang-cl`): a configuration with no C or C++ flags at all, or an
+  optimising one (Development, Distribution) without `/O1`, `/O2` or `/Ox`. A Ninja tree whose first configure ran
+  from a shell without the MSVC environment (`cmake --preset` instead of `tools/build.py`) fails to find `cl`, yet
+  caches empty compiler and linker flags that CMake never initialises again, so without the check Development
+  would build at `/Od` and Debug without `/RTC1`. Flags set on purpose pass as long as each optimising
+  configuration keeps an `/O` switch. The error names the tree and the repair, a fresh cache with the tree's
+  options given again:
+
+  ```bash
+  python tools/build.py --preset <preset> --build-dir <tree> --configure-only -- --fresh -D<option>=<value> ...
+  ```
+
+  `--fresh` forgets every `-D` option, so the command in the error passes the tree's `CONJURE_*` entries again,
+  and a tree whose generator is not its preset's (Ninja Multi-Config, say) gets `-G "<generator>"` as well.
+  The CTest entries `build.msvc_flag_rules` and `build.msvc_flags_without_environment_fail_configure` hold the rule
+  and the refusal.
 - Before `project()` it sets `CMAKE_MSVC_DEBUG_INFORMATION_FORMAT` to `$<$<CONFIG:Debug,Development>:ProgramDatabase>`
   unless one is given (CMP0141 takes `/Zi` out of the flag defaults, and CMake's own default names only Debug and
   RelWithDebInfo), so MSVC Development objects carry debug info and Distribution produces no PDB.
@@ -315,11 +332,15 @@ chapter documents them in full; the build-relevant facts are:
   names `..\Lib\Lib.csproj` with backslashes, next to a `Lib/` that holds an `obj/`; it passes only when the
   check reports `Lib/obj`, so it fails when the reference parser returns the path unresolved or resolves it
   against anything but the project's directory.
-- Also independently of Python, seven configure probes (label `build`, 60 s timeout) configure afresh a throwaway
+- Also independently of Python, nine configure probes (label `build`, 60 s timeout) configure afresh a throwaway
   `LANGUAGES NONE` project that includes one real list file with a probe directory as its source directory. The six
   `build.missing_*_configure` entries (engine module, core area, test module, core test area, benchmarks,
   integration) pass only on the `FATAL_ERROR` of section 1; `build.development_links_without_incremental` only when
-  `conjure_derive_config_flags()` leaves `/INCREMENTAL:NO` in derived, cached and already right Development flags.
+  `conjure_derive_config_flags()` leaves `/INCREMENTAL:NO` in derived, cached and already right Development flags;
+  `build.msvc_flag_rules` only when `conjure_msvc_flag_problems()` returns the expected problems for default,
+  hand-set and poisoned MSVC flags and for the GNU front end, and `conjure_msvc_repair_command()` the expected
+  preset, generator and options; `build.msvc_flags_without_environment_fail_configure` only on the refusal and its
+  repair command.
 
 <a id="8-third-party-dependencies"></a>
 
