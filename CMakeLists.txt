@@ -38,6 +38,16 @@ option(CONJURE_ENABLE_UBSAN   "Enable UndefinedBehaviorSanitizer (GCC/Clang)" OF
 option(CONJURE_PLATFORM_GLFW  "Build the GLFW window backend (OFF = null-only platform library)" ON)
 option(CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC
     "Build Jolt with CROSS_PLATFORM_DETERMINISTIC (bit-identical physics across platforms; slower)" OFF)
+# Build speed (#221). Both apply to the engine libraries only (conjure_add_module, conjure_add_core_area in
+# cmake/ConjureModule.cmake), never to the tests or the header self-check, and both stay OFF by default so the
+# default build still proves that every source file includes what it uses.
+option(CONJURE_PRECOMPILED_HEADERS
+    "Precompile the standard headers most engine sources include (tools/header_audit.py --pch-candidates)" OFF)
+option(CONJURE_UNITY_BUILD    "Compile the engine libraries as unity (jumbo) translation units" OFF)
+if(CONJURE_UNITY_BUILD)
+    message(WARNING "CONJURE_UNITY_BUILD is ON: the engine sources are not checked for unity-build name collisions "
+        "until #221 phase 2 renames them, so a library may fail to compile with redefinition errors")
+endif()
 
 if(WIN32)
     option(CONJURE_RHI_D3D12  "Enable the D3D12 RHI backend"   ON)

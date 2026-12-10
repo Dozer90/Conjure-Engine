@@ -75,6 +75,7 @@ function(conjure_add_module name)
     set_property(TARGET ${target} PROPERTY CONJURE_PUBLIC_HEADERS "${ARG_PUBLIC_HEADERS}")
 
     conjure_apply_export_settings(${target})
+    conjure_apply_build_speed_options(${target})
     conjure_register_static_library(${target})
     source_group(TREE "${PROJECT_SOURCE_DIR}/engine" FILES ${ARG_SOURCES} ${ARG_PUBLIC_HEADERS})
 endfunction()
@@ -97,6 +98,36 @@ function(conjure_apply_export_settings target)
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
     )
+endfunction()
+
+
+# The standard headers CONJURE_PRECOMPILED_HEADERS precompiles: those tools/header_audit.py --pch-candidates
+# reports in at least 40% of the translation units it scans (engine, editor and runtime sources; tests are not
+# scanned). Only standard headers: a Conjure header here would rebuild every object of the library whenever it
+# changes, and a third-party one would reach modules that do not link it. Refresh the list by editing it here: it
+# is a normal variable, so a -DCONJURE_PRECOMPILED_HEADER_LIST=... on the command line is ignored.
+set(CONJURE_PRECOMPILED_HEADER_LIST
+    version cstdint cstddef string format utility string_view span type_traits cstdlib concepts optional vector
+    functional variant memory algorithm array filesystem limits atomic compare cmath bit iterator initializer_list
+    thread cstring mutex chrono tuple
+)
+
+# Applies CONJURE_PRECOMPILED_HEADERS and CONJURE_UNITY_BUILD (root CMakeLists.txt, #221) to one engine static
+# library. The precompiled header is PRIVATE, so it reaches neither the targets that link the library nor its
+# <target>_header_check (ConjureTesting.cmake), which still compiles every public header on its own. It applies to
+# C++ sources only. Each library builds its own precompiled header: the modules differ in their definitions
+# (CONJURE_MODULE_NAME) and include directories, which REUSE_FROM would require to match.
+function(conjure_apply_build_speed_options target)
+    if(CONJURE_PRECOMPILED_HEADERS)
+        list(TRANSFORM CONJURE_PRECOMPILED_HEADER_LIST REPLACE "^(.+)$" "$<$<COMPILE_LANGUAGE:CXX>:<\\1$<ANGLE-R>>"
+            OUTPUT_VARIABLE headers)
+        target_precompile_headers(${target} PRIVATE ${headers})
+    endif()
+    # CMake leaves every source it scans for C++20 modules out of a unity source, and with C++20 and Ninja it scans
+    # them all by default. Conjure declares no modules, so a unity library turns the scan off.
+    if(CONJURE_UNITY_BUILD)
+        set_target_properties(${target} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE BATCH CXX_SCAN_FOR_MODULES OFF)
+    endif()
 endfunction()
 
 
@@ -152,6 +183,7 @@ function(conjure_add_core_area area)
     set_property(TARGET ${target} PROPERTY CONJURE_PUBLIC_HEADERS "${ARG_PUBLIC_HEADERS}")
 
     conjure_apply_export_settings(${target})
+    conjure_apply_build_speed_options(${target})
     conjure_register_static_library(${target})
     source_group(TREE "${PROJECT_SOURCE_DIR}/engine" FILES ${ARG_SOURCES} ${ARG_PUBLIC_HEADERS})
 endfunction()
@@ -214,6 +246,7 @@ function(conjure_print_configuration_summary)
     message(STATUS "  Samples ............... ${CONJURE_BUILD_SAMPLES}")
     message(STATUS "  Warnings as errors .... ${CONJURE_WARNINGS_AS_ERRORS}")
     message(STATUS "  Sanitizers ............ ASan=${CONJURE_ENABLE_ASAN} UBSan=${CONJURE_ENABLE_UBSAN} TSan=${CONJURE_ENABLE_TSAN}")
+    message(STATUS "  Build speed ........... PCH=${CONJURE_PRECOMPILED_HEADERS} unity=${CONJURE_UNITY_BUILD}")
     message(STATUS "")
 endfunction()
 
