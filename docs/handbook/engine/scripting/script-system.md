@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scripting/script_system.h` |
 | API ↗ | [Scripting](../../../api/scripting/index.md), [Scripts, components and the runtime](../../../api/scripting/scripts-and-components.md) |
 
-<p>The six <code>EXCLUSIVE</code> scripting systems. All managed execution happens inside them on the main thread, so scripts may mutate the world directly except inside a DOD query scope.</p>
+<p>The six <code>EXCLUSIVE</code> scripting systems. All managed execution happens inside them on the main thread, so scripts may mutate the world directly except inside a DOD query scope. Each phase runner that calls into scripts writes <code>delta_time</code> and <code>fixed_step_index</code> into the frame block first, so inside <code>FIXED_UPDATE</code> they are the running step&#x27;s.</p>
 
 ## Forward Declarations
 

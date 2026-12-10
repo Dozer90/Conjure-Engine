@@ -47,6 +47,7 @@ namespace conjure::ecs {
         f32 interpolationAlpha = 0.0f;     // position of the frame between the last two fixed steps
         f64 time = 0.0;                    // seconds since the engine started
         u64 frameIndex = 0;                // frames rendered so far
+        u64 fixedStepIndex = 0;            // fixed steps completed before this one (all of the frame's after them)
         bool inFixedStep = false;          // true inside FIXED_UPDATE / PHYSICS_STEP / FIXED_END
     };
 }

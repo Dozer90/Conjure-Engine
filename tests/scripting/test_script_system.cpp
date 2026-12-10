@@ -8,6 +8,8 @@
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/scripting/hot_reload.h"
+#include "conjure/scripting/native_api.h"
+#include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_runtime.h"
 #include "conjure/scripting/script_system.h"
 
@@ -106,6 +108,70 @@ TEST_SUITE("scripting/script_system") {
         CHECK(phases[2].phase == script_phase::LATE_UPDATE);
         CHECK(phases[2].deltaTime == 0.25f);
         CHECK(fixture.null_host().recorder().count("dispatch_collisions") == 0);
+    }
+
+    TEST_CASE("regression - code sweep F459 the frame block carries each fixed step's delta and index") {
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({make_class("Game.Ticker", {script_callback::UPDATE})});
+        fixture.runtime.set_mode(script_mode::PLAY);
+        static_cast<void>(fixture.runtime.add_script(fixture.create_entity(), hash_of("Game.Ticker"), {}));
+        fixture.runtime.flush_pending();
+        ecs::scheduler scheduler(fixture.world, nullptr);
+        CONJURE_REQUIRE_OK(register_script_systems(scheduler, fixture.runtime));
+        CONJURE_REQUIRE_OK(scheduler.finalise());
+
+        // What a script reads from Time while its phase runs.
+        struct seen_block {
+            script_phase phase = script_phase::COUNT;
+            f32 deltaTime = 0.0f;
+            u32 fixedStepIndex = 0;
+            f64 time = 0.0;
+        };
+        std::vector<seen_block> seen = {};
+        fixture.null_host().set_phase_hook([&fixture, &seen](script_phase phase, f32) {
+            const conjure_frame_block &block = fixture.runtime.frame_block();
+            seen.push_back({phase, block.delta_time, block.fixed_step_index, block.time_seconds});
+        });
+
+        // The engine wrote the block once, before FRAME_BEGIN, with the frame's values.
+        conjure_frame_block &block = fixture.runtime.frame_block();
+        block.delta_time = 0.25f;
+        block.fixed_step_index = 4;
+        block.time_seconds = 3.0;
+
+        ecs::frame_info frame = {};
+        frame.deltaTime = 0.125f;       // what make_frame_info passes inside a fixed step
+        frame.fixedDeltaTime = 0.125f;
+        frame.time = 3.0;
+        frame.inFixedStep = true;
+        for (u64 step = 4; step < 6; ++step) {
+            frame.fixedStepIndex = step;
+            scheduler.run_phase(ecs::system_phase::FIXED_UPDATE, frame);
+        }
+        frame.deltaTime = 0.25f;
+        frame.inFixedStep = false;
+        frame.fixedStepIndex = 6;
+        scheduler.run_phase(ecs::system_phase::UPDATE, frame);
+        scheduler.run_phase(ecs::system_phase::LATE_UPDATE, frame);
+        fixture.null_host().set_phase_hook({});
+
+        REQUIRE(seen.size() == 4);
+        CHECK(seen[0].phase == script_phase::FIXED_UPDATE);
+        CHECK(seen[0].fixedStepIndex == 4);
+        CHECK(seen[0].deltaTime == 0.125f);
+        CHECK(seen[1].phase == script_phase::FIXED_UPDATE);
+        CHECK(seen[1].fixedStepIndex == 5);
+        CHECK(seen[1].deltaTime == 0.125f);
+        for (usize index = 2; index < 4; ++index) {
+            CAPTURE(index);
+            CHECK(seen[index].fixedStepIndex == 6);
+            CHECK(seen[index].deltaTime == 0.25f);
+        }
+        CHECK(seen[2].phase == script_phase::UPDATE);
+        CHECK(seen[3].phase == script_phase::LATE_UPDATE);
+        for (const seen_block &entry : seen) {
+            CHECK(entry.time == 3.0);    // Time.Seconds stays the frame's time (D3)
+        }
     }
 
     TEST_CASE("script systems - collision_dispatch forwards the bound source before fixed_update") {

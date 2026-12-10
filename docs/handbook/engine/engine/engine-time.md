@@ -44,7 +44,7 @@ kind: header
 <div class="function-declaration" id="function-make-frame-info-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../ecs/system-phase/frame-info.html">ecs::frame_info</a> make_frame_info(
     <span class="k">const</span> <a href="engine-time/engine-time.html">engine_time</a> &amp;time) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code><a href="../ecs/system-phase/frame-info.html">ecs::frame_info</a></code> handed to <code>scheduler::run_phase</code>: <code>deltaTime</code> is the fixed delta inside a fixed phase and the frame delta elsewhere.</p>
+<p>The <code><a href="../ecs/system-phase/frame-info.html">ecs::frame_info</a></code> handed to <code>scheduler::run_phase</code>: <code>deltaTime</code> is the fixed delta inside a fixed phase and the frame delta elsewhere; <code>fixedStepIndex</code> is the running step&#x27;s index inside a fixed phase (the steps completed before it) and the frame&#x27;s total after its steps elsewhere.</p>
 
 <!-- doc-content:notes:start -->
 

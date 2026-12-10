@@ -11,7 +11,8 @@
 
 // The six EXCLUSIVE scripting systems (docs/design/03_scripting.md 3.2, R27). All managed execution
 // happens inside them on the main thread, so scripts may mutate the world directly except inside a DOD
-// query scope.
+// query scope. Each phase runner that calls into scripts writes delta_time and fixed_step_index into the frame
+// block first, so inside FIXED_UPDATE they are the running step's (code sweep F459).
 
 namespace conjure::scripting {
 

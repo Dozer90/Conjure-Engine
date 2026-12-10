@@ -47,6 +47,7 @@ ecs::frame_info conjure::engine::make_frame_info(const engine_time &time) noexce
     info.interpolationAlpha = time.interpolationAlpha;
     info.time = time.time;
     info.frameIndex = time.frameIndex;
+    info.fixedStepIndex = time.fixedStepIndex;
     info.inFixedStep = time.inFixedStep;
     return info;
 }

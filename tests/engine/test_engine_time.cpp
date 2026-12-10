@@ -164,6 +164,18 @@ TEST_SUITE("engine/engine_time") {
         CHECK(info.deltaTime == time.fixedDeltaTime);
     }
 
+    TEST_CASE("regression - code sweep F459 make_frame_info carries the fixed step index") {
+        engine_time time = {};
+        begin_frame(time, sixty_hz(), 0.0);
+        CHECK(make_frame_info(time).fixedStepIndex == 0);
+        time.inFixedStep = true;
+        advance_fixed_step(time);
+        CHECK(make_frame_info(time).fixedStepIndex == 1);
+        advance_fixed_step(time);
+        time.inFixedStep = false;
+        CHECK(make_frame_info(time).fixedStepIndex == 2);
+    }
+
     TEST_CASE("engine_time - forced delta sequences are identical across two applications") {
         std::vector<engine_time> first = {};
         std::vector<engine_time> second = {};

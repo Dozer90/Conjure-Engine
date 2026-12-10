@@ -298,6 +298,51 @@ TEST_SUITE("engine/scripting_subsystem") {
         CHECK(app.context().scripting == nullptr);
     }
 
+    TEST_CASE("regression - code sweep F459 each fixed step of a frame sees its own fixed_step_index") {
+        application app(engine_test::make_desc(null_host_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        scripting::script_runtime *runtime = app.context().scripting;
+        REQUIRE(runtime != nullptr);
+        scripting::null_script_host &host = null_host_of(*runtime);
+        host.add_fake_class(sleeper_class());
+        CONJURE_REQUIRE_OK(runtime->load_game_assembly({}));
+        const core::result<ecs::entity> entity = app.context().scenes->active().create_entity(core::string_id("e"));
+        CONJURE_REQUIRE_OK(entity);
+        static_cast<void>(add_fake_script(*runtime, entity.value(), SLEEPER));
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        struct seen_block {
+            scripting::script_phase phase = scripting::script_phase::COUNT;
+            f32 deltaTime = 0.0f;
+            u32 fixedStepIndex = 0;
+        };
+        std::vector<seen_block> seen = {};
+        host.set_phase_hook([runtime, &seen](scripting::script_phase phase, f32) {
+            const conjure_frame_block &block = runtime->frame_block();
+            seen.push_back({phase, block.delta_time, block.fixed_step_index});
+        });
+        const u32 first = static_cast<u32>(app.time().fixedStepIndex);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        host.set_phase_hook({});
+        REQUIRE(app.time().fixedStepsThisFrame == 2);
+
+        REQUIRE(seen.size() == 4);
+        CHECK(seen[0].phase == scripting::script_phase::FIXED_UPDATE);
+        CHECK(seen[0].fixedStepIndex == first);
+        CHECK(seen[0].deltaTime == app.time().fixedDeltaTime);
+        CHECK(seen[1].phase == scripting::script_phase::FIXED_UPDATE);
+        CHECK(seen[1].fixedStepIndex == first + 1);
+        CHECK(seen[1].deltaTime == app.time().fixedDeltaTime);
+        CHECK(seen[2].phase == scripting::script_phase::UPDATE);
+        CHECK(seen[2].fixedStepIndex == first + 2);
+        CHECK(seen[2].deltaTime == app.time().deltaTime);
+        CHECK(seen[3].phase == scripting::script_phase::LATE_UPDATE);
+        CHECK(seen[3].fixedStepIndex == first + 2);
+        CHECK(seen[3].deltaTime == app.time().deltaTime);
+        app.shutdown();
+    }
+
     TEST_CASE("scripting_subsystem - the editor starts the runtime in EDIT mode") {
         engine_config config = null_host_config();
         config.editor = true;

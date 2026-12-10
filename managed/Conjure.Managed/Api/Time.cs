@@ -10,7 +10,8 @@ public static unsafe class Time
     private static FrameBlock* Frame => NativeBridge.Frame;
 
     /// <summary>
-    /// Seconds since the engine started, scaled by TimeScale.
+    /// Seconds since the engine started, scaled by TimeScale. The frame's time: it does not advance between the
+    /// fixed steps of one frame.
     /// </summary>
     public static double Seconds => Frame == null ? 0.0 : Frame->TimeSeconds;
 
@@ -27,6 +28,11 @@ public static unsafe class Time
 
     public static ulong FrameIndex => Frame == null ? 0 : Frame->FrameIndex;
 
+    /// <summary>
+    /// Fixed steps run since startup. Inside OnFixedUpdate and the collision callbacks it is the running step's
+    /// index (the steps completed before it), so it differs between the fixed steps of one frame; from Update on
+    /// it counts every step of the frame.
+    /// </summary>
     public static uint FixedStepIndex => Frame == null ? 0 : Frame->FixedStepIndex;
 
     /// <summary>

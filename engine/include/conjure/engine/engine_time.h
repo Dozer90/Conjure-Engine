@@ -49,7 +49,8 @@ namespace conjure::engine {
 
     /// <summary>
     /// The ecs::frame_info handed to scheduler::run_phase: deltaTime is the fixed delta inside a fixed
-    /// phase and the frame delta elsewhere (R2).
+    /// phase and the frame delta elsewhere (R2); fixedStepIndex is the running step's index inside a fixed
+    /// phase (the steps completed before it) and the frame's total after its steps elsewhere.
     /// </summary>
     [[nodiscard]] CONJURE_API ecs::frame_info make_frame_info(const engine_time &time) noexcept;
 }
