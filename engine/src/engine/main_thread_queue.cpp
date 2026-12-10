@@ -27,7 +27,6 @@ void main_thread_queue::post(std::function<void()> task) {
     }
     const std::lock_guard<std::mutex> lock(mMutex);
     mTasks.push_back(std::move(task));
-    ++mTotalPosted;
 }
 
 usize main_thread_queue::drain() {

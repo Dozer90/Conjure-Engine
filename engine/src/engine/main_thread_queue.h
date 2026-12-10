@@ -19,7 +19,6 @@ namespace conjure::engine {
             std::vector<std::function<void()>> mTasks = {};     // guarded by mMutex
             std::vector<std::function<void()>> mDraining = {};  // main thread only, reused across drains
             bool mIsDraining = false;
-            u64 mTotalPosted = 0;                               // guarded by mMutex
             u64 mTotalRun = 0;                                  // main thread only
 
         public:

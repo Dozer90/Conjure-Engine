@@ -30,6 +30,9 @@ bool game_layer::on_event(engine_context &context, const platform::event &event)
         return false;
     }
     ++mCloseRequests;
+    // frame_loop also quits on a close that no layer vetoes, so this request repeats it on purpose: 06 2.8 makes
+    // quitting on close the game layer's documented job, events dispatched to the layer stack outside the frame loop
+    // still quit, and request_quit only raises the exit code, so asking twice changes nothing.
     if (context.app != nullptr) {
         context.app->request_quit(exit_code::OK);
     }

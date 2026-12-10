@@ -123,14 +123,6 @@ namespace conjure::engine {
             /// </summary>
             [[nodiscard]] std::vector<ecs::system_id> systems_of(modules::module_id id) const;
 
-            /// <summary>
-            /// The reload_context key a module's snapshot travels under: "ecs.<module name>".
-            /// </summary>
-            [[nodiscard]] static core::string_id snapshot_key(
-              const modules::module_registry &registry,
-              modules::module_id id
-            );
-
         private:
             [[nodiscard]] module_record *find_record(modules::module_id id) noexcept;
             [[nodiscard]] const module_record *find_record(modules::module_id id) const noexcept;

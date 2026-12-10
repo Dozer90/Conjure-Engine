@@ -372,10 +372,6 @@ std::vector<ecs::system_id> ecs_module_consumer::systems_of(modules::module_id i
     return record == nullptr ? std::vector<ecs::system_id>{} : record->systems;
 }
 
-core::string_id ecs_module_consumer::snapshot_key(const modules::module_registry &registry, modules::module_id id) {
-    return core::string_id::intern("ecs." + std::string(module_name(registry, id)));
-}
-
 
 /*===========================================================================*/
 /*===========================================================================*/

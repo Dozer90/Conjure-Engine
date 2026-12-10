@@ -56,22 +56,6 @@ namespace conjure::engine {
             [[nodiscard]] core::result<void> run_frame(std::optional<f64> deltaOverride);
 
             /// <summary>
-            /// Forgets the previous frame's clock reading so the next frame measures from now.
-            /// </summary>
-            void reset_clock() noexcept;
-
-            /// <summary>
-            /// The sample of the last frame (what was committed to frame_stats).
-            /// </summary>
-            [[nodiscard]] const frame_sample &last_sample() const noexcept {
-                return mSample;
-            }
-
-            [[nodiscard]] u32 consecutive_render_failures() const noexcept {
-                return mConsecutiveRenderFailures;
-            }
-
-            /// <summary>
             /// The next frameCount render_frame results are replaced by 'error' (application::inject_render_failure).
             /// </summary>
             void inject_render_failure(core::error error, u32 frameCount);

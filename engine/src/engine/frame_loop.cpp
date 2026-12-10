@@ -225,10 +225,6 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
     return core::result<void>::success();
 }
 
-void frame_loop::reset_clock() noexcept {
-    mHasPreviousFrame = false;
-}
-
 void frame_loop::inject_render_failure(core::error error, u32 frameCount) {
     if (frameCount == 0) {
         mInjectedRenderFailure = std::nullopt;
