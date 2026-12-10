@@ -177,8 +177,9 @@ namespace {
     // The mockup's icons, plus check.tick: the checkbox's tick (3.16.12), the kit's one glyph the mockup does not
     // draw, shown to the owner in the Widget gallery.
     // editor UX round 2, UPDATE and items 2, 3, 7 and 12: the owner's three icons (space.global, space.local,
-    // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button.
-    constexpr std::array<std::string_view, 45> SPEC_NAMES = {
+    // snap.magnet) and the house icons of the Scene view's options strip and the Inspector's settings button; the
+    // owner's review note on item 12: view.shading.occlusion, the Shaded menu's icon while it shows ambient occlusion.
+    constexpr std::array<std::string_view, 46> SPEC_NAMES = {
         "window.minimise", "window.maximise", "window.close", "tool.select", "tool.move", "tool.rotate", "tool.scale",
         "tool.rect", "snap.grid", "play.play", "play.pause", "play.step", "play.stop", "persist.pin",
         "persist.pin.outline", "history.undo", "history.redo", "chevron.down", "action.add", "action.remove", "search",
@@ -186,6 +187,7 @@ namespace {
         "component.transform", "component.sprite", "component.script", "check.tick",
         "space.global", "space.local", "snap.magnet", "view.2d", "view.orthographic", "view.shading", "view.grid",
         "view.bounds", "view.physics", "view.gizmos", "view.info", "view.focus", "action.more",
+        "view.shading.occlusion",
     };
 
     // The owner's icons (editor UX round 2, UPDATE), shipped as his path data.
@@ -2291,10 +2293,11 @@ TEST_SUITE("editor/kit/icons") {
 
     TEST_CASE("icon_registry - every built-in's mesh is unchanged by the hole mesher") {
         // editor UX round 2, UPDATE: every built-in but the two whose meshes gain their holes by design is in the
-        // table, and nothing else is.
+        // table, and nothing else is. view.shading.occlusion (the owner's review note on item 12) came after the
+        // table was captured, so it has no mesh from before the hole mesher to match.
         std::set<std::string_view> expected = {};
         for (const std::string_view name : builtin_icon_names()) {
-            if (name != "space.global" && name != "space.local") {
+            if (name != "space.global" && name != "space.local" && name != "view.shading.occlusion") {
                 expected.insert(name);
             }
         }

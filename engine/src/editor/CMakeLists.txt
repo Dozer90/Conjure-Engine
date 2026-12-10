@@ -474,6 +474,7 @@ set(CONJURE_EDITOR_ICON_FILES
     ${CONJURE_EDITOR_ICON_DIR}/view.orthographic.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.physics.svg
     ${CONJURE_EDITOR_ICON_DIR}/view.shading.svg
+    ${CONJURE_EDITOR_ICON_DIR}/view.shading.occlusion.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.close.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.maximise.svg
     ${CONJURE_EDITOR_ICON_DIR}/window.minimise.svg

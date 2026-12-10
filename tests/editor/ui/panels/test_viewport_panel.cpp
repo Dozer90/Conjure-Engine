@@ -1077,6 +1077,25 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         // The 800 px strip holds the button in either mode: once the spacer has the frame's width (it uses the
         // previous frame's total), Shaded still ends before Grid and Focus still ends 8 px in.
         draw_pinned(editor, panel, scope);
+        {
+            // The owner's review note on item 12: the mode's own icon, view.shading.occlusion, beside the chevron. Its
+            // ring is smaller than view.shading's, with the same count of vertices in the content colour, so the
+            // drawn height tells them apart (the chevron is shorter than either).
+            const auto mesh_of = [&uiKit](std::string_view icon, kit::metric size) {
+                ImDrawList scratch(ImGui::GetDrawListSharedData());
+                scratch._ResetForNewFrame();
+                scratch.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(4096.0f, 4096.0f));
+                const kit::painter paint(scratch, uiKit.kit());
+                paint.icon(icon, math::vec2(100.0f), paint.tokens().px(size), kit::colour_token::BODY_TEXT);
+                return kit_test::vertex_bounds(scratch, token(kit::colour_token::BODY_TEXT));
+            };
+            const kit::record_item &button = recorded(viewport_panel::SHADED_KEY);
+            const f32 occlusion = mesh_of("view.shading.occlusion", kit::metric::ICON).height();
+            const f32 lit = mesh_of("view.shading", kit::metric::ICON).height();
+            REQUIRE(occlusion > mesh_of("chevron.down", kit::metric::ICON_TINY).height());
+            CHECK(occlusion < lit - 1.0f);
+            CHECK(bounds_in(panel, token(button.text), button.bounds).height() == doctest::Approx(occlusion));
+        }
         CHECK(recorded(viewport_panel::SHADED_KEY).bounds.max.x < recorded(viewport_panel::GRID_KEY).bounds.min.x);
         CHECK(
           recorded(viewport_panel::FOCUS_KEY).bounds.max.x ==

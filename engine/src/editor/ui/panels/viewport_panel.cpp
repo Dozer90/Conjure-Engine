@@ -698,12 +698,13 @@ namespace conjure::editor::ui {
     void viewport_panel::draw_shading_menu(editor_context &context) {
         // The mockup's Shaded menu (3.16.3) as an icon with its dropdown arrow (editor UX round 2, item 7). No text
         // shows the mode, so the button's accessible name and its tooltip name it; in the accent tone while it is not
-        // the lit scene. Enabled in 2D too: there the ambient-occlusion term of flat sprites simply reads white.
+        // the lit scene, and in its own icon then (the owner's review note on item 12). Enabled in 2D too: there the
+        // ambient-occlusion term of flat sprites simply reads white.
         const editor_context::shading_mode mode = context.current_shading_mode();
         const bool occlusion = mode == editor_context::shading_mode::AMBIENT_OCCLUSION;
         const std::string_view name = occlusion ? "Shading: Ambient occlusion" : "Shading: Lit";
         kit::button_props shaded = {};
-        shaded.icon = "view.shading";
+        shaded.icon = occlusion ? "view.shading.occlusion" : "view.shading";
         shaded.name = name;
         shaded.emphasis = occlusion ? kit::tone::ACCENT : kit::tone::NONE;
         shaded.height = kit::control_height::SMALL;
