@@ -21,6 +21,7 @@ scope), so section numbers cited elsewhere in the handbook mean the same thing i
 - [4. Module design notes (10-15)](#4-module-design-notes-10-15)
 - [5. Process (16)](#5-process-16)
 - [6. Concepts, not scheduled (18)](#6-concepts-not-scheduled-18)
+- [7. The game UI module (19)](#7-the-game-ui-module-19)
 - [Related](#related)
 
 ## 1. Top-level documents
@@ -173,6 +174,17 @@ a readable text file ("Conjure UI markup", the owner's XAML idea reshaped) that 
 compares the markup-first and visual-builder-first concepts, sketches the phases after the kit's catalogue, lists five
 open questions and links the idea to the planned visual-scripting custom-node editor. Read it before proposing any
 authoring feature, so the kit's catalogue stays compatible with it.
+
+## 7. The game UI module (19)
+
+**[`19_ui_system.md`](../design/19_ui_system.md)** designs the game UI module that menus, HUDs and text in games are
+built with: `conjure_text` (fonts, text layout without complex-script shaping, and glyph atlases in three render modes,
+with FreeType in the separate runtime component `conjure_freetype`) and `conjure_ui` (retained UI documents with an exported
+contract and generated C#, a five-step frame cycle in which the frontend only presents what the backend owns,
+profiles, bindings, layout, input and focus, styles, transitions, an element library and in-world panels), plus
+the editor's UI Designer and the AI protocol's `ui.*` commands. Its section 1.4 holds the owner's rulings, which
+win over older text; section 28 is the wave plan, U0 to U7, that the demo games wait on. Read it before any work
+on game UI, text or fonts, and before planning a UI wave.
 
 ## Related
 

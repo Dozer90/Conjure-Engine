@@ -433,6 +433,7 @@ headless.
 | Jolt encapsulation, physics components and settings, layers, body lifecycle, contacts, queries, collision mesh asset | `design/14_physics.md` 2-3 |
 | Native entry list, ABI records, status codes, C# facades, `[NativeComponent]` mirrors, call counters, exclusions file | `design/15_bindings.md` 2, 3.6, 10 |
 | Who adds/writes `interpolated_transform`; audio playback through component fields | `design/14_physics.md` 3.3 (R47); `design/12_audio.md` 2.6/8 (R50) |
+| Game UI and text (`conjure_ui`, `conjure_text`, `conjure_freetype`), the UI waves U0-U7 | `design/19_ui_system.md`; owner's rulings 1.4, wave plan 28 |
 | Coding rules | `CONVENTIONS.md`, `CODE_STYLE.cpp` (struct fields camelCase per R31) |
 
 ---
@@ -522,12 +523,36 @@ their `desktop` thresholds in Development on Windows and on Linux (GCC) with 0 a
 `engine.full_frame_10k_stress_sample` measured a p50 of 4.5 to 4.9 ms and a p99 of 5.5 ms on Windows, well inside
 a 60 Hz frame (`tests/benchmarks/README.md`).
 
+### UI waves U0-U7 - the game UI module (`docs/design/19_ui_system.md`)
+
+The game UI module comes before the demo games (owner, 2026-12-01 and 2026-12-10). Its waves, their contents, the
+demo-shaped fixture that closes each one and their estimates are in `19_ui_system.md` 28; its prerequisites outside
+the module are in 27. Before U0 starts, the known findings U0 stands on are fixed (21 findings and four tickets) and
+the UI's foundation is swept; each later UI wave is swept as it lands, and the rest of the engine after U5.
+
+| Wave | Content (`19_ui_system.md` 28) |
+|---|---|
+| U0 | Prerequisites outside the module (27) |
+| U1 | A thin end-to-end slice of stages 1-3: `conjure_text` with FreeType in `conjure_freetype`, the default font, a minimal `conjure_ui` |
+| U2 | Stages 1 and 2 complete: every value kind, exposed elements and the finders, WIDGET documents and widget inheritance |
+| U3 | Stage 3: updates, layouts and input |
+| U3b | UI scripts (`GameUi.csproj`), the helper library `GameShared` and packages |
+| U4a | Stage 4, runtime: bindings and expressions, visual states, dynamic widgets and run-time positions |
+| U4b | Stage 4, author tools: the preview host and the UI Designer |
+| U5 | Stage 5: dynamic content and evolution |
+| U6 | World-space UI: in-world panels on the texture route and occluded anchors, beside the first demos |
+| U7 | Media: effect layers, paths, blur, flipbooks, particles, skeletons and models, after the demos |
+
 ### Wave 6 - demo games (`docs/design/17_demo_games.md`)
+
+Wave 6 starts after UI wave U5, and each demo's UI is built with the UI module as the worked example of its row of
+`19_ui_system.md` 28's coverage matrix (D47). Corridor Stealth builds its gameplay beside U6, and only its world-UI
+stage waits for U6 (D79, amended 2026-12-10).
 
 | Deliverable | Inputs | Definition of done |
 |---|---|---|
 | `samples/games/grid_sweeper`, `barrage`, `colony` (2D) | `17_demo_games.md` 2.1, 2.3, 2.4, `04_editor.md` 4.4, `03_scripting.md`, `07_modules.md` | each boots headless 600 frames with scripted input, all `Diagnostics.Check` pass, recorded `world_hash` matches, wiki tutorial written; Grid Sweeper is authored entirely through the AI protocol command file; Barrage (C#, 4,096 bullets) and Colony (native plugin module, 5,000 ants) pass their frame-budget and zero-allocation scenarios (`17_demo_games.md` G7, 4.3) after the engine prerequisites of 4.1 |
-| `samples/games/rolling_course`, `corridor_strike` (3D) | `17_demo_games.md` 2.2, `14_physics.md`, `02_renderer.md` | same gates plus an exported standalone build that runs 120 frames; placeholders swap to the customer's licensed assets by file replacement |
+| `samples/games/rolling_course`, `corridor_stealth` (3D) | `17_demo_games.md` 2.2, `14_physics.md`, `02_renderer.md` | same gates plus an exported standalone build that runs 120 frames; placeholders swap to the customer's licensed assets by file replacement |
 
 ### Cross-wave gates
 
