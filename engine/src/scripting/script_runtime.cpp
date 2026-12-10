@@ -952,6 +952,18 @@ core::result<u32> script_runtime::begin_query_scope(
   std::span<const u32> withoutIds,
   conjure_query_scope &out
 ) {
+    // Every column written; a request longer than 8 ids is refused below before the mask matters.
+    const usize columns = std::min(typeIds.size(), static_cast<usize>(QUERY_MAX_COMPONENTS));
+    const u32 writeMask = (1u << static_cast<u32>(columns)) - 1u;
+    return begin_query_scope(typeIds, withoutIds, writeMask, out);
+}
+
+core::result<u32> script_runtime::begin_query_scope(
+  std::span<const u32> typeIds,
+  std::span<const u32> withoutIds,
+  u32 writeMask,
+  conjure_query_scope &out
+) {
     out = {};
     if (!core::jobs::is_main_thread()) {
         return core::make_error(scripting_error::WRONG_THREAD, "query_begin off the main thread");
@@ -971,11 +983,18 @@ core::result<u32> script_runtime::begin_query_scope(
     if (withoutIds.size() > static_cast<usize>(QUERY_MAX_COMPONENTS)) {
         return core::error(core::error_code::INVALID_ARGUMENT, "query_begin excludes at most 8 component types");
     }
+    if ((writeMask >> static_cast<u32>(typeIds.size())) != 0) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          "query_begin: the write mask has a bit past the requested component types"
+        );
+    }
 
     ecs::query_desc desc = {};
     query_cache_key key = {};
     key.with.fill(ecs::component_id::INVALID);
     key.without.fill(ecs::component_id::INVALID);
+    key.writes.fill(ecs::component_id::INVALID);
     for (usize index = 0; index < typeIds.size(); ++index) {
         const u32 typeId = typeIds[index];
         // 0 is unresolved_components: never handed out, so it means "lookup failed" (R4).
@@ -987,8 +1006,13 @@ core::result<u32> script_runtime::begin_query_scope(
             return core::error(core::error_code::INVALID_ARGUMENT, "query_begin: component id is not registered");
         }
         desc.with.set(id);
-        desc.writes.set(id);
         key.with[index] = id.value;
+        // Only a written column is stamped as changed (sweep F610): a scope that reads LocalTransform must not
+        // send transform propagation down its dense path every frame.
+        if ((writeMask & (1u << static_cast<u32>(index))) != 0) {
+            desc.writes.set(id);
+            key.writes[index] = id.value;
+        }
     }
     // Checked after the whole with-list is known, so the order of the two lists does not matter.
     for (usize index = 0; index < withoutIds.size(); ++index) {
@@ -1018,6 +1042,8 @@ core::result<u32> script_runtime::begin_query_scope(
     std::fill(std::unique(key.with.begin(), key.with.end()), key.with.end(), ecs::component_id::INVALID);
     std::sort(key.without.begin(), key.without.end());
     std::fill(std::unique(key.without.begin(), key.without.end()), key.without.end(), ecs::component_id::INVALID);
+    std::sort(key.writes.begin(), key.writes.end());
+    std::fill(std::unique(key.writes.begin(), key.writes.end()), key.writes.end(), ecs::component_id::INVALID);
 
     // Like scheduler::run_system: a fresh version so the columns the scope stamps read as changed to the
     // systems that run after this phase.
@@ -1031,13 +1057,16 @@ core::result<u32> script_runtime::begin_query_scope(
     }
     state->lock = mWorld->lock_iteration();
     state->chunks.reserve(chunkCount);              // no-op once the state has seen this many chunks
-    query.for_each_chunk([&state](ecs::chunk_view &view) {
+    const ecs::component_mask &written = desc.writes;
+    query.for_each_chunk([&state, &written](ecs::chunk_view &view) {
         conjure_chunk_view chunk = {};
         chunk.entities = reinterpret_cast<const uint64_t *>(view.entities().data());
         chunk.count = static_cast<int32_t>(view.count());
         for (usize column = 0; column < state->types.size(); ++column) {
-            // Conservative stamp: every requested column counts as written for change detection.
-            chunk.columns[column] = view.column_data(state->types[column], true);
+            // A written column is stamped as changed when it is handed out (the span may be written through);
+            // a read-only one keeps its version. An id requested twice is written if either request writes it.
+            const ecs::component_id id = state->types[column];
+            chunk.columns[column] = view.column_data(id, written.test(id));
         }
         state->chunks.push_back(chunk);
     });

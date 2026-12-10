@@ -39,9 +39,15 @@ CONJURE_NATIVE_FN(component, remove,               int32_t,   (uint64_t entity, 
 CONJURE_NATIVE_FN(component, get,                  int32_t,   (uint64_t entity, uint32_t typeId, void *out))
 CONJURE_NATIVE_FN(component, set,                  int32_t,   (uint64_t entity, uint32_t typeId, const void *data))
 // query_begin: the chunks holding every id of 'ids' (1..8) and none of 'withoutIds' (0..8, may be null when
-// withoutCount is 0, never one of 'ids')
+// withoutCount is 0, never one of 'ids'); every column counts as written (query_begin_access with every bit set)
 CONJURE_NATIVE_FN(query, begin, int32_t,
   (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t withoutCount, conjure_query_scope *out))
+// query_begin_access (version 4): query_begin with a write mask. Bit i set marks ids[i] as written, so its column is
+// stamped as changed for the systems that run after the scope; a clear bit only reads it. A bit at or past 'count'
+// is refused (NOT_SUPPORTED).
+CONJURE_NATIVE_FN(query, begin_access, int32_t,
+  (const uint32_t *ids, int32_t count, uint32_t writeMask, const uint32_t *withoutIds, int32_t withoutCount,
+   conjure_query_scope *out))
 CONJURE_NATIVE_FN(query,     end,                  void,      (uint32_t scopeId))
 // --- bindings (R26) ---
 // transform_*  (scene::local_transform / world_transform; get_world* compose locals up the parent chain)

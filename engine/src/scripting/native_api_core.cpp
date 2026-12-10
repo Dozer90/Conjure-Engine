@@ -587,9 +587,10 @@ namespace {
     /*---------------------------------------------------------------*/
     // query_*
 
-    int32_t entry_query_begin(
+    int32_t entry_query_begin_access(
       const uint32_t *ids,
       int32_t count,
+      uint32_t writeMask,
       const uint32_t *withoutIds,
       int32_t withoutCount,
       conjure_query_scope *out
@@ -610,7 +611,7 @@ namespace {
         if (withoutCount > 0) {
             excludedIds = std::span<const u32>(withoutIds, static_cast<usize>(withoutCount));
         }
-        const core::result<u32> opened = runtime->begin_query_scope(typeIds, excludedIds, *out);
+        const core::result<u32> opened = runtime->begin_query_scope(typeIds, excludedIds, writeMask, *out);
         if (opened.has_value()) {
             return 0;
         }
@@ -620,6 +621,21 @@ namespace {
         }
         CONJURE_LOG_WARN(LOG_SCRIPTING, "query_begin: {}", failure);
         return status_of(scripting_error::NOT_SUPPORTED);
+    }
+
+    int32_t entry_query_begin(
+      const uint32_t *ids,
+      int32_t count,
+      const uint32_t *withoutIds,
+      int32_t withoutCount,
+      conjure_query_scope *out
+    ) {
+        // Every requested column counts as written. A count outside 1..8 gets no bit past the eighth and is
+        // refused by begin_query_scope as before.
+        const uint32_t writeMask = count <= 0 || count >= QUERY_MAX_COMPONENTS
+          ? (1u << static_cast<u32>(QUERY_MAX_COMPONENTS)) - 1u
+          : (1u << static_cast<u32>(count)) - 1u;
+        return entry_query_begin_access(ids, count, writeMask, withoutIds, withoutCount, out);
     }
 
     void entry_query_end(uint32_t scopeId) {
@@ -651,4 +667,5 @@ void conjure::scripting::fill_core_native_entries(conjure_native_api &api) noexc
     api.component_set = &entry_component_set;
     api.query_begin = &entry_query_begin;
     api.query_end = &entry_query_end;
+    api.query_begin_access = &entry_query_begin_access;
 }

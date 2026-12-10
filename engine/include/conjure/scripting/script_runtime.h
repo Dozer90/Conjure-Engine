@@ -188,14 +188,16 @@ namespace conjure::scripting {
             };
 
             /// <summary>
-            /// The component ids a scope requires ('with') and excludes ('without'), each sorted ascending,
-            /// without repeats and padded with component_id::INVALID: the same sets in any order, {a, a} included,
-            /// find the same cached query (columns still follow the request order), and {a} without {b} is a
-            /// different query from {a}.
+            /// The component ids a scope requires ('with'), excludes ('without') and writes ('writes', a subset of
+            /// 'with'), each sorted ascending, without repeats and padded with component_id::INVALID: the same sets
+            /// in any order, {a, a} included, find the same cached query (columns still follow the request order),
+            /// {a} without {b} is a different query from {a}, and a scope that only reads {a} is a different query
+            /// from one that writes it (the query's write set is part of its description).
             /// </summary>
             struct query_cache_key {
                 std::array<u16, static_cast<usize>(QUERY_MAX_COMPONENTS)> with = {};
                 std::array<u16, static_cast<usize>(QUERY_MAX_COMPONENTS)> without = {};
+                std::array<u16, static_cast<usize>(QUERY_MAX_COMPONENTS)> writes = {};
 
                 [[nodiscard]] auto operator<=>(const query_cache_key &) const = default;
             };
@@ -215,7 +217,7 @@ namespace conjure::scripting {
             // scope's lifetime: open scopes (oldest first) and the finished states kept for reuse.
             std::vector<std::unique_ptr<query_scope_state>> mQueryScopes = {};
             std::vector<std::unique_ptr<query_scope_state>> mFreeQueryScopes = {};
-            core::flat_map<query_cache_key, ecs::query> mQueryCache = {};      // one query per (with, without) set pair
+            core::flat_map<query_cache_key, ecs::query> mQueryCache = {};      // one query per (with, without, writes)
             // Ids reserved in mDeferredCommands, kept until the flush; clear() keeps the table's capacity.
             core::flat_hash_map<ecs::entity, deferred_reservation> mDeferredReserved = {};
             core::memory::frame_allocator mScratch;                           // no default: sized by the constructor
@@ -625,12 +627,25 @@ namespace conjure::scripting {
             /// <summary>
             /// Opens a scope over the archetypes holding every type of 'typeIds' (1..8) and none of 'withoutIds'
             /// (0..8): locks the world, fills the chunk views (columns in 'typeIds' order, null for an absent
-            /// id), bumps the change versions of the written columns (only 'typeIds' are columns). WRONG_THREAD,
-            /// NOT_IN_PHASE, NOT_INITIALISED, INVALID_ARGUMENT (no world, a bad or unregistered id in either
-            /// list, a without id that is also in 'typeIds'; id 0 is never valid, R4). Allocation-free once warm:
-            /// the ecs::query behind a pair of component sets is cached for the life of the attached world
+            /// id) and bumps the change versions of the written columns. Bit i of 'writeMask' marks typeIds[i] as
+            /// written; a column whose id no set bit names is only read and keeps its change version, so change
+            /// filters downstream (transform propagation) skip it (code sweep F610). An id repeated with and
+            /// without its bit counts as written. WRONG_THREAD, NOT_IN_PHASE, NOT_INITIALISED, INVALID_ARGUMENT (no
+            /// world, a bad or unregistered id in either list, a without id that is also in 'typeIds', a mask bit
+            /// at or past the size of 'typeIds'; id 0 is never valid, R4). Allocation-free once warm: the ecs::query
+            /// behind a (with, without, writes) set triple is cached for the life of the attached world
             /// (cached_query_count()) and finished scope states are reused, so the scripting.update_10k_dod gate
             /// of 08_testing.md 7.1 holds.
+            /// </summary>
+            [[nodiscard]] core::result<u32> begin_query_scope(
+              std::span<const u32> typeIds,
+              std::span<const u32> withoutIds,
+              u32 writeMask,
+              conjure_query_scope &out
+            );
+
+            /// <summary>
+            /// begin_query_scope with every column written (the bit of every id of 'typeIds' set).
             /// </summary>
             [[nodiscard]] core::result<u32> begin_query_scope(
               std::span<const u32> typeIds,
@@ -639,7 +654,7 @@ namespace conjure::scripting {
             );
 
             /// <summary>
-            /// begin_query_scope(typeIds, {}, out): a scope that excludes nothing.
+            /// begin_query_scope(typeIds, {}, out): a scope that excludes nothing and writes every column.
             /// </summary>
             [[nodiscard]] core::result<u32> begin_query_scope(std::span<const u32> typeIds, conjure_query_scope &out);
 
@@ -654,8 +669,8 @@ namespace conjure::scripting {
             }
 
             /// <summary>
-            /// Distinct (with, without) component set pairs begin_query_scope has cached a query for since the
-            /// world was attached.
+            /// Distinct (with, without, writes) component set triples begin_query_scope has cached a query for
+            /// since the world was attached.
             /// </summary>
             [[nodiscard]] u32 cached_query_count() const noexcept {
                 return static_cast<u32>(mQueryCache.size());

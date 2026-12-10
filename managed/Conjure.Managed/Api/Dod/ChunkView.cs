@@ -24,11 +24,13 @@ public readonly unsafe ref struct ChunkView
 {
     private readonly ChunkViewData* _data;
     private readonly ColumnIds _ids;
+    private readonly uint _writeMask;
 
-    internal ChunkView(ChunkViewData* data, ColumnIds ids)
+    internal ChunkView(ChunkViewData* data, ColumnIds ids, uint writeMask)
     {
         _data = data;
         _ids = ids;
+        _writeMask = writeMask;
     }
 
     /// <summary>
@@ -42,11 +44,37 @@ public readonly unsafe ref struct ChunkView
     public ReadOnlySpan<Entity> Entities => _data == null ? default : new ReadOnlySpan<Entity>(_data->Entities, _data->Count);
 
     /// <summary>
+    /// True when the column at 'column' is writable: the Begin call did not name its component in a QueryReadOnly.
+    /// </summary>
+    public bool IsWritable(int column) => column >= 0 && column < 8 && (_writeMask & (1u << column)) != 0;
+
+    /// <summary>
     /// The column of the component at position 'column' of the Begin call, writable. Throws
     /// InvalidOperationException when T is not the component requested at that position of Begin (a wrong
-    /// type or index would read and write another component's memory).
+    /// type or index would read and write another component's memory), and when the Begin call made the column
+    /// read-only (QueryReadOnly): native did not stamp it as changed, so a write through it would be missed by the
+    /// change filters of the systems that run after the scope. GetReadOnly reads such a column.
     /// </summary>
     public Span<T> Get<T>(int column) where T : unmanaged
+    {
+        void* pointer = Column<T>(column);
+        if (!IsWritable(column))
+        {
+            throw new InvalidOperationException(
+                "column " + column + " (" + typeof(T).FullName + ") is read-only in this query; read it with "
+                    + "GetReadOnly, or leave it out of the QueryReadOnly list to write it");
+        }
+        return new Span<T>(pointer, _data->Count);
+    }
+
+    /// <summary>
+    /// The column at 'column', read-only, whether the Begin call made it read-only or writable; throws like Get when
+    /// T is not the component of that column.
+    /// </summary>
+    public ReadOnlySpan<T> GetReadOnly<T>(int column) where T : unmanaged =>
+        new ReadOnlySpan<T>(Column<T>(column), _data->Count);
+
+    private void* Column<T>(int column) where T : unmanaged
     {
         if (_data == null || column < 0 || column >= 8)
         {
@@ -63,11 +91,6 @@ public readonly unsafe ref struct ChunkView
             throw new InvalidOperationException(
                 typeof(T).FullName + " is not the component at column " + column + " of this query");
         }
-        return new Span<T>(pointer, _data->Count);
+        return pointer;
     }
-
-    /// <summary>
-    /// The column at 'column', read-only; throws like Get when T is not the component of that column.
-    /// </summary>
-    public ReadOnlySpan<T> GetReadOnly<T>(int column) where T : unmanaged => Get<T>(column);
 }

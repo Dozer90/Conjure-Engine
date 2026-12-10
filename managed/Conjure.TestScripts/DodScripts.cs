@@ -377,6 +377,78 @@ public sealed class WrongColumnUser : ScriptBehaviour
 }
 
 /// <summary>
+/// The read-only form of ComponentQuery (F610). Over TestPosition and TestVelocity with TestPosition read-only it
+/// records which columns are writable, reads the first position through GetReadOnly, adds 1 to every velocity X
+/// through Get, and records what Get on the read-only position column throws. It also records the rows and the
+/// Get refusal of a QueryReadOnly.All query, and what Begin throws for a read-only component the query does not
+/// require.
+/// </summary>
+public sealed class ReadOnlyColumnWriter : ScriptBehaviour
+{
+    public string Caught = "";
+    public string CaughtAll = "";
+    public string CaughtForeign = "";
+    public int PositionWritable = -1;
+    public int VelocityWritable = -1;
+    public double FirstX = 0.0;
+    public int AllRows = -1;
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        using (ComponentQuery query = ComponentQuery.Begin<TestPosition, TestVelocity>(QueryReadOnly.Of<TestPosition>()))
+        {
+            if (query.NextChunk(out ChunkView chunk))
+            {
+                PositionWritable = chunk.IsWritable(0) ? 1 : 0;
+                VelocityWritable = chunk.IsWritable(1) ? 1 : 0;
+                FirstX = chunk.GetReadOnly<TestPosition>(0)[0].X;
+                Span<TestVelocity> velocities = chunk.Get<TestVelocity>(1);
+                for (int row = 0; row < velocities.Length; ++row)
+                {
+                    velocities[row].X += 1.0f;
+                }
+                try
+                {
+                    Span<TestPosition> positions = chunk.Get<TestPosition>(0);
+                    positions[0].X = 99.0f;
+                    Caught = "none";
+                }
+                catch (InvalidOperationException exception)
+                {
+                    Caught = exception.GetType().Name;
+                }
+            }
+        }
+        using (ComponentQuery all = ComponentQuery.Begin<TestPosition>(QueryReadOnly.All))
+        {
+            AllRows = all.EntityCount;
+            if (all.NextChunk(out ChunkView chunk))
+            {
+                try
+                {
+                    Span<TestPosition> positions = chunk.Get<TestPosition>(0);
+                    positions[0].X = 99.0f;
+                    CaughtAll = "none";
+                }
+                catch (InvalidOperationException exception)
+                {
+                    CaughtAll = exception.GetType().Name;
+                }
+            }
+        }
+        try
+        {
+            using ComponentQuery foreign = ComponentQuery.Begin<TestPosition>(QueryReadOnly.Of<TestVelocity>());
+            CaughtForeign = "none";
+        }
+        catch (ArgumentException exception)
+        {
+            CaughtForeign = exception.GetType().Name;
+        }
+    }
+}
+
+/// <summary>
 /// Opens a query from OnCreate: created by a flush outside any script phase, Begin is refused (NOT_IN_PHASE)
 /// and the exception message names the reason.
 /// </summary>

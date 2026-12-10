@@ -9,9 +9,11 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
+#include "conjure/ecs/chunk_view.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity_archive.h"
+#include "conjure/ecs/query.h"
 #include "conjure/ecs/world.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
@@ -59,6 +61,7 @@ namespace {
     constexpr std::string_view FACADE_EXISTS_PROBE = "Conjure.TestScripts.FacadeExistsProbe";
     constexpr std::string_view EXCLUDE_VELOCITY_PROBE = "Conjure.TestScripts.ExcludeVelocityProbe";
     constexpr std::string_view EXCLUDE_INACTIVE_PROBE = "Conjure.TestScripts.ExcludeInactiveProbe";
+    constexpr std::string_view READ_ONLY_COLUMN_WRITER = "Conjure.TestScripts.ReadOnlyColumnWriter";
 
     /// <summary>
     /// The Score {int Value; float Bonus} an entity holds, read from its column; nullopt without one.
@@ -103,6 +106,19 @@ namespace {
             rows += scope.chunks[chunk].count;
         }
         return rows;
+    }
+
+    /// <summary>
+    /// The change version of the column of 'id' in every chunk holding it, in chunk order.
+    /// </summary>
+    [[nodiscard]] std::vector<u64> column_versions(ecs::world &world, ecs::component_id id) {
+        ecs::query_desc desc = {};
+        desc.with.set(id);
+        std::vector<u64> versions = {};
+        world.create_query(desc).for_each_chunk([&versions, id](ecs::chunk_view &view) {
+            versions.push_back(view.column_version(id));
+        });
+        return versions;
     }
 
     /// <summary>
@@ -558,6 +574,56 @@ TEST_SUITE("scripting/dod_query") {
         CHECK(fixture.runtime.open_query_scope_count() == 0);
         CHECK_FALSE(fixture.world.is_locked());
         CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - F610 ChunkView.Get throws on a read-only column [dotnet]" * doctest::timeout(60)) {
+        // QueryReadOnly.Of<TestPosition>() on a TestPosition + TestVelocity query: the managed write mask leaves
+        // column 0 unstamped and Get on it throws, while column 1 stays writable and is stamped. QueryReadOnly.All
+        // makes every column read-only, and a read-only component the query does not require is refused.
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture = {};
+        std::vector<ecs::entity> entities = {};
+        for (u32 index = 0; index < 3; ++index) {
+            const ecs::entity entity = fixture.create_entity();
+            const test_position position{static_cast<f32>(index) + 0.5f, 2.0f, 3.0f};
+            CONJURE_REQUIRE_OK(fixture.world.add<test_position>(entity, position));
+            CONJURE_REQUIRE_OK(fixture.world.add<test_velocity>(entity));
+            entities.push_back(entity);
+        }
+        const ecs::component_id positionId = fixture.registry.id_of<test_position>();
+        const ecs::component_id velocityId = fixture.registry.id_of<test_velocity>();
+        const script_entry_id user = fixture.add_script(fixture.create_entity(), READ_ONLY_COLUMN_WRITER);
+        const std::vector<u64> positionBefore = column_versions(fixture.world, positionId);
+        const std::vector<u64> velocityBefore = column_versions(fixture.world, velocityId);
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+
+        CHECK(fixture.field_string(user, "Caught") == "InvalidOperationException");
+        CHECK(fixture.field_string(user, "CaughtAll") == "InvalidOperationException");
+        CHECK(fixture.field_string(user, "CaughtForeign") == "ArgumentException");
+        CHECK(fixture.field_i64(user, "PositionWritable") == 0);
+        CHECK(fixture.field_i64(user, "VelocityWritable") == 1);
+        CHECK(fixture.field_f64(user, "FirstX") == doctest::Approx(0.5));
+        CHECK(fixture.field_i64(user, "AllRows") == 3);
+        CHECK(column_versions(fixture.world, positionId) == positionBefore);
+        const std::vector<u64> velocityAfter = column_versions(fixture.world, velocityId);
+        REQUIRE(velocityAfter.size() == velocityBefore.size());
+        REQUIRE_FALSE(velocityAfter.empty());
+        CHECK(velocityAfter[0] > velocityBefore[0]);
+        for (u32 index = 0; index < entities.size(); ++index) {
+            CAPTURE(index);
+            const test_position &position = CONJURE_REQUIRE_NOT_NULL(
+              std::as_const(fixture.world).get<test_position>(entities[index])
+            );
+            CHECK(position == test_position{static_cast<f32>(index) + 0.5f, 2.0f, 3.0f});
+            const test_velocity &velocity = CONJURE_REQUIRE_NOT_NULL(
+              std::as_const(fixture.world).get<test_velocity>(entities[index])
+            );
+            CHECK(velocity.x == doctest::Approx(1.0f));
+        }
+        CHECK(fixture.runtime.open_query_scope_count() == 0);
+        CHECK_FALSE(fixture.world.is_locked());
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
@@ -1070,6 +1136,193 @@ TEST_SUITE("scripting/dod_query") {
         CHECK(statuses[5] == status_of(scripting_error::NOT_SUPPORTED));
         CHECK(logs.contains(core::log_level::WARN, "both required and excluded"));
         CHECK(fixture.runtime.open_query_scope_count() == 0);
+    }
+
+    TEST_CASE("regression - F610 a read-only column is not stamped as changed") {
+        // A scope that only reads a column must not make it look changed to the systems after the phase:
+        // transform propagation would run its dense path every frame for a C# query that reads LocalTransform.
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        add_positions(fixture, 3, 3);
+        const ecs::component_id positionId = fixture.registry.id_of<test_position>();
+        const ecs::component_id velocityId = fixture.registry.id_of<test_velocity>();
+        const std::array<u32, 2> both = {positionId.value, velocityId.value};
+        const std::vector<u64> positionBefore = column_versions(fixture.world, positionId);
+        const std::vector<u64> velocityBefore = column_versions(fixture.world, velocityId);
+        REQUIRE(positionBefore.size() == 2);
+        REQUIRE(velocityBefore.size() == 1);
+        bool readOnlyColumnHandedOut = false;
+        fixture.null_host().set_phase_hook([&](script_phase, f32) {
+            conjure_query_scope scope = {};
+            // Bit 1 only: velocity is written, position is read.
+            const core::result<u32> opened = fixture.runtime.begin_query_scope(both, {}, 0b10u, scope);
+            REQUIRE(opened.has_value());
+            REQUIRE(scope.chunk_count == 1);
+            readOnlyColumnHandedOut = scope.chunks[0].columns[0] != nullptr;
+            fixture.runtime.end_query_scope(opened.value());
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+        CHECK(readOnlyColumnHandedOut);
+        CHECK(column_versions(fixture.world, positionId) == positionBefore);
+        const std::vector<u64> velocityAfter = column_versions(fixture.world, velocityId);
+        REQUIRE(velocityAfter.size() == 1);
+        CHECK(velocityAfter[0] > velocityBefore[0]);
+
+        // The default scope still counts every column as written.
+        fixture.null_host().set_phase_hook([&](script_phase, f32) {
+            conjure_query_scope scope = {};
+            const core::result<u32> opened = fixture.runtime.begin_query_scope(both, scope);
+            REQUIRE(opened.has_value());
+            fixture.runtime.end_query_scope(opened.value());
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+        const std::vector<u64> positionAfter = column_versions(fixture.world, positionId);
+        REQUIRE(positionAfter.size() == 2);
+        // Only the chunk the scope visited (position with velocity) is stamped.
+        CHECK(std::max(positionAfter[0], positionAfter[1]) > std::max(positionBefore[0], positionBefore[1]));
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("dod query - read-only and writable scopes over the same set cache separately") {
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        add_positions(fixture, 2, 2);
+        const u32 positionId = fixture.registry.id_of<test_position>().value;
+        const u32 velocityId = fixture.registry.id_of<test_velocity>().value;
+        const std::array<u32, 1> position = {positionId};
+        const std::array<u32, 2> positionTwice = {positionId, positionId};
+        const std::array<u32, 2> both = {positionId, velocityId};
+        const std::array<u32, 2> swapped = {velocityId, positionId};
+        std::vector<i32> rows = {};
+        const auto open = [&](std::span<const u32> with, u32 writeMask) {
+            conjure_query_scope scope = {};
+            const core::result<u32> opened = fixture.runtime.begin_query_scope(with, {}, writeMask, scope);
+            REQUIRE(opened.has_value());
+            rows.push_back(row_count(scope));
+            fixture.runtime.end_query_scope(opened.value());
+        };
+        fixture.null_host().set_phase_hook([&](script_phase, f32) {
+            open(position, 0b1u);                               // {position} writing position
+            open(position, 0b0u);                               // {position} reading it: another query
+            open(position, 0b0u);                               // the same read-only query again
+            open(positionTwice, 0b01u);                         // written by one request: the writing query
+            open(both, 0b10u);                                  // {position, velocity} writing velocity
+            open(swapped, 0b01u);                               // the same sets in another order
+            open(both, 0b11u);                                  // writing both: another query
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+        CHECK(rows == std::vector<i32>{4, 4, 4, 4, 2, 2, 2});
+        CHECK(fixture.runtime.cached_query_count() == 4);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("dod query - a read-only scope reopens without allocating after warm-up") {
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        constexpr u32 POSITION_COUNT = 2000;
+        add_positions(fixture, POSITION_COUNT, POSITION_COUNT / 4);
+        const std::array<u32, 1> position = {fixture.registry.id_of<test_position>().value};
+        u32 failures = 0;
+        const auto openAndClose = [&](u32 repetitions) {
+            for (u32 repetition = 0; repetition < repetitions; ++repetition) {
+                conjure_query_scope scope = {};
+                const core::result<u32> opened = fixture.runtime.begin_query_scope(position, {}, 0u, scope);
+                if (!opened.has_value()) {
+                    ++failures;
+                    continue;
+                }
+                fixture.runtime.end_query_scope(opened.value());
+            }
+        };
+        fixture.null_host().set_phase_hook([&](script_phase, f32) {
+            openAndClose(1);
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook([&](script_phase, f32) {
+            CONJURE_CHECK_NO_ALLOCATIONS(openAndClose(100));
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+        CHECK(failures == 0);
+        CHECK(fixture.runtime.cached_query_count() == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("dod query - query_begin_access passes the write mask through the native table") {
+        log_capture logs = {};
+        logs.allow_errors();
+        scripting_fixture fixture = {};
+        add_positions(fixture, 3, 2);
+        conjure_native_api &api = fixture.runtime.native_api();
+        REQUIRE(api.query_begin_access != nullptr);
+        const ecs::component_id positionId = fixture.registry.id_of<test_position>();
+        const ecs::component_id velocityId = fixture.registry.id_of<test_velocity>();
+        const std::array<u32, 2> both = {positionId.value, velocityId.value};
+        const std::array<u32, 1> velocity = {velocityId.value};
+        const std::array<u32, 1> position = {positionId.value};
+        const std::vector<u64> positionBefore = column_versions(fixture.world, positionId);
+        const std::vector<u64> velocityBefore = column_versions(fixture.world, velocityId);
+        std::vector<i32> statuses = {};
+        std::vector<i32> rows = {};
+        const auto open = [&](
+          const uint32_t *ids,
+          int32_t count,
+          uint32_t mask,
+          const uint32_t *without,
+          int32_t excluded
+        ) {
+            conjure_query_scope scope = {};
+            const i32 status = api.query_begin_access(ids, count, mask, without, excluded, &scope);
+            statuses.push_back(status);
+            rows.push_back(status == 0 ? row_count(scope) : -1);
+            if (status == 0) {
+                api.query_end(scope.scope_id);
+            }
+        };
+        fixture.null_host().set_phase_hook([&](script_phase, f32) {
+            open(both.data(), 2, 0b10u, nullptr, 0);            // velocity written, position read
+            open(position.data(), 1, 0b0u, velocity.data(), 1); // read-only, without velocity
+            open(both.data(), 2, 0b100u, nullptr, 0);           // a bit past the two ids
+            open(nullptr, 1, 0b1u, nullptr, 0);                 // no ids
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+        REQUIRE(statuses.size() == 4);
+        CHECK(statuses[0] == 0);
+        CHECK(rows[0] == 2);
+        CHECK(statuses[1] == 0);
+        CHECK(rows[1] == 3);
+        CHECK(statuses[2] == status_of(scripting_error::NOT_SUPPORTED));
+        CHECK(statuses[3] == status_of(scripting_error::NOT_SUPPORTED));
+        CHECK(logs.contains(core::log_level::WARN, "write mask"));
+        CHECK(column_versions(fixture.world, positionId) == positionBefore);
+        const std::vector<u64> velocityAfter = column_versions(fixture.world, velocityId);
+        REQUIRE(velocityAfter.size() == 1);
+        CHECK(velocityAfter[0] > velocityBefore[0]);
+        CHECK(fixture.runtime.open_query_scope_count() == 0);
+    }
+
+    TEST_CASE("dod query - begin_query_scope refuses a write mask bit past its component types") {
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        add_positions(fixture, 1, 1);
+        const std::array<u32, 1> position = {fixture.registry.id_of<test_position>().value};
+        std::optional<core::result<u32>> outcome = std::nullopt;
+        conjure_query_scope scope = {};
+        fixture.null_host().set_phase_hook([&](script_phase, f32) {
+            outcome = fixture.runtime.begin_query_scope(position, {}, 0b11u, scope);
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+        REQUIRE(outcome.has_value());
+        CONJURE_CHECK_ERROR(*outcome, core::error_code::INVALID_ARGUMENT);
+        CHECK(scope.chunk_count == 0);
+        CHECK(fixture.runtime.open_query_scope_count() == 0);
+        CHECK(fixture.runtime.cached_query_count() == 0);
+        CHECK_FALSE(fixture.world.is_locked());
     }
 
     TEST_CASE(

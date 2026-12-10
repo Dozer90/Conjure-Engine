@@ -37,7 +37,10 @@
 // Version 3 (wave 3, GAP-CSHARP): query_begin takes an exclusion list, the overlap entries take query flags and an
 // ignored entity, the query records carry flags and the hit record is_trigger, the frame block carries the game
 // screen, the stats block the managed-memory figures, and the managed table gains sample_memory and set_active.
-#define CONJURE_NATIVE_API_VERSION 3
+// Version 4 (sweep F610): query_begin_access, between query_begin and query_end, opens a scope that reads the
+// columns its write mask leaves clear without stamping them as changed; query_end and every bindings entry move one
+// slot down.
+#define CONJURE_NATIVE_API_VERSION 4
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table
 // of native_entry_descriptors() comes from CONJURE_NATIVE_API_FOR_EACH_ENTRY in the generated

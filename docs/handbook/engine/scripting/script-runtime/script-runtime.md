@@ -159,21 +159,29 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-begin-query-scope-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; begin_query_scope(
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; typeIds,
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; withoutIds,
+    <a href="../../core/types.html#symbol-u32">u32</a> writeMask,
     <a href="../native-api/conjure-query-scope.html">conjure_query_scope</a> &amp;out);</code></pre></div>
 
-<p>Opens a scope over the archetypes holding every type of <code>typeIds</code> (1..8) and none of <code>withoutIds</code> (0..8): locks the world, fills the chunk views (columns in <code>typeIds</code> order, <code>null</code> for an absent id), bumps the change versions of the written columns (only <code>typeIds</code> are columns). <code>WRONG_THREAD</code>, <code>NOT_IN_PHASE</code>, <code>NOT_INITIALISED</code>, <code>INVALID_ARGUMENT</code> (no world, a bad or unregistered id in either list, a without id that is also in <code>typeIds</code>; id 0 is never valid). Allocation-free once warm: the <code><a href="../../ecs/query/query.html">ecs::query</a></code> behind a pair of component sets is cached for the life of the attached world (<code><a href="#function-cached-query-count-1">cached_query_count</a>()</code>) and finished scope states are reused, so the <code>scripting.update_10k_dod</code> gate of holds.</p>
+<p>Opens a scope over the archetypes holding every type of <code>typeIds</code> (1..8) and none of <code>withoutIds</code> (0..8): locks the world, fills the chunk views (columns in <code>typeIds</code> order, <code>null</code> for an absent id) and bumps the change versions of the written columns. Bit i of <code>writeMask</code> marks <code>typeIds</code>[i] as written; a column whose id no set bit names is only read and keeps its change version, so change filters downstream (transform propagation) skip it. An id repeated with and without its bit counts as written. <code>WRONG_THREAD</code>, <code>NOT_IN_PHASE</code>, <code>NOT_INITIALISED</code>, <code>INVALID_ARGUMENT</code> (no world, a bad or unregistered id in either list, a without id that is also in <code>typeIds</code>, a mask bit at or past the size of <code>typeIds</code>; id 0 is never valid). Allocation-free once warm: the <code><a href="../../ecs/query/query.html">ecs::query</a></code> behind a (with, without, writes) set triple is cached for the life of the attached world (<code><a href="#function-cached-query-count-1">cached_query_count</a>()</code>) and finished scope states are reused, so the <code>scripting.update_10k_dod</code> gate of holds.</p>
 
 <div class="function-declaration" id="function-begin-query-scope-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; begin_query_scope(
     std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; typeIds,
+    std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; withoutIds,
     <a href="../native-api/conjure-query-scope.html">conjure_query_scope</a> &amp;out);</code></pre></div>
 
-<p><code><a href="#function-begin-query-scope-1">begin_query_scope</a>(typeIds, {}, out)</code>: a scope that excludes nothing.</p>
+<p><code>begin_query_scope</code> with every column written (the bit of every id of <code>typeIds</code> set).</p>
+
+<div class="function-declaration" id="function-begin-query-scope-3"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt; begin_query_scope(
+    std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u32">u32</a>&gt; typeIds,
+    <a href="../native-api/conjure-query-scope.html">conjure_query_scope</a> &amp;out);</code></pre></div>
+
+<p><code><a href="#function-begin-query-scope-1">begin_query_scope</a>(typeIds, {}, out)</code>: a scope that excludes nothing and writes every column.</p>
 
 #### `cached_query_count` {#function-cached-query-count}
 
 <div class="function-declaration" id="function-cached-query-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> cached_query_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Distinct (with, without) component set pairs <code>begin_query_scope</code> has cached a query for since the world was attached.</p>
+<p>Distinct (with, without, writes) component set triples <code>begin_query_scope</code> has cached a query for since the world was attached.</p>
 
 #### `classes` {#function-classes}
 

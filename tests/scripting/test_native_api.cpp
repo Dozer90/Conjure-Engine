@@ -74,7 +74,7 @@ TEST_SUITE("scripting/native_api") {
         const std::span<const native_entry_descriptor> entries = native_entry_descriptors();
         REQUIRE(entries.size() == NATIVE_API_ENTRY_COUNT);
         const usize tagText = NATIVE_API_ENTRY_COUNT - 10;
-        CHECK(tagText == 126);
+        CHECK(tagText == 127);
         CHECK(entries[tagText].group == "entity");
         CHECK(entries[tagText].name == "get_tag_text");
         CHECK(entries[tagText].signature == "int32_t (uint64_t entity, char *utf8, int32_t capacity)");

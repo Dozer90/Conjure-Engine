@@ -1,8 +1,8 @@
 {
-  "hash": "0x3FDA2B359103D251",
-  "version": 3,
-  "entryCount": 136,
-  "coreEntryCount": 20,
+  "hash": "0xD10C908C58E0EF2D",
+  "version": 4,
+  "entryCount": 137,
+  "coreEntryCount": 21,
   "entries": [
     {
       "index": 0,
@@ -354,6 +354,39 @@
     {
       "index": 19,
       "group": "query",
+      "name": "begin_access",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "const uint32_t *",
+          "name": "ids"
+        },
+        {
+          "type": "int32_t",
+          "name": "count"
+        },
+        {
+          "type": "uint32_t",
+          "name": "writeMask"
+        },
+        {
+          "type": "const uint32_t *",
+          "name": "withoutIds"
+        },
+        {
+          "type": "int32_t",
+          "name": "withoutCount"
+        },
+        {
+          "type": "conjure_query_scope *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (const uint32_t *ids, int32_t count, uint32_t writeMask, const uint32_t *withoutIds, int32_t withoutCount, conjure_query_scope *out)"
+    },
+    {
+      "index": 20,
+      "group": "query",
       "name": "end",
       "returns": "void",
       "args": [
@@ -365,7 +398,7 @@
       "signature": "void (uint32_t scopeId)"
     },
     {
-      "index": 20,
+      "index": 21,
       "group": "transform",
       "name": "get_local",
       "returns": "int32_t",
@@ -382,7 +415,7 @@
       "signature": "int32_t (uint64_t entity, conjure_transform *out)"
     },
     {
-      "index": 21,
+      "index": 22,
       "group": "transform",
       "name": "set_local",
       "returns": "int32_t",
@@ -399,7 +432,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_transform *value)"
     },
     {
-      "index": 22,
+      "index": 23,
       "group": "transform",
       "name": "get_world_matrix",
       "returns": "int32_t",
@@ -416,7 +449,7 @@
       "signature": "int32_t (uint64_t entity, conjure_mat4 *out)"
     },
     {
-      "index": 23,
+      "index": 24,
       "group": "transform",
       "name": "set_parent",
       "returns": "int32_t",
@@ -433,7 +466,7 @@
       "signature": "int32_t (uint64_t entity, uint64_t parent)"
     },
     {
-      "index": 24,
+      "index": 25,
       "group": "transform",
       "name": "get_world",
       "returns": "int32_t",
@@ -450,7 +483,7 @@
       "signature": "int32_t (uint64_t entity, conjure_transform *out)"
     },
     {
-      "index": 25,
+      "index": 26,
       "group": "transform",
       "name": "set_world",
       "returns": "int32_t",
@@ -467,7 +500,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_transform *value)"
     },
     {
-      "index": 26,
+      "index": 27,
       "group": "transform",
       "name": "set_parent_ex",
       "returns": "int32_t",
@@ -492,7 +525,7 @@
       "signature": "int32_t (uint64_t entity, uint64_t parent, int32_t keepWorld, int32_t index)"
     },
     {
-      "index": 27,
+      "index": 28,
       "group": "transform",
       "name": "get_interpolated",
       "returns": "int32_t",
@@ -509,7 +542,7 @@
       "signature": "int32_t (uint64_t entity, conjure_transform *out)"
     },
     {
-      "index": 28,
+      "index": 29,
       "group": "entity",
       "name": "set_name",
       "returns": "int32_t",
@@ -530,7 +563,7 @@
       "signature": "int32_t (uint64_t entity, const char *utf8, int32_t length)"
     },
     {
-      "index": 29,
+      "index": 30,
       "group": "entity",
       "name": "get_parent",
       "returns": "uint64_t",
@@ -543,7 +576,7 @@
       "signature": "uint64_t (uint64_t entity)"
     },
     {
-      "index": 30,
+      "index": 31,
       "group": "entity",
       "name": "get_root",
       "returns": "uint64_t",
@@ -556,7 +589,7 @@
       "signature": "uint64_t (uint64_t entity)"
     },
     {
-      "index": 31,
+      "index": 32,
       "group": "entity",
       "name": "get_children",
       "returns": "int32_t",
@@ -577,7 +610,7 @@
       "signature": "int32_t (uint64_t entity, uint64_t *out, int32_t capacity)"
     },
     {
-      "index": 32,
+      "index": 33,
       "group": "entity",
       "name": "set_enabled",
       "returns": "int32_t",
@@ -594,7 +627,7 @@
       "signature": "int32_t (uint64_t entity, int32_t enabled)"
     },
     {
-      "index": 33,
+      "index": 34,
       "group": "entity",
       "name": "is_enabled",
       "returns": "int32_t",
@@ -607,7 +640,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 34,
+      "index": 35,
       "group": "entity",
       "name": "get_tag",
       "returns": "uint64_t",
@@ -620,7 +653,7 @@
       "signature": "uint64_t (uint64_t entity)"
     },
     {
-      "index": 35,
+      "index": 36,
       "group": "entity",
       "name": "set_tag",
       "returns": "int32_t",
@@ -641,7 +674,7 @@
       "signature": "int32_t (uint64_t entity, const char *utf8, int32_t length)"
     },
     {
-      "index": 36,
+      "index": 37,
       "group": "entity",
       "name": "get_layer",
       "returns": "int32_t",
@@ -654,7 +687,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 37,
+      "index": 38,
       "group": "entity",
       "name": "set_layer",
       "returns": "int32_t",
@@ -671,7 +704,7 @@
       "signature": "int32_t (uint64_t entity, int32_t layer)"
     },
     {
-      "index": 38,
+      "index": 39,
       "group": "entity",
       "name": "get_guid",
       "returns": "int32_t",
@@ -688,7 +721,7 @@
       "signature": "int32_t (uint64_t entity, conjure_uuid *out)"
     },
     {
-      "index": 39,
+      "index": 40,
       "group": "entity",
       "name": "find_by_guid",
       "returns": "uint64_t",
@@ -701,7 +734,7 @@
       "signature": "uint64_t (const conjure_uuid *guid)"
     },
     {
-      "index": 40,
+      "index": 41,
       "group": "entity",
       "name": "find_by_tag",
       "returns": "int32_t",
@@ -726,7 +759,7 @@
       "signature": "int32_t (const char *utf8, int32_t length, uint64_t *out, int32_t capacity)"
     },
     {
-      "index": 41,
+      "index": 42,
       "group": "entity",
       "name": "find_by_layer",
       "returns": "int32_t",
@@ -747,7 +780,7 @@
       "signature": "int32_t (int32_t layer, uint64_t *out, int32_t capacity)"
     },
     {
-      "index": 42,
+      "index": 43,
       "group": "entity",
       "name": "duplicate",
       "returns": "uint64_t",
@@ -760,7 +793,7 @@
       "signature": "uint64_t (uint64_t entity)"
     },
     {
-      "index": 43,
+      "index": 44,
       "group": "entity",
       "name": "create_many",
       "returns": "int32_t",
@@ -781,7 +814,7 @@
       "signature": "int32_t (int32_t count, uint64_t parent, uint64_t *out)"
     },
     {
-      "index": 44,
+      "index": 45,
       "group": "scene",
       "name": "request_load",
       "returns": "int32_t",
@@ -802,7 +835,7 @@
       "signature": "int32_t (const char *utf8Path, int32_t length, int32_t additive)"
     },
     {
-      "index": 45,
+      "index": 46,
       "group": "scene",
       "name": "request_load_asset",
       "returns": "int32_t",
@@ -819,7 +852,7 @@
       "signature": "int32_t (const conjure_uuid *scene, int32_t additive)"
     },
     {
-      "index": 46,
+      "index": 47,
       "group": "scene",
       "name": "request_unload",
       "returns": "int32_t",
@@ -836,7 +869,7 @@
       "signature": "int32_t (const char *utf8Path, int32_t length)"
     },
     {
-      "index": 47,
+      "index": 48,
       "group": "scene",
       "name": "is_loaded",
       "returns": "int32_t",
@@ -853,7 +886,7 @@
       "signature": "int32_t (const char *utf8Path, int32_t length)"
     },
     {
-      "index": 48,
+      "index": 49,
       "group": "scene",
       "name": "is_load_pending",
       "returns": "int32_t",
@@ -870,7 +903,7 @@
       "signature": "int32_t (const char *utf8Path, int32_t length)"
     },
     {
-      "index": 49,
+      "index": 50,
       "group": "scene",
       "name": "active_path",
       "returns": "int32_t",
@@ -887,7 +920,7 @@
       "signature": "int32_t (char *utf8, int32_t capacity)"
     },
     {
-      "index": 50,
+      "index": 51,
       "group": "scene",
       "name": "loaded_count",
       "returns": "int32_t",
@@ -895,7 +928,7 @@
       "signature": "int32_t (void)"
     },
     {
-      "index": 51,
+      "index": 52,
       "group": "scene",
       "name": "loaded_path",
       "returns": "int32_t",
@@ -916,7 +949,7 @@
       "signature": "int32_t (int32_t index, char *utf8, int32_t capacity)"
     },
     {
-      "index": 52,
+      "index": 53,
       "group": "scene",
       "name": "entity_count",
       "returns": "int32_t",
@@ -924,7 +957,7 @@
       "signature": "int32_t (void)"
     },
     {
-      "index": 53,
+      "index": 54,
       "group": "scene",
       "name": "structure_version",
       "returns": "uint64_t",
@@ -932,7 +965,7 @@
       "signature": "uint64_t (void)"
     },
     {
-      "index": 54,
+      "index": 55,
       "group": "scene",
       "name": "roots",
       "returns": "int32_t",
@@ -949,7 +982,7 @@
       "signature": "int32_t (uint64_t *out, int32_t capacity)"
     },
     {
-      "index": 55,
+      "index": 56,
       "group": "prefab",
       "name": "instantiate",
       "returns": "int32_t",
@@ -974,7 +1007,7 @@
       "signature": "int32_t (const conjure_uuid *prefab, uint64_t parent, const conjure_transform *localOrNull, uint64_t *outRoot)"
     },
     {
-      "index": 56,
+      "index": 57,
       "group": "prefab",
       "name": "instantiate_many",
       "returns": "int32_t",
@@ -999,7 +1032,7 @@
       "signature": "int32_t (const conjure_uuid *prefab, uint64_t parent, int32_t count, uint64_t *outRoots)"
     },
     {
-      "index": 57,
+      "index": 58,
       "group": "prefab",
       "name": "source_of",
       "returns": "int32_t",
@@ -1016,7 +1049,7 @@
       "signature": "int32_t (uint64_t entity, conjure_uuid *outPrefab)"
     },
     {
-      "index": 58,
+      "index": 59,
       "group": "prefab",
       "name": "is_instance_root",
       "returns": "int32_t",
@@ -1029,7 +1062,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 59,
+      "index": 60,
       "group": "physics",
       "name": "raycast",
       "returns": "int32_t",
@@ -1046,7 +1079,7 @@
       "signature": "int32_t (const conjure_ray_query *query, conjure_raycast_hit *outHit)"
     },
     {
-      "index": 60,
+      "index": 61,
       "group": "physics",
       "name": "raycast_all",
       "returns": "int32_t",
@@ -1067,7 +1100,7 @@
       "signature": "int32_t (const conjure_ray_query *query, conjure_raycast_hit *outHits, int32_t capacity)"
     },
     {
-      "index": 61,
+      "index": 62,
       "group": "physics",
       "name": "shape_cast",
       "returns": "int32_t",
@@ -1084,7 +1117,7 @@
       "signature": "int32_t (const conjure_shape_query *query, conjure_raycast_hit *outHit)"
     },
     {
-      "index": 62,
+      "index": 63,
       "group": "physics",
       "name": "overlap_sphere",
       "returns": "int32_t",
@@ -1121,7 +1154,7 @@
       "signature": "int32_t (const conjure_vec3 *center, float radius, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)"
     },
     {
-      "index": 63,
+      "index": 64,
       "group": "physics",
       "name": "overlap_box",
       "returns": "int32_t",
@@ -1162,7 +1195,7 @@
       "signature": "int32_t (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, uint32_t layerMask, uint32_t flags, uint64_t ignoreEntity, uint64_t *out, int32_t capacity)"
     },
     {
-      "index": 64,
+      "index": 65,
       "group": "physics",
       "name": "get_linear_velocity",
       "returns": "int32_t",
@@ -1179,7 +1212,7 @@
       "signature": "int32_t (uint64_t entity, conjure_vec3 *out)"
     },
     {
-      "index": 65,
+      "index": 66,
       "group": "physics",
       "name": "set_linear_velocity",
       "returns": "int32_t",
@@ -1196,7 +1229,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_vec3 *value)"
     },
     {
-      "index": 66,
+      "index": 67,
       "group": "physics",
       "name": "get_angular_velocity",
       "returns": "int32_t",
@@ -1213,7 +1246,7 @@
       "signature": "int32_t (uint64_t entity, conjure_vec3 *out)"
     },
     {
-      "index": 67,
+      "index": 68,
       "group": "physics",
       "name": "set_angular_velocity",
       "returns": "int32_t",
@@ -1230,7 +1263,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_vec3 *value)"
     },
     {
-      "index": 68,
+      "index": 69,
       "group": "physics",
       "name": "add_force",
       "returns": "int32_t",
@@ -1251,7 +1284,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_vec3 *force, uint8_t mode)"
     },
     {
-      "index": 69,
+      "index": 70,
       "group": "physics",
       "name": "add_force_at",
       "returns": "int32_t",
@@ -1276,7 +1309,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_vec3 *force, const conjure_vec3 *worldPoint, uint8_t mode)"
     },
     {
-      "index": 70,
+      "index": 71,
       "group": "physics",
       "name": "add_torque",
       "returns": "int32_t",
@@ -1297,7 +1330,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_vec3 *torque, uint8_t mode)"
     },
     {
-      "index": 71,
+      "index": 72,
       "group": "physics",
       "name": "move_kinematic",
       "returns": "int32_t",
@@ -1314,7 +1347,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_transform *target)"
     },
     {
-      "index": 72,
+      "index": 73,
       "group": "physics",
       "name": "teleport",
       "returns": "int32_t",
@@ -1331,7 +1364,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_transform *target)"
     },
     {
-      "index": 73,
+      "index": 74,
       "group": "physics",
       "name": "is_sleeping",
       "returns": "int32_t",
@@ -1344,7 +1377,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 74,
+      "index": 75,
       "group": "physics",
       "name": "wake",
       "returns": "int32_t",
@@ -1357,7 +1390,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 75,
+      "index": 76,
       "group": "physics",
       "name": "get_gravity",
       "returns": "int32_t",
@@ -1370,7 +1403,7 @@
       "signature": "int32_t (conjure_vec3 *out)"
     },
     {
-      "index": 76,
+      "index": 77,
       "group": "physics",
       "name": "set_gravity",
       "returns": "int32_t",
@@ -1383,7 +1416,7 @@
       "signature": "int32_t (const conjure_vec3 *value)"
     },
     {
-      "index": 77,
+      "index": 78,
       "group": "physics",
       "name": "layer_index",
       "returns": "int32_t",
@@ -1400,7 +1433,7 @@
       "signature": "int32_t (const char *utf8, int32_t length)"
     },
     {
-      "index": 78,
+      "index": 79,
       "group": "physics",
       "name": "layer_name",
       "returns": "int32_t",
@@ -1421,7 +1454,7 @@
       "signature": "int32_t (int32_t layer, char *utf8, int32_t capacity)"
     },
     {
-      "index": 79,
+      "index": 80,
       "group": "physics",
       "name": "layers_collide",
       "returns": "int32_t",
@@ -1438,7 +1471,7 @@
       "signature": "int32_t (int32_t layerA, int32_t layerB)"
     },
     {
-      "index": 80,
+      "index": 81,
       "group": "physics",
       "name": "character_move",
       "returns": "int32_t",
@@ -1455,7 +1488,7 @@
       "signature": "int32_t (uint64_t entity, const conjure_vec3 *velocity)"
     },
     {
-      "index": 81,
+      "index": 82,
       "group": "physics",
       "name": "character_is_grounded",
       "returns": "int32_t",
@@ -1468,7 +1501,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 82,
+      "index": 83,
       "group": "physics",
       "name": "character_velocity",
       "returns": "int32_t",
@@ -1485,7 +1518,7 @@
       "signature": "int32_t (uint64_t entity, conjure_vec3 *out)"
     },
     {
-      "index": 83,
+      "index": 84,
       "group": "audio",
       "name": "play",
       "returns": "int32_t",
@@ -1498,7 +1531,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 84,
+      "index": 85,
       "group": "audio",
       "name": "stop",
       "returns": "int32_t",
@@ -1511,7 +1544,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 85,
+      "index": 86,
       "group": "audio",
       "name": "pause",
       "returns": "int32_t",
@@ -1524,7 +1557,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 86,
+      "index": 87,
       "group": "audio",
       "name": "resume",
       "returns": "int32_t",
@@ -1537,7 +1570,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 87,
+      "index": 88,
       "group": "audio",
       "name": "is_playing",
       "returns": "int32_t",
@@ -1550,7 +1583,7 @@
       "signature": "int32_t (uint64_t entity)"
     },
     {
-      "index": 88,
+      "index": 89,
       "group": "audio",
       "name": "play_one_shot",
       "returns": "int32_t",
@@ -1579,7 +1612,7 @@
       "signature": "int32_t (const conjure_uuid *clip, const conjure_vec3 *positionOrNull, float volume, float pitch, uint64_t groupHash)"
     },
     {
-      "index": 89,
+      "index": 90,
       "group": "audio",
       "name": "set_group_gain",
       "returns": "int32_t",
@@ -1596,7 +1629,7 @@
       "signature": "int32_t (uint64_t groupHash, float gain)"
     },
     {
-      "index": 90,
+      "index": 91,
       "group": "audio",
       "name": "get_group_gain",
       "returns": "int32_t",
@@ -1613,7 +1646,7 @@
       "signature": "int32_t (uint64_t groupHash, float *out)"
     },
     {
-      "index": 91,
+      "index": 92,
       "group": "audio",
       "name": "set_master_gain",
       "returns": "int32_t",
@@ -1626,7 +1659,7 @@
       "signature": "int32_t (float gain)"
     },
     {
-      "index": 92,
+      "index": 93,
       "group": "audio",
       "name": "get_master_gain",
       "returns": "int32_t",
@@ -1639,7 +1672,7 @@
       "signature": "int32_t (float *out)"
     },
     {
-      "index": 93,
+      "index": 94,
       "group": "audio",
       "name": "clip_duration",
       "returns": "int32_t",
@@ -1656,7 +1689,7 @@
       "signature": "int32_t (const conjure_uuid *clip, float *outSeconds)"
     },
     {
-      "index": 94,
+      "index": 95,
       "group": "input",
       "name": "set_cursor_mode",
       "returns": "int32_t",
@@ -1669,7 +1702,7 @@
       "signature": "int32_t (uint8_t mode)"
     },
     {
-      "index": 95,
+      "index": 96,
       "group": "input",
       "name": "get_cursor_mode",
       "returns": "int32_t",
@@ -1677,7 +1710,7 @@
       "signature": "int32_t (void)"
     },
     {
-      "index": 96,
+      "index": 97,
       "group": "input",
       "name": "gamepad_name",
       "returns": "int32_t",
@@ -1698,7 +1731,7 @@
       "signature": "int32_t (int32_t index, char *utf8, int32_t capacity)"
     },
     {
-      "index": 97,
+      "index": 98,
       "group": "input",
       "name": "inject_key",
       "returns": "int32_t",
@@ -1715,7 +1748,7 @@
       "signature": "int32_t (uint16_t key, uint8_t action)"
     },
     {
-      "index": 98,
+      "index": 99,
       "group": "input",
       "name": "inject_mouse_button",
       "returns": "int32_t",
@@ -1732,7 +1765,7 @@
       "signature": "int32_t (uint8_t button, uint8_t action)"
     },
     {
-      "index": 99,
+      "index": 100,
       "group": "input",
       "name": "inject_mouse_move",
       "returns": "int32_t",
@@ -1749,7 +1782,7 @@
       "signature": "int32_t (float x, float y)"
     },
     {
-      "index": 100,
+      "index": 101,
       "group": "input",
       "name": "inject_gamepad_button",
       "returns": "int32_t",
@@ -1770,7 +1803,7 @@
       "signature": "int32_t (int32_t index, uint8_t button, uint8_t action)"
     },
     {
-      "index": 101,
+      "index": 102,
       "group": "input",
       "name": "inject_gamepad_axis",
       "returns": "int32_t",
@@ -1791,7 +1824,7 @@
       "signature": "int32_t (int32_t index, uint8_t axis, float value)"
     },
     {
-      "index": 102,
+      "index": 103,
       "group": "input",
       "name": "clipboard_get",
       "returns": "int32_t",
@@ -1808,7 +1841,7 @@
       "signature": "int32_t (char *utf8, int32_t capacity)"
     },
     {
-      "index": 103,
+      "index": 104,
       "group": "input",
       "name": "clipboard_set",
       "returns": "int32_t",
@@ -1825,7 +1858,7 @@
       "signature": "int32_t (const char *utf8, int32_t length)"
     },
     {
-      "index": 104,
+      "index": 105,
       "group": "asset",
       "name": "ref_get",
       "returns": "int32_t",
@@ -1846,7 +1879,7 @@
       "signature": "int32_t (const conjure_uuid *id, uint64_t typeId, conjure_asset_info *out)"
     },
     {
-      "index": 105,
+      "index": 106,
       "group": "asset",
       "name": "ref_bind",
       "returns": "int32_t",
@@ -1867,7 +1900,7 @@
       "signature": "int32_t (const conjure_uuid *id, uint64_t typeId, const void **outSlot)"
     },
     {
-      "index": 106,
+      "index": 107,
       "group": "asset",
       "name": "find",
       "returns": "int32_t",
@@ -1888,7 +1921,7 @@
       "signature": "int32_t (const char *utf8Path, int32_t length, conjure_uuid *outId)"
     },
     {
-      "index": 107,
+      "index": 108,
       "group": "asset",
       "name": "path_of",
       "returns": "int32_t",
@@ -1909,7 +1942,7 @@
       "signature": "int32_t (const conjure_uuid *id, char *utf8, int32_t capacity)"
     },
     {
-      "index": 108,
+      "index": 109,
       "group": "asset",
       "name": "load",
       "returns": "int32_t",
@@ -1930,7 +1963,7 @@
       "signature": "int32_t (const conjure_uuid *id, uint64_t typeId, uint8_t priority)"
     },
     {
-      "index": 109,
+      "index": 110,
       "group": "asset",
       "name": "load_blocking",
       "returns": "int32_t",
@@ -1947,7 +1980,7 @@
       "signature": "int32_t (const conjure_uuid *id, uint64_t typeId)"
     },
     {
-      "index": 110,
+      "index": 111,
       "group": "asset",
       "name": "release",
       "returns": "int32_t",
@@ -1960,7 +1993,7 @@
       "signature": "int32_t (const conjure_uuid *id)"
     },
     {
-      "index": 111,
+      "index": 112,
       "group": "asset",
       "name": "state_of",
       "returns": "int32_t",
@@ -1973,7 +2006,7 @@
       "signature": "int32_t (const conjure_uuid *id)"
     },
     {
-      "index": 112,
+      "index": 113,
       "group": "asset",
       "name": "type_of",
       "returns": "int32_t",
@@ -1990,7 +2023,7 @@
       "signature": "int32_t (const conjure_uuid *id, uint64_t *outTypeId)"
     },
     {
-      "index": 113,
+      "index": 114,
       "group": "asset",
       "name": "type_id",
       "returns": "uint64_t",
@@ -2007,7 +2040,7 @@
       "signature": "uint64_t (const char *utf8TypeName, int32_t length)"
     },
     {
-      "index": 114,
+      "index": 115,
       "group": "diagnostics",
       "name": "check",
       "returns": "int32_t",
@@ -2036,7 +2069,7 @@
       "signature": "int32_t (const char *utf8Name, int32_t nameLength, int32_t passed, const char *utf8Detail, int32_t detailLength)"
     },
     {
-      "index": 115,
+      "index": 116,
       "group": "diagnostics",
       "name": "last_error",
       "returns": "int32_t",
@@ -2057,7 +2090,7 @@
       "signature": "int32_t (int32_t *outStatus, char *utf8, int32_t capacity)"
     },
     {
-      "index": 116,
+      "index": 117,
       "group": "diagnostics",
       "name": "draw_line",
       "returns": "int32_t",
@@ -2082,7 +2115,7 @@
       "signature": "int32_t (const conjure_vec3 *a, const conjure_vec3 *b, uint32_t rgba, float seconds)"
     },
     {
-      "index": 117,
+      "index": 118,
       "group": "diagnostics",
       "name": "draw_box",
       "returns": "int32_t",
@@ -2111,7 +2144,7 @@
       "signature": "int32_t (const conjure_vec3 *center, const conjure_vec3 *halfExtents, const conjure_quat_xyzw *rotation, uint32_t rgba, float seconds)"
     },
     {
-      "index": 118,
+      "index": 119,
       "group": "diagnostics",
       "name": "draw_sphere",
       "returns": "int32_t",
@@ -2136,7 +2169,7 @@
       "signature": "int32_t (const conjure_vec3 *center, float radius, uint32_t rgba, float seconds)"
     },
     {
-      "index": 119,
+      "index": 120,
       "group": "diagnostics",
       "name": "draw_text",
       "returns": "int32_t",
@@ -2165,7 +2198,7 @@
       "signature": "int32_t (const conjure_vec3 *position, const char *utf8, int32_t length, uint32_t rgba, float seconds)"
     },
     {
-      "index": 120,
+      "index": 121,
       "group": "diagnostics",
       "name": "frame_stats",
       "returns": "int32_t",
@@ -2178,7 +2211,7 @@
       "signature": "int32_t (conjure_frame_stats_block *out)"
     },
     {
-      "index": 121,
+      "index": 122,
       "group": "diagnostics",
       "name": "call_count",
       "returns": "int32_t",
@@ -2191,7 +2224,7 @@
       "signature": "int32_t (int32_t functionIndex)"
     },
     {
-      "index": 122,
+      "index": 123,
       "group": "modules",
       "name": "count",
       "returns": "int32_t",
@@ -2199,7 +2232,7 @@
       "signature": "int32_t (void)"
     },
     {
-      "index": 123,
+      "index": 124,
       "group": "modules",
       "name": "find",
       "returns": "int32_t",
@@ -2216,7 +2249,7 @@
       "signature": "int32_t (const char *utf8Name, int32_t length)"
     },
     {
-      "index": 124,
+      "index": 125,
       "group": "modules",
       "name": "info",
       "returns": "int32_t",
@@ -2233,7 +2266,7 @@
       "signature": "int32_t (int32_t index, conjure_module_record *out)"
     },
     {
-      "index": 125,
+      "index": 126,
       "group": "modules",
       "name": "name",
       "returns": "int32_t",
@@ -2254,7 +2287,7 @@
       "signature": "int32_t (int32_t index, char *utf8, int32_t capacity)"
     },
     {
-      "index": 126,
+      "index": 127,
       "group": "entity",
       "name": "get_tag_text",
       "returns": "int32_t",
@@ -2275,7 +2308,7 @@
       "signature": "int32_t (uint64_t entity, char *utf8, int32_t capacity)"
     },
     {
-      "index": 127,
+      "index": 128,
       "group": "entity",
       "name": "spawn",
       "returns": "int32_t",
@@ -2292,7 +2325,7 @@
       "signature": "int32_t (const conjure_spawn_desc *desc, uint64_t *outEntities)"
     },
     {
-      "index": 128,
+      "index": 129,
       "group": "camera",
       "name": "main",
       "returns": "uint64_t",
@@ -2300,7 +2333,7 @@
       "signature": "uint64_t (void)"
     },
     {
-      "index": 129,
+      "index": 130,
       "group": "camera",
       "name": "screen_ray",
       "returns": "int32_t",
@@ -2325,7 +2358,7 @@
       "signature": "int32_t (uint64_t camera, const conjure_vec2 *screenPixels, conjure_vec3 *outOrigin, conjure_vec3 *outDirection)"
     },
     {
-      "index": 130,
+      "index": 131,
       "group": "camera",
       "name": "screen_to_world",
       "returns": "int32_t",
@@ -2346,7 +2379,7 @@
       "signature": "int32_t (uint64_t camera, const conjure_vec3 *screenPixelsAndDepth, conjure_vec3 *outWorld)"
     },
     {
-      "index": 131,
+      "index": 132,
       "group": "camera",
       "name": "world_to_screen",
       "returns": "int32_t",
@@ -2367,7 +2400,7 @@
       "signature": "int32_t (uint64_t camera, const conjure_vec3 *world, conjure_vec3 *outScreenPixelsAndDepth)"
     },
     {
-      "index": 132,
+      "index": 133,
       "group": "render",
       "name": "resolve_settings",
       "returns": "int32_t",
@@ -2396,7 +2429,7 @@
       "signature": "int32_t (uint64_t camera, void *outSettings, int32_t size, uint64_t layoutHash, uint32_t *outSources)"
     },
     {
-      "index": 133,
+      "index": 134,
       "group": "rendering",
       "name": "get_anti_aliasing",
       "returns": "int32_t",
@@ -2409,7 +2442,7 @@
       "signature": "int32_t (conjure_anti_aliasing *out)"
     },
     {
-      "index": 134,
+      "index": 135,
       "group": "rendering",
       "name": "set_anti_aliasing",
       "returns": "int32_t",
@@ -2422,7 +2455,7 @@
       "signature": "int32_t (const conjure_anti_aliasing *value)"
     },
     {
-      "index": 135,
+      "index": 136,
       "group": "rendering",
       "name": "supported_msaa_sample_counts",
       "returns": "uint32_t",

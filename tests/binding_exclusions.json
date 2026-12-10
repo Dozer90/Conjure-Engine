@@ -16,6 +16,10 @@
     {
       "function": "asset_type_of",
       "reason": "no managed API reaches it: managed asset types are read through asset_ref_get (ticket #236); covered by tests/bindings/test_asset_bindings.cpp 'type_id matches make_asset_type_id for registered types'"
+    },
+    {
+      "function": "query_begin",
+      "reason": "no managed API reaches it: ComponentQuery.Begin opens every query through query_begin_access with its write mask (native API version 4); covered by tests/scripting/test_dod_query.cpp 'query_begin passes the exclusion list through the native table'"
     }
   ]
 }

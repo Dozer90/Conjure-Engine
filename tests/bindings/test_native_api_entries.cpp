@@ -27,7 +27,7 @@
 // native_api_entries.h (docs/design/15_bindings.md 3.1, B2, B3, 3.6): the table is complete after every
 // fill, stubs answer NOT_SUPPORTED naming the entry, the thirteen groups are exactly the documented ones, core
 // slots are untouched, foreign slots are overridden or kept, the committed manifest matches the table, and the
-// version 3 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing) in their place with
+// version 4 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing) in their place with
 // their signatures.
 
 using namespace conjure;
@@ -287,10 +287,10 @@ TEST_SUITE("bindings/native_api_entries") {
         clear_last_error();
     }
 
-    TEST_CASE("native_api_entries - version 3 holds 136 entries and appends the wave 3 entries last") {
-        CHECK(CONJURE_NATIVE_API_VERSION == 3);
-        CHECK(NATIVE_FUNCTION_COUNT == 136);
-        CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 20);
+    TEST_CASE("native_api_entries - version 4 holds 137 entries and appends the wave 3 entries last") {
+        CHECK(CONJURE_NATIVE_API_VERSION == 4);
+        CHECK(NATIVE_FUNCTION_COUNT == 137);
+        CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 21);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 
         // Appended after entity_get_tag_text, in this order; camera, render and rendering are bindings groups of

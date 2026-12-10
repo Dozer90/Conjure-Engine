@@ -18,6 +18,9 @@ namespace Conjure.Dod;
 /// struct: a copy keeps the scope's chunk pointers after the original's Dispose, and the spans of its chunks point into
 /// native memory. Neither a copy nor a span may be used after Dispose (undefined; outside Distribution the native side
 /// overwrites the chunk views at the end of the scope, which catches some of these uses, never all).
+/// Every column is writable and counts as changed for the systems that run after the scope, unless the Begin call
+/// names it in a QueryReadOnly: a read-only column keeps its change version, and ChunkView.Get on it throws
+/// (ChunkView.GetReadOnly reads it).
 /// </summary>
 public unsafe ref struct ComponentQuery
 {
@@ -27,6 +30,7 @@ public unsafe ref struct ComponentQuery
     private int _next;
     private bool _open;
     private ColumnIds _ids;
+    private uint _writeMask;
 
     public static ComponentQuery Begin<T1>() where T1 : unmanaged
     {
@@ -120,6 +124,119 @@ public unsafe ref struct ComponentQuery
     }
 
     /// <summary>
+    /// Begin&lt;T1&gt;() that only reads the components of 'readOnly': their columns are not stamped as
+    /// changed and ChunkView.Get throws on them (GetReadOnly reads them). ArgumentException when 'readOnly' names a
+    /// component the query does not require.
+    /// </summary>
+    public static ComponentQuery Begin<T1>(in QueryReadOnly readOnly) where T1 : unmanaged
+    {
+        uint* ids = stackalloc uint[1];
+        ids[0] = ComponentType<T1>.RequireId();
+        return Begin(ids, 1, readOnly.WriteMaskFor(ids, 1), null, 0);
+    }
+
+    /// <summary>
+    /// Begin&lt;T1&gt;(readOnly) that skips the entities holding any component of 'exclude'.
+    /// </summary>
+    public static ComponentQuery Begin<T1>(in QueryReadOnly readOnly, in QueryExclude exclude) where T1 : unmanaged
+    {
+        uint* ids = stackalloc uint[1];
+        ids[0] = ComponentType<T1>.RequireId();
+        uint* without = stackalloc uint[QueryExclude.MaxCount];
+        int withoutCount = exclude.CopyTo(without);
+        return Begin(ids, 1, readOnly.WriteMaskFor(ids, 1), without, withoutCount);
+    }
+
+    /// <summary>
+    /// Begin&lt;T1, T2&gt;() that only reads the components of 'readOnly': their columns are not stamped as
+    /// changed and ChunkView.Get throws on them (GetReadOnly reads them). ArgumentException when 'readOnly' names a
+    /// component the query does not require.
+    /// </summary>
+    public static ComponentQuery Begin<T1, T2>(in QueryReadOnly readOnly) where T1 : unmanaged where T2 : unmanaged
+    {
+        uint* ids = stackalloc uint[2];
+        ids[0] = ComponentType<T1>.RequireId();
+        ids[1] = ComponentType<T2>.RequireId();
+        return Begin(ids, 2, readOnly.WriteMaskFor(ids, 2), null, 0);
+    }
+
+    /// <summary>
+    /// Begin&lt;T1, T2&gt;(readOnly) that skips the entities holding any component of 'exclude'.
+    /// </summary>
+    public static ComponentQuery Begin<T1, T2>(in QueryReadOnly readOnly, in QueryExclude exclude)
+        where T1 : unmanaged where T2 : unmanaged
+    {
+        uint* ids = stackalloc uint[2];
+        ids[0] = ComponentType<T1>.RequireId();
+        ids[1] = ComponentType<T2>.RequireId();
+        uint* without = stackalloc uint[QueryExclude.MaxCount];
+        int withoutCount = exclude.CopyTo(without);
+        return Begin(ids, 2, readOnly.WriteMaskFor(ids, 2), without, withoutCount);
+    }
+
+    /// <summary>
+    /// Begin&lt;T1, T2, T3&gt;() that only reads the components of 'readOnly': their columns are not stamped as
+    /// changed and ChunkView.Get throws on them (GetReadOnly reads them). ArgumentException when 'readOnly' names a
+    /// component the query does not require.
+    /// </summary>
+    public static ComponentQuery Begin<T1, T2, T3>(in QueryReadOnly readOnly)
+        where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+    {
+        uint* ids = stackalloc uint[3];
+        ids[0] = ComponentType<T1>.RequireId();
+        ids[1] = ComponentType<T2>.RequireId();
+        ids[2] = ComponentType<T3>.RequireId();
+        return Begin(ids, 3, readOnly.WriteMaskFor(ids, 3), null, 0);
+    }
+
+    /// <summary>
+    /// Begin&lt;T1, T2, T3&gt;(readOnly) that skips the entities holding any component of 'exclude'.
+    /// </summary>
+    public static ComponentQuery Begin<T1, T2, T3>(in QueryReadOnly readOnly, in QueryExclude exclude)
+        where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged
+    {
+        uint* ids = stackalloc uint[3];
+        ids[0] = ComponentType<T1>.RequireId();
+        ids[1] = ComponentType<T2>.RequireId();
+        ids[2] = ComponentType<T3>.RequireId();
+        uint* without = stackalloc uint[QueryExclude.MaxCount];
+        int withoutCount = exclude.CopyTo(without);
+        return Begin(ids, 3, readOnly.WriteMaskFor(ids, 3), without, withoutCount);
+    }
+
+    /// <summary>
+    /// Begin&lt;T1, T2, T3, T4&gt;() that only reads the components of 'readOnly': their columns are not stamped as
+    /// changed and ChunkView.Get throws on them (GetReadOnly reads them). ArgumentException when 'readOnly' names a
+    /// component the query does not require.
+    /// </summary>
+    public static ComponentQuery Begin<T1, T2, T3, T4>(in QueryReadOnly readOnly)
+        where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+    {
+        uint* ids = stackalloc uint[4];
+        ids[0] = ComponentType<T1>.RequireId();
+        ids[1] = ComponentType<T2>.RequireId();
+        ids[2] = ComponentType<T3>.RequireId();
+        ids[3] = ComponentType<T4>.RequireId();
+        return Begin(ids, 4, readOnly.WriteMaskFor(ids, 4), null, 0);
+    }
+
+    /// <summary>
+    /// Begin&lt;T1, T2, T3, T4&gt;(readOnly) that skips the entities holding any component of 'exclude'.
+    /// </summary>
+    public static ComponentQuery Begin<T1, T2, T3, T4>(in QueryReadOnly readOnly, in QueryExclude exclude)
+        where T1 : unmanaged where T2 : unmanaged where T3 : unmanaged where T4 : unmanaged
+    {
+        uint* ids = stackalloc uint[4];
+        ids[0] = ComponentType<T1>.RequireId();
+        ids[1] = ComponentType<T2>.RequireId();
+        ids[2] = ComponentType<T3>.RequireId();
+        ids[3] = ComponentType<T4>.RequireId();
+        uint* without = stackalloc uint[QueryExclude.MaxCount];
+        int withoutCount = exclude.CopyTo(without);
+        return Begin(ids, 4, readOnly.WriteMaskFor(ids, 4), without, withoutCount);
+    }
+
+    /// <summary>
     /// Opens a scope over explicit component ids (1..8). A refused scope throws InvalidOperationException
     /// naming the reason, for example NOT_IN_PHASE outside the script phases and their flushes.
     /// </summary>
@@ -132,8 +249,24 @@ public unsafe ref struct ComponentQuery
     /// required and excluded; a scope native refuses throws InvalidOperationException naming the reason, as
     /// Begin(ids, count) does.
     /// </summary>
-    public static ComponentQuery Begin(uint* ids, int count, uint* withoutIds, int withoutCount)
+    public static ComponentQuery Begin(uint* ids, int count, uint* withoutIds, int withoutCount) =>
+        Begin(ids, count, AllColumns(count), withoutIds, withoutCount);
+
+    /// <summary>
+    /// Begin(ids, count, withoutIds, withoutCount) with a write mask: bit i set makes column i writable and stamps it
+    /// as changed, a clear bit makes it read-only (not stamped; ChunkView.Get throws on it, GetReadOnly reads it).
+    /// ArgumentException for a bit at or past 'count'; otherwise it throws as Begin(ids, count, withoutIds,
+    /// withoutCount) does.
+    /// </summary>
+    public static ComponentQuery Begin(uint* ids, int count, uint writeMask, uint* withoutIds, int withoutCount)
     {
+        if (count >= 0 && count < 32 && (writeMask >> count) != 0)
+        {
+            throw new ArgumentException(
+                "the write mask 0x" + writeMask.ToString("X") + " names a column past the " + count
+                    + " requested components",
+                nameof(writeMask));
+        }
         if (withoutCount < 0 || withoutCount > QueryExclude.MaxCount)
         {
             throw new ArgumentOutOfRangeException(
@@ -161,9 +294,9 @@ public unsafe ref struct ComponentQuery
             }
         }
         NativeApi* api = NativeBridge.RequireApi();
-        NativeBridge.Require(api->QueryBegin, NativeFunction.QueryBegin);
+        NativeBridge.Require(api->QueryBeginAccess, NativeFunction.QueryBeginAccess);
         QueryScope scope = default;
-        int status = api->QueryBegin(ids, count, withoutIds, withoutCount, &scope);
+        int status = api->QueryBeginAccess(ids, count, writeMask, withoutIds, withoutCount, &scope);
         if (status < 0)
         {
             throw new InvalidOperationException(BeginFailure(status));
@@ -174,6 +307,7 @@ public unsafe ref struct ComponentQuery
         {
             query._ids[index] = ids[index];
         }
+        query._writeMask = writeMask;
         query._scopeId = scope.ScopeId;
         query._chunkCount = scope.ChunkCount;
         query._chunks = scope.Chunks;
@@ -182,6 +316,10 @@ public unsafe ref struct ComponentQuery
         ReservedWrites.ScopeOpened(scope.ScopeId);
         return query;
     }
+
+    // Every column of a request of 'count' ids writable (query_begin's meaning); a count outside 1..8 is native's
+    // to refuse.
+    private static uint AllColumns(int count) => count <= 0 ? 0u : count >= 8 ? 0xFFu : (1u << count) - 1u;
 
     // The statuses are negated scripting_error codes (engine/include/conjure/scripting/scripting_error.h).
     private static string BeginFailure(int status) => (-status) switch
@@ -193,7 +331,8 @@ public unsafe ref struct ComponentQuery
             "(NOT_IN_PHASE)",
         16 => "ComponentQuery.Begin needs a running script runtime (NOT_INITIALISED)",
         17 => "ComponentQuery.Begin was refused: it needs 1..8 registered component ids, at most 8 registered " +
-            "excluded ids that are not also required, and an attached world (NOT_SUPPORTED, see the log)",
+            "excluded ids that are not also required, a write mask within the ids and an attached world " +
+            "(NOT_SUPPORTED, see the log)",
         _ => "ComponentQuery.Begin failed with scripting status " + status,
     };
 
@@ -211,7 +350,7 @@ public unsafe ref struct ComponentQuery
             chunk = default;
             return false;
         }
-        chunk = new ChunkView(_chunks + _next, _ids);
+        chunk = new ChunkView(_chunks + _next, _ids, _writeMask);
         ++_next;
         return true;
     }
@@ -248,6 +387,107 @@ public unsafe ref struct ComponentQuery
         _chunkCount = 0;
         // After query_end: closing the last scope flushed the deferred requests, so the reserved entities exist.
         ReservedWrites.ScopeClosed(_scopeId);
+    }
+}
+
+/// <summary>
+/// The components a ComponentQuery only reads: their columns are not stamped as changed when the scope opens, so the
+/// change filters of the systems after it (transform propagation for LocalTransform) do not see a write that never
+/// happened, and ChunkView.Get throws on them (ChunkView.GetReadOnly reads them). Holds up to MaxCount component ids
+/// inline, so building one allocates nothing; each id is resolved when it is added, which throws
+/// InvalidOperationException for a type that is not a registered component (as ComponentType&lt;T&gt;.RequireId
+/// does). All makes every column of the query read-only. Naming a component the query does not require is refused by
+/// ComponentQuery.Begin with ArgumentException.
+/// </summary>
+public readonly unsafe struct QueryReadOnly
+{
+    /// <summary>
+    /// The most component ids one list holds (QUERY_MAX_COMPONENTS).
+    /// </summary>
+    public const int MaxCount = 8;
+
+    private readonly ColumnIds _ids;
+    private readonly int _count;
+    private readonly bool _all;
+
+    private QueryReadOnly(ColumnIds ids, int count, bool all)
+    {
+        _ids = ids;
+        _count = count;
+        _all = all;
+    }
+
+    /// <summary>
+    /// Every column of the query read-only.
+    /// </summary>
+    public static QueryReadOnly All => new QueryReadOnly(default, 0, true);
+
+    /// <summary>
+    /// True for All.
+    /// </summary>
+    public bool IsAll => _all;
+
+    /// <summary>
+    /// The number of component ids in the list (0 for All; a repeated component counts each time it was added).
+    /// </summary>
+    public int Count => _count;
+
+    /// <summary>
+    /// A list that makes the column of T read-only.
+    /// </summary>
+    public static QueryReadOnly Of<T>() where T : unmanaged => default(QueryReadOnly).And<T>();
+
+    /// <summary>
+    /// This list with T added (All stays All); ArgumentException when it already holds MaxCount ids.
+    /// </summary>
+    public QueryReadOnly And<T>() where T : unmanaged
+    {
+        if (_all)
+        {
+            return this;
+        }
+        if (_count >= MaxCount)
+        {
+            throw new ArgumentException(
+                "a ComponentQuery has at most " + MaxCount + " read-only components; "
+                + typeof(T).Name + " is one too many");
+        }
+        ColumnIds ids = _ids;
+        ids[_count] = ComponentType<T>.RequireId();
+        return new QueryReadOnly(ids, _count + 1, false);
+    }
+
+    /// <summary>
+    /// The query_begin_access write mask of a request for 'ids': a bit for every column this list leaves writable.
+    /// ArgumentException when the list names a component that is not among the 'count' ids.
+    /// </summary>
+    internal uint WriteMaskFor(uint* ids, int count)
+    {
+        uint mask = count <= 0 ? 0u : count >= 8 ? 0xFFu : (1u << count) - 1u;
+        if (_all)
+        {
+            return 0u;
+        }
+        for (int listed = 0; listed < _count; ++listed)
+        {
+            bool found = false;
+            for (int column = 0; column < count && column < 8; ++column)
+            {
+                if (ids[column] == _ids[listed])
+                {
+                    mask &= ~(1u << column);
+                    found = true;
+                }
+            }
+            if (!found)
+            {
+                throw new ArgumentException(
+                    "component id " + _ids[listed] + " is read-only in the ComponentQuery but is not one of its "
+                        + "components",
+                    "readOnly");
+            }
+        }
+        return mask;
     }
 }
 

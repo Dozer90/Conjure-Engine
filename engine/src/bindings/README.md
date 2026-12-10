@@ -194,7 +194,7 @@ test cases. In Distribution `wrap_with_counters` installs only the `query_end` i
 
 The counters let a test check that the `samples/feature_test` scripts reach every native entry (`15_bindings.md` 10).
 `tests/binding_exclusions.json` (`{"schema": 1, "exclusions": [{"function", "reason"}]}`) lists the entries a clean
-run cannot reach, each with a one-line reason that names the test covering it instead. It holds four:
+run cannot reach, each with a one-line reason that names the test covering it instead. It holds five:
 
 - `script_mark_faulted`: a script must fault three times in a row, and each fault logs an ERROR, while a clean
   run logs none; covered by `tests/scripting/test_script_exceptions.cpp`.
@@ -204,9 +204,11 @@ run cannot reach, each with a one-line reason that names the test covering it in
   `tests/bindings/test_asset_bindings.cpp`.
 - `asset_type_of` (#236): no managed caller, asset types are read through `asset_ref_get`; covered by
   `tests/bindings/test_asset_bindings.cpp`.
+- `query_begin`: no managed caller, `ComponentQuery.Begin` opens every query through `query_begin_access` with
+  its write mask (native API version 4); covered by `tests/scripting/test_dod_query.cpp`.
 
-Ticket #236 decides, for each of the last three, between a managed API with tests and removing the entry with its
-exclusion. The rule that keeps the list honest: an excluded entry that is called is reachable, so its exclusion is
+Ticket #236 decides, for each of the three it names, between a managed API with tests and removing the entry with
+its exclusion. The rule that keeps the list honest: an excluded entry that is called is reachable, so its exclusion is
 removed, and the scene gate below fails on it. That is why `asset_path_of` (`FieldZoo` reads `AssetRef<T>.Path`)
 and `diagnostics_call_count` (`FeatureChecklist`) are not listed.
 

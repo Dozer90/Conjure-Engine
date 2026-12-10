@@ -183,12 +183,21 @@ instances for the attached world's entities only.
 
 `begin_query_scope(typeIds, out)` is the native side of `ComponentQuery.Begin<T...>()` (03_scripting.md 3.9)
 and the path `scripting.update_10k_dod` gates at zero allocations per frame (08_testing.md 7.1). Nothing on it
-touches the heap once warm:
+touches the heap once warm.
 
-- The `ecs::query` behind a scope is cached per component set in `mQueryCache`, a `core::flat_map` keyed by
-  the sorted, deduplicated, `component_id::INVALID`-padded ids (`std::array<u16, QUERY_MAX_COMPONENTS>`), so
-  `{a, b}`, `{b, a}` and `{a, a, b}` share one query while the chunk views keep the columns in the order of
-  the request (a repeated id names the same column twice). A cached query refreshes incrementally (new
+Write access is per column (sweep F610, native API version 4). `query_begin_access` takes a write mask (bit i
+for `ids[i]`), which `ComponentQuery.Begin<T...>(QueryReadOnly)` fills on the managed side; `query_begin` and the
+overloads without a mask write every column. Only a written column is fetched with `forWrite = true` and so
+stamped as changed: a scope that reads `LocalTransform` no longer sends transform propagation down its dense path
+every frame. `ChunkView.Get` throws on a read-only column and `ChunkView.GetReadOnly` reads it. A mask bit past
+the requested ids is `INVALID_ARGUMENT` (`NOT_SUPPORTED` through the table).
+
+- The `ecs::query` behind a scope is cached per component set triple in `mQueryCache`, a `core::flat_map` keyed
+  by the sorted, deduplicated, `component_id::INVALID`-padded required, excluded and written ids
+  (`std::array<u16, QUERY_MAX_COMPONENTS>` each), so `{a, b}`, `{b, a}` and `{a, a, b}` share one query while
+  the chunk views keep the columns in the order of the request (a repeated id names the same column twice, and
+  counts as written when either request writes it), and a read-only scope over `{a}` is another query than a
+  writing one. A cached query refreshes incrementally (new
   archetypes only) and belongs to the attached world: `attach_world` drops the cache; `stats().cachedQueries`
   and `cached_query_count()` report its size.
 - A `query_scope_state` keeps its chunk views in a `core::small_vector<conjure_chunk_view,

@@ -33,6 +33,7 @@ struct query_cache_key
 <tbody>
 <tr><td>public</td><td><code class="signature">with</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u16,<wbr> static_<wbr>cast&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;(QUERY_<wbr>MAX_<wbr>COMPONENTS)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">without</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u16,<wbr> static_<wbr>cast&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;(QUERY_<wbr>MAX_<wbr>COMPONENTS)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">writes</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u16,<wbr> static_<wbr>cast&lt;<wbr><a href="../../core/types.html#symbol-usize">usize</a>&gt;(QUERY_<wbr>MAX_<wbr>COMPONENTS)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

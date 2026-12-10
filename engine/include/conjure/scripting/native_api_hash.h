@@ -10,9 +10,9 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x3FDA2B359103D251ull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 136
-#define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 20
+#define CONJURE_NATIVE_API_HASH 0xD10C908C58E0EF2Dull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 137
+#define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 266
 
 // clang-format off
@@ -37,6 +37,8 @@
     X(component, set, "int32_t (uint64_t entity, uint32_t typeId, const void *data)") \
     X(query, begin, "int32_t (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t " \
       "withoutCount, conjure_query_scope *out)") \
+    X(query, begin_access, "int32_t (const uint32_t *ids, int32_t count, uint32_t writeMask, const uint32_t " \
+      "*withoutIds, int32_t withoutCount, conjure_query_scope *out)") \
     X(query, end, "void (uint32_t scopeId)") \
     X(transform, get_local, "int32_t (uint64_t entity, conjure_transform *out)") \
     X(transform, set_local, "int32_t (uint64_t entity, const conjure_transform *value)") \
@@ -194,6 +196,9 @@
     X(component, set, int32_t, (uint64_t entity, uint32_t typeId, const void *data)) \
     X(query, begin, int32_t, \
       (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t withoutCount, \
+      conjure_query_scope *out)) \
+    X(query, begin_access, int32_t, \
+      (const uint32_t *ids, int32_t count, uint32_t writeMask, const uint32_t *withoutIds, int32_t withoutCount, \
       conjure_query_scope *out)) \
     X(query, end, void, (uint32_t scopeId)) \
     X(transform, get_local, int32_t, (uint64_t entity, conjure_transform *out)) \
