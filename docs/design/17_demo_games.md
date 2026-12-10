@@ -6,10 +6,24 @@ title; the customer supplies art, audio and model assets they hold the rights to
 
 Revised 2026-11-12 at the owner's request so the demos showcase the engine's data-oriented design: **Barrage** (a
 bullet hell written entirely in C# over query spans) and **Colony** (an ant colony simulation with a native game
-module, the flagship) replace the two earlier small 2D demos. Grid Sweeper, Rolling Course and Corridor Strike are
-unchanged. Sections 2.3 and 2.4 carry the two new designs. Every engine capability they name was checked against the
-headers; what is missing is a **gap** with its way around (2.3.11, 2.4.12), and the engine work owed is recorded in
-`09_cross_area_resolutions.md` section 3 ("Demo lineup revision").
+module, the flagship) replace the two earlier small 2D demos. Grid Sweeper, Rolling Course and Corridor Strike (now
+Corridor Stealth) were unchanged. Sections 2.3 and 2.4 carry the two new designs. Every engine capability they name was
+checked against the headers; what is missing is a **gap** with its way around (2.3.11, 2.4.12), and the engine work
+owed is recorded in `09_cross_area_resolutions.md` section 3 ("Demo lineup revision").
+
+Revised 2026-12-10 from the owner's rulings of that date:
+
+- The demo set is the **five-demo ladder**: the same five games, each the first teacher of its own engine areas, with
+  tutorials that run from beginner to expert (26 wiki pages in all, where G2 had one page per demo).
+- Corridor Strike, a shooter, becomes the stealth game **Corridor Stealth** (2.2). A shooter needs animation,
+  particles, decals and navmeshes, which arrive with roadmap Step 3; combat waits for that step.
+- Grid Sweeper takes the drone-path variant; its rules are still to be designed (the note under 2.1).
+- The demos start after the game UI module's wave U5; section 3 gives the order and the filler rule.
+
+The rows of section 2, G2 and the cut lists still describe the earlier set; they are brought to the ladder when the
+game UI design moves into this folder. Known changes: Rolling Course narrows from five courses to three, the third a
+yard of about 2,000 crates; Barrage moves to the intermediate rung and gains gamepad, music on a mix group, an F3
+overlay and a replay; Colony gains an editor panel from a module, the reload loop and an export with its module.
 
 ## 1. Goals
 
@@ -33,12 +47,22 @@ headers; what is missing is a **gap** with its way around (2.3.11, 2.4.12), and 
 | **Barrage** (`samples/games/barrage`, bullet hell; design in 2.3) | move, focus and fire a ship; one boss with three bullet-pattern phases (rings, spirals, weave) driven by a fixed-step state machine; up to 4,096 bullets alive with about 2,000 spawned and destroyed per second; 3 lives, win/lose, restart | gameplay written entirely in C# as data-oriented systems: `ComponentQuery` scopes with `Span<T>` writes into engine memory, `[EcsComponent]` structs and a `[NativeComponent]` sprite mirror, bullets as script-less ECS entities, spawn and destroy churn through the deferred command buffer flushed at scope end, circle collision in the iteration loop instead of physics, thousands of sprites in one batcher run, parallel transform propagation, seeded fixed-step determinism (`world_hash`), frame budget and zero native and managed steady-state allocations enforced by a benchmark scenario |
 | **Colony** (`samples/games/colony`, ant colony simulation, the flagship; design in 2.4) | start with a single queen on one 128 x 96 cross-section map; eggs become larvae (grown by nurse care) and then adults; foragers lay and climb food and home pheromone trails (flat float grids, no pathfinding) to seeded food piles; diggers excavate player-painted dig zones to raise nest capacity; soldiers repel waves of one raider type that follows the colony's own home trail; the player has two inputs only: four role-ratio sliders and painting dig zones; one food type, one threat type; target 5,000 ants at 60 FPS; restart when the queen dies | native game module as a project plugin (`module.json`, `conjure_add_game_module`, components and systems registered through `module_registrar` with declared access), role tags as archetypes with one chunk-parallel system per role, role changes, hatching and deaths as structural moves through the command buffer, pheromones as module-owned flat grids climbed by gradient, a per-row intent column merged serially with integer deposits so `world_hash` is identical for any worker count, grid checksum folded into a hashed component, C# colony director that reads and writes singleton components through `[NativeComponent]` mirrors, about 8,000 sprites through the batcher fed by direct `render_world_transform` writes, a frame-budget and zero-steady-state-allocation gate in the style of `tests/benchmarks` |
 
+**Grid Sweeper's rules (owner's choice, 2026-12-10).** The owner chose the drone-path variant over the rules in the
+row above: the player moves cell by cell, with a 4-neighbour sensor, pings, a battery and relics. Its rules design
+pass is still to be written in this section, and it replaces the row's mechanics when it lands. The design stays
+original: it takes no name, art, levels or look from any existing game.
+`tests/editor/data/commands/build_grid_sweeper.json` stays unchanged as the editor benchmark input.
+
 ### 2.2 3D
 
 | Demo | Mechanics | Engine features shown |
 |---|---|---|
 | **Rolling Course** (`samples/games/rolling_course`, marble-run style) | control a rolling ball by applying forces relative to the camera, ramps/bumpers/boosters/moving platforms, gems, checkpoints, par times, 5 courses, respawn on fall | dynamic rigid bodies with friction and restitution materials, contact events, kinematic movers, trigger volumes, third-person orbit camera with collision, PBR materials and IBL skies, cascaded shadows, SSAO, bloom on emissive gems, audio spatialisation (ball rolling loop pitched by speed), timer and best-times persistence |
-| **Corridor Strike** (`samples/games/corridor_strike`, simple first-person shooter) | first-person movement, hitscan and projectile weapons, pickups (health/ammo/keys), doors and switches, 3 enemy types with simple state-machine AI (patrol/chase/attack), 2 levels, HUD | character controller, raycasts and shape casts, physics layers (player/enemy/projectile/world), prefab-heavy level assembly, navigation by waypoints, animation-less enemies using billboards or static meshes (assets decide), spot/point shadow lights, decals via sprites, muzzle flash lights, 3D audio, scene transitions, exported standalone build |
+| **Corridor Stealth** (`samples/games/corridor_stealth`, first-person stealth; until 2026-12-10 the shooter Corridor Strike) | first-person sneaking through 2 facility levels past security drones (static meshes, no animation) that patrol waypoints, investigate and raise the alarm; a drone sees through a vision cone; being seen fills an alert meter above the drone; keycards open doors through wall terminals; a security terminal switches to ceiling cameras; lights change on alarm; HUD (held keycards, alert state); no combat (it waits for roadmap Step 3) | character controller on moving ground, cursor lock, line-of-sight and interaction raycasts, physics layers and the collision matrix, level assembly from nested prefabs (apply, revert, unpack), vision cones as real spot lights with atlas shadows plus raycasts, lights switched from C#, auto-exposure and per-level render settings, several cameras switched by priority, waypoint patrols and a state machine on integer step counters, debug draw from C#, 3D audio, scene loads under a loading screen, world UI (in-world terminals, alert meters anchored to drones and hidden behind walls), exported standalone build |
+
+Corridor Stealth keeps every UI feature the game UI module's design gives Corridor, on new objects: health bars become
+alert meters, pickups become keycards, and the damage flash becomes a detection flash. Its gameplay stages run beside
+UI wave U6; only its world-UI stage waits for U6 (the UI design's D79, amended 2026-12-10).
 
 ### 2.3 Barrage design
 
@@ -694,11 +718,15 @@ Owner decision: genetics, rival colonies, per-ant inspection, tech trees.
 ## 3. Build order and dependencies
 
 Wave 6 runs after wave 5. Order: Grid Sweeper (also finishes the protocol end-to-end test), Barrage, Colony, Rolling
-Course, Corridor Strike. Barrage precedes Colony because Colony builds on what Barrage establishes: the sprite
+Course, Corridor Stealth. Barrage precedes Colony because Colony builds on what Barrage establishes: the sprite
 measurement (P3), the recorded-hash data file and the per-demo benchmark executable, and the C# query-scope tutorial
 that the Colony tutorial links to. Colony is the last of the 2D demos rather than the last overall: it is the flagship
 and the largest risk, its S0 exercises engine paths (module loading, the sprite path, `world_hash`) whose bugs should
 surface while the wave still has room to fix them, and the 3D demos depend on none of it.
+
+Timing against the game UI module (owner's rulings, 2026-12-10): the demos start after UI wave U5. Colony's S0 and
+Barrage's B0 need no UI; before U5 they run only as filler, when a UI lane is waiting, and never take capacity from a
+UI lane. Corridor Stealth's gameplay stages run beside U6 and its world-UI stage after U6.
 
 Each demo is one implementer agent (project + scripts + tutorial), followed by one reviewer who plays it headless and
 through the real editor, checks the tutorial against the final project, and files engine bugs found along the way as

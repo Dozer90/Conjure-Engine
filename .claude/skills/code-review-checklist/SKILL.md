@@ -67,8 +67,8 @@ touching. Every item must hold. Fix, do not waive.
 - [ ] Every non-template public class that declares a member out of line, every namespace-scope function that is not a
       template, inline, constexpr, consteval or friend, and every `extern` variable carries `CONJURE_API`
       (`tools/check_exports.py`, CTest `exports.check_annotations`).
-- [ ] Code that a Distribution build ships follows `docs/CONVENTIONS.md` section 9 (console portability): no new
-      runtime code-loading path, file IO through `core::vfs`, explicit memory budgets, narrow seams.
+- [ ] Code that a Distribution build ships follows `docs/CONVENTIONS.md` section 9 (console portability): run-time
+      code loading only from its allowlist, file IO through `core::vfs`, explicit memory budgets, narrow seams.
 - [ ] Module README updated; if a design decision changed, the design note and `docs/ARCHITECTURE.md` sections it
       changes are listed as DOCS OWED.
 - [ ] Documentation (docs lane): the docs lane writes and updates the wiki and handbook pages. The report and the

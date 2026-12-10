@@ -296,9 +296,10 @@ from a note in detail, the note is right.
 - **Demo lineup revision (2026-11-12; wave 6 design, `17_demo_games.md`)**: at the owner's request the 2D demos
   showcase the data-oriented design: Barrage (bullet hell, all gameplay in C# over `ComponentQuery` spans) and Colony
   (ant colony, native plugin module plus a C# director, the flagship) replace the two earlier small 2D demos; Grid
-  Sweeper, Rolling Course and Corridor Strike are unchanged. 17 gains G7 (entity targets and enforced budgets), a G3
-  that admits a project-owned native module built through the public module API while still forbidding engine changes
-  for a demo, and a G5 whose recorded hash is a per-configuration data file. The two designs were checked against the
+  Sweeper, Rolling Course and Corridor Strike (since 2026-12-10 the stealth game Corridor Stealth, 17 2.2) are
+  unchanged. 17 gains G7 (entity targets and enforced budgets), a G3 that admits a project-owned native module built
+  through the public module API while still forbidding engine changes for a demo, and a G5 whose recorded hash is a
+  per-configuration data file. The two designs were checked against the
   headers; the engine gaps they found, each a follow-up owed before or during wave 6. **Prerequisites** (engine
   changes with their own tests, 17 4.1): (P1, done) `ecs::world_hash` hashed all 24 bytes of an `ASSET_REF` field,
   slot pointer included (`world_hash.cpp` `hash_fields`), so no world with a bound sprite hashed equal across

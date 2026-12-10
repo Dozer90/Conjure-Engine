@@ -204,10 +204,20 @@ is its summary.
 The owner adopted these rules for all new code on 2026-12-08, so that a partner can later port Conjure to consoles
 without unpicking it. Code that a Distribution build ships must follow them; the editor and the tools run only on
 desktops. Existing code that breaks a rule is listed as an exception by the CI check (a board ticket) and is not
-extended.
+extended. Code loading is the one rule without exceptions: it works from an allowlist.
 
-- No new runtime code-loading paths in Distribution builds: only the C# runtime and the game module load code at run
-  time.
+- Runtime-loaded components come from an allowlist (owner's ruling, 2026-12-10). A Distribution build loads code at
+  run time only from the components listed here, and each one is loaded only at startup, only when the export lists
+  it, and only after its identity is checked; nothing loads mid-game. A new need is added to this list by review,
+  never as an exception. The console-portability CI check (#222) enforces the list.
+
+  | Component | What it loads |
+  |---|---|
+  | C# runtime | the .NET runtime and the game's managed assemblies |
+  | Game module | the project's native game module |
+  | `conjure_freetype` | FreeType, shipped only with games that draw DYNAMIC text (D64) |
+  | Graphics API loader | the system's Vulkan loader, which the Vulkan rhi backend opens when it creates its device (existing code, listed on review 2026-12-10) |
+
 - All file IO goes through `core::vfs` (`conjure/core/vfs/`). Only the file systems behind it and the platform
   backends call the operating system's file functions.
 - Memory budgets are explicit: a subsystem states what it may allocate and tests or CI check it.

@@ -95,9 +95,9 @@ A module is a static library `conjure_<name>` (alias `conjure::<name>`) living i
    a template, inline, constexpr, consteval or friend, and every `extern` variable carries `CONJURE_API`
    (`conjure/core/api.h`); `tools/check_exports.py` (CTest `exports.check_annotations` and the
    `style-and-headers` CI job) rejects one without it. Header-only code needs no annotation. Code that a
-   Distribution build ships follows `docs/CONVENTIONS.md` section 9 (console portability): no new runtime
-   code-loading path, file IO through `core::vfs`, an explicit memory budget, and the operating system and graphics
-   API reached only through `platform`, `core` and `rhi`.
+   Distribution build ships follows `docs/CONVENTIONS.md` section 9 (console portability): run-time code loading
+   only from its allowlist, file IO through `core::vfs`, an explicit memory budget, and the operating system and
+   graphics API reached only through `platform`, `core` and `rhi`.
 
 6. **Tests first or alongside.** Every public type: construction/destruction, happy path,
    failure path, edge cases, and any threading guarantees. Each file opens with
