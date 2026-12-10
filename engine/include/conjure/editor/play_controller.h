@@ -96,6 +96,7 @@ namespace conjure::editor {
             f64 mEndedSimulationTime = 0.0;
             bool mWarnedUnrecordedEdit = false;
             bool mWarnedFileEdit = false;
+            bool mDirtyBeforePlay = false;              // the scene's dirty flag at start(), which stop() puts back
 
         public:
             explicit play_controller(editor_context &context);
@@ -106,8 +107,9 @@ namespace conjure::editor {
 
         public:
             /// <summary>
-            /// EDITING -> PLAYING: snapshot, freeze undo, PLAY scripts, RUNNING engine, the session's clocks
-            /// back to 0. WRONG_PLAY_STATE otherwise; a failed snapshot is INTERNAL and nothing changes.
+            /// EDITING -> PLAYING: snapshot, the scene's dirty flag kept for stop(), freeze undo, PLAY scripts,
+            /// RUNNING engine, the session's clocks back to 0. WRONG_PLAY_STATE otherwise; a failed snapshot is
+            /// INTERNAL and nothing changes.
             /// </summary>
             [[nodiscard]] core::result<void> start();
 
@@ -117,10 +119,13 @@ namespace conjure::editor {
             /// a renderer, its anti-aliasing override (renderer::set_anti_aliasing, C# Rendering.AntiAliasing)
             /// cleared, so one set in the session or by OnDestroy does not outlive it and the project's and the
             /// scene's group render again; snapshot restored (a failed restore logs an ERROR, leaves the scene empty
-            /// and drops the read values); selection remapped; undo thawed; the file edits kept by keep_file_edit()
+            /// and drops the read values); the scene's dirty flag put back to what it was at start(), since the
+            /// scene is again the one it was then (set after a failed restore: the scene differs from its file);
+            /// selection remapped; undo thawed; the file edits kept by keep_file_edit()
             /// pushed as one undo entry labelled FILE_EDITS_LABEL (also after a failed restore: the files do not
             /// depend on the scene); the read values applied as one more entry (persist_list::apply) and the
-            /// selection of before play put back once more, since the apply may destroy entities; the pins cleared.
+            /// selection of before play put back once more, since the apply may destroy entities (the applied values
+            /// mark the scene dirty like any scene edit); the pins cleared.
             /// Emits persist.applied (APPLY_PINS with pins), persist.changed (when there were pins), play.state with
             /// the ended session's clocks, which stay until the next start(), and selection.changed. The default
             /// discards the pins: only the paths that keep the scene apply them.

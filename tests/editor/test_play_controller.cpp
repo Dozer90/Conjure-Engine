@@ -167,6 +167,60 @@ TEST_SUITE("editor/play_controller") {
         }
     }
 
+    TEST_CASE("regression - code sweep F473 play.stop puts back the dirty flag the scene had before play") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        bool dirtyBefore = false;
+        SUBCASE("a saved scene") {
+            (void) editor.ok("scene.save");
+            dirtyBefore = false;
+        }
+        SUBCASE("a scene with unsaved edits") {
+            dirtyBefore = true;
+        }
+        REQUIRE(editor.context().scene_dirty() == dirtyBefore);
+        (void) editor.ok("play.start");
+        // A scene edit during play marks the scene like any edit, until the restore takes it back.
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({3, 0, 0})},
+        }));
+        CHECK(editor.context().scene_dirty());
+        (void) editor.ok("play.stop");
+        CHECK(editor.context().scene_dirty() == dirtyBefore);
+    }
+
+    TEST_CASE("regression - code sweep F473 values pinned during play dirty a saved scene at play.stop") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("play.start");
+        persist_request request = {};
+        request.entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+        request.path = "transform.position";
+        CONJURE_REQUIRE_OK(editor.context().play().pin(request));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({2, 0, 0})},
+        }));
+        CONJURE_REQUIRE_OK(editor.context().play().stop(play_stop_mode::APPLY_PINS));
+        REQUIRE(editor.context().play().last_persist_report().applied == 1);
+        CHECK(editor.context().scene_dirty());
+        // Discarded pins leave the restored scene as clean as it was.
+        (void) editor.ok("scene.save");
+        (void) editor.ok("play.start");
+        // The restore made the entity anew: its handle is looked up by guid again.
+        request.entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+        CONJURE_REQUIRE_OK(editor.context().play().pin(request));
+        (void) editor.ok("entity.set_transform", core::json::object({
+          {"entity", guid},
+          {"position", core::json::array({5, 0, 0})},
+        }));
+        CONJURE_REQUIRE_OK(editor.context().play().stop(play_stop_mode::DISCARD_PINS));
+        CHECK_FALSE(editor.context().scene_dirty());
+    }
+
     TEST_CASE("play_state - names") {
         CHECK(to_string(play_state::EDITING) == "editing");
         CHECK(to_string(play_state::PLAYING) == "playing");

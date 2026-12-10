@@ -140,9 +140,10 @@ namespace conjure::editor {
             /// Completes the parked request of an ASYNC | MUTATES command with its outcome (called by
             /// async_reply::succeed_mutation): records it the way a synchronous mutation is recorded at dispatch,
             /// with the request's args, client and coalesce key (the undo stack, the client's transaction, the
-            /// running batch, or the play controller while frozen), marks the scene dirty unless NO_UNDO and,
-            /// outside an undo or redo step, bumps the revision, sets result.revision and emits scene.changed.
-            /// A completion inside the handler (a batch child, a replay) is recorded under the state it runs in.
+            /// running batch, or the play controller while frozen), marks the scene dirty unless NO_UNDO or
+            /// ON_DISK and, outside an undo or redo step, bumps the revision, sets result.revision and emits
+            /// scene.changed. A completion inside the handler (a batch child, a replay) is recorded under the state
+            /// it runs in.
             /// Asserted: the ticket is pending and its command is MUTATES.
             /// </summary>
             void complete_mutation(u64 ticket, command_outcome outcome);

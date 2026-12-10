@@ -680,7 +680,10 @@ namespace conjure::editor {
             outcome.result = core::json::document::object();
         }
         record_outcome(flags, request, outcome);
-        if (!has_flag(flags, command_flags::NO_UNDO)) {
+        // Only a scene edit makes the scene differ from its file. An ON_DISK command changes the project's files,
+        // not the scene (code sweep F473); a NO_UNDO one (editor.batch) leaves the flag to the commands it runs. An
+        // undo or redo step dirties through the inverses and replays it dispatches, by the same rule.
+        if (!has_flag(flags, command_flags::NO_UNDO) && !has_flag(flags, command_flags::ON_DISK)) {
             mContext->set_scene_dirty(true);
         }
         if (mSuppressRevision > 0) {

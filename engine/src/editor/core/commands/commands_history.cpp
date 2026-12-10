@@ -61,8 +61,9 @@ namespace conjure::editor::support {
                 }
                 labels.push_back(std::string_view(entry->label));
                 ++applied;
+                // The dirty flag follows what the step changed: each inverse or replay marks the scene through the
+                // dispatcher unless it changes only the project's files (ON_DISK, code sweep F473).
                 const u64 revision = context.bump_revision();
-                context.set_scene_dirty(true);
                 context.events().emit(
                   editor_event::SCENE_CHANGED,
                   core::json::object({

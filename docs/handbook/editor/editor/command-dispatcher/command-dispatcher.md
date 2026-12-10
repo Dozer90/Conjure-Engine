@@ -107,7 +107,7 @@ class CONJURE_API command_dispatcher
     <a href="../../../engine/core/types.html#symbol-u64">u64</a> ticket,
     <a href="../editor-command/command-outcome.html">command_outcome</a> outcome);</code></pre></div>
 
-<p>Completes the parked request of an <code>ASYNC</code> | <code>MUTATES</code> command with its outcome (called by <code>async_reply::succeed_mutation</code>): records it the way a synchronous mutation is recorded at dispatch, with the request&#x27;s args, client and coalesce key (the undo stack, the client&#x27;s transaction, the running batch, or the play controller while frozen), marks the scene dirty unless <code>NO_UNDO</code> and, outside an undo or redo step, bumps the revision, sets <code>result.revision</code> and emits <code>scene.changed</code>. A completion inside the handler (a batch child, a replay) is recorded under the state it runs in. Asserted: the ticket is pending and its command is <code>MUTATES</code>.</p>
+<p>Completes the parked request of an <code>ASYNC</code> | <code>MUTATES</code> command with its outcome (called by <code>async_reply::succeed_mutation</code>): records it the way a synchronous mutation is recorded at dispatch, with the request&#x27;s args, client and coalesce key (the undo stack, the client&#x27;s transaction, the running batch, or the play controller while frozen), marks the scene dirty unless <code>NO_UNDO</code> or <code>ON_DISK</code> and, outside an undo or redo step, bumps the revision, sets <code>result.revision</code> and emits <code>scene.changed</code>. A completion inside the handler (a batch child, a replay) is recorded under the state it runs in. Asserted: the ticket is pending and its command is <code>MUTATES</code>.</p>
 
 #### `dispatch` {#function-dispatch}
 

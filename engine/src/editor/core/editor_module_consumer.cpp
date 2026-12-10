@@ -2,6 +2,7 @@
 
 #include "conjure/editor/command_desc.h"
 #include "conjure/editor/editor_command.h"
+#include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/play_controller.h"
@@ -222,13 +223,23 @@ namespace conjure::editor {
             descriptor.owner = std::string(owner);
             const command_handler_fn handler = desc.handler;
             void *userData = desc.userData;
-            descriptor.handler = [handler, userData](command_invocation &invocation) -> core::result<command_outcome> {
+            // NO_UNDO keeps the dispatcher from marking the scene dirty, so the record does it for a scene edit: a
+            // mutation that needs a scene and does not say it only changes files (the module's own ON_DISK, which
+            // the descriptor drops) (code sweep F473).
+            const bool editsScene = has_flag(desc.flags, command_flags::MUTATES) &&
+              has_flag(desc.flags, command_flags::REQUIRES_SCENE) && !has_flag(desc.flags, command_flags::ON_DISK);
+            descriptor.handler = [handler, userData, editsScene](
+              command_invocation &invocation
+            ) -> core::result<command_outcome> {
                 if (handler == nullptr) {
                     return core::make_error(protocol_error_code::NOT_AVAILABLE, "the module command has no handler");
                 }
                 core::result<core::json::document> result = handler(invocation.args, userData);
                 if (!result.has_value()) {
                     return core::error(result.get_error());
+                }
+                if (editsScene) {
+                    invocation.context.set_scene_dirty(true);
                 }
                 command_outcome outcome = {};
                 outcome.result = std::move(result).value();

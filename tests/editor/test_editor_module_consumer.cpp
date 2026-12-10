@@ -698,6 +698,45 @@ TEST_SUITE("editor/editor_module_consumer") {
         CHECK(editor.context().registry().find("plugin.mutate") == nullptr);
     }
 
+    TEST_CASE("regression - code sweep F473 a module MUTATES and REQUIRES_SCENE command marks the scene dirty") {
+        editor_test::headless_editor editor = {};
+        editor_module_consumer consumer(editor.context().registry(), &editor.context().play());
+        const modules::module_id id = any_module(editor);
+        const std::unique_ptr<modules::module_context> context = context_of(editor, id);
+        modules::module_registration_set set = {};
+        command_desc sceneEdit = make_command("plugin.scene_edit");
+        sceneEdit.flags = command_flags::MUTATES | command_flags::REQUIRES_SCENE;
+        add_extension(set, sceneEdit);
+        // Without REQUIRES_SCENE, or with the module's own ON_DISK, the command is not a scene edit.
+        command_desc sceneless = make_command("plugin.sceneless");
+        sceneless.flags = command_flags::MUTATES;
+        add_extension(set, sceneless);
+        command_desc fileEdit = make_command("plugin.file_edit");
+        fileEdit.flags = command_flags::MUTATES | command_flags::REQUIRES_SCENE | command_flags::ON_DISK;
+        add_extension(set, fileEdit);
+        command_desc failing = make_command("plugin.scene_edit_fails");
+        failing.flags = command_flags::MUTATES | command_flags::REQUIRES_SCENE;
+        failing.handler = [](const core::json::value &, void *) -> core::result<core::json::document> {
+            return core::make_error(protocol_error_code::INVALID_ARGS, "the module refuses");
+        };
+        add_extension(set, failing);
+        CONJURE_REQUIRE_OK(consumer.validate(id, set, editor.context().modules()->registry()));
+        consumer.attach(id, *context, set);
+
+        (void) editor.create_entity("Saved");
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("plugin.sceneless", core::json::object({{"x", 1}}));
+        CHECK_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("plugin.file_edit", core::json::object({{"x", 2}}));
+        CHECK_FALSE(editor.context().scene_dirty());
+        CHECK_FALSE(editor.send("plugin.scene_edit_fails", core::json::object({{"x", 3}})).ok);
+        CHECK_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("plugin.scene_edit", core::json::object({{"x", 4}}));
+        CHECK(editor.context().scene_dirty());
+        consumer.detach(id, nullptr);
+    }
+
     TEST_CASE("editor_module_consumer - a module command flagged ON_DISK is registered without the flag") {
         editor_test::headless_editor editor = {};
         editor_module_consumer consumer(editor.context().registry(), &editor.context().play());

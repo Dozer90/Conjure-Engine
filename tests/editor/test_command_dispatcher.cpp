@@ -780,6 +780,48 @@ TEST_SUITE("editor/command_dispatcher") {
         CHECK_FALSE(std::filesystem::exists(survivor));
     }
 
+    TEST_CASE("regression - code sweep F473 file commands, their undo and redo leave a saved scene clean") {
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Saved");
+        (void) editor.ok("scene.save");
+        REQUIRE_FALSE(editor.context().scene_dirty());
+        // Outside assets://, so the import copies it and records the copy.
+        (void) editor_test::write_tiny_png(editor.project_directory() / "plain.png");
+        const usize before = editor.context().undo().size();
+
+        // Every one is ON_DISK: recorded for undo, bumping the revision, and not a change to the scene.
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"startup_scene", "scenes/test.scene.json"}})}})
+        );
+        (void) editor.ok("asset.create_folder", core::json::object({{"path", "textures"}}));
+        (void) editor.ok(
+          "asset.import",
+          core::json::object({{"source", "plain.png"}, {"destination", "textures/plain.png"}})
+        );
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "textures/plain.png"}}));
+        (void) editor.ok("script.write", editor_test::script_write_args("Mover.cs", "class Mover {}"));
+        CHECK(editor.context().undo().size() == before + 5);
+        CHECK_FALSE(editor.context().scene_dirty());
+
+        // Undo of the script, then of asset.delete, which runs asset.restore: the file is back, the scene clean.
+        (void) editor.ok("history.undo", core::json::object({{"count", 2}}));
+        CHECK(std::filesystem::is_regular_file(editor.project_directory() / "assets" / "textures" / "plain.png"));
+        CHECK_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("history.undo", core::json::object({{"count", 3}}));
+        CHECK_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("history.redo", core::json::object({{"count", 5}}));
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "textures" / "plain.png"));
+        CHECK_FALSE(editor.context().scene_dirty());
+
+        // A scene edit still marks the scene, and so does its undo once the scene is saved again.
+        (void) editor.create_entity("Edited");
+        CHECK(editor.context().scene_dirty());
+        (void) editor.ok("scene.save");
+        (void) editor.ok("history.undo");
+        CHECK(editor.context().scene_dirty());
+    }
+
     TEST_CASE("regression - code sweep F089 the warning of a scene edit while playing says which edits persist") {
         editor_test::headless_editor editor = {};
         (void) editor.ok("play.start");

@@ -621,6 +621,13 @@ namespace conjure::editor {
             /// </summary>
             [[nodiscard]] bool is_open_scene(const assets::asset_id &id);
 
+            /// <summary>
+            /// True when the open scene differs from its file (04_editor.md D12). A successful undoable mutation
+            /// that is not ON_DISK marks it dirty (an ON_DISK command changes the project's files, not the scene);
+            /// history.undo and history.redo do so through the commands they dispatch; NO_UNDO commands
+            /// (scene.save, scene.new, ...) manage the flag themselves; play.stop puts back the flag of before
+            /// play, or sets it after a failed restore or when pinned values were applied (code sweep F473).
+            /// </summary>
             [[nodiscard]] bool scene_dirty() const noexcept {
                 return mSceneDirty;
             }
@@ -646,8 +653,8 @@ namespace conjure::editor {
             }
 
             /// <summary>
-            /// Increments the revision (every mutating command). Undoable mutations and history commands also
-            /// mark the scene dirty; NO_UNDO commands (scene.save, scene.new, ...) manage the flag themselves.
+            /// Increments the revision (every mutating command). Whether the scene is marked dirty as well is
+            /// scene_dirty()'s rule.
             /// </summary>
             u64 bump_revision();
 

@@ -92,6 +92,9 @@ namespace conjure::editor {
         mTouched.clear();
         mEdits.clear();
         mSnapshotJson.clear();
+        // A scene edit during play marks the scene dirty like any other; stop() puts the flag of now back with the
+        // scene of now (code sweep F473).
+        mDirtyBeforePlay = mContext->scene_dirty();
         ++mMarkerVersion;
         if (hadPins) {
             emit_persist_changed();
@@ -147,6 +150,9 @@ namespace conjure::editor {
             }
             mSnapshot.reset();
         }
+        // The restored scene is the one of play.start, so it is as clean or dirty as it was then; the pins applied
+        // below dirty it again through their commands. An emptied scene no longer matches its file (code sweep F473).
+        mContext->set_scene_dirty(restoreFailure.empty() ? mDirtyBeforePlay : true);
         mSnapshotJson.clear();
         const std::vector<core::uuid> selectionBackup = std::exchange(mSelectionBackup, {});
         mContext->selection().set(selectionBackup);

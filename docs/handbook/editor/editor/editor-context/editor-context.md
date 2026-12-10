@@ -131,7 +131,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-bump-revision-1"><pre><code><a href="../../../engine/core/types.html#symbol-u64">u64</a> bump_revision();</code></pre></div>
 
-<p>Increments the revision (every mutating command). Undoable mutations and history commands also mark the scene dirty; <code>NO_UNDO</code> commands (<code>scene.save</code>, <code>scene.new</code>, ...) manage the flag themselves.</p>
+<p>Increments the revision (every mutating command). Whether the scene is marked dirty as well is <code><a href="#function-scene-dirty-1">scene_dirty</a>()</code>&#x27;s rule.</p>
 
 #### `camera` {#function-camera}
 
@@ -398,6 +398,8 @@ class CONJURE_API editor_context
 #### `scene_dirty` {#function-scene-dirty}
 
 <div class="function-declaration" id="function-scene-dirty-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> scene_dirty() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the open scene differs from its file. A successful undoable mutation that is not <code>ON_DISK</code> marks it dirty (an <code>ON_DISK</code> command changes the project&#x27;s files, not the scene); <code>history.undo</code> and <code>history.redo</code> do so through the commands they dispatch; <code>NO_UNDO</code> commands (<code>scene.save</code>, <code>scene.new</code>, ...) manage the flag themselves; <code>play.stop</code> puts back the flag of before play, or sets it after a failed restore or when pinned values were applied.</p>
 
 #### `scene_generation` {#function-scene-generation}
 
