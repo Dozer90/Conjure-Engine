@@ -21,7 +21,9 @@ set(CONJURE_TEST_SUPPORT_ENGINE_HEADERS
     include/conjure/testing/input_script.h
     include/conjure/testing/log_category.h
     include/conjure/testing/protocol_client.h
+    include/conjure/testing/raster_draw_list.h
     include/conjure/testing/sample_project.h
+    include/conjure/testing/soft_raster.h
     include/conjure/testing/world_builder.h
 )
 
@@ -32,15 +34,17 @@ set(CONJURE_TEST_SUPPORT_ENGINE_SOURCES
     src/log_category.cpp
     src/protocol_client.cpp
     src/sample_project.cpp
+    src/soft_raster.cpp
     src/world_builder.cpp
 )
 
-# The CPU rasteriser of ImGui's draw data (soft_raster.h, docs/design/04b_editor_widget_kit.md 3.16.10) exists where
-# ImGui does, in a tree that builds the editor. It reads ImGui's draw structures only, so it takes ImGui's headers and
-# defines and links no ImGui: the static and the shared variant alike use the ImGui of whoever links them.
+# The CPU rasteriser (soft_raster.h, docs/design/19_ui_system.md 13.5) builds in every tree: its core draws
+# raster_draw_list.h's lists and knows no ImGui. Its ImGui entry (soft_raster_imgui.cpp, the adapter the kit's goldens
+# use, docs/design/04b_editor_widget_kit.md 3.16.10) exists where ImGui does, in a tree that builds the editor. It reads
+# ImGui's draw structures only, so it takes ImGui's headers and defines and links no ImGui: the static and the shared
+# variant alike use the ImGui of whoever links them.
 if(TARGET conjure_thirdparty_imgui)
-    list(APPEND CONJURE_TEST_SUPPORT_ENGINE_HEADERS include/conjure/testing/soft_raster.h)
-    list(APPEND CONJURE_TEST_SUPPORT_ENGINE_SOURCES src/soft_raster.cpp)
+    list(APPEND CONJURE_TEST_SUPPORT_ENGINE_SOURCES src/soft_raster_imgui.cpp)
 endif()
 
 # binding_exclusions.h applies the rules of tests/binding_exclusions.json, which name the scripting bindings' native
@@ -106,6 +110,8 @@ function(conjure_add_test_support_engine_library target alias supportLibrary)
         target_compile_definitions(${target} PRIVATE
             "$<TARGET_PROPERTY:conjure_thirdparty_imgui,INTERFACE_COMPILE_DEFINITIONS>"
         )
+        # soft_raster.h declares its ImGui entry only where soft_raster_imgui.cpp defines it.
+        target_compile_definitions(${target} PUBLIC CONJURE_TESTING_SOFT_RASTER_IMGUI=1)
     endif()
 
     # Registered like a module's public headers so conjure_header_check() compiles each one alone.

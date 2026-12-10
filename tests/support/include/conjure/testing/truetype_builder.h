@@ -3,29 +3,33 @@
 #include "conjure/core/types.h"
 
 #include <cstddef>
-#include <filesystem>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-// A hand-built font with code ligatures for the kit's typography tests (docs/design/04b_editor_widget_kit.md 3.16.10):
-// the GSUB reader, the advance check and the ligature atlas need fonts whose every rule a test knows, so the tests
+// A hand-built TrueType font for tests in every tree (docs/design/19_ui_system.md 21.1), moved from the kit's
+// typography tests into conjure_test_support so that conjure_text's tests need no downloaded font: the GSUB reader,
+// the advance check, the ligature atlas and the OpenType reader need fonts whose every rule a test knows, so the tests
 // build them, written from the public OpenType specification (as the phase 0 spike's builder was). The font has the
 // tables ImGui's rasteriser and the kit's font loader read (cmap, glyf, head, hhea, hmtx, loca, maxp) plus GDEF and
 // GSUB: a few characters, each a box one cell (600 units of 1000) wide, a spacer, three ligature glyphs that keep the
 // cell advance but reach one cell to the left (a negative bearing), a glyph two cells wide and a combining mark.
+//
+// Two additions are opt-in, so the default font keeps its bytes: outline glyphs (ligature_font_options::outlineGlyphs:
+// 'o', a ring of two contours with quadratic off-curve points whose inner contour is a hole, and 'v', a triangle) and
+// a 'kern' table (ligature_font_options::kernPairs, version 0 with one format 0 subtable).
 //
 // The standard calt (make_standard_calt) replays the spike's cases: "->" through a format 3 rule and an extension
 // lookup, "-->" blocked by a format 1 ignore rule, "!=" through format 2 classes, "==" through a range coverage while
 // ignoring marks, and optionally "a!" into the two-cell glyph, which the advance check refuses. The builders of single
 // substitution and chained context subtables are exposed so tests compose their own tables, damaged ones included.
 
-namespace editor_test {
+namespace conjure::testing {
 
     /// <summary>
     /// The glyphs of the ligature test font.
     /// </summary>
-    enum class ligature_glyph : conjure::u16 {
+    enum class ligature_glyph : u16 {
         NOTDEF = 0,
         SPACE,
         EXCLAM,                 // '!'
@@ -49,32 +53,32 @@ namespace editor_test {
     /// <summary>
     /// A glyph id of the ligature test font.
     /// </summary>
-    [[nodiscard]] constexpr conjure::u16 glyph_id(ligature_glyph glyph) noexcept {
-        return static_cast<conjure::u16>(glyph);
+    [[nodiscard]] constexpr u16 glyph_id(ligature_glyph glyph) noexcept {
+        return static_cast<u16>(glyph);
     }
 
     /// <summary>
     /// The font's units per em and cell advance; its ascender is 800 and its descender -200, so its ImGui size per em
     /// is exactly 1.
     /// </summary>
-    inline constexpr conjure::u16 LIGATURE_FONT_UNITS_PER_EM = 1000;
-    inline constexpr conjure::u16 LIGATURE_FONT_CELL = 600;
+    inline constexpr u16 LIGATURE_FONT_UNITS_PER_EM = 1000;
+    inline constexpr u16 LIGATURE_FONT_CELL = 600;
 
     /// <summary>
     /// A lookup record of a chained rule: the input position and the lookup it calls there.
     /// </summary>
     struct test_record {
-        conjure::u16 sequence = 0;
-        conjure::u16 lookup = 0;
+        u16 sequence = 0;
+        u16 lookup = 0;
     };
 
     /// <summary>
     /// One rule of a chained format 1 or 2 rule set: glyph ids (format 1) or class values (format 2).
     /// </summary>
     struct test_chain_rule {
-        std::vector<conjure::u16> backtrack = {};       // closest first
-        std::vector<conjure::u16> input = {};           // after the first input glyph
-        std::vector<conjure::u16> lookahead = {};
+        std::vector<u16> backtrack = {};       // closest first
+        std::vector<u16> input = {};           // after the first input glyph
+        std::vector<u16> lookahead = {};
         std::vector<test_record> records = {};
     };
 
@@ -82,18 +86,18 @@ namespace editor_test {
     /// A range of a format 2 class definition.
     /// </summary>
     struct test_class_range {
-        conjure::u16 first = 0;
-        conjure::u16 last = 0;
-        conjure::u16 value = 0;
+        u16 first = 0;
+        u16 last = 0;
+        u16 value = 0;
     };
 
     /// <summary>
     /// A class definition of format 1 (classes from 'first' on) or format 2 (ranges).
     /// </summary>
     struct test_class_definition {
-        conjure::u16 format = 1;
-        conjure::u16 first = 0;
-        std::vector<conjure::u16> classes = {};         // format 1
+        u16 format = 1;
+        u16 first = 0;
+        std::vector<u16> classes = {};         // format 1
         std::vector<test_class_range> ranges = {};      // format 2
     };
 
@@ -103,11 +107,11 @@ namespace editor_test {
     /// type; 'markFilteringSet' adds the field the UseMarkFilteringSet flag requires.
     /// </summary>
     struct test_lookup {
-        conjure::u16 type = 1;
-        conjure::u16 flag = 0;
+        u16 type = 1;
+        u16 flag = 0;
         std::vector<std::vector<std::byte>> subtables = {};
         bool viaExtension = false;
-        conjure::u16 markFilteringSet = 0;
+        u16 markFilteringSet = 0;
     };
 
     /// <summary>
@@ -115,28 +119,28 @@ namespace editor_test {
     /// </summary>
     struct test_gsub {
         std::vector<test_lookup> lookups = {};
-        std::vector<conjure::u16> featureLookups = {};
+        std::vector<u16> featureLookups = {};
         std::string_view script = "DFLT";
         std::string_view feature = "calt";
-        conjure::u16 majorVersion = 1;
+        u16 majorVersion = 1;
     };
 
     /// <summary>
     /// Coverage tables: a list of glyphs (format 1) or ranges of first, last (format 2, coverage indices in order).
     /// </summary>
-    [[nodiscard]] std::vector<std::byte> coverage_format1(const std::vector<conjure::u16> &glyphs);
+    [[nodiscard]] std::vector<std::byte> coverage_format1(const std::vector<u16> &glyphs);
     [[nodiscard]] std::vector<std::byte> coverage_format2(
-      const std::vector<std::pair<conjure::u16, conjure::u16>> &ranges
+      const std::vector<std::pair<u16, u16>> &ranges
     );
 
     /// <summary>
     /// Single substitution subtables: format 1 adds 'delta' to every covered glyph; format 2 lists the substitutes in
     /// coverage order ('rangeCoverage': the coverage is one format 2 range from the first to the last glyph).
     /// </summary>
-    [[nodiscard]] std::vector<std::byte> single_format1(const std::vector<conjure::u16> &coverage, conjure::u16 delta);
+    [[nodiscard]] std::vector<std::byte> single_format1(const std::vector<u16> &coverage, u16 delta);
     [[nodiscard]] std::vector<std::byte> single_format2(
-      const std::vector<conjure::u16> &coverage,
-      const std::vector<conjure::u16> &substitutes,
+      const std::vector<u16> &coverage,
+      const std::vector<u16> &substitutes,
       bool rangeCoverage
     );
 
@@ -144,9 +148,9 @@ namespace editor_test {
     /// A single substitution subtable of format 1 whose coverage is one range (format 2) from 'first' to 'last'.
     /// </summary>
     [[nodiscard]] std::vector<std::byte> single_format1_range(
-      conjure::u16 first,
-      conjure::u16 last,
-      conjure::u16 delta
+      u16 first,
+      u16 last,
+      u16 delta
     );
 
     /// <summary>
@@ -154,20 +158,20 @@ namespace editor_test {
     /// rule set per input class) and format 3 (coverages per position).
     /// </summary>
     [[nodiscard]] std::vector<std::byte> chain_format1(
-      const std::vector<conjure::u16> &coverage,
+      const std::vector<u16> &coverage,
       const std::vector<std::vector<test_chain_rule>> &sets
     );
     [[nodiscard]] std::vector<std::byte> chain_format2(
-      const std::vector<conjure::u16> &coverage,
+      const std::vector<u16> &coverage,
       const test_class_definition &backtrackClasses,
       const test_class_definition &inputClasses,
       const test_class_definition &lookaheadClasses,
       const std::vector<std::vector<test_chain_rule>> &sets
     );
     [[nodiscard]] std::vector<std::byte> chain_format3(
-      const std::vector<std::vector<conjure::u16>> &backtrack,
-      const std::vector<std::vector<conjure::u16>> &input,
-      const std::vector<std::vector<conjure::u16>> &lookahead,
+      const std::vector<std::vector<u16>> &backtrack,
+      const std::vector<std::vector<u16>> &input,
+      const std::vector<std::vector<u16>> &lookahead,
       const std::vector<test_record> &records
     );
 
@@ -202,6 +206,24 @@ namespace editor_test {
     [[nodiscard]] test_gsub make_standard_calt(const standard_calt_options &options = {});
 
     /// <summary>
+    /// The outline glyphs ligature_font_options::outlineGlyphs adds after the named and extra glyphs, in this order.
+    /// </summary>
+    enum class outline_glyph : u16 {
+        RING = 0,               // 'o': an outer and an inner contour, quadratic curves; the inner one is a hole
+        TRIANGLE,               // 'v': one contour of three on-curve points
+        COUNT
+    };
+
+    /// <summary>
+    /// One pair of a 'kern' table: the adjustment, in font units, between the left and the right glyph.
+    /// </summary>
+    struct kern_pair {
+        u16 left = 0;
+        u16 right = 0;
+        i16 value = 0;
+    };
+
+    /// <summary>
     /// How make_ligature_font builds the font.
     /// </summary>
     struct ligature_font_options {
@@ -210,22 +232,26 @@ namespace editor_test {
         standard_calt_options calt = {};
         bool withGdef = true;
         // Extra glyphs past the named ones (one cell, no outline): room for tests that need many alternates.
-        conjure::u16 extraGlyphs = 0;
+        u16 extraGlyphs = 0;
         // The extra glyphs get the box outline of the mapped characters, so their alternates need atlas rectangles.
         bool extraGlyphsInked = false;
         // Not 0: '~' maps to this glyph (an extra one), so a test can start a chain of substitutions anywhere.
-        conjure::u16 tildeGlyph = 0;
+        u16 tildeGlyph = 0;
         // Not 0: '=' maps through the character map's glyphIdArray, its segment's idDelta this value (which
         // stb_truetype does not add to a glyphIdArray entry).
-        conjure::u16 equalGlyphArrayDelta = 0;
+        u16 equalGlyphArrayDelta = 0;
         // The format 4 subtable's searchRange, entrySelector and rangeShift are 0 (the rasteriser's search then
         // only ever lands on the first segment, ' ').
         bool zeroSearchFields = false;
+        // The outline glyphs of outline_glyph, mapped from 'o' and 'v' (outline_glyph_id gives their ids).
+        bool outlineGlyphs = false;
+        // Not empty: a 'kern' table of these pairs (sorted by the table as the format requires).
+        std::vector<kern_pair> kernPairs = {};
     };
 
     /// <summary>
-    /// The characters the font maps: ' ', '!', '-', '.', '=', '>', '<', 'a', '0' and 'x' (and U+0301 to the mark, and
-    /// '~' when tildeGlyph is set).
+    /// The characters the font maps: ' ', '!', '-', '.', '=', '>', '<', 'a', '0' and 'x' (and U+0301 to the mark, '~'
+    /// when tildeGlyph is set, and 'o' and 'v' with outlineGlyphs).
     /// </summary>
     inline constexpr std::string_view LIGATURE_FONT_CHARACTERS = " !-.=><a0x";
 
@@ -240,11 +266,11 @@ namespace editor_test {
     /// </summary>
     void set_glyph_box(
       std::vector<std::byte> &font,
-      conjure::u16 glyph,
-      conjure::i32 left,
-      conjure::i32 bottom,
-      conjure::i32 right,
-      conjure::i32 top
+      u16 glyph,
+      i32 left,
+      i32 bottom,
+      i32 right,
+      i32 top
     );
 
     /// <summary>
@@ -252,5 +278,25 @@ namespace editor_test {
     /// 'generations' sets of fresh glyphs (generation k is glyphs COUNT + 8k to COUNT + 8k + 7): the closure holds
     /// 8 x generations alternates. Use with extraGlyphs of at least 8 x generations.
     /// </summary>
-    [[nodiscard]] std::vector<std::byte> build_chained_generations_gsub(conjure::u16 generations);
+    [[nodiscard]] std::vector<std::byte> build_chained_generations_gsub(u16 generations);
+
+    /// <summary>
+    /// The glyph id of an outline glyph in a font make_ligature_font builds with these options (outlineGlyphs on):
+    /// after the named glyphs and the extra ones.
+    /// </summary>
+    [[nodiscard]] constexpr u16 outline_glyph_id(const ligature_font_options &options, outline_glyph glyph) noexcept {
+        return static_cast<u16>(glyph_id(ligature_glyph::COUNT) + options.extraGlyphs + static_cast<u16>(glyph));
+    }
+
+    /// <summary>
+    /// The bytes of a 'kern' table: version 0, one horizontal format 0 subtable holding the pairs sorted by left, then
+    /// right glyph, with the binary search fields the format defines.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> build_kern(const std::vector<kern_pair> &pairs);
+
+    /// <summary>
+    /// Kerning pairs for the test font: "ax" -80, "xa" -40, "va" -60 and "00" +20 font units ('v' needs
+    /// outlineGlyphs on; pass the same options).
+    /// </summary>
+    [[nodiscard]] std::vector<kern_pair> standard_kern_pairs(const ligature_font_options &options);
 }

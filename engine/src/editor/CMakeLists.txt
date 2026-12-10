@@ -397,9 +397,9 @@ set(CONJURE_EDITOR_KIT_SOURCES
 )
 
 # The typography of the ten type roles and the code ligatures (3.16.2); typography.h is its contract with the core.
+# The OpenType reader and the font check they use are conjure_text's (docs/design/19_ui_system.md 3.1).
 set(CONJURE_EDITOR_KIT_TEXT_SOURCES
     kit/text/baked_characters.h
-    kit/text/byte_reader.h
     kit/text/code_ligatures.cpp
     kit/text/code_ligatures.h
     kit/text/font_loader.cpp
@@ -408,8 +408,6 @@ set(CONJURE_EDITOR_KIT_TEXT_SOURCES
     kit/text/glyph_substitution.h
     kit/text/ligature_atlas.cpp
     kit/text/ligature_atlas.h
-    kit/text/opentype_font.cpp
-    kit/text/opentype_font.h
     kit/text/shaped_run_cache.cpp
     kit/text/shaped_run_cache.h
     kit/typography.cpp
@@ -423,6 +421,7 @@ conjure_add_module(editor_kit
         ${CONJURE_EDITOR_KIT_TEXT_SOURCES}
     PUBLIC_DEPS
         conjure::editor_core
+        conjure::text
     PRIVATE_DEPS
         conjure::thirdparty::imgui
         conjure::editor_kit_hooks

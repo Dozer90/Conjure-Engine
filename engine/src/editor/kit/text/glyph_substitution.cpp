@@ -1,7 +1,7 @@
 #include "editor/kit/text/glyph_substitution.h"
 
-#include "editor/kit/text/byte_reader.h"
-#include "editor/kit/text/opentype_font.h"
+#include "conjure/text/byte_reader.h"
+#include "conjure/text/opentype_font.h"
 
 #include <algorithm>
 #include <array>
@@ -11,6 +11,12 @@
 #include <utility>
 
 namespace conjure::editor::kit::text {
+
+    using conjure::text::in_range;
+    using conjure::text::NO_GLYPH;
+    using conjure::text::opentype_tag;
+    using conjure::text::read_u16;
+    using conjure::text::read_u32;
 
     /// <summary>
     /// What load() keeps track of while it checks the lookups the feature reaches.

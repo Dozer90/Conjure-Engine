@@ -2,11 +2,11 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/truetype_builder.h"
 
 #include "editor_test_support.h"
 
 #include "kit/text/bundled_font_support.h"
-#include "kit/text/ligature_test_font.h"
 #include "ui/draw_test_support.h"
 #include "ui/font_test_support.h"
 #include "ui/picture_test_support.h"
@@ -761,7 +761,7 @@ TEST_SUITE("editor/ui/theme_applier") {
         for (const std::string_view weight : {"Regular", "Medium", "SemiBold"}) {
             editor_test::write_test_font(fonts / ("Inter-" + std::string(weight) + ".ttf"));
         }
-        editor_test::write_bytes(fonts / "FiraCode-Regular.ttf", editor_test::make_ligature_font());
+        editor_test::write_bytes(fonts / "FiraCode-Regular.ttf", testing::make_ligature_font());
         kit::kit_context kit = {};
         theme_applier applier = {};
         applier.set_font_folders({fonts});

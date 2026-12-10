@@ -1135,7 +1135,7 @@ TEST_SUITE("editor/kit/containers") {
         chrome.begin_frame();
         CHECK_FALSE(chrome.installed());
         {
-            ui::imgui_frame_scope scope{};
+            editor::ui::imgui_frame_scope scope{};
             scope.begin_frame();
             chrome.begin_frame();
             CHECK(chrome.installed());
@@ -1144,7 +1144,7 @@ TEST_SUITE("editor/kit/containers") {
         // The context died with the hooks; the chrome knows.
         CHECK_FALSE(chrome.installed());
         // A new context gets them again.
-        ui::imgui_frame_scope scope{};
+        editor::ui::imgui_frame_scope scope{};
         scope.begin_frame();
         chrome.begin_frame();
         CHECK(chrome.installed());

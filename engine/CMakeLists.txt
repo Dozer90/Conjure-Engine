@@ -3,7 +3,11 @@
 # CMakeLists.txt is responsible for honouring its CONJURE_WITH_* option; engine/src/editor declares
 # conjure_editor_core and conjure_editor_ui and returns early unless CONJURE_BUILD_EDITOR, so the editor
 # libraries join conjure_shared like every other module (docs/design/07_modules.md 5) and are absent from
-# a Distribution build.
+# a Distribution build. text and ui are the game UI's modules (docs/design/19_ui_system.md 3.1).
+
+# conjure_forbid_dependency (docs/design/19_ui_system.md 3.1): included by path, so the configure probes that read this
+# file from another project find it too.
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/ConjureDependencyRules.cmake")
 
 set(CONJURE_ENGINE_MODULES
     core
@@ -11,6 +15,8 @@ set(CONJURE_ENGINE_MODULES
     platform
     rhi
     assets
+    text
+    ui
     audio
     modules
     scene

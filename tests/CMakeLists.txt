@@ -25,6 +25,8 @@ set(CONJURE_TEST_MODULES
     platform
     rhi
     assets
+    text
+    ui
     audio
     modules
     scene
@@ -269,7 +271,14 @@ set_tests_properties(build.managed_project_references PROPERTIES
 # stops with the problem and a repair command that re-passes the CONJURE_* option given. Its pattern leaves the
 # preset open, since the probe runs with this tree's generator (windows-vs under Visual Studio), and may hold spaces:
 # CMake does not wrap the indented lines of a message. No compiler is involved: the front end is a variable the
-# probes set.
+# probes set. The four forbid_dependency entries include cmake/ConjureDependencyRules.cmake
+# (docs/design/19_ui_system.md 3.1): a library forbidden a second one that it reaches only through a third, by an
+# ALIAS defined after the rule, stops the configure with the path whether the link is $<LINK_ONLY:...>, a
+# $<BUILD_INTERFACE:...> inside conjure_shared's $<LINK_LIBRARY:WHOLE_ARCHIVE,...> or a configuration condition; the
+# same graph with a harmless WHOLE_ARCHIVE link and a never-true $<0:...> link instead, and a forbidden name that is no
+# target, configures. The three dependency_rule entries hold conjure_require_dependency_rule to its job: a library with
+# no rule, or with a misspelt name in it, stops the configure; one whose two calls together forbid the names, in
+# another order, configures.
 set(configureProbeRoot "${CMAKE_CURRENT_BINARY_DIR}/configure_probe")
 set(configureProbeIncluder [=[
 cmake_minimum_required(VERSION 3.28)
@@ -379,6 +388,46 @@ if(failures)
 endif()
 message(STATUS "probe: the MSVC flag rules hold")
 ]=])
+file(WRITE "${configureProbeRoot}/forbid_dependency/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 3.28)
+project(conjure_configure_probe NONE)
+include("${CONJURE_PROBE_LIST}")
+add_library(probe_ui INTERFACE)
+add_library(probe_middle INTERFACE)
+target_link_libraries(probe_ui INTERFACE probe_middle)
+conjure_forbid_dependency(probe_ui probe_forbidden probe_not_a_target)
+add_library(probe_forbidden INTERFACE)
+add_library(probe::forbidden ALIAS probe_forbidden)
+add_library(probe_other INTERFACE)
+if(CONJURE_PROBE_LINK_FORBIDDEN STREQUAL "LINK_ONLY")
+    target_link_libraries(probe_middle INTERFACE "$<LINK_ONLY:probe::forbidden>")
+elseif(CONJURE_PROBE_LINK_FORBIDDEN STREQUAL "WHOLE_ARCHIVE")
+    target_link_libraries(probe_middle INTERFACE
+        "$<LINK_LIBRARY:WHOLE_ARCHIVE,probe_other,$<BUILD_INTERFACE:probe::forbidden>>")
+elseif(CONJURE_PROBE_LINK_FORBIDDEN STREQUAL "CONDITION")
+    target_link_libraries(probe_middle INTERFACE "$<$<CONFIG:Release>:probe::forbidden>")
+else()
+    target_link_libraries(probe_middle INTERFACE "$<LINK_LIBRARY:WHOLE_ARCHIVE,probe_other>" "$<0:probe::forbidden>")
+endif()
+message(STATUS "probe: the dependency rules were read")
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL message STATUS "probe: probe_ui keeps to its rules")
+]=])
+file(WRITE "${configureProbeRoot}/dependency_rule/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 3.28)
+project(conjure_configure_probe NONE)
+include("${CONJURE_PROBE_LIST}")
+add_library(probe_ui INTERFACE)
+add_library(probe_forbidden INTERFACE)
+add_library(probe_other INTERFACE)
+if(CONJURE_PROBE_RULE STREQUAL "MISSPELT")
+    conjure_forbid_dependency(probe_ui probe_forbiden probe_other)
+elseif(CONJURE_PROBE_RULE STREQUAL "MATCHES")
+    conjure_forbid_dependency(probe_ui probe_other)
+    conjure_forbid_dependency(probe_ui probe_forbidden)
+endif()
+conjure_require_dependency_rule(probe_ui probe_forbidden probe_other)
+message(STATUS "probe: probe_ui has the rule it must have")
+]=])
 file(WRITE "${configureProbeRoot}/msvc_flags_refused/CMakeLists.txt" [=[
 cmake_minimum_required(VERSION 3.28)
 include("${CONJURE_PROBE_LIST}")
@@ -429,6 +478,43 @@ conjure_add_configure_probe(development_links_without_incremental link_flags
     "-DCMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO=/debug /INCREMENTAL"
     "-DCMAKE_SHARED_LINKER_FLAGS_DEVELOPMENT=/debug /INCREMENTAL"
     "-DCMAKE_MODULE_LINKER_FLAGS_DEVELOPMENT=/debug /INCREMENTAL:NO"
+)
+set(forbidDependencyPattern
+    "probe_ui.*must.*not.*depend.*on.*probe_forbidden.*probe_ui.*->.*probe_middle.*->.*probe_forbidden")
+conjure_add_configure_probe(forbid_dependency_fails_configure forbid_dependency
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureDependencyRules.cmake"
+    "${forbidDependencyPattern}"
+    -DCONJURE_PROBE_LINK_FORBIDDEN=LINK_ONLY
+)
+conjure_add_configure_probe(forbid_dependency_whole_archive_fails_configure forbid_dependency
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureDependencyRules.cmake"
+    "${forbidDependencyPattern}"
+    -DCONJURE_PROBE_LINK_FORBIDDEN=WHOLE_ARCHIVE
+)
+conjure_add_configure_probe(forbid_dependency_condition_fails_configure forbid_dependency
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureDependencyRules.cmake"
+    "${forbidDependencyPattern}"
+    -DCONJURE_PROBE_LINK_FORBIDDEN=CONDITION
+)
+conjure_add_configure_probe(forbid_dependency_passes forbid_dependency
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureDependencyRules.cmake"
+    "probe: probe_ui keeps to its rules"
+    -DCONJURE_PROBE_LINK_FORBIDDEN=OFF
+)
+conjure_add_configure_probe(dependency_rule_missing_fails_configure dependency_rule
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureDependencyRules.cmake"
+    "probe_ui.*must.*forbid.*probe_forbidden,.*probe_other,.*but.*its.*rule.*forbids.*nothing"
+    -DCONJURE_PROBE_RULE=NONE
+)
+conjure_add_configure_probe(dependency_rule_misspelt_fails_configure dependency_rule
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureDependencyRules.cmake"
+    "probe_ui.*must.*forbid.*probe_forbidden,.*probe_other,.*but.*its.*rule.*forbids.*probe_forbiden,.*probe_other"
+    -DCONJURE_PROBE_RULE=MISSPELT
+)
+conjure_add_configure_probe(dependency_rule_matches dependency_rule
+    "${PROJECT_SOURCE_DIR}/cmake/ConjureDependencyRules.cmake"
+    "probe: probe_ui has the rule it must have"
+    -DCONJURE_PROBE_RULE=MATCHES
 )
 conjure_add_configure_probe(msvc_flag_rules msvc_flag_rules
     "${PROJECT_SOURCE_DIR}/cmake/ConjureConfigs.cmake"

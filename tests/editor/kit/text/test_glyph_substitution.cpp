@@ -1,12 +1,12 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/truetype_builder.h"
 
-#include "kit/text/ligature_test_font.h"
-
-#include "editor/kit/text/byte_reader.h"
 #include "editor/kit/text/glyph_substitution.h"
-#include "editor/kit/text/opentype_font.h"
+
+#include "conjure/text/byte_reader.h"
+#include "conjure/text/opentype_font.h"
 
 #include <span>
 #include <string>
@@ -18,8 +18,12 @@
 
 using namespace conjure;
 using namespace conjure::editor::kit::text;
-using editor_test::glyph_id;
-using editor_test::ligature_glyph;
+using conjure::text::NO_GLYPH;
+using conjure::text::opentype_font;
+using conjure::text::opentype_tag;
+using conjure::text::read_u16;
+using testing::glyph_id;
+using testing::ligature_glyph;
 
 namespace {
     constexpr u32 CALT = opentype_tag("calt");
@@ -39,7 +43,7 @@ namespace {
     constexpr u16 MARK = glyph_id(ligature_glyph::MARK);
 
     [[nodiscard]] glyph_substitution load_ok(const std::vector<std::byte> &gsub, bool withGdef = true) {
-        const std::vector<std::byte> gdef = withGdef ? editor_test::build_gdef() : std::vector<std::byte>();
+        const std::vector<std::byte> gdef = withGdef ? testing::build_gdef() : std::vector<std::byte>();
         core::result<glyph_substitution> loaded = glyph_substitution::load(gsub, gdef, GLYPHS, CALT);
         CONJURE_REQUIRE_OK(loaded);
         return std::move(loaded).value();
@@ -77,14 +81,14 @@ namespace {
     /// A table whose feature is one lookup of one subtable.
     /// </summary>
     [[nodiscard]] std::vector<std::byte> one_lookup(u16 type, std::vector<std::byte> subtable, u16 flag = 0) {
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup lookup = {};
+        testing::test_gsub table = {};
+        testing::test_lookup lookup = {};
         lookup.type = type;
         lookup.flag = flag;
         lookup.subtables = {std::move(subtable)};
         table.lookups = {lookup};
         table.featureLookups = {0};
-        return editor_test::build_gsub(table);
+        return testing::build_gsub(table);
     }
 
     /// <summary>
@@ -101,8 +105,8 @@ namespace {
     /// <summary>
     /// A lookup that lists its first subtable 'count' times (the others are 2-byte placeholders, aliased away).
     /// </summary>
-    [[nodiscard]] editor_test::test_lookup repeated_subtable(u16 type, std::vector<std::byte> subtable, usize count) {
-        editor_test::test_lookup lookup = {};
+    [[nodiscard]] testing::test_lookup repeated_subtable(u16 type, std::vector<std::byte> subtable, usize count) {
+        testing::test_lookup lookup = {};
         lookup.type = type;
         lookup.subtables.assign(count, std::vector<std::byte>(2));
         lookup.subtables[0] = std::move(subtable);
@@ -131,11 +135,11 @@ namespace {
     /// <summary>
     /// A rule set of 'count' rules, the first 'rule' and the others empty placeholders (to be aliased to it).
     /// </summary>
-    [[nodiscard]] std::vector<editor_test::test_chain_rule> repeated_rule(
-      editor_test::test_chain_rule rule,
+    [[nodiscard]] std::vector<testing::test_chain_rule> repeated_rule(
+      testing::test_chain_rule rule,
       usize count
     ) {
-        std::vector<editor_test::test_chain_rule> rules(count, editor_test::test_chain_rule{});
+        std::vector<testing::test_chain_rule> rules(count, testing::test_chain_rule{});
         rules[0] = std::move(rule);
         return rules;
     }
@@ -148,7 +152,7 @@ namespace {
         write_u16(subtable, 0, 3);      // format
         write_u16(subtable, 4, 1);      // inputGlyphCount
         write_u16(subtable, 6, 12);     // the input coverage, right after the record count
-        const std::vector<std::byte> coverage = editor_test::coverage_format2({{first, last}});
+        const std::vector<std::byte> coverage = testing::coverage_format2({{first, last}});
         subtable.insert(subtable.end(), coverage.begin(), coverage.end());
         return subtable;
     }
@@ -187,7 +191,7 @@ namespace {
         put(0);                         // lookupFlag
         put(1);
         put(8);
-        const std::vector<std::byte> subtable = editor_test::single_format1({HYPHEN}, 1);
+        const std::vector<std::byte> subtable = testing::single_format1({HYPHEN}, 1);
         gsub.insert(gsub.end(), subtable.begin(), subtable.end());
         // The feature list: every record calt, every one the same feature table.
         const usize featureList = gsub.size();
@@ -210,7 +214,7 @@ namespace {
 
 TEST_SUITE("editor/kit/text/glyph_substitution") {
     TEST_CASE("glyph_substitution - the standard calt loads in lookup-list order and is not empty") {
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(editor_test::make_standard_calt()));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(testing::make_standard_calt()));
         CHECK_FALSE(substitution.empty());
         const std::vector<u16> lookups(substitution.feature_lookups().begin(), substitution.feature_lookups().end());
         CHECK(lookups == std::vector<u16>{0, 1, 2});
@@ -218,7 +222,7 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
     }
 
     TEST_CASE("glyph_substitution - replays chained formats 1, 2 and 3, single formats 1 and 2 and an extension") {
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(editor_test::make_standard_calt()));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(testing::make_standard_calt()));
         SUBCASE("-> through format 3 and an extension lookup") {
             CHECK(replay(substitution, {HYPHEN, GREATER}) == std::vector<u16>{LIG, HYPHEN_GREATER_LIGA});
         }
@@ -253,12 +257,12 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
 
     TEST_CASE("glyph_substitution - without GDEF the mark is not skipped") {
         const glyph_substitution substitution =
-          load_ok(editor_test::build_gsub(editor_test::make_standard_calt()), false);
+          load_ok(testing::build_gsub(testing::make_standard_calt()), false);
         CHECK(replay(substitution, {EQUAL, MARK, EQUAL}) == std::vector<u16>{EQUAL, MARK, EQUAL});
     }
 
     TEST_CASE("glyph_substitution - single_substitutions lists every pair of the replayed single lookups") {
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(editor_test::make_standard_calt()));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(testing::make_standard_calt()));
         const std::vector<single_substitution> pairs = substitution.single_substitutions();
         const std::vector<single_substitution> expected = {
             {EXCLAM, LIG},
@@ -271,9 +275,9 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
         CHECK(pairs == expected);
 
         // The wide alternate's lookups are reached only when the feature lists them.
-        editor_test::standard_calt_options options = {};
+        testing::standard_calt_options options = {};
         options.wideAlternate = true;
-        const glyph_substitution wide = load_ok(editor_test::build_gsub(editor_test::make_standard_calt(options)));
+        const glyph_substitution wide = load_ok(testing::build_gsub(testing::make_standard_calt(options)));
         const std::vector<single_substitution> widePairs = wide.single_substitutions();
         CHECK(widePairs.size() == expected.size() + 1);
         CHECK(widePairs.back() == single_substitution{LETTER_A, BAD_WIDE});
@@ -288,27 +292,27 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
             CHECK(loaded.value().feature_lookups().empty());
         }
         SUBCASE("another script than DFLT and latn") {
-            editor_test::test_gsub table = editor_test::make_standard_calt();
+            testing::test_gsub table = testing::make_standard_calt();
             table.script = "cyrl";
-            CHECK(load_ok(editor_test::build_gsub(table)).empty());
+            CHECK(load_ok(testing::build_gsub(table)).empty());
         }
         SUBCASE("another feature") {
-            editor_test::test_gsub table = editor_test::make_standard_calt();
+            testing::test_gsub table = testing::make_standard_calt();
             table.feature = "liga";
-            CHECK(load_ok(editor_test::build_gsub(table)).empty());
+            CHECK(load_ok(testing::build_gsub(table)).empty());
         }
         SUBCASE("a feature without lookups") {
-            editor_test::test_gsub table = editor_test::make_standard_calt();
+            testing::test_gsub table = testing::make_standard_calt();
             table.featureLookups.clear();
-            CHECK(load_ok(editor_test::build_gsub(table)).empty());
+            CHECK(load_ok(testing::build_gsub(table)).empty());
         }
     }
 
     TEST_CASE("glyph_substitution - latn serves when DFLT is absent, and duplicate feature entries apply once") {
-        editor_test::test_gsub table = editor_test::make_standard_calt();
+        testing::test_gsub table = testing::make_standard_calt();
         table.script = "latn";
         table.featureLookups = {2, 0, 1, 0};
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(table));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(table));
         const std::vector<u16> lookups(substitution.feature_lookups().begin(), substitution.feature_lookups().end());
         CHECK(lookups == std::vector<u16>{0, 1, 2});
         CHECK(replay(substitution, {HYPHEN, GREATER}) == std::vector<u16>{LIG, HYPHEN_GREATER_LIGA});
@@ -316,17 +320,17 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
 
     TEST_CASE("glyph_substitution - lookups outside the subset are skipped and the rest still apply") {
         SUBCASE("a ligature lookup (type 4)") {
-            editor_test::standard_calt_options options = {};
+            testing::standard_calt_options options = {};
             options.unsupportedLookup = true;
             const glyph_substitution substitution =
-              load_ok(editor_test::build_gsub(editor_test::make_standard_calt(options)));
+              load_ok(testing::build_gsub(testing::make_standard_calt(options)));
             REQUIRE(substitution.skipped().size() == 1);
             CHECK(substitution.skipped()[0] == skipped_lookup{9, 4, skip_reason::LOOKUP_TYPE});
             CHECK(replay(substitution, {EQUAL, EQUAL}) == std::vector<u16>{LIG, EQUAL_EQUAL_LIGA});
         }
         SUBCASE("a mark filtering set") {
             const std::vector<std::byte> gsub =
-              one_lookup(GSUB_SINGLE, editor_test::single_format1({HYPHEN}, 1), 0x0010);
+              one_lookup(GSUB_SINGLE, testing::single_format1({HYPHEN}, 1), 0x0010);
             const glyph_substitution substitution = load_ok(gsub);
             REQUIRE(substitution.skipped().size() == 1);
             CHECK(substitution.skipped()[0] == skipped_lookup{0, GSUB_SINGLE, skip_reason::MARK_FILTERING});
@@ -335,12 +339,12 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
         }
         SUBCASE("a mark attachment class") {
             const glyph_substitution substitution =
-              load_ok(one_lookup(GSUB_SINGLE, editor_test::single_format1({HYPHEN}, 1), 0x0100));
+              load_ok(one_lookup(GSUB_SINGLE, testing::single_format1({HYPHEN}, 1), 0x0100));
             REQUIRE(substitution.skipped().size() == 1);
             CHECK(substitution.skipped()[0].reason == skip_reason::MARK_FILTERING);
         }
         SUBCASE("a subtable format the specification does not define") {
-            std::vector<std::byte> subtable = editor_test::single_format1({HYPHEN}, 1);
+            std::vector<std::byte> subtable = testing::single_format1({HYPHEN}, 1);
             write_u16(subtable, 0, 9);
             const glyph_substitution substitution = load_ok(one_lookup(GSUB_SINGLE, subtable));
             REQUIRE(substitution.skipped().size() == 1);
@@ -353,7 +357,7 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
         // Lookup 0 matches "-" and calls itself at the same position: the nesting stops at MAX_NESTED_LOOKUPS.
         const std::vector<std::byte> gsub = one_lookup(
           GSUB_CHAINED_CONTEXT,
-          editor_test::chain_format3({}, {{HYPHEN}}, {}, {{0, 0}})
+          testing::chain_format3({}, {{HYPHEN}}, {}, {{0, 0}})
         );
         const glyph_substitution substitution = load_ok(gsub);
         CHECK(replay(substitution, {HYPHEN, HYPHEN}) == std::vector<u16>{HYPHEN, HYPHEN});
@@ -363,16 +367,16 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
         // Lookup 1 matches "-" and its 100 records each call lookup 1 again at the same place: 100 calls per level,
         // 8 levels deep, about 10^14 calls if nothing stopped them. Lookup 0, first in lookup-list order, turns "="
         // into "!=" before it.
-        const std::vector<editor_test::test_record> records(100, editor_test::test_record{0, 1});
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup single = {};
-        single.subtables = {editor_test::single_format1({EQUAL}, static_cast<u16>(EXCLAM_EQUAL_LIGA - EQUAL))};
-        editor_test::test_lookup chain = {};
+        const std::vector<testing::test_record> records(100, testing::test_record{0, 1});
+        testing::test_gsub table = {};
+        testing::test_lookup single = {};
+        single.subtables = {testing::single_format1({EQUAL}, static_cast<u16>(EXCLAM_EQUAL_LIGA - EQUAL))};
+        testing::test_lookup chain = {};
         chain.type = GSUB_CHAINED_CONTEXT;
-        chain.subtables = {editor_test::chain_format3({}, {{HYPHEN}}, {}, records)};
+        chain.subtables = {testing::chain_format3({}, {{HYPHEN}}, {}, records)};
         table.lookups = {single, chain};
         table.featureLookups = {0, 1};
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(table));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(table));
 
         // The run is abandoned part replayed; the caller draws its original glyphs.
         std::vector<u16> run = {EQUAL, HYPHEN, LETTER_X};
@@ -385,17 +389,17 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
     TEST_CASE("glyph_substitution - offsets that alias one rule many times over run out of work at replay") {
         // 50 subtable offsets name one chained subtable whose rule set names one rule 100 times: 5000 attempts at
         // each "-", each reading 31 glyphs of a 40-glyph run before it fails on the last look-ahead glyph.
-        editor_test::test_chain_rule rule = {};
+        testing::test_chain_rule rule = {};
         rule.lookahead.assign(30, HYPHEN);
         rule.lookahead.push_back(GREATER);
         rule.records = {{0, 1}};
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup single = {};
-        single.subtables = {editor_test::single_format1({HYPHEN}, static_cast<u16>(LIG - HYPHEN))};
-        std::vector<std::byte> chained = editor_test::chain_format1({HYPHEN}, {repeated_rule(rule, 100)});
+        testing::test_gsub table = {};
+        testing::test_lookup single = {};
+        single.subtables = {testing::single_format1({HYPHEN}, static_cast<u16>(LIG - HYPHEN))};
+        std::vector<std::byte> chained = testing::chain_format1({HYPHEN}, {repeated_rule(rule, 100)});
         table.lookups = {repeated_subtable(GSUB_CHAINED_CONTEXT, std::move(chained), 50), single};
         table.featureLookups = {0};
-        std::vector<std::byte> gsub = editor_test::build_gsub(table);
+        std::vector<std::byte> gsub = testing::build_gsub(table);
         alias_subtables(gsub, 0);
         alias_rules(gsub, 0);
         const glyph_substitution substitution = load_ok(gsub);
@@ -410,7 +414,7 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
     }
 
     TEST_CASE("glyph_substitution - apply spends at most the work it is given") {
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(editor_test::make_standard_calt()));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(testing::make_standard_calt()));
         std::vector<u16> run = {HYPHEN, GREATER};
         CHECK_FALSE(substitution.apply(run, 3));
         run = {HYPHEN, GREATER};
@@ -423,35 +427,35 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
 
     TEST_CASE("glyph_substitution - a table that needs more checking than MAX_LOAD_WORK is refused") {
         SUBCASE("one rule with 1100 records named 4000 times by one rule set") {
-            editor_test::test_chain_rule rule = {};
-            rule.records.assign(1100, editor_test::test_record{0, 1});
-            editor_test::test_gsub table = {};
-            editor_test::test_lookup chain = {};
+            testing::test_chain_rule rule = {};
+            rule.records.assign(1100, testing::test_record{0, 1});
+            testing::test_gsub table = {};
+            testing::test_lookup chain = {};
             chain.type = GSUB_CHAINED_CONTEXT;
-            chain.subtables = {editor_test::chain_format1({HYPHEN}, {repeated_rule(rule, 4000)})};
-            editor_test::test_lookup single = {};
-            single.subtables = {editor_test::single_format1({HYPHEN}, 1)};
+            chain.subtables = {testing::chain_format1({HYPHEN}, {repeated_rule(rule, 4000)})};
+            testing::test_lookup single = {};
+            single.subtables = {testing::single_format1({HYPHEN}, 1)};
             table.lookups = {chain, single};
             table.featureLookups = {0};
-            std::vector<std::byte> gsub = editor_test::build_gsub(table);
+            std::vector<std::byte> gsub = testing::build_gsub(table);
             alias_rules(gsub, 0);
             CHECK(refusal(gsub).find("more checking") != std::string::npos);
         }
         SUBCASE("single substitutions over every glyph, one subtable named 70 times") {
-            editor_test::test_gsub table = {};
-            table.lookups = {repeated_subtable(GSUB_SINGLE, editor_test::single_format1_range(0, 65534, 0), 70)};
+            testing::test_gsub table = {};
+            table.lookups = {repeated_subtable(GSUB_SINGLE, testing::single_format1_range(0, 65534, 0), 70)};
             table.featureLookups = {0};
-            std::vector<std::byte> gsub = editor_test::build_gsub(table);
+            std::vector<std::byte> gsub = testing::build_gsub(table);
             alias_subtables(gsub, 0);
             const core::result<glyph_substitution> loaded = glyph_substitution::load(gsub, {}, 0xFFFF, CALT);
             REQUIRE_FALSE(loaded.has_value());
             CHECK(loaded.get_error().message().find("more checking") != std::string::npos);
         }
         SUBCASE("chained rules starting on every glyph, one subtable named 70 times") {
-            editor_test::test_gsub table = {};
+            testing::test_gsub table = {};
             table.lookups = {repeated_subtable(GSUB_CHAINED_CONTEXT, chain_over_range(0, 65534), 70)};
             table.featureLookups = {0};
-            std::vector<std::byte> gsub = editor_test::build_gsub(table);
+            std::vector<std::byte> gsub = testing::build_gsub(table);
             alias_subtables(gsub, 0);
             const core::result<glyph_substitution> loaded = glyph_substitution::load(gsub, {}, 0xFFFF, CALT);
             REQUIRE_FALSE(loaded.has_value());
@@ -469,17 +473,17 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
     TEST_CASE("glyph_substitution - lookups the records call are queued once however many records call them") {
         // One rule with 1000 records calling lookup 1, named 1000 times: a million records, each checked, while
         // what load() keeps grows with the lookups, not the records.
-        editor_test::test_chain_rule rule = {};
-        rule.records.assign(1000, editor_test::test_record{0, 1});
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup chain = {};
+        testing::test_chain_rule rule = {};
+        rule.records.assign(1000, testing::test_record{0, 1});
+        testing::test_gsub table = {};
+        testing::test_lookup chain = {};
         chain.type = GSUB_CHAINED_CONTEXT;
-        chain.subtables = {editor_test::chain_format1({HYPHEN}, {repeated_rule(rule, 1000)})};
-        editor_test::test_lookup single = {};
-        single.subtables = {editor_test::single_format1({HYPHEN}, static_cast<u16>(LIG - HYPHEN))};
+        chain.subtables = {testing::chain_format1({HYPHEN}, {repeated_rule(rule, 1000)})};
+        testing::test_lookup single = {};
+        single.subtables = {testing::single_format1({HYPHEN}, static_cast<u16>(LIG - HYPHEN))};
         table.lookups = {chain, single};
         table.featureLookups = {0};
-        std::vector<std::byte> gsub = editor_test::build_gsub(table);
+        std::vector<std::byte> gsub = testing::build_gsub(table);
         alias_rules(gsub, 0);
 
         conjure::testing::allocation_scope allocations = {};
@@ -494,13 +498,13 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
         // 2000 entries of a font of 65535 glyphs, all one single substitution of "-": a bitset over the whole font
         // would be 8 KiB per entry.
         constexpr usize ENTRIES = 2000;
-        editor_test::test_gsub table = {};
-        table.lookups.assign(ENTRIES, editor_test::test_lookup{});
-        table.lookups[0].subtables = {editor_test::single_format1({HYPHEN}, 1)};
+        testing::test_gsub table = {};
+        table.lookups.assign(ENTRIES, testing::test_lookup{});
+        table.lookups[0].subtables = {testing::single_format1({HYPHEN}, 1)};
         for (usize lookup = 0; lookup < ENTRIES; ++lookup) {
             table.featureLookups.push_back(static_cast<u16>(lookup));
         }
-        std::vector<std::byte> gsub = editor_test::build_gsub(table);
+        std::vector<std::byte> gsub = testing::build_gsub(table);
         alias_offsets(gsub, static_cast<usize>(read_u16(gsub, 8)) + 2, ENTRIES);
 
         conjure::testing::allocation_scope allocations = {};
@@ -515,17 +519,17 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
     TEST_CASE("glyph_substitution - a lookup skipped for a later subtable's format brings in none of its records") {
         // Lookup 0's first subtable calls lookup 1 ('a' into the two-cell glyph); its second is a chained format 4,
         // which the specification does not define, so lookup 0 is skipped and its records never run.
-        std::vector<std::byte> undefined = editor_test::chain_format3({}, {{LETTER_A}}, {}, {});
+        std::vector<std::byte> undefined = testing::chain_format3({}, {{LETTER_A}}, {}, {});
         write_u16(undefined, 0, 4);
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup chain = {};
+        testing::test_gsub table = {};
+        testing::test_lookup chain = {};
         chain.type = GSUB_CHAINED_CONTEXT;
-        chain.subtables = {editor_test::chain_format3({}, {{LETTER_A}}, {}, {{0, 1}}), undefined};
-        editor_test::test_lookup single = {};
-        single.subtables = {editor_test::single_format1({LETTER_A}, static_cast<u16>(BAD_WIDE - LETTER_A))};
+        chain.subtables = {testing::chain_format3({}, {{LETTER_A}}, {}, {{0, 1}}), undefined};
+        testing::test_lookup single = {};
+        single.subtables = {testing::single_format1({LETTER_A}, static_cast<u16>(BAD_WIDE - LETTER_A))};
         table.lookups = {chain, single};
         table.featureLookups = {0};
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(table));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(table));
         REQUIRE(substitution.skipped().size() == 1);
         CHECK(substitution.skipped()[0] == skipped_lookup{0, GSUB_CHAINED_CONTEXT, skip_reason::SUBTABLE_FORMAT});
         CHECK(substitution.empty());
@@ -534,31 +538,31 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
 
         // A lookup that is replayed still brings its records' lookups in.
         table.lookups[0].subtables.pop_back();
-        const glyph_substitution replayed = load_ok(editor_test::build_gsub(table));
+        const glyph_substitution replayed = load_ok(testing::build_gsub(table));
         CHECK(replayed.single_substitutions() == std::vector<single_substitution>{{LETTER_A, BAD_WIDE}});
     }
 
     TEST_CASE("glyph_substitution - a rule longer than MAX_RULE_INPUT never matches") {
         std::vector<std::vector<u16>> input(MAX_RULE_INPUT + 1, std::vector<u16>{HYPHEN});
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup chain = {};
+        testing::test_gsub table = {};
+        testing::test_lookup chain = {};
         chain.type = GSUB_CHAINED_CONTEXT;
-        chain.subtables = {editor_test::chain_format3({}, input, {}, {{0, 1}})};
-        editor_test::test_lookup single = {};
-        single.subtables = {editor_test::single_format1({HYPHEN}, 1)};
+        chain.subtables = {testing::chain_format3({}, input, {}, {{0, 1}})};
+        testing::test_lookup single = {};
+        single.subtables = {testing::single_format1({HYPHEN}, 1)};
         table.lookups = {chain, single};
         table.featureLookups = {0};
-        const glyph_substitution substitution = load_ok(editor_test::build_gsub(table));
+        const glyph_substitution substitution = load_ok(testing::build_gsub(table));
         const std::vector<u16> run(MAX_RULE_INPUT + 1, HYPHEN);
         CHECK(replay(substitution, run) == run);
     }
 
     TEST_CASE("glyph_substitution - a damaged table is refused with a sentence and never replayed") {
-        const std::vector<std::byte> standard = editor_test::build_gsub(editor_test::make_standard_calt());
+        const std::vector<std::byte> standard = testing::build_gsub(testing::make_standard_calt());
         SUBCASE("an unknown major version") {
-            editor_test::test_gsub table = editor_test::make_standard_calt();
+            testing::test_gsub table = testing::make_standard_calt();
             table.majorVersion = 2;
-            CHECK(refusal(editor_test::build_gsub(table)).find("version") != std::string::npos);
+            CHECK(refusal(testing::build_gsub(table)).find("version") != std::string::npos);
         }
         SUBCASE("cut short") {
             const std::vector<std::byte> header(standard.begin(), standard.begin() + 6);
@@ -576,81 +580,81 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
             CHECK(refusal(gsub).find("lies outside the table") != std::string::npos);
         }
         SUBCASE("a feature that names a lookup the table does not have") {
-            editor_test::test_gsub table = editor_test::make_standard_calt();
+            testing::test_gsub table = testing::make_standard_calt();
             table.featureLookups = {0, 40};
-            CHECK(refusal(editor_test::build_gsub(table)).find("does not have") != std::string::npos);
+            CHECK(refusal(testing::build_gsub(table)).find("does not have") != std::string::npos);
         }
         SUBCASE("a coverage table of an unknown format") {
-            std::vector<std::byte> subtable = editor_test::single_format1({HYPHEN}, 1);
+            std::vector<std::byte> subtable = testing::single_format1({HYPHEN}, 1);
             write_u16(subtable, 6, 3);
             CHECK(refusal(one_lookup(GSUB_SINGLE, subtable)).find("coverage") != std::string::npos);
         }
         SUBCASE("an unsorted coverage table") {
-            const std::vector<std::byte> subtable = editor_test::single_format1({EQUAL, HYPHEN}, 1);
+            const std::vector<std::byte> subtable = testing::single_format1({EQUAL, HYPHEN}, 1);
             CHECK(refusal(one_lookup(GSUB_SINGLE, subtable)).find("coverage") != std::string::npos);
         }
         SUBCASE("a substitute the font does not have") {
-            const std::vector<std::byte> subtable = editor_test::single_format2({HYPHEN}, {GLYPHS}, false);
+            const std::vector<std::byte> subtable = testing::single_format2({HYPHEN}, {GLYPHS}, false);
             CHECK(refusal(one_lookup(GSUB_SINGLE, subtable)).find("does not have") != std::string::npos);
-            const std::vector<std::byte> delta = editor_test::single_format1({HYPHEN}, GLYPHS);
+            const std::vector<std::byte> delta = testing::single_format1({HYPHEN}, GLYPHS);
             CHECK(refusal(one_lookup(GSUB_SINGLE, delta)).find("does not have") != std::string::npos);
         }
         SUBCASE("a chained rule without input") {
-            std::vector<std::byte> subtable = editor_test::chain_format3({}, {{HYPHEN}}, {}, {});
+            std::vector<std::byte> subtable = testing::chain_format3({}, {{HYPHEN}}, {}, {});
             write_u16(subtable, 4, 0);  // inputGlyphCount, after the format and an empty backtrack
             CHECK(refusal(one_lookup(GSUB_CHAINED_CONTEXT, subtable)).find("without input") != std::string::npos);
         }
         SUBCASE("a lookup record past the end of its rule's input") {
-            const std::vector<std::byte> subtable = editor_test::chain_format3({}, {{HYPHEN}}, {}, {{1, 0}});
+            const std::vector<std::byte> subtable = testing::chain_format3({}, {{HYPHEN}}, {}, {{1, 0}});
             CHECK(refusal(one_lookup(GSUB_CHAINED_CONTEXT, subtable)).find("past the end") != std::string::npos);
         }
         SUBCASE("a lookup record naming a lookup the table does not have") {
-            const std::vector<std::byte> subtable = editor_test::chain_format3({}, {{HYPHEN}}, {}, {{0, 7}});
+            const std::vector<std::byte> subtable = testing::chain_format3({}, {{HYPHEN}}, {}, {{0, 7}});
             CHECK(refusal(one_lookup(GSUB_CHAINED_CONTEXT, subtable)).find("does not have") != std::string::npos);
         }
         SUBCASE("a chained rule whose records run past the table") {
             // An empty rule: its set at 8 (format, coverage, one set), the rule at 12, its record count at 18.
-            std::vector<std::byte> subtable = editor_test::chain_format1({HYPHEN}, {{editor_test::test_chain_rule{}}});
+            std::vector<std::byte> subtable = testing::chain_format1({HYPHEN}, {{testing::test_chain_rule{}}});
             REQUIRE(read_u16(subtable, 18) == 0);
             write_u16(subtable, 18, 0xFFFF);
             const std::string message = refusal(one_lookup(GSUB_CHAINED_CONTEXT, subtable));
             CHECK(message.find("chained rule that lies outside the table") != std::string::npos);
         }
         SUBCASE("a chained rule set outside the table") {
-            std::vector<std::byte> subtable = editor_test::chain_format1({HYPHEN}, {{editor_test::test_chain_rule{}}});
+            std::vector<std::byte> subtable = testing::chain_format1({HYPHEN}, {{testing::test_chain_rule{}}});
             write_u16(subtable, 6, 0xFFF0);   // the offset of the only rule set
             CHECK(refusal(one_lookup(GSUB_CHAINED_CONTEXT, subtable)).find("outside") != std::string::npos);
         }
         SUBCASE("a damaged class definition") {
-            editor_test::test_class_definition classes = {};
+            testing::test_class_definition classes = {};
             classes.format = 7;
             const std::vector<std::byte> subtable =
-              editor_test::chain_format2({HYPHEN}, classes, classes, classes, {{}});
+              testing::chain_format2({HYPHEN}, classes, classes, classes, {{}});
             CHECK(refusal(one_lookup(GSUB_CHAINED_CONTEXT, subtable)).find("class") != std::string::npos);
         }
         SUBCASE("an extension that wraps another extension") {
-            editor_test::test_gsub table = editor_test::make_standard_calt();
-            const usize lookup = lookup_offset(editor_test::build_gsub(table), 5);
-            std::vector<std::byte> gsub = editor_test::build_gsub(table);
+            testing::test_gsub table = testing::make_standard_calt();
+            const usize lookup = lookup_offset(testing::build_gsub(table), 5);
+            std::vector<std::byte> gsub = testing::build_gsub(table);
             const usize extension = lookup + read_u16(gsub, lookup + 6);
             write_u16(gsub, extension + 2, GSUB_EXTENSION);
             CHECK(refusal(gsub).find("extension") != std::string::npos);
         }
         SUBCASE("extension subtables that wrap different lookup types") {
-            editor_test::test_gsub table = {};
-            editor_test::test_lookup lookup = {};
+            testing::test_gsub table = {};
+            testing::test_lookup lookup = {};
             lookup.viaExtension = true;
-            lookup.subtables = {editor_test::single_format1({HYPHEN}, 1), editor_test::single_format1({EQUAL}, 1)};
+            lookup.subtables = {testing::single_format1({HYPHEN}, 1), testing::single_format1({EQUAL}, 1)};
             table.lookups = {lookup};
             table.featureLookups = {0};
-            std::vector<std::byte> gsub = editor_test::build_gsub(table);
+            std::vector<std::byte> gsub = testing::build_gsub(table);
             const usize start = lookup_offset(gsub, 0);
             const usize second = start + read_u16(gsub, start + 8);
             write_u16(gsub, second + 2, GSUB_CHAINED_CONTEXT);
             CHECK(refusal(gsub).find("different lookup types") != std::string::npos);
         }
         SUBCASE("a damaged GDEF table") {
-            std::vector<std::byte> gdef = editor_test::build_gdef();
+            std::vector<std::byte> gdef = testing::build_gdef();
             write_u16(gdef, 12, 5);     // the glyph class definition's format
             CHECK(refusal(standard, gdef).find("GDEF") != std::string::npos);
             CHECK(refusal(standard, std::vector<std::byte>(4)).find("GDEF") != std::string::npos);
@@ -658,13 +662,13 @@ TEST_SUITE("editor/kit/text/glyph_substitution") {
     }
 
     TEST_CASE("glyph_substitution - a font without glyphs is refused") {
-        const std::vector<std::byte> gsub = editor_test::build_gsub(editor_test::make_standard_calt());
+        const std::vector<std::byte> gsub = testing::build_gsub(testing::make_standard_calt());
         const core::result<glyph_substitution> loaded = glyph_substitution::load(gsub, {}, 0, CALT);
         CONJURE_CHECK_ERROR(loaded, core::error_code::INVALID_ARGUMENT);
     }
 
     TEST_CASE("glyph_substitution - moves keep the compiled lookups") {
-        glyph_substitution first = load_ok(editor_test::build_gsub(editor_test::make_standard_calt()));
+        glyph_substitution first = load_ok(testing::build_gsub(testing::make_standard_calt()));
         glyph_substitution second = std::move(first);
         CHECK(replay(second, {HYPHEN, GREATER}) == std::vector<u16>{LIG, HYPHEN_GREATER_LIGA});
         glyph_substitution third = {};

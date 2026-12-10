@@ -49,7 +49,7 @@ def page_title(page: pathlib.Path, fallback: str) -> str:
 
 
 def module_title(module: str) -> str:
-    return {"ecs": "ECS", "rhi": "RHI"}.get(module, module.replace("_", " ").title())
+    return {"ecs": "ECS", "rhi": "RHI", "ui": "UI"}.get(module, module.replace("_", " ").title())
 
 
 def prune_empty_sections(text: str) -> str:

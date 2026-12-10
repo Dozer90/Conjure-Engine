@@ -265,7 +265,7 @@ namespace {
     /// One kit frame of 'kit' in the context of 'scope', as kit_test_frame::frame runs it: for a kit context that
     /// outlives the ImGui contexts it draws in.
     /// </summary>
-    void kit_frame(ui::imgui_frame_scope &scope, kit_context &kit, const std::function<void()> &body) {
+    void kit_frame(editor::ui::imgui_frame_scope &scope, kit_context &kit, const std::function<void()> &body) {
         scope.begin_frame();
         kit.begin_frame();
         const math::vec2 size = scope.display_size();
@@ -2341,7 +2341,7 @@ TEST_SUITE("editor/kit/fields") {
         edit_log log = {};
         u32 id = 0;
         const rect bounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(200.0f, 22.0f));
-        const auto draw = [&](ui::imgui_frame_scope &scope) {
+        const auto draw = [&](editor::ui::imgui_frame_scope &scope) {
             kit_frame(scope, kit, [&] {
                 id = field_id("name");
                 log.add(text_field("name", value, {}, bounds));
@@ -2349,7 +2349,7 @@ TEST_SUITE("editor/kit/fields") {
         };
         const ImGuiContext *first = nullptr;
         {
-            ui::imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+            editor::ui::imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
             first = scope.context();
             kit.apply_theme(kit_test::builtin("Midnight"));
             draw(scope);
@@ -2368,7 +2368,7 @@ TEST_SUITE("editor/kit/fields") {
 
         // A new context at the very same address is another context: the old edit's text is never committed into
         // the field that has its id there, which paints its value and starts nothing.
-        ui::imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor::ui::imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         REQUIRE(scope.context() == first);
         kit.apply_theme(kit_test::builtin("Midnight"));
         draw(scope);

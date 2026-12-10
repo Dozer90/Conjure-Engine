@@ -110,7 +110,7 @@ TEST_SUITE("editor/kit/kit_context") {
         // Release-like builds compile the body out (an early return there is unreachable code, C4702 as an error).
         if constexpr (CONJURE_DEBUG != 0) {
             testing::log_capture log;
-            ui::imgui_frame_scope scope;
+            editor::ui::imgui_frame_scope scope;
             kit_context kit;
             const current_kit_scope current(kit);
             kit.set_canary_enabled(true);
@@ -162,7 +162,7 @@ TEST_SUITE("editor/kit/kit_context") {
         CHECK(*kit.applied_theme() == autumn);
         CHECK(kit.ui_scale() == 1.5f);
 
-        ui::imgui_frame_scope scope;
+        editor::ui::imgui_frame_scope scope;
         kit.set_stock_style(stock_style::COMPAT);
         kit.apply_theme(autumn);
         const ImGuiStyle &style = ImGui::GetStyle();
@@ -178,7 +178,7 @@ TEST_SUITE("editor/kit/kit_context") {
     }
 
     TEST_CASE("kit_context - the global ImGui style keeps the theme's own scale while the tokens take the UI scale") {
-        ui::imgui_frame_scope scope;
+        editor::ui::imgui_frame_scope scope;
         kit_context kit;
         const ImGuiStyle defaults = ImGuiStyle();
         const ImGuiStyle &style = ImGui::GetStyle();
@@ -434,7 +434,7 @@ TEST_SUITE("editor/kit/kit_context") {
     }
 
     TEST_CASE("apply_stock_style - metrics from a fresh style: density, rounding, square tabs, 6 px scrollbars") {
-        ui::imgui_frame_scope scope;
+        editor::ui::imgui_frame_scope scope;
         const theme &midnight = kit_test::builtin("Midnight");
         ImGuiStyle style = ImGuiStyle();
         apply_stock_style(midnight, 1.0f, stock_style::COMPAT, style);
@@ -477,7 +477,7 @@ TEST_SUITE("editor/kit/kit_context") {
     }
 
     TEST_CASE("kit_context - set_stock_style rewrites the style once a theme was applied") {
-        ui::imgui_frame_scope scope;
+        editor::ui::imgui_frame_scope scope;
         kit_context kit;
         kit.set_stock_style(stock_style::CANARY);
         CHECK(kit.stock() == stock_style::CANARY);

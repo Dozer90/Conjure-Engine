@@ -1,14 +1,17 @@
 #include "editor/kit/text/code_ligatures.h"
 
-#include "editor/kit/text/byte_reader.h"
-
 #include "conjure/core/string_utils.h"
+#include "conjure/text/byte_reader.h"
 
 #include <algorithm>
 #include <format>
 #include <utility>
 
 namespace conjure::editor::kit::text {
+
+    using conjure::text::NO_GLYPH;
+    using conjure::text::opentype_font;
+    using conjure::text::opentype_tag;
 
     namespace {
         constexpr u32 FEATURE_CONTEXTUAL_ALTERNATES = opentype_tag("calt");

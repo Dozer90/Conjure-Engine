@@ -1,0 +1,210 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/truetype_builder.h"
+
+#include "conjure/core/types.h"
+
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
+// truetype_builder.h (docs/design/19_ui_system.md 21.1): the hand-built test font moved from the kit's typography
+// tests. The hashes pinned here are the ones the kit's builder gave before the move, so the fonts every kit test reads
+// kept their bytes; the outline glyphs and the 'kern' table are opt-in and checked by reading the tables back.
+
+using namespace conjure;
+using namespace conjure::testing;
+
+namespace {
+    /// <summary>
+    /// FNV-1a over the bytes.
+    /// </summary>
+    u64 fnv1a(const std::vector<std::byte> &bytes) {
+        u64 hash = 0xCBF29CE484222325ull;
+        for (const std::byte value : bytes) {
+            hash ^= static_cast<u64>(value);
+            hash *= 0x100000001B3ull;
+        }
+        return hash;
+    }
+
+    u32 read_u16(const std::vector<std::byte> &bytes, usize offset) {
+        REQUIRE(offset + 2 <= bytes.size());
+        return (static_cast<u32>(bytes[offset]) << 8) | static_cast<u32>(bytes[offset + 1]);
+    }
+
+    i32 read_i16(const std::vector<std::byte> &bytes, usize offset) {
+        const u32 value = read_u16(bytes, offset);
+        return value >= 0x8000u ? static_cast<i32>(value) - 0x10000 : static_cast<i32>(value);
+    }
+
+    u32 read_u32(const std::vector<std::byte> &bytes, usize offset) {
+        return (read_u16(bytes, offset) << 16) | read_u16(bytes, offset + 2);
+    }
+
+    /// <summary>
+    /// A table's place in the font, from the table directory; length 0 when the font has no such table.
+    /// </summary>
+    struct table_place {
+        usize offset = 0;
+        usize length = 0;
+    };
+
+    table_place find_table(const std::vector<std::byte> &font, std::string_view tag) {
+        const u32 count = read_u16(font, 4);
+        for (u32 index = 0; index < count; ++index) {
+            const usize record = 12 + static_cast<usize>(index) * 16;
+            REQUIRE(record + 16 <= font.size());
+            const std::string_view name(reinterpret_cast<const char *>(font.data() + record), 4);
+            if (name == tag) {
+                return table_place{read_u32(font, record + 8), read_u32(font, record + 12)};
+            }
+        }
+        return {};
+    }
+
+    /// <summary>
+    /// Where a glyph's outline starts in the font (long loca offsets, as the builder writes them).
+    /// </summary>
+    usize glyph_offset(const std::vector<std::byte> &font, u16 glyph) {
+        const table_place loca = find_table(font, "loca");
+        const table_place glyf = find_table(font, "glyf");
+        REQUIRE(loca.length >= (static_cast<usize>(glyph) + 1) * 4);
+        return glyf.offset + read_u32(font, loca.offset + static_cast<usize>(glyph) * 4);
+    }
+}
+
+TEST_SUITE("testing/truetype_builder") {
+    TEST_CASE("make_ligature_font - the default font keeps the bytes it had in the kit's tests") {
+        const std::vector<std::byte> font = make_ligature_font();
+        CHECK(font.size() == 1600);
+        CHECK(fnv1a(font) == 0x27D3800EE96DCEF9ull);
+        CHECK(find_table(font, "kern").length == 0);
+        CHECK(read_u16(font, find_table(font, "maxp").offset + 4) == glyph_id(ligature_glyph::COUNT));
+    }
+
+    TEST_CASE("make_ligature_font - every option the kit's tests use keeps its bytes") {
+        ligature_font_options extras = {};
+        extras.extraGlyphs = 3;
+        extras.extraGlyphsInked = true;
+        extras.tildeGlyph = 5;
+        extras.zeroSearchFields = true;
+        CHECK(fnv1a(make_ligature_font(extras)) == 0xD605671695CDD38Bull);
+
+        ligature_font_options bare = {};
+        bare.withGsub = false;
+        bare.withGdef = false;
+        bare.equalGlyphArrayDelta = 2;
+        CHECK(fnv1a(make_ligature_font(bare)) == 0x03311C3CE4CD4ABEull);
+
+        ligature_font_options wide = {};
+        wide.calt.wideAlternate = true;
+        CHECK(fnv1a(make_ligature_font(wide)) == 0x8B9C3BF3ED519743ull);
+
+        std::vector<std::byte> moved = make_ligature_font();
+        set_glyph_box(moved, 3, -50, 0, 400, 700);
+        CHECK(fnv1a(moved) == 0x8B1D258B4CA2C69Cull);
+    }
+
+    TEST_CASE("build_gsub - the standard calt, the generations chain and GDEF keep their bytes") {
+        standard_calt_options options = {};
+        options.wideAlternate = true;
+        options.unsupportedLookup = true;
+        CHECK(fnv1a(build_gsub(make_standard_calt(options))) == 0x5EF067408C073BF6ull);
+        CHECK(fnv1a(build_chained_generations_gsub(5)) == 0xF71D56CA92720E0Aull);
+        CHECK(fnv1a(build_gdef()) == 0xA2E7A60E32801365ull);
+    }
+
+    TEST_CASE("make_ligature_font - outline glyphs follow the named and extra ones: a ring with a hole, a triangle") {
+        ligature_font_options options = {};
+        options.extraGlyphs = 2;
+        options.outlineGlyphs = true;
+        const std::vector<std::byte> font = make_ligature_font(options);
+        const u16 ring = outline_glyph_id(options, outline_glyph::RING);
+        const u16 triangle = outline_glyph_id(options, outline_glyph::TRIANGLE);
+        CHECK(ring == glyph_id(ligature_glyph::COUNT) + 2);
+        CHECK(triangle == ring + 1);
+        CHECK(read_u16(font, find_table(font, "maxp").offset + 4) == triangle + 1u);
+
+        // The ring: two contours of eight points, ending at points 7 and 15, on-curve and control points alternating.
+        const usize ringAt = glyph_offset(font, ring);
+        CHECK(read_i16(font, ringAt) == 2);
+        CHECK(read_i16(font, ringAt + 2) == 50);         // xMin
+        CHECK(read_i16(font, ringAt + 4) == 50);         // yMin
+        CHECK(read_i16(font, ringAt + 6) == 550);        // xMax
+        CHECK(read_i16(font, ringAt + 8) == 550);        // yMax
+        CHECK(read_u16(font, ringAt + 10) == 7);
+        CHECK(read_u16(font, ringAt + 12) == 15);
+        CHECK(read_u16(font, ringAt + 14) == 0);         // no instructions
+        for (usize point = 0; point < 16; ++point) {
+            CAPTURE(point);
+            CHECK(static_cast<u32>(font[ringAt + 16 + point]) == (point % 2 == 0 ? 1u : 0u));
+        }
+
+        // The triangle: one contour of three on-curve points.
+        const usize triangleAt = glyph_offset(font, triangle);
+        CHECK(read_i16(font, triangleAt) == 1);
+        CHECK(read_u16(font, triangleAt + 10) == 2);
+        CHECK(glyph_offset(font, triangle + 1) - triangleAt == 10 + 2 + 2 + 3 + 3 * 2 * 2);
+
+        // Both one cell wide in hmtx, bearings at their left edges.
+        const usize hmtx = find_table(font, "hmtx").offset;
+        CHECK(read_u16(font, hmtx + static_cast<usize>(ring) * 4) == LIGATURE_FONT_CELL);
+        CHECK(read_i16(font, hmtx + static_cast<usize>(ring) * 4 + 2) == 50);
+        CHECK(read_i16(font, hmtx + static_cast<usize>(triangle) * 4 + 2) == 100);
+
+        ligature_font_options alone = {};
+        alone.outlineGlyphs = true;
+        CHECK(fnv1a(make_ligature_font(alone)) == 0x0EBC0789A118BCF9ull);
+    }
+
+    TEST_CASE("build_kern - a version 0 table with one format 0 subtable, its pairs sorted") {
+        const std::vector<std::byte> table = build_kern({{9, 7, -40}, {7, 9, -80}, {8, 8, 20}});
+        REQUIRE(table.size() == 4 + 14 + 3 * 6);
+        CHECK(read_u16(table, 0) == 0);              // version
+        CHECK(read_u16(table, 2) == 1);              // nTables
+        CHECK(read_u16(table, 6) == 14 + 3 * 6);     // subtable length
+        CHECK(read_u16(table, 8) == 0x0001);         // horizontal, format 0
+        CHECK(read_u16(table, 10) == 3);             // nPairs
+        CHECK(read_u16(table, 12) == 12);            // searchRange: 2 pairs of 6 bytes
+        CHECK(read_u16(table, 14) == 1);             // entrySelector
+        CHECK(read_u16(table, 16) == 6);             // rangeShift
+        CHECK(read_u16(table, 18) == 7);
+        CHECK(read_u16(table, 20) == 9);
+        CHECK(read_i16(table, 22) == -80);
+        CHECK(read_u16(table, 24) == 8);
+        CHECK(read_u16(table, 30) == 9);
+        CHECK(read_i16(table, 34) == -40);
+
+        const std::vector<std::byte> empty = build_kern({});
+        CHECK(empty.size() == 18);
+        CHECK(read_u16(empty, 12) == 0);
+        CHECK(read_u16(empty, 16) == 0);
+    }
+
+    TEST_CASE("make_ligature_font - kernPairs adds a 'kern' table of them, other tables unchanged") {
+        ligature_font_options options = {};
+        options.outlineGlyphs = true;
+        options.kernPairs = standard_kern_pairs(options);
+        REQUIRE(options.kernPairs.size() == 4);
+        CHECK(options.kernPairs.back().left == outline_glyph_id(options, outline_glyph::TRIANGLE));
+        const std::vector<std::byte> font = make_ligature_font(options);
+        const table_place kern = find_table(font, "kern");
+        REQUIRE(kern.length == 4 + 14 + 4 * 6);
+        CHECK(read_u16(font, kern.offset + 10) == 4);
+        CHECK(read_u16(font, kern.offset + 12) == 24);
+        CHECK(read_u16(font, kern.offset + 14) == 2);
+        CHECK(read_u16(font, kern.offset + 16) == 0);
+        CHECK(fnv1a(font) == 0xE080F39B22A89D62ull);
+
+        // Without outline glyphs the standard pairs leave out the triangle's.
+        ligature_font_options plain = {};
+        plain.kernPairs = standard_kern_pairs(plain);
+        CHECK(plain.kernPairs.size() == 3);
+        const std::vector<std::byte> plainFont = make_ligature_font(plain);
+        CHECK(fnv1a(plainFont) == 0x0E1F512C1B907FADull);
+        const table_place glyf = find_table(plainFont, "glyf");
+        const std::vector<std::byte> unkerned = make_ligature_font();
+        CHECK(glyf.length == find_table(unkerned, "glyf").length);
+    }
+}

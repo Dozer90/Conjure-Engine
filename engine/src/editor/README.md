@@ -41,9 +41,10 @@ kit/                   the widget kit: tokens, layout, record, paint, widget, in
                        mesher), edit_session, widget_look and shaded_line (private), typography (private),
                        imgui_test_hooks and item_probe (the hooks archive), builtin_icon_data.h (implemented by the
                        generated builtin_icon_data.cpp)
-kit/text/              the typography's font files and their checks (font_loader), opentype_font, the GSUB replay
-                       (glyph_substitution), code_ligatures, ligature_atlas, shaped_run_cache, baked_characters,
-                       byte_reader
+kit/text/              the typography's font files (font_loader: conjure_text's check_font_data plus the
+                       BAKED_CHARACTERS rule), the GSUB replay (glyph_substitution), code_ligatures, ligature_atlas,
+                       shaped_run_cache, baked_characters; the sfnt reader (opentype_font, byte_reader) and the
+                       font check now live in conjure_text (conjure/text/)
 kit/icons/             the built-in icons (*.svg) and embed_builtin_icons.cmake, which embeds them at build time
 ui/                    editor_layer, editor_workspace (+ editor_workspace_layout.cpp: the layout file and the
                        default layout; editor_workspace_menus.cpp: menus, shortcuts, dialogs, the unsaved-changes

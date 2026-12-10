@@ -119,7 +119,7 @@
         "tests/rhi/test_null_device.cpp": "the null device and its swapchain are reachable only as NVRHI interfaces through device::native_device() and swapchain::back_buffer(), so NVRHI is the API under test (02_renderer.md R15, R17)",
         "tests/rhi/test_null_swapchain.cpp": "the null device and its swapchain are reachable only as NVRHI interfaces through device::native_device() and swapchain::back_buffer(), so NVRHI is the API under test (02_renderer.md R15, R17)",
         "tests/rhi/test_swapchain.cpp": "the null device and its swapchain are reachable only as NVRHI interfaces through device::native_device() and swapchain::back_buffer(), so NVRHI is the API under test (02_renderer.md R15, R17)",
-        "tests/support/engine/src/soft_raster.cpp": "the CPU rasteriser of Dear ImGui's draw data (04b_editor_widget_kit.md 3.16.10): ImGui's draw lists are its input",
-        "tests/support/tests/engine/test_soft_raster.cpp": "the CPU rasteriser of Dear ImGui's draw data (04b_editor_widget_kit.md 3.16.10): the test feeds it real ImGui frames and draw data built by hand"
+        "tests/support/engine/src/soft_raster_imgui.cpp": "soft_raster's ImGui entry (04b_editor_widget_kit.md 3.16.10, 19_ui_system.md 13.5): it flattens Dear ImGui's draw data into the core's raster_draw_list, so ImGui's draw lists are its input",
+        "tests/support/tests/engine/test_soft_raster_imgui.cpp": "soft_raster's ImGui entry (04b_editor_widget_kit.md 3.16.10): the test feeds it real ImGui frames and draw data built by hand, and checks it gives the bytes the core gives"
     }
 }

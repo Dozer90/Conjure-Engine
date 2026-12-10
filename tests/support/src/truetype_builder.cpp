@@ -1,12 +1,16 @@
 #include "conjure/testing/doctest.h"
 
-#include "kit/text/ligature_test_font.h"
+#include "conjure/testing/truetype_builder.h"
 
 #include <algorithm>
 #include <array>
 #include <string>
+#include <tuple>
 
 using namespace conjure;
+
+// The hand-built test font (truetype_builder.h), moved from the kit's typography tests; written from the public
+// OpenType specification.
 
 namespace {
 
@@ -70,7 +74,7 @@ namespace {
             }
     };
 
-    void write_rule(byte_writer &out, const editor_test::test_chain_rule &rule) {
+    void write_rule(byte_writer &out, const testing::test_chain_rule &rule) {
         (void) out.u16(static_cast<u32>(rule.backtrack.size()));
         for (const u16 value : rule.backtrack) {
             (void) out.u16(value);
@@ -84,7 +88,7 @@ namespace {
             (void) out.u16(value);
         }
         (void) out.u16(static_cast<u32>(rule.records.size()));
-        for (const editor_test::test_record &record : rule.records) {
+        for (const testing::test_record &record : rule.records) {
             (void) out.u16(record.sequence);
             (void) out.u16(record.lookup);
         }
@@ -96,7 +100,7 @@ namespace {
     void write_rule_sets(
       byte_writer &out,
       const std::vector<usize> &setPatches,
-      const std::vector<std::vector<editor_test::test_chain_rule>> &sets
+      const std::vector<std::vector<testing::test_chain_rule>> &sets
     ) {
         for (usize set = 0; set < sets.size(); ++set) {
             if (sets[set].empty()) {
@@ -116,7 +120,7 @@ namespace {
         }
     }
 
-    [[nodiscard]] std::vector<std::byte> class_definition(const editor_test::test_class_definition &definition) {
+    [[nodiscard]] std::vector<std::byte> class_definition(const testing::test_class_definition &definition) {
         byte_writer out = {};
         (void) out.u16(definition.format);
         if (definition.format == 1) {
@@ -128,7 +132,7 @@ namespace {
             return out.take();
         }
         (void) out.u16(static_cast<u32>(definition.ranges.size()));
-        for (const editor_test::test_class_range &range : definition.ranges) {
+        for (const testing::test_class_range &range : definition.ranges) {
             (void) out.u16(range.first);
             (void) out.u16(range.last);
             (void) out.u16(range.value);
@@ -158,6 +162,98 @@ namespace {
         }
     }
 
+    /// <summary>
+    /// One point of a glyph contour: font units, on the curve or a quadratic control point.
+    /// </summary>
+    struct outline_point {
+        i32 x = 0;
+        i32 y = 0;
+        bool onCurve = true;
+    };
+
+    /// <summary>
+    /// A simple glyph of several contours (TrueType: outer contours clockwise, holes counter-clockwise), every
+    /// coordinate a signed 16-bit delta.
+    /// </summary>
+    void put_contours(byte_writer &glyf, const std::vector<std::vector<outline_point>> &contours) {
+        i32 left = 0;
+        i32 bottom = 0;
+        i32 right = 0;
+        i32 top = 0;
+        bool first = true;
+        for (const std::vector<outline_point> &contour : contours) {
+            for (const outline_point &point : contour) {
+                left = first ? point.x : std::min(left, point.x);
+                bottom = first ? point.y : std::min(bottom, point.y);
+                right = first ? point.x : std::max(right, point.x);
+                top = first ? point.y : std::max(top, point.y);
+                first = false;
+            }
+        }
+        (void) glyf.i16(static_cast<i32>(contours.size()));
+        (void) glyf.i16(left);
+        (void) glyf.i16(bottom);
+        (void) glyf.i16(right);
+        (void) glyf.i16(top);
+        u32 lastPoint = 0;
+        for (const std::vector<outline_point> &contour : contours) {
+            lastPoint += static_cast<u32>(contour.size());
+            (void) glyf.u16(lastPoint - 1);     // endPtsOfContours
+        }
+        (void) glyf.u16(0);                     // instructionLength
+        for (const std::vector<outline_point> &contour : contours) {
+            for (const outline_point &point : contour) {
+                glyf.bytes({point.onCurve ? std::byte{0x01} : std::byte{0x00}});
+            }
+        }
+        i32 previous = 0;
+        for (const std::vector<outline_point> &contour : contours) {
+            for (const outline_point &point : contour) {
+                (void) glyf.i16(point.x - previous);
+                previous = point.x;
+            }
+        }
+        previous = 0;
+        for (const std::vector<outline_point> &contour : contours) {
+            for (const outline_point &point : contour) {
+                (void) glyf.i16(point.y - previous);
+                previous = point.y;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The contours of an outline glyph: the ring's outer contour clockwise and its hole counter-clockwise, each four
+    /// on-curve points with a quadratic control point between them; the triangle clockwise.
+    /// </summary>
+    [[nodiscard]] std::vector<std::vector<outline_point>> outline_contours(testing::outline_glyph glyph) {
+        if (glyph == testing::outline_glyph::TRIANGLE) {
+            return {{{100, 600, true}, {500, 600, true}, {300, 0, true}}};
+        }
+        return {
+            {
+              {300, 50, true},
+              {50, 50, false},
+              {50, 300, true},
+              {50, 550, false},
+              {300, 550, true},
+              {550, 550, false},
+              {550, 300, true},
+              {550, 50, false},
+            },
+            {
+              {300, 150, true},
+              {450, 150, false},
+              {450, 300, true},
+              {450, 450, false},
+              {300, 450, true},
+              {150, 450, false},
+              {150, 300, true},
+              {150, 150, false},
+            },
+        };
+    }
+
     struct character_glyph {
         u16 character = 0;
         u16 glyph = 0;
@@ -168,13 +264,13 @@ namespace {
         i32 bottom = 0;
         i32 right = 0;
         i32 top = 0;
-        u16 advance = editor_test::LIGATURE_FONT_CELL;
+        u16 advance = testing::LIGATURE_FONT_CELL;
         bool empty = false;
     };
 
     [[nodiscard]] glyph_shape shape_of(u16 glyph, bool extraInked) {
-        using editor_test::ligature_glyph;
-        const ligature_glyph named = glyph < editor_test::glyph_id(ligature_glyph::COUNT)
+        using testing::ligature_glyph;
+        const ligature_glyph named = glyph < testing::glyph_id(ligature_glyph::COUNT)
           ? static_cast<ligature_glyph>(glyph)
           : ligature_glyph::COUNT;
         switch (named) {
@@ -182,23 +278,23 @@ namespace {
                 if (extraInked) {
                     break;
                 }
-                return glyph_shape{0, 0, 0, 0, editor_test::LIGATURE_FONT_CELL, true};
+                return glyph_shape{0, 0, 0, 0, testing::LIGATURE_FONT_CELL, true};
             case ligature_glyph::SPACE:
             case ligature_glyph::LIG:
-                return glyph_shape{0, 0, 0, 0, editor_test::LIGATURE_FONT_CELL, true};
+                return glyph_shape{0, 0, 0, 0, testing::LIGATURE_FONT_CELL, true};
             case ligature_glyph::HYPHEN_GREATER_LIGA:
             case ligature_glyph::EQUAL_EQUAL_LIGA:
             case ligature_glyph::EXCLAM_EQUAL_LIGA:
                 // Ink across the previous cell: a negative bearing, as Fira Code's ligature glyphs have.
-                return glyph_shape{-500, 100, 500, 500, editor_test::LIGATURE_FONT_CELL, false};
+                return glyph_shape{-500, 100, 500, 500, testing::LIGATURE_FONT_CELL, false};
             case ligature_glyph::BAD_WIDE:
-                return glyph_shape{100, 0, 1100, 600, static_cast<u16>(editor_test::LIGATURE_FONT_CELL * 2), false};
+                return glyph_shape{100, 0, 1100, 600, static_cast<u16>(testing::LIGATURE_FONT_CELL * 2), false};
             case ligature_glyph::MARK:
-                return glyph_shape{200, 650, 400, 750, editor_test::LIGATURE_FONT_CELL, false};
+                return glyph_shape{200, 650, 400, 750, testing::LIGATURE_FONT_CELL, false};
             default:
                 break;
         }
-        return glyph_shape{100, 0, 500, 600, editor_test::LIGATURE_FONT_CELL, false};
+        return glyph_shape{100, 0, 500, 600, testing::LIGATURE_FONT_CELL, false};
     }
 
     [[nodiscard]] u32 checksum(const std::vector<std::byte> &data) {
@@ -214,8 +310,8 @@ namespace {
         return sum;
     }
 
-    using editor_test::glyph_id;
-    using editor_test::ligature_glyph;
+    using testing::glyph_id;
+    using testing::ligature_glyph;
 
     constexpr u16 NOTDEF = glyph_id(ligature_glyph::NOTDEF);
     constexpr u16 SPACE = glyph_id(ligature_glyph::SPACE);
@@ -237,7 +333,7 @@ namespace {
     constexpr u16 NAMED_GLYPHS = glyph_id(ligature_glyph::COUNT);
 }
 
-namespace editor_test {
+namespace conjure::testing {
 
     /*===========================================================================*/
     /*===========================================================================*/
@@ -578,18 +674,67 @@ namespace editor_test {
         return build_gsub(table);
     }
 
+    std::vector<std::byte> build_kern(const std::vector<kern_pair> &pairs) {
+        std::vector<kern_pair> sorted = pairs;
+        std::stable_sort(sorted.begin(), sorted.end(), [](const kern_pair &a, const kern_pair &b) {
+            return std::tie(a.left, a.right) < std::tie(b.left, b.right);
+        });
+        const u32 count = static_cast<u32>(sorted.size());
+        u32 searchPairs = 1;
+        u32 entrySelector = 0;
+        while (searchPairs * 2 <= count) {
+            searchPairs *= 2;
+            ++entrySelector;
+        }
+        constexpr u32 PAIR_SIZE = 6;
+        byte_writer out = {};
+        (void) out.u16(0);                              // version
+        (void) out.u16(1);                              // nTables
+        (void) out.u16(0);                              // subtable version
+        (void) out.u16(14 + count * PAIR_SIZE);         // length: the 14-byte header, then the pairs
+        (void) out.u16(0x0001);                         // coverage: horizontal, format 0
+        (void) out.u16(count);                          // nPairs
+        (void) out.u16(count == 0 ? 0 : searchPairs * PAIR_SIZE);                       // searchRange
+        (void) out.u16(count == 0 ? 0 : entrySelector);                                 // entrySelector
+        (void) out.u16(count == 0 ? 0 : (count - searchPairs) * PAIR_SIZE);             // rangeShift
+        for (const kern_pair &pair : sorted) {
+            (void) out.u16(pair.left);
+            (void) out.u16(pair.right);
+            (void) out.i16(pair.value);
+        }
+        return out.take();
+    }
+
+    std::vector<kern_pair> standard_kern_pairs(const ligature_font_options &options) {
+        std::vector<kern_pair> pairs = {
+            {LETTER_A, LETTER_X, -80},
+            {LETTER_X, LETTER_A, -40},
+            {DIGIT_ZERO, DIGIT_ZERO, 20},
+        };
+        if (options.outlineGlyphs) {
+            pairs.push_back(kern_pair{outline_glyph_id(options, outline_glyph::TRIANGLE), LETTER_A, -60});
+        }
+        return pairs;
+    }
+
     /*===========================================================================*/
     /*===========================================================================*/
     // The font
 
     std::vector<std::byte> make_ligature_font(const ligature_font_options &options) {
-        const u32 glyphCount = static_cast<u32>(NAMED_GLYPHS) + options.extraGlyphs;
+        const u32 boxGlyphs = static_cast<u32>(NAMED_GLYPHS) + options.extraGlyphs;
+        const u32 outlineCount = options.outlineGlyphs ? static_cast<u32>(outline_glyph::COUNT) : 0u;
+        const u32 glyphCount = boxGlyphs + outlineCount;
 
         // Long glyph locations, so every glyph may be any number of bytes.
         byte_writer glyf = {};
         byte_writer loca = {};
         for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
             (void) loca.u32v(static_cast<u32>(glyf.size()));
+            if (glyph >= boxGlyphs) {
+                put_contours(glyf, outline_contours(static_cast<outline_glyph>(glyph - boxGlyphs)));
+                continue;
+            }
             const glyph_shape shape = shape_of(static_cast<u16>(glyph), options.extraGlyphsInked);
             if (!shape.empty) {
                 put_box(glyf, shape.left, shape.bottom, shape.right, shape.top);
@@ -637,6 +782,13 @@ namespace editor_test {
 
         byte_writer hmtx = {};
         for (u32 glyph = 0; glyph < glyphCount; ++glyph) {
+            if (glyph >= boxGlyphs) {
+                // Both outline glyphs are one cell wide; the bearing is the outline's left edge.
+                const bool triangle = static_cast<outline_glyph>(glyph - boxGlyphs) == outline_glyph::TRIANGLE;
+                (void) hmtx.u16(LIGATURE_FONT_CELL);
+                (void) hmtx.i16(triangle ? 100 : 50);
+                continue;
+            }
             const glyph_shape shape = shape_of(static_cast<u16>(glyph), options.extraGlyphsInked);
             (void) hmtx.u16(shape.advance);
             (void) hmtx.i16(shape.left);
@@ -659,10 +811,18 @@ namespace editor_test {
             {0x61, LETTER_A},
             {0x78, LETTER_X},
         };
+        if (options.outlineGlyphs) {
+            mapping.push_back(character_glyph{0x6F, outline_glyph_id(options, outline_glyph::RING)});
+            mapping.push_back(character_glyph{0x76, outline_glyph_id(options, outline_glyph::TRIANGLE)});
+        }
         if (options.tildeGlyph != 0) {
             mapping.push_back(character_glyph{0x7E, options.tildeGlyph});
         }
         mapping.push_back(character_glyph{0x301, MARK});
+        // Format 4 segments run in character order; the default mapping already does, so its bytes stay.
+        std::stable_sort(mapping.begin(), mapping.end(), [](const character_glyph &a, const character_glyph &b) {
+            return a.character < b.character;
+        });
         const u32 segments = static_cast<u32>(mapping.size()) + 1;
         u32 searchPower = 1;
         u32 entrySelector = 0;
@@ -727,6 +887,9 @@ namespace editor_test {
         tables.emplace_back("head", head.take());
         tables.emplace_back("hhea", hhea.take());
         tables.emplace_back("hmtx", hmtx.take());
+        if (!options.kernPairs.empty()) {
+            tables.emplace_back("kern", build_kern(options.kernPairs));
+        }
         tables.emplace_back("loca", loca.take());
         tables.emplace_back("maxp", maxp.take());
 

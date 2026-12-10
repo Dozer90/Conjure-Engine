@@ -107,6 +107,10 @@ nav:
           - Referencing and loading: api/assets/referencing-and-loading.md
           - Database, importers and hot reload: api/assets/database-and-import.md
           - Cooking, caches and packs: api/assets/cooking-and-packs.md
+      - Text:
+          - api/text/index.md
+      - UI:
+          - api/ui/index.md
       - Audio:
           - api/audio/index.md
           - Playing sounds: api/audio/playing-sounds.md
@@ -1393,6 +1397,25 @@ nav:
               - "script_system.h": handbook/engine/scripting/script-system.md
               - "scripting.h": handbook/engine/scripting/scripting.md
               - "scripting_error.h": handbook/engine/scripting/scripting-error.md
+              # END GENERATED HEADER NAV
+          - Text:
+              - handbook/engine/text.md
+              # BEGIN GENERATED HEADER NAV
+              - "byte_reader.h": handbook/engine/text/byte-reader.md
+              - "font_check.h":
+                  - handbook/engine/text/font-check.md
+                  - "character_range": handbook/engine/text/font-check/character-range.md
+              - "log_category.h": handbook/engine/text/log-category.md
+              - "opentype_font.h":
+                  - handbook/engine/text/opentype-font.md
+                  - "face_metrics": handbook/engine/text/opentype-font/face-metrics.md
+                  - "font_table": handbook/engine/text/opentype-font/font-table.md
+                  - "opentype_font": handbook/engine/text/opentype-font/opentype-font.md
+              # END GENERATED HEADER NAV
+          - UI:
+              - handbook/engine/ui.md
+              # BEGIN GENERATED HEADER NAV
+              - "log_category.h": handbook/engine/ui/log-category.md
               # END GENERATED HEADER NAV
       - Editor:
           - handbook/editor.md

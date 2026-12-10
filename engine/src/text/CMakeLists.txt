@@ -1,0 +1,19 @@
+# conjure_text - fonts and text for the game UI and, later, world text (docs/design/19_ui_system.md 3.1, 12). Depends
+# on conjure::core and conjure::assets; no FreeType (the conjure_freetype component is loaded at run time, 12.1.15).
+# U0 holds the skeleton: the log category and the ImGui-free OpenType reader and font check moved out of the editor
+# kit (3.5), which the kit's typography and code ligatures now use.
+
+conjure_add_module(text
+    PUBLIC_HEADERS
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/byte_reader.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/font_check.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/log_category.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/opentype_font.h
+    SOURCES
+        font_check.cpp
+        log_category.cpp
+        opentype_font.cpp
+    PUBLIC_DEPS
+        conjure::core
+        conjure::assets
+)

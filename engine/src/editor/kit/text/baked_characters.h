@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/core/types.h"
+#include "conjure/text/font_check.h"
 
 #include <array>
 
@@ -12,12 +13,9 @@
 namespace conjure::editor::kit::text {
 
     /// <summary>
-    /// An inclusive range of characters.
+    /// An inclusive range of characters (conjure_text's, so the baked ranges are what the font check checks).
     /// </summary>
-    struct character_range {
-        char32_t first = 0;
-        char32_t last = 0;
-    };
+    using character_range = conjure::text::character_range;
 
     /// <summary>
     /// The baked characters, ascending.

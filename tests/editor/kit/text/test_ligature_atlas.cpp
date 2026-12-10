@@ -1,17 +1,17 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/truetype_builder.h"
 
 #include "kit/text/bundled_font_support.h"
-#include "kit/text/ligature_test_font.h"
 
 #include "editor/kit/text/code_ligatures.h"
 #include "editor/kit/text/ligature_atlas.h"
-#include "editor/kit/text/opentype_font.h"
 #include "editor/kit/typography.h"
 
 #include "conjure/editor/theme.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/text/opentype_font.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -32,8 +32,9 @@
 
 using namespace conjure;
 using namespace conjure::editor::kit::text;
-using editor_test::glyph_id;
-using editor_test::ligature_glyph;
+using conjure::text::opentype_font;
+using testing::glyph_id;
+using testing::ligature_glyph;
 
 namespace {
     constexpr ImWchar MONO_RANGES[] = {0x0020, 0x00FF, 0};
@@ -58,7 +59,7 @@ namespace {
         explicit baked_test_font(
           f32 size,
           f32 density = 1.0f,
-          std::vector<std::byte> fontBytes = editor_test::make_ligature_font(),
+          std::vector<std::byte> fontBytes = testing::make_ligature_font(),
           bool draw = true,
           int textureWidth = 0,
           u32 maxTextureSize = NO_LIMIT
@@ -106,11 +107,11 @@ namespace {
     /// that many alternates with ink.
     /// </summary>
     [[nodiscard]] std::vector<std::byte> font_with_inked_alternates(u16 generations) {
-        editor_test::ligature_font_options options = {};
-        options.gsub = editor_test::build_chained_generations_gsub(generations);
+        testing::ligature_font_options options = {};
+        options.gsub = testing::build_chained_generations_gsub(generations);
         options.extraGlyphs = static_cast<u16>(8 * generations);
         options.extraGlyphsInked = true;
-        return editor_test::make_ligature_font(options);
+        return testing::make_ligature_font(options);
     }
 
     /// <summary>
@@ -250,7 +251,7 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
         ImFont *font = atlas.AddFontDefault();
         CHECK_FALSE(glyphs.reserve(atlas, font, inactive, 12.0f, 1.0f, NO_LIMIT));
 
-        core::result<opentype_font> parsed = opentype_font::parse(editor_test::make_ligature_font());
+        core::result<opentype_font> parsed = opentype_font::parse(testing::make_ligature_font());
         REQUIRE(parsed.has_value());
         const code_ligatures active = code_ligatures::build(std::move(parsed).value());
         CHECK_FALSE(glyphs.reserve(atlas, nullptr, active, 12.0f, 1.0f, NO_LIMIT));
@@ -273,8 +274,8 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
         // The "==" glyph's box reaches 30000 units up, 29.9 em: no ligature is that tall, at 12 pixels (359 pixels)
         // as at 2200 (65780, past the 0xFFFF a custom rectangle holds). reserve() logs nothing itself.
         const u16 equalEqual = glyph_id(ligature_glyph::EQUAL_EQUAL_LIGA);
-        std::vector<std::byte> bytes = editor_test::make_ligature_font();
-        editor_test::set_glyph_box(bytes, equalEqual, -500, 100, 500, 30000);
+        std::vector<std::byte> bytes = testing::make_ligature_font();
+        testing::set_glyph_box(bytes, equalEqual, -500, 100, 500, 30000);
         for (const f32 size : {12.0f, 2200.0f}) {
             CAPTURE(size);
             conjure::testing::log_capture logs = {};
@@ -309,8 +310,8 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
         }) {
             CAPTURE(box.right - box.left);
             CAPTURE(box.top - box.bottom);
-            std::vector<std::byte> sized = editor_test::make_ligature_font();
-            editor_test::set_glyph_box(sized, equalEqual, box.left, box.bottom, box.right, box.top);
+            std::vector<std::byte> sized = testing::make_ligature_font();
+            testing::set_glyph_box(sized, equalEqual, box.left, box.bottom, box.right, box.top);
             baked_test_font baked(12.0f, 1.0f, sized, false);
             CHECK(baked.reserved == box.baked);
             CHECK(baked.glyphs.refusal().empty() == box.baked);
@@ -320,13 +321,13 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
     TEST_CASE("ligature_glyphs - an alternate past MAX_ALTERNATE_PIXELS is refused where the texture could hold it") {
         // At 4200 pixels per em the ligatures' one-em boxes are 4200 x 2100 pixels: within MAX_ALTERNATE_EMS, and a
         // texture 8192 wide would place them, but no alternate that large is baked.
-        std::vector<std::byte> bytes = editor_test::make_ligature_font();
+        std::vector<std::byte> bytes = testing::make_ligature_font();
         for (const ligature_glyph glyph : {
           ligature_glyph::HYPHEN_GREATER_LIGA,
           ligature_glyph::EQUAL_EQUAL_LIGA,
           ligature_glyph::EXCLAM_EQUAL_LIGA,
         }) {
-            editor_test::set_glyph_box(bytes, glyph_id(glyph), -500, 0, 500, 500);
+            testing::set_glyph_box(bytes, glyph_id(glyph), -500, 0, 500, 500);
         }
         baked_test_font baked(4200.0f, 1.0f, bytes, false, 8192);
         CHECK_FALSE(baked.reserved);
@@ -462,7 +463,7 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
         }) {
             CAPTURE(entry.size);
             CAPTURE(entry.many);
-            baked_test_font baked(entry.size, 1.0f, entry.many ? many : editor_test::make_ligature_font());
+            baked_test_font baked(entry.size, 1.0f, entry.many ? many : testing::make_ligature_font());
             REQUIRE(baked.reserved);
             REQUIRE(baked.built);
             check_foreseen(predict_packing(baked.atlas, {}), baked.atlas);
@@ -604,7 +605,7 @@ TEST_SUITE("editor/kit/text/ligature_atlas") {
     }
 
     TEST_CASE("ligature_glyphs - draw writes only inside the rectangles ImGui placed") {
-        baked_test_font baked(20.0f, 1.0f, editor_test::make_ligature_font(), false);
+        baked_test_font baked(20.0f, 1.0f, testing::make_ligature_font(), false);
         REQUIRE(baked.reserved);
         // Rectangles smaller than the glyphs' boxes, as if the atlas held less than was asked for.
         for (ImFontAtlasCustomRect &rectangle : baked.atlas.CustomRects) {

@@ -175,13 +175,10 @@ if(TARGET conjure::editor_kit)
         kit/test_widget.cpp
         kit/text/bundled_font_support.cpp
         kit/text/bundled_font_support.h
-        kit/text/ligature_test_font.cpp
-        kit/text/ligature_test_font.h
         kit/text/test_code_ligatures.cpp
         kit/text/test_font_loader.cpp
         kit/text/test_glyph_substitution.cpp
         kit/text/test_ligature_atlas.cpp
-        kit/text/test_opentype_font.cpp
         kit/text/test_shaped_run_cache.cpp
     )
     # The painter's coverage cases rasterise its draw lists with soft_raster (conjure::test_support_engine).

@@ -2,9 +2,9 @@
 
 #include "editor/kit/text/baked_characters.h"
 #include "editor/kit/text/glyph_substitution.h"
-#include "editor/kit/text/opentype_font.h"
 
 #include "conjure/core/types.h"
+#include "conjure/text/opentype_font.h"
 
 #include <array>
 #include <span>
@@ -84,7 +84,7 @@ namespace conjure::editor::kit::text {
     /// </summary>
     class code_ligatures {
         private:
-            opentype_font mFont = {};
+            conjure::text::opentype_font mFont = {};
             glyph_substitution mRules = {};
             std::array<u16, BAKED_CHARACTER_COUNT> mBakedGlyphs = {};     // NO_GLYPH for an unmapped character
             std::vector<char32_t> mGlyphCodepoints = {};                    // per glyph: what draws it, 0 for nothing
@@ -107,7 +107,7 @@ namespace conjure::editor::kit::text {
             /// Reads a font's calt feature and decides (see the header comment) whether its ligatures replay. Never
             /// fails: state() and problem() say what was found.
             /// </summary>
-            [[nodiscard]] static code_ligatures build(opentype_font font);
+            [[nodiscard]] static code_ligatures build(conjure::text::opentype_font font);
 
             [[nodiscard]] ligature_state state() const noexcept {
                 return mState;
@@ -139,7 +139,7 @@ namespace conjure::editor::kit::text {
                 return mAlternates;
             }
 
-            [[nodiscard]] const opentype_font &font() const noexcept {
+            [[nodiscard]] const conjure::text::opentype_font &font() const noexcept {
                 return mFont;
             }
 

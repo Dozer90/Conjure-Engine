@@ -1,0 +1,82 @@
+---
+kind: header
+---
+
+[Engine](../../engine.md) → [Text](../text.md)
+
+# opentype_font.h
+<!-- doc-template:header -->
+
+|---|---|
+| File Path | `engine/include/conjure/text/opentype_font.h` |
+| API ↗ | [Text](../../../api/text/index.md) |
+
+<p>A parsed font that owns its bytes. Movable, not copyable.</p>
+
+## Structs
+
+| File | Description |
+|---|---|
+| [`face_metrics`](opentype-font/face-metrics.md) | The vertical metrics <code>stb_truetype</code> scales a font by (hhea ascender and descender) and the em: a font baked at ImGui size S has S pixels from ascender to descender, so an em of E pixels needs S = E * <code>line_ratio()</code>. |
+| [`font_table`](opentype-font/font-table.md) | Where one table lies in the font data. |
+
+## Classes
+
+| File | Description |
+|---|---|
+| [`opentype_font`](opentype-font/opentype-font.md) | A parsed font that owns its bytes. Movable, not copyable. |
+
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-MAX_UNITS_PER_EM"></a><code>MAX_UNITS_PER_EM</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">16384</span></code> |  |
+| <a id="variable-MIN_UNITS_PER_EM"></a><code>MIN_UNITS_PER_EM</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">16</span></code> | The range OpenType allows for <code>head.unitsPerEm</code>. A smaller em would make one font unit many pixels, so an outline box could grow past what any atlas holds; both readers refuse a font outside it. |
+| <a id="variable-NO_GLYPH"></a><code>NO_GLYPH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">0</span>xFFFF</code> | A glyph id no font has: glyph counts stop at 65535, so ids stop at 65534. The kit maps characters outside its baked ranges to it, so no substitution rule ever matches them. |
+
+## Functions
+
+### Public
+
+#### `format12_glyph` {#function-format12-glyph}
+
+<div class="function-declaration" id="function-format12-glyph-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u32">u32</a> format12_glyph(
+    std::span&lt;<span class="k">const</span> std::byte&gt; table,
+    <a href="../core/types.html#symbol-u64">u64</a> subtable,
+    <a href="../core/types.html#symbol-u64">u64</a> groupCount,
+    char32_t character) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The glyph a format 12 character map subtable gives a character, found the way <code>stbtt_FindGlyphIndex</code> finds it (a binary search over the groups, whatever their order) and computed in its 32 bits; 0 for an unmapped character. The caller has checked that the <code>groupCount</code> groups lie in the table.</p>
+
+#### `format4_glyph` {#function-format4-glyph}
+
+<div class="function-declaration" id="function-format4-glyph-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> format4_glyph(
+    std::span&lt;<span class="k">const</span> std::byte&gt; table,
+    <a href="../core/types.html#symbol-u64">u64</a> subtable,
+    char32_t character,
+    <a href="../core/types.html#symbol-u16">u16</a> &amp;outGlyph) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The glyph a format 4 character map subtable (at <code>subtable</code> inside <code>table</code>, the cmap table) gives a character, computed the way <code>stb_truetype</code>&#x27;s <code>stbtt_FindGlyphIndex</code> computes it: its binary search driven by the header&#x27;s searchRange, entrySelector and rangeShift, whatever their values, then the segment it lands on, and a glyph read from glyphIdArray taken as it is (<code>stb_truetype</code> adds no idDelta to it, unlike the specification). 0 for an unmapped character. False when a read it takes would leave the table (<code>outGlyph</code> is then 0).</p>
+
+#### `read_face_metrics` {#function-read-face-metrics}
+
+<div class="function-declaration" id="function-read-face-metrics-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="opentype-font/face-metrics.html">face_metrics</a>&gt; read_face_metrics(
+    std::span&lt;<span class="k">const</span> std::byte&gt; data);</code></pre></div>
+
+<p>The head and hhea metrics of a font file; <code>INVALID_ARGUMENT</code> when the tables are missing or too short, the em is outside <code>MIN_UNITS_PER_EM</code> to <code>MAX_UNITS_PER_EM</code>, or the line height is 0.</p>
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->
+
+<!-- doc-content:threading:start -->
+
+<!-- doc-content:threading:end -->
+
+<!-- doc-content:extensions:start -->
+
+<!-- doc-content:extensions:end -->
+
+<!-- doc-content:tests:start -->
+
+<!-- doc-content:tests:end -->

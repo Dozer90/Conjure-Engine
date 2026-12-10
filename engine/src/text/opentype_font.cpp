@@ -1,12 +1,12 @@
-#include "editor/kit/text/opentype_font.h"
+#include "conjure/text/opentype_font.h"
 
-#include "editor/kit/text/byte_reader.h"
+#include "conjure/text/byte_reader.h"
 
 #include <format>
 #include <string>
 #include <utility>
 
-namespace conjure::editor::kit::text {
+namespace conjure::text {
 
     namespace {
         constexpr u32 SFNT_TRUE_TYPE = 0x00010000u;

@@ -1,7 +1,5 @@
 #include "conjure/testing/soft_raster.h"
 
-#include <imgui.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,7 +9,8 @@
 #include <optional>
 #include <utility>
 
-// The CPU rasteriser of ImDrawData (docs/design/04b_editor_widget_kit.md 3.16.10), kept from the phase 0 spike.
+// The CPU rasteriser's core (docs/design/19_ui_system.md 13.5; docs/design/04b_editor_widget_kit.md 3.16.10), kept
+// from the phase 0 spike and freed of ImGui: soft_raster_imgui.cpp adapts ImGui's draw data to it.
 
 namespace conjure::testing {
 
@@ -31,6 +30,17 @@ namespace conjure::testing {
         // 2^63.
         constexpr i32 MAX_PRODUCT_BITS = 61;
         constexpr i64 MAX_CHANNEL = 255;
+
+        // SDF coverage (docs/design/19_ui_system.md 13.3, 13.5). The bilinear sum of the distance field keeps 16
+        // fraction bits (8 for each axis' weight) and the edge gain is converted to 16 fraction bits, so their product
+        // has 32. A distance is at most 128 bytes from the edge (2^23 with its fraction) and the gain stays below
+        // 2^20 (2^36 in fixed point), so the product stays below 2^59.
+        constexpr i32 SDF_FRACTION_BITS = 16;
+        constexpr i64 SDF_EDGE = i64{128} << SDF_FRACTION_BITS;
+        constexpr f64 SDF_MAX_EDGE_GAIN = 1048576.0;
+        constexpr i32 COVERAGE_FRACTION_BITS = 2 * SDF_FRACTION_BITS;
+        constexpr i64 COVERAGE_ONE = i64{1} << COVERAGE_FRACTION_BITS;
+        constexpr i64 COVERAGE_HALF = COVERAGE_ONE / 2;
 
         struct fixed_vertex {
             i64 x = 0;
@@ -58,12 +68,7 @@ namespace conjure::testing {
         }
 
         [[nodiscard]] channels unpack(u32 colour) noexcept {
-            return channels{
-              (colour >> IM_COL32_R_SHIFT) & 0xFFu,
-              (colour >> IM_COL32_G_SHIFT) & 0xFFu,
-              (colour >> IM_COL32_B_SHIFT) & 0xFFu,
-              (colour >> IM_COL32_A_SHIFT) & 0xFFu
-            };
+            return channels{colour & 0xFFu, (colour >> 8) & 0xFFu, (colour >> 16) & 0xFFu, (colour >> 24) & 0xFFu};
         }
 
         /// <summary>
@@ -95,32 +100,95 @@ namespace conjure::testing {
             return (from.y == to.y && to.x > from.x) || (to.y < from.y);
         }
 
-        [[nodiscard]] channels sample_bilinear(const raster_texture &texture, i64 u, i64 v) noexcept {
+        /// <summary>
+        /// The four texels around a sample point and the point's 8-bit fractions between them: texel centres at
+        /// half-texel offsets, edges clamped.
+        /// </summary>
+        struct bilinear_footprint {
+            i64 x0 = 0;
+            i64 x1 = 0;
+            i64 y0 = 0;
+            i64 y1 = 0;
+            u32 fractionX = 0;
+            u32 fractionY = 0;
+        };
+
+        [[nodiscard]] bilinear_footprint footprint(const raster_texture &texture, i64 u, i64 v) noexcept {
             const i64 sampleU = u - PIXEL_CENTRE;
             const i64 sampleV = v - PIXEL_CENTRE;
             const i64 texelX = floor_shift(sampleU);
             const i64 texelY = floor_shift(sampleV);
-            const u32 fractionX = static_cast<u32>(sampleU & (SUBPIXEL_ONE - 1));
-            const u32 fractionY = static_cast<u32>(sampleV & (SUBPIXEL_ONE - 1));
             const i64 maxX = static_cast<i64>(texture.width) - 1;
             const i64 maxY = static_cast<i64>(texture.height) - 1;
-            const i64 x0 = std::clamp<i64>(texelX, 0, maxX);
-            const i64 x1 = std::clamp<i64>(texelX + 1, 0, maxX);
-            const i64 y0 = std::clamp<i64>(texelY, 0, maxY);
-            const i64 y1 = std::clamp<i64>(texelY + 1, 0, maxY);
-            const u8 *row0 = texture.rgba + y0 * static_cast<i64>(texture.width) * 4;
-            const u8 *row1 = texture.rgba + y1 * static_cast<i64>(texture.width) * 4;
+            return bilinear_footprint{
+              std::clamp<i64>(texelX, 0, maxX),
+              std::clamp<i64>(texelX + 1, 0, maxX),
+              std::clamp<i64>(texelY, 0, maxY),
+              std::clamp<i64>(texelY + 1, 0, maxY),
+              static_cast<u32>(sampleU & (SUBPIXEL_ONE - 1)),
+              static_cast<u32>(sampleV & (SUBPIXEL_ONE - 1))
+            };
+        }
+
+        /// <summary>
+        /// The bilinear sum of four texel values, unrounded: the value with 16 fraction bits.
+        /// </summary>
+        [[nodiscard]] u32 bilinear_sum(
+          const bilinear_footprint &at,
+          u32 topLeft,
+          u32 topRight,
+          u32 bottomLeft,
+          u32 bottomRight
+        ) noexcept {
+            const u32 top = topLeft * (256u - at.fractionX) + topRight * at.fractionX;
+            const u32 bottom = bottomLeft * (256u - at.fractionX) + bottomRight * at.fractionX;
+            return top * (256u - at.fractionY) + bottom * at.fractionY;
+        }
+
+        /// <summary>
+        /// A bilinear sum rounded to the nearest whole byte, as colours are sampled.
+        /// </summary>
+        [[nodiscard]] u32 round_sum(u32 sum) noexcept {
+            return (sum + 32768u) >> 16;
+        }
+
+        [[nodiscard]] channels sample_rgba(const raster_texture &texture, i64 u, i64 v) noexcept {
+            const bilinear_footprint at = footprint(texture, u, v);
+            const u8 *row0 = texture.pixels + at.y0 * static_cast<i64>(texture.width) * 4;
+            const u8 *row1 = texture.pixels + at.y1 * static_cast<i64>(texture.width) * 4;
             std::array<u32, 4> sampled = {};
             for (usize channel = 0; channel < 4; ++channel) {
-                const u32 topLeft = row0[x0 * 4 + static_cast<i64>(channel)];
-                const u32 topRight = row0[x1 * 4 + static_cast<i64>(channel)];
-                const u32 bottomLeft = row1[x0 * 4 + static_cast<i64>(channel)];
-                const u32 bottomRight = row1[x1 * 4 + static_cast<i64>(channel)];
-                const u32 top = topLeft * (256u - fractionX) + topRight * fractionX;
-                const u32 bottom = bottomLeft * (256u - fractionX) + bottomRight * fractionX;
-                sampled[channel] = (top * (256u - fractionY) + bottom * fractionY + 32768u) >> 16;
+                const i64 offset = static_cast<i64>(channel);
+                sampled[channel] = round_sum(bilinear_sum(
+                  at,
+                  row0[at.x0 * 4 + offset],
+                  row0[at.x1 * 4 + offset],
+                  row1[at.x0 * 4 + offset],
+                  row1[at.x1 * 4 + offset]
+                ));
             }
             return channels{sampled[0], sampled[1], sampled[2], sampled[3]};
+        }
+
+        /// <summary>
+        /// The unrounded bilinear sum of an R8 texture: the byte value with 16 fraction bits.
+        /// </summary>
+        [[nodiscard]] u32 sample_r8(const raster_texture &texture, i64 u, i64 v) noexcept {
+            const bilinear_footprint at = footprint(texture, u, v);
+            const u8 *row0 = texture.pixels + at.y0 * static_cast<i64>(texture.width);
+            const u8 *row1 = texture.pixels + at.y1 * static_cast<i64>(texture.width);
+            return bilinear_sum(at, row0[at.x0], row0[at.x1], row1[at.x0], row1[at.x1]);
+        }
+
+        /// <summary>
+        /// The SDF coverage of docs/design/19_ui_system.md 13.3 for an unrounded distance sample (16 fraction bits)
+        /// and a fixed-point edge gain (16 fraction bits): saturate(0.5 + (s - 128) * edgeGain), rounded to the
+        /// nearest 1/255 once (13.5), as a byte.
+        /// </summary>
+        [[nodiscard]] u32 sdf_coverage(u32 distanceSum, i64 fixedGain) noexcept {
+            const i64 offset = static_cast<i64>(distanceSum) - SDF_EDGE;
+            const i64 coverage = std::clamp<i64>(offset * fixedGain + COVERAGE_HALF, 0, COVERAGE_ONE);
+            return static_cast<u32>((coverage * 255 + COVERAGE_HALF) >> COVERAGE_FRACTION_BITS);
         }
 
         void blend(u8 *pixel, const channels &source) noexcept {
@@ -182,6 +250,69 @@ namespace conjure::testing {
               divide_255(colour.b * texel.b),
               divide_255(colour.a * texel.a)
             };
+        }
+
+        /// <summary>
+        /// What one command draws with: its material, the texture it samples (the magenta texel when its own is
+        /// missing) and, for SDF, the edge gain in fixed point.
+        /// </summary>
+        struct command_shading {
+            raster_material material = raster_material::TEXTURE;
+            const raster_texture *texture = nullptr;
+            i64 fixedGain = 0;
+        };
+
+        /// <summary>
+        /// The colour a pixel takes before blending: the vertex colour shaded by the command's material at a
+        /// fixed-point texture coordinate.
+        /// </summary>
+        [[nodiscard]] channels shade(const command_shading &shading, const channels &colour, i64 u, i64 v) noexcept {
+            switch (shading.material) {
+                case raster_material::SOLID:
+                    return colour;
+                case raster_material::COVERAGE:
+                    return channels{
+                      colour.r,
+                      colour.g,
+                      colour.b,
+                      divide_255(colour.a * round_sum(sample_r8(*shading.texture, u, v)))
+                    };
+                case raster_material::SDF:
+                    return channels{
+                      colour.r,
+                      colour.g,
+                      colour.b,
+                      divide_255(colour.a * sdf_coverage(sample_r8(*shading.texture, u, v), shading.fixedGain))
+                    };
+                case raster_material::TEXTURE:
+                    break;
+            }
+            return modulate(colour, sample_rgba(*shading.texture, u, v));
+        }
+
+        /// <summary>
+        /// The texture format a material reads.
+        /// </summary>
+        [[nodiscard]] raster_texture_format format_of(raster_material material) noexcept {
+            return material == raster_material::TEXTURE ? raster_texture_format::RGBA8 : raster_texture_format::R8;
+        }
+
+        /// <summary>
+        /// True when every index of the command lies in the list and names a vertex the list holds.
+        /// </summary>
+        [[nodiscard]] bool indices_valid(const raster_draw_list &list, const raster_command &command) noexcept {
+            const u64 first = command.firstIndex;
+            const u64 count = command.indexCount;
+            if (first > list.indices.size() || count > list.indices.size() - first) {
+                return false;
+            }
+            for (u64 index = first; index < first + count; ++index) {
+                const u64 vertex = static_cast<u64>(command.vertexOffset) + list.indices[index];
+                if (vertex >= list.vertices.size()) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
@@ -266,181 +397,194 @@ namespace conjure::testing {
         return nullptr;
     }
 
-    raster_stats soft_raster::draw(const ImDrawData &drawData) {
+    raster_stats soft_raster::draw(const raster_draw_list &list) {
         raster_stats stats = {};
-        const raster_texture missingTexture = {0, 1, 1, MISSING_TEXEL.data()};
+        const raster_texture missingTexture = {0, 1, 1, MISSING_TEXEL.data(), raster_texture_format::RGBA8};
         const i64 width = static_cast<i64>(mWidth);
         const i64 height = static_cast<i64>(mHeight);
-        const ImVec2 offset = drawData.DisplayPos;
-        const ImVec2 scale = drawData.FramebufferScale;
 
-        for (i32 listIndex = 0; listIndex < drawData.CmdListsCount; ++listIndex) {
-            const ImDrawList &list = *drawData.CmdLists[listIndex];
-            for (const ImDrawCmd &command : list.CmdBuffer) {
-                ++stats.commands;
-                if (command.UserCallback != nullptr) {
-                    ++stats.callbacksSkipped;
+        for (const raster_command &command : list.commands) {
+            ++stats.commands;
+            if (!indices_valid(list, command)) {
+                ++stats.rejectedCommands;
+                continue;
+            }
+            command_shading shading = {};
+            shading.material = command.material;
+            if (command.material == raster_material::SDF) {
+                const f64 gain = static_cast<f64>(command.edgeGain);
+                // Negated so that a NaN is refused as well.
+                if (!(gain >= 0.0 && gain < SDF_MAX_EDGE_GAIN)) {
+                    ++stats.rejectedCommands;
                     continue;
                 }
+                const f64 scale = static_cast<f64>(i64{1} << SDF_FRACTION_BITS);
+                shading.fixedGain = static_cast<i64>(std::llround(gain * scale));
+            }
 
-                // The scissor exactly as imgui_renderer.cpp computes it for D3D12 and Vulkan: offset, scaled and
-                // clamped to the target in floating point, then the minimum truncated and the maximum rounded up, so a
-                // fractional clip edge keeps the pixel it cuts through. The negated tests also refuse a NaN.
-                const f32 clipLeft = std::max((command.ClipRect.x - offset.x) * scale.x, 0.0f);
-                const f32 clipTop = std::max((command.ClipRect.y - offset.y) * scale.y, 0.0f);
-                const f32 clipRight = std::min((command.ClipRect.z - offset.x) * scale.x, static_cast<f32>(mWidth));
-                const f32 clipBottom = std::min((command.ClipRect.w - offset.y) * scale.y, static_cast<f32>(mHeight));
-                if (!(clipRight > clipLeft) || !(clipBottom > clipTop)) {
-                    continue;
-                }
-                // The target's size in f32 can round up past it (from 2^24 pixels), so the maximum is clamped again.
-                const i64 clipMinX = static_cast<i64>(clipLeft);
-                const i64 clipMinY = static_cast<i64>(clipTop);
-                const i64 clipMaxX = std::min(static_cast<i64>(std::ceil(clipRight)), width);
-                const i64 clipMaxY = std::min(static_cast<i64>(std::ceil(clipBottom)), height);
+            // The scissor exactly as imgui_renderer.cpp computes it for D3D12 and Vulkan: clamped to the target in
+            // floating point, then the minimum truncated and the maximum rounded up, so a fractional clip edge keeps
+            // the pixel it cuts through. The negated tests also refuse a NaN.
+            const f32 clipLeft = std::max(command.clip.left, 0.0f);
+            const f32 clipTop = std::max(command.clip.top, 0.0f);
+            const f32 clipRight = std::min(command.clip.right, static_cast<f32>(mWidth));
+            const f32 clipBottom = std::min(command.clip.bottom, static_cast<f32>(mHeight));
+            if (!(clipRight > clipLeft) || !(clipBottom > clipTop)) {
+                continue;
+            }
+            // The target's size in f32 can round up past it (from 2^24 pixels), so the maximum is clamped again.
+            const i64 clipMinX = static_cast<i64>(clipLeft);
+            const i64 clipMinY = static_cast<i64>(clipTop);
+            const i64 clipMaxX = std::min(static_cast<i64>(std::ceil(clipRight)), width);
+            const i64 clipMaxY = std::min(static_cast<i64>(std::ceil(clipBottom)), height);
 
-                const raster_texture *texture = find_texture(static_cast<u64>(command.GetTexID()));
-                if (texture == nullptr || texture->rgba == nullptr || texture->width == 0 || texture->height == 0) {
+            if (command.material != raster_material::SOLID) {
+                const raster_texture *texture = find_texture(command.texture);
+                const bool usable = texture != nullptr && texture->pixels != nullptr && texture->width != 0 &&
+                  texture->height != 0 && texture->format == format_of(command.material);
+                if (!usable) {
                     ++stats.unknownTextures;
                     texture = &missingTexture;
+                    shading.material = raster_material::TEXTURE;
                 }
-                const f32 textureWidth = static_cast<f32>(texture->width);
-                const f32 textureHeight = static_cast<f32>(texture->height);
+                shading.texture = texture;
+            }
+            // SOLID reads no texture; its coordinates are still mapped through one texel, which keeps the range check
+            // of every material the same.
+            const raster_texture &mapped = shading.texture != nullptr ? *shading.texture : missingTexture;
+            const f32 textureWidth = static_cast<f32>(mapped.width);
+            const f32 textureHeight = static_cast<f32>(mapped.height);
 
-                const ImDrawIdx *indices = list.IdxBuffer.Data + command.IdxOffset;
-                const ImDrawVert *vertices = list.VtxBuffer.Data + command.VtxOffset;
-                for (u32 element = 0; element + 2 < command.ElemCount; element += 3) {
-                    std::array<fixed_vertex, 3> corners = {};
-                    bool inRange = true;
-                    for (u32 corner = 0; corner < 3 && inRange; ++corner) {
-                        const ImDrawVert &source = vertices[indices[element + corner]];
-                        const std::optional<i64> x = to_fixed((source.pos.x - offset.x) * scale.x, MAX_FIXED_POSITION);
-                        const std::optional<i64> y = to_fixed((source.pos.y - offset.y) * scale.y, MAX_FIXED_POSITION);
-                        const std::optional<i64> u = to_fixed(source.uv.x * textureWidth, MAX_FIXED_TEXEL);
-                        const std::optional<i64> v = to_fixed(source.uv.y * textureHeight, MAX_FIXED_TEXEL);
-                        inRange = x.has_value() && y.has_value() && u.has_value() && v.has_value();
-                        if (inRange) {
-                            corners[corner] = fixed_vertex{*x, *y, *u, *v, source.col};
-                        }
+            const u32 *indices = list.indices.data() + command.firstIndex;
+            const raster_vertex *vertices = list.vertices.data() + command.vertexOffset;
+            for (u32 element = 0; element + 2 < command.indexCount; element += 3) {
+                std::array<fixed_vertex, 3> corners = {};
+                bool inRange = true;
+                for (u32 corner = 0; corner < 3 && inRange; ++corner) {
+                    const raster_vertex &source = vertices[indices[element + corner]];
+                    const std::optional<i64> x = to_fixed(source.x, MAX_FIXED_POSITION);
+                    const std::optional<i64> y = to_fixed(source.y, MAX_FIXED_POSITION);
+                    const std::optional<i64> u = to_fixed(source.u * textureWidth, MAX_FIXED_TEXEL);
+                    const std::optional<i64> v = to_fixed(source.v * textureHeight, MAX_FIXED_TEXEL);
+                    inRange = x.has_value() && y.has_value() && u.has_value() && v.has_value();
+                    if (inRange) {
+                        corners[corner] = fixed_vertex{*x, *y, *u, *v, source.colour};
                     }
-                    if (!inRange) {
-                        ++stats.outOfRangeTriangles;
-                        continue;
-                    }
-                    i64 area = edge(corners[0], corners[1], corners[2].x, corners[2].y);
-                    if (area == 0) {
-                        continue;
-                    }
-                    if (area < 0) {
-                        std::swap(corners[1], corners[2]);
-                        area = -area;
-                    }
-                    ++stats.triangles;
-                    const fixed_vertex &v0 = corners[0];
-                    const fixed_vertex &v1 = corners[1];
-                    const fixed_vertex &v2 = corners[2];
+                }
+                if (!inRange) {
+                    ++stats.outOfRangeTriangles;
+                    continue;
+                }
+                i64 area = edge(corners[0], corners[1], corners[2].x, corners[2].y);
+                if (area == 0) {
+                    continue;
+                }
+                if (area < 0) {
+                    std::swap(corners[1], corners[2]);
+                    area = -area;
+                }
+                ++stats.triangles;
+                const fixed_vertex &v0 = corners[0];
+                const fixed_vertex &v1 = corners[1];
+                const fixed_vertex &v2 = corners[2];
 
-                    // The pixels whose centres can fall inside, clipped to the scissor.
-                    const i64 startX = std::max(clipMinX, pixel_floor(std::min({v0.x, v1.x, v2.x})));
-                    const i64 endX = std::min(clipMaxX - 1, pixel_floor(std::max({v0.x, v1.x, v2.x})) + 1);
-                    const i64 startY = std::max(clipMinY, pixel_floor(std::min({v0.y, v1.y, v2.y})));
-                    const i64 endY = std::min(clipMaxY - 1, pixel_floor(std::max({v0.y, v1.y, v2.y})) + 1);
-                    if (endX < startX || endY < startY) {
-                        continue;
-                    }
+                // The pixels whose centres can fall inside, clipped to the scissor.
+                const i64 startX = std::max(clipMinX, pixel_floor(std::min({v0.x, v1.x, v2.x})));
+                const i64 endX = std::min(clipMaxX - 1, pixel_floor(std::max({v0.x, v1.x, v2.x})) + 1);
+                const i64 startY = std::max(clipMinY, pixel_floor(std::min({v0.y, v1.y, v2.y})));
+                const i64 endY = std::min(clipMaxY - 1, pixel_floor(std::max({v0.y, v1.y, v2.y})) + 1);
+                if (endX < startX || endY < startY) {
+                    continue;
+                }
 
-                    // A weight is at most the doubled area. For a giant triangle (a zoomed image) its product with a
-                    // texture coordinate could pass 64 bits, so the weights drop their low bits first. Shifting by k
-                    // moves the coordinate by less than 3 * 2^k / area times the coordinates' spread, which k's
-                    // choice keeps below 3 * 2^(2b - 59) steps for coordinates below 2^b steps. For the triangles
-                    // of an ordinary frame the shift is 0 and the interpolation is exact.
-                    const i64 largestValue = std::max({
-                      MAX_CHANNEL,
-                      std::abs(v0.u),
-                      std::abs(v1.u),
-                      std::abs(v2.u),
-                      std::abs(v0.v),
-                      std::abs(v1.v),
-                      std::abs(v2.v)
-                    });
-                    const i32 weightShift = std::max(
-                      0,
-                      significant_bits(area) + significant_bits(largestValue) - MAX_PRODUCT_BITS
-                    );
+                // A weight is at most the doubled area. For a giant triangle (a zoomed image) its product with a
+                // texture coordinate could pass 64 bits, so the weights drop their low bits first. Shifting by k
+                // moves the coordinate by less than 3 * 2^k / area times the coordinates' spread, which k's
+                // choice keeps below 3 * 2^(2b - 59) steps for coordinates below 2^b steps. For the triangles
+                // of an ordinary frame the shift is 0 and the interpolation is exact.
+                const i64 largestValue = std::max({
+                  MAX_CHANNEL,
+                  std::abs(v0.u),
+                  std::abs(v1.u),
+                  std::abs(v2.u),
+                  std::abs(v0.v),
+                  std::abs(v1.v),
+                  std::abs(v2.v)
+                });
+                const i32 weightShift = std::max(
+                  0,
+                  significant_bits(area) + significant_bits(largestValue) - MAX_PRODUCT_BITS
+                );
 
-                    // Top-left rule: a centre exactly on an edge belongs to the triangle only for its top and left
-                    // edges, so neighbouring triangles never shade a pixel twice.
-                    const i64 bias0 = is_top_left(v1, v2) ? 0 : -1;
-                    const i64 bias1 = is_top_left(v2, v0) ? 0 : -1;
-                    const i64 bias2 = is_top_left(v0, v1) ? 0 : -1;
+                // Top-left rule: a centre exactly on an edge belongs to the triangle only for its top and left
+                // edges, so neighbouring triangles never shade a pixel twice.
+                const i64 bias0 = is_top_left(v1, v2) ? 0 : -1;
+                const i64 bias1 = is_top_left(v2, v0) ? 0 : -1;
+                const i64 bias2 = is_top_left(v0, v1) ? 0 : -1;
 
-                    const bool flatColour = v0.colour == v1.colour && v1.colour == v2.colour;
-                    const bool flatTexel = v0.u == v1.u && v1.u == v2.u && v0.v == v1.v && v1.v == v2.v;
-                    const bool flat = flatColour && flatTexel;
-                    if (flat) {
-                        ++stats.flatTriangles;
-                    }
-                    const channels colour0 = unpack(v0.colour);
-                    const channels colour1 = unpack(v1.colour);
-                    const channels colour2 = unpack(v2.colour);
-                    channels flatSource = {};
-                    if (flat) {
-                        flatSource = modulate(colour0, sample_bilinear(*texture, v0.u, v0.v));
-                    }
+                const bool flatColour = v0.colour == v1.colour && v1.colour == v2.colour;
+                const bool flatTexel = v0.u == v1.u && v1.u == v2.u && v0.v == v1.v && v1.v == v2.v;
+                const bool flat = flatColour && flatTexel;
+                if (flat) {
+                    ++stats.flatTriangles;
+                }
+                const channels colour0 = unpack(v0.colour);
+                const channels colour1 = unpack(v1.colour);
+                const channels colour2 = unpack(v2.colour);
+                channels flatSource = {};
+                if (flat) {
+                    flatSource = shade(shading, colour0, v0.u, v0.v);
+                }
 
-                    const i64 firstCentreX = startX * SUBPIXEL_ONE + PIXEL_CENTRE;
-                    const i64 firstCentreY = startY * SUBPIXEL_ONE + PIXEL_CENTRE;
-                    i64 rowWeight0 = edge(v1, v2, firstCentreX, firstCentreY);
-                    i64 rowWeight1 = edge(v2, v0, firstCentreX, firstCentreY);
-                    i64 rowWeight2 = edge(v0, v1, firstCentreX, firstCentreY);
-                    const i64 stepX0 = -(v2.y - v1.y) * SUBPIXEL_ONE;
-                    const i64 stepX1 = -(v0.y - v2.y) * SUBPIXEL_ONE;
-                    const i64 stepX2 = -(v1.y - v0.y) * SUBPIXEL_ONE;
-                    const i64 stepY0 = (v2.x - v1.x) * SUBPIXEL_ONE;
-                    const i64 stepY1 = (v0.x - v2.x) * SUBPIXEL_ONE;
-                    const i64 stepY2 = (v1.x - v0.x) * SUBPIXEL_ONE;
+                const i64 firstCentreX = startX * SUBPIXEL_ONE + PIXEL_CENTRE;
+                const i64 firstCentreY = startY * SUBPIXEL_ONE + PIXEL_CENTRE;
+                i64 rowWeight0 = edge(v1, v2, firstCentreX, firstCentreY);
+                i64 rowWeight1 = edge(v2, v0, firstCentreX, firstCentreY);
+                i64 rowWeight2 = edge(v0, v1, firstCentreX, firstCentreY);
+                const i64 stepX0 = -(v2.y - v1.y) * SUBPIXEL_ONE;
+                const i64 stepX1 = -(v0.y - v2.y) * SUBPIXEL_ONE;
+                const i64 stepX2 = -(v1.y - v0.y) * SUBPIXEL_ONE;
+                const i64 stepY0 = (v2.x - v1.x) * SUBPIXEL_ONE;
+                const i64 stepY1 = (v0.x - v2.x) * SUBPIXEL_ONE;
+                const i64 stepY2 = (v1.x - v0.x) * SUBPIXEL_ONE;
 
-                    for (i64 y = startY; y <= endY; ++y) {
-                        i64 weight0 = rowWeight0;
-                        i64 weight1 = rowWeight1;
-                        i64 weight2 = rowWeight2;
-                        u8 *pixel = mPixels.data() + (static_cast<usize>(y) * mWidth + static_cast<usize>(startX)) * 4u;
-                        for (i64 x = startX; x <= endX; ++x, pixel += 4) {
-                            const bool inside = (weight0 + bias0) >= 0 && (weight1 + bias1) >= 0 &&
-                              (weight2 + bias2) >= 0;
-                            if (inside) {
-                                ++stats.pixelsShaded;
-                                if (flat) {
-                                    blend(pixel, flatSource);
-                                } else {
-                                    const pixel_weights reduced =
-                                      reduce_weights(weight0, weight1, weight2, weightShift);
-                                    channels vertexColour = colour0;
-                                    if (!flatColour) {
-                                        vertexColour.r = interpolate_channel(reduced, colour0.r, colour1.r, colour2.r);
-                                        vertexColour.g = interpolate_channel(reduced, colour0.g, colour1.g, colour2.g);
-                                        vertexColour.b = interpolate_channel(reduced, colour0.b, colour1.b, colour2.b);
-                                        vertexColour.a = interpolate_channel(reduced, colour0.a, colour1.a, colour2.a);
-                                    }
-                                    channels texel = {255, 255, 255, 255};
-                                    if (flatTexel) {
-                                        texel = sample_bilinear(*texture, v0.u, v0.v);
-                                    } else {
-                                        const i64 u = interpolate_coordinate(reduced, v0.u, v1.u, v2.u);
-                                        const i64 v = interpolate_coordinate(reduced, v0.v, v1.v, v2.v);
-                                        texel = sample_bilinear(*texture, u, v);
-                                    }
-                                    blend(pixel, modulate(vertexColour, texel));
+                for (i64 y = startY; y <= endY; ++y) {
+                    i64 weight0 = rowWeight0;
+                    i64 weight1 = rowWeight1;
+                    i64 weight2 = rowWeight2;
+                    u8 *pixel = mPixels.data() + (static_cast<usize>(y) * mWidth + static_cast<usize>(startX)) * 4u;
+                    for (i64 x = startX; x <= endX; ++x, pixel += 4) {
+                        const bool inside = (weight0 + bias0) >= 0 && (weight1 + bias1) >= 0 &&
+                          (weight2 + bias2) >= 0;
+                        if (inside) {
+                            ++stats.pixelsShaded;
+                            if (flat) {
+                                blend(pixel, flatSource);
+                            } else {
+                                const pixel_weights reduced = reduce_weights(weight0, weight1, weight2, weightShift);
+                                channels vertexColour = colour0;
+                                if (!flatColour) {
+                                    vertexColour.r = interpolate_channel(reduced, colour0.r, colour1.r, colour2.r);
+                                    vertexColour.g = interpolate_channel(reduced, colour0.g, colour1.g, colour2.g);
+                                    vertexColour.b = interpolate_channel(reduced, colour0.b, colour1.b, colour2.b);
+                                    vertexColour.a = interpolate_channel(reduced, colour0.a, colour1.a, colour2.a);
                                 }
+                                i64 u = v0.u;
+                                i64 v = v0.v;
+                                if (!flatTexel) {
+                                    u = interpolate_coordinate(reduced, v0.u, v1.u, v2.u);
+                                    v = interpolate_coordinate(reduced, v0.v, v1.v, v2.v);
+                                }
+                                blend(pixel, shade(shading, vertexColour, u, v));
                             }
-                            weight0 += stepX0;
-                            weight1 += stepX1;
-                            weight2 += stepX2;
                         }
-                        rowWeight0 += stepY0;
-                        rowWeight1 += stepY1;
-                        rowWeight2 += stepY2;
+                        weight0 += stepX0;
+                        weight1 += stepX1;
+                        weight2 += stepX2;
                     }
+                    rowWeight0 += stepY0;
+                    rowWeight1 += stepY1;
+                    rowWeight2 += stepY2;
                 }
             }
         }

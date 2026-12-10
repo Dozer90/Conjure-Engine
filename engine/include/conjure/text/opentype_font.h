@@ -1,29 +1,31 @@
 #pragma once
 
+#include "conjure/core/api.h"
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
 #include <cstddef>
 #include <span>
+#include <utility>
 #include <vector>
 
-// An OpenType (sfnt) font as the kit's code ligatures read it (docs/design/04b_editor_widget_kit.md 3.16.2): the table
-// directory, the glyph count, the vertical metrics ImGui's rasteriser scales by, the horizontal advances, and the
-// character map. Written from the public OpenType specification; no other engine's code.
+// An OpenType (sfnt) font as the engine reads it (docs/design/19_ui_system.md 3.1; moved from the editor kit's code
+// ligatures, 04b_editor_widget_kit.md 3.16.2): the table directory, the glyph count, the vertical metrics ImGui's
+// rasteriser scales by, the horizontal advances, and the character map. Written from the public OpenType
+// specification; no other engine's code. ImGui-free.
 //
 // The character map is the subtable stb_truetype (ImGui's rasteriser) selects, the last Unicode record of the table
 // (Windows Unicode BMP or full repertoire, or any Unicode platform record), and a character's glyph is computed the
-// way stb_truetype computes it (format4_glyph, format12_glyph, which the font loader's check shares), so a character
-// maps to the glyph ImGui draws for it, even where stb_truetype departs from the specification; formats 4 and 12 are
-// read, as the font loader requires. Every read is bounds-checked: parse() refuses data whose directory, required
-// tables or character map do not fit, and a lookup that would leave the character map gives glyph 0. Private to
-// conjure_editor_kit.
+// way stb_truetype computes it (format4_glyph, format12_glyph, which the font check shares, font_check.h), so a
+// character maps to the glyph ImGui draws for it, even where stb_truetype departs from the specification; formats 4
+// and 12 are read, as the font check requires. Every read is bounds-checked: parse() refuses data whose directory,
+// required tables or character map do not fit, and a lookup that would leave the character map gives glyph 0.
 
-namespace conjure::editor::kit::text {
+namespace conjure::text {
 
     /// <summary>
-    /// A glyph id no font has: glyph counts stop at 65535, so ids stop at 65534. Characters outside the kit's baked
-    /// ranges map to it, so no substitution rule ever matches them.
+    /// A glyph id no font has: glyph counts stop at 65535, so ids stop at 65534. The kit maps characters outside its
+    /// baked ranges to it, so no substitution rule ever matches them.
     /// </summary>
     inline constexpr u16 NO_GLYPH = 0xFFFF;
 
@@ -41,7 +43,7 @@ namespace conjure::editor::kit::text {
     /// read from glyphIdArray taken as it is (stb_truetype adds no idDelta to it, unlike the specification). 0 for an
     /// unmapped character. False when a read it takes would leave the table ('outGlyph' is then 0).
     /// </summary>
-    [[nodiscard]] bool format4_glyph(
+    [[nodiscard]] CONJURE_API bool format4_glyph(
       std::span<const std::byte> table,
       u64 subtable,
       char32_t character,
@@ -53,7 +55,7 @@ namespace conjure::editor::kit::text {
     /// (a binary search over the groups, whatever their order) and computed in its 32 bits; 0 for an unmapped
     /// character. The caller has checked that the 'groupCount' groups lie in the table.
     /// </summary>
-    [[nodiscard]] u32 format12_glyph(
+    [[nodiscard]] CONJURE_API u32 format12_glyph(
       std::span<const std::byte> table,
       u64 subtable,
       u64 groupCount,
@@ -72,7 +74,7 @@ namespace conjure::editor::kit::text {
     /// The vertical metrics stb_truetype scales a font by (hhea ascender and descender) and the em: a font baked at
     /// ImGui size S has S pixels from ascender to descender, so an em of E pixels needs S = E * line_ratio().
     /// </summary>
-    struct face_metrics {
+    struct CONJURE_API face_metrics {
         u16 unitsPerEm = 0;
         i16 ascender = 0;
         i16 descender = 0;
@@ -87,12 +89,12 @@ namespace conjure::editor::kit::text {
     /// The head and hhea metrics of a font file; INVALID_ARGUMENT when the tables are missing or too short, the em is
     /// outside MIN_UNITS_PER_EM to MAX_UNITS_PER_EM, or the line height is 0.
     /// </summary>
-    [[nodiscard]] core::result<face_metrics> read_face_metrics(std::span<const std::byte> data);
+    [[nodiscard]] CONJURE_API core::result<face_metrics> read_face_metrics(std::span<const std::byte> data);
 
     /// <summary>
     /// A parsed font that owns its bytes. Movable, not copyable.
     /// </summary>
-    class opentype_font {
+    class CONJURE_API opentype_font {
         private:
             std::vector<std::byte> mData = {};
             std::vector<std::pair<u32, font_table>> mTables = {};   // tag -> table, in directory order

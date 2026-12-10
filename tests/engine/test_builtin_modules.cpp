@@ -27,7 +27,7 @@ using namespace conjure::engine;
 namespace {
 
     [[nodiscard]] u32 compiled_library_count() noexcept {
-        u32 count = 8;   // core, ecs, platform, rhi, assets, modules, scene, engine
+        u32 count = 10;  // core, ecs, platform, rhi, assets, text, ui, modules, scene, engine
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         ++count;
 #endif
@@ -62,6 +62,22 @@ TEST_SUITE("engine/builtin_modules") {
         }
         CHECK(std::string_view(descriptors.front()->identifier) == "conjure_core");
         CHECK(std::string_view(descriptors.back()->identifier) == "conjure_engine");
+    }
+
+    TEST_CASE("builtin_modules - text and ui follow assets, in the engine's dependency order") {
+        const std::span<const modules::static_module_desc *const> descriptors = builtin_static_modules();
+        REQUIRE(descriptors.size() > 6);
+        CHECK(std::string_view(descriptors[4]->identifier) == "conjure_assets");
+        CHECK(std::string_view(descriptors[5]->identifier) == "conjure_text");
+        CHECK(std::string_view(descriptors[6]->identifier) == "conjure_ui");
+        const core::result<modules::module_manifest> text =
+          modules::parse_module_manifest(descriptors[5]->manifestJson, descriptors[5]->identifier);
+        CONJURE_REQUIRE_OK(text);
+        CHECK(text.value().name == "conjure.text");
+        const core::result<modules::module_manifest> ui =
+          modules::parse_module_manifest(descriptors[6]->manifestJson, descriptors[6]->identifier);
+        CONJURE_REQUIRE_OK(ui);
+        CHECK(ui.value().name == "conjure.ui");
     }
 
     TEST_CASE("builtin_modules - a module manager registers and loads them all") {

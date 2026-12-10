@@ -6,12 +6,13 @@
 #include <span>
 #include <string_view>
 
-// Big-endian reads from font data (docs/design/04b_editor_widget_kit.md 3.16.2). OpenType stores every number
-// big-endian, and every offset in a font file is data a damaged or hostile file controls, so a read that would leave
-// the bytes gives 0 instead of reading past them; in_range() tells a caller that must know whether a structure fits.
-// Private to conjure_editor_kit (the font loader, the OpenType reader and the GSUB reader share it).
+// Big-endian reads from font data (docs/design/19_ui_system.md 3.1, moved from the editor kit's text code, 04b
+// 3.16.2). OpenType stores every number big-endian, and every offset in a font file is data a damaged or hostile file
+// controls, so a read that would leave the bytes gives 0 instead of reading past them; in_range() tells a caller that
+// must know whether a structure fits. Header-only; the OpenType reader, the font check and the kit's GSUB reader share
+// it.
 
-namespace conjure::editor::kit::text {
+namespace conjure::text {
 
     /// <summary>
     /// True when 'count' bytes from 'offset' lie inside the data (without overflowing).

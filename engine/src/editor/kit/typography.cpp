@@ -3,12 +3,12 @@
 #include "editor/kit/text/baked_characters.h"
 #include "editor/kit/text/font_loader.h"
 #include "editor/kit/text/ligature_atlas.h"
-#include "editor/kit/text/opentype_font.h"
 
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/text/opentype_font.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -443,7 +443,7 @@ namespace conjure::editor::kit {
         // The code font's ligatures, read once from its own file.
         mLigatures.reset();
         if (monoFile != nullptr) {
-            core::result<text::opentype_font> parsed = text::opentype_font::parse(monoFile->data);
+            core::result<conjure::text::opentype_font> parsed = conjure::text::opentype_font::parse(monoFile->data);
             if (parsed.has_value()) {
                 mLigatures = std::make_unique<text::code_ligatures>(
                   text::code_ligatures::build(std::move(parsed).value())
@@ -539,7 +539,7 @@ namespace conjure::editor::kit {
                     report.roleSizes[index] = std::max(em, 1.0f);
                     continue;
                 }
-                const core::result<text::face_metrics> metrics = text::read_face_metrics(file->data);
+                const core::result<conjure::text::face_metrics> metrics = conjure::text::read_face_metrics(file->data);
                 const f32 ratio = metrics.has_value() ? metrics.value().line_ratio() : 1.0f;
                 const f32 size = em * ratio;
                 const bool mono = spec.face == type_face::MONO;

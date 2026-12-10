@@ -1,22 +1,23 @@
 #include "conjure/testing/doctest.h"
 
-#include "kit/text/bundled_font_support.h"
-#include "kit/text/ligature_test_font.h"
+#include "conjure/testing/truetype_builder.h"
 
-#include "editor/kit/text/byte_reader.h"
-#include "editor/kit/text/opentype_font.h"
+#include "conjure/text/byte_reader.h"
+#include "conjure/text/opentype_font.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
-// opentype_font.h and byte_reader.h (private): the sfnt reading under the code ligatures
-// (docs/design/04b_editor_widget_kit.md 3.16.2): the table directory, the metrics, the character map as stb_truetype
-// selects it, and every refusal.
+// opentype_font.h (docs/design/19_ui_system.md 3.1; moved with its cases from the editor kit's tests, 04b 3.16.2): the
+// sfnt reading under the kit's code ligatures, on the hand-built test font (truetype_builder.h): the table directory,
+// the metrics, the character map as stb_truetype selects it, and every refusal. The case that reads the bundled Fira
+// Code stays with the editor's tests, which install it (test_font_loader.cpp).
 
 using namespace conjure;
-using namespace conjure::editor::kit::text;
-using editor_test::glyph_id;
-using editor_test::ligature_glyph;
+using namespace conjure::text;
+using testing::glyph_id;
+using testing::ligature_glyph;
 
 namespace {
     [[nodiscard]] usize table_record(const std::vector<std::byte> &font, std::string_view tag) {
@@ -49,25 +50,9 @@ namespace {
     }
 }
 
-TEST_SUITE("editor/kit/text/opentype_font") {
-    TEST_CASE("byte_reader - big-endian reads give 0 outside the data") {
-        const std::vector<std::byte> data = {std::byte{0x12}, std::byte{0x34}, std::byte{0x56}, std::byte{0x78}};
-        CHECK(read_u8(data, 0) == 0x12);
-        CHECK(read_u16(data, 0) == 0x1234);
-        CHECK(read_u32(data, 0) == 0x12345678u);
-        CHECK(read_i16(std::vector<std::byte>{std::byte{0xFF}, std::byte{0xFE}}, 0) == -2);
-        CHECK(read_u8(data, 4) == 0);
-        CHECK(read_u16(data, 3) == 0);
-        CHECK(read_u32(data, 1) == 0);
-        CHECK(in_range(data, 0, 4));
-        CHECK_FALSE(in_range(data, 1, 4));
-        CHECK_FALSE(in_range(data, 5, 0));
-        CHECK_FALSE(in_range(data, 2, ~u64{0}));
-        CHECK(opentype_tag("GSUB") == 0x47535542u);
-    }
-
+TEST_SUITE("text/opentype_font") {
     TEST_CASE("opentype_font - parses the test font: glyphs, metrics, advances and the character map") {
-        core::result<opentype_font> parsed = opentype_font::parse(editor_test::make_ligature_font());
+        core::result<opentype_font> parsed = opentype_font::parse(testing::make_ligature_font());
         CONJURE_REQUIRE_OK(parsed);
         const opentype_font &font = parsed.value();
         CHECK(font.glyph_count() == glyph_id(ligature_glyph::COUNT));
@@ -80,32 +65,16 @@ TEST_SUITE("editor/kit/text/opentype_font") {
         CHECK(font.glyph_for(U'́') == glyph_id(ligature_glyph::MARK));
         CHECK(font.glyph_for(U'b') == 0);
         CHECK(font.glyph_for(0x1F600) == 0);
-        CHECK(font.advance(glyph_id(ligature_glyph::HYPHEN)) == editor_test::LIGATURE_FONT_CELL);
-        CHECK(font.advance(glyph_id(ligature_glyph::BAD_WIDE)) == editor_test::LIGATURE_FONT_CELL * 2);
+        CHECK(font.advance(glyph_id(ligature_glyph::HYPHEN)) == testing::LIGATURE_FONT_CELL);
+        CHECK(font.advance(glyph_id(ligature_glyph::BAD_WIDE)) == testing::LIGATURE_FONT_CELL * 2);
         CHECK(font.advance(glyph_id(ligature_glyph::COUNT)) == 0);
         CHECK_FALSE(font.table(opentype_tag("GSUB")).empty());
         CHECK(font.table(opentype_tag("kern")).empty());
-        CHECK(font.data().size() == editor_test::make_ligature_font().size());
-    }
-
-    TEST_CASE("opentype_font - the bundled Fira Code maps its characters through format 4 or 12") {
-        const std::filesystem::path folder = editor_test::bundled_font_folder();
-        const std::filesystem::path file = editor_test::bundled_font_file(folder, "FiraCode", "Regular");
-        core::result<opentype_font> parsed = opentype_font::parse(editor_test::read_file_bytes(file));
-        CONJURE_REQUIRE_OK(parsed);
-        const opentype_font &font = parsed.value();
-        CHECK(font.glyph_count() > 1000);
-        CHECK(font.metrics().unitsPerEm == 1950);
-        const u16 zero = font.glyph_for(U'0');
-        CHECK(zero != 0);
-        CHECK(font.advance(zero) == 1200);
-        CHECK(font.advance(font.glyph_for(U'-')) == 1200);
-        CHECK(font.glyph_for(U'→') != 0);
-        CHECK_FALSE(font.table(opentype_tag("GSUB")).empty());
+        CHECK(font.data().size() == testing::make_ligature_font().size());
     }
 
     TEST_CASE("opentype_font - refuses what is not a single sfnt font or does not fit") {
-        const std::vector<std::byte> font = editor_test::make_ligature_font();
+        const std::vector<std::byte> font = testing::make_ligature_font();
         SUBCASE("too short") {
             CHECK(refusal(std::vector<std::byte>(8)).find("too short") != std::string::npos);
         }
@@ -169,11 +138,11 @@ TEST_SUITE("editor/kit/text/opentype_font") {
     }
 
     TEST_CASE("read_face_metrics - the em and the line height of a font file") {
-        const core::result<face_metrics> metrics = read_face_metrics(editor_test::make_ligature_font());
+        const core::result<face_metrics> metrics = read_face_metrics(testing::make_ligature_font());
         CONJURE_REQUIRE_OK(metrics);
         CHECK(metrics.value().line_ratio() == doctest::Approx(1.0));
         CONJURE_CHECK_ERROR(read_face_metrics(std::vector<std::byte>(4)), core::error_code::INVALID_ARGUMENT);
-        std::vector<std::byte> flat = editor_test::make_ligature_font();
+        std::vector<std::byte> flat = testing::make_ligature_font();
         const usize hhea = read_u32(flat, table_record(flat, "hhea") + 8);
         write_u16(flat, hhea + 4, 0);
         write_u16(flat, hhea + 6, 0);
@@ -182,7 +151,7 @@ TEST_SUITE("editor/kit/text/opentype_font") {
     }
 
     TEST_CASE("read_face_metrics - refuses an em outside the 16 to 16384 units OpenType allows") {
-        const std::vector<std::byte> font = editor_test::make_ligature_font();
+        const std::vector<std::byte> font = testing::make_ligature_font();
         const usize head = read_u32(font, table_record(font, "head") + 8);
         for (const u32 unitsPerEm : {0u, 1u, 15u, 16385u, 0xFFFFu}) {
             CAPTURE(unitsPerEm);
@@ -208,24 +177,24 @@ TEST_SUITE("editor/kit/text/opentype_font") {
     TEST_CASE("opentype_font - maps a character through format 4 exactly as stb_truetype does") {
         SUBCASE("a glyphIdArray entry is taken without its segment's idDelta") {
             // The specification adds idDelta (5) to the entry; ImGui's rasteriser does not, so '=' draws EQUAL.
-            editor_test::ligature_font_options options = {};
+            testing::ligature_font_options options = {};
             options.equalGlyphArrayDelta = 5;
-            core::result<opentype_font> parsed = opentype_font::parse(editor_test::make_ligature_font(options));
+            core::result<opentype_font> parsed = opentype_font::parse(testing::make_ligature_font(options));
             CONJURE_REQUIRE_OK(parsed);
             CHECK(parsed.value().glyph_for(U'=') == glyph_id(ligature_glyph::EQUAL));
             CHECK(parsed.value().glyph_for(U'-') == glyph_id(ligature_glyph::HYPHEN));
         }
         SUBCASE("zero search fields leave the search on the first segment") {
-            editor_test::ligature_font_options options = {};
+            testing::ligature_font_options options = {};
             options.zeroSearchFields = true;
-            core::result<opentype_font> parsed = opentype_font::parse(editor_test::make_ligature_font(options));
+            core::result<opentype_font> parsed = opentype_font::parse(testing::make_ligature_font(options));
             CONJURE_REQUIRE_OK(parsed);
             CHECK(parsed.value().glyph_for(U' ') == glyph_id(ligature_glyph::SPACE));
             CHECK(parsed.value().glyph_for(U'-') == 0);
             CHECK(parsed.value().glyph_for(U'x') == 0);
         }
         SUBCASE("a lookup that would leave the character map gives glyph 0") {
-            std::vector<std::byte> font = editor_test::make_ligature_font();
+            std::vector<std::byte> font = testing::make_ligature_font();
             const usize cmap = read_u32(font, table_record(font, "cmap") + 8);
             write_u16(font, cmap + 12 + 12, 0x7FF0);    // rangeShift: the first step reads far past the map
             core::result<opentype_font> parsed = opentype_font::parse(font);
@@ -235,7 +204,7 @@ TEST_SUITE("editor/kit/text/opentype_font") {
     }
 
     TEST_CASE("opentype_font - refuses a character map or advances cut short, to the byte") {
-        const std::vector<std::byte> font = editor_test::make_ligature_font();
+        const std::vector<std::byte> font = testing::make_ligature_font();
         const usize cmapRecord = table_record(font, "cmap");
         const usize cmapLength = read_u32(font, cmapRecord + 12);
         const usize subtable = read_u32(font, cmapRecord + 8) + 12;
@@ -277,7 +246,7 @@ TEST_SUITE("editor/kit/text/opentype_font") {
     }
 
     TEST_CASE("opentype_font - moves keep the bytes and tables") {
-        core::result<opentype_font> parsed = opentype_font::parse(editor_test::make_ligature_font());
+        core::result<opentype_font> parsed = opentype_font::parse(testing::make_ligature_font());
         CONJURE_REQUIRE_OK(parsed);
         opentype_font moved = std::move(parsed).value();
         CHECK(moved.glyph_for(U'=') == glyph_id(ligature_glyph::EQUAL));
@@ -285,6 +254,6 @@ TEST_SUITE("editor/kit/text/opentype_font") {
         CHECK(other.glyph_count() == 0);
         CHECK(other.table(opentype_tag("cmap")).empty());
         other = std::move(moved);
-        CHECK(other.advance(glyph_id(ligature_glyph::EQUAL)) == editor_test::LIGATURE_FONT_CELL);
+        CHECK(other.advance(glyph_id(ligature_glyph::EQUAL)) == testing::LIGATURE_FONT_CELL);
     }
 }

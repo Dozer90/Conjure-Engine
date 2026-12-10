@@ -14,6 +14,8 @@
 #include "conjure/core/log.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/theme.h"
+#include "conjure/text/byte_reader.h"
+#include "conjure/text/opentype_font.h"
 
 #include <array>
 #include <cstddef>
@@ -460,6 +462,23 @@ TEST_SUITE("editor/kit/text/font_loader") {
         CHECK_FALSE(std::filesystem::exists(folder / "InterVariable.ttf", error));
         CHECK_FALSE(std::filesystem::exists(folder / "Inter.ttc", error));
         CHECK_FALSE(std::filesystem::exists(folder / "FiraCode-VF.ttf", error));
+    }
+
+    TEST_CASE("font_loader - conjure_text's reader maps the bundled Fira Code's characters through format 4 or 12") {
+        const std::filesystem::path folder = editor_test::bundled_font_folder();
+        const std::filesystem::path file = editor_test::bundled_font_file(folder, "FiraCode", "Regular");
+        core::result<conjure::text::opentype_font> parsed =
+          conjure::text::opentype_font::parse(editor_test::read_file_bytes(file));
+        CONJURE_REQUIRE_OK(parsed);
+        const conjure::text::opentype_font &font = parsed.value();
+        CHECK(font.glyph_count() > 1000);
+        CHECK(font.metrics().unitsPerEm == 1950);
+        const u16 zero = font.glyph_for(U'0');
+        CHECK(zero != 0);
+        CHECK(font.advance(zero) == 1200);
+        CHECK(font.advance(font.glyph_for(U'-')) == 1200);
+        CHECK(font.glyph_for(U'→') != 0);
+        CHECK_FALSE(font.table(conjure::text::opentype_tag("GSUB")).empty());
     }
 
     TEST_CASE("font_loader - Fira Code's licence is the project's own LICENSE file of the 6.2 tag") {

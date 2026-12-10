@@ -1,15 +1,14 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/truetype_builder.h"
 
 #include "kit/text/bundled_font_support.h"
-#include "kit/text/ligature_test_font.h"
 
-#include "editor/kit/text/byte_reader.h"
 #include "editor/kit/text/code_ligatures.h"
-#include "editor/kit/text/opentype_font.h"
 
 #include "conjure/core/string_utils.h"
+#include "conjure/text/opentype_font.h"
 
 #include <array>
 #include <string>
@@ -22,8 +21,10 @@
 
 using namespace conjure;
 using namespace conjure::editor::kit::text;
-using editor_test::glyph_id;
-using editor_test::ligature_glyph;
+using conjure::text::NO_GLYPH;
+using conjure::text::opentype_font;
+using testing::glyph_id;
+using testing::ligature_glyph;
 
 namespace {
     [[nodiscard]] code_ligatures build_from(const std::vector<std::byte> &bytes) {
@@ -32,8 +33,8 @@ namespace {
         return code_ligatures::build(std::move(font).value());
     }
 
-    [[nodiscard]] code_ligatures test_font_ligatures(const editor_test::ligature_font_options &options = {}) {
-        return build_from(editor_test::make_ligature_font(options));
+    [[nodiscard]] code_ligatures test_font_ligatures(const testing::ligature_font_options &options = {}) {
+        return build_from(testing::make_ligature_font(options));
     }
 
     /// <summary>
@@ -127,7 +128,7 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
     }
 
     TEST_CASE("code_ligatures - the advance check turns ligatures off for a font whose alternate is wider") {
-        editor_test::ligature_font_options options = {};
+        testing::ligature_font_options options = {};
         options.calt.wideAlternate = true;
         const code_ligatures ligatures = test_font_ligatures(options);
         CHECK(ligatures.state() == ligature_state::ADVANCE_MISMATCH);
@@ -141,15 +142,15 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
 
     TEST_CASE("code_ligatures - a font without calt, or with a damaged GSUB, gets no ligatures") {
         SUBCASE("no GSUB") {
-            editor_test::ligature_font_options options = {};
+            testing::ligature_font_options options = {};
             options.withGsub = false;
             const code_ligatures ligatures = test_font_ligatures(options);
             CHECK(ligatures.state() == ligature_state::NO_RULES);
             CHECK(ligatures.problem().empty());
         }
         SUBCASE("a damaged GSUB") {
-            editor_test::ligature_font_options options = {};
-            options.gsub = editor_test::build_gsub(editor_test::make_standard_calt());
+            testing::ligature_font_options options = {};
+            options.gsub = testing::build_gsub(testing::make_standard_calt());
             options.gsub[0] = std::byte{0x09};
             const code_ligatures ligatures = test_font_ligatures(options);
             CHECK(ligatures.state() == ligature_state::MALFORMED);
@@ -159,10 +160,10 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
             CHECK_FALSE(ligatures.shape("==", cells, scratch));
         }
         SUBCASE("only lookups the kit skips") {
-            editor_test::test_gsub table = editor_test::make_standard_calt();
+            testing::test_gsub table = testing::make_standard_calt();
             table.featureLookups = {9};
-            editor_test::ligature_font_options options = {};
-            options.gsub = editor_test::build_gsub(table);
+            testing::ligature_font_options options = {};
+            options.gsub = testing::build_gsub(table);
             const code_ligatures ligatures = test_font_ligatures(options);
             CHECK(ligatures.state() == ligature_state::NO_RULES);
             CHECK(ligatures.skipped().size() == 1);
@@ -170,7 +171,7 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
     }
 
     TEST_CASE("code_ligatures - skipped lookups leave their glyphs alone and the rest replay") {
-        editor_test::ligature_font_options options = {};
+        testing::ligature_font_options options = {};
         options.calt.unsupportedLookup = true;
         const code_ligatures ligatures = test_font_ligatures(options);
         CHECK(ligatures.state() == ligature_state::ACTIVE);
@@ -184,15 +185,15 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
 
     TEST_CASE("code_ligatures - alternates past the private use area turn ligatures off") {
         // 801 generations of eight glyphs: 6408 alternates, more than the 6400 private codepoints.
-        editor_test::ligature_font_options options = {};
-        options.gsub = editor_test::build_chained_generations_gsub(801);
+        testing::ligature_font_options options = {};
+        options.gsub = testing::build_chained_generations_gsub(801);
         options.extraGlyphs = 8 * 801;
         const code_ligatures ligatures = test_font_ligatures(options);
         CHECK(ligatures.state() == ligature_state::TOO_MANY_GLYPHS);
         CHECK(ligatures.problem().find("private codepoints") != std::string::npos);
 
         // Fewer generations fit.
-        options.gsub = editor_test::build_chained_generations_gsub(3);
+        options.gsub = testing::build_chained_generations_gsub(3);
         options.extraGlyphs = 8 * 3;
         const code_ligatures fitting = test_font_ligatures(options);
         CHECK(fitting.state() == ligature_state::ACTIVE);
@@ -203,16 +204,16 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
         // '~' maps to the last glyph, and one substitution turns every extra glyph into the one before it: a chain
         // of 'extra' alternates down to the mark, found one per walk step whichever order the pairs come in.
         const auto descending = [](u16 extra) {
-            editor_test::ligature_font_options options = {};
+            testing::ligature_font_options options = {};
             options.extraGlyphs = extra;
             const u16 last = static_cast<u16>(glyph_id(ligature_glyph::COUNT) + extra - 1u);
             options.tildeGlyph = last;
-            editor_test::test_gsub table = {};
-            editor_test::test_lookup lookup = {};
-            lookup.subtables = {editor_test::single_format1_range(glyph_id(ligature_glyph::COUNT), last, 0xFFFF)};
+            testing::test_gsub table = {};
+            testing::test_lookup lookup = {};
+            lookup.subtables = {testing::single_format1_range(glyph_id(ligature_glyph::COUNT), last, 0xFFFF)};
             table.lookups = {lookup};
             table.featureLookups = {0};
-            options.gsub = editor_test::build_gsub(table);
+            options.gsub = testing::build_gsub(table);
             return test_font_ligatures(options);
         };
         const code_ligatures fitting = descending(6400);
@@ -262,24 +263,24 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
 
     TEST_CASE("code_ligatures - a run the rules need too much work for draws plainly") {
         // Lookup 0 turns "=" into "!="; lookup 1's 100 records call lookup 1 again at every "-" (10^14 calls).
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup single = {};
-        single.subtables = {editor_test::single_format1(
+        testing::test_gsub table = {};
+        testing::test_lookup single = {};
+        single.subtables = {testing::single_format1(
           {glyph_id(ligature_glyph::EQUAL)},
           static_cast<u16>(glyph_id(ligature_glyph::EXCLAM_EQUAL_LIGA) - glyph_id(ligature_glyph::EQUAL))
         )};
-        editor_test::test_lookup chain = {};
+        testing::test_lookup chain = {};
         chain.type = GSUB_CHAINED_CONTEXT;
-        chain.subtables = {editor_test::chain_format3(
+        chain.subtables = {testing::chain_format3(
           {},
           {{glyph_id(ligature_glyph::HYPHEN)}},
           {},
-          std::vector<editor_test::test_record>(100, editor_test::test_record{0, 1})
+          std::vector<testing::test_record>(100, testing::test_record{0, 1})
         )};
         table.lookups = {single, chain};
         table.featureLookups = {0, 1};
-        editor_test::ligature_font_options options = {};
-        options.gsub = editor_test::build_gsub(table);
+        testing::ligature_font_options options = {};
+        options.gsub = testing::build_gsub(table);
         const code_ligatures ligatures = test_font_ligatures(options);
         REQUIRE(ligatures.active());
         shape_scratch scratch = {};
@@ -296,29 +297,29 @@ TEST_SUITE("editor/kit/text/code_ligatures") {
         // skipped: the two-cell glyph is never reachable, and the advance check has nothing to refuse. Lookup 2, the
         // feature's other lookup, turns "=" into "!=" and still replays.
         const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
-        std::vector<std::byte> undefined = editor_test::chain_format3({}, {{letterA}}, {}, {});
+        std::vector<std::byte> undefined = testing::chain_format3({}, {{letterA}}, {}, {});
         undefined[1] = std::byte{4};
-        editor_test::test_gsub table = {};
-        editor_test::test_lookup chain = {};
+        testing::test_gsub table = {};
+        testing::test_lookup chain = {};
         chain.type = GSUB_CHAINED_CONTEXT;
         chain.subtables = {
-            editor_test::chain_format3({}, {{letterA}}, {}, {{0, 1}}),
+            testing::chain_format3({}, {{letterA}}, {}, {{0, 1}}),
             undefined,
         };
-        editor_test::test_lookup single = {};
-        single.subtables = {editor_test::single_format1(
+        testing::test_lookup single = {};
+        single.subtables = {testing::single_format1(
           {glyph_id(ligature_glyph::LETTER_A)},
           static_cast<u16>(glyph_id(ligature_glyph::BAD_WIDE) - glyph_id(ligature_glyph::LETTER_A))
         )};
-        editor_test::test_lookup equals = {};
-        equals.subtables = {editor_test::single_format1(
+        testing::test_lookup equals = {};
+        equals.subtables = {testing::single_format1(
           {glyph_id(ligature_glyph::EQUAL)},
           static_cast<u16>(glyph_id(ligature_glyph::EXCLAM_EQUAL_LIGA) - glyph_id(ligature_glyph::EQUAL))
         )};
         table.lookups = {chain, single, equals};
         table.featureLookups = {0, 2};
-        editor_test::ligature_font_options options = {};
-        options.gsub = editor_test::build_gsub(table);
+        testing::ligature_font_options options = {};
+        options.gsub = testing::build_gsub(table);
         const code_ligatures ligatures = test_font_ligatures(options);
         CHECK(ligatures.state() == ligature_state::ACTIVE);
         CHECK(ligatures.problem().empty());

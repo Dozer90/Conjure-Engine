@@ -13,6 +13,8 @@
     {"module": "platform", "budget": null, "checked_by": null},
     {"module": "rhi", "budget": null, "checked_by": null},
     {"module": "assets", "budget": null, "checked_by": null},
+    {"module": "text", "budget": "U0: an opentype_font owns the font bytes its caller hands it plus one entry per sfnt table; check_font_data allocates only a refusal's message", "checked_by": "tests/text/test_font_check.cpp 'check_font_data - a font that passes is checked without allocating'"},
+    {"module": "ui", "budget": "U0: nothing (the log category only)", "checked_by": "tests/ui/test_log_category.cpp"},
     {"module": "audio", "budget": null, "checked_by": null},
     {"module": "modules", "budget": null, "checked_by": null},
     {"module": "scene", "budget": null, "checked_by": null},

@@ -3,20 +3,20 @@
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/truetype_builder.h"
 
 #include "kit/text/bundled_font_support.h"
-#include "kit/text/ligature_test_font.h"
 #include "ui/font_test_support.h"
 
 #include "editor/kit/text/font_loader.h"
 #include "editor/kit/text/ligature_atlas.h"
-#include "editor/kit/text/opentype_font.h"
 #include "editor/kit/typography.h"
 
 #include "conjure/core/log.h"
 #include "conjure/editor/kit/tokens.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/ui/imgui_frame_scope.h"
+#include "conjure/text/opentype_font.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -75,13 +75,14 @@ namespace {
     /// </summary>
     void write_ligature_fira(
       const std::filesystem::path &folder,
-      const editor_test::ligature_font_options &options = {}
+      const testing::ligature_font_options &options = {}
     ) {
-        editor_test::write_bytes(folder / "FiraCode-Regular.ttf", editor_test::make_ligature_font(options));
+        editor_test::write_bytes(folder / "FiraCode-Regular.ttf", testing::make_ligature_font(options));
     }
 
     [[nodiscard]] f32 line_ratio_of(const std::filesystem::path &file) {
-        const core::result<text::face_metrics> metrics = text::read_face_metrics(editor_test::read_file_bytes(file));
+        const core::result<conjure::text::face_metrics> metrics =
+          conjure::text::read_face_metrics(editor_test::read_file_bytes(file));
         REQUIRE(metrics.has_value());
         return metrics.value().line_ratio();
     }
@@ -251,7 +252,7 @@ TEST_SUITE("editor/kit/typography") {
         CHECK(report.monoTagged);
         CHECK_FALSE(report.fellBack);
         CHECK(report.missingWeights.empty());
-        CHECK(report.ligatures == text::ligature_state::ACTIVE);
+        CHECK(report.ligatures == kit::text::ligature_state::ACTIVE);
 
         const f32 interRatio = line_ratio_of(folder / "Inter-Regular.ttf");
         const f32 firaRatio = line_ratio_of(folder / "FiraCode-Regular.ttf");
@@ -264,7 +265,7 @@ TEST_SUITE("editor/kit/typography") {
             const bool mono = spec.face == type_face::MONO;
             const std::string family = mono ? "Fira Code" : "Inter";
             const std::string expectedName =
-              std::string(text::ROLE_FONT_TAG) + " " + std::string(to_string(role)) + ": " + family;
+              std::string(kit::text::ROLE_FONT_TAG) + " " + std::string(to_string(role)) + ": " + family;
             CHECK(font_name(font) == expectedName);
             std::string_view weight = "Regular";
             if (spec.weight == 500) {
@@ -302,8 +303,8 @@ TEST_SUITE("editor/kit/typography") {
         // chrome's font last; no ProggyClean.
         const ImFontAtlas *atlas = ImGui::GetIO().Fonts;
         REQUIRE(atlas->Fonts.Size == 3 + static_cast<int>(TYPE_ROLE_COUNT));
-        CHECK(font_name(atlas->Fonts[0]) == std::string(text::UI_FONT_TAG) + ": Inter");
-        CHECK(font_name(atlas->Fonts[1]) == std::string(text::MONO_FONT_TAG) + ": Fira Code");
+        CHECK(font_name(atlas->Fonts[0]) == std::string(kit::text::UI_FONT_TAG) + ": Inter");
+        CHECK(font_name(atlas->Fonts[1]) == std::string(kit::text::MONO_FONT_TAG) + ": Fira Code");
         CHECK(atlas->Fonts[0]->FontSize == doctest::Approx(13.0f));
         CHECK(find_chrome_font(*atlas) == atlas->Fonts.back());
         CHECK(type.report().chromeFont);
@@ -327,7 +328,7 @@ TEST_SUITE("editor/kit/typography") {
             CONJURE_REQUIRE_OK(type.try_rebuild(value, 1.0f, folders));
             CHECK(type.report().fonts.ui == value.fonts.ui);
             CHECK(type.report().fonts.mono == value.fonts.mono);
-            CHECK(type.report().ligatures == text::ligature_state::ACTIVE);
+            CHECK(type.report().ligatures == kit::text::ligature_state::ACTIVE);
             CHECK(type.built());
             for (const ImFont *font : ImGui::GetIO().Fonts->Fonts) {
                 CHECK(font_name(font).find("ProggyClean") == std::string::npos);
@@ -356,7 +357,7 @@ TEST_SUITE("editor/kit/typography") {
         CHECK(type.report().fonts.mono == "JetBrains Mono");
         CHECK(type.report().roleFiles[static_cast<usize>(type_role::MONO)] == folder / "JetBrainsMono-Regular.ttf");
         // JetBrains Mono's calt fits the subset and keeps its cells, so it shapes too.
-        CHECK(type.report().ligatures == text::ligature_state::ACTIVE);
+        CHECK(type.report().ligatures == kit::text::ligature_state::ACTIVE);
         CHECK(log.count(core::log_level::WARN) == 0);
         CHECK(type.shapes(type_role::MONO));
         const std::string cells(type.cells(type_role::MONO, "a != b"));
@@ -746,7 +747,7 @@ TEST_SUITE("editor/kit/typography") {
         typography type = {};
         const std::array<std::filesystem::path, 1> folders = {fonts};
         CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
-        REQUIRE(type.report().ligatures == text::ligature_state::ACTIVE);
+        REQUIRE(type.report().ligatures == kit::text::ligature_state::ACTIVE);
         CHECK(log.count(core::log_level::WARN) == 0);
         for (const type_role role : MONO_ROLES) {
             CAPTURE(to_string(role));
@@ -833,7 +834,7 @@ TEST_SUITE("editor/kit/typography") {
             CHECK(type.report().rasterizerDensity == entry.density);
             CHECK(type.report().textureSize.y <= DEFAULT_MAX_TEXTURE_SIZE);
             REQUIRE(type.ligatures() != nullptr);
-            const std::span<const text::alternate_glyph> alternates = type.ligatures()->alternates();
+            const std::span<const kit::text::alternate_glyph> alternates = type.ligatures()->alternates();
             REQUIRE_FALSE(alternates.empty());
             for (const type_role role : MONO_ROLES) {
                 CAPTURE(to_string(role));
@@ -844,7 +845,7 @@ TEST_SUITE("editor/kit/typography") {
                 const usize baked = static_cast<usize>(std::count_if(
                   alternates.begin(),
                   alternates.end(),
-                  [font](const text::alternate_glyph &alternate) {
+                  [font](const kit::text::alternate_glyph &alternate) {
                       return font->FindGlyphNoFallback(static_cast<ImWchar>(alternate.codepoint)) != nullptr;
                   }
                 ));
@@ -1131,14 +1132,14 @@ TEST_SUITE("editor/kit/typography") {
         testing::temp_directory directory = {};
         const std::filesystem::path fonts = directory.path() / "fonts";
         write_inter(fonts);
-        editor_test::ligature_font_options options = {};
+        testing::ligature_font_options options = {};
         options.calt.wideAlternate = true;
         write_ligature_fira(fonts, options);
         imgui_frame_scope scope{};
         typography type = {};
         const std::array<std::filesystem::path, 1> folders = {fonts};
         CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
-        CHECK(type.report().ligatures == text::ligature_state::ADVANCE_MISMATCH);
+        CHECK(type.report().ligatures == kit::text::ligature_state::ADVANCE_MISMATCH);
         REQUIRE(type.ligatures() != nullptr);
         CHECK_FALSE(type.ligatures()->active());
         CHECK(log.count(core::log_level::WARN) == 1);
@@ -1158,9 +1159,9 @@ TEST_SUITE("editor/kit/typography") {
         const std::filesystem::path fonts = directory.path() / "fonts";
         write_inter(fonts);
         // The "==" alternate 29.9 em tall: no mono role bakes this font's alternates, at any size.
-        std::vector<std::byte> hostile = editor_test::make_ligature_font();
-        const u16 equalEqual = editor_test::glyph_id(editor_test::ligature_glyph::EQUAL_EQUAL_LIGA);
-        editor_test::set_glyph_box(hostile, equalEqual, -500, 100, 500, 30000);
+        std::vector<std::byte> hostile = testing::make_ligature_font();
+        const u16 equalEqual = testing::glyph_id(testing::ligature_glyph::EQUAL_EQUAL_LIGA);
+        testing::set_glyph_box(hostile, equalEqual, -500, 100, 500, 30000);
         editor_test::write_bytes(fonts / "FiraCode-Regular.ttf", hostile);
         editor_test::write_bytes(fonts / "JetBrainsMono-Regular.ttf", hostile);
         imgui_frame_scope scope{};
@@ -1169,7 +1170,7 @@ TEST_SUITE("editor/kit/typography") {
         for (const f32 uiScale : {1.0f, 1.5f, 2.0f, 1.0f}) {
             CAPTURE(uiScale);
             CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), uiScale, folders));
-            CHECK(type.report().ligatures == text::ligature_state::ACTIVE);
+            CHECK(type.report().ligatures == kit::text::ligature_state::ACTIVE);
             for (const type_role role : MONO_ROLES) {
                 CAPTURE(to_string(role));
                 CHECK_FALSE(type.shapes(role));
@@ -1204,8 +1205,8 @@ TEST_SUITE("editor/kit/typography") {
         // keeps) on a GPU that takes one as tall as ImGui packs into, so ImGui's own height decides: at kit scale 4.5
         // MONO's fit and no other role's beside them; at 6 MONO's do not, MONO_SMALL's (11 px) do, and LOG's not
         // beside them. The refused roles change; the font, and its one warning, do not.
-        editor_test::ligature_font_options options = {};
-        options.gsub = editor_test::build_chained_generations_gsub(800);
+        testing::ligature_font_options options = {};
+        options.gsub = testing::build_chained_generations_gsub(800);
         options.extraGlyphs = 6400;
         options.extraGlyphsInked = true;
         write_ligature_fira(fonts, options);
@@ -1213,7 +1214,7 @@ TEST_SUITE("editor/kit/typography") {
         ImGui::GetIO().Fonts->TexDesiredWidth = 256;
         typography type = {};
         const std::array<std::filesystem::path, 1> folders = {fonts};
-        constexpr u32 TALLEST = static_cast<u32>(text::ATLAS_MAX_HEIGHT);
+        constexpr u32 TALLEST = static_cast<u32>(kit::text::ATLAS_MAX_HEIGHT);
         CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 4.5f, folders, 1.0f, TALLEST));
         REQUIRE(type.ligatures() != nullptr);
         REQUIRE(type.ligatures()->alternates().size() == 6400);
@@ -1238,28 +1239,28 @@ TEST_SUITE("editor/kit/typography") {
         const std::filesystem::path fonts = directory.path() / "fonts";
         write_inter(fonts);
         SUBCASE("damaged") {
-            editor_test::ligature_font_options options = {};
-            options.gsub = editor_test::build_gsub(editor_test::make_standard_calt());
+            testing::ligature_font_options options = {};
+            options.gsub = testing::build_gsub(testing::make_standard_calt());
             options.gsub[0] = std::byte{0x07};
             write_ligature_fira(fonts, options);
             imgui_frame_scope scope{};
             typography type = {};
             const std::array<std::filesystem::path, 1> folders = {fonts};
             CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
-            CHECK(type.report().ligatures == text::ligature_state::MALFORMED);
+            CHECK(type.report().ligatures == kit::text::ligature_state::MALFORMED);
             CHECK(log.count(core::log_level::WARN) == 1);
             CHECK(log.contains(core::log_level::WARN, "GSUB"));
             CHECK_FALSE(type.shapes(type_role::LOG));
         }
         SUBCASE("skipped") {
-            editor_test::ligature_font_options options = {};
+            testing::ligature_font_options options = {};
             options.calt.unsupportedLookup = true;
             write_ligature_fira(fonts, options);
             imgui_frame_scope scope{};
             typography type = {};
             const std::array<std::filesystem::path, 1> folders = {fonts};
             CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
-            CHECK(type.report().ligatures == text::ligature_state::ACTIVE);
+            CHECK(type.report().ligatures == kit::text::ligature_state::ACTIVE);
             CHECK(log.count(core::log_level::WARN) == 0);
             CHECK(log.count(core::log_level::INFO) == 1);
             CHECK(log.contains(core::log_level::INFO, "9 (type 4)"));
@@ -1301,7 +1302,7 @@ TEST_SUITE("editor/kit/typography") {
         CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
         REQUIRE(type.ligatures() != nullptr);
         REQUIRE(type.ligatures()->alternates().size() >= 2);
-        REQUIRE(type.ligatures()->masked(static_cast<char32_t>(text::FIRST_PRIVATE_CODEPOINT + 1)));
+        REQUIRE(type.ligatures()->masked(static_cast<char32_t>(kit::text::FIRST_PRIVATE_CODEPOINT + 1)));
         REQUIRE_FALSE(type.ligatures()->masked(static_cast<char32_t>(0xF8FF)));
         // U+E000 and U+E001 hold the "->" alternates; U+F8FF, past them, is the font's to draw (here its fallback).
         const std::string_view masked = "a \xEE\x80\x80\xEE\x80\x81 \xEF\xA3\xBF";
@@ -1349,7 +1350,7 @@ TEST_SUITE("editor/kit/typography") {
         const std::array<std::filesystem::path, 1> folders = {fonts};
         CONJURE_REQUIRE_OK(type.try_rebuild(midnight(), 1.0f, folders));
         REQUIRE(type.ligatures() != nullptr);
-        REQUIRE(type.ligatures()->masked(static_cast<char32_t>(text::FIRST_PRIVATE_CODEPOINT + 1)));
+        REQUIRE(type.ligatures()->masked(static_cast<char32_t>(kit::text::FIRST_PRIVATE_CODEPOINT + 1)));
         // A stray byte, a character cut short, and a lead byte whose next bytes do not continue it, which ImGui
         // decodes as one damaged character taking them along (so the U+E000 bytes it swallows are no character):
         // the valid U+E000 and U+E001 ImGui does decode are masked, and the text draws plainly otherwise.

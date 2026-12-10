@@ -20,6 +20,8 @@ namespace {
     CONJURE_DECLARE_STATIC_MODULE(conjure_platform, CONJURE_BUILTIN_MANIFEST("conjure.platform"), nullptr)
     CONJURE_DECLARE_STATIC_MODULE(conjure_rhi, CONJURE_BUILTIN_MANIFEST("conjure.rhi"), nullptr)
     CONJURE_DECLARE_STATIC_MODULE(conjure_assets, CONJURE_BUILTIN_MANIFEST("conjure.assets"), nullptr)
+    CONJURE_DECLARE_STATIC_MODULE(conjure_text, CONJURE_BUILTIN_MANIFEST("conjure.text"), nullptr)
+    CONJURE_DECLARE_STATIC_MODULE(conjure_ui, CONJURE_BUILTIN_MANIFEST("conjure.ui"), nullptr)
     CONJURE_DECLARE_STATIC_MODULE(conjure_modules, CONJURE_BUILTIN_MANIFEST("conjure.modules"), nullptr)
     CONJURE_DECLARE_STATIC_MODULE(conjure_scene, CONJURE_BUILTIN_MANIFEST("conjure.scene"), nullptr)
     CONJURE_DECLARE_STATIC_MODULE(conjure_engine, CONJURE_BUILTIN_MANIFEST("conjure.engine"), nullptr)
@@ -36,13 +38,15 @@ namespace {
     CONJURE_DECLARE_STATIC_MODULE(conjure_scripting, CONJURE_BUILTIN_MANIFEST("conjure.scripting"), nullptr)
 #endif
 
-    const std::array<const conjure::modules::static_module_desc *, 12> &all_descriptors() noexcept {
-        static const std::array<const conjure::modules::static_module_desc *, 12> DESCRIPTORS = {
+    const std::array<const conjure::modules::static_module_desc *, 14> &all_descriptors() noexcept {
+        static const std::array<const conjure::modules::static_module_desc *, 14> DESCRIPTORS = {
             &conjure_static_module_conjure_core(),
             &conjure_static_module_conjure_ecs(),
             &conjure_static_module_conjure_platform(),
             &conjure_static_module_conjure_rhi(),
             &conjure_static_module_conjure_assets(),
+            &conjure_static_module_conjure_text(),
+            &conjure_static_module_conjure_ui(),
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
             &conjure_static_module_conjure_audio(),
 #else

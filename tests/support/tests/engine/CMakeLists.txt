@@ -22,7 +22,9 @@ set(CONJURE_SUPPORT_ENGINE_TEST_SOURCES
     test_input_script.cpp
     test_log_category.cpp
     test_protocol_client.cpp
+    test_raster_draw_list.cpp
     test_sample_project.cpp
+    test_soft_raster.cpp
     test_world_builder.cpp
 )
 
@@ -43,9 +45,10 @@ endforeach()
 if(TARGET conjure::bindings)
     list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_binding_exclusions.cpp)
 endif()
-# soft_raster exists where ImGui does; its self-test draws real ImGui frames.
+# soft_raster's core is tested in every tree (test_soft_raster.cpp); its ImGui entry exists where ImGui does, and
+# its self-test draws real ImGui frames and holds the adapter's bytes to the core's (test_soft_raster_imgui.cpp).
 if(TARGET conjure_thirdparty_imgui)
-    list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_soft_raster.cpp)
+    list(APPEND CONJURE_SUPPORT_ENGINE_TEST_SOURCES test_soft_raster_imgui.cpp)
     list(APPEND CONJURE_SUPPORT_ENGINE_TEST_DEPS conjure::thirdparty::imgui)
 endif()
 # stress_sample exists where the editor core does; its self-test replays small command files of its own and reads

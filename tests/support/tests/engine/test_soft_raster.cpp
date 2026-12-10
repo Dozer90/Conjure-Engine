@@ -1,177 +1,112 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/raster_draw_list.h"
 #include "conjure/testing/soft_raster.h"
-#include "conjure/testing/temp_directory.h"
 
 #include "conjure/core/image.h"
-#include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
-#include <imgui.h>
-
-#include <algorithm>
 #include <array>
 #include <cmath>
-#include <functional>
 #include <initializer_list>
 #include <limits>
+#include <utility>
 #include <vector>
 
-// soft_raster.h (docs/design/04b_editor_widget_kit.md 3.16.10): the CPU rasteriser of ImGui's draw data, fed real
-// ImGui frames (coverage by the top-left rule, blending, clipping, gradients, the font atlas, unknown textures and
-// callbacks, determinism and the PNG it writes) and draw data built by hand, which pins the scissor, DisplayPos and
-// FramebufferScale, bilinear sampling, the fixed-point range and the bytes themselves with exact values.
+// soft_raster.h's core (docs/design/19_ui_system.md 13.5): draw(const raster_draw_list &), which builds and runs in
+// every tree, ImGui or not. Hand-built lists pin coverage by the top-left rule, blending, the scissor, bilinear
+// sampling, the four materials (SDF coverage by 13.3's formula with exact values), the counters of what is not drawn,
+// and the bytes themselves: the hash pinned for the hand-built draw data below is the one the rasteriser gave for the
+// same triangles fed through ImGui before its core was split out (test_soft_raster_imgui.cpp pins it there too).
 
 using namespace conjure;
 using namespace conjure::testing;
 
 namespace {
-    constexpr u64 ATLAS_ID = 1;
-
-    /// <summary>
-    /// An ImGui context of its own with a built default font atlas whose texture id is ATLAS_ID.
-    /// </summary>
-    class raster_context {
-        private:
-            ImGuiContext *mPrevious = nullptr;
-            ImGuiContext *mContext = nullptr;
-            unsigned char *mAtlas = nullptr;
-            int mAtlasWidth = 0;
-            int mAtlasHeight = 0;
-
-        public:
-            raster_context() :
-                mPrevious(ImGui::GetCurrentContext()),
-                mContext(ImGui::CreateContext()) {
-                ImGui::SetCurrentContext(mContext);
-                ImGuiIO &io = ImGui::GetIO();
-                io.IniFilename = nullptr;
-                io.LogFilename = nullptr;
-                io.DisplaySize = ImVec2(64.0f, 48.0f);
-                io.DeltaTime = 1.0f / 60.0f;
-                io.Fonts->AddFontDefault();
-                io.Fonts->GetTexDataAsRGBA32(&mAtlas, &mAtlasWidth, &mAtlasHeight);
-                io.Fonts->SetTexID(static_cast<ImTextureID>(ATLAS_ID));
-            }
-
-            ~raster_context() {
-                ImGui::DestroyContext(mContext);
-                ImGui::SetCurrentContext(mPrevious);
-            }
-
-            raster_context(const raster_context &) = delete;
-            raster_context &operator=(const raster_context &) = delete;
-            raster_context(raster_context &&) = delete;
-            raster_context &operator=(raster_context &&) = delete;
-
-        public:
-            /// <summary>
-            /// One frame whose foreground draw list 'body' fills; returns the draw data.
-            /// </summary>
-            const ImDrawData &frame(const std::function<void(ImDrawList &)> &body) {
-                ImGui::NewFrame();
-                body(*ImGui::GetForegroundDrawList());
-                ImGui::Render();
-                return *ImGui::GetDrawData();
-            }
-
-            [[nodiscard]] raster_texture atlas() const noexcept {
-                return raster_texture{ATLAS_ID, static_cast<u32>(mAtlasWidth), static_cast<u32>(mAtlasHeight), mAtlas};
-            }
-    };
-
     constexpr core::rgba8 BLACK = {0, 0, 0, 255};
     constexpr core::rgba8 RED = {255, 0, 0, 255};
     constexpr core::rgba8 GREEN = {0, 255, 0, 255};
-    constexpr ImU32 RED_VERTEX = IM_COL32(255, 0, 0, 255);
-    constexpr ImU32 GREEN_VERTEX = IM_COL32(0, 255, 0, 255);
-    constexpr ImU32 WHITE_VERTEX = IM_COL32(255, 255, 255, 255);
+    constexpr u32 RED_VERTEX = pack_raster_colour(255, 0, 0, 255);
+    constexpr u32 GREEN_VERTEX = pack_raster_colour(0, 255, 0, 255);
+    constexpr u32 WHITE_VERTEX = pack_raster_colour(255, 255, 255, 255);
 
-    // Hand-made textures: one white texel, two texels side by side (black, white) and two stacked (black over white).
+    // Hand-made textures: one white texel, and two texels side by side (black, white).
     constexpr u64 WHITE_ID = 7;
     constexpr u64 ACROSS_ID = 8;
-    constexpr u64 DOWN_ID = 9;
     constexpr std::array<u8, 4> WHITE_TEXEL = {255, 255, 255, 255};
     constexpr std::array<u8, 8> BLACK_THEN_WHITE = {0, 0, 0, 255, 255, 255, 255, 255};
 
-    // A 64 x 48 target at the origin, one unit per pixel, and the clip rectangle that covers it.
-    constexpr ImVec4 WHOLE_TARGET = ImVec4(0.0f, 0.0f, 64.0f, 48.0f);
+    // A 64 x 48 target and the clip rectangle that covers it.
+    constexpr raster_clip WHOLE_TARGET = {0.0f, 0.0f, 64.0f, 48.0f};
 
     /// <summary>
-    /// Draw data built by hand: one draw list holding exactly the commands, vertices and indices added, so ImGui's own
-    /// geometry stays out of the arithmetic a case pins down.
+    /// A draw list built command by command.
     /// </summary>
-    class hand_draw_data {
+    class list_builder {
         private:
-            ImDrawList mList;
-            ImDrawData mData = {};
-
-        public:
-            hand_draw_data(const ImVec2 &displayPos, const ImVec2 &displaySize, const ImVec2 &framebufferScale) :
-                mList(nullptr) {
-                mData.Valid = true;
-                mData.DisplayPos = displayPos;
-                mData.DisplaySize = displaySize;
-                mData.FramebufferScale = framebufferScale;
-                mData.CmdLists.push_back(&mList);
-                mData.CmdListsCount = 1;
-            }
-
-            ~hand_draw_data() = default;
-
-            // The draw data points at the list it holds.
-            hand_draw_data(const hand_draw_data &) = delete;
-            hand_draw_data &operator=(const hand_draw_data &) = delete;
-            hand_draw_data(hand_draw_data &&) = delete;
-            hand_draw_data &operator=(hand_draw_data &&) = delete;
+            raster_draw_list mList = {};
 
         public:
             /// <summary>
-            /// One command with the clip rectangle and texture, drawing the corners three by three as triangles.
+            /// One command drawing the corners three by three as triangles.
             /// </summary>
-            void add_triangles(const ImVec4 &clipRect, u64 textureId, std::initializer_list<ImDrawVert> corners) {
-                ImDrawCmd command = {};
-                command.ClipRect = clipRect;
-                command.TextureId = static_cast<ImTextureID>(textureId);
-                command.IdxOffset = static_cast<unsigned int>(mList.IdxBuffer.Size);
-                command.ElemCount = static_cast<unsigned int>(corners.size());
-                for (const ImDrawVert &corner : corners) {
-                    mList.IdxBuffer.push_back(static_cast<ImDrawIdx>(mList.VtxBuffer.Size));
-                    mList.VtxBuffer.push_back(corner);
+            void add_triangles(
+              const raster_clip &clip,
+              u64 texture,
+              raster_material material,
+              f32 edgeGain,
+              std::initializer_list<raster_vertex> corners
+            ) {
+                raster_command command = {
+                  .clip = clip,
+                  .texture = texture,
+                  .vertexOffset = 0,
+                  .firstIndex = static_cast<u32>(mList.indices.size()),
+                  .indexCount = static_cast<u32>(corners.size()),
+                  .edgeGain = edgeGain,
+                  .material = material
+                };
+                for (const raster_vertex &corner : corners) {
+                    mList.indices.push_back(static_cast<u32>(mList.vertices.size()));
+                    mList.vertices.push_back(corner);
                 }
-                mList.CmdBuffer.push_back(command);
-                mData.TotalVtxCount = mList.VtxBuffer.Size;
-                mData.TotalIdxCount = mList.IdxBuffer.Size;
+                mList.commands.push_back(command);
             }
 
             /// <summary>
-            /// One command drawing the rectangle as ImGui's PrimRectUV does: two triangles over its four corners.
+            /// One command drawing the rectangle as two triangles over its four corners (ImGui's PrimRectUV order).
             /// </summary>
             void add_rect(
-              const ImVec4 &clipRect,
-              u64 textureId,
-              const ImVec2 &min,
-              const ImVec2 &max,
-              const ImVec2 &uvMin,
-              const ImVec2 &uvMax,
-              ImU32 colour
+              const raster_clip &clip,
+              u64 texture,
+              raster_material material,
+              f32 edgeGain,
+              const std::array<f32, 4> &box,
+              const std::array<f32, 4> &uvBox,
+              u32 colour
             ) {
-                const ImDrawVert topLeft = {min, uvMin, colour};
-                const ImDrawVert topRight = {ImVec2(max.x, min.y), ImVec2(uvMax.x, uvMin.y), colour};
-                const ImDrawVert bottomRight = {max, uvMax, colour};
-                const ImDrawVert bottomLeft = {ImVec2(min.x, max.y), ImVec2(uvMin.x, uvMax.y), colour};
-                add_triangles(clipRect, textureId, {topLeft, topRight, bottomRight, topLeft, bottomRight, bottomLeft});
+                const raster_vertex topLeft = {box[0], box[1], uvBox[0], uvBox[1], colour};
+                const raster_vertex topRight = {box[2], box[1], uvBox[2], uvBox[1], colour};
+                const raster_vertex bottomRight = {box[2], box[3], uvBox[2], uvBox[3], colour};
+                const raster_vertex bottomLeft = {box[0], box[3], uvBox[0], uvBox[3], colour};
+                add_triangles(
+                  clip,
+                  texture,
+                  material,
+                  edgeGain,
+                  {topLeft, topRight, bottomRight, topLeft, bottomRight, bottomLeft}
+                );
             }
 
             /// <summary>
             /// A rectangle filled with one colour through the white texture (WHITE_ID).
             /// </summary>
-            void add_fill(const ImVec4 &clipRect, const ImVec2 &min, const ImVec2 &max, ImU32 colour) {
-                add_rect(clipRect, WHITE_ID, min, max, ImVec2(0.5f, 0.5f), ImVec2(0.5f, 0.5f), colour);
+            void add_fill(const raster_clip &clip, const std::array<f32, 4> &box, u32 colour) {
+                add_rect(clip, WHITE_ID, raster_material::TEXTURE, 0.0f, box, {0.5f, 0.5f, 0.5f, 0.5f}, colour);
             }
 
-            [[nodiscard]] const ImDrawData &data() const noexcept {
-                return mData;
+            [[nodiscard]] raster_draw_list &list() noexcept {
+                return mList;
             }
     };
 
@@ -182,16 +117,25 @@ namespace {
         soft_raster raster(64, 48);
         raster.add_texture(raster_texture{WHITE_ID, 1, 1, WHITE_TEXEL.data()});
         raster.add_texture(raster_texture{ACROSS_ID, 2, 1, BLACK_THEN_WHITE.data()});
-        raster.add_texture(raster_texture{DOWN_ID, 1, 2, BLACK_THEN_WHITE.data()});
         raster.clear(BLACK);
         return raster;
     }
 
     /// <summary>
-    /// A grey of the level with full alpha, as a black-and-white texture samples to under white vertices.
+    /// A grey of the level with full alpha, as white drawn at that alpha over opaque black shows.
     /// </summary>
     core::rgba8 grey(u8 level) {
         return core::rgba8{level, level, level, 255};
+    }
+
+    /// <summary>
+    /// The SDF coverage byte of docs/design/19_ui_system.md 13.3 worked out in double precision from a sample and an
+    /// edge gain, rounded to the nearest 1/255 (halves up): what the core's fixed point must give for samples and
+    /// gains it represents exactly.
+    /// </summary>
+    u8 expected_coverage(f64 sample, f64 edgeGain) {
+        const f64 coverage = std::fmin(std::fmax(0.5 + (sample - 128.0) * edgeGain, 0.0), 1.0);
+        return static_cast<u8>(std::floor(coverage * 255.0 + 0.5));
     }
 }
 
@@ -216,240 +160,101 @@ TEST_SUITE("testing/soft_raster") {
         CHECK(moved.pixel(1, 1) == RED);
     }
 
-    TEST_CASE("soft_raster - a rectangle covers exactly the pixels whose centres it holds") {
-        raster_context context;
-        const ImDrawData &data = context.frame([](ImDrawList &drawList) {
-            drawList.AddRectFilled(ImVec2(10.0f, 10.0f), ImVec2(20.0f, 15.0f), IM_COL32(255, 0, 0, 255));
-        });
-        soft_raster raster(64, 48);
-        raster.add_texture(context.atlas());
-        raster.clear(BLACK);
-        const raster_stats stats = raster.draw(data);
-        CHECK(stats.triangles == 2);
-        CHECK(stats.flatTriangles == 2);
-        CHECK(stats.pixelsShaded == 50);
-        CHECK(stats.unknownTextures == 0);
-        CHECK(raster.pixel(10, 10) == RED);
-        CHECK(raster.pixel(19, 14) == RED);
-        CHECK(raster.pixel(20, 14) == BLACK);
-        CHECK(raster.pixel(19, 15) == BLACK);
-        CHECK(raster.pixel(9, 10) == BLACK);
-    }
-
-    TEST_CASE("soft_raster - translucent shapes blend once, even along the edges two triangles share") {
-        raster_context context;
-        const ImDrawData &data = context.frame([](ImDrawList &drawList) {
-            drawList.AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2(20.0f, 20.0f), IM_COL32(255, 255, 255, 128));
-            drawList.AddRectFilled(ImVec2(20.0f, 0.0f), ImVec2(40.0f, 20.0f), IM_COL32(255, 255, 255, 128));
-        });
-        soft_raster raster(64, 48);
-        raster.add_texture(context.atlas());
-        raster.clear(BLACK);
-        (void) raster.draw(data);
-        const core::rgba8 once = raster.pixel(5, 15);
-        CHECK(once.r == 128);
-        CHECK(raster.pixel(10, 10) == once);      // on the diagonal the two triangles share
-        CHECK(raster.pixel(19, 3) == once);
-        CHECK(raster.pixel(20, 3) == once);       // the edge the two rectangles share
-        CHECK(raster.pixel(39, 19) == once);
-    }
-
-    TEST_CASE("soft_raster - clip rectangles cut, gradients interpolate, glyphs sample the atlas") {
-        raster_context context;
-        const ImDrawData &data = context.frame([](ImDrawList &drawList) {
-            drawList.PushClipRect(ImVec2(0.0f, 0.0f), ImVec2(15.0f, 48.0f));
-            drawList.AddRectFilled(ImVec2(10.0f, 0.0f), ImVec2(30.0f, 4.0f), IM_COL32(255, 0, 0, 255));
-            drawList.PopClipRect();
-            const ImU32 black = IM_COL32(0, 0, 0, 255);
-            const ImU32 white = IM_COL32(255, 255, 255, 255);
-            drawList.AddRectFilledMultiColor(ImVec2(0.0f, 10.0f), ImVec2(64.0f, 14.0f), black, white, white, black);
-            drawList.AddText(ImVec2(2.0f, 20.0f), IM_COL32(0, 255, 0, 255), "Kit");
-        });
-        soft_raster raster(64, 48);
-        raster.add_texture(context.atlas());
-        raster.clear(BLACK);
-        (void) raster.draw(data);
-        CHECK(raster.pixel(14, 1) == RED);
-        CHECK(raster.pixel(15, 1) == BLACK);
-        CHECK(raster.pixel(5, 12).r < raster.pixel(30, 12).r);
-        CHECK(raster.pixel(30, 12).r < raster.pixel(60, 12).r);
-        u32 green = 0;
-        for (u32 y = 18; y < 36; ++y) {
-            for (u32 x = 0; x < 40; ++x) {
-                green += raster.pixel(x, y).g > 0 ? 1u : 0u;
-            }
-        }
-        CHECK(green > 10);
-    }
-
-    TEST_CASE("soft_raster - an unknown texture samples magenta and callbacks are skipped") {
-        raster_context context;
-        const ImDrawData &data = context.frame([](ImDrawList &drawList) {
-            drawList.AddImage(static_cast<ImTextureID>(42), ImVec2(0.0f, 0.0f), ImVec2(8.0f, 8.0f));
-            drawList.AddCallback([](const ImDrawList *, const ImDrawCmd *) {}, nullptr);
-        });
-        soft_raster raster(64, 48);
-        raster.add_texture(context.atlas());
-        raster.clear(BLACK);
-        const raster_stats stats = raster.draw(data);
-        CHECK(stats.unknownTextures == 1);
-        CHECK(stats.callbacksSkipped == 1);
-        CHECK(raster.pixel(4, 4) == core::rgba8{255, 0, 255, 255});
-        // A later registration of the same id replaces the texture.
-        const u8 blue[4] = {0, 0, 255, 255};
-        raster.add_texture(raster_texture{42, 1, 1, blue});
-        raster.add_texture(raster_texture{42, 1, 1, blue});
-        (void) raster.draw(data);
-        CHECK(raster.pixel(4, 4) == core::rgba8{0, 0, 255, 255});
-    }
-
-    TEST_CASE("soft_raster - the same frame gives the same bytes, and the PNG reads back equal") {
-        const auto render = []() {
-            raster_context context;
-            const ImDrawData &data = context.frame([](ImDrawList &drawList) {
-                drawList.AddCircleFilled(ImVec2(30.0f, 20.0f), 12.5f, IM_COL32(200, 120, 40, 230));
-                drawList.AddLine(ImVec2(0.0f, 0.0f), ImVec2(63.0f, 47.0f), IM_COL32(255, 255, 255, 255), 1.5f);
-                drawList.AddText(ImVec2(4.0f, 30.0f), IM_COL32(255, 255, 255, 255), "0.5");
-            });
-            soft_raster raster(64, 48);
-            raster.add_texture(context.atlas());
-            raster.clear(core::rgba8{29, 32, 38, 255});
-            (void) raster.draw(data);
-            return raster;
-        };
-        const soft_raster first = render();
-        const soft_raster second = render();
-        CHECK(first.pixel_hash() == second.pixel_hash());
-        CHECK(first.pixels() == second.pixels());
-
-        temp_directory scratch;
-        const std::filesystem::path file = scratch.path() / "frame.png";
-        CONJURE_REQUIRE_OK(first.write_png(file));
-        const core::result<core::image> loaded = core::image::load_file(file);
-        CONJURE_REQUIRE_OK(loaded);
-        CHECK(loaded.value() == first.to_image());
-    }
-
-    TEST_CASE("regression - build-tooling-1 a fractional clip edge keeps the pixel the renderer's scissor keeps") {
-        // imgui_renderer.cpp truncates the scissor's minimum and rounds its maximum up, so a clip edge through a pixel
-        // keeps that pixel on both sides.
-        hand_draw_data hand(ImVec2(0.0f, 0.0f), ImVec2(64.0f, 48.0f), ImVec2(1.0f, 1.0f));
-        hand.add_fill(ImVec4(0.0f, 0.0f, 14.5f, 48.0f), ImVec2(10.0f, 0.0f), ImVec2(30.0f, 4.0f), RED_VERTEX);
-        hand.add_fill(ImVec4(10.75f, 0.0f, 64.0f, 48.0f), ImVec2(5.0f, 6.0f), ImVec2(20.0f, 8.0f), RED_VERTEX);
-        hand.add_fill(ImVec4(40.0f, 10.5f, 64.0f, 13.25f), ImVec2(40.0f, 5.0f), ImVec2(44.0f, 20.0f), RED_VERTEX);
-        // A clip rectangle narrower than a pixel, inside one column, still draws that column.
-        hand.add_fill(ImVec4(30.2f, 20.0f, 30.6f, 48.0f), ImVec2(25.0f, 20.0f), ImVec2(40.0f, 22.0f), RED_VERTEX);
+    TEST_CASE("soft_raster - the core fills exactly the pixel centres a triangle holds, each shared edge once") {
+        list_builder hand = {};
+        // Two rectangles side by side at half alpha: their shared edge and each one's diagonal blend once.
+        hand.add_fill(WHOLE_TARGET, {0.0f, 0.0f, 20.0f, 20.0f}, pack_raster_colour(255, 255, 255, 128));
+        hand.add_fill(WHOLE_TARGET, {20.0f, 0.0f, 40.0f, 20.0f}, pack_raster_colour(255, 255, 255, 128));
+        hand.add_fill(WHOLE_TARGET, {10.0f, 25.0f, 20.0f, 30.0f}, RED_VERTEX);
         soft_raster raster = hand_target();
-        const raster_stats stats = raster.draw(hand.data());
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.commands == 3);
+        CHECK(stats.triangles == 6);
+        CHECK(stats.flatTriangles == 6);
+        CHECK(stats.pixelsShaded == 20 * 20 * 2 + 10 * 5);
+        CHECK(stats.unknownTextures == 0);
+        CHECK(stats.rejectedCommands == 0);
+        const core::rgba8 once = raster.pixel(5, 15);
+        CHECK(once == grey(128));
+        CHECK(raster.pixel(10, 10) == once);
+        CHECK(raster.pixel(19, 3) == once);
+        CHECK(raster.pixel(20, 3) == once);
+        CHECK(raster.pixel(39, 19) == once);
+        CHECK(raster.pixel(40, 19) == BLACK);
+        CHECK(raster.pixel(10, 25) == RED);
+        CHECK(raster.pixel(19, 29) == RED);
+        CHECK(raster.pixel(20, 29) == BLACK);
+        CHECK(raster.pixel(19, 30) == BLACK);
+    }
 
-        // Right edge at 14.5: columns 10 to 14.
+    TEST_CASE("soft_raster - the core's scissor keeps a pixel a fractional clip edge cuts, a NaN clip none") {
+        list_builder hand = {};
+        hand.add_fill({0.0f, 0.0f, 14.5f, 48.0f}, {10.0f, 0.0f, 30.0f, 4.0f}, RED_VERTEX);
+        hand.add_fill({10.75f, 0.0f, 64.0f, 48.0f}, {5.0f, 6.0f, 20.0f, 8.0f}, RED_VERTEX);
+        hand.add_fill({30.2f, 20.0f, 30.6f, 48.0f}, {25.0f, 20.0f, 40.0f, 22.0f}, RED_VERTEX);
+        // Beyond the target on every side: clamped to it.
+        hand.add_fill({-5.0f, 40.0f, 200.0f, 200.0f}, {60.0f, 46.0f, 70.0f, 50.0f}, GREEN_VERTEX);
+        const f32 notANumber = std::numeric_limits<f32>::quiet_NaN();
+        hand.add_fill({notANumber, 0.0f, 64.0f, 48.0f}, {0.0f, 38.0f, 8.0f, 40.0f}, RED_VERTEX);
+        soft_raster raster = hand_target();
+        const raster_stats stats = raster.draw(hand.list());
+
         CHECK(raster.pixel(9, 1) == BLACK);
-        CHECK(raster.pixel(10, 1) == RED);
         CHECK(raster.pixel(14, 1) == RED);
         CHECK(raster.pixel(15, 1) == BLACK);
-
-        // Left edge at 10.75: columns 10 to 19.
         CHECK(raster.pixel(9, 6) == BLACK);
         CHECK(raster.pixel(10, 6) == RED);
-        CHECK(raster.pixel(19, 7) == RED);
-        CHECK(raster.pixel(20, 7) == BLACK);
-
-        // Top edge at 10.5 and bottom edge at 13.25: rows 10 to 13.
-        CHECK(raster.pixel(40, 9) == BLACK);
-        CHECK(raster.pixel(40, 10) == RED);
-        CHECK(raster.pixel(43, 13) == RED);
-        CHECK(raster.pixel(43, 14) == BLACK);
-
-        // 30.2 to 30.6: column 30 alone.
         CHECK(raster.pixel(29, 20) == BLACK);
         CHECK(raster.pixel(30, 20) == RED);
-        CHECK(raster.pixel(30, 21) == RED);
         CHECK(raster.pixel(31, 20) == BLACK);
-
-        CHECK(stats.pixelsShaded == 5 * 4 + 10 * 2 + 4 * 4 + 1 * 2);
+        CHECK(raster.pixel(63, 47) == GREEN);
+        CHECK(raster.pixel(4, 39) == BLACK);
+        CHECK(stats.pixelsShaded == 5 * 4 + 10 * 2 + 1 * 2 + 4 * 2);
     }
 
-    TEST_CASE("soft_raster - DisplayPos and FramebufferScale map positions and clip rectangles to target pixels") {
-        // A viewport at (100, 50) drawn at twice its size: a point p lands on (p - (100, 50)) * 2.
-        hand_draw_data hand(ImVec2(100.0f, 50.0f), ImVec2(32.0f, 24.0f), ImVec2(2.0f, 2.0f));
-        // (105, 55) to (110, 58) is (10, 10) to (20, 16); the clip's right edge, (107.25 - 100) * 2 = 14.5, keeps
-        // column 14.
-        hand.add_fill(ImVec4(100.0f, 50.0f, 107.25f, 70.0f), ImVec2(105.0f, 55.0f), ImVec2(110.0f, 58.0f), RED_VERTEX);
-        // (118, 59) to (125, 64) is (36, 18) to (50, 28); the clip's corner (120.25, 60.75) is (40.5, 21.5), which
-        // truncates to (40, 21), and its far corner lies beyond the target.
-        hand.add_fill(
-          ImVec4(120.25f, 60.75f, 200.0f, 200.0f),
-          ImVec2(118.0f, 59.0f),
-          ImVec2(125.0f, 64.0f),
-          GREEN_VERTEX
-        );
-        soft_raster raster = hand_target();
-        const raster_stats stats = raster.draw(hand.data());
-
-        CHECK(raster.pixel(10, 10) == RED);
-        CHECK(raster.pixel(14, 15) == RED);
-        CHECK(raster.pixel(9, 10) == BLACK);
-        CHECK(raster.pixel(10, 9) == BLACK);
-        CHECK(raster.pixel(15, 10) == BLACK);
-        CHECK(raster.pixel(10, 16) == BLACK);
-
-        CHECK(raster.pixel(40, 21) == GREEN);
-        CHECK(raster.pixel(49, 27) == GREEN);
-        CHECK(raster.pixel(39, 21) == BLACK);
-        CHECK(raster.pixel(40, 20) == BLACK);
-        CHECK(raster.pixel(50, 27) == BLACK);
-        CHECK(raster.pixel(49, 28) == BLACK);
-
-        CHECK(stats.pixelsShaded == 5 * 6 + 10 * 7);
-    }
-
-    TEST_CASE("soft_raster - bilinear sampling reads texel centres, blends between them and clamps at the edges") {
-        hand_draw_data hand(ImVec2(0.0f, 0.0f), ImVec2(64.0f, 48.0f), ImVec2(1.0f, 1.0f));
-        // Row 0: four pixels across the two texels. Their centres sit at an eighth, three eighths, five eighths and
-        // seven eighths of it, a quarter texel left and right of each texel's centre.
+    TEST_CASE("soft_raster - the core samples RGBA8 bilinearly at texel centres with clamped edges") {
+        list_builder hand = {};
+        // Four pixels across the two texels: a quarter texel left and right of each centre.
         hand.add_rect(
           WHOLE_TARGET,
           ACROSS_ID,
-          ImVec2(0.0f, 0.0f),
-          ImVec2(4.0f, 1.0f),
-          ImVec2(0.0f, 0.0f),
-          ImVec2(1.0f, 1.0f),
+          raster_material::TEXTURE,
+          0.0f,
+          {0.0f, 0.0f, 4.0f, 1.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
           WHITE_VERTEX
         );
-        // Rows 2 and 4: one pixel per texture coordinate, across and down: the first texel's centre, the midpoint,
-        // the second texel's centre, and a coordinate beyond either edge.
+        // One pixel per coordinate: the first texel's centre, the midpoint, the second's centre, beyond either edge.
         const std::array<f32, 5> coordinates = {0.25f, 0.5f, 0.75f, -1.0f, 2.0f};
         for (usize index = 0; index < coordinates.size(); ++index) {
             const f32 left = static_cast<f32>(index);
-            const ImVec2 across = ImVec2(coordinates[index], 0.5f);
-            const ImVec2 down = ImVec2(0.5f, coordinates[index]);
-            const ImVec2 acrossMax = ImVec2(left + 1.0f, 3.0f);
-            const ImVec2 downMax = ImVec2(left + 1.0f, 5.0f);
-            hand.add_rect(WHOLE_TARGET, ACROSS_ID, ImVec2(left, 2.0f), acrossMax, across, across, WHITE_VERTEX);
-            hand.add_rect(WHOLE_TARGET, DOWN_ID, ImVec2(left, 4.0f), downMax, down, down, WHITE_VERTEX);
+            const f32 at = coordinates[index];
+            hand.add_rect(
+              WHOLE_TARGET,
+              ACROSS_ID,
+              raster_material::TEXTURE,
+              0.0f,
+              {left, 2.0f, left + 1.0f, 3.0f},
+              {at, 0.5f, at, 0.5f},
+              WHITE_VERTEX
+            );
         }
         soft_raster raster = hand_target();
-        (void) raster.draw(hand.data());
-
-        // Interpolated coordinates: the first pixel clamps to the black texel, the last to the white one, and the two
-        // between take a quarter and three quarters of white (63.75 and 191.25 with 8-bit weights: 64 and 191).
+        (void) raster.draw(hand.list());
         CHECK(raster.pixel(0, 0) == grey(0));
         CHECK(raster.pixel(1, 0) == grey(64));
         CHECK(raster.pixel(2, 0) == grey(191));
         CHECK(raster.pixel(3, 0) == grey(255));
-
         const std::array<u8, 5> expected = {0, 128, 255, 0, 255};
         for (usize index = 0; index < expected.size(); ++index) {
             CAPTURE(index);
             CHECK(raster.pixel(static_cast<u32>(index), 2) == grey(expected[index]));
-            CHECK(raster.pixel(static_cast<u32>(index), 4) == grey(expected[index]));
         }
     }
 
-    TEST_CASE("soft_raster - hand-built draw data gives pinned bytes on every compiler and platform") {
-        // Fractional positions, texture coordinates and clip edges, a viewport offset and scale, a colour gradient,
-        // translucency and a 4 x 4 texture of distinct texels. Nothing of ImGui's own geometry is involved, so a
-        // change of these bytes is a change of the rasteriser.
+    TEST_CASE("soft_raster - the core gives the bytes pinned before its split from ImGui") {
+        // The triangles of test_soft_raster_imgui.cpp's pinned case, mapped into target pixels as its adapter maps
+        // them: DisplayPos (-3.5, 2.25) and FramebufferScale 1.5, in f32 in the same order, so the hash is the same.
         std::array<u8, 4 * 4 * 4> texels = {};
         for (u32 index = 0; index < 16; ++index) {
             texels[index * 4 + 0] = static_cast<u8>(index * 16);
@@ -458,23 +263,28 @@ TEST_SUITE("testing/soft_raster") {
             texels[index * 4 + 3] = static_cast<u8>(128 + index * 8);
         }
         constexpr u64 TEXELS_ID = 10;
+        const auto x = [](f32 value) {
+            return (value - -3.5f) * 1.5f;
+        };
+        const auto y = [](f32 value) {
+            return (value - 2.25f) * 1.5f;
+        };
 
-        hand_draw_data hand(ImVec2(-3.5f, 2.25f), ImVec2(42.0f, 32.0f), ImVec2(1.5f, 1.5f));
-        hand.add_triangles(ImVec4(-3.5f, 2.25f, 35.3f, 30.1f), TEXELS_ID, {
-          ImDrawVert{ImVec2(-1.3f, 4.7f), ImVec2(0.1f, 0.2f), IM_COL32(255, 40, 40, 200)},
-          ImDrawVert{ImVec2(34.6f, 9.9f), ImVec2(0.9f, 0.35f), IM_COL32(40, 255, 40, 160)},
-          ImDrawVert{ImVec2(8.1f, 32.3f), ImVec2(0.4f, 1.3f), IM_COL32(40, 40, 255, 255)}
+        list_builder hand = {};
+        hand.add_triangles({x(-3.5f), y(2.25f), x(35.3f), y(30.1f)}, TEXELS_ID, raster_material::TEXTURE, 0.0f, {
+          raster_vertex{x(-1.3f), y(4.7f), 0.1f, 0.2f, pack_raster_colour(255, 40, 40, 200)},
+          raster_vertex{x(34.6f), y(9.9f), 0.9f, 0.35f, pack_raster_colour(40, 255, 40, 160)},
+          raster_vertex{x(8.1f), y(32.3f), 0.4f, 1.3f, pack_raster_colour(40, 40, 255, 255)}
         });
         hand.add_fill(
-          ImVec4(1.7f, 3.3f, 20.45f, 18.85f),
-          ImVec2(0.25f, 5.5f),
-          ImVec2(27.75f, 12.125f),
-          IM_COL32(250, 220, 10, 96)
+          {x(1.7f), y(3.3f), x(20.45f), y(18.85f)},
+          {x(0.25f), y(5.5f), x(27.75f), y(12.125f)},
+          pack_raster_colour(250, 220, 10, 96)
         );
         soft_raster raster = hand_target();
         raster.add_texture(raster_texture{TEXELS_ID, 4, 4, texels.data()});
         raster.clear(core::rgba8{29, 32, 38, 255});
-        const raster_stats stats = raster.draw(hand.data());
+        const raster_stats stats = raster.draw(hand.list());
 
         CHECK(stats.triangles == 3);
         CHECK(stats.flatTriangles == 2);
@@ -482,130 +292,363 @@ TEST_SUITE("testing/soft_raster") {
         CHECK(raster.pixel_hash() == 0xFF934444B39A5F89ull);
     }
 
-    TEST_CASE("regression - build-tooling-9 an image zoomed to thousands of pixels samples the right texels") {
-        // A 4096-texel strip drawn 12000 pixels wide, so that only its last 22 texels reach the 64 x 48 target. There
-        // a pixel's weight times its texture coordinate passes 64 bits, which the exact interpolation overflowed.
-        constexpr u32 STRIP_WIDTH = 4096;
-        constexpr u64 STRIP_ID = 11;
-        // The strip is black up to texel 4070, then brightens by 10 per texel.
-        const auto level = [](f64 texel) {
-            const f64 index = std::clamp(texel, 0.0, static_cast<f64>(STRIP_WIDTH - 1));
-            return std::clamp((index - 4070.0) * 10.0, 0.0, 255.0);
-        };
-        std::vector<u8> strip(static_cast<usize>(STRIP_WIDTH) * 4, 255);
-        for (u32 texel = 0; texel < STRIP_WIDTH; ++texel) {
-            const u8 value = static_cast<u8>(level(static_cast<f64>(texel)));
-            strip[texel * 4 + 0] = value;
-            strip[texel * 4 + 1] = value;
-            strip[texel * 4 + 2] = value;
-        }
-
-        hand_draw_data hand(ImVec2(0.0f, 0.0f), ImVec2(64.0f, 48.0f), ImVec2(1.0f, 1.0f));
+    TEST_CASE("soft_raster - SOLID draws the vertex colour and reads no texture") {
+        list_builder hand = {};
+        // Texture 99 is not registered: SOLID never looks it up.
         hand.add_rect(
           WHOLE_TARGET,
-          STRIP_ID,
-          ImVec2(-11936.0f, -11952.0f),
-          ImVec2(64.0f, 48.0f),
-          ImVec2(0.0f, 0.0f),
-          ImVec2(1.0f, 1.0f),
+          99,
+          raster_material::SOLID,
+          0.0f,
+          {0.0f, 0.0f, 4.0f, 4.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          pack_raster_colour(10, 20, 30, 255)
+        );
+        hand.add_triangles(WHOLE_TARGET, 0, raster_material::SOLID, 0.0f, {
+          raster_vertex{10.0f, 0.0f, 0.0f, 0.0f, pack_raster_colour(0, 0, 0, 255)},
+          raster_vertex{30.0f, 0.0f, 0.0f, 0.0f, pack_raster_colour(255, 0, 0, 255)},
+          raster_vertex{10.0f, 20.0f, 0.0f, 0.0f, pack_raster_colour(0, 0, 0, 255)}
+        });
+        soft_raster raster = hand_target();
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.unknownTextures == 0);
+        CHECK(raster.pixel(3, 3) == core::rgba8{10, 20, 30, 255});
+        // A gradient: red grows along x.
+        CHECK(raster.pixel(11, 1).r < raster.pixel(20, 1).r);
+        CHECK(raster.pixel(20, 1).r < raster.pixel(26, 1).r);
+    }
+
+    TEST_CASE("soft_raster - COVERAGE multiplies the vertex alpha by the R8 texel, rounded to a byte") {
+        constexpr u64 COVERAGE_ID = 20;
+        constexpr std::array<u8, 4> COVERAGE_TEXELS = {0, 64, 128, 255};
+        list_builder hand = {};
+        // One pixel per texel, sampled at its centre: rows 0 (opaque white) and 2 (white at alpha 128).
+        constexpr std::array<u8, 2> ALPHAS = {255, 128};
+        for (usize band = 0; band < ALPHAS.size(); ++band) {
+            const f32 row = static_cast<f32>(band * 2);
+            hand.add_rect(
+              WHOLE_TARGET,
+              COVERAGE_ID,
+              raster_material::COVERAGE,
+              0.0f,
+              {0.0f, row, 4.0f, row + 1.0f},
+              {0.0f, 0.0f, 1.0f, 1.0f},
+              pack_raster_colour(255, 255, 255, ALPHAS[band])
+            );
+        }
+        soft_raster raster = hand_target();
+        raster.add_texture(
+          raster_texture{COVERAGE_ID, 4, 1, COVERAGE_TEXELS.data(), raster_texture_format::R8}
+        );
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.unknownTextures == 0);
+        const std::array<u8, 4> opaque = {0, 64, 128, 255};
+        const std::array<u8, 4> half = {0, 32, 64, 128};
+        for (u32 column = 0; column < 4; ++column) {
+            CAPTURE(column);
+            CHECK(raster.pixel(column, 0) == grey(opaque[column]));
+            CHECK(raster.pixel(column, 2) == grey(half[column]));
+        }
+    }
+
+    TEST_CASE("soft_raster - SDF coverage is saturate(0.5 + (s - 128) * edgeGain) at texel centres") {
+        // Five texels at distances around the edge: well outside, just outside, on the edge, just inside, well inside.
+        constexpr u64 FIELD_ID = 21;
+        constexpr std::array<u8, 5> FIELD = {0, 120, 128, 136, 255};
+        // Edge gains a 6 px spread gives at 1, 2 and 4 target pixels per bake pixel and softness 1, and one at
+        // softness 4: 0.046875, 0.09375, 0.1875 and 0.0234375, every one exact in 16 fraction bits.
+        const std::array<f32, 4> gains = {
+          sdf_edge_gain(6.0f, sdf_target_pixels_per_bake_pixel(16.0f, 1.0f, 16.0f), 1.0f),
+          sdf_edge_gain(6.0f, sdf_target_pixels_per_bake_pixel(32.0f, 1.0f, 16.0f), 1.0f),
+          sdf_edge_gain(6.0f, sdf_target_pixels_per_bake_pixel(32.0f, 2.0f, 16.0f), 1.0f),
+          sdf_edge_gain(6.0f, sdf_target_pixels_per_bake_pixel(32.0f, 1.0f, 16.0f), 4.0f)
+        };
+        CHECK(gains[0] == 0.046875f);
+        CHECK(gains[1] == 0.09375f);
+        CHECK(gains[2] == 0.1875f);
+        CHECK(gains[3] == 0.0234375f);
+        list_builder hand = {};
+        for (usize row = 0; row < gains.size(); ++row) {
+            const f32 top = static_cast<f32>(row * 2);
+            hand.add_rect(
+              WHOLE_TARGET,
+              FIELD_ID,
+              raster_material::SDF,
+              gains[row],
+              {0.0f, top, 5.0f, top + 1.0f},
+              {0.0f, 0.0f, 1.0f, 1.0f},
+              WHITE_VERTEX
+            );
+        }
+        soft_raster raster = hand_target();
+        raster.add_texture(raster_texture{FIELD_ID, 5, 1, FIELD.data(), raster_texture_format::R8});
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.unknownTextures == 0);
+        CHECK(stats.rejectedCommands == 0);
+        for (usize row = 0; row < gains.size(); ++row) {
+            for (u32 column = 0; column < FIELD.size(); ++column) {
+                CAPTURE(row);
+                CAPTURE(column);
+                const u8 coverage = expected_coverage(static_cast<f64>(FIELD[column]), static_cast<f64>(gains[row]));
+                CHECK(raster.pixel(column, static_cast<u32>(row * 2)) == grey(coverage));
+            }
+        }
+        // On the edge coverage is a half (128 of 255); far inside and outside it saturates.
+        CHECK(raster.pixel(2, 0) == grey(128));
+        CHECK(raster.pixel(0, 0) == grey(0));
+        CHECK(raster.pixel(4, 0) == grey(255));
+        // 8 bytes outside at 0.1875 a byte: 0.5 - 1.5 saturates to 0; 8 inside to 1.
+        CHECK(raster.pixel(1, 4) == grey(0));
+        CHECK(raster.pixel(3, 4) == grey(255));
+    }
+
+    TEST_CASE("soft_raster - an SDF ramp is 'softness' target pixels wide, centred on the edge") {
+        // A field rising 16 a texel (a spread of 8 bake pixels in 128 steps), drawn at two target pixels a texel, so
+        // the distance rises 8 a target pixel and crosses 128 between columns 16 and 17.
+        constexpr u64 FIELD_ID = 22;
+        std::array<u8, 16> field = {};
+        for (u32 texel = 0; texel < 16; ++texel) {
+            field[texel] = static_cast<u8>(texel * 16);
+        }
+        list_builder hand = {};
+        const std::array<f32, 3> softness = {1.0f, 2.0f, 4.0f};
+        for (usize row = 0; row < softness.size(); ++row) {
+            const f32 top = static_cast<f32>(row * 2);
+            hand.add_rect(
+              WHOLE_TARGET,
+              FIELD_ID,
+              raster_material::SDF,
+              sdf_edge_gain(8.0f, 2.0f, softness[row]),
+              {0.0f, top, 32.0f, top + 1.0f},
+              {0.0f, 0.0f, 1.0f, 1.0f},
+              WHITE_VERTEX
+            );
+        }
+        soft_raster raster = hand_target();
+        raster.add_texture(raster_texture{FIELD_ID, 16, 1, field.data(), raster_texture_format::R8});
+        (void) raster.draw(hand.list());
+
+        // Coverage at column x is 0.5 + (x - 16.5) / softness: softness 1 steps from 0 to 1 between columns 16 and
+        // 17; softness 2 passes 0.25 and 0.75 there; softness 4 passes 0.125, 0.375, 0.625 and 0.875 from column 15.
+        CHECK(raster.pixel(16, 0) == grey(0));
+        CHECK(raster.pixel(17, 0) == grey(255));
+        CHECK(raster.pixel(15, 2) == grey(0));
+        CHECK(raster.pixel(16, 2) == grey(64));
+        CHECK(raster.pixel(17, 2) == grey(191));
+        CHECK(raster.pixel(18, 2) == grey(255));
+        CHECK(raster.pixel(14, 4) == grey(0));
+        CHECK(raster.pixel(15, 4) == grey(32));
+        CHECK(raster.pixel(16, 4) == grey(96));
+        CHECK(raster.pixel(17, 4) == grey(159));
+        CHECK(raster.pixel(18, 4) == grey(223));
+        CHECK(raster.pixel(19, 4) == grey(255));
+    }
+
+    TEST_CASE("soft_raster - SDF keeps the bilinear distance unrounded where COVERAGE rounds it to a byte") {
+        // Halfway between texels 128 and 129 the distance is 128.5. At a gain of 0.25 SDF covers 0.625 (159 of 255);
+        // rounding the sample to 129 first would cover 0.75 (191). COVERAGE reads the same texels as 129.
+        constexpr u64 FIELD_ID = 23;
+        constexpr std::array<u8, 2> FIELD = {128, 129};
+        list_builder hand = {};
+        hand.add_rect(
+          WHOLE_TARGET,
+          FIELD_ID,
+          raster_material::SDF,
+          0.25f,
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          {0.5f, 0.5f, 0.5f, 0.5f},
+          WHITE_VERTEX
+        );
+        hand.add_rect(
+          WHOLE_TARGET,
+          FIELD_ID,
+          raster_material::COVERAGE,
+          0.0f,
+          {0.0f, 2.0f, 1.0f, 3.0f},
+          {0.5f, 0.5f, 0.5f, 0.5f},
           WHITE_VERTEX
         );
         soft_raster raster = hand_target();
-        raster.add_texture(raster_texture{STRIP_ID, STRIP_WIDTH, 1, strip.data()});
-        const raster_stats stats = raster.draw(hand.data());
-        CHECK(stats.outOfRangeTriangles == 0);
-        CHECK(stats.pixelsShaded == 64 * 48);
+        raster.add_texture(raster_texture{FIELD_ID, 2, 1, FIELD.data(), raster_texture_format::R8});
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.flatTriangles == 4);
+        CHECK(raster.pixel(0, 0) == grey(159));
+        CHECK(raster.pixel(0, 2) == grey(129));
+    }
 
-        // What bilinear sampling gives at a pixel centre, worked out in double precision: the 8-bit blend weights and
-        // the rounding keep the rasteriser within one level of it.
-        const auto expected = [&](u32 column) {
-            const f64 texel = (static_cast<f64>(column) + 0.5 + 11936.0) / 12000.0 * STRIP_WIDTH - 0.5;
-            const f64 left = std::floor(texel);
-            const f64 fraction = texel - left;
-            return level(left) * (1.0 - fraction) + level(left + 1.0) * fraction;
-        };
-        for (const u32 row : {0u, 23u, 47u}) {
-            for (const u32 column : {0u, 20u, 41u, 63u}) {
-                CAPTURE(row);
-                CAPTURE(column);
-                const f64 shown = static_cast<f64>(raster.pixel(column, row).r);
-                CHECK(std::abs(shown - expected(column)) <= 1.0);
-            }
+    TEST_CASE("soft_raster - SDF coverage multiplies the vertex alpha after its rounding, colour unchanged") {
+        // On the edge coverage is 128 of 255; a vertex alpha of 200 becomes round(200 * 128 / 255) = 100, and the
+        // straight blend of (240, 80, 20) at 100 over opaque black gives round(c * 100 / 255).
+        constexpr u64 FIELD_ID = 24;
+        constexpr std::array<u8, 1> FIELD = {128};
+        list_builder hand = {};
+        hand.add_rect(
+          WHOLE_TARGET,
+          FIELD_ID,
+          raster_material::SDF,
+          0.5f,
+          {0.0f, 0.0f, 2.0f, 2.0f},
+          {0.5f, 0.5f, 0.5f, 0.5f},
+          pack_raster_colour(240, 80, 20, 200)
+        );
+        soft_raster raster = hand_target();
+        raster.add_texture(raster_texture{FIELD_ID, 1, 1, FIELD.data(), raster_texture_format::R8});
+        (void) raster.draw(hand.list());
+        CHECK(raster.pixel(1, 1) == core::rgba8{94, 31, 8, 255});
+    }
+
+    TEST_CASE("soft_raster - a missing or mismatched texture samples magenta and is counted") {
+        constexpr u64 FIELD_ID = 25;
+        constexpr std::array<u8, 1> FIELD = {255};
+        list_builder hand = {};
+        // Unregistered (TEXTURE), an RGBA8 texture under SDF, an R8 texture under TEXTURE, unregistered (COVERAGE).
+        hand.add_rect(
+          WHOLE_TARGET,
+          42,
+          raster_material::TEXTURE,
+          0.0f,
+          {0.0f, 0.0f, 2.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          WHITE_VERTEX
+        );
+        hand.add_rect(
+          WHOLE_TARGET,
+          WHITE_ID,
+          raster_material::SDF,
+          0.5f,
+          {4.0f, 0.0f, 6.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          WHITE_VERTEX
+        );
+        hand.add_rect(
+          WHOLE_TARGET,
+          FIELD_ID,
+          raster_material::TEXTURE,
+          0.0f,
+          {8.0f, 0.0f, 10.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          WHITE_VERTEX
+        );
+        hand.add_rect(
+          WHOLE_TARGET,
+          43,
+          raster_material::COVERAGE,
+          0.0f,
+          {12.0f, 0.0f, 14.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          WHITE_VERTEX
+        );
+        soft_raster raster = hand_target();
+        raster.add_texture(raster_texture{FIELD_ID, 1, 1, FIELD.data(), raster_texture_format::R8});
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.unknownTextures == 4);
+        const core::rgba8 magenta = {255, 0, 255, 255};
+        for (const u32 column : {1u, 5u, 9u, 13u}) {
+            CAPTURE(column);
+            CHECK(raster.pixel(column, 1) == magenta);
         }
     }
 
-    TEST_CASE("soft_raster - a triangle beyond the fixed-point range or with a value that is not finite is not drawn") {
-        const f32 notANumber = std::numeric_limits<f32>::quiet_NaN();
-        const f32 infinity = std::numeric_limits<f32>::infinity();
-        const ImVec2 centre = ImVec2(0.5f, 0.5f);
-        const ImU32 ink = RED_VERTEX;
-        hand_draw_data hand(ImVec2(0.0f, 0.0f), ImVec2(64.0f, 48.0f), ImVec2(1.0f, 1.0f));
-        // Both triangles of a rectangle hold its top-left and bottom-right corners, so a bad corner there refuses
-        // both: ten triangles refused below.
-        hand.add_fill(WHOLE_TARGET, ImVec2(notANumber, 0.0f), ImVec2(8.0f, 8.0f), RED_VERTEX);
-        hand.add_fill(WHOLE_TARGET, ImVec2(0.0f, 10.0f), ImVec2(3.0e6f, 18.0f), RED_VERTEX);
-        // 2^21 pixels is the first position out of range.
-        hand.add_fill(WHOLE_TARGET, ImVec2(0.0f, 20.0f), ImVec2(2097152.0f, 24.0f), RED_VERTEX);
-        const ImVec2 infinite = ImVec2(infinity, 0.5f);
-        hand.add_rect(WHOLE_TARGET, WHITE_ID, ImVec2(0.0f, 26.0f), ImVec2(8.0f, 30.0f), centre, infinite, ink);
-        // 3e6 texels of the one-texel white texture.
-        const ImVec2 farCoordinate = ImVec2(3.0e6f, 0.5f);
-        hand.add_rect(WHOLE_TARGET, WHITE_ID, ImVec2(0.0f, 32.0f), ImVec2(8.0f, 36.0f), centre, farCoordinate, ink);
-        // A clip rectangle that is not a number draws nothing and refuses nothing.
-        hand.add_fill(ImVec4(notANumber, 0.0f, 64.0f, 48.0f), ImVec2(0.0f, 38.0f), ImVec2(8.0f, 40.0f), RED_VERTEX);
-        // One pixel short of 2^21 is still drawn.
-        hand.add_fill(WHOLE_TARGET, ImVec2(40.0f, 42.0f), ImVec2(2097151.0f, 46.0f), GREEN_VERTEX);
-        soft_raster raster = hand_target();
-        const raster_stats stats = raster.draw(hand.data());
+    TEST_CASE("soft_raster - a command whose indices leave the list or whose edge gain is out of range is not drawn") {
+        constexpr u64 FIELD_ID = 26;
+        constexpr std::array<u8, 1> FIELD = {255};
+        list_builder hand = {};
+        hand.add_fill(WHOLE_TARGET, {0.0f, 0.0f, 4.0f, 4.0f}, RED_VERTEX);
+        // An edge gain of 2^20 less a little still draws.
+        hand.add_rect(
+          WHOLE_TARGET,
+          FIELD_ID,
+          raster_material::SDF,
+          1048575.0f,
+          {10.0f, 0.0f, 12.0f, 2.0f},
+          {0.5f, 0.5f, 0.5f, 0.5f},
+          GREEN_VERTEX
+        );
+        raster_draw_list &list = hand.list();
+        const raster_command good = list.commands.front();
+        const u32 indexCount = static_cast<u32>(list.indices.size());
 
-        CHECK(stats.outOfRangeTriangles == 10);
+        // Past the end of the indices, a first index past it, and an index naming a vertex the list does not hold.
+        raster_command longRange = good;
+        longRange.firstIndex = indexCount - 3;
+        longRange.indexCount = 6;
+        raster_command farStart = good;
+        farStart.firstIndex = 0xFFFFFFF0u;
+        raster_command farVertex = good;
+        farVertex.vertexOffset = static_cast<u32>(list.vertices.size()) - 3;
+        list.commands.push_back(longRange);
+        list.commands.push_back(farStart);
+        list.commands.push_back(farVertex);
+
+        // SDF edge gains that are not finite, negative, or 2^20 and more.
+        const std::array<f32, 4> refused = {
+          std::numeric_limits<f32>::quiet_NaN(),
+          std::numeric_limits<f32>::infinity(),
+          -0.5f,
+          1048576.0f
+        };
+        for (const f32 gain : refused) {
+            raster_command sdf = good;
+            sdf.material = raster_material::SDF;
+            sdf.texture = FIELD_ID;
+            sdf.edgeGain = gain;
+            list.commands.push_back(sdf);
+        }
+
+        soft_raster raster = hand_target();
+        raster.add_texture(raster_texture{FIELD_ID, 1, 1, FIELD.data(), raster_texture_format::R8});
+        const raster_stats stats = raster.draw(list);
+        CHECK(stats.commands == 9);
+        CHECK(stats.rejectedCommands == 7);
+        CHECK(stats.pixelsShaded == 16 + 4);
+        CHECK(raster.pixel(3, 3) == RED);
+        CHECK(raster.pixel(11, 1) == GREEN);
+    }
+
+    TEST_CASE("soft_raster - the core refuses a triangle beyond the fixed-point range or not finite, and counts it") {
+        const f32 notANumber = std::numeric_limits<f32>::quiet_NaN();
+        list_builder hand = {};
+        hand.add_fill(WHOLE_TARGET, {notANumber, 0.0f, 8.0f, 8.0f}, RED_VERTEX);
+        hand.add_fill(WHOLE_TARGET, {0.0f, 20.0f, 2097152.0f, 24.0f}, RED_VERTEX);
+        hand.add_rect(
+          WHOLE_TARGET,
+          WHITE_ID,
+          raster_material::TEXTURE,
+          0.0f,
+          {0.0f, 32.0f, 8.0f, 36.0f},
+          {0.5f, 0.5f, 3.0e6f, 0.5f},
+          RED_VERTEX
+        );
+        hand.add_fill(WHOLE_TARGET, {40.0f, 42.0f, 2097151.0f, 46.0f}, GREEN_VERTEX);
+        soft_raster raster = hand_target();
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.outOfRangeTriangles == 6);
         CHECK(stats.triangles == 2);
         CHECK(stats.pixelsShaded == 24 * 4);
-        for (const u32 row : {4u, 14u, 22u, 28u, 34u, 39u}) {
-            CAPTURE(row);
-            CHECK(raster.pixel(4, row) == BLACK);
-        }
+        CHECK(raster.pixel(4, 4) == BLACK);
+        CHECK(raster.pixel(4, 22) == BLACK);
+        CHECK(raster.pixel(4, 34) == BLACK);
         CHECK(raster.pixel(40, 42) == GREEN);
-        CHECK(raster.pixel(63, 45) == GREEN);
     }
 
-    TEST_CASE("regression - build-tooling-5 a moved-from raster is an empty target that draws nothing") {
-        hand_draw_data hand(ImVec2(0.0f, 0.0f), ImVec2(64.0f, 48.0f), ImVec2(1.0f, 1.0f));
-        hand.add_fill(WHOLE_TARGET, ImVec2(0.0f, 0.0f), ImVec2(4.0f, 3.0f), GREEN_VERTEX);
+    TEST_CASE("soft_raster - the core draws nothing on an empty list or a moved-from target") {
+        soft_raster raster = hand_target();
+        const u64 before = raster.pixel_hash();
+        const raster_stats none = raster.draw(raster_draw_list{});
+        CHECK(none.commands == 0);
+        CHECK(raster.pixel_hash() == before);
 
-        soft_raster source(4, 3);
-        source.add_texture(raster_texture{WHITE_ID, 1, 1, WHITE_TEXEL.data()});
-        source.clear(RED);
-        soft_raster moved(std::move(source));
-        CHECK(moved.width() == 4);
-        CHECK(moved.height() == 3);
-        CHECK(moved.pixel(3, 2) == RED);
-
-        // The moved-from object is read on purpose: its size must have gone with its pixels, or pixel() and draw()
-        // would index an empty buffer.
-        REQUIRE(source.width() == 0);
-        REQUIRE(source.height() == 0);
-        CHECK(source.pixels().empty());
-        CHECK(source.pixel(0, 0) == core::rgba8{0, 0, 0, 0});
-        CHECK(source.to_image().is_empty());
-        const raster_stats emptyStats = source.draw(hand.data());
+        list_builder hand = {};
+        hand.add_fill(WHOLE_TARGET, {0.0f, 0.0f, 4.0f, 3.0f}, GREEN_VERTEX);
+        soft_raster moved = std::move(raster);
+        // The moved-from object is read on purpose: it is an empty 0 x 0 target with no textures.
+        REQUIRE(raster.width() == 0);
+        const raster_stats emptyStats = raster.draw(hand.list());
         CHECK(emptyStats.commands == 1);
         CHECK(emptyStats.pixelsShaded == 0);
-
-        // Assignment hands over the textures as well: the target samples the white texel, the source keeps none.
-        soft_raster target(2, 2);
-        target = std::move(moved);
-        CHECK(target.width() == 4);
-        CHECK(target.height() == 3);
-        REQUIRE(moved.width() == 0);
-        REQUIRE(moved.height() == 0);
-        CHECK(moved.pixels().empty());
-        const raster_stats targetStats = target.draw(hand.data());
-        CHECK(targetStats.unknownTextures == 0);
-        CHECK(targetStats.pixelsShaded == 12);
-        CHECK(target.pixel(3, 2) == GREEN);
-        moved = soft_raster(1, 1);
-        const raster_stats reusedStats = moved.draw(hand.data());
-        CHECK(reusedStats.unknownTextures == 1);
+        const raster_stats movedStats = moved.draw(hand.list());
+        CHECK(movedStats.unknownTextures == 0);
+        CHECK(movedStats.pixelsShaded == 12);
+        CHECK(moved.pixel(3, 2) == GREEN);
     }
 }
