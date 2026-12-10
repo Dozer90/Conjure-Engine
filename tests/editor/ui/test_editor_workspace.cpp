@@ -9,9 +9,12 @@
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 #include "editor/ui/ui_forms.h"
+#include "kit/golden/kit_golden.h"
 #include "kit/support/kit_test_support.h"
+#include "kit/text/bundled_font_support.h"
 #include "ui/draw_test_support.h"
 
+#include "conjure/core/image.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_id.h"
@@ -6441,4 +6444,74 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(workspace.save_scene_as(editor.context(), "scenes/without"));
         CHECK(editor.context().scene_path() == "assets://scenes/without.scene.json");
     }
+
+    // The unsaved-changes prompt's golden (code sweep F103, the owner's 'prompt' ruling of 2026-12-10): the modal that
+    // New scene, Open scene, Open project, Trust and open and Quit raise over a scene with unsaved changes, here raised
+    // by Quit (its question ends "Do you wish to save before quitting?", the owner's wording of 2026-12-10), drawn by
+    // the workspace in Midnight at 100 and 150 % with the bundled fonts, cropped to its window and compared with
+    // tests/editor/data/kit_golden/dialogs/unsaved_changes/<variant>.jxl under the kit's limits (kit_golden.h). The
+    // renderer's codec reads and writes the references. Each render also leaves review.png in the test output.
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("editor_workspace - the unsaved-changes prompt in Midnight at 100 and 150 % matches [kit_visual]") {
+        // bundled_font_folder() starts an editor of its own: it is asked for before this case's.
+        const std::filesystem::path fonts = editor_test::bundled_font_folder();
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Unsaved");
+        REQUIRE(editor.context().scene_dirty());
+        imgui_frame_scope scope{};
+        kit::kit_context kit;
+        const kit::current_kit_scope current(kit);
+        kit.set_canary_enabled(true);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+
+        std::vector<std::pair<std::string, core::image>> renders = {};
+        for (const f32 scale : kit_test::GOLDEN_SCALES) {
+            CAPTURE(scale);
+            scope.set_display_size(math::vec2(std::floor(1280.0f * scale), std::floor(800.0f * scale)));
+            kit_test::show_builtin_theme(editor, kit, "Midnight", scale, fonts);
+            scope.set_mouse(math::vec2(-100000.0f, -100000.0f), false);
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            workspace.request_quit(editor.context());
+            REQUIRE(workspace.unsaved_prompt_pending());
+            REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
+            for (int frame = 0; frame < 8; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            const kit_test::frame_capture capture = kit_test::capture_frame(
+              kit.tokens().colour(kit::colour_token::PANEL)
+            );
+            CHECK(capture.stats.unknownTextures == 0);
+            CHECK(capture.stats.outOfRangeTriangles == 0);
+            CHECK(capture.stats.callbacksSkipped == 0);
+            const ImRect window = dialog_window("unsaved_changes")->Rect();
+            const core::image dialog = kit_test::crop(
+              capture.image,
+              kit::rect{math::vec2(window.Min.x, window.Min.y), math::vec2(window.Max.x, window.Max.y)}
+            );
+            REQUIRE_FALSE(dialog.is_empty());
+            const std::string variant = kit_test::golden_variant("midnight", scale);
+            const std::filesystem::path folder = kit_test::golden_output_root() / "dialogs" / "unsaved_changes" /
+              variant;
+            std::error_code failure = {};
+            std::filesystem::create_directories(folder, failure);
+            REQUIRE_MESSAGE(!failure, failure.message());
+            CONJURE_CHECK_OK(dialog.save_png(folder / "review.png"));
+            renders.emplace_back(variant, dialog);
+            // Cancel keeps the scene and its change for the next scale.
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+            REQUIRE(editor.context().scene_dirty());
+            draw_frame(editor, workspace, scope);
+        }
+        // Every render is made before any comparison, as the kit's goldens do: update mode logs a WARN per reference
+        // it writes.
+        for (const auto &[variant, image] : renders) {
+            CAPTURE(variant);
+            const kit_test::golden_check check = kit_test::check_golden("dialogs/unsaved_changes", variant, image);
+            CHECK_MESSAGE(check.passed, check.message);
+        }
+    }
+#endif
 }
