@@ -105,6 +105,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   rows keep the absolute tolerance; the pull writes them bit-exactly. An ancestor that moves less than that
   tolerance in one push does not carry an awake parented body (the pull re-expresses the body in the moved
   parent's frame): 16 * `FLT_EPSILON` times the largest coordinate, roughly 6 mm at 3 km.
+  A `move_kinematic` lasts one fixed step (L-hands-1): Jolt's `MoveKinematic` keeps the velocity that reaches the
+  pose, so the next push zeroes it (`expire_kinematic_moves`, after the component pass and before the commands)
+  unless a velocity was queued or written into `rigid_body` since, or the body was made dynamic; a new move in that
+  push sets its own.
 - **Pull.** `pull_transforms` acquires a chunk's non-const spans at the first row that needs writing
   (awake, first pull, teleported), so chunks of sleeping bodies are left unstamped and every row resolves
   its record once; the pull that first sees a row asleep writes `previous = current`, so a sleeping body's

@@ -218,7 +218,7 @@ class CONJURE_API physics_world
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/math/transform/transform.html">math::transform</a> &amp;pose);</code></pre></div>
 
-<p>MoveKinematic towards the pose over the next fixed step. <code>KINEMATIC</code> bodies without <code>KINEMATIC_MOVES_WITH_TRANSFORM</code> only: <code>WRONG_BODY_KIND</code> for a static or dynamic body, for a character, and for a kinematic body that follows its transform (write its <code><a href="../../scene/components/local-transform.html">local_transform</a></code>).</p>
+<p>MoveKinematic towards the pose over the next fixed step. The body stops there: the push after that step zeroes the velocity the move gave it. A velocity set after the move is kept, and so is the velocity of a body made dynamic before that push. <code>KINEMATIC</code> bodies without <code>KINEMATIC_MOVES_WITH_TRANSFORM</code> only: <code>WRONG_BODY_KIND</code> for a static or dynamic body, for a character, and for a kinematic body that follows its transform (write its <code><a href="../../scene/components/local-transform.html">local_transform</a></code>).</p>
 
 #### `on_asset_reloaded` {#function-on-asset-reloaded}
 

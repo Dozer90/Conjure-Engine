@@ -109,6 +109,7 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     pendingRebuild.reserve(initialRows);
     commands.reserve(settings.maxQueuedCommands);
     commandsScratch.reserve(settings.maxQueuedCommands);
+    kinematicMoves.reserve(settings.maxQueuedCommands);
     activateBatch.reserve(initialRows);
     sleepBatch.reserve(initialRows);
     shapes.reserve(256);
@@ -428,6 +429,7 @@ void physics_world::detach() {
     mState->bodyChangeQuery.reset();
     mState->characterChangeQuery.reset();
     mState->commands.clear();
+    mState->kinematicMoves.clear();
 }
 
 bool physics_world::is_attached() const noexcept {

@@ -55,6 +55,11 @@ namespace conjure::physics {
         bool hasDesiredVelocity = false;             // CHARACTER rows: a character_move waits in desiredVelocity
         bool skipGroundCarry = false;                // CHARACTER rows: moved by a teleport since its last step (below)
         bool staticSensor = false;                   // a static trigger: an active kinematic sensor in Jolt (F408)
+        // BODY rows (L-hands-1): the linear / angular velocity a MOVE_KINEMATIC gave the body lasts one fixed
+        // step, so the next push zeroes it (expire_kinematic_moves). A velocity set after the move, queued or
+        // written into rigid_body, clears its flag: that velocity is the caller's, not the move's.
+        bool moveExpiresLinear = false;
+        bool moveExpiresAngular = false;
         record_dirty_flags dirty = record_dirty_flags::NONE;
         rigid_body mirror = {};                      // last pushed / pulled component value (field diffing)
         math::transform lastPulled = {};             // world pose written by the last pull (teleport detection)

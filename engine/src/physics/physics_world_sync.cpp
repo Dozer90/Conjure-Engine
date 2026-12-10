@@ -104,6 +104,9 @@ void physics_world::push_transforms(f32 fixedDeltaTime, ecs::command_buffer *def
         s.replacedInPush = false;
         s.flush_pending_creates(buffer);
     }
+    // The last push's kinematic moves end here: after the component pass, which kept the velocities written
+    // into rigid_body since, and before the commands, so a velocity or a new move queued since wins.
+    s.expire_kinematic_moves();
     s.push_hierarchy_rows(fixedDeltaTime);
     s.apply_commands(fixedDeltaTime);
 
@@ -208,6 +211,13 @@ void physics_world::state::push_changed_components(ecs::command_buffer &deferred
         }
         if (body != row->mirror) {
             if (velocities_differ(body, row->mirror) && row->motion != motion_type::STATIC) {
+                // A velocity written into the component is the caller's: the move it follows no longer ends it.
+                if (body.linearVelocity != row->mirror.linearVelocity) {
+                    row->moveExpiresLinear = false;
+                }
+                if (body.angularVelocity != row->mirror.angularVelocity) {
+                    row->moveExpiresAngular = false;
+                }
                 bodies.SetLinearAndAngularVelocity(
                   row->bodyId,
                   jolt::to_jolt(body.linearVelocity),
@@ -485,10 +495,12 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
             case body_command::kind::SET_LINEAR_VELOCITY:
                 bodies.SetLinearVelocity(id, jolt::to_jolt(command.vectorA));
                 row->mirror.linearVelocity = command.vectorA;
+                row->moveExpiresLinear = false;   // queued after a move: the caller's velocity stays
                 break;
             case body_command::kind::SET_ANGULAR_VELOCITY:
                 bodies.SetAngularVelocity(id, jolt::to_jolt(command.vectorA));
                 row->mirror.angularVelocity = command.vectorA;
+                row->moveExpiresAngular = false;
                 break;
             case body_command::kind::TELEPORT: {
                 bodies.SetPositionAndRotation(
@@ -528,6 +540,12 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
                   fixedDeltaTime
                 );
                 row->awaitingPull = true;
+                // The velocity Jolt set lasts this step only: the next push zeroes it (L-hands-1).
+                if (!row->moveExpiresLinear && !row->moveExpiresAngular) {
+                    kinematicMoves.push_back(row->entity);
+                }
+                row->moveExpiresLinear = true;
+                row->moveExpiresAngular = true;
                 break;
             case body_command::kind::ACTIVATE:
                 if (row->motion != motion_type::STATIC) {
@@ -549,6 +567,34 @@ void physics_world::state::apply_commands(f32 fixedDeltaTime) {
     }
     commands.swap(commandsScratch);
     commandsScratch.clear();
+}
+
+void physics_world::state::expire_kinematic_moves() {
+    if (kinematicMoves.empty()) {
+        return;
+    }
+    JPH::BodyInterface &bodies = physicsSystem->GetBodyInterface();
+    for (const ecs::entity target : kinematicMoves) {
+        // A row destroyed since the move was reset (destroy_body), and a reused row starts with clear flags.
+        body_record *row = find_row(target);
+        if (row == nullptr || row->kind != record_kind::BODY) {
+            continue;
+        }
+        // The pull writes the zero into rigid_body after the next step; the mirror keeps the moved velocity the
+        // last pull wrote, so the component, which still holds it, does not read as a change to push back. A body
+        // made dynamic since the move is no longer moved: it keeps the velocity its component showed at release.
+        if (row->motion == motion_type::KINEMATIC) {
+            if (row->moveExpiresLinear) {
+                bodies.SetLinearVelocity(row->bodyId, JPH::Vec3::sZero());
+            }
+            if (row->moveExpiresAngular) {
+                bodies.SetAngularVelocity(row->bodyId, JPH::Vec3::sZero());
+            }
+        }
+        row->moveExpiresLinear = false;
+        row->moveExpiresAngular = false;
+    }
+    kinematicMoves.clear();
 }
 
 void physics_world::state::apply_character_command(body_record &row, const body_command &command) {

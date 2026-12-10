@@ -311,6 +311,9 @@ namespace conjure::physics {
         u32 liveRows = 0;                                // rows holding a body or character
         std::vector<body_command> commands = {};
         std::vector<body_command> commandsScratch = {};
+        // Entities whose MOVE_KINEMATIC the last push applied, once each (the row's moveExpires flags say what
+        // is left to zero). At most one per applied command, so it is reserved to maxQueuedCommands.
+        std::vector<ecs::entity> kinematicMoves = {};
         std::vector<JPH::BodyID> activateBatch = {};
         std::vector<JPH::BodyID> sleepBatch = {};
         shape_cache shapes = {};
@@ -479,6 +482,15 @@ namespace conjure::physics {
         void push_changed_components(ecs::command_buffer &deferred);
         void push_hierarchy_rows(f32 fixedDeltaTime);
         void apply_commands(f32 fixedDeltaTime);
+
+        /// <summary>
+        /// Ends the moves of the last push's MOVE_KINEMATIC commands (L-hands-1). Jolt's MoveKinematic sets
+        /// the velocity that reaches the pose in one step and keeps it, so without this the body would go on
+        /// past the pose on every later step: the move promises one step. Runs after push_changed_components
+        /// and before apply_commands, so a velocity written into rigid_body or queued since the move, and a new
+        /// move, win over the zero. A body made dynamic since the move is not zeroed: it keeps its velocity.
+        /// </summary>
+        void expire_kinematic_moves();
 
         /// <summary>
         /// The commands a character takes (apply_commands has checked command_applies): the desired velocity

@@ -232,7 +232,9 @@ namespace conjure::physics {
             [[nodiscard]] core::result<void> teleport(ecs::entity target, const math::transform &pose);
 
             /// <summary>
-            /// MoveKinematic towards the pose over the next fixed step (R49). KINEMATIC bodies without
+            /// MoveKinematic towards the pose over the next fixed step (R49). The body stops there: the
+            /// push after that step zeroes the velocity the move gave it. A velocity set after the move is
+            /// kept, and so is the velocity of a body made dynamic before that push. KINEMATIC bodies without
             /// KINEMATIC_MOVES_WITH_TRANSFORM only: WRONG_BODY_KIND for a static or dynamic body, for a
             /// character, and for a kinematic body that follows its transform (write its local_transform).
             /// </summary>

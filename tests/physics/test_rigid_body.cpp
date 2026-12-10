@@ -7,6 +7,7 @@
 #include "conjure/physics/physics_error.h"
 #include "conjure/scene/components.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <optional>
@@ -506,6 +507,141 @@ TEST_SUITE("physics/rigid_body") {
         CHECK(fixture.transform_position(plate).y == doctest::Approx(2.0f).epsilon(0.01));
         CHECK(fixture.position_of(box) == math::vec3(10.0f, 0.0f, 0.0f));
         CHECK(fixture.physics.stats().droppedCommands == 0);
+    }
+
+    TEST_CASE("regression - L-hands-1 one move_kinematic in a frame of 3 fixed steps ends at its target at rest") {
+        // Jolt's MoveKinematic sets the velocity that reaches the pose in one step and keeps it. The body used to
+        // go on past the pose on the 2nd and 3rd step of the frame (6 m for a 2 m move, 1.5 rad for a 0.5 rad
+        // turn) and drift for ever after.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity plate = fixture.spawn_box(math::vec3(0.0f, 0.0f, 0.0f), physics::motion_type::KINEMATIC);
+        fixture.run_step();
+        math::transform target = {};
+        target.position = math::vec3(0.0f, 2.0f, 0.0f);
+        target.rotation = glm::angleAxis(0.5f, math::vec3(0.0f, 1.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.physics.move_kinematic(plate, target));
+
+        const auto checkAtTargetAtRest = [&]() {
+            CHECK(fixture.position_of(plate).y == doctest::Approx(2.0f).epsilon(0.001));
+            CHECK(fixture.transform_position(plate).y == doctest::Approx(2.0f).epsilon(0.001));
+            const std::optional<math::transform> pose = fixture.physics.body_pose(plate);
+            REQUIRE(pose.has_value());
+            CHECK(std::abs(glm::dot(pose->rotation, target.rotation)) > 0.99999f);
+            const physics::rigid_body &pulled = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate));
+            CHECK(glm::length(pulled.linearVelocity) < 1.0e-4f);
+            CHECK(glm::length(pulled.angularVelocity) < 1.0e-4f);
+        };
+        fixture.run_steps(3);
+        checkAtTargetAtRest();
+        // A move with no follow-up stays where it ended.
+        fixture.run_steps(60);
+        checkAtTargetAtRest();
+    }
+
+    TEST_CASE("regression - L-hands-1 a move_kinematic every frame of 4 fixed steps stays on its targets") {
+        // Time scale 4 at the default 60 Hz: one move a frame, four steps. Each frame's overshoot used to be three
+        // times the last error, so the platform swung ever wider until Jolt's broadphase bounds assert aborted.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity plate = fixture.spawn_box(math::vec3(0.0f, 0.0f, 0.0f), physics::motion_type::KINEMATIC);
+        fixture.run_step();
+        constexpr u32 FRAMES = 120;
+        constexpr u32 STEPS_PER_FRAME = 4;
+        f32 worstError = 0.0f;
+        for (u32 frame = 0; frame < FRAMES; ++frame) {
+            math::transform target = {};
+            target.position = math::vec3(0.0f, 2.0f * std::sin(static_cast<f32>(frame) * 0.1f), 0.0f);
+            CONJURE_REQUIRE_OK(fixture.physics.move_kinematic(plate, target));
+            fixture.run_steps(STEPS_PER_FRAME);
+            worstError = std::max(worstError, std::abs(fixture.position_of(plate).y - target.position.y));
+        }
+        CHECK(worstError < 1.0e-3f);
+    }
+
+    TEST_CASE("rigid_body - a velocity set after move_kinematic outlives the move") {
+        // The move's own velocity ends after its step; a velocity the caller sets after the move is not the move's.
+        // Each kind (linear, angular) is kept on its own, so the move's other kind still ends.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity plate = fixture.spawn_box(math::vec3(0.0f, 0.0f, 0.0f), physics::motion_type::KINEMATIC);
+        fixture.run_step();
+        math::transform target = {};
+        target.position = math::vec3(0.0f, 2.0f, 0.0f);
+        target.rotation = glm::angleAxis(0.5f, math::vec3(0.0f, 1.0f, 0.0f));
+        CONJURE_REQUIRE_OK(fixture.physics.move_kinematic(plate, target));
+        const math::vec3 linear = math::vec3(1.0f, 0.0f, 0.0f);
+        const math::vec3 angular = math::vec3(2.0f, 0.0f, 0.0f);   // off the move's y axis turn
+        bool keepsLinear = false;
+
+        SUBCASE("linear, queued after the move: the move's turn ends") {
+            CONJURE_REQUIRE_OK(fixture.physics.set_linear_velocity(plate, linear));
+            keepsLinear = true;
+            fixture.run_steps(3);
+        }
+        SUBCASE("linear, written into rigid_body after the move's step: the move's turn ends") {
+            fixture.run_step();
+            physics::rigid_body &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate));
+            body.linearVelocity = linear;
+            keepsLinear = true;
+            fixture.run_steps(2);
+        }
+        SUBCASE("angular, queued after the move: the move's climb ends") {
+            CONJURE_REQUIRE_OK(fixture.physics.set_angular_velocity(plate, angular));
+            fixture.run_steps(3);
+        }
+        SUBCASE("angular, written into rigid_body after the move's step: the move's climb ends") {
+            fixture.run_step();
+            physics::rigid_body &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate));
+            body.angularVelocity = angular;
+            fixture.run_steps(2);
+        }
+        const auto checkKept = [&]() {
+            const physics::rigid_body &pulled = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate));
+            if (keepsLinear) {
+                CHECK(pulled.linearVelocity.x == doctest::Approx(1.0f).epsilon(0.001));
+                CHECK(std::abs(pulled.linearVelocity.y) < 1.0e-4f);
+                CHECK(glm::length(pulled.angularVelocity) < 1.0e-4f);
+            } else {
+                CHECK(pulled.angularVelocity.x == doctest::Approx(2.0f).epsilon(0.001));
+                CHECK(std::abs(pulled.angularVelocity.y) < 1.0e-4f);
+                CHECK(glm::length(pulled.linearVelocity) < 1.0e-4f);
+            }
+        };
+        checkKept();
+        fixture.run_step();
+        checkKept();
+    }
+
+    TEST_CASE("rigid_body - a kinematic body made dynamic after move_kinematic keeps the move's velocity") {
+        // The zero ends a kinematic move. A script that releases the platform sees the move's velocity in its
+        // rigid_body, so the released body goes on with it instead of stopping dead.
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = test_settings();
+        settings.gravity = math::vec3(0.0f);
+        physics_fixture fixture(jobs, settings);
+        const ecs::entity plate = fixture.spawn_box(math::vec3(0.0f, 0.0f, 0.0f), physics::motion_type::KINEMATIC);
+        fixture.run_step();
+        math::transform target = {};
+        target.position = math::vec3(0.1f, 0.0f, 0.0f);
+        CONJURE_REQUIRE_OK(fixture.physics.move_kinematic(plate, target));
+        fixture.run_step();
+        const f32 moveSpeed = 0.1f / STEP;
+        {
+            physics::rigid_body &body = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate));
+            REQUIRE(body.linearVelocity.x == doctest::Approx(moveSpeed).epsilon(0.001));
+            body.motionType = physics::motion_type::DYNAMIC;
+        }
+        fixture.run_step();
+        const physics::rigid_body &pulled = CONJURE_REQUIRE_NOT_NULL(fixture.world.get<physics::rigid_body>(plate));
+        CHECK(pulled.linearVelocity.x == doctest::Approx(moveSpeed).epsilon(0.01));
+        CHECK(fixture.position_of(plate).x > 0.1f + 0.5f * moveSpeed * STEP);
     }
 
     TEST_CASE("regression - code sweep F413 move_kinematic on a body that follows its transform is refused") {
