@@ -453,7 +453,7 @@ namespace conjure::renderer {
             [[nodiscard]] u32 pending_upload_count() const;
 
             /// <summary>
-            /// Number of frames rendered.
+            /// Number of frames rendered. Render thread only, like render(), which advances it.
             /// </summary>
             [[nodiscard]] u64 frame_count() const noexcept;
     };

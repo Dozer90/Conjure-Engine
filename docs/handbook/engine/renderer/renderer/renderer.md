@@ -145,7 +145,7 @@ class CONJURE_API renderer
 
 <div class="function-declaration" id="function-frame-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> frame_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Number of frames rendered.</p>
+<p>Number of frames rendered. Render thread only, like <code><a href="#function-render-1">render</a>()</code>, which advances it.</p>
 
 #### `get_render_target` {#function-get-render-target}
 

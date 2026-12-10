@@ -282,7 +282,11 @@ helps with queued jobs while it waits, so a job may call `upload_*` / `release_*
 `render()`. `gpu_resource_cache` therefore never hands its mutex to the frame: `resolve_*` lock per
 call, the mirrors live in heap entries whose addresses survive table growth, and an entry released
 during a frame is retired (its GPU handles get an extra graveyard reference) and freed at the next
-`collect()`, so every reference the frame resolved stays valid until the frame is submitted. No
+`collect()`, so every reference the frame resolved stays valid until the frame is submitted. A release
+never reads the renderer's frame counter, which `render()` increments on the render thread: the cache buries the
+GPU objects at the frame of its own last `flush_uploads`, read under its mutex, so a release after frame N's flush
+and one before frame N + 1's both bury at N, the last frame that can have recorded the mirror (code sweep F373).
+`frame_count()` is render thread only. No
 NVRHI object is created outside `flush_uploads`: releasing a texture only marks the materials that
 used it, and the next flush rebinds them on the render thread. `resize_render_target` (render thread,
 after `wait_idle`) keeps the target's colour id: `replace_external_texture` points the id's entry at

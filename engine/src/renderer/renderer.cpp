@@ -499,20 +499,23 @@ gpu_environment_id renderer::upload_environment(const assets::asset_id &id, cons
     return mImpl->resources->enqueue_environment(id, env);
 }
 
+// The release_* calls never read frameIndex, which render() increments on the render thread: the cache buries at the
+// frame of its last flush, under its own mutex (code sweep F373).
+
 void renderer::release_mesh(gpu_mesh_id id) {
-    mImpl->resources->release_mesh(id, mImpl->frameIndex);
+    mImpl->resources->release_mesh(id);
 }
 
 void renderer::release_texture(gpu_texture_id id) {
-    mImpl->resources->release_texture(id, mImpl->frameIndex);
+    mImpl->resources->release_texture(id);
 }
 
 void renderer::release_material(gpu_material_id id) {
-    mImpl->resources->release_material(id, mImpl->frameIndex);
+    mImpl->resources->release_material(id);
 }
 
 void renderer::release_environment(gpu_environment_id id) {
-    mImpl->resources->release_environment(id, mImpl->frameIndex);
+    mImpl->resources->release_environment(id);
 }
 
 gpu_mesh_id renderer::find_mesh(const assets::asset_id &id) const noexcept {

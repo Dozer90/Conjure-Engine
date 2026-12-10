@@ -545,7 +545,7 @@ gpu_environment_id gpu_resource_cache::enqueue_environment(
     return id;
 }
 
-void gpu_resource_cache::release_mesh(gpu_mesh_id id, u64 frameIndex) {
+void gpu_resource_cache::release_mesh(gpu_mesh_id id) {
     const std::scoped_lock lock(mMutex);
     entry_ptr<gpu_mesh> record = retire_entry(mMeshes, id);
     if (record == nullptr) {
@@ -554,11 +554,11 @@ void gpu_resource_cache::release_mesh(gpu_mesh_id id, u64 frameIndex) {
     if (!record->asset.is_null()) {
         mMeshByAsset.erase(record->asset);
     }
-    bury(record->mirror, frameIndex);
+    bury(record->mirror, mFlushedFrame);
     mRetiredMeshes.push_back(std::move(record));
 }
 
-void gpu_resource_cache::release_texture(gpu_texture_id id, u64 frameIndex) {
+void gpu_resource_cache::release_texture(gpu_texture_id id) {
     const std::scoped_lock lock(mMutex);
     entry_ptr<gpu_texture> record = retire_entry(mTextures, id);
     if (record == nullptr) {
@@ -568,7 +568,7 @@ void gpu_resource_cache::release_texture(gpu_texture_id id, u64 frameIndex) {
     if (!asset.is_null()) {
         mTextureByAsset.erase(asset);
     }
-    bury(record->mirror, frameIndex);
+    bury(record->mirror, mFlushedFrame);
     mRetiredTextures.push_back(std::move(record));
     if (!asset.is_null()) {
         // The binding sets are rebuilt by the next flush on the render thread (R5); until then they
@@ -577,7 +577,7 @@ void gpu_resource_cache::release_texture(gpu_texture_id id, u64 frameIndex) {
     }
 }
 
-void gpu_resource_cache::release_material(gpu_material_id id, u64 frameIndex) {
+void gpu_resource_cache::release_material(gpu_material_id id) {
     const std::scoped_lock lock(mMutex);
     entry_ptr<gpu_material> record = retire_entry(mMaterials, id);
     if (record == nullptr) {
@@ -586,11 +586,11 @@ void gpu_resource_cache::release_material(gpu_material_id id, u64 frameIndex) {
     if (!record->asset.is_null()) {
         mMaterialByAsset.erase(record->asset);
     }
-    bury(record->mirror, frameIndex);
+    bury(record->mirror, mFlushedFrame);
     mRetiredMaterials.push_back(std::move(record));
 }
 
-void gpu_resource_cache::release_environment(gpu_environment_id id, u64 frameIndex) {
+void gpu_resource_cache::release_environment(gpu_environment_id id) {
     const std::scoped_lock lock(mMutex);
     entry_ptr<gpu_environment> record = retire_entry(mEnvironments, id);
     if (record == nullptr) {
@@ -599,7 +599,7 @@ void gpu_resource_cache::release_environment(gpu_environment_id id, u64 frameInd
     if (!record->asset.is_null()) {
         mEnvironmentByAsset.erase(record->asset);
     }
-    bury(record->mirror, frameIndex);
+    bury(record->mirror, mFlushedFrame);
     mRetiredEnvironments.push_back(std::move(record));
 }
 
@@ -750,6 +750,8 @@ usize gpu_resource_cache::retired_count() const noexcept {
 
 upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList, u64 frameIndex, u64 budgetBytes) {
     const std::scoped_lock lock(mMutex);
+    // From here on a release from any thread buries at this frame, ordered against it by the mutex.
+    mFlushedFrame = frameIndex;
     upload_report report = {};
     mDeferred.clear();
     mDeferredKeys.clear();

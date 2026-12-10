@@ -315,11 +315,11 @@ TEST_SUITE("renderer/gpu_resource_cache") {
           environment_asset::uniform(math::vec3(0.5f), 4)
         );
         static_cast<void>(fixture.flush());
-        const u64 releaseFrame = fixture.frame;
-        fixture.cache->release_mesh(mesh, releaseFrame);
-        fixture.cache->release_texture(texture, releaseFrame);
-        fixture.cache->release_material(material, releaseFrame);
-        fixture.cache->release_environment(environment, releaseFrame);
+        const u64 releaseFrame = fixture.frame;   // releases bury at the frame of the last flush
+        fixture.cache->release_mesh(mesh);
+        fixture.cache->release_texture(texture);
+        fixture.cache->release_material(material);
+        fixture.cache->release_environment(environment);
         CHECK_FALSE(fixture.cache->is_mesh_ready(mesh));
         CHECK_FALSE(fixture.cache->find_mesh(test_asset_id(1)).is_valid());
         CHECK_FALSE(fixture.cache->find_texture(test_asset_id(2)).is_valid());
@@ -343,8 +343,8 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK(logs.count(core::log_level::WARN) == 4);   // once per stale id
         CHECK(logs.contains(core::log_level::WARN, "stale or unknown"));
         // Releasing again or releasing a never-issued id is ignored.
-        fixture.cache->release_mesh(mesh, releaseFrame);
-        fixture.cache->release_mesh(gpu_mesh_id(), releaseFrame);
+        fixture.cache->release_mesh(mesh);
+        fixture.cache->release_mesh(gpu_mesh_id());
         CHECK(fixture.cache->graveyard_count() == buried);
         // The graveyard empties once the delay has passed; the entries die at the first collect.
         fixture.cache->collect(releaseFrame + 1);
@@ -363,7 +363,7 @@ TEST_SUITE("renderer/gpu_resource_cache") {
     TEST_CASE("gpu_resource_cache - a release before the flush drops the pending upload") {
         cache_fixture fixture(3);
         const gpu_mesh_id mesh = fixture.cache->enqueue_mesh(test_asset_id(1), mesh_asset::unit_cube());
-        fixture.cache->release_mesh(mesh, 0);
+        fixture.cache->release_mesh(mesh);
         const upload_report report = fixture.flush();
         CHECK(report.completed == 0);
         CHECK(fixture.cache->mesh_count() == 0);
@@ -564,9 +564,9 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         // The arrival of the texture already buried the material's first binding set this frame.
         const usize buried = fixture.cache->graveyard_count();
         CHECK(buried == 1);
-        const u64 releaseFrame = fixture.frame;
+        const u64 releaseFrame = fixture.frame;   // releases bury at the frame of the last flush
         fixture.device->reset_null_stats();
-        fixture.cache->release_texture(texture, releaseFrame);
+        fixture.cache->release_texture(texture);
         // Nothing is created off the render thread: only the texture is buried and the material marked.
         CHECK(fixture.device->null_stats()->bindingSetsCreated == 0);
         CHECK(fixture.cache->graveyard_count() == buried + 1);
@@ -591,6 +591,51 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK(fixture.cache->graveyard_count() == 0);
     }
 
+    TEST_CASE("regression - code sweep F373 a release is buried at the frame of the last flush") {
+        // The caller passes no frame index any more (the renderer's counter was read from any thread while render()
+        // incremented it): the cache buries at the frame of its own last flush, read under its mutex.
+        cache_fixture fixture(2);
+        const gpu_mesh_id mesh = fixture.cache->enqueue_mesh(test_asset_id(1), mesh_asset::unit_cube());
+        static_cast<void>(fixture.flush());
+        const u64 uploadFrame = fixture.frame;
+        static_cast<void>(fixture.flush());
+        static_cast<void>(fixture.flush());
+        const u64 lastFlush = fixture.frame;
+        REQUIRE(lastFlush == uploadFrame + 2);
+        fixture.cache->release_mesh(mesh);
+        const usize buried = fixture.cache->graveyard_count();
+        CHECK(buried == 3);   // the cube's two vertex streams and its index buffer
+        // Buried at the upload frame they would die at uploadFrame + 3, which is lastFlush + 1.
+        fixture.cache->collect(lastFlush + 1);
+        fixture.cache->collect(lastFlush + 2);
+        CHECK(fixture.cache->graveyard_count() == buried);
+        fixture.cache->collect(lastFlush + 3);
+        CHECK(fixture.cache->graveyard_count() == 0);
+    }
+
+    TEST_CASE("gpu_resource_cache - a release outlives the full delay after the last flush") {
+        // A release between two flushes is stamped with the last flushed frame, the last that can have recorded the
+        // mirror, so the GPU objects survive every collect of the release delay after it and die at the one after.
+        // (The fixture flushes and counts the frame in one step, so this does not model a release that lands
+        // after the renderer counted the next frame; the renderer's burial frame is the same in both cases.)
+        cache_fixture fixture(2);
+        const gpu_mesh_id mesh = fixture.cache->enqueue_mesh(test_asset_id(1), mesh_asset::unit_cube());
+        static_cast<void>(fixture.flush());
+        const u64 lastUse = fixture.frame;
+        fixture.cache->release_mesh(mesh);
+        const usize buried = fixture.cache->graveyard_count();
+        REQUIRE(buried == 3);
+        // Each flush() is a whole frame: flush, then collect at that frame.
+        static_cast<void>(fixture.flush());
+        CHECK(fixture.frame == lastUse + 1);
+        CHECK(fixture.cache->graveyard_count() == buried);
+        static_cast<void>(fixture.flush());
+        CHECK(fixture.frame == lastUse + 2);
+        CHECK(fixture.cache->graveyard_count() == buried);
+        static_cast<void>(fixture.flush());
+        CHECK(fixture.cache->graveyard_count() == 0);
+    }
+
     TEST_CASE("regression - an id reported pending still warns once when it later goes stale") {
         log_capture logs = {};
         cache_fixture fixture(3);
@@ -600,7 +645,7 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK(logs.count(core::log_level::DEBUG) == 1);
         CHECK(logs.count(core::log_level::WARN) == 0);
         static_cast<void>(fixture.flush());
-        fixture.cache->release_mesh(mesh, fixture.frame);
+        fixture.cache->release_mesh(mesh);
         static_cast<void>(fixture.cache->resolve_mesh(mesh));
         static_cast<void>(fixture.cache->resolve_mesh(mesh));
         CHECK(logs.count(core::log_level::WARN) == 1);
@@ -656,7 +701,7 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         static_cast<void>(fixture.flush());
         REQUIRE(live.index == 0);
         REQUIRE(released.index == 1);
-        fixture.cache->release_texture(released, fixture.frame);
+        fixture.cache->release_texture(released);
         gpu_texture_id unknown = {};
         unknown.index = 41;
         unknown.generation = 3;
@@ -762,7 +807,7 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         nvrhi::IBuffer *stream0 = mirror.stream0.Get();
         const u32 indexCount = mirror.indexCount;
         // A job releases the id while the frame still points at the mirror (design 5).
-        fixture.cache->release_mesh(mesh, fixture.frame);
+        fixture.cache->release_mesh(mesh);
         CHECK(fixture.cache->retired_count() == 1);
         CHECK(mirror.stream0.Get() == stream0);
         CHECK(mirror.indexCount == indexCount);

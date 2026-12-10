@@ -32,7 +32,9 @@
 // an entry released from any thread is retired, not destroyed, until the next collect(), so a
 // reference obtained during a frame stays valid for that frame even while jobs release ids. A
 // released mirror's GPU objects stay alive bufferCount + 1 frames so in-flight command lists never
-// lose their resources. No NVRHI object is created outside flush_uploads (R5).
+// lose their resources. No NVRHI object is created outside flush_uploads (R5). The frame a release
+// buries its GPU objects at is the cache's own, the frame of the last flush_uploads, read under the
+// same mutex: no caller passes the renderer's frame counter in from another thread (code sweep F373).
 
 namespace conjure::renderer {
 
@@ -140,6 +142,7 @@ namespace conjure::renderer {
             using buried_handle = std::variant<nvrhi::BufferHandle, nvrhi::TextureHandle, nvrhi::BindingSetHandle>;
             std::vector<buried_handle> mGraveyard = {};
             std::vector<u64> mGraveyardFrames = {};
+            u64 mFlushedFrame = 0;   // the frameIndex of the last flush_uploads; releases bury at it (under mMutex)
 
             gpu_mesh mFallbackMesh = {};
             std::array<gpu_texture, 4> mFallbackTextures = {};   // white, flat normal, black, magenta checker
@@ -182,14 +185,17 @@ namespace conjure::renderer {
             );
 
             /// <summary>
-            /// Makes the id stale at once; the GPU objects die 'releaseDelayFrames' after 'frameIndex'
-            /// and the entry itself at the next collect(). Releasing a texture only marks the materials
-            /// using it for a rebind by the next flush (no NVRHI object is created here).
+            /// Makes the id stale at once; the GPU objects are buried at the frame of the last
+            /// flush_uploads (0 before the first) and die 'releaseDelayFrames' after it, the entry itself
+            /// at the next collect(). A release after frame N's flush and one before frame N + 1's both
+            /// bury at N: the last frame that can have recorded the mirror is N, never later. Releasing a
+            /// texture only marks the materials using it for a rebind by the next flush (no NVRHI object
+            /// is created here).
             /// </summary>
-            void release_mesh(gpu_mesh_id id, u64 frameIndex);
-            void release_texture(gpu_texture_id id, u64 frameIndex);
-            void release_material(gpu_material_id id, u64 frameIndex);
-            void release_environment(gpu_environment_id id, u64 frameIndex);
+            void release_mesh(gpu_mesh_id id);
+            void release_texture(gpu_texture_id id);
+            void release_material(gpu_material_id id);
+            void release_environment(gpu_environment_id id);
             [[nodiscard]] u32 pending_count() const;
 
             [[nodiscard]] gpu_mesh_id find_mesh(const assets::asset_id &asset) const noexcept;
@@ -200,7 +206,8 @@ namespace conjure::renderer {
             // Render thread.
 
             /// <summary>
-            /// Creates the GPU objects of the queued uploads in queue order, up to 'budgetBytes' of
+            /// Records 'frameIndex' as the frame later releases bury at, then creates the GPU objects of
+            /// the queued uploads in queue order, up to 'budgetBytes' of
             /// payload (at least one record always runs); once a record is deferred, every later record
             /// of the same id is deferred too so a newer payload never flushes before an older one.
             /// A record the device cannot build logs an ERROR, counts in upload_report::failed and
