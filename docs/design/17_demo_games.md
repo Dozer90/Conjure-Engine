@@ -19,17 +19,20 @@ Revised 2026-12-10 from the owner's rulings of that date:
   particles, decals and navmeshes, which arrive with roadmap Step 3; combat waits for that step.
 - Grid Sweeper takes the drone-path variant; its rules are still to be designed (the note under 2.1).
 - The demos start after the game UI module's wave U5; section 3 gives the order and the filler rule.
+- The game UI design (`19_ui_system.md`) is binding: each demo's UI is built with the UI module (G1), so the UI items
+  leave Barrage's and Colony's cut lists, Colony's gap 4 closes and section 5 brings accessibility options in.
 
-The rows of section 2, G2 and the cut lists still describe the earlier set; they are brought to the ladder when the
-game UI design moves into this folder. Known changes: Rolling Course narrows from five courses to three, the third a
-yard of about 2,000 crates; Barrage moves to the intermediate rung and gains gamepad, music on a mix group, an F3
-overlay and a replay; Colony gains an editor panel from a module, the reload loop and an export with its module.
+The rows of section 2, G2, the cut lists and the HUDs of 2.3 and 2.4 still describe the earlier set; they are brought to
+the ladder in the demos' design pass, which runs before the demos start (after U5). Known changes: Rolling Course
+narrows from five courses to three, the third a yard of about 2,000 crates; Barrage moves to the intermediate rung and
+gains gamepad, music on a mix group, an F3 overlay and a replay; Colony gains an editor panel from a module, the reload
+loop and an export with its module.
 
 ## 1. Goals
 
 | Id | Decision |
 |---|---|
-| G1 | Five demos under `samples/games/`: three 2D (Grid Sweeper: small, one mechanic; Barrage: small, data-oriented C#; Colony: the flagship, C# plus one native plugin module) and two 3D (larger, several systems each). Each is a complete Conjure project that opens and runs in place: `project.json`, scenes, prefabs where the demo uses them, C# scripts (and for Colony one native plugin module), assets, README, and a CTest entry that boots it headless for N frames with `Conjure.Diagnostics.Check` assertions. |
+| G1 | Five demos under `samples/games/`: three 2D (Grid Sweeper: small, one mechanic; Barrage: small, data-oriented C#; Colony: the flagship, C# plus one native plugin module) and two 3D (larger, several systems each). Each is a complete Conjure project that opens and runs in place: `project.json`, scenes, prefabs where the demo uses them, C# scripts (and for Colony one native plugin module), assets, README, and a CTest entry that boots it headless for N frames with `Conjure.Diagnostics.Check` assertions. Each demo's UI is built with the UI module as a worked example of the features in its row of 19's coverage matrix (`19_ui_system.md` section 28, D47). |
 | G2 | Every demo is also a **wiki tutorial** (📘 `docs/api/tutorials/<demo>.md`): the order in which it was built, the engine features it shows, and links to the API pages used. Grid Sweeper and Barrage are the "first hour" path; Colony and the 3D demos are the "first weekend" path. |
 | G3 | Demos are built through the public surface only: the editor protocol, the C# scripting API, project files and, where a demo's row says so, a native module inside the demo's own project, built with `conjure_add_game_module` (`cmake/ConjureModule.cmake`) against the public headers under `engine/include/conjure` and registered through the module system (`modules::module_registrar`). Demo code, its tests and its benchmark executable live entirely under `samples/games/<demo>` and never include `engine/src`. No file under `engine/`, `managed/Conjure.Managed`, `editor/`, `runtime/` or `tests/` may be added or changed for a demo; a missing capability is an engine bug (fixed as an engine change of its own, with its own tests, section 4.1) or a scoped follow-up, recorded in the demo README together with the way around it. |
 | G4 | Assets: the customer supplies CC0 packs under `samples/assets/` (ignored by git; layout, licences and the demo-to-kit mapping are in `samples/assets/README.md`): the Kenney all-in-one bundle (GLB models, PNG spritesheets with XML atlases, OGG audio) and Poly Haven 4K `.hdr` skies. Demos reference them through stable asset ids and ship with generated placeholders (primitive meshes, flat-colour sprites, synthesised tones) behind the same ids, so a clone without the packs still runs every demo and its tests; the README of each demo lists the slots. The CTest runs use placeholders only, so they never depend on the packs. Pack art never overwrites a tracked placeholder: `samples/tools/use_packs.py <demo>` (wave 6, project tooling, not engine code) copies the demo project to the git-ignored `samples/games_packed/<demo>/` and replaces each slot's source file there, keeping the `.meta` id; tests always run the tracked project. |
@@ -58,11 +61,11 @@ original: it takes no name, art, levels or look from any existing game.
 | Demo | Mechanics | Engine features shown |
 |---|---|---|
 | **Rolling Course** (`samples/games/rolling_course`, marble-run style) | control a rolling ball by applying forces relative to the camera, ramps/bumpers/boosters/moving platforms, gems, checkpoints, par times, 5 courses, respawn on fall | dynamic rigid bodies with friction and restitution materials, contact events, kinematic movers, trigger volumes, third-person orbit camera with collision, PBR materials and IBL skies, cascaded shadows, SSAO, bloom on emissive gems, audio spatialisation (ball rolling loop pitched by speed), timer and best-times persistence |
-| **Corridor Stealth** (`samples/games/corridor_stealth`, first-person stealth; until 2026-12-10 the shooter Corridor Strike) | first-person sneaking through 2 facility levels past security drones (static meshes, no animation) that patrol waypoints, investigate and raise the alarm; a drone sees through a vision cone; being seen fills an alert meter above the drone; keycards open doors through wall terminals; a security terminal switches to ceiling cameras; lights change on alarm; HUD (held keycards, alert state); no combat (it waits for roadmap Step 3) | character controller on moving ground, cursor lock, line-of-sight and interaction raycasts, physics layers and the collision matrix, level assembly from nested prefabs (apply, revert, unpack), vision cones as real spot lights with atlas shadows plus raycasts, lights switched from C#, auto-exposure and per-level render settings, several cameras switched by priority, waypoint patrols and a state machine on integer step counters, debug draw from C#, 3D audio, scene loads under a loading screen, world UI (in-world terminals, alert meters anchored to drones and hidden behind walls), exported standalone build |
+| **Corridor Stealth** (`samples/games/corridor_stealth`, first-person stealth; until 2026-12-10 the shooter Corridor Strike) | first-person sneaking through 2 facility levels past security drones (static meshes, no animation) that patrol waypoints, investigate and raise the alarm; a drone sees through a vision cone; being seen fills an alert meter above the drone; keycards open doors through wall terminals: a locked door's terminal names the keycard it needs and opens the door when the player holds it; a security terminal switches to ceiling cameras; lights change on alarm; HUD (held keycards, alert state); no combat (it waits for roadmap Step 3) | character controller on moving ground, cursor lock, line-of-sight and interaction raycasts, physics layers and the collision matrix, level assembly from nested prefabs (apply, revert, unpack), vision cones as real spot lights with atlas shadows plus raycasts, lights switched from C#, auto-exposure and per-level render settings, several cameras switched by priority, waypoint patrols and a state machine on integer step counters, debug draw from C#, 3D audio, scene loads under a loading screen, world UI (in-world UI panels on the wall terminals, alert meters anchored to drones and hidden behind walls), exported standalone build |
 
 Corridor Stealth keeps every UI feature the game UI module's design gives Corridor, on new objects: health bars become
 alert meters, pickups become keycards, and the damage flash becomes a detection flash. Its gameplay stages run beside
-UI wave U6; only its world-UI stage waits for U6 (the UI design's D79, amended 2026-12-10).
+UI wave U6; only its world-UI stage waits, and it starts after U6 (D79 of `19_ui_system.md`, amended 2026-12-10).
 
 ### 2.3 Barrage design
 
@@ -277,9 +280,9 @@ All under `samples/games/barrage/tests/`; hashes follow G5.
 Separate textures per slot, no packed atlas: two or three batcher runs cost nothing at 4,200 sprites and no atlas
 packer is needed. The scene references every texture from an authored sprite so it stays loaded.
 
-Cut: stages and regular enemies (boss only), bombs, power-ups, grazing, scoring beyond a hit counter, text HUD, menus,
-pause, gamepad, difficulty levels, bullet rotation or animation, particles, save data, physics, a native module,
-per-bullet scripts, object pooling (the point is real create and destroy churn).
+Cut: stages and regular enemies (boss only), bombs, power-ups, grazing, scoring beyond a hit counter, gamepad,
+difficulty levels, bullet rotation or animation, particles, save data, physics, a native module, per-bullet scripts,
+object pooling (the point is real create and destroy churn).
 
 #### 2.3.11 Gaps and how each is handled
 
@@ -683,9 +686,9 @@ Owner decision: genetics, rival colonies, per-ant inspection, tech trees.
 | rock and soil types, several maps, soil disposal, gravity | terrain stays one byte of flags |
 | per-cell soil tile entities | thousands of static sprites per frame |
 | raider variety, ant-to-ant collision or avoidance | per-pair work |
-| carrying sprite frame, sprite animation, text, digits, milestone banners, minimap | atlas and text work; role tint and bars carry the information |
+| carrying sprite frame, sprite animation, minimap | atlas work; role tint and bars carry the information |
 | parallel field update, per-worker deposit grids | not needed at 12,288 cells and 5,000 ants |
-| save and load, pause menu, speed control, gamepad, win screen | VFS and UI work off the critical path |
+| save and load, speed control, gamepad | VFS and UI work off the critical path |
 | module hot reload of live simulation state | grids are rebuilt from the seed, never snapshotted (documented limitation: editor play/stop restores ECS columns, not grids) |
 
 #### 2.4.12 Gaps and how each is handled
@@ -695,7 +698,7 @@ Owner decision: genetics, rival colonies, per-ant inspection, tech trees.
 | 1 | the world has no resource or singleton storage, `MAX_COMPONENT_SIZE` is 4,096 bytes and `system_extension_desc::run` carries no user data; the test path (`registerSystems`) bypasses `module_lifecycle` | module-static `colony_state` with one `acquire` / `release` pair for both paths; the `colony.grid` singleton as the declared-access and hashed stand-in; rebuild keyed on `builtSerial` | world resources with declared access and hashing; user data on system descriptors |
 | 2 | `parallel_for_chunks` passes `(chunk_view &, command_buffer &)` and no grain index (`thread_index()` and `chunk_view::chunk_index()` do exist) | the per-row intent column with integer amounts | a grain index or per-grain scratch for the callable |
 | 3 | `CONJURE_COMPONENT(conjure::renderer::sprite_component, ...)` is in a private header, so a plugin cannot name the type for a typed view | until P4: repeat the identical one-line binding in `colony_components.h` (`id_of<T>()` resolves by name), deleted when P4 lands | **P4**: move the renderer component bindings to a public header |
-| 4 | C# has no sprite or camera mirror, no UI widgets, no gameplay text, no window size and no screen-to-world conversion | HUD bars and slider knobs are scene-authored SCREEN-space sprites laid out by `colony.hud`; fixed 1280 x 720 window; C# hit-tests with `colony.config` geometry | a `Screen` facade and `Camera.ScreenToWorld` (Grid Sweeper's 2D picking needs the same) |
+| 4 | **Closed** (2026-12-10) by the game UI module (`19_ui_system.md`, D47): Colony's HUD, role sliders and text are UI module widgets, which replace the sprite-built HUD (Colony's row of 19's coverage matrix, section 28). The gap as recorded: C# has no sprite or camera mirror, no UI widgets, no gameplay text, no window size and no screen-to-world conversion | HUD bars and slider knobs are scene-authored SCREEN-space sprites laid out by `colony.hud`; fixed 1280 x 720 window; C# hit-tests with `colony.config` geometry | a `Screen` facade and `Camera.ScreenToWorld` (Grid Sweeper's 2D picking needs the same) |
 | 5 | `world::FLUSH_INLINE_PAYLOADS = 4`: a fifth payload on one entity in one flush allocates | the payload rule of 2.4.5; the allocation test hatches and spawns raiders inside its window | a larger or pooled inline payload list |
 | 6 | stages are packed by component mask, not archetype, and `scheduler_desc::minEntitiesPerJob` (1,024) is engine-owned, not settable per system or project | four consecutive stages; inline budget; `colony_20k` for visible fan-out | archetype-aware conflicts; a per-system grain hint |
 | 7 | no benchmark row covers sprites; extraction locks a mutex and hashes a uuid per sprite | gates confirmed in S0; tile count is the first lever | **P3**: `renderer.sprites_10k`; a last-asset memo in the extract loop |
@@ -802,7 +805,10 @@ time.
 
 ## 5. Out of scope
 
-Online features, controller rumble, localisation, accessibility options, achievements, and any asset production. For
-Barrage and Colony the cut lists of 2.3.10 and 2.4.11 are binding. Also out of scope: any change under `engine/`,
-`managed/Conjure.Managed`, `editor/`, `runtime/` or `tests/` inside a demo's own change (G3; the prerequisites of 4.1
-are separate engine changes), timing assertions inside doctest cases, and asserting a speed-up between worker counts.
+Online features, controller rumble, achievements, and any asset production. Localisation stays out: it is deferred
+(19's Q5), and the demos ship en-GB only, with a pseudo-locale golden in their tests. Accessibility options are in:
+Rolling Course and Corridor Stealth are the examples of text scale, reduced motion and flash suppression
+(`19_ui_system.md` 15.3). For Barrage and Colony the cut lists of 2.3.10 and 2.4.11 are binding. Also out of scope:
+any change under `engine/`, `managed/Conjure.Managed`, `editor/`, `runtime/` or `tests/` inside a demo's own change
+(G3; the prerequisites of 4.1 are separate engine changes), timing assertions inside doctest cases, and asserting a
+speed-up between worker counts.
