@@ -30,6 +30,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PRESETS_FILE = ROOT / "CMakePresets.json"
@@ -209,11 +210,123 @@ def remove_tree(path: pathlib.Path) -> None:
     shutil.rmtree(path, onerror=on_error)
 
 
+# CreateProcess flag: a console of the process's own, without a window.
+CREATE_NO_WINDOW = 0x08000000
+# Console control events (wincon.h) that end this script and are passed on to the running step.
+CTRL_BREAK_EVENT = 1
+CTRL_CLOSE_EVENT = 2
+# How often a wait for a step wakes: on Windows a wait without a timeout does not wake for Ctrl+C, which Python
+# raises only between waits.
+WAIT_SLICE_SECONDS = 0.25
+# How long a step has after interrupt() to stop before this script stops waiting for it.
+STOP_SECONDS = 30.0
+# interrupt()'s helper: leaves the console it was given, joins the console of the process its argument names and
+# sends Ctrl+Break to every process on it, which may end the helper too. Exits 1 when it cannot join, 2 when the
+# event cannot be sent.
+SEND_CTRL_BREAK = """
+import ctypes, sys
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.FreeConsole()
+if not kernel32.AttachConsole(int(sys.argv[1])):
+    sys.exit(1)
+if not kernel32.GenerateConsoleCtrlEvent(1, 0):
+    sys.exit(2)
+"""
+
+# The step run() is waiting for, which a console close is passed on to (forward_console_close()).
+running_step: subprocess.Popen | None = None
+
+
+def spawn(command: list[str], env: dict[str, str], **streams) -> subprocess.Popen:
+    """Starts one step of the build (cmake, ctest). On Windows it runs in a console of its own, without a window,
+    and writes to this process's output: everything it starts (ninja, the compilers, every test) shares that
+    console. The terminal's console can then go away (its session ended, its console host was killed) without
+    taking the step's console with it: a console program started after its console is gone fails to start
+    (0xc0000142, "The application was unable to start correctly", one error dialog per program), so a run in the
+    terminal's console would pop a dialog for every remaining test. 'streams' are Popen's stdout and stderr; left
+    out, the step writes to this process's own."""
+    if platform.system() != "Windows":
+        return subprocess.Popen(command, cwd=ROOT, env=env, **streams)
+    # stdin given, so Popen hands the step this process's standard handles for whatever 'streams' leaves out.
+    return subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                            **streams)
+
+
+def wait(process: subprocess.Popen, limit: float | None = None) -> int | None:
+    """The step's exit code once it ends, in slices so a Ctrl+C here raises KeyboardInterrupt at once; None when
+    'limit' seconds pass first."""
+    deadline = None if limit is None else time.monotonic() + limit
+    while True:
+        try:
+            return process.wait(timeout=WAIT_SLICE_SECONDS)
+        except subprocess.TimeoutExpired:
+            if deadline is not None and time.monotonic() >= deadline:
+                return None
+
+
+def interrupt(process: subprocess.Popen) -> bool:
+    """Sends Ctrl+Break to the console of a step spawn() started on Windows (Ctrl+C in the terminal does not reach
+    it), so the step and everything on its console stop; servers the compilers share between builds, such as
+    mspdbsrv.exe, run without a console and are not reached. Ctrl+Break rather than Ctrl+C: a process inherits
+    whether it ignores Ctrl+C, and a shell that runs this script in the background has it ignored. A helper sends
+    it from inside the step's console, which the event would end this process on. Returns False when it could not
+    be sent to a step still running. Elsewhere the step shares the terminal and has had the Ctrl+C already."""
+    if platform.system() != "Windows" or process.poll() is not None:
+        return True
+    try:
+        helper = subprocess.run([sys.executable, "-I", "-c", SEND_CTRL_BREAK, str(process.pid)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=CREATE_NO_WINDOW, timeout=STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        return process.poll() is not None
+    return helper.returncode not in (1, 2) or process.poll() is not None
+
+
+def stop(process: subprocess.Popen) -> None:
+    """Stops a step (interrupt()) and waits up to STOP_SECONDS for it, saying so when it is still running."""
+    sent = interrupt(process)
+    if wait(process, STOP_SECONDS) is None:
+        why = "did not stop" if sent else "could not be sent Ctrl+Break"
+        print(f"build.py: the step (process {process.pid}) {why}; it is still running", file=sys.stderr, flush=True)
+
+
+def on_console_event(event: int) -> bool:
+    """A console control event for this script: closing the terminal or Ctrl+Break, which end this script, stop
+    the running step too, which no longer shares the terminal's console. Ctrl+C is left to Python (run() stops the
+    step on its KeyboardInterrupt). Returns False, so the event goes on to the next handler."""
+    step = running_step
+    if event in (CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT) and step is not None:
+        interrupt(step)
+    return False
+
+
+def forward_console_close() -> None:
+    """On Windows, makes on_console_event() see this script's console events. The handler is kept on the function:
+    the system calls it on a thread of its own for as long as this process runs."""
+    if platform.system() != "Windows":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    handler = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(on_console_event)
+    forward_console_close.handler = handler
+    ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(handler, True)
+
+
 def run(command: list[str], env: dict[str, str]) -> None:
+    global running_step
     print("+", " ".join(command), flush=True)
-    result = subprocess.run(command, cwd=ROOT, env=env)
-    if result.returncode != 0:
-        raise SystemExit(result.returncode)
+    process = spawn(command, env)
+    running_step = process
+    try:
+        returncode = wait(process)
+    except KeyboardInterrupt:
+        stop(process)
+        raise
+    finally:
+        running_step = None
+    if returncode != 0:
+        raise SystemExit(returncode)
 
 
 def preset_binary_dir(preset: str) -> pathlib.Path:
@@ -250,6 +363,7 @@ def main() -> None:
         parser.error(f"preset '{args.preset}' has no test preset")
 
     env = msvc_environment() if platform.system() == "Windows" else dict(os.environ)
+    forward_console_close()
 
     private_dir = pathlib.Path(args.build_dir).resolve() if args.build_dir else None
     binary_dir = private_dir or preset_binary_dir(configure_preset)

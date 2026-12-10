@@ -574,6 +574,14 @@ With `--build-dir`, `tools/build.py` runs `cmake --preset <preset> -B <dir>`, `c
 ignored by git. `--clean` removes the directory first, clearing the read-only bit git leaves on fetched
 pack files on Windows.
 
+On Windows each step runs in a console of its own, without a window, and writes to the script's output. A
+program started on a console that has gone away fails to start (0xc0000142, "The application was unable to start
+correctly", one error dialog each), so a test run left on the console of a shell whose console host died would
+show a dialog for every remaining test; on its own console it runs on to its end instead. Ctrl+C, Ctrl+Break and
+closing the terminal still stop the step: the script sends Ctrl+Break to the step's console, which stops
+everything running there (servers the compilers share between builds, such as `mspdbsrv.exe`, have no console
+and are not reached), and says so if the step is still running 30 seconds later.
+
 A private directory is temporary. A full Debug tree is 11 to 13 GB, so reuse its name across rounds of work
 and remove it once no further round will use it; `tools/prune_builds.py` lists and removes build trees:
 
