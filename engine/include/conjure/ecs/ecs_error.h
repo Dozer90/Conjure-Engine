@@ -43,6 +43,7 @@ namespace conjure::ecs {
         SERIALIZATION_FAILED,
         SYSTEM_CYCLE,
         SYSTEM_NOT_FOUND,
+        REGISTRY_BUSY,
         COUNT
     };
 

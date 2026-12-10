@@ -7,6 +7,7 @@
 #include "conjure/testing/memory_guard.h"
 
 #include "conjure/core/event.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/reflect/field_info.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
@@ -17,8 +18,12 @@
 #include "conjure/ecs/world.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
+#include <stop_token>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -349,6 +354,192 @@ TEST_SUITE("ecs/component_registry") {
           registry.redefine_dynamic(id.value(), make_dynamic("dyn.keep", more, 8, 3)),
           ecs_error::BAD_ALIGNMENT
         );
+    }
+
+    TEST_CASE("component_registry - redefine_dynamic fires on_redefined after the swap") {
+        // The event fires once per successful redefinition, after the registry lock is released (the
+        // handler may call back into the registry) and with the new description in place.
+        component_registry registry = {};
+        const std::array<dynamic_field_desc, 1> fields = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+        };
+        const core::result<component_id> id = registry.register_dynamic(make_dynamic("dyn.event", fields, 4, 4));
+        CONJURE_REQUIRE_OK(id);
+        world world(registry);
+        u32 fired = 0;
+        const core::event_subscription token = registry.on_redefined().subscribe([&](const component_info &info) {
+            ++fired;
+            CHECK(info.id == id.value());
+            CHECK(info.size == 8);
+            CHECK(registry.find(core::string_id("dyn.event")) == id.value());
+            CHECK(&registry.info(id.value()) == &info);
+            CHECK(registry.is_quiescent());
+        });
+
+        const std::array<dynamic_field_desc, 2> more = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+            dynamic_field_desc{core::string_id("other"), core::reflect::type_id_of<u32>(), 4},
+        };
+        CONJURE_CHECK_ERROR(
+          registry.redefine_dynamic(id.value(), make_dynamic("dyn.event", more, 8, 3)),
+          ecs_error::BAD_ALIGNMENT
+        );
+        {
+            const iteration_scope scope = world.lock_iteration();
+            CONJURE_CHECK_ERROR(
+              registry.redefine_dynamic(id.value(), make_dynamic("dyn.event", more, 8, 4)),
+              ecs_error::REGISTRY_BUSY
+            );
+        }
+        CHECK(fired == 0);
+        CONJURE_REQUIRE_OK(registry.redefine_dynamic(id.value(), make_dynamic("dyn.event", more, 8, 4)));
+        CHECK(fired == 1);
+        // Registering the same layout again is no redefinition.
+        CONJURE_REQUIRE_OK(registry.register_dynamic(make_dynamic("dyn.event", more, 8, 4)));
+        CHECK(fired == 1);
+    }
+
+    TEST_CASE("component_registry - the superseded description of a redefined type stays valid") {
+        // Archives, inspector caches and script mirrors may keep the reflection pointer of the old layout:
+        // it is kept for the registry's lifetime, never freed by the swap. (Retained behaviour, pinned with
+        // the F257 contract; the F257 regression itself is in test_dynamic_components.cpp.)
+        component_registry registry = {};
+        CHECK(registry.is_quiescent());
+        const std::array<dynamic_field_desc, 1> fields = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+        };
+        const core::result<component_id> id = registry.register_dynamic(make_dynamic("dyn.old", fields, 4, 4));
+        CONJURE_REQUIRE_OK(id);
+        const core::reflect::type_info &old = CONJURE_REQUIRE_NOT_NULL(registry.info(id.value()).reflection);
+
+        const std::array<dynamic_field_desc, 2> more = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+            dynamic_field_desc{core::string_id("other"), core::reflect::type_id_of<u32>(), 4},
+        };
+        CONJURE_REQUIRE_OK(registry.redefine_dynamic(id.value(), make_dynamic("dyn.old", more, 8, 4)));
+        CONJURE_REQUIRE_OK(registry.redefine_dynamic(id.value(), make_dynamic("dyn.old", fields, 4, 4)));
+        CHECK(registry.info(id.value()).reflection != &old);
+        CHECK(old.size == 4);
+        REQUIRE(old.fields.size() == 1);
+        CHECK(old.fields[0].name == "value");
+    }
+
+    TEST_CASE("regression - F257 an open read scope refuses redefine_dynamic until it closes") {
+        // An asset loader decoding scene JSON on a job thread reads component descriptions while every world
+        // is unlocked and owned by the main thread: its registry_read_scope keeps redefine_dynamic from
+        // replacing the description under it.
+        component_registry registry = {};
+        const std::array<dynamic_field_desc, 1> fields = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+        };
+        const core::result<component_id> id = registry.register_dynamic(make_dynamic("dyn.read", fields, 4, 4));
+        CONJURE_REQUIRE_OK(id);
+        world world(registry);
+        const std::array<dynamic_field_desc, 2> more = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+            dynamic_field_desc{core::string_id("other"), core::reflect::type_id_of<u32>(), 4},
+        };
+        CHECK(registry.is_quiescent());
+
+        std::atomic<bool> opened = false;
+        core::jobs::dedicated_thread reader("registry reader", [&](std::stop_token stop) {
+            const registry_read_scope reading(registry);
+            opened.store(true, std::memory_order_release);
+            while (!stop.stop_requested()) {
+                std::this_thread::yield();
+            }
+        });
+        while (!opened.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        CHECK_FALSE(registry.is_quiescent());
+        CONJURE_CHECK_ERROR(
+          registry.redefine_dynamic(id.value(), make_dynamic("dyn.read", more, 8, 4)),
+          ecs_error::REGISTRY_BUSY
+        );
+        CONJURE_CHECK_ERROR(registry.hold_for_redefinition(), ecs_error::REGISTRY_BUSY);
+        CHECK(registry.info(id.value()).size == 4);
+        reader.request_stop();
+        reader.join();
+
+        CHECK(registry.is_quiescent());
+        CONJURE_REQUIRE_OK(registry.redefine_dynamic(id.value(), make_dynamic("dyn.read", more, 8, 4)));
+        CHECK(registry.info(id.value()).size == 8);
+    }
+
+    TEST_CASE("component_registry - a held redefinition makes new readers on other threads wait") {
+        // Scripting empties a type, redefines it and adds the instances back: while it holds the registry, a
+        // loader that starts reading waits, so the redefinition cannot be refused halfway, and then reads the
+        // new description.
+        component_registry registry = {};
+        const std::array<dynamic_field_desc, 1> fields = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+        };
+        const core::result<component_id> id = registry.register_dynamic(make_dynamic("dyn.hold", fields, 4, 4));
+        CONJURE_REQUIRE_OK(id);
+        world world(registry);
+        const std::array<dynamic_field_desc, 2> more = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+            dynamic_field_desc{core::string_id("other"), core::reflect::type_id_of<u32>(), 4},
+        };
+
+        core::result<registry_redefinition_scope> held = registry.hold_for_redefinition();
+        CONJURE_REQUIRE_OK(held);
+        CHECK(held.value().is_active());
+        CHECK(registry.is_quiescent());
+        // One hold at a time, even on the holding thread.
+        CONJURE_CHECK_ERROR(registry.hold_for_redefinition(), ecs_error::REGISTRY_BUSY);
+
+        std::atomic<bool> started = false;
+        std::atomic<bool> entered = false;
+        std::atomic<u32> sizeSeen = 0;
+        core::jobs::dedicated_thread reader("registry reader", [&](std::stop_token) {
+            started.store(true, std::memory_order_release);
+            const registry_read_scope reading(registry);
+            entered.store(true, std::memory_order_release);
+            sizeSeen.store(registry.info(id.value()).size, std::memory_order_release);
+        });
+        while (!started.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        // A bounded spin gives the reader the chance to get past the hold if it could; it must not.
+        for (u32 spin = 0; spin < 10000 && !entered.load(std::memory_order_acquire); ++spin) {
+            std::this_thread::yield();
+        }
+        CHECK_FALSE(entered.load(std::memory_order_acquire));
+        // Another thread sees the hold as not quiescent; the holder redefines freely.
+        std::atomic<bool> quiescentElsewhere = true;
+        core::jobs::dedicated_thread("quiescence probe", [&](std::stop_token) {
+            quiescentElsewhere.store(registry.is_quiescent(), std::memory_order_release);
+        }).join();
+        CHECK_FALSE(quiescentElsewhere.load(std::memory_order_acquire));
+        CONJURE_REQUIRE_OK(registry.redefine_dynamic(id.value(), make_dynamic("dyn.hold", more, 8, 4)));
+        CHECK_FALSE(entered.load(std::memory_order_acquire));
+
+        held.value().release();
+        CHECK_FALSE(held.value().is_active());
+        reader.join();
+        CHECK(entered.load(std::memory_order_acquire));
+        CHECK(sizeSeen.load(std::memory_order_acquire) == 8);
+
+        // A hold is refused while a world is locked, and a reader on the holding thread does not wait.
+        {
+            const iteration_scope scope = world.lock_iteration();
+            CONJURE_CHECK_ERROR(registry.hold_for_redefinition(), ecs_error::REGISTRY_BUSY);
+        }
+        core::result<registry_redefinition_scope> again = registry.hold_for_redefinition();
+        CONJURE_REQUIRE_OK(again);
+        {
+            const registry_read_scope reading(registry);
+            CONJURE_CHECK_ERROR(
+              registry.redefine_dynamic(id.value(), make_dynamic("dyn.hold", fields, 4, 4)),
+              ecs_error::REGISTRY_BUSY
+            );
+        }
+        registry_redefinition_scope moved = std::move(again.value());
+        CHECK_FALSE(again.value().is_active());
+        CHECK(moved.is_active());
+        CONJURE_REQUIRE_OK(registry.redefine_dynamic(id.value(), make_dynamic("dyn.hold", fields, 4, 4)));
     }
 
     TEST_CASE("component_registry - same dynamic name and size with different fields is NAME_CONFLICT") {

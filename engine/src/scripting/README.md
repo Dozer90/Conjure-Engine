@@ -64,6 +64,9 @@ and would disagree with the memory native reads. `ComponentType<T>.Id` is cached
 (`NativeBridge.Generation`), so a new runtime with other component ids re-resolves; a 0 is never cached.
 `ScriptRuntime.Shutdown` forgets the native table (`NativeBridge.Reset`): the host may free it right after.
 
+An `[EcsComponent]` whose layout changed across a reload is redefined by `component_register_managed` under
+`component_registry::hold_for_redefinition()` (code sweep F257).
+
 ## Using it
 
 ```cpp

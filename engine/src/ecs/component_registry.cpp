@@ -15,8 +15,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 
 using namespace conjure;
@@ -204,6 +206,49 @@ namespace {
 
 /*===========================================================================*/
 /*===========================================================================*/
+// registry_read_scope and registry_redefinition_scope
+
+registry_read_scope::registry_read_scope(const component_registry &registry) :
+    mRegistry(&registry) {
+    registry.open_read_scope();
+}
+
+registry_read_scope::~registry_read_scope() {
+    mRegistry->close_read_scope();
+}
+
+registry_redefinition_scope::registry_redefinition_scope(const component_registry &registry) noexcept :
+    mRegistry(&registry) {}
+
+registry_redefinition_scope::~registry_redefinition_scope() {
+    release();
+}
+
+registry_redefinition_scope::registry_redefinition_scope(registry_redefinition_scope &&other) noexcept :
+    mRegistry(other.mRegistry) {
+    other.mRegistry = nullptr;
+}
+
+registry_redefinition_scope &registry_redefinition_scope::operator=(registry_redefinition_scope &&other) noexcept {
+    if (this != &other) {
+        release();
+        mRegistry = other.mRegistry;
+        other.mRegistry = nullptr;
+    }
+    return *this;
+}
+
+void registry_redefinition_scope::release() noexcept {
+    if (mRegistry == nullptr) {
+        return;
+    }
+    mRegistry->release_redefinition();
+    mRegistry = nullptr;
+}
+
+
+/*===========================================================================*/
+/*===========================================================================*/
 // Constructors and destructors
 
 component_registry::component_registry() :
@@ -321,12 +366,8 @@ core::result<void> component_registry::redefine_dynamic(component_id id, const d
     if (!desc.defaultValue.empty() && desc.defaultValue.size() != desc.size) {
         return core::error(core::error_code::INVALID_ARGUMENT, "dynamic default value size differs from the type size");
     }
-    if (has_instances(id)) {
-        return core::make_error(
-          ecs_error::COMPONENT_IN_USE,
-          "redefine_dynamic while instances exist; remove_from_all first"
-        );
-    }
+    // Everything that can fail on the description alone is settled before the registry is checked for
+    // quiescence, so the check and the swap below sit together under one lock.
     CONJURE_TRY_ASSIGN(std::unique_ptr<core::reflect::type_info> type, build_dynamic_type(desc));
 
     component_info replacement = {};
@@ -345,14 +386,48 @@ core::result<void> component_registry::redefine_dynamic(component_id id, const d
     std::vector<world *> worlds = {};
     {
         const std::scoped_lock lock(mMutex);
+        // The quiescent point (01_ecs.md 2.2): every world is unlocked and owned by this thread, so no
+        // structural call can add an instance between the check below and the swap (structural calls run
+        // on the owner thread), no stage is reading the description through a locked world, and no
+        // off-thread reader holds a registry_read_scope (a new one waits for this lock, so it reads the
+        // replacement).
+        if (!is_quiescent_locked()) {
+            return core::make_error(
+              ecs_error::REGISTRY_BUSY,
+              "redefine_dynamic needs every world unlocked and owned by the calling thread and no open reader"
+            );
+        }
+        if (has_instances_locked(id)) {
+            return core::make_error(
+              ecs_error::COMPONENT_IN_USE,
+              "redefine_dynamic while instances exist; remove_from_all first"
+            );
+        }
+        // The superseded description stays in mDynamicTypes: readers that kept its address (archives,
+        // inspector caches, script mirrors) must not dangle.
         mDynamicTypes.push_back(std::move(type));
         mTypes[id.value] = std::move(replacement);
         worlds = mWorlds;
     }
-    // Empty archetypes that still carry the old layout must be laid out again before reuse.
+    // Empty archetypes that still carry the old layout must be laid out again before reuse; each world is
+    // owned by this thread and unlocked, as checked above.
     for (world *target : worlds) {
         target->relayout_archetypes(id);
     }
+    // A world locked during the work means another thread began iterating while the description was being
+    // replaced: the caller broke the quiescent contract, and that reader may have seen a torn description.
+    for (const world *target : worlds) {
+        if (target->is_locked()) {
+            CONJURE_ASSERT(
+              false,
+              "redefine_dynamic: a world was locked for iteration while component {} changed",
+              id.value
+            );
+            CONJURE_LOG_ERROR(LOG_ECS, "component {} was redefined while a world was being iterated", id.value);
+            break;
+        }
+    }
+    mOnRedefined.emit(mTypes[id.value]);
     return core::result<void>::success();
 }
 
@@ -382,12 +457,27 @@ bool component_registry::has_instances(component_id id) const {
         return false;
     }
     const std::scoped_lock lock(mMutex);
-    for (const world *target : mWorlds) {
-        if (target->instance_count(id) > 0) {
-            return true;
-        }
+    return has_instances_locked(id);
+}
+
+bool component_registry::is_quiescent() const {
+    const std::scoped_lock lock(mMutex);
+    return is_quiescent_locked();
+}
+
+core::result<registry_redefinition_scope> component_registry::hold_for_redefinition() const {
+    const std::scoped_lock lock(mMutex);
+    if (mRedefinitionHolder != std::thread::id()) {
+        return core::make_error(ecs_error::REGISTRY_BUSY, "a redefinition of this registry is already held");
     }
-    return false;
+    if (!is_quiescent_locked()) {
+        return core::make_error(
+          ecs_error::REGISTRY_BUSY,
+          "hold_for_redefinition needs every world unlocked and owned by the calling thread and no open reader"
+        );
+    }
+    mRedefinitionHolder = std::this_thread::get_id();
+    return registry_redefinition_scope(*this);
 }
 
 
@@ -545,4 +635,58 @@ void component_registry::attach_world(world *target) const {
 void component_registry::detach_world(world *target) const {
     const std::scoped_lock lock(mMutex);
     std::erase(mWorlds, target);
+}
+
+bool component_registry::is_quiescent_locked() const {
+    const std::thread::id caller = std::this_thread::get_id();
+    // An off-thread reader (an asset loader decoding scene JSON) holds component_info references the swap
+    // would invalidate; a redefinition held by another thread is that thread's to make.
+    if (mReadScopes > 0) {
+        return false;
+    }
+    if (mRedefinitionHolder != std::thread::id() && mRedefinitionHolder != caller) {
+        return false;
+    }
+    for (const world *target : mWorlds) {
+        if (target->is_locked() || target->owner_thread() != caller) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool component_registry::has_instances_locked(component_id id) const {
+    for (const world *target : mWorlds) {
+        if (target->instance_count(id) > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void component_registry::open_read_scope() const {
+    std::unique_lock lock(mMutex);
+    // A reader on the holding thread does not wait for itself; it counts like any other, so a redefinition
+    // on that thread is refused while it reads.
+    const std::thread::id caller = std::this_thread::get_id();
+    mRedefinitionEnded.wait(lock, [this, caller]() {
+        return mRedefinitionHolder == std::thread::id() || mRedefinitionHolder == caller;
+    });
+    ++mReadScopes;
+}
+
+void component_registry::close_read_scope() const {
+    const std::scoped_lock lock(mMutex);
+    CONJURE_ASSERT(mReadScopes > 0, "component_registry: a read scope closed more often than opened");
+    if (mReadScopes > 0) {
+        --mReadScopes;
+    }
+}
+
+void component_registry::release_redefinition() const noexcept {
+    {
+        const std::scoped_lock lock(mMutex);
+        mRedefinitionHolder = std::thread::id();
+    }
+    mRedefinitionEnded.notify_all();
 }

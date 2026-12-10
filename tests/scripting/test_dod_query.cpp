@@ -5,6 +5,7 @@
 #include "conjure/testing/test_environment.h"
 #include "scripting_test_support.h"
 
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
 #include "conjure/core/string_id.h"
@@ -21,13 +22,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -99,6 +103,33 @@ namespace {
             rows += scope.chunks[chunk].count;
         }
         return rows;
+    }
+
+    /// <summary>
+    /// The schema JSON a managed [EcsComponent] description carries, around the given field objects.
+    /// </summary>
+    [[nodiscard]] std::string managed_schema(std::string_view fields) {
+        return "{\"fields\":[" + std::string(fields) + "]}";
+    }
+
+    /// <summary>
+    /// A managed component description over 'name' and 'schema', which must outlive it.
+    /// </summary>
+    [[nodiscard]] conjure_managed_component_desc managed_component(
+      const std::string &name,
+      const std::string &schema,
+      u32 size,
+      u32 alignment
+    ) {
+        conjure_managed_component_desc desc = {};
+        desc.name_hash = core::string_id(name).hash();
+        desc.full_name = name.c_str();
+        desc.name_length = static_cast<int32_t>(name.size());
+        desc.size = size;
+        desc.alignment = alignment;
+        desc.schema_json = schema.c_str();
+        desc.schema_length = static_cast<int32_t>(schema.size());
+        return desc;
     }
 
     /// <summary>
@@ -1104,6 +1135,67 @@ TEST_SUITE("scripting/dod_query") {
         CHECK(fixture.runtime.open_query_scope_count() == 0);
         CHECK(logs.count(core::log_level::WARN) == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - F257 a managed layout change at a non-quiescent point leaves the instances alone") {
+        // component_register_managed meeting a changed layout empties the type before redefining it. At a
+        // non-quiescent point it refuses first, so the live instances keep the component and their bytes
+        // instead of losing them to a redefinition refused after remove_from_all.
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        const conjure_native_api &api = fixture.runtime.native_api();
+        const std::string name = "Game.Reloaded";
+        const std::string schemaV1 = managed_schema(R"({"name":"value","type":"i32","offset":0})");
+        const conjure_managed_component_desc first = managed_component(name, schemaV1, 4, 4);
+        const u32 id = api.component_register_managed(&first);
+        REQUIRE(id != 0);
+        const ecs::component_id componentId{static_cast<u16>(id)};
+        const ecs::entity entity = fixture.create_entity();
+        const i32 value = 42;
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(entity, componentId, std::as_bytes(std::span<const i32>(&value, 1))));
+        const std::string schemaV2 = managed_schema(
+          R"({"name":"value","type":"i32","offset":0},{"name":"extra","type":"f32","offset":4})"
+        );
+        const conjure_managed_component_desc second = managed_component(name, schemaV2, 8, 4);
+        const auto check_untouched = [&]() {
+            CHECK(logs.contains(core::log_level::WARN, "non-quiescent point"));
+            CHECK(fixture.registry.info(componentId).size == 4);
+            const i32 &stored = CONJURE_REQUIRE_NOT_NULL(
+              static_cast<const i32 *>(std::as_const(fixture.world).get_raw(entity, componentId))
+            );
+            CHECK(stored == 42);
+        };
+
+        SUBCASE("a world locked for iteration") {
+            {
+                const ecs::iteration_scope scope = fixture.world.lock_iteration();
+                CHECK(api.component_register_managed(&second) == 0);
+            }
+            check_untouched();
+        }
+        SUBCASE("a reader open on another thread") {
+            std::atomic<bool> opened = false;
+            core::jobs::dedicated_thread reader("registry reader", [&](std::stop_token stop) {
+                const ecs::registry_read_scope reading(fixture.registry);
+                opened.store(true, std::memory_order_release);
+                while (!stop.stop_requested()) {
+                    std::this_thread::yield();
+                }
+            });
+            while (!opened.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            CHECK(api.component_register_managed(&second) == 0);
+            reader.request_stop();
+            reader.join();
+            check_untouched();
+        }
+
+        // Quiescent again, the reload goes through: same id, the new layout, the data reset to zero.
+        CHECK(api.component_register_managed(&second) == id);
+        CHECK(fixture.registry.info(componentId).size == 8);
+        CHECK(fixture.world.has_raw(entity, componentId));
+        CHECK(logs.contains(core::log_level::WARN, "reset to zero"));
     }
 
     TEST_CASE("dod query - PositionWriter frames allocate nothing after warm-up [dotnet]" * doctest::timeout(60)) {

@@ -52,7 +52,11 @@ class CONJURE_API component_registry
 <tr><td>private</td><td><code class="signature">m<wbr>Dynamic<wbr>Enums</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/reflect/field-info/reflect-enum-info.html">core::<wbr>reflect::<wbr>enum_<wbr>info</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dynamic<wbr>Types</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/reflect/type-info/reflect-type-info.html">core::<wbr>reflect::<wbr>type_<wbr>info</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMutex</code></td><td><code class="signature"><span class="k">mutable</span> std::mutex</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mOnRedefined</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr><span class="k">const</span> <a href="../component/component-info.html">component_<wbr>info</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Registered</code></td><td><code class="signature"><a href="../../core/event/event.html">core::<wbr>event</a>&lt;<wbr><span class="k">const</span> <a href="../component/component-info.html">component_<wbr>info</a> &amp;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mReadScopes</code></td><td><code class="signature"><span class="k">mutable</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Redefinition<wbr>Ended</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>condition_<wbr>variable</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Redefinition<wbr>Holder</code></td><td><code class="signature"><span class="k">mutable</span> std::thread::id</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSerial</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../component/component-info.html">component_<wbr>info</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorlds</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>vector&lt;<wbr><a href="../world/world.html">world</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -83,6 +87,12 @@ class CONJURE_API component_registry
 
 <p>True when any live world created on this registry holds an instance of <code>id</code>.</p>
 
+#### `hold_for_redefinition` {#function-hold-for-redefinition}
+
+<div class="function-declaration" id="function-hold-for-redefinition-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="registry-redefinition-scope.html">registry_redefinition_scope</a>&gt; hold_for_redefinition() <span class="k">const</span>;</code></pre></div>
+
+<p>Holds the registry quiescent for the calling thread until the returned scope is released: new <code><a href="registry-read-scope.html">registry_read_scope</a></code> readers on other threads wait, so a multi-step hot reload (empty the type, <code>redefine_dynamic</code>, add the instances back) cannot be refused after it has emptied the type. <code>REGISTRY_BUSY</code>, and nothing is held, when the registry is not quiescent (<code><a href="#function-is-quiescent-1">is_quiescent</a>()</code>) or a redefinition is already held. Release it promptly: off-thread loaders wait on it.</p>
+
 #### `id_of` {#function-id-of}
 
 <div class="function-declaration" id="function-id-of-1"><pre><code><span class="k">template</span> &lt;<a href="../component.html#symbol-named-component">named_component</a> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="../component/component-id.html">component_id</a> id_of() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -96,12 +106,24 @@ class CONJURE_API component_registry
 
 <p>The description of a registered id. Asserts and returns the <code><a href="../serialization/unresolved-components.html">unresolved_components</a></code> description for an id that is not registered. Lock-free.</p>
 
+#### `is_quiescent` {#function-is-quiescent}
+
+<div class="function-declaration" id="function-is-quiescent-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_quiescent() <span class="k">const</span>;</code></pre></div>
+
+<p>True when <code>redefine_dynamic</code> may run on the calling thread: every live world created on this registry is unlocked and owned by the calling thread, no <code><a href="registry-read-scope.html">registry_read_scope</a></code> is open, and no other thread holds a <code><a href="registry-redefinition-scope.html">registry_redefinition_scope</a></code>. A snapshot: an off-thread reader may open a scope right after it; <code><a href="#function-hold-for-redefinition-1">hold_for_redefinition</a>()</code> keeps the answer <code>true</code>.</p>
+
 #### `is_registered` {#function-is-registered}
 
 <div class="function-declaration" id="function-is-registered-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_registered(
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when <code>id</code> names a registered type. Lock-free.</p>
+
+#### `on_redefined` {#function-on-redefined}
+
+<div class="function-declaration" id="function-on-redefined-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/event/event.html">core::event</a>&lt;<span class="k">const</span> <a href="../component/component-info.html">component_info</a> &amp;&gt; &amp;on_redefined() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Fires once per successful <code>redefine_dynamic</code>, on the calling thread, after the registry lock is released and the worlds have re-laid out their archetypes, with the new description. Caches keyed by the type (editor inspectors, bindings) refresh here.</p>
 
 #### `on_registered` {#function-on-registered}
 
@@ -115,7 +137,7 @@ class CONJURE_API component_registry
     <a href="../component/component-id.html">component_id</a> id,
     <span class="k">const</span> <a href="dynamic-component-desc.html">dynamic_component_desc</a> &amp;desc);</code></pre></div>
 
-<p>Replaces the layout of a dynamic type while keeping its id (hot reload). <code>COMPONENT_IN_USE</code> while any live world holds an instance, <code>UNKNOWN_COMPONENT</code> for an id that is not dynamic, <code>NAME_CONFLICT</code> when the new description carries a different name.</p>
+<p>Replaces the layout of a dynamic type while keeping its id (hot reload). It overwrites the type&#x27;s <code><a href="../component/component-info.html">component_info</a></code> in place, which <code><a href="#function-info-1">info</a>()</code> and <code><a href="#function-types-1">types</a>()</code> hand out lock-free, so it runs only at a quiescent point: on the owner thread of every world created on this registry, with each of them unlocked, and while no other thread holds or reads a <code><a href="../component/component-info.html">component_info</a></code> of the type. <code>REGISTRY_BUSY</code>, and nothing changes, when a live world is locked for iteration or owned by another thread, while a <code><a href="registry-read-scope.html">registry_read_scope</a></code> is open, or while another thread holds a <code><a href="registry-redefinition-scope.html">registry_redefinition_scope</a></code>. <code>COMPONENT_IN_USE</code> while any live world holds an instance (checked under the registry lock together with the quiescent check, right before the swap), <code>UNKNOWN_COMPONENT</code> for an id that is not dynamic, <code>NAME_CONFLICT</code> when the new description carries a different name. The worlds re-lay out their empty archetypes that contain the type, then <code>on_redefined</code> fires. The superseded reflection description is kept for the registry&#x27;s lifetime (archives, inspector caches and script mirrors may still point at it), so every redefinition keeps one description alive.</p>
 
 #### `register_component` {#function-register-component}
 
@@ -162,6 +184,10 @@ class CONJURE_API component_registry
 <div class="function-declaration" id="function-build-dynamic-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::unique_ptr&lt;<a href="../../core/reflect/type-info/reflect-type-info.html">core::reflect::type_info</a>&gt;&gt; build_dynamic_type(
     <span class="k">const</span> <a href="dynamic-component-desc.html">dynamic_component_desc</a> &amp;desc) <span class="k">const</span>;</code></pre></div>
 
+#### `close_read_scope` {#function-close-read-scope}
+
+<div class="function-declaration" id="function-close-read-scope-1"><pre><code><span class="k">void</span> close_read_scope() <span class="k">const</span>;</code></pre></div>
+
 #### `collect_field_offsets` {#function-collect-field-offsets}
 
 <div class="function-declaration" id="function-collect-field-offsets-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; collect_field_offsets(
@@ -172,10 +198,27 @@ class CONJURE_API component_registry
 <div class="function-declaration" id="function-detach-world-1"><pre><code><span class="k">void</span> detach_world(
     <a href="../world/world.html">world</a> *target) <span class="k">const</span>;</code></pre></div>
 
+#### `has_instances_locked` {#function-has-instances-locked}
+
+<div class="function-declaration" id="function-has-instances-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_instances_locked(
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span>;</code></pre></div>
+
+#### `is_quiescent_locked` {#function-is-quiescent-locked}
+
+<div class="function-declaration" id="function-is-quiescent-locked-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_quiescent_locked() <span class="k">const</span>;</code></pre></div>
+
+#### `open_read_scope` {#function-open-read-scope}
+
+<div class="function-declaration" id="function-open-read-scope-1"><pre><code><span class="k">void</span> open_read_scope() <span class="k">const</span>;</code></pre></div>
+
 #### `register_info` {#function-register-info}
 
 <div class="function-declaration" id="function-register-info-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../component/component-id.html">component_id</a>&gt; register_info(
     <a href="../component/component-info.html">component_info</a> info);</code></pre></div>
+
+#### `release_redefinition` {#function-release-redefinition}
+
+<div class="function-declaration" id="function-release-redefinition-1"><pre><code><span class="k">void</span> release_redefinition() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `validate_layout` {#function-validate-layout}
 

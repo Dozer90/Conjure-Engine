@@ -19,6 +19,7 @@ TEST_SUITE("ecs/ecs_error") {
         }
         CHECK(ecs_error_name(ecs_error::ENTITY_NOT_ALIVE) == "ENTITY_NOT_ALIVE");
         CHECK(ecs_error_name(ecs_error::SYSTEM_NOT_FOUND) == "SYSTEM_NOT_FOUND");
+        CHECK(ecs_error_name(ecs_error::REGISTRY_BUSY) == "REGISTRY_BUSY");
         CHECK(ecs_error_name(ecs_error::COUNT).empty());
         CHECK(ecs_error_name(static_cast<ecs_error>(999)).empty());
     }

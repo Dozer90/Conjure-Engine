@@ -39,6 +39,7 @@ enum class ecs_error : u16 {
     SERIALIZATION_FAILED,
     SYSTEM_CYCLE,
     SYSTEM_NOT_FOUND,
+    REGISTRY_BUSY,
     COUNT
 };
 ```

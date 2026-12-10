@@ -304,8 +304,20 @@ reused, so a stale id can never alias another type and every world on the same r
   disagree is `INVALID_ARGUMENT`. `redefine_dynamic` keeps the id, refuses while any
   live world holds an instance (`COMPONENT_IN_USE`) or when the name changes (`NAME_CONFLICT`), and
   re-lays out the now empty archetypes that contain the type (an archetype whose rows no longer fit
-  gets capacity 0 and answers every placement with `ARCHETYPE_TOO_LARGE`). The hot-reload flow is
-  serialise -> `remove_from_all` -> `redefine_dynamic` -> `add_raw` -> `component_from_json`.
+  gets capacity 0 and answers every placement with `ARCHETYPE_TOO_LARGE`). It overwrites the type's
+  `component_info` in place, so it runs only at a quiescent point: every world on the registry unlocked and
+  owned by the calling thread (`is_quiescent()`), and no other thread holding or reading that description.
+  Anything else is `REGISTRY_BUSY` and changes nothing; the quiescent check and the instance check run under
+  the registry lock right before the swap, and a world found locked after the work asserts (a reader broke
+  the contract). The superseded reflection description stays alive for the registry's lifetime, so each
+  redefinition keeps one, and `on_redefined` fires after the lock is released and the worlds have re-laid
+  out. Readers off the owner thread announce themselves: an asset loader decoding scene or prefab JSON on a
+  job thread holds a `registry_read_scope`, and the registry is not quiescent while one is open. A multi-step
+  reload takes `hold_for_redefinition()` (a `registry_redefinition_scope`) first; while it is held, new read
+  scopes on other threads wait, so the redefinition cannot be refused after the type was emptied. The
+  hot-reload flow is serialise -> `remove_from_all` -> `redefine_dynamic` -> `add_raw` ->
+  `component_from_json`; scripting holds the registry across it and skips the reload with a warning when the
+  hold is refused.
   `register_described` deep-copies the module's description, nested struct and enum descriptions
   included, keeps the copy only when the registration succeeds, and takes the record's
   `component_serializer` as given. `describe_component<T>` leaves the hooks null for a reflected type:
@@ -349,7 +361,10 @@ reused, so a stale id can never alias another type and every world on the same r
 - `component_registry` methods take its mutex except `info(id)`, `is_registered(id)`, `count()` and
   `types()`, which read the pre-reserved append-only vector guarded by the atomic count; `id_of<T>()`
   is a lock-free cache hit after the first lookup per registry serial. `on_registered` fires on the
-  registering thread after the lock is released.
+  registering thread after the lock is released. `redefine_dynamic` is the one write to a published
+  description: it needs the quiescent point above (`REGISTRY_BUSY` otherwise), and `on_redefined` fires on
+  the redefining thread after the lock is released. A thread that reads descriptions while the owner thread
+  may be reloading scripts holds a `registry_read_scope` for as long as it uses them.
 - Observers run on the owner thread inside structural operations. `scheduler::run_system` may run on a
   job thread (parallel systems); it only touches the world through the locked-iteration API and its own
   command buffer.

@@ -426,7 +426,20 @@ namespace {
         }
 
         // The layout changed across a reload (R4): remove_from_all -> redefine_dynamic -> add_raw(zero bytes)
-        // is how "reset to zero" is implemented; without instances redefine_dynamic alone suffices.
+        // is how "reset to zero" is implemented; without instances redefine_dynamic alone suffices. The
+        // redefinition runs only at a quiescent point (01_ecs.md 2.2), so the registry is held quiescent first
+        // and stays so until the instances are back (off-thread loaders wait meanwhile): a refusal then leaves
+        // the live instances and their data untouched instead of failing after remove_from_all.
+        core::result<ecs::registry_redefinition_scope> held = registry->hold_for_redefinition();
+        if (!held.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_SCRIPTING,
+              "component_register_managed('{}'): the layout changed at a non-quiescent point; not redefined: {}",
+              fullName,
+              held.get_error()
+            );
+            return 0;
+        }
         std::vector<ecs::entity> holders = {};
         ecs::world *world = runtime->world();
         if (world != nullptr && registry->has_instances(existing)) {

@@ -47,6 +47,8 @@ std::string_view conjure::ecs::ecs_error_name(ecs_error code) noexcept {
             return "SYSTEM_CYCLE";
         case ecs_error::SYSTEM_NOT_FOUND:
             return "SYSTEM_NOT_FOUND";
+        case ecs_error::REGISTRY_BUSY:
+            return "REGISTRY_BUSY";
         case ecs_error::COUNT:
             break;
     }

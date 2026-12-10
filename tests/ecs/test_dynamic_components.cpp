@@ -19,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace conjure;
@@ -289,5 +290,62 @@ TEST_SUITE("ecs/dynamic_components") {
         CHECK(newB.target == root.value());
         CHECK(newB.hits == 1);
         CHECK(world.entity_count() == 4);
+    }
+
+    TEST_CASE("regression - F257 redefine refuses a world locked or owned elsewhere") {
+        // redefine_dynamic overwrites a description that info() and types() hand out lock-free, so it runs
+        // only at a quiescent point: every world unlocked and owned by the caller (01_ecs.md 2.2). Anything
+        // else is REGISTRY_BUSY and leaves the description as it was.
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const core::result<component_id> registered = fixture.registry.register_dynamic(mover_desc());
+        CONJURE_REQUIRE_OK(registered);
+        const component_id mover = registered.value();
+        const std::array<dynamic_field_desc, 1> narrowFields = {
+            dynamic_field_desc{core::string_id("speed"), core::reflect::type_id_of<f32>(), 0},
+        };
+        dynamic_component_desc narrow = {};
+        narrow.name = core::string_id("script.mover");
+        narrow.fields = narrowFields;
+        narrow.size = sizeof(f32);
+        narrow.alignment = 4;
+        CHECK(fixture.registry.is_quiescent());
+
+        SUBCASE("locked for iteration") {
+            {
+                const iteration_scope scope = world.lock_iteration();
+                CHECK_FALSE(fixture.registry.is_quiescent());
+                CONJURE_CHECK_ERROR(fixture.registry.redefine_dynamic(mover, narrow), ecs_error::REGISTRY_BUSY);
+                CHECK(fixture.registry.info(mover).size == sizeof(mover_image));
+            }
+            CHECK(fixture.registry.is_quiescent());
+            CONJURE_REQUIRE_OK(fixture.registry.redefine_dynamic(mover, narrow));
+            CHECK(fixture.registry.info(mover).size == sizeof(f32));
+        }
+        SUBCASE("owned by another thread") {
+            const std::thread::id owner = world.owner_thread();
+            CONJURE_REQUIRE_OK(world.set_owner_thread(std::thread::id()));
+            CHECK_FALSE(fixture.registry.is_quiescent());
+            CONJURE_CHECK_ERROR(fixture.registry.redefine_dynamic(mover, narrow), ecs_error::REGISTRY_BUSY);
+            CHECK(fixture.registry.info(mover).size == sizeof(mover_image));
+            CONJURE_REQUIRE_OK(world.set_owner_thread(owner));
+            CONJURE_REQUIRE_OK(fixture.registry.redefine_dynamic(mover, narrow));
+            CHECK(fixture.registry.info(mover).size == sizeof(f32));
+        }
+        SUBCASE("an instance in any world") {
+            // The instance check runs under the registry lock with the quiescent check, right before the
+            // swap; every world is searched, not only the first.
+            ecs::world second(fixture.registry);
+            const core::result<entity> holder = second.create_entity();
+            CONJURE_REQUIRE_OK(holder);
+            CONJURE_REQUIRE_OK(second.add_raw(holder.value(), mover));
+            CHECK(fixture.registry.is_quiescent());
+            CONJURE_CHECK_ERROR(fixture.registry.redefine_dynamic(mover, narrow), ecs_error::COMPONENT_IN_USE);
+            CHECK(fixture.registry.info(mover).size == sizeof(mover_image));
+            CONJURE_REQUIRE_OK(second.remove_from_all(mover));
+            CONJURE_REQUIRE_OK(fixture.registry.redefine_dynamic(mover, narrow));
+            CHECK(fixture.registry.info(mover).size == sizeof(f32));
+            CONJURE_CHECK_OK(second.validate());
+        }
     }
 }

@@ -709,6 +709,8 @@ nav:
                   - "component_registry": handbook/engine/ecs/component-registry/component-registry.md
                   - "dynamic_component_desc": handbook/engine/ecs/component-registry/dynamic-component-desc.md
                   - "dynamic_field_desc": handbook/engine/ecs/component-registry/dynamic-field-desc.md
+                  - "registry_read_scope": handbook/engine/ecs/component-registry/registry-read-scope.md
+                  - "registry_redefinition_scope": handbook/engine/ecs/component-registry/registry-redefinition-scope.md
               - "component_type_desc.h":
                   - handbook/engine/ecs/component-type-desc.md
                   - "component_type_desc": handbook/engine/ecs/component-type-desc/component-type-desc.md

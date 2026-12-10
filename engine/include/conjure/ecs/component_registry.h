@@ -14,10 +14,12 @@
 #include "conjure/core/types.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -33,6 +35,7 @@
 namespace conjure::ecs {
 
     class world;
+    class component_registry;
     struct component_type_desc;
 
     /// <summary>
@@ -58,13 +61,85 @@ namespace conjure::ecs {
     };
 
     /// <summary>
+    /// RAII token for a reader of component descriptions that runs off the worlds' owner thread, such as an
+    /// asset loader decoding scene or prefab JSON on a job thread. While one is alive the registry is not
+    /// quiescent, so redefine_dynamic answers REGISTRY_BUSY instead of replacing a description under the
+    /// reader. While another thread holds a registry_redefinition_scope, the constructor waits for it to end.
+    /// Hold it for as long as any component_info read through the registry is used. Non-copyable and
+    /// non-movable; the registry must outlive it.
+    /// </summary>
+    class CONJURE_API registry_read_scope {
+        private:
+            const component_registry *mRegistry = nullptr;
+
+        public:
+            /// <summary>
+            /// Opens a read on 'registry', after any redefinition held by another thread has ended.
+            /// </summary>
+            explicit registry_read_scope(const component_registry &registry);
+
+            ~registry_read_scope();
+
+            registry_read_scope(const registry_read_scope &) = delete;
+            registry_read_scope &operator=(const registry_read_scope &) = delete;
+            registry_read_scope(registry_read_scope &&) = delete;
+            registry_read_scope &operator=(registry_read_scope &&) = delete;
+    };
+
+    /// <summary>
+    /// RAII token that keeps a registry quiescent across a hot reload made of several steps (scripting's
+    /// remove_from_all -> redefine_dynamic -> add_raw): new registry_read_scope readers on other threads wait
+    /// until it is released, so a redefinition inside it cannot be refused halfway. Taken with
+    /// component_registry::hold_for_redefinition(). Movable; the moved-from scope releases nothing.
+    /// </summary>
+    class CONJURE_API registry_redefinition_scope {
+        private:
+            friend class component_registry;
+
+            const component_registry *mRegistry = nullptr;
+
+            explicit registry_redefinition_scope(const component_registry &registry) noexcept;
+
+        public:
+            /// <summary>
+            /// A scope that holds nothing.
+            /// </summary>
+            registry_redefinition_scope() noexcept = default;
+
+            ~registry_redefinition_scope();
+
+            registry_redefinition_scope(const registry_redefinition_scope &) = delete;
+            registry_redefinition_scope &operator=(const registry_redefinition_scope &) = delete;
+
+            registry_redefinition_scope(registry_redefinition_scope &&other) noexcept;
+            registry_redefinition_scope &operator=(registry_redefinition_scope &&other) noexcept;
+
+        public:
+            /// <summary>
+            /// Releases the hold now and wakes the waiting readers; later destruction does nothing.
+            /// </summary>
+            void release() noexcept;
+
+            /// <summary>
+            /// True while this scope holds the registry.
+            /// </summary>
+            [[nodiscard]] bool is_active() const noexcept {
+                return mRegistry != nullptr;
+            }
+    };
+
+    /// <summary>
     /// Owns the component_info of every registered type. Thread-safe: every method takes the registry
-    /// mutex except info() and count(), which read the pre-reserved, append-only vector guarded by the
-    /// atomic count. Non-copyable and non-movable (worlds and caches hold its address).
+    /// mutex except info(), is_registered(), count() and types(), which read the pre-reserved,
+    /// append-only vector guarded by the atomic count. redefine_dynamic is the exception to that lock-free
+    /// read: it changes a description in place, so it runs only at a quiescent point (see is_quiescent()).
+    /// Non-copyable and non-movable (worlds and caches hold its address).
     /// </summary>
     class CONJURE_API component_registry {
         private:
             friend class world;
+            friend class registry_read_scope;
+            friend class registry_redefinition_scope;
 
             u32 mSerial = 0;                                                // process-unique, from an atomic counter
             std::vector<component_info> mTypes = {};                        // reserved to MAX_COMPONENTS, append-only
@@ -74,7 +149,11 @@ namespace conjure::ecs {
             std::vector<std::unique_ptr<core::reflect::enum_info>> mDynamicEnums = {};   // nested enums of copies
             mutable std::vector<world *> mWorlds = {};     // bookkeeping, not type state: worlds hold a const &
             mutable std::mutex mMutex = {};
+            mutable std::condition_variable mRedefinitionEnded = {};   // readers wait here while one is held
+            mutable u32 mReadScopes = 0;                   // open registry_read_scopes, under mMutex
+            mutable std::thread::id mRedefinitionHolder = {};          // the holding thread, or none; mMutex
             core::event<const component_info &> mOnRegistered = {};
+            core::event<const component_info &> mOnRedefined = {};
 
         public:
             component_registry();
@@ -139,9 +218,19 @@ namespace conjure::ecs {
             [[nodiscard]] core::result<component_id> register_dynamic(const dynamic_component_desc &desc);
 
             /// <summary>
-            /// Replaces the layout of a dynamic type while keeping its id (hot reload). COMPONENT_IN_USE
-            /// while any live world holds an instance, UNKNOWN_COMPONENT for an id that is not dynamic,
-            /// NAME_CONFLICT when the new description carries a different name.
+            /// Replaces the layout of a dynamic type while keeping its id (hot reload). It overwrites the
+            /// type's component_info in place, which info() and types() hand out lock-free, so it runs
+            /// only at a quiescent point (01_ecs.md 2.2): on the owner thread of every world created on
+            /// this registry, with each of them unlocked, and while no other thread holds or reads a
+            /// component_info of the type. REGISTRY_BUSY, and nothing changes, when a live world is
+            /// locked for iteration or owned by another thread, while a registry_read_scope is open, or
+            /// while another thread holds a registry_redefinition_scope. COMPONENT_IN_USE while any live world
+            /// holds an instance (checked under the registry lock together with the quiescent check, right
+            /// before the swap), UNKNOWN_COMPONENT for an id that is not dynamic, NAME_CONFLICT when the
+            /// new description carries a different name. The worlds re-lay out their empty archetypes
+            /// that contain the type, then on_redefined fires. The superseded reflection description is
+            /// kept for the registry's lifetime (archives, inspector caches and script mirrors may still
+            /// point at it), so every redefinition keeps one description alive.
             /// </summary>
             [[nodiscard]] core::result<void> redefine_dynamic(component_id id, const dynamic_component_desc &desc);
 
@@ -209,11 +298,37 @@ namespace conjure::ecs {
             [[nodiscard]] bool has_instances(component_id id) const;
 
             /// <summary>
+            /// True when redefine_dynamic may run on the calling thread: every live world created on this
+            /// registry is unlocked and owned by the calling thread, no registry_read_scope is open, and no
+            /// other thread holds a registry_redefinition_scope. A snapshot: an off-thread reader may open
+            /// a scope right after it; hold_for_redefinition() keeps the answer true.
+            /// </summary>
+            [[nodiscard]] bool is_quiescent() const;
+
+            /// <summary>
+            /// Holds the registry quiescent for the calling thread until the returned scope is released:
+            /// new registry_read_scope readers on other threads wait, so a multi-step hot reload (empty the
+            /// type, redefine_dynamic, add the instances back) cannot be refused after it has emptied the
+            /// type. REGISTRY_BUSY, and nothing is held, when the registry is not quiescent (is_quiescent())
+            /// or a redefinition is already held. Release it promptly: off-thread loaders wait on it.
+            /// </summary>
+            [[nodiscard]] core::result<registry_redefinition_scope> hold_for_redefinition() const;
+
+            /// <summary>
             /// Fires once per new registration, on the registering thread, after the registry lock
             /// is released.
             /// </summary>
             [[nodiscard]] core::event<const component_info &> &on_registered() noexcept {
                 return mOnRegistered;
+            }
+
+            /// <summary>
+            /// Fires once per successful redefine_dynamic, on the calling thread, after the registry lock is
+            /// released and the worlds have re-laid out their archetypes, with the new description. Caches keyed
+            /// by the type (editor inspectors, bindings) refresh here.
+            /// </summary>
+            [[nodiscard]] core::event<const component_info &> &on_redefined() noexcept {
+                return mOnRedefined;
             }
 
         private:
@@ -225,5 +340,10 @@ namespace conjure::ecs {
             ) const;
             void attach_world(world *target) const;
             void detach_world(world *target) const;
+            [[nodiscard]] bool is_quiescent_locked() const;
+            void open_read_scope() const;
+            void close_read_scope() const;
+            void release_redefinition() const noexcept;
+            [[nodiscard]] bool has_instances_locked(component_id id) const;
     };
 }

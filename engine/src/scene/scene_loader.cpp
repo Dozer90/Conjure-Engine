@@ -35,6 +35,9 @@ core::result<scene_document> scene_asset_loader::load_cpu_typed(
   const assets::load_context &context,
   std::span<const std::byte> payloadBytes
 ) const {
+    // Runs on an asset job thread: keeps the component descriptions stable while the JSON is decoded
+    // (01_ecs.md 2.2); a script hot reload waits for it or is refused.
+    const ecs::registry_read_scope reading(*mRegistry);
     CONJURE_UNUSED(context);
     core::result<scene_document> parsed = parse_scene_text(text_of(payloadBytes), *mRegistry);
     if (!parsed.has_value()) {
@@ -65,6 +68,9 @@ core::result<prefab_asset> prefab_asset_loader::load_cpu_typed(
   const assets::load_context &context,
   std::span<const std::byte> payloadBytes
 ) const {
+    // Runs on an asset job thread: keeps the component descriptions stable while the JSON is decoded
+    // (01_ecs.md 2.2); a script hot reload waits for it or is refused.
+    const ecs::registry_read_scope reading(*mRegistry);
     core::result<prefab_document> parsed = parse_prefab_text(text_of(payloadBytes), *mRegistry);
     if (!parsed.has_value()) {
         return load_failure(parsed.get_error());
