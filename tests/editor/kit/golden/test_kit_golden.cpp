@@ -18,6 +18,7 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
@@ -130,6 +131,12 @@ namespace {
     /// What the console's time column may draw past its 12 cells (a glyph's anti-aliased edge), masked with it.
     /// </summary>
     constexpr f32 TIME_COLUMN_BLEED = 1.0f;
+
+    /// <summary>
+    /// The configurations an editor build can be (Distribution has no editor): the names the status bar's BUILD segment
+    /// can lead with.
+    /// </summary>
+    constexpr std::array<std::string_view, 2> EDITOR_CONFIGURATIONS = {"Debug", "Development"};
 #endif
 
     /*-----------------------------------------------------------------------*/
@@ -415,7 +422,37 @@ namespace {
         REQUIRE_FALSE(build.empty());
         const kit::record_item *trailing = label_holding(record, strip->bounds, build);
         REQUIRE(trailing != nullptr);
-        areas.push_back(kit::rect{math::vec2(trailing->bounds.min.x, strip->bounds.min.y), strip->bounds.max});
+        // The trailing segments are right-aligned, so that label moves with the measured frame rate's digits to its
+        // right. The mask begins where it stands beside the widest rate a frame shows, five digits ("99999 fps . 0.0
+        // ms"), so one digit more or less does not move the mask's edge (the status-bar frame-rate flake).
+        f32 left = trailing->bounds.min.x;
+        const kit::record_item *rate = label_holding(record, strip->bounds, " fps");
+        if (rate != nullptr) {
+            const std::string_view rateText = record.text_of(*rate);
+            const usize unit = rateText.find(" fps");
+            const usize milliseconds = rateText.find_first_of("0123456789", unit);
+            if (milliseconds != std::string_view::npos) {
+                const std::string widest = std::format("99999{}0.0 ms", rateText.substr(unit, milliseconds - unit));
+                const f32 grows = kit.metrics().measure(kit::type_role::MONO_SMALL, widest).x -
+                  kit.metrics().measure(kit::type_role::MONO_SMALL, rateText).x;
+                left -= std::max(0.0f, grows);
+            }
+        }
+        // The label leads with the configuration's name, so its left edge also moves with the build ("Debug" is
+        // narrower than "Development", which the references are made in). The mask begins where the label would
+        // stand with the widest name an editor build shows, so every configuration masks the same span.
+        const std::string_view configuration = CONJURE_CONFIGURATION_NAME;
+        if (build.starts_with(configuration)) {
+            const std::string_view rest = build.substr(configuration.size());
+            const f32 drawn = kit.metrics().measure(kit::type_role::CAPTION, build).x;
+            f32 grows = 0.0f;
+            for (const std::string_view name : EDITOR_CONFIGURATIONS) {
+                const std::string named = std::string(name).append(rest);
+                grows = std::max(grows, kit.metrics().measure(kit::type_role::CAPTION, named).x - drawn);
+            }
+            left -= grows;
+        }
+        areas.push_back(kit::rect{math::vec2(left, strip->bounds.min.y), strip->bounds.max});
 
         // editor UX round 2, item 8: Info is off by default, so the stats card is masked only when it is drawn (the
         // card a cut-short overlay draw shows with Info off holds its partial line alone, no cpu line).
