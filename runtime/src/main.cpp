@@ -290,6 +290,8 @@ int main(int argc, char **argv) {
         return code;
     }
 
+    // The runtime host is the one process that closes the runtime-loading window after startup (#222).
+    merged.value().runtimeLoadingGate = true;
     application app(std::move(merged).value());
 #if defined(CONJURE_RUNTIME_WITH_BINDINGS) && CONJURE_RUNTIME_WITH_BINDINGS
     // Startup step 16 (06 3.4): the bindings fill the non-core native table before the game assembly loads.

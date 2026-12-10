@@ -17,6 +17,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -642,6 +643,56 @@ namespace {
     }
 
     /// <summary>
+    /// The runtime components the exported game may load (docs/CONVENTIONS.md section 9, doc 19 D64), which step 6
+    /// writes into project.json as "runtime_components": each native module binary step 4 shipped ('moduleBinaries',
+    /// relative to 'output') with its file_identity(); the C# runtime when step 3 published managed code, as the
+    /// hostfxr of a self-contained layout in managed/ with its identity or else as the installed runtime ("system");
+    /// the system's Vulkan loader when the project renders with the AUTO or VULKAN backend; the window-system
+    /// libraries; and the audio backends when the project plays audio. A binary whose identity cannot be read is
+    /// EXPORT_FAILED naming step 6.
+    /// </summary>
+    [[nodiscard]] core::result<std::vector<core::runtime_component_listing>> exported_runtime_components(
+      const std::filesystem::path &output,
+      const std::vector<std::filesystem::path> &moduleBinaries,
+      bool managedPublished,
+      const project_description &description
+    ) {
+        const std::string systemIdentity(core::runtime_loading::SYSTEM_IDENTITY);
+        std::vector<core::runtime_component_listing> listed = {};
+        for (const std::filesystem::path &binary : moduleBinaries) {
+            const core::result<std::string> identity = core::runtime_loading::file_identity(output / binary);
+            if (!identity.has_value()) {
+                return export_error(export_pipeline::STEP_NAMES[5], identity.get_error());
+            }
+            listed.push_back({core::runtime_component::GAME_MODULE, binary, identity.value()});
+        }
+        if (managedPublished) {
+            const std::filesystem::path hostfxr =
+              std::filesystem::path(MANAGED_DIRECTORY) / core::dynamic_library::decorate_name("hostfxr");
+            std::error_code ignored = {};
+            if (std::filesystem::is_regular_file(output / hostfxr, ignored)) {
+                const core::result<std::string> identity = core::runtime_loading::file_identity(output / hostfxr);
+                if (!identity.has_value()) {
+                    return export_error(export_pipeline::STEP_NAMES[5], identity.get_error());
+                }
+                listed.push_back({core::runtime_component::CSHARP_RUNTIME, hostfxr, identity.value()});
+            } else {
+                listed.push_back({core::runtime_component::CSHARP_RUNTIME, {}, systemIdentity});
+            }
+        }
+        const rhi_backend_choice backend = description.rendering.backend;
+        if (description.rendering.enabled
+            && (backend == rhi_backend_choice::AUTO || backend == rhi_backend_choice::VULKAN)) {
+            listed.push_back({core::runtime_component::GRAPHICS_API_LOADER, {}, systemIdentity});
+        }
+        listed.push_back({core::runtime_component::WINDOW_SYSTEM, {}, systemIdentity});
+        if (description.audio.enabled) {
+            listed.push_back({core::runtime_component::AUDIO_BACKEND, {}, systemIdentity});
+        }
+        return listed;
+    }
+
+    /// <summary>
     /// Copies every regular file directly in the prebuilt SDK 'source' into 'destination' (created when missing),
     /// but its manifest, the XML documentation files of its assemblies (managed_documentation_files, from one listing
     /// of 'source': only IDEs read them, code sweep B3-DL1-EXPORT-XML) and, unless 'withDebugSymbols', its .pdb files,
@@ -1021,8 +1072,9 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
     }
     report.steps.emplace_back(STEP_NAMES[2]);
 
-    // 4. Modules.
+    // 4. Modules. The binaries it ships are runtime components step 6 lists.
     announce(3);
+    std::vector<std::filesystem::path> moduleBinaries = {};
     if (mContext->modules != nullptr) {
         const core::result<void> exported =
           mContext->modules->export_layout(output, modules::build_config::DISTRIBUTION);
@@ -1037,6 +1089,14 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             if (shipped) {
                 ++report.modulesExported;
                 report.copiedFiles.push_back("modules/" + manifest.name);
+                const std::filesystem::path binary = modules::module_binary_path(
+                  manifest,
+                  std::filesystem::path("modules") / manifest.name,
+                  modules::host_binary_triplet(modules::build_config::DISTRIBUTION)
+                );
+                if (!binary.empty()) {
+                    moduleBinaries.push_back(binary);
+                }
             }
         }
     }
@@ -1107,10 +1167,16 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
     // 6. project.json. An export is a Distribution export (04_editor D19), which never enables GPU validation
     // (code sweep F458): the shipped file says "off" whatever the project names, so project::apply_to cannot raise
     // the runtime's OFF default for players. --gpu-validation on the shipped runtime still sets a level for one run.
+    // "runtime_components" lists what the game may load at run time; the runtime loads nothing else
+    // (docs/CONVENTIONS.md section 9).
     announce(5);
     {
         project shipped = *loaded;
         shipped.description().rendering.gpuValidation = gpu_validation_level::OFF;
+        CONJURE_TRY_ASSIGN(
+          shipped.description().runtimeComponents,
+          exported_runtime_components(output, moduleBinaries, report.managedPublished, loaded->description())
+        );
         core::json::document document = shipped.to_json();
         document.set("cooked", true);
         document.set("cooked_root", std::string_view(COOKED_DIRECTORY));

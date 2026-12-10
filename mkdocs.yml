@@ -598,6 +598,9 @@ nav:
                   - handbook/engine/core/result.md
                   - "result": handbook/engine/core/result/result.md
                   - "result<void>": handbook/engine/core/result/result-void.md
+              - "runtime_loading.h":
+                  - handbook/engine/core/runtime-loading.md
+                  - "runtime_component_listing": handbook/engine/core/runtime-loading/runtime-component-listing.md
               - "slot_key_format.h":
                   - handbook/engine/core/containers/slot-key-format.md
                   - "std::formatter<conjure::core::slot_key>": handbook/engine/core/containers/slot-key-format/std-formatter-conjure-core-slot-key.md

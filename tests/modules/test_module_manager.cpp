@@ -3,6 +3,7 @@
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "fake_consumer.h"
+#include "shared_fixtures.h"
 #include "static_fixtures.h"
 
 #include "conjure/modules/module_error.h"
@@ -12,10 +13,15 @@
 #include "conjure/modules/module_version.h"
 
 #include "conjure/core/event_bus.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_id.h"
 
 #include <filesystem>
+#include <fstream>
+#include <ios>
 #include <string>
+#include <system_error>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::core;
@@ -210,5 +216,118 @@ TEST_SUITE("modules/module_manager") {
         CONJURE_CHECK_ERROR(host.manager.load(id), module_error::PLATFORM_UNSUPPORTED);
         CONJURE_REQUIRE_OK(host.manager.load_all());
         CHECK(host.manager.registry().state(id) == module_state::SKIPPED);
+    }
+
+    TEST_CASE("module_manager - under the runtime-loading gate a binary loads only at startup and only as listed") {
+        // The gate as a Distribution build has it (docs/CONVENTIONS.md section 9). It refuses before the binary is
+        // opened, so the file needs no code; the defaults are back after the case.
+        struct gate_restore {
+            gate_restore() {
+                runtime_loading::set_enforced(true);
+            }
+            ~gate_restore() {
+                runtime_loading::set_enforced(CONJURE_DISTRIBUTION != 0);
+                runtime_loading::clear_listing();
+                runtime_loading::open_startup_window();
+            }
+            gate_restore(const gate_restore &) = delete;
+            gate_restore &operator=(const gate_restore &) = delete;
+        };
+
+        module_manager_desc desc = static_host::make_desc();
+        desc.allowSharedLibraries = true;
+        static_host host(desc);
+        const conjure::testing::temp_directory directory("modules_manager_gate");
+        const std::string manifest = manifest_json("game", "1.0.0", {}, R"(, "binary": "game")");
+        CONJURE_REQUIRE_OK(directory.write_text("game/module.json", manifest));
+        const module_id id = host.manager.add_manifest(directory.file("game/module.json")).value();
+        const std::filesystem::path binary =
+          host.manager.registry().binary_path(id).lexically_relative(std::filesystem::absolute(directory.path()));
+        CONJURE_REQUIRE_OK(directory.write_text(binary.generic_string(), "no code"));
+
+        const gate_restore restore = {};
+        runtime_loading::close_startup_window();
+        const result<void> afterStartup = host.manager.load(id);
+        CONJURE_CHECK_ERROR(afterStartup, module_error::BINARY_LOAD_FAILED);
+        CHECK(afterStartup.get_error().message().find("module 'game'") != std::string::npos);
+        CHECK(afterStartup.get_error().message().find("only at startup") != std::string::npos);
+        CHECK(host.manager.registry().state(id) != module_state::LOADED);
+
+        runtime_loading::open_startup_window();
+        runtime_loading::set_listing(directory.path(), {});
+        const result<void> unlisted = host.manager.load(id);
+        CONJURE_CHECK_ERROR(unlisted, module_error::BINARY_LOAD_FAILED);
+        CHECK(unlisted.get_error().message().find("does not list") != std::string::npos);
+    }
+
+    TEST_CASE("module_manager - the exported binary is admitted where the export lists it, only with its identity") {
+        // Joins the export's listing to the loader's admit() (code review of #222): export step 4 lists each shipped
+        // binary as module_binary_path(manifest, "modules/<name>", triplet) below the export, with its file
+        // identity (export_pipeline.cpp); the manager must ask admit() for that same file. The exports use this
+        // build's configuration, the one its fixture binaries were built in.
+        struct gate_restore {
+            gate_restore() {
+                runtime_loading::clear_listing();
+                runtime_loading::open_startup_window();
+                runtime_loading::set_enforced(true);
+            }
+            ~gate_restore() {
+                runtime_loading::set_enforced(CONJURE_DISTRIBUTION != 0);
+                runtime_loading::clear_listing();
+                runtime_loading::open_startup_window();
+            }
+            gate_restore(const gate_restore &) = delete;
+            gate_restore &operator=(const gate_restore &) = delete;
+        };
+
+        const conjure::testing::temp_directory exported("mm_gate_out");
+        const conjure::testing::temp_directory changed("mm_gate_changed");
+        std::filesystem::path listedBinary = {};
+        {
+            shared_host exporter = {};
+            const module_id alpha = exporter.manager.add_manifest(fixture_manifest("module_alpha")).value();
+            CONJURE_REQUIRE_OK(exporter.manager.load_all());
+            CONJURE_REQUIRE_OK(exporter.manager.export_layout(exported.path(), host_build_config()));
+            CONJURE_REQUIRE_OK(exporter.manager.export_layout(changed.path(), host_build_config()));
+            const module_manifest &manifest = exporter.manager.registry().manifest(alpha);
+            const std::filesystem::path relativeRoot = std::filesystem::path("modules") / manifest.name;
+            listedBinary = module_binary_path(manifest, relativeRoot, host_binary_triplet(host_build_config()));
+        }
+        REQUIRE_FALSE(listedBinary.empty());
+        const result<std::string> identity = runtime_loading::file_identity(exported.path() / listedBinary);
+        CONJURE_REQUIRE_OK(identity);
+        // Another build of the module in the listed place: one byte more.
+        {
+            std::ofstream append(changed.path() / listedBinary, std::ios::binary | std::ios::app);
+            REQUIRE(append.is_open());
+            append.put('\0');
+        }
+
+        const gate_restore restore = {};
+        const std::vector<runtime_component_listing> listed = {
+          {runtime_component::GAME_MODULE, listedBinary, identity.value()},
+        };
+
+        runtime_loading::set_listing(changed.path(), listed);
+        shared_host refusing = {};
+        const std::filesystem::path changedManifest =
+          changed.path() / "modules" / "module_alpha" / MODULE_MANIFEST_FILE_NAME;
+        const module_id refused = refusing.manager.add_manifest(changedManifest).value();
+        const result<void> changedLoad = refusing.manager.load(refused);
+        CONJURE_CHECK_ERROR(changedLoad, module_error::BINARY_LOAD_FAILED);
+        CHECK(changedLoad.get_error().message().find("identity") != std::string::npos);
+        CHECK(refusing.manager.registry().state(refused) != module_state::LOADED);
+
+        runtime_loading::set_listing(exported.path(), listed);
+        shared_host runtime = {};
+        const std::filesystem::path exportedManifest =
+          exported.path() / "modules" / "module_alpha" / MODULE_MANIFEST_FILE_NAME;
+        const module_id admitted = runtime.manager.add_manifest(exportedManifest).value();
+        std::error_code failure = {};
+        CHECK(std::filesystem::equivalent(
+          runtime.manager.registry().binary_path(admitted), exported.path() / listedBinary, failure
+        ));
+        CONJURE_CHECK_OK(runtime.manager.load(admitted));
+        CHECK(runtime.manager.registry().state(admitted) == module_state::LOADED);
     }
 }

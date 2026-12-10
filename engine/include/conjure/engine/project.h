@@ -5,9 +5,11 @@
 #include "conjure/core/api.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/result.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,7 +18,8 @@
 // keys. Unknown top-level keys log one WARN each and are preserved in `extensions` on save, unless `extensions`
 // already has a member of that name, which wins; relative paths resolve against the project root; "fixed_hz" is
 // stored for readability and converted to fixedDeltaSeconds. The export pipeline writes the same file with
-// "cooked": true.
+// "cooked": true and "runtime_components", the components the exported game may load at run time
+// (docs/CONVENTIONS.md section 9, conjure/core/runtime_loading.h).
 
 namespace conjure::engine {
 
@@ -62,6 +65,10 @@ namespace conjure::engine {
         core::json::document renderingSection = core::json::document::object();
         core::json::document extensions = core::json::document::object();       // opaque per-module sections
         bool cooked = false;                        // true in an exported build: only cookedRoot is mounted
+        // "runtime_components": what an export lists (component name, file relative to the project root, identity;
+        // conjure/core/runtime_loading.h). Read only when "cooked" is true; a source project's list is ignored with
+        // a WARN, and its run loads every component.
+        std::optional<std::vector<core::runtime_component_listing>> runtimeComponents = std::nullopt;
     };
 
     // Shared by the engine and the editor, not part of the API games use.

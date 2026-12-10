@@ -203,23 +203,34 @@ is its summary.
 
 The owner adopted these rules for all new code on 2026-12-08, so that a partner can later port Conjure to consoles
 without unpicking it. Code that a Distribution build ships must follow them; the editor and the tools run only on
-desktops. Existing code that breaks a rule is listed as an exception by the CI check (a board ticket) and is not
-extended. Code loading is the one rule without exceptions: it works from an allowlist.
+desktops. Existing code that breaks a rule is listed explicitly in
+`tools/portability/existing_violations.json` and is not extended:
+the CI check fails when a count grows and when a listed count is higher than the code (the list only shrinks). Code
+loading is the one rule without such a list: it works from an allowlist.
 
 - Runtime-loaded components come from an allowlist (owner's ruling, 2026-12-10). A Distribution build loads code at
   run time only from the components listed here, and each one is loaded only at startup, only when the export lists
   it, and only after its identity is checked; nothing loads mid-game. A new need is added to this list by review,
-  never as an exception. The console-portability CI check (#222) enforces the list.
+  never as an exception. The list is kept as data in
+  `tools/portability/runtime_components.json`, which names each
+  component's loading sites, identity and libraries; this table and that file name the same entries, and
+  `tools/check_portability.py` (#222) holds the code, the table and the file to each other. At run time
+  `conjure/core/runtime_loading.h` admits each load: the exported `project.json` lists the components
+  (`runtime_components`), the startup window closes when the application has started, and in Distribution plugin
+  discovery is off.
 
   | Component | What it loads |
   |---|---|
-  | C# runtime | the .NET runtime and the game's managed assemblies |
-  | Game module | the project's native game module |
+  | C# runtime | the .NET host (hostfxr), and through it the .NET runtime and the game's managed assemblies |
+  | Game module | the native modules the export lists: the project's game module and the native modules it ships |
   | `conjure_freetype` | FreeType, shipped only with games that draw DYNAMIC text (D64) |
-  | Graphics API loader | the system's Vulkan loader, which the Vulkan rhi backend opens when it creates its device (existing code, listed on review 2026-12-10) |
+  | Graphics API loader | the system's Vulkan loader (`vulkan-1.dll`, `libvulkan.so.1`, `libvulkan.so`, `libvulkan.1.dylib`, `libvulkan.dylib`, `libMoltenVK.dylib`), which the Vulkan rhi backend opens when it creates its device (existing code, listed on review 2026-12-10) |
+  | GLFW window-system libraries | the operating-system libraries GLFW opens when the platform layer starts it at startup, and the system's Vulkan loader for a Vulkan surface (windows have no client API, so no OpenGL library): on Windows `user32.dll`, `dinput8.dll`, `xinput1_4.dll`, `xinput1_3.dll`, `xinput9_1_0.dll`, `xinput1_2.dll`, `xinput1_1.dll`, `dwmapi.dll`, `shcore.dll`, `ntdll.dll`, `vulkan-1.dll`; on Linux `libX11.so.6`, `libX11-xcb.so.1`, `libXcursor.so.1`, `libXext.so.6`, `libXi.so.6`, `libXinerama.so.1`, `libXrandr.so.2`, `libXrender.so.1`, `libXxf86vm.so.1`, `libxkbcommon.so.0`, `libwayland-client.so.0`, `libwayland-cursor.so.0`, `libwayland-egl.so.1`, `libdecor-0.so.0`, `libvulkan.so.1`; on macOS `libvulkan.1.dylib` |
+  | miniaudio audio backends | the operating-system audio libraries miniaudio opens when the audio backend creates its context at startup, backend by backend: on Windows `kernel32.dll`, `ole32.dll`, `user32.dll`, `advapi32.dll`, `avrt.dll`, `dsound.dll`, `winmm.dll`, `libjack.dll`, `libjack64.dll`; on Linux `libpulse.so`, `libpulse.so.0`, `libasound.so.2`, `libasound.so`, `libjack.so`, `libjack.so.0`; on macOS `/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation`, `/System/Library/Frameworks/CoreAudio.framework/CoreAudio`, `/System/Library/Frameworks/AudioUnit.framework/AudioUnit`, `/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox` |
 
 - All file IO goes through `core::vfs` (`conjure/core/vfs/`). Only the file systems behind it and the platform
   backends call the operating system's file functions.
-- Memory budgets are explicit: a subsystem states what it may allocate and tests or CI check it.
+- Memory budgets are explicit: a subsystem states what it may allocate and tests or CI check it
+  (`tools/portability/memory_budgets.json`, one row per engine module).
 - Seams stay narrow: renderer code reaches the graphics API only through `rhi`, and other code reaches the operating
   system only through `platform` and `core`'s system wrappers.

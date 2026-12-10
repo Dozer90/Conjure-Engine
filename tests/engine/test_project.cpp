@@ -8,6 +8,7 @@
 #include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,6 +65,16 @@ namespace {
     [[nodiscard]] core::result<project> parse_rendering(std::string_view rendering) {
         const std::string text =
           std::format(R"({{"schema_version": 1, "name": "aa", "rendering": {{{}}}}})", rendering);
+        return project::parse(text, std::filesystem::path("."));
+    }
+
+    /// <summary>
+    /// An exported (cooked) project whose "runtime_components" value is 'components' (the JSON text of the value).
+    /// </summary>
+    [[nodiscard]] core::result<project> parse_runtime_components(std::string_view components) {
+        const std::string text = std::format(
+          R"({{"schema_version": 1, "name": "rc", "cooked": true, "runtime_components": {}}})", components
+        );
         return project::parse(text, std::filesystem::path("."));
     }
 
@@ -797,5 +809,84 @@ TEST_SUITE("engine/project") {
         // The project itself is not changed by writing it, and writing it, which every save does, logs nothing.
         CHECK(edited.description().renderingSection.root().contains("anti_aliasing"));
         CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("project - runtime_components reads the export's list and refuses bad entries") {
+        // The list an export writes (conjure/core/runtime_loading.h, docs/CONVENTIONS.md section 9).
+        constexpr std::string_view LISTED = R"([
+          {"component": "game_module", "file": "modules/g/bin/x/g.dll", "identity": "fnv1a64:0123456789abcdef"},
+          {"component": "window_system", "file": "", "identity": "system"}
+        ])";
+        const core::result<project> parsed = parse_runtime_components(LISTED);
+        CONJURE_REQUIRE_OK(parsed);
+        const std::optional<std::vector<core::runtime_component_listing>> &listed =
+          parsed.value().description().runtimeComponents;
+        REQUIRE(listed.has_value());
+        REQUIRE(listed->size() == 2);
+        CHECK(listed->at(0).component == core::runtime_component::GAME_MODULE);
+        CHECK(listed->at(0).file == std::filesystem::path("modules/g/bin/x/g.dll"));
+        CHECK(listed->at(0).identity == "fnv1a64:0123456789abcdef");
+        CHECK(listed->at(1).component == core::runtime_component::WINDOW_SYSTEM);
+        CHECK(listed->at(1).file.empty());
+        CHECK(listed->at(1).identity == "system");
+
+        const core::result<project> reread = reparse(parsed.value());
+        CONJURE_REQUIRE_OK(reread);
+        CHECK(reread.value().description().runtimeComponents == listed);
+
+        // A project from sources lists nothing, and to_json() writes no key for it. One that carries a list, even
+        // a malformed one, gets a WARN and the list is ignored (doc 19 12.1.15).
+        const core::result<project> bare = project::parse(R"({"schema_version": 1, "name": "x"})", ".");
+        CONJURE_REQUIRE_OK(bare);
+        CHECK_FALSE(bare.value().description().runtimeComponents.has_value());
+        CHECK_FALSE(bare.value().to_json().root().contains("runtime_components"));
+        {
+            log_capture logs = {};
+            const core::result<project> source =
+              project::parse(R"({"schema_version": 1, "name": "x", "runtime_components": ["freetype"]})", ".");
+            CONJURE_REQUIRE_OK(source);
+            CHECK_FALSE(source.value().description().runtimeComponents.has_value());
+            CHECK(logs.contains(core::log_level::WARN, "runtime_components"));
+        }
+        const core::result<project> empty = parse_runtime_components("[]");
+        CONJURE_REQUIRE_OK(empty);
+        REQUIRE(empty.value().description().runtimeComponents.has_value());
+        CHECK(empty.value().description().runtimeComponents->empty());
+
+        constexpr std::string_view FILE_IDENTITY = "fnv1a64:0123456789abcdef";
+        const std::array<std::string, 12> refused = {
+          // Not an array of objects.
+          std::string(R"({"component": "game_module"})"),
+          std::string(R"(["freetype"])"),
+          // An unknown component.
+          std::format(R"([{{"component": "plugin", "file": "p.dll", "identity": "{}"}}])", FILE_IDENTITY),
+          // Files that are not below the project root.
+          std::format(R"([{{"component": "game_module", "file": "../x.dll", "identity": "{}"}}])", FILE_IDENTITY),
+          std::format(R"([{{"component": "game_module", "file": "a/../../x.dll", "identity": "{}"}}])", FILE_IDENTITY),
+          std::format(R"([{{"component": "game_module", "file": "/x.dll", "identity": "{}"}}])", FILE_IDENTITY),
+          // Identities: empty, not a file identity, "system" for a listed file, and a file identity without a file.
+          std::string(R"([{"component": "game_module", "file": "g.dll", "identity": ""}])"),
+          std::string(R"([{"component": "game_module", "file": "g.dll", "identity": "fnv1a64:0123"}])"),
+          std::string(R"([{"component": "game_module", "file": "g.dll", "identity": "fnv1a64:0123456789ABCDEF"}])"),
+          std::string(R"([{"component": "csharp_runtime", "file": "managed/hostfxr.dll", "identity": "system"}])"),
+          std::format(R"([{{"component": "window_system", "file": "", "identity": "{}"}}])", FILE_IDENTITY),
+          // The game module ships with the game: it is never a system component.
+          std::string(R"([{"component": "game_module", "file": "", "identity": "system"}])"),
+        };
+        for (const std::string &components : refused) {
+            CAPTURE(components);
+            CONJURE_CHECK_ERROR(parse_runtime_components(components), engine_error::PROJECT_INVALID);
+        }
+        CONJURE_CHECK_ERROR(parse_runtime_components(R"("all")"), engine_error::PROJECT_INVALID);
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            // A drive-relative path names a root without a root directory.
+            const std::string driveRelative =
+              std::format(R"([{{"component": "game_module", "file": "C:x.dll", "identity": "{}"}}])", FILE_IDENTITY);
+            CONJURE_CHECK_ERROR(parse_runtime_components(driveRelative), engine_error::PROJECT_INVALID);
+        }
+        CONJURE_CHECK_ERROR(
+          parse_runtime_components(R"([{"component": "freetype", "file": "", "identity": "system"}])"),
+          engine_error::PROJECT_INVALID
+        );
     }
 }

@@ -14,6 +14,7 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -28,6 +29,8 @@
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
+#include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_registry.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -69,12 +72,38 @@
 // (W5-GOLDEN-NIGHTLY-B): its refusals everywhere, and on D3D12's software adapter (WARP) the picture a headless
 // runtime's camera draws into the off-screen target, lit and as the ambient-occlusion debug view. The [gpu] cases
 // name D3D12 explicitly and need the probe of engine_test_support.cpp: they skip (77) where D3D12 is not compiled.
+// Also the runtime-loading startup window the runtime host's application opens and closes (#222).
 
 using namespace conjure;
 using namespace conjure::engine;
 using namespace conjure::testing;
 
 namespace {
+
+    /// <summary>
+    /// A user subsystem that records whether the runtime-loading startup window was open when it started.
+    /// </summary>
+    class loading_window_probe final : public engine_subsystem {
+        private:
+            bool *mOpenAtStartup = nullptr;
+
+        public:
+            explicit loading_window_probe(bool &openAtStartup) :
+                mOpenAtStartup(&openAtStartup) {}
+            ~loading_window_probe() override = default;
+
+        public:
+            [[nodiscard]] std::string_view name() const noexcept override {
+                return "loading_window_probe";
+            }
+
+            [[nodiscard]] core::result<void> startup(engine_context &) override {
+                *mOpenAtStartup = core::runtime_loading::is_startup_window_open();
+                return core::result<void>::success();
+            }
+
+            void shutdown(engine_context &) override {}
+    };
 
     /// <summary>
     /// A layer that quits with a code on its first update.
@@ -972,6 +1001,123 @@ TEST_SUITE("engine/application") {
         CONJURE_CHECK_ERROR(*answer, core::error_code::UNSUPPORTED);
 #endif
         if (initialise) {
+            app.shutdown();
+        }
+    }
+
+    TEST_CASE("application - the runtime-loading window closes after startup") {
+        // Only the runtime host's application (application_desc::runtimeLoadingGate) opens the window before
+        // startup step 1 and closes it after step 20, so under the gate nothing loads code after startup (#222).
+        core::runtime_loading::clear_listing();
+        core::runtime_loading::close_startup_window();
+        bool openAtStartup = false;
+        {
+            application_desc desc = engine_test::make_desc(engine_test::inline_config());
+            desc.runtimeLoadingGate = true;
+            application app(std::move(desc));
+            app.add_subsystem(std::make_unique<loading_window_probe>(openAtStartup));
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK(openAtStartup);
+            CHECK_FALSE(core::runtime_loading::is_startup_window_open());
+            CHECK_FALSE(core::runtime_loading::has_listing());
+            app.shutdown();
+
+            // The next startup of the host opens it again.
+            openAtStartup = false;
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK(openAtStartup);
+            CHECK_FALSE(core::runtime_loading::is_startup_window_open());
+            app.shutdown();
+        }
+
+        // A startup that fails closes it too.
+        {
+            std::vector<std::string> calls = {};
+            application_desc desc = engine_test::make_desc(engine_test::inline_config());
+            desc.runtimeLoadingGate = true;
+            application app(std::move(desc));
+            app.add_subsystem(std::make_unique<engine_test::probe_subsystem>("failing", calls, true));
+            log_capture logs = {};
+            logs.allow_errors();
+            CHECK_FALSE(app.initialise().has_value());
+            CHECK_FALSE(core::runtime_loading::is_startup_window_open());
+        }
+
+        // An exported (cooked) project installs the components its export lists.
+        {
+            temp_directory directory("engine_application_runtime_loading");
+            std::filesystem::create_directories(directory.path() / "cooked");
+            const project exported = engine_test::write_project(
+              directory.path(),
+              "exported",
+              "",
+              R"("cooked": true, "cooked_root": "cooked", )"
+              R"("runtime_components": [{"component": "window_system", "file": "", "identity": "system"}])"
+            );
+            application_desc desc = project_desc(exported, false);
+            desc.runtimeLoadingGate = true;
+            application app(std::move(desc));
+            log_capture logs = {};
+            logs.allow_errors();
+            CONJURE_UNUSED(app.initialise());
+            CHECK(core::runtime_loading::has_listing());
+            CHECK_FALSE(core::runtime_loading::is_startup_window_open());
+            app.shutdown();
+        }
+
+        // Without the flag (editors, tests) the window and the listing are left as they are.
+        core::runtime_loading::clear_listing();
+        core::runtime_loading::open_startup_window();
+        {
+            openAtStartup = false;
+            application app(engine_test::make_desc(engine_test::inline_config()));
+            app.add_subsystem(std::make_unique<loading_window_probe>(openAtStartup));
+            CONJURE_REQUIRE_OK(app.initialise());
+            CHECK(openAtStartup);
+            CHECK(core::runtime_loading::is_startup_window_open());
+            CHECK_FALSE(core::runtime_loading::has_listing());
+            app.shutdown();
+        }
+        CHECK(core::runtime_loading::is_startup_window_open());
+    }
+
+    TEST_CASE("application - under the runtime-loading gate no plugin is discovered") {
+        // Distribution enforces the gate: native modules come from the export's list only, so the configured
+        // search paths are not walked (#222, docs/CONVENTIONS.md section 9).
+        // The folder holds a manifest-only plugin, so a walk of the search path would register it.
+        temp_directory plugins("engine_application_gate_plugins");
+        CONJURE_REQUIRE_OK(plugins.write_text(
+          "gate_plugin/module.json",
+          R"({"schema": 1, "name": "test.gate_plugin", "version": "1.0.0", "engine": "*"})"
+        ));
+        engine_config config = engine_test::inline_config();
+        config.logLevel = core::log_level::INFO;   // the gate's note is an INFO line
+        config.modules.searchPaths.push_back(plugins.path());
+        const core::string_id pluginName("test.gate_plugin");
+
+        SUBCASE("the gate skips the search paths") {
+            application app(engine_test::make_desc(config));
+            log_capture logs = {};
+            core::runtime_loading::set_enforced(true);
+            const core::result<void> started = app.initialise();
+            core::runtime_loading::set_enforced(CONJURE_DISTRIBUTION != 0);
+            CONJURE_REQUIRE_OK(started);
+            const modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+            CHECK_FALSE(manager.registry().find(pluginName).is_valid());
+            CHECK(logs.contains(core::log_level::INFO, "no plugin discovery under the runtime-loading gate"));
+            app.shutdown();
+        }
+
+        SUBCASE("without the gate the same folder is discovered (control)") {
+            application app(engine_test::make_desc(config));
+            log_capture logs = {};
+            core::runtime_loading::set_enforced(false);
+            const core::result<void> started = app.initialise();
+            core::runtime_loading::set_enforced(CONJURE_DISTRIBUTION != 0);
+            CONJURE_REQUIRE_OK(started);
+            const modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+            CHECK(manager.registry().find(pluginName).is_valid());
+            CHECK_FALSE(logs.contains(core::log_level::INFO, "no plugin discovery under the runtime-loading gate"));
             app.shutdown();
         }
     }

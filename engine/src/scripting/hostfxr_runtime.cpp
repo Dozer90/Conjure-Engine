@@ -9,6 +9,7 @@
 #include "conjure/core/build_info.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/core/runtime_loading.h"
 
 #include <array>
 #include <cstdint>
@@ -310,6 +311,13 @@ core::result<void> hostfxr_runtime::load_library(const std::filesystem::path &pa
             );
         }
         return core::result<void>::success();
+    }
+    // The C# runtime is an entry of the runtime-loading allowlist (docs/CONVENTIONS.md section 9): a self-contained
+    // export lists its hostfxr with an identity, a framework-dependent one the installed runtime, whose identity is
+    // the set of exports checked below.
+    const core::result<void> admitted = core::runtime_loading::admit(core::runtime_component::CSHARP_RUNTIME, path);
+    if (!admitted.has_value()) {
+        return core::make_error(scripting_error::RUNTIME_NOT_FOUND, admitted.get_error().message());
     }
     core::result<core::dynamic_library> loaded = core::dynamic_library::load(path);
     if (!loaded.has_value()) {

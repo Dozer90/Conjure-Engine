@@ -373,6 +373,8 @@ jobs:
           python tools/ctest_check_skips.py --self-test || exit /b 1
           python -I tools/check_dotnet_telemetry.py || exit /b 1
           python -I tools/check_dotnet_telemetry.py --self-test || exit /b 1
+          python -I tools/check_portability.py || exit /b 1
+          python -I tools/check_portability.py --self-test || exit /b 1
 
       - name: Documentation
         shell: cmd

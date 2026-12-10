@@ -30,9 +30,10 @@ namespace {
     /// <summary>
     /// The top-level keys the schema knows; everything else is preserved in extensions.
     /// </summary>
-    constexpr std::array<std::string_view, 17> KNOWN_KEYS = {
+    constexpr std::array<std::string_view, 18> KNOWN_KEYS = {
         "schema_version", "name", "version", "engine_version", "assets_root", "cooked_root", "startup_scene",
         "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "layers",
+        "runtime_components",
     };
 
     [[nodiscard]] core::error invalid(std::string_view pointer, std::string_view reason) {
@@ -163,6 +164,93 @@ namespace {
             }
             target.emplace_back(item.as_string());
         }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
+    /// The identity rule of one "runtime_components" entry: a listed file carries its file identity ("fnv1a64:" and
+    /// 16 lower-case hexadecimal digits), an entry without a file is a system component ("system"), and the game
+    /// module and conjure_freetype ship with the game, so they are never system components.
+    /// </summary>
+    [[nodiscard]] core::result<void> check_runtime_identity(
+      std::string_view name,
+      std::string_view file,
+      const core::runtime_component_listing &entry
+    ) {
+        constexpr std::string_view FILE_IDENTITY_PREFIX = "fnv1a64:";
+        constexpr usize FILE_IDENTITY_DIGITS = 16;
+        if (file.empty()) {
+            if (entry.identity != core::runtime_loading::SYSTEM_IDENTITY) {
+                return invalid(
+                  "runtime_components",
+                  std::format("'{}' lists no file, so its identity must be \"system\", not '{}'", name, entry.identity)
+                );
+            }
+            if (entry.component == core::runtime_component::GAME_MODULE
+                || entry.component == core::runtime_component::FREETYPE) {
+                return invalid("runtime_components", std::format("'{}' ships with the game and names its file", name));
+            }
+            return core::result<void>::success();
+        }
+        const std::string_view identity = entry.identity;
+        const bool isFileIdentity = identity.starts_with(FILE_IDENTITY_PREFIX)
+          && identity.size() == FILE_IDENTITY_PREFIX.size() + FILE_IDENTITY_DIGITS
+          && std::ranges::all_of(identity.substr(FILE_IDENTITY_PREFIX.size()), [](char digit) {
+                 return (digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f');
+             });
+        if (!isFileIdentity) {
+            return invalid(
+              "runtime_components",
+              std::format("'{}' has the identity '{}', not \"fnv1a64:\" and 16 hexadecimal digits", file, identity)
+            );
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
+    /// "runtime_components" of a cooked project (an export's list, conjure/core/runtime_loading.h): an array of
+    /// objects with a known "component" name, a "file" relative to the project root that stays below it ("" for a
+    /// system component) and an "identity" that check_runtime_identity() accepts. Absent leaves 'target' empty
+    /// (nullopt).
+    /// </summary>
+    [[nodiscard]] core::result<void> read_runtime_components(
+      const value &root,
+      std::optional<std::vector<core::runtime_component_listing>> &target
+    ) {
+        const value member = root["runtime_components"];
+        if (!member.is_valid()) {
+            return core::result<void>::success();
+        }
+        if (!member.is_array()) {
+            return invalid("runtime_components", "expected an array of objects");
+        }
+        std::vector<core::runtime_component_listing> listed = {};
+        for (const value item : member) {
+            if (!item.is_object()) {
+                return invalid("runtime_components", "expected an array of objects");
+            }
+            std::string name = {};
+            std::string file = {};
+            core::runtime_component_listing entry = {};
+            CONJURE_TRY(read_string(item, "component", name));
+            CONJURE_TRY(read_string(item, "file", file));
+            CONJURE_TRY(read_string(item, "identity", entry.identity));
+            const std::optional<core::runtime_component> component = core::runtime_component_from_name(name);
+            if (!component.has_value()) {
+                return invalid("runtime_components", std::format("'{}' is not a runtime component", name));
+            }
+            entry.component = component.value();
+            entry.file = std::filesystem::path(file).lexically_normal();
+            const bool escapes = !file.empty()
+              && (entry.file.is_absolute() || entry.file.has_root_name() || entry.file.has_root_directory()
+                  || *entry.file.begin() == ".." || entry.file == "." || !entry.file.has_filename());
+            if (escapes) {
+                return invalid("runtime_components", std::format("'{}' is not a file below the project root", file));
+            }
+            CONJURE_TRY(check_runtime_identity(name, file, entry));
+            listed.push_back(std::move(entry));
+        }
+        target = std::move(listed);
         return core::result<void>::success();
     }
 
@@ -618,6 +706,15 @@ core::result<project> project::parse(std::string_view text, std::filesystem::pat
     if (description.layers.size() > 32) {
         return invalid("layers", "at most 32 layer names");
     }
+    // Only an export lists runtime components (doc 19 12.1.15): a source project's list is ignored, with a WARN.
+    if (description.cooked) {
+        CONJURE_TRY(read_runtime_components(root, description.runtimeComponents));
+    } else if (root["runtime_components"].is_valid()) {
+        CONJURE_LOG_WARN(
+          LOG_ENGINE,
+          "project.json: runtime_components is read only in an exported (cooked) project; ignored"
+        );
+    }
 
     CONJURE_TRY_ASSIGN(const value extensions, read_object(root, "extensions"));
     description.extensions = core::json::document::object();
@@ -764,6 +861,18 @@ core::json::document project::to_json() const {
         layers.push_back(name);
     }
     root.set("layers", layers);
+
+    if (desc.runtimeComponents.has_value()) {
+        core::json::document components = core::json::document::array();
+        for (const core::runtime_component_listing &listed : desc.runtimeComponents.value()) {
+            core::json::document entry = core::json::document::object();
+            entry.set("component", core::runtime_component_name(listed.component));
+            entry.set("file", engine::detail::generic_path_text(listed.file));
+            entry.set("identity", std::string_view(listed.identity));
+            components.push_back(entry);
+        }
+        root.set("runtime_components", components);
+    }
 
     if (desc.extensions.root().is_object()) {
         root.set("extensions", desc.extensions);

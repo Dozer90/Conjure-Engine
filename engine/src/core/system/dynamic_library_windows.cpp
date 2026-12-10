@@ -22,11 +22,19 @@ result<dynamic_library> dynamic_library::load(const std::filesystem::path &path)
 
     // An absolute path (a plugin) also gets its own directory searched for its dependencies, so a
     // module shipped with a sibling DLL loads wherever the engine's current directory is. The
-    // search-flag form needs an absolute path; bare and relative names keep the default search.
+    // search-flag form needs an absolute path. A bare name is a system library (the Vulkan loader, #222): it is
+    // looked for in the system directory only, never in the application directory, the current directory or
+    // PATH, so a file of that name placed beside the game cannot stand in for it. That holds only while
+    // nothing loaded the name earlier: Windows hands back a module of the same name that is already in the
+    // process, and third-party code that loads by bare name itself (GLFW, miniaudio: LoadLibraryA with the
+    // default search) is gated by the runtime_components.json entries, not by this function. Relative
+    // paths with a directory part keep the default search.
     HMODULE module = nullptr;
     if (path.is_absolute()) {
         const DWORD searchFlags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
         module = LoadLibraryExW(path.c_str(), nullptr, searchFlags);
+    } else if (!path.has_parent_path()) {
+        module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     } else {
         module = LoadLibraryW(path.c_str());
     }

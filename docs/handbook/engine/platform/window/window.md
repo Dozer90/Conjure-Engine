@@ -170,7 +170,7 @@ class CONJURE_API window
 
 <div class="function-declaration" id="function-required-vulkan-instance-extensions-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> std::span&lt;<span class="k">const</span> <span class="k">char</span> *<span class="k">const</span>&gt; required_vulkan_instance_extensions() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
 
-<p>Instance extensions Vulkan needs to present to this <code><a href="window.html">window</a></code>; empty on the <code>null</code> backend and when Vulkan is unavailable.</p>
+<p>Instance extensions Vulkan needs to present to this <code><a href="window.html">window</a></code>; empty on the <code>null</code> backend and when Vulkan is unavailable. Main thread only. On <code>GLFW</code> the first call loads the system&#x27;s Vulkan loader, so ask during startup, never mid-game (#222).</p>
 
 #### `set_clipboard_text` {#function-set-clipboard-text}
 

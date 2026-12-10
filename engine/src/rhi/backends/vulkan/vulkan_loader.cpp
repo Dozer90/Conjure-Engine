@@ -6,6 +6,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/runtime_loading.h"
 
 #include <array>
 #include <string>
@@ -54,9 +55,18 @@ core::result<void> vulkan_loader::load() {
         return core::result<void>::success();
     }
 
+    // The graphics API loader is an entry of the runtime-loading allowlist (docs/CONVENTIONS.md section 9): a bare
+    // name, which dynamic_library::load looks for among the system's libraries only, and its identity is the
+    // vkGetInstanceProcAddr export checked below.
     std::string tried = {};
     for (const std::string_view name : LIBRARY_NAMES) {
-        core::result<core::dynamic_library> loaded = core::dynamic_library::load(std::filesystem::path(name));
+        const std::filesystem::path library(name);
+        const core::result<void> admitted =
+          core::runtime_loading::admit(core::runtime_component::GRAPHICS_API_LOADER, library);
+        if (!admitted.has_value()) {
+            return core::make_error(rhi_error::DEVICE_CREATION_FAILED, admitted.get_error().message());
+        }
+        core::result<core::dynamic_library> loaded = core::dynamic_library::load(library);
         if (!loaded.has_value()) {
             if (!tried.empty()) {
                 tried.append(", ");

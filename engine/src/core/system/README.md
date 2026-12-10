@@ -1,14 +1,17 @@
 # core/system
 
 Operating-system services that the rest of the engine must not touch directly: child processes,
-shared libraries and a small RGBA8 image type with PNG support. Design: `docs/design/10_core.md`
-section 2.10. Target `conjure::core_system`; depends on `conjure::core_foundation` publicly and on
-`conjure::core_jobs` (the pipe reader threads) and `conjure::thirdparty::stb` privately.
+shared libraries, the runtime-loading gate and a small RGBA8 image type with PNG support. Design:
+`docs/design/10_core.md` section 2.10; the gate follows `docs/CONVENTIONS.md` section 9. Target
+`conjure::core_system`; depends on `conjure::core_foundation` publicly and on `conjure::core_jobs` (the pipe
+reader threads), `conjure::core_vfs` (the gate reads a component's bytes through it) and
+`conjure::thirdparty::stb` privately.
 
 | Header | Types | Purpose |
 |---|---|---|
 | `conjure/core/process.h` | `process`, `process_desc`, `process_result` | Spawn a program with an argument array (no shell), capture stdout/stderr, wait with an optional timeout, kill the whole process tree. `run()` blocks; `start()` / `is_running()` / `read_output()` / `wait()` drive it asynchronously. |
 | `conjure/core/dynamic_library.h` | `dynamic_library` | RAII `LoadLibraryExW` / `dlopen(RTLD_NOW \| RTLD_LOCAL)`, `symbol()` / `symbol_as<Fn>()`, `decorate_name("conjure_foo")` -> platform file name. |
+| `conjure/core/runtime_loading.h` | `runtime_component`, `runtime_component_listing`, `runtime_loading::` | The allowlist gate of runtime-loaded components (#222): the startup window, the export's listing (`set_listing`), the identity of a listed file (`file_identity`, FNV-1a 64 of its bytes) and `admit()`, which every loading site asks before it opens a component. Enforced by default in Distribution only. |
 | `conjure/core/image.h` | `image`, `rgba8` | Row-major RGBA8 pixels, `load_png` / `load_file` / `encode_png` / `save_png` (stb_image, stb_image_write), `flip_vertical`, `compare` (mean absolute difference for golden tests). |
 
 ## Layout
@@ -20,6 +23,7 @@ process_posix.cpp            posix_spawnp, pipes, own process group, one poll() 
 dynamic_library.cpp          construction, moves, decorate_name
 dynamic_library_windows.cpp  LoadLibraryExW / LoadLibraryW / GetProcAddress / FreeLibrary
 dynamic_library_posix.cpp    dlopen / dlsym / dlclose
+runtime_loading.cpp          startup window, listing, identity, admit()
 image.cpp                    pixel access and the PNG codec
 system_internal.{h,cpp}      description validation, timeout clamping, thread-safe output buffers,
                              reader completion latch, pipe_reader (the reader thread), path -> UTF-8
@@ -99,8 +103,14 @@ needs the operating system directly for a few of its modes.
 - An absolute path is loaded with `LoadLibraryExW(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
   LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`, so a plugin finds a dependency shipped next to it regardless
   of the engine's current directory (the current directory and `PATH` are not searched for
-  dependencies in that mode). Bare and relative names use `LoadLibraryW`'s default search. This
-  deviates from the spec's literal `LoadLibraryW`; see the report.
+  dependencies in that mode). A bare name is a system library and is loaded with
+  `LoadLibraryExW(LOAD_LIBRARY_SEARCH_SYSTEM32)`: never from the application directory, the current
+  directory or `PATH`, so a planted file of that name cannot stand in for the system's Vulkan loader
+  (#222). That holds only while nothing in the process loaded the name before: Windows returns a module
+  of that name that is already loaded, and GLFW and miniaudio load their libraries by bare name
+  themselves (`LoadLibraryA`, default search), which their runtime_components.json entries gate, not
+  this function. Relative names with a directory part use `LoadLibraryW`'s default search. This deviates from
+  the spec's literal `LoadLibraryW`; see the report.
 - `NOT_FOUND` when the file does not exist (Win32 `ERROR_MOD_NOT_FOUND` / `ERROR_FILE_NOT_FOUND`
   for a path that is absent; on POSIX by checking the path, and for a bare name only when the
   loader's "no such file" / "image not found" text is about the requested name itself:
@@ -114,6 +124,25 @@ needs the operating system directly for a few of its modes.
 - `decorate_name` leaves a name that already ends with the platform extension unchanged and
   inserts the prefix after the last path separator (`modules/conjure_foo` ->
   `modules/libconjure_foo.so`).
+
+### runtime_loading
+
+- The allowlist itself is `tools/portability/runtime_components.json` (linked from `docs/CONVENTIONS.md`
+  section 9); `runtime_component` names its entries in the same order and with the same names.
+- `admit(component, file)` succeeds when the gate is not enforced (Debug and Development by default).
+  Enforced (Distribution), it refuses with `PERMISSION_DENIED` once `close_startup_window()` has run,
+  when an installed listing does not name the component, and when the component lists files and
+  `file` is none of them (`std::filesystem::equivalent`, else equal absolute normal paths) or its
+  `file_identity()` differs from the recorded one. A listed system component (no file, identity
+  `"system"`) is admitted for no file, a bare name or a path outside the exported folder, never for a
+  file inside it (weakly canonical paths compared), and is checked by its loader after loading.
+- No listing installed (a run from sources) admits every component, as doc 19 D64 asks.
+- The window is open from process start until the first `close_startup_window()`. The application
+  opens it before startup step 1 and closes it after step 20 only when it runs as the runtime host
+  (the application.cpp hook, #222); other processes, the test executables among them, keep it open,
+  so a Distribution test run is not refused after its first application started.
+- `file_identity()` reads the file in 64 KiB chunks through `vfs::native_file_system` and returns
+  `fnv1a64:<16 hex digits>`.
 
 ### image
 
@@ -146,6 +175,8 @@ needs the operating system directly for a few of its modes.
   and `wait()` does so once its timeout has passed; without a timeout `wait()` waits for the last
   writer to go. When the operating system refuses the thread the process ends, like every
   `dedicated_thread` (`docs/CONVENTIONS.md` section 3).
+- `runtime_loading`: the window and the enforcement flag are atomics; the listing is replaced whole under
+  a mutex, and `admit()` copies the entries it needs before it hashes a file outside the lock.
 - `dynamic_library`: no shared state; the OS loader serialises loading. One instance is not meant
   to be used from several threads at once.
 - `image`: a value type; `stb_image`'s failure reason is a process-wide string, so a decode error
@@ -169,6 +200,9 @@ through `detail::started_pipe_reader_count()`, a process-wide count of the reade
 has started: a child with both pipes captured raises it by two on Windows and by one on POSIX, one
 captured pipe by one, an uncaptured child not at all, so a backend that drained a pipe on a thread
 of its own would come up short.
+`test_runtime_loading.cpp` turns the gate on with `runtime_loading::set_enforced(true)` in every case and
+restores the defaults when the case ends (`set_enforced(CONJURE_DISTRIBUTION)`, an open window, no listing);
+it loads `conjure_test_shared_library` as a listed file, so the identity check runs on a real library.
 
 ```
 python tools/build.py --build-dir build/core_system --target conjure_core_system_tests --test -R core_system

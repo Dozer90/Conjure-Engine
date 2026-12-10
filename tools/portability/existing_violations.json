@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "about": [
+    "Existing code that breaks the console-portability rules other than code loading (docs/CONVENTIONS.md section 9, #222),",
+    "listed explicitly and never extended: 'file_io', 'os_headers' and 'graphics_api' count the matching lines per file,",
+    "'unbudgeted' names the modules whose memory_budgets.json row states no budget. tools/check_portability.py fails on a",
+    "count above the listed one and on a listed count above the real one (lower it). Regenerate for review with",
+    "python tools/check_portability.py --write-existing; the diff must only shrink."
+  ],
+  "file_io": {
+    "engine/src/core/foundation/log.cpp": 3,
+    "engine/src/core/json/document.cpp": 1,
+    "engine/src/core/system/image.cpp": 2,
+    "engine/src/engine/application.cpp": 1,
+    "engine/src/engine/export_commands.cpp": 6,
+    "engine/src/engine/export_pipeline.cpp": 15,
+    "engine/src/engine/project.cpp": 3,
+    "engine/src/modules/module_manager.cpp": 12,
+    "engine/src/modules/shadow_copy.cpp": 15,
+    "engine/src/renderer/import/file_bytes.h": 1,
+    "engine/src/rhi/shader_library.cpp": 1,
+    "engine/src/scripting/hot_reload.cpp": 2
+  },
+  "os_headers": {
+    "engine/src/core/jobs/thread_name.cpp": 2,
+    "engine/src/engine/executable_path.cpp": 3
+  },
+  "graphics_api": {},
+  "unbudgeted": [
+    "assets",
+    "audio",
+    "bindings",
+    "core",
+    "ecs",
+    "engine",
+    "modules",
+    "physics",
+    "platform",
+    "renderer",
+    "rhi",
+    "scene",
+    "scripting"
+  ]
+}

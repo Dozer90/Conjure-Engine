@@ -36,6 +36,7 @@
 #include "conjure/core/assert.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/ecs_error.h"
@@ -58,6 +59,51 @@ using namespace conjure;
 using namespace conjure::engine;
 
 namespace {
+
+    /// <summary>
+    /// The runtime-loading startup window of one initialise() (docs/CONVENTIONS.md section 9, #222), for the
+    /// runtime host only (application_desc::runtimeLoadingGate): construction installs the export's listing (a
+    /// cooked project's runtime_components, an empty list when it has none; no listing for a run from sources)
+    /// and opens the window before startup step 1; destruction closes it, so it closes after step 20 on every
+    /// path out of initialise(). Without the gate it does nothing.
+    /// </summary>
+    class runtime_loading_window {
+        private:
+            bool mGated = false;
+
+        public:
+            explicit runtime_loading_window(const application_desc &desc);
+            ~runtime_loading_window();
+
+            runtime_loading_window(const runtime_loading_window &) = delete;
+            runtime_loading_window &operator=(const runtime_loading_window &) = delete;
+            runtime_loading_window(runtime_loading_window &&) = delete;
+            runtime_loading_window &operator=(runtime_loading_window &&) = delete;
+    };
+
+    runtime_loading_window::runtime_loading_window(const application_desc &desc) :
+        mGated(desc.runtimeLoadingGate) {
+        if (!mGated) {
+            return;
+        }
+        const engine::project *loaded = desc.project.has_value() ? &*desc.project : nullptr;
+        if (loaded != nullptr && loaded->description().cooked) {
+            // The listed files are relative to the exported folder, the project's root.
+            core::runtime_loading::set_listing(
+              loaded->root_directory(),
+              loaded->description().runtimeComponents.value_or(std::vector<core::runtime_component_listing>{})
+            );
+        } else {
+            core::runtime_loading::clear_listing();
+        }
+        core::runtime_loading::open_startup_window();
+    }
+
+    runtime_loading_window::~runtime_loading_window() {
+        if (mGated) {
+            core::runtime_loading::close_startup_window();
+        }
+    }
 
     /// <summary>
     /// A system name the scheduler refused because its phase already held it.
@@ -229,6 +275,8 @@ core::result<void> application::initialise() {
     mPendingFixedSteps = 0;
     mFixedStepsPending = false;
 
+    // Open from before step 1 until initialise() returns, after step 20 or a failed step (#222).
+    const runtime_loading_window loadingWindow(mDesc);
     const core::result<void> core = start_core();
     if (!core.has_value()) {
         stop_core();

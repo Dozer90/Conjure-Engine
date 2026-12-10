@@ -5,6 +5,7 @@
 #include "modules/shadow_copy.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/runtime_loading.h"
 
 #include <filesystem>
 #include <string>
@@ -77,6 +78,22 @@ result<modules::detail::opened_binary> conjure::modules::detail::open_module_bin
   u32 copyIndex
 ) {
     CONJURE_TRY(check_module_binary(manifest, binaryPath, desc));
+
+    // A native module is an entry of the runtime-loading allowlist (docs/CONVENTIONS.md section 9): enforced, it
+    // loads only at startup and only as a file the export lists, with the identity the export recorded. The original
+    // is checked, before a shadow copy is made of it, so with shadow copies on the identity is that of the file the
+    // copy is taken from, not of the copy that loads; only the editor makes shadow copies (modules_subsystem.cpp),
+    // and the runtime host of an export, where the gate is enforced, loads in place. The ABI and name checks below
+    // are its identity check after the load.
+    const result<void> admitted = runtime_loading::admit(runtime_component::GAME_MODULE, binaryPath);
+    if (!admitted.has_value()) {
+        return core::make_error(
+          module_error::BINARY_LOAD_FAILED,
+          "module '{}': {}",
+          manifest.name,
+          admitted.get_error().message()
+        );
+    }
 
     // The caller passes the instance folder whenever shadow copies are on: loading the original in place would
     // lock it on Windows, the failure shadow copies exist to prevent.

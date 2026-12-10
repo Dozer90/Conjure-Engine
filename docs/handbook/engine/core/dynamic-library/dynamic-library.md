@@ -82,7 +82,7 @@ class CONJURE_API dynamic_library
 <div class="function-declaration" id="function-load-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../result/result.html">result</a>&lt;<a href="dynamic-library.html">dynamic_library</a>&gt; load(
     <span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
 
-<p>Loads a library (LoadLibraryW / dlopen with <code>RTLD_NOW</code> | <code>RTLD_LOCAL</code>). A bare file name is resolved through the operating system&#x27;s library search path. Fails with <code>INVALID_ARGUMENT</code> for an empty path, <code>NOT_FOUND</code> when the file does not exist and <code>BACKEND_FAILURE</code> otherwise; the message carries the operating system&#x27;s error text.</p>
+<p>Loads a library (LoadLibraryExW / dlopen with <code>RTLD_NOW</code> | <code>RTLD_LOCAL</code>). A bare file name is a system library: Windows looks for it in the system directory only (never beside the executable, in the current directory or on PATH), POSIX through the dynamic linker&#x27;s search path (never the current directory). Code that loads a component at run time asks <code>runtime_loading::admit()</code> first (conjure/core/runtime_loading.h). Fails with <code>INVALID_ARGUMENT</code> for an empty path, <code>NOT_FOUND</code> when the file does not exist and <code>BACKEND_FAILURE</code> otherwise; the message carries the operating system&#x27;s error text.</p>
 
 #### `path` {#function-path}
 

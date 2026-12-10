@@ -271,7 +271,8 @@ namespace conjure::platform {
 
             /// <summary>
             /// Instance extensions Vulkan needs to present to this window; empty on the null backend
-            /// and when Vulkan is unavailable.
+            /// and when Vulkan is unavailable. Main thread only. On GLFW the first call loads the system's
+            /// Vulkan loader, so ask during startup, never mid-game (#222).
             /// </summary>
             [[nodiscard]] virtual std::span<const char *const> required_vulkan_instance_extensions() const noexcept = 0;
 

@@ -25,6 +25,12 @@ namespace conjure::engine {
         core::clock *clockOverride = nullptr;                   // tests inject core::manual_clock; null = steady clock
         std::vector<std::string> unrecognisedArguments = {};    // returned to the executable (--exec, --export)
         bool showHelp = false;
+        // The runtime host (conjure_runtime) sets it, nothing else: initialise() installs the export's
+        // runtime-component listing and opens the runtime-loading startup window before startup step 1, and
+        // closes it after step 20 whether startup succeeded or not, so under the gate (enforced in
+        // Distribution) nothing loads code after startup (docs/CONVENTIONS.md section 9, #222). Editors and
+        // tests leave it false and keep the window open.
+        bool runtimeLoadingGate = false;
 
         /// <summary>
         /// Performs the whole configuration merge: baseConfig, headless_defaults() when --headless is given

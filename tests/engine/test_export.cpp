@@ -12,6 +12,7 @@
 #include "conjure/core/json/value.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
@@ -730,6 +731,53 @@ TEST_SUITE("engine/export") {
         CONJURE_REQUIRE_OK(source);
         CHECK(source.value().description().rendering.gpuValidation == named);
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - the exported project.json lists the runtime components the game may load") {
+        // #222: the runtime loads only what the export lists (docs/CONVENTIONS.md section 9). This project renders
+        // on the null device and ships no module or managed code, so only system components are listed.
+        temp_directory directory("engine_export_runtime_components");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string extraJson = {};
+        std::vector<core::runtime_component> expected = {};
+        SUBCASE("a project that plays audio") {
+            extraJson = R"("rendering": {"backend": "null"})";
+            expected = {core::runtime_component::WINDOW_SYSTEM, core::runtime_component::AUDIO_BACKEND};
+        }
+        SUBCASE("a silent project") {
+            extraJson = R"("rendering": {"backend": "null"}, "audio": {"enabled": false})";
+            expected = {core::runtime_component::WINDOW_SYSTEM};
+        }
+        project loaded = engine_test::write_project(projectDir, "listed", {}, extraJson);
+        CHECK_FALSE(loaded.description().runtimeComponents.has_value());
+        {
+            application app(project_desc(loaded, 0));
+            CONJURE_REQUIRE_OK(app.initialise());
+            export_pipeline pipeline(app.context());
+            export_settings settings = {};
+            settings.outputDirectory = outputDir;
+            settings.buildNativeModule = false;
+            settings.publishManaged = false;
+            settings.copyRuntime = false;
+            CONJURE_REQUIRE_OK(pipeline.run(settings));
+            app.shutdown();
+        }
+
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        const auto &listed = exported.value().description().runtimeComponents;
+        REQUIRE(listed.has_value());
+        REQUIRE(listed->size() == expected.size());
+        for (usize index = 0; index < expected.size(); ++index) {
+            CHECK((*listed)[index].component == expected[index]);
+            CHECK((*listed)[index].file.empty());
+            CHECK((*listed)[index].identity == core::runtime_loading::SYSTEM_IDENTITY);
+        }
+        // The source project stays a project from sources: it lists nothing, so its runs load every component.
+        core::result<project> source = project::load(projectDir);
+        CONJURE_REQUIRE_OK(source);
+        CHECK_FALSE(source.value().description().runtimeComponents.has_value());
     }
 
     TEST_CASE("regression - code sweep W3-RS-L2 the exported project.json keeps the rendering defaults") {

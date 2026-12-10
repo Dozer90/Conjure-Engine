@@ -88,7 +88,8 @@ namespace conjure::platform::glfw {
             std::vector<monitor_info> mMonitors = {};
             std::vector<std::vector<video_mode>> mVideoModes = {};
             std::array<gamepad_slot, MAX_GAMEPADS> mGamepads = {};
-            std::span<const char *const> mVulkanExtensions = {};
+            mutable std::span<const char *const> mVulkanExtensions = {};   // asked on first use (lazy: #222)
+            mutable bool mVulkanExtensionsQueried = false;
             std::array<bool, static_cast<usize>(optional_feature::COUNT)> mFeatureWarned = {};
 
         public:

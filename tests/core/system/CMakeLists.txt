@@ -61,6 +61,7 @@ conjure_add_test_module(core_system
         test_file_lock.cpp
         test_image.cpp
         test_process.cpp
+        test_runtime_loading.cpp
     DEPS
         conjure::thirdparty::stb
 )

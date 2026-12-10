@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "about": [
+    "The allowlist of runtime-loaded components (docs/CONVENTIONS.md section 9, the owner's ruling of 2026-12-10, #222).",
+    "A Distribution build loads code at run time only from the entries below, each only at startup, only when the export",
+    "lists it and only after its identity check; nothing loads mid-game. A new need becomes a new entry by review, never an",
+    "exception. CONVENTIONS.md section 9 names every entry in its table and links this file; tools/check_portability.py",
+    "holds the code, the table and this file to each other."
+  ],
+  "shipped_code": {
+    "roots": ["engine/src/", "engine/include/", "runtime/src/"],
+    "not_shipped": [
+      "engine/src/editor/",
+      "engine/include/conjure/editor/",
+      "engine/src/renderer/imgui/",
+      "engine/include/conjure/renderer/imgui_renderer.h",
+      "engine/src/engine/imgui_layer.cpp",
+      "engine/include/conjure/engine/imgui_layer.h"
+    ],
+    "managed_roots": ["managed/Conjure.Managed/", "managed/Conjure.Bootstrap/"]
+  },
+  "loader": {
+    "about": "Every load goes through core::dynamic_library; only its backends call the operating system's loader.",
+    "files": [
+      "engine/src/core/system/dynamic_library_windows.cpp",
+      "engine/src/core/system/dynamic_library_posix.cpp"
+    ],
+    "gate_header": "engine/include/conjure/core/runtime_loading.h",
+    "gate_source": "engine/src/core/system/runtime_loading.cpp"
+  },
+  "entries": [
+    {
+      "name": "C# runtime",
+      "component": "csharp_runtime",
+      "loads": "the .NET host (hostfxr), and through it the .NET runtime and the game's managed assemblies",
+      "identity": "a self-contained export lists its hostfxr with its file identity; a framework-dependent one lists the installed runtime (system), whose identity is the hostfxr exports the host checks after loading",
+      "export": "listed when export step 3 published managed code",
+      "sites": [
+        {"file": "engine/src/scripting/hostfxr_runtime.cpp", "call": "dynamic_library::load", "gate": "admit"}
+      ],
+      "managed_sites": ["managed/Conjure.Managed/Runtime/GameAssemblyLoadContext.cs"]
+    },
+    {
+      "name": "Game module",
+      "component": "game_module",
+      "loads": "the native modules the export lists: the project's game module and the native modules it ships",
+      "identity": "the file identity the export recorded, then the module's ABI signature and name after loading",
+      "export": "each module binary export step 4 ships, with its file identity",
+      "sites": [
+        {"file": "engine/src/modules/module_loader.cpp", "call": "dynamic_library::load", "gate": "admit"}
+      ]
+    },
+    {
+      "name": "conjure_freetype",
+      "component": "freetype",
+      "loads": "FreeType, shipped only with games that draw DYNAMIC text (doc 19 D64); its loading site arrives with U1",
+      "identity": "the file identity the export recorded, then conjure_freetype_identity (interface version, interface hash, FreeType version)",
+      "export": "listed when the cook needs it (a DYNAMIC font family)",
+      "sites": []
+    },
+    {
+      "name": "Graphics API loader",
+      "component": "graphics_api_loader",
+      "loads": "the system's Vulkan loader, which the Vulkan rhi backend opens when it creates its device",
+      "libraries": ["vulkan-1.dll", "libvulkan.so.1", "libvulkan.so", "libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib"],
+      "identity": "a bare name, loaded from the system's libraries only, that exports vkGetInstanceProcAddr",
+      "export": "listed (system) when the project renders and does not ask for D3D12",
+      "sites": [
+        {"file": "engine/src/rhi/backends/vulkan/vulkan_loader.cpp", "call": "dynamic_library::load", "gate": "admit"}
+      ]
+    },
+    {
+      "name": "GLFW window-system libraries",
+      "component": "window_system",
+      "loads": "the operating-system libraries GLFW opens itself when the platform layer starts it (glfwInit) and, for a Vulkan surface, the system's Vulkan loader (glfwVulkanSupported); the lists cover Windows, Linux (X11 and Wayland) and macOS, and windows have no client API (GLFW_NO_API), so GLFW opens no OpenGL, EGL, GLX or OSMesa library",
+      "libraries": [
+        "user32.dll", "dinput8.dll", "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll", "xinput1_2.dll",
+        "xinput1_1.dll", "dwmapi.dll", "shcore.dll", "ntdll.dll", "vulkan-1.dll",
+        "libX11.so.6", "libX11-xcb.so.1", "libXcursor.so.1", "libXext.so.6", "libXi.so.6", "libXinerama.so.1",
+        "libXrandr.so.2", "libXrender.so.1", "libXxf86vm.so.1", "libxkbcommon.so.0", "libwayland-client.so.0",
+        "libwayland-cursor.so.0", "libwayland-egl.so.1", "libdecor-0.so.0", "libvulkan.so.1",
+        "libvulkan.1.dylib"
+      ],
+      "identity": "operating-system libraries GLFW opens by bare name through the system's default search (on Windows LoadLibraryA, whose search starts in the application directory; on macOS the Vulkan loader also from the app bundle's Contents/Frameworks), with no check of its own",
+      "export": "listed (system) in every export",
+      "sites": [
+        {"file": "engine/src/platform/glfw/glfw_context.cpp", "call": "glfwInit", "gate": "startup"},
+        {"file": "engine/src/platform/glfw/glfw_window.cpp", "call": "glfwVulkanSupported", "gate": "startup"},
+        {"file": "engine/src/platform/glfw/glfw_vulkan.cpp", "call": "glfwVulkanSupported", "gate": "startup"}
+      ]
+    },
+    {
+      "name": "miniaudio audio backends",
+      "component": "audio_backend",
+      "loads": "the operating-system audio libraries miniaudio opens itself when the audio backend creates its context (ma_context_init), trying the backends in its order (Windows: WASAPI, DirectSound, WinMM, JACK; Linux: PulseAudio, ALSA, JACK; macOS: Core Audio); the lists cover Windows, Linux and macOS",
+      "libraries": [
+        "kernel32.dll", "ole32.dll", "user32.dll", "advapi32.dll", "avrt.dll", "dsound.dll", "winmm.dll",
+        "libjack.dll", "libjack64.dll",
+        "libpulse.so", "libpulse.so.0", "libasound.so.2", "libasound.so", "libjack.so", "libjack.so.0",
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "/System/Library/Frameworks/CoreAudio.framework/CoreAudio",
+        "/System/Library/Frameworks/AudioUnit.framework/AudioUnit",
+        "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
+      ],
+      "identity": "operating-system libraries miniaudio opens by name through the system's default search (on Windows LoadLibraryA), or by absolute system path on macOS, with no check of its own",
+      "export": "listed (system) when the project plays audio",
+      "sites": [
+        {"file": "engine/src/audio/miniaudio_backend.cpp", "call": "ma_context_init", "gate": "startup"}
+      ]
+    }
+  ],
+  "third_party": {
+    "about": "Every dependency third_party/ declares (FetchContent_Declare), and whether its code loads other code at run time. A dependency that does names the allowlist entries it loads through.",
+    "dependencies": {
+      "stb": {"loads_code": false},
+      "cgltf": {"loads_code": false},
+      "miniaudio": {"loads_code": true, "entries": ["miniaudio audio backends"]},
+      "glm": {"loads_code": false},
+      "yyjson": {"loads_code": false},
+      "doctest": {"loads_code": false, "note": "tests only"},
+      "glfw": {"loads_code": true, "entries": ["GLFW window-system libraries"]},
+      "directx_headers": {"loads_code": false},
+      "vulkan_headers": {"loads_code": false, "note": "headers; the engine's own loader opens the Vulkan loader"},
+      "nvrhi": {"loads_code": false, "note": "the static Vulkan backend calls through the engine's dispatcher (vulkan_loader.cpp)"},
+      "glslang": {"loads_code": false, "note": "shader compilation at build time"},
+      "JoltPhysics": {"loads_code": false},
+      "imgui": {"loads_code": false, "note": "editor only"},
+      "imguizmo": {"loads_code": false, "note": "editor only"},
+      "font_inter": {"loads_code": false, "note": "font files"},
+      "font_fira_code": {"loads_code": false, "note": "font files"},
+      "font_fira_code_license": {"loads_code": false, "note": "licence text"},
+      "font_jetbrains_mono": {"loads_code": false, "note": "font files"},
+      "libjxl": {"loads_code": false},
+      "libjxl_highway": {"loads_code": false},
+      "libjxl_brotli": {"loads_code": false},
+      "libjxl_skcms": {"loads_code": false}
+    }
+  }
+}

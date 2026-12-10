@@ -6,7 +6,7 @@
 |---|---|
 | Name | Processes, libraries and images |
 | Module | Core |
-| `#include` | `conjure/core/dynamic_library.h`, `conjure/core/file_lock.h`, `conjure/core/image.h`, `conjure/core/process.h` |
+| `#include` | `conjure/core/dynamic_library.h`, `conjure/core/file_lock.h`, `conjure/core/image.h`, `conjure/core/process.h`, `conjure/core/runtime_loading.h` |
 | Handbook ↗ | [Core](../../handbook/engine/core.md) |
 
 <!-- doc-content:purpose:start -->
@@ -204,6 +204,11 @@ result<std::string> read_plugin_name(const std::filesystem::path &pluginDirector
 > the loader does **not** do this: link your plugin with an `$ORIGIN` run path (CMake
 > `BUILD_RPATH_USE_ORIGIN` / `INSTALL_RPATH "$ORIGIN"`) or give the dependency an `@loader_path` install
 > name so libraries shipped next to it are found.
+
+Engine code that loads a component at run time asks `runtime_loading::admit()` from
+`conjure/core/runtime_loading.h` before it calls `load()`, and loads nothing when the call refuses. Development
+and Debug builds admit everything; a Distribution build admits only the components its export lists, during
+startup and after their identity check, so a shipped game loads no code it did not ship with.
 
 ## Images
 

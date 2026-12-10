@@ -302,16 +302,6 @@ core::result<void> glfw_window::initialise(const window_desc &desc) {
         }
     }
 
-    // Only ask for the extension list when a loader exists: the query itself emits
-    // GLFW_API_UNAVAILABLE otherwise, which the error callback would log as an error.
-    if (glfwVulkanSupported() == GLFW_TRUE) {
-        u32 extensionCount = 0;
-        const char **extensions = glfwGetRequiredInstanceExtensions(&extensionCount);
-        if (extensions != nullptr) {
-            mVulkanExtensions = std::span<const char *const>(extensions, extensionCount);
-        }
-    }
-
     set_active_window(this);
     scan_joysticks();
     rebuild_monitors();
@@ -697,6 +687,21 @@ native_window_handle glfw_window::native_handle() const noexcept {
 }
 
 std::span<const char *const> glfw_window::required_vulkan_instance_extensions() const noexcept {
+    assert_main_thread("required_vulkan_instance_extensions");
+    // Asked on the first call, not at creation: glfwVulkanSupported() loads the system's Vulkan loader, which a
+    // window on another graphics API must never load (docs/CONVENTIONS.md section 9, #222). Only ask for the list
+    // when a loader exists: the query itself emits GLFW_API_UNAVAILABLE otherwise, which the error callback would
+    // log as an error.
+    if (!mVulkanExtensionsQueried) {
+        mVulkanExtensionsQueried = true;
+        if (glfwVulkanSupported() == GLFW_TRUE) {
+            u32 extensionCount = 0;
+            const char **extensions = glfwGetRequiredInstanceExtensions(&extensionCount);
+            if (extensions != nullptr) {
+                mVulkanExtensions = std::span<const char *const>(extensions, extensionCount);
+            }
+        }
+    }
     return mVulkanExtensions;
 }
 

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 using namespace conjure;
@@ -247,6 +248,28 @@ TEST_SUITE("core/dynamic_library") {
         CHECK(loaded->is_loaded());
         CHECK(loaded->path() == std::filesystem::path(name));
         CHECK(loaded->symbol(symbolName) != nullptr);
+    }
+
+    TEST_CASE("dynamic_library - a bare name is never loaded from the current directory") {
+        // A bare name is a system library (#222): Windows looks in the system directory only and dlopen never
+        // searches the current directory, so a file of that name planted where the game runs cannot stand in for
+        // it. The same file still loads by its path.
+        const testing::temp_directory directory("dynamic_library");
+        const std::filesystem::path planted = copy_to(LIBRARY_PATH, directory.path());
+        std::error_code failure = {};
+        const std::filesystem::path previous = std::filesystem::current_path(failure);
+        REQUIRE_FALSE(static_cast<bool>(failure));
+        std::filesystem::current_path(directory.path(), failure);
+        REQUIRE_FALSE(static_cast<bool>(failure));
+        const result<dynamic_library> loaded = dynamic_library::load(planted.filename());
+        std::filesystem::current_path(previous, failure);
+        REQUIRE_FALSE(static_cast<bool>(failure));
+
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(loaded.get_error().generic_code() == error_code::NOT_FOUND);
+        const result<dynamic_library> byPath = dynamic_library::load(planted);
+        REQUIRE(byPath.has_value());
+        CHECK(byPath->symbol("conjure_test_add") != nullptr);
     }
 
     TEST_CASE("dynamic_library - a bare name that no search path holds is NOT_FOUND") {

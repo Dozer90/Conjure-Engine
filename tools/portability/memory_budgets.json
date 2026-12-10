@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "about": [
+    "Explicit memory budgets (docs/CONVENTIONS.md section 9, #222): one row per engine module (CONJURE_ENGINE_MODULES",
+    "in engine/CMakeLists.txt, the editor aside). A row states what the module may allocate ('budget') and the test or CI",
+    "check that holds it ('checked_by'). A row without a budget is an existing violation, listed by name in",
+    "existing_violations.json 'unbudgeted'; a new module states its budget when it lands. tools/check_portability.py",
+    "checks the table."
+  ],
+  "subsystems": [
+    {"module": "core", "budget": null, "checked_by": null},
+    {"module": "ecs", "budget": null, "checked_by": null},
+    {"module": "platform", "budget": null, "checked_by": null},
+    {"module": "rhi", "budget": null, "checked_by": null},
+    {"module": "assets", "budget": null, "checked_by": null},
+    {"module": "audio", "budget": null, "checked_by": null},
+    {"module": "modules", "budget": null, "checked_by": null},
+    {"module": "scene", "budget": null, "checked_by": null},
+    {"module": "renderer", "budget": null, "checked_by": null},
+    {"module": "physics", "budget": null, "checked_by": null},
+    {"module": "scripting", "budget": null, "checked_by": null},
+    {"module": "engine", "budget": null, "checked_by": null},
+    {"module": "bindings", "budget": null, "checked_by": null}
+  ]
+}

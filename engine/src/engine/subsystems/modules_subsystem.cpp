@@ -12,6 +12,7 @@
 #include "conjure/engine/project.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/modules/module_error.h"
 #include "conjure/modules/module_manifest.h"
 
@@ -154,7 +155,10 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
         ++mDiscovered;
     }
 
-    // The project's manifests: the game module and the search paths.
+    // The project's manifests: the game module and the search paths. Under the runtime-loading gate
+    // (docs/CONVENTIONS.md section 9, enforced in Distribution) only those load: native modules come from the
+    // export's list, so nothing is discovered in the configured search paths or among the engine plugins.
+    const bool discovers = !core::runtime_loading::is_enforced();
     mRequired = config.modules.required;
     if (context.project != nullptr) {
         for (const project_module_entry &entry : context.project->module_manifests()) {
@@ -186,7 +190,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
                 }
             }
         }
-    } else {
+    } else if (discovers) {
         for (const std::filesystem::path &searchPath : config.modules.searchPaths) {
             if (!searchPath.is_absolute()) {
                 continue;
@@ -206,7 +210,7 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     }
 
     // Engine plugins next to the executable.
-    if (config.modules.enginePlugins && !mServices->engineDirectory.empty()) {
+    if (discovers && config.modules.enginePlugins && !mServices->engineDirectory.empty()) {
         const std::filesystem::path plugins = mServices->engineDirectory / "plugins";
         std::error_code ignored = {};
         if (std::filesystem::is_directory(plugins, ignored)) {
@@ -220,6 +224,17 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
                   found.get_error().to_string()
                 );
             }
+        }
+    }
+
+    // Said only when the gate skipped something there was: a plugins folder beside the executable or search paths.
+    if (!discovers) {
+        std::error_code ignored = {};
+        const bool skipsPlugins = config.modules.enginePlugins && !mServices->engineDirectory.empty()
+          && std::filesystem::is_directory(mServices->engineDirectory / "plugins", ignored);
+        const bool skipsSearchPaths = context.project == nullptr && !config.modules.searchPaths.empty();
+        if (skipsPlugins || skipsSearchPaths) {
+            CONJURE_LOG_INFO(LOG_ENGINE, "modules: no plugin discovery under the runtime-loading gate");
         }
     }
 

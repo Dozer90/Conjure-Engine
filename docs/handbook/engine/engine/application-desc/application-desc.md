@@ -34,6 +34,7 @@ struct CONJURE_API application_desc
 <tr><td>public</td><td><code class="signature">clock<wbr>Override</code></td><td><code class="signature"><a href="../../core/clock/clock.html">core::clock</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">config</code></td><td><code class="signature"><a href="../engine-config/engine-config.html">engine_config</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">project</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="../project/project.html">engine::<wbr>project</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">runtime<wbr>Loading<wbr>Gate</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">showHelp</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">unrecognised<wbr>Arguments</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

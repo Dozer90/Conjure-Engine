@@ -1,7 +1,10 @@
-# core/system - child processes, shared libraries, cross-process file locks and RGBA8 images (PNG through stb).
+# core/system - child processes, shared libraries, the runtime-loading gate, cross-process file locks and RGBA8
+# images (PNG through stb).
 #
 # Links core/jobs privately: the pipe readers of a child process are jobs::dedicated_threads, so this
-# area creates no std::thread of its own (docs/design/10_core.md C2 and C4).
+# area creates no std::thread of its own (docs/design/10_core.md C2 and C4). Links core/vfs privately: the
+# runtime-loading gate reads a component's bytes for its identity through a native file system
+# (docs/CONVENTIONS.md section 9: file IO goes through core::vfs).
 #
 # The platform backends are selected here rather than with preprocessor guards so each file is a
 # plain translation unit of one operating system.
@@ -11,6 +14,7 @@ set(CONJURE_CORE_SYSTEM_SOURCES
     file_lock.cpp
     image.cpp
     process.cpp
+    runtime_loading.cpp
     system_internal.cpp
     system_internal.h
 )
@@ -39,11 +43,13 @@ conjure_add_core_area(system
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/file_lock.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/image.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/process.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/core/runtime_loading.h
     SOURCES
         ${CONJURE_CORE_SYSTEM_SOURCES}
     PUBLIC_DEPS
         conjure::core_foundation
     PRIVATE_DEPS
         conjure::core_jobs
+        conjure::core_vfs
         conjure::thirdparty::stb
 )

@@ -11,7 +11,10 @@
 
 // Shared libraries (DLL / .so / .dylib) loaded at runtime, used for engine modules and plugins.
 //
-//   CONJURE_TRY_ASSIGN(dynamic_library plugin, dynamic_library::load(dynamic_library::decorate_name("conjure_foo")));
+// A plugin loads by absolute path (a bare name is a system library, looked for in the system's libraries only):
+//
+//   const std::filesystem::path file = engineDirectory / dynamic_library::decorate_name("conjure_foo");
+//   CONJURE_TRY_ASSIGN(dynamic_library plugin, dynamic_library::load(file));
 //   auto create = plugin.symbol_as<module_desc *(*)()>("conjure_create_module");
 
 namespace conjure::core {
@@ -37,8 +40,11 @@ namespace conjure::core {
 
         public:
             /// <summary>
-            /// Loads a library (LoadLibraryW / dlopen with RTLD_NOW | RTLD_LOCAL). A bare file
-            /// name is resolved through the operating system's library search path. Fails with
+            /// Loads a library (LoadLibraryExW / dlopen with RTLD_NOW | RTLD_LOCAL). A bare file
+            /// name is a system library: Windows looks for it in the system directory only (never
+            /// beside the executable, in the current directory or on PATH), POSIX through the dynamic
+            /// linker's search path (never the current directory). Code that loads a component
+            /// at run time asks runtime_loading::admit() first (conjure/core/runtime_loading.h). Fails with
             /// INVALID_ARGUMENT for an empty path, NOT_FOUND when the file does not exist and
             /// BACKEND_FAILURE otherwise; the message carries the operating system's error text.
             /// </summary>
