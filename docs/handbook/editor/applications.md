@@ -160,7 +160,14 @@ cleared at `play.start` and after `play.stop`, never saved. `play.persist`, `pla
   its subtree), a `COMPONENT` pin the `FIELD` pins inside it, and a `FIELD` pin the `FIELD` pins below its path. A
   pin a wider one covers changes nothing, and a wider pin replaces the narrower ones. A pin on an entity created
   during play is promoted to `ENTITY`, and a `FIELD` pin inside a component added during play to `COMPONENT`, because
-  the value would otherwise have nowhere to land after the restore.
+  the value would otherwise have nowhere to land after the restore. `persist_covers(entry, entity, component,
+  pointer)` asks the same rule of one pin and one place of its own entity (`component` "" is the entity as a whole,
+  `pointer` "" all of the component): the hierarchy's unpinned-change dot checks each place the play edit log holds
+  with it, and walks the tree itself for an ancestor's `children` pin.
+- **Counting.** `play_controller::pins_added()` counts the `pin()` calls that added an entry, over every play
+  session: the Inspector's pins, Alt + left click, entity pins and the protocol's `play.persist` alike. A request an
+  existing pin covers, an unpin and the clearing at `play.start` do not move it. The workspace brings the Persist
+  panel forward when it grows.
 - **Stopping.** `play_controller::stop(play_stop_mode)` applies the pins with `APPLY_PINS` (`play.stop`,
   `editor.quit {saveChanges}`, a module detach) and discards them with `DISCARD_PINS` (the shutdown and the
   `project.open` restart, which throw the scene away). With `APPLY_PINS`, `persist_list::capture` reads the pinned
@@ -184,6 +191,14 @@ left, up to `play_edit_log::MAX_PLACES` (4096) places. `changed_by(entry)` answe
 holds what the edit left, `GAME` when it holds something else or when no command changed it and it differs from the
 snapshot of `play.start`, and `NONE` when nothing changed it. The controller clears the log at `play.start` and
 `play.stop`.
+
+`entity.set_transform` is recorded member by member: each member of the local transform it changed (`/position`,
+`/rotation`, `/scale`, the inverse's previous transform against the result's `local`) is a place of its own, and the
+whole transform is the place only when no member changed or the result has no `local` object (a step of a batch). A
+gizmo drag's `component.set_many` sets only the members the drag changed, so a pin on one member is changed by a drag
+only when the drag changed that member. `places_version()` moves when the log gains a place it did not hold, never
+for a later edit of a place it holds, and once when `clear()` forgets any place; it never goes back during the log's
+lifetime, so the hierarchy's cache, which rebuilds when it moves, never sees one number in two play sessions.
 
 **Runtime state.** A running script's `started` flag (`OnStart` was attempted) and `created` flag (`OnCreate`
 returned this session) are the state of the script runtime, not values play changed, and a play snapshot never

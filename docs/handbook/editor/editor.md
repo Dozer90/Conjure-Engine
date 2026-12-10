@@ -315,10 +315,12 @@ A theme is data: `conjure/editor/theme.h` parses a `.conjure-theme.json` with ev
 path (a member that fails keeps the base theme's value, so the result is always complete; unknown members are
 refused), serialises every member, and validates the readability rules with the private `core/theme_colour_math`
 (WCAG luminance and contrast, CIELAB, CIEDE2000), which also holds `pull_back_mix`, the step-down search behind
-`readable_mix`, the derived optional roles and the kit's disabled tokens. The six built-ins are the files
-`core/themes/*.conjure-theme.json`; `core/themes/embed_builtin_themes.cmake` writes them into
-`builtin_theme_data.cpp` in the build tree at build time, and `builtin_themes()` parses them once, thread-safely, with
-Midnight first as the base the others fall back to.
+`readable_mix`, the derived optional roles and the kit's disabled tokens. The 15 built-ins are the files
+`core/themes/*.conjure-theme.json`: Midnight, Autumn, Deep Ocean, Aurora, Synthwave and High contrast, then nine
+simple dark variations of Midnight, each with its own accent (Emerald, Citrine, Amethyst, Ruby, Tangerine, Teal,
+Rose, Sky and Graphite). `core/themes/embed_builtin_themes.cmake` writes them into `builtin_theme_data.cpp` in the
+build tree at build time, and `builtin_themes()` parses them once, thread-safely, in that order, with Midnight first
+as the base the others fall back to.
 
 `theme_library` (`conjure/editor/theme_library.h`) lists the built-ins and the user themes of `<user config>/themes`,
 each with its problems (one that cannot be read, parsed or validated, or that takes a name already taken, is listed

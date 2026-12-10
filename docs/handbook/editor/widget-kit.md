@@ -72,7 +72,7 @@ whole-archived into `conjure_shared`, so the editor and every loaded module shar
 | Core | `tokens.cpp`, `layout.cpp`, `record.cpp`, `paint.cpp`, `widget.cpp`, `input.cpp`, `kit_context.cpp`, `stock_style.cpp`, `edit_session.{h,cpp}`, `widget_look.{h,cpp}`, `shaded_line.{h,cpp}` | `widget_look.h` holds the state rules the widgets share; `shaded_line.h` draws a line in two literal colours mixed along it (the Scene view's fading grid) |
 | Widgets | `controls.cpp`, `fields.cpp`, `containers.cpp`, `popups.cpp`, `views.cpp`, `tree_view.cpp`, `list_view.cpp`, `table_view.cpp`, `grid_view.cpp`, `view_frame.{h,cpp}`, `colour_picker.cpp`, `gradient_stops.cpp` | `view_frame.h` is what the data views share: the scrolling child window, the list clipper, and the row look |
 | Catalogue | `catalogue.cpp` | one description per widget, as constant data |
-| Icons | `icon_svg.cpp`, `icons.cpp`, `icons/<name>.svg`, `icons/embed_builtin_icons.cmake`, `builtin_icon_data.h` | the 32 built-in icons are embedded at build time into `generated/builtin_icon_data.cpp` in the build tree |
+| Icons | `icon_svg.cpp`, `icons.cpp`, `icon_fill.{h,cpp}`, `icons/<name>.svg`, `icons/embed_builtin_icons.cmake`, `builtin_icon_data.h` | the 46 built-in icons are embedded at build time into `generated/builtin_icon_data.cpp` in the build tree; `icon_fill.h` plans the fill of shapes with holes |
 | Typography | `typography.{h,cpp}` and `text/` | private; `typography.h` is the contract between the kit core and the font code |
 | Test-engine hooks | `imgui_test_hooks.cpp`, `item_probe.h` | the archive `conjure_editor_kit_hooks` |
 
@@ -92,12 +92,12 @@ current while the workspace draws (`kit::current_kit_scope`) and brackets that d
 `tokens.h` includes ImGui. The scale is `kit_scale(fonts.size, uiScale)`: `kit_font_size(fonts.size)` over
 `KIT_BASE_FONT_SIZE` (13) times the UI scale, clamped to `MIN_KIT_SCALE` (0.25) to `MAX_KIT_SCALE` (6). The tokens
 and the typography share that clamp, so the kit's text never parts from the sizes measured around it, and a theme
-whose `fonts.size` is not a positive finite number draws at the mockup's sizes.
+whose `fonts.size` is not a positive finite number draws at the metrics' base sizes.
 
 | Kind | Enumeration | Resolved as |
 |---|---|---|
 | Colour token | `colour_token` | the theme's 30 colour roles, the status text (`chrome.status.text`), the derived states, and the fixed constants (`AXIS_X_COLOUR` `#ef5b4f`, `AXIS_Y_COLOUR` `#4fcf6a`, `AXIS_Z_COLOUR` `#4c8dff`, the two axis text colours, and the online dot) |
-| Metric | `metric` | the mockup's sizes at 100 %, times the scale and rounded to whole pixels (`LINE_WIDTH` and `OVERLINE` at least one pixel); radii times `metrics.rounding / MOCKUP_ROUNDING` times the scale, unrounded |
+| Metric | `metric` | each size's base value at 100 % (`metric_base_value()`), times the scale and rounded to whole pixels (`LINE_WIDTH` and `OVERLINE` at least one pixel); radii times `metrics.rounding / MOCKUP_ROUNDING` times the scale, unrounded |
 | Type role | `type_role` | one of the ten text styles, described in [Typography](#typography) |
 | Fill token | `fill_token` | the chrome fills: title, toolbar, status, and the Scene view's backdrop |
 
@@ -213,15 +213,24 @@ made without a kit context or a window draws nothing.
 
 Icons are vector drawings in a strict SVG subset, parsed once, flattened once per pixel size into a mesh, and copied
 into a draw list with an offset and a colour. `conjure/editor/kit/icons.h` declares the parser, `icon_registry` and
-the limits; `icon_svg.cpp` holds the scanner and the parser, and `icons.cpp` the flattening, the meshing, and the
-cache. `kit_context` owns the editor's registry (`kit_context::icons()`) with the 32 built-ins registered, and
-`painter::icon` draws through it.
+the limits; `icon_svg.cpp` holds the scanner and the parser, `icons.cpp` the flattening, the meshing, and the cache,
+and the private `icon_fill.{h,cpp}` the plan for a fill with holes. `kit_context` owns the editor's registry
+(`kit_context::icons()`) with the 46 built-ins registered, and `painter::icon` draws through it.
+
+The built-ins are named by where they serve: `tool.*` (the toolbar's Select, Move, Rotate, and Scale, and
+`tool.rect`), `space.global` and `space.local` (the toolbar's space toggle), `snap.magnet` (Snap) and `snap.grid`,
+`play.*` (the play group), `view.*` (the Scene view's options strip: `view.2d`, `view.orthographic`, `view.shading`
+and `view.shading.occlusion`, `view.grid`, `view.bounds`, `view.physics`, `view.gizmos`, `view.info`, and
+`view.focus`), `persist.pin` and `persist.pin.outline`, `action.*` (`action.more` is the Inspector's settings
+button), and the `entity.*`, `component.*`, `tab.*`, `history.*`, and `window.*` icons, `check.tick`,
+`chevron.down`, and `search` of the rows, tabs, and chrome.
 
 **Parsing.** `parse_icon_svg(text)` is a strict scanner: attributes are quoted, entities and text content are refused,
 and comments and an XML declaration are skipped. The root is `<svg viewBox="x y w h">`; the elements are `path`
 (every command, arcs converted to cubics), `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, and `g`, whose
-`transform` may only translate and scale. `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`,
-`stroke-dasharray`, `fill-opacity`, and `stroke-opacity` are inherited as SVG inherits them. `opacity` multiplies into
+`transform` may only translate and scale. `fill`, `fill-rule` (`nonzero` or `evenodd`, `icon_element::fillRule`),
+`stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `fill-opacity`, and
+`stroke-opacity` are inherited as SVG inherits them. `opacity` multiplies into
 the fill and stroke opacity of the element and its descendants instead of compositing the group, so overlapping
 shapes show darker where they overlap. A paint is `none`, `currentColor` (the colour the widget passes), `var(--name)`
 (a colour token by its theme spelling) or a literal `#rrggbb`. Anything else is refused and reported by its element
@@ -238,6 +247,7 @@ The limits keep a hostile file from exhausting the parser or the mesher:
 | `ICON_VIEW_BOX_MIN_SIZE`, `ICON_VIEW_BOX_MAX_EXTENT` | 0.001, 1e6 | the viewBox's size and extent |
 | `ICON_MAX_PIXEL_SIZE` | 1024 | the drawn size; a larger or non-positive size draws nothing |
 | `ICON_MAX_MESH_POINTS`, `ICON_MAX_MESH_VERTICES` | 4096, 32768 | one mesh at one size |
+| `ICON_FILL_WORK_BUDGET` (private, `icon_fill.h`) | 4,194,304 (4 Mi) | the hole work of one mesh at one size, all its shapes together |
 | `ICON_MAX_DASHES` | 1024 | dashes on one subpath; more strokes it solid |
 
 Every point of a shape must lie inside the viewBox grown by its longer side on each side. A shape with a stroke may
@@ -251,8 +261,7 @@ neither filled nor stroked, as SVG draws it; one whose segments go nowhere, such
 
 **Meshing.** The flattened shapes are drawn once, in white with the opacity as alpha, into a scratch `ImDrawList` on
 the target list's shared data, with ImGui's own anti-aliased fills (`AddConcavePolyFilled`, each subpath first made
-clockwise by its signed area, as ImGui's fringe expects) and strokes (`AddPolyline`). Holes and even-odd fills are
-not supported: a filled subpath is one simple polygon.
+clockwise by its signed area, as ImGui's fringe expects) and strokes (`AddPolyline`).
 
 - Joins are miters within SVG's initial miter limit of 4, a real bevel beyond it or for `bevel`, and a bevel plus a
   disc for `round` where the corner differs from the miter by more than the tolerance. A stroke that turns back on
@@ -265,13 +274,36 @@ not supported: a filled subpath is one simple polygon.
   the tolerance from the circle, never fewer than 12, rounded up to a multiple of four so the disc reaches its radius
   on both axes, and at most 512. The radius is at least half a pixel, because ImGui drops a smaller circle.
 
+**Fill rules and holes.** A filled element's subpaths form one region under its fill rule, `NONZERO` (SVG's initial
+value) or `EVENODD`, so holes work by either rule and either winding. An element with at most one ring (a subpath of
+three or more points), or with several rings and no hole, is filled subpath by subpath through ImGui's concave fill,
+as above. Otherwise `plan_fill` (`icon_fill.h`) plans it:
+
+1. If two rings cross, or one crosses itself (a shared vertex or a collinear touching edge is no crossing), the
+   element is drawn as the union of its subpaths, each on its own.
+2. Each ring's parent is the smallest ring holding a point just inside it. The winding just inside and outside each
+   ring follows from its ancestors' directions, and the rule says which side is filled; a ring with the same state
+   on both sides is no boundary and is dropped.
+3. A boundary filled inside is an outer, and one filled outside is a hole of its nearest boundary ancestor. Outers
+   without holes are still filled through ImGui's concave fill. Each outer with holes has its holes, by their largest
+   x, bridged to a vertex of the outer they can see to their right, and the bridged polygon is cut into triangles by
+   ear clipping, which tests only reflex vertices against each ear.
+4. The triangles are written in ImGui's own layout for an anti-aliased fill, with a fringe outside the outer ring and
+   into each hole; the bridges repeat indices and get no fringe.
+
+Every unit of that work (a segment pair the crossing check tests, a containment test or an edge its winding test
+walks, a vertex a bridge search or an ear test tests) is counted against one budget per mesh, one icon at one pixel
+size with all its elements together: `ICON_FILL_WORK_BUDGET`. Past the budget, or with no ear left to cut, the plan
+is refused and so is the icon at that size.
+
 **The cache and drawing.** `icon_registry::draw` keeps the vertices, indices, and one run per paint for each icon and
 pixel size. A draw copies them with a whole-pixel offset and the run's colour times each vertex's coverage:
 `currentColor` takes the caller's colour, tokens and literals their own, and `icon_tint::CALLER` gives every run the
 caller's colour (a disabled widget's content). The mesh holds atlas coordinates, so it is rebuilt when the draw
 list's atlas changes, and `kit_context::apply_theme` drops every mesh when the scale changes. A mesh over the point or
-vertex limit is cached as refused and draws a crossed box in the error token with one WARN each time it is built. A
-name with no icon draws the same crossed box and warns once per name.
+vertex limit, or whose holes pass the work budget or cannot be cut into triangles, is cached as refused and draws a
+crossed box in the error token with one WARN each time it is built. A name with no icon draws the same crossed box
+and warns once per name.
 
 ### Typography
 
@@ -481,7 +513,11 @@ keyboard focused.
   and `nan`. A keyboard tweak (Space, then the arrows) is a
   drag, and Enter during it opens the text edit as the same transaction. A number field with `joinedLeft` paints its
   frame inside `shared_edge_clip`, so the control on its left (the toolbar's Snap button) keeps their shared column.
-  The colour swatch opens the colour picker.
+  A vector field's components abut (`GAP_VECTOR` is 0), each a number field joined to its 15 px axis tag
+  (`AXIS_TAG_WIDTH`), so an inspector's 219 px values slot gives three 58 px fields; `vector_field_props::persisted`
+  marks the components a pin keeps one by one. An asset slot's field shows `asset_slot_props::display` at rest (the
+  inspector passes the asset's file name), or the value itself when the display is empty, as a reference field does,
+  and an edit edits the value, never the display. The colour swatch opens the colour picker.
 - **Colour editors** (`conjure/editor/kit/colour_picker.h`): the colour picker edits 8-bit sRGB colours and float
   channels, past 1 where a field allows HDR, with a drag on its area or strips as one edit that Escape cancels; the
   gradient stop editor edits the Theme editor's chrome fills, two to four stops of a linear fill and two to three of
@@ -497,11 +533,20 @@ keyboard focused.
   window as `<spacers>###<registry name>` in the chrome font, so ImGui's docking keeps its behaviour while the kit
   paints every tab, header, and overline at the end of the workspace draw.
 - **Property containers.** A `property_grid` holds `property_section`s, which hold `property_row`s and
-  `property_group`s. A `property_row` arranges the change dot, the label, the values, and the pin
-  (`arrange_property_row`), is the layout host for the widgets placed in its values, and takes its row marks from
-  `row_marks`. `property_row_props` holds `label`, `hint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`,
-  `mixed` and `wrapLabel`. With `wrapLabel`, a label its slot would cut wraps between words onto lines of its own, as
-  many as it needs, so it reads whole; the row grows to fit and its value stays on the first line.
+  `property_group`s. A `property_row` arranges a status column, the label, and the values (`arrange_property_row`:
+  `ICON_STATUS`, the label slot, and the rest, `GAP_ROW` apart; 11, 78, and 219 px in a 340 px inspector), is the
+  layout host for the widgets placed in its values, and takes its row marks from `row_marks`. The status column is on
+  every row, in edit and in play, so every label starts at the same x, and no row keeps a pin slot at its end. It
+  shows the row's pin while `row_marks::pin` is not `OFF` (the filled `persist.pin` for `PINNED` or `COVERED`, the
+  outline `persist.pin.outline` for `PARTIAL`; a `COVERED` pin is passive), otherwise the play change dot when
+  `changedByPlay`, otherwise nothing. An Alt + left click on a row whose marks are `pinnable` pins it: the row claims
+  the left button in its constructor, before its values are submitted, so they start no edit, drag, or popup, and
+  `pin_pressed()` reports the click with `alt_pin_at()` giving its point (a vector's component is found from it). A
+  `property_group` does the same for a whole struct or list without toggling. A section's header shows its pin at its
+  right edge while the grid has `property_grid_props::pinColumn` (pins exist: play). `property_row_props` holds
+  `label`, `hint`, `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`. With
+  `wrapLabel`, a label its slot would cut wraps between words onto lines of its own, as many as it needs, so it reads
+  whole; the row grows to fit and its value stays on the first line.
 - **Popups** (`conjure/editor/kit/popups.h`, `popups.cpp`): the menu bar, menus and submenus, menu items, context
   menus, popup menus, the popup list, modal dialogs, and the tooltip. They live on ImGui's popup stack and keep its
   keyboard navigation, menu-bar hopping, aim triangle, and Escape handling, while the kit alone draws them. Keys hash
@@ -512,8 +557,11 @@ keyboard focused.
 - **Data views** (`conjure/editor/kit/views.h`): the tree view, grid view, list view, table view, and empty state. A
   view opens a scrolling child window and submits only the rows ImGui's list clipper shows; the caller owns the
   data, draws the rows the view asks for by index, and applies the events the view reports. A keyed tree keys its rows
-  by the caller's identity, so a drag or rename follows its row when rows above it change. Every view scrolls under
-  the kit's overlay scrollbar, and steady frames allocate nothing.
+  by the caller's identity, so a drag or rename follows its row when rows above it change. A `tree_row`'s trailing
+  parts, from the row's end inwards, are the 6 px change dot, the 11 px pin (`pinned`, `persist.pin` in persist), a
+  count, and a badge (`arrange_tree_row`); with `markers` the dot's and the pin's columns are kept even when empty,
+  so a tree's pins and dots line up down its rows (the Hierarchy in play). Every view scrolls under the kit's overlay
+  scrollbar, and steady frames allocate nothing.
 - **Input** (`conjure/editor/kit/input.h`): the pointer and the keyboard as the current frame sees them, for surfaces
   that read more than a `widget_scope` reports, such as the Scene view's camera drags. `leave_input_to_engine()` gives
   the next frame's events to the engine; `kit::shortcut` claims a key route.
@@ -530,11 +578,11 @@ keyboard focused.
 
 `widget_gallery_panel` (`ui/panels/widget_gallery_panel.cpp`, registry name `widget_gallery`) is a built-in panel in
 `conjure_editor_ui`, closed by default and opened from Window > Widget gallery. It shows every widget of the kit in
-every state the kit derives, in the current theme, so states that the mockup does not draw can be reviewed. It draws
+every state the kit derives, in the current theme, so each state can be reviewed in each theme. It draws
 with the kit alone inside a `stock_canary_scope`, and draws nothing without a current kit context.
 
-- A theme row switches the active theme between the six built-ins by sending `editor.theme.set` through the
-  dispatcher, as the Theme editor's Set active does.
+- A theme row's dropdown opens a menu of every built-in theme, the shown one checked; a row switches the active theme
+  by sending `editor.theme.set` through the dispatcher, as the Theme editor's Set active does.
 - Each section is a table with a row per widget or variant and a column per state: rest, hovered, held, focused and
   disabled. The rest column holds live widgets; the hovered, held, and focused columns use a `state_preview_scope` and
   the disabled column a `disabled_scope`.
@@ -646,29 +694,32 @@ live, how they run headless, and how they are labelled is described in
 says what each part of the kit is held to.
 
 - **Pure code.** `test_tokens.cpp` checks the derived states of every built-in theme and of user themes at their
-  limits, and the sizes at 100, 125, 150, and 200 %; `test_layout.cpp` checks the row arrangements against the
-  mockup's numbers (the inspector's property row at 340 px gives 6, 78, 198, and 20); `test_icons.cpp` parses the SVG
-  subset and every refusal by its path; `test_record.cpp` checks the frame record and its allocation gate;
+  limits, and the sizes at 100, 125, 150, and 200 %; `test_layout.cpp` checks `row_layout` and its track lists;
+  `test_containers.cpp` holds `arrange_property_row` to the inspector's row at 340 px (11, 78, and 219 px at x 10,
+  27, and 111); `test_icons.cpp` parses the SVG subset and every refusal by its path, and fills holes under both fill
+  rules; `test_record.cpp` checks the frame record and its allocation gate;
   `test_catalogue.cpp` reads the public headers to hold the catalogue to the widgets' declarations.
 - **Headless frames.** `tests/editor/kit/support/kit_test_support.h` gives a `kit_test_frame` (an ImGui context, a
   current kit context with a theme applied, one window per frame), `kit_probe_scope` (the stock-item counter's probe),
   draw probes over a draw list (`count_vertices`, `vertex_bounds`, `canary_vertices`), `rasterise_last_frame`, which
   rasterises the frame with `soft_raster`, and keyboard input. The widget, container, popup, and view cases measure
-  against the mockup's sizes, drive states through the pointer and the keyboard, check `edit_result` sequences, read
-  painted pixels back for exact edges, and require steady frames without allocations, no canary vertex, and no stock
-  item.
+  against the metrics' base sizes, drive states through the pointer and the keyboard, check `edit_result` sequences,
+  read painted pixels back for exact edges, and require steady frames without allocations, no canary vertex, and no
+  stock item.
 - **Typography.** `tests/editor/kit/text/` covers the private font code. `ligature_test_font` builds a TrueType font
   with `GDEF` and `GSUB` from the public specification, so a case can compose damaged or hostile tables, and
   `bundled_font_support` reads the bundled fonts next to the test executable. `test_typography.cpp` checks every
   role's face, weight, size, and line height, shaped runs against plain ones, and each step the texture limit takes;
   `test_ligature_atlas.cpp` checks `predict_packing` against ImGui's own build.
 - **Conformance.** The cases tagged `[kit_conformance]` sweep every widget family, panel, menu, dialog, and the dock
-  chrome for canary ink and stock items in six themes at 100 and 150 %, and include the stock colour table's cases and
-  the reverse pass; see [Conformance](../development/testing-and-benchmarks.md#conformance).
-- **Goldens.** The `[kit_visual]` cases render every Widget gallery section and the default layout on the CPU and
-  compare them with lossless JPEG XL references in `tests/editor/data/kit_golden/`. Running them, reading their
-  failures, regenerating the references, and building review triptychs with `tools/kit_triptych.py` are described in
-  [Widget kit goldens](../development/testing-and-benchmarks.md#widget-kit-goldens).
+  chrome for canary ink and stock items in all 15 built-in themes at 100 and 150 %, and include the stock colour
+  table's cases and the reverse pass; see [Conformance](../development/testing-and-benchmarks.md#conformance).
+- **Goldens.** The `[kit_visual]` cases render every Widget gallery section and the default layout on the CPU in the
+  six original themes at 100 and 150 % and compare them with lossless JPEG XL references in
+  `tests/editor/data/kit_golden/`. Each default-layout render is written to the test output twice from one capture:
+  `render.png`, masked as it is compared, and `review.png` beside it, unmasked, which shows what the editor really
+  draws and is the image reviewed and approved. Running them, reading their failures, and regenerating the
+  references are described in [Widget kit goldens](../development/testing-and-benchmarks.md#widget-kit-goldens).
 
 ```
 ctest -L kit_conformance

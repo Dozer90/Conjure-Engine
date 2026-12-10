@@ -132,6 +132,18 @@ keeps its place. The built-in panels, in the Window menu's order:
 | Themes | `theme_editor` | no | the Theme editor |
 | Widget gallery | `widget_gallery` | no | every kit widget in every state, described in [The Widget gallery](widget-kit.md#the-widget-gallery) |
 
+**The Inspector** (`inspector_panel`) draws, top to bottom, the entity block, the Entity section, a section per
+component and Add component. The entity block's header row holds the enabled checkbox, the name field, the entity
+pin while playing or paused, and the settings button (`action.more`, named "Inspector settings"), whose menu holds
+one check item, Advanced (`advanced()`, `set_advanced`): panel state, off at every launch, never saved and not on the
+protocol. A prefab instance's root shows the prefab banner under the row; the guid is not shown there. The Entity
+section, open by default and styled as a component's, edits the entity's layer as its Layer row, an enum field of the
+project's layer names (`layer_name`: "Layer 3" where the table names none), through `component.set` or
+`component.add`; in Advanced it adds the read-only Guid row and the entity's parent link, prefab instance and prefab
+link, each a group of its fields without pins. The entity's own components are never drawn as sections of their
+own. Outside Advanced an asset reference's slot shows the asset's file name at rest and its guid while it is edited
+(the drawers' `asset_name_fn`, passed as `kit::asset_slot_props::display`); in Advanced it shows the guid.
+
 Module panels join the same registry. A `kit_panel_desc` panel is registered as `<module>.<name>` and draws with the
 kit through its panel's shell; a legacy `panel_desc` panel receives the raw ImGui context and draws in the kit's
 `COMPAT` look. When a module comes, goes or reloads, the workspace removes every module panel's descriptor and
@@ -158,26 +170,32 @@ A frame of `editor_workspace::draw` with a project open runs in this order:
 1. load the layout if the layer has not (a workspace drawn without a layer), consume a layout reset, and build the
    default layout when it is due;
 2. submit the dockspace, inside a `kit::dockspace_scope`, under a fixed id;
-3. draw the menu bar, the toolbar and the status bar; the toolbar's pinned list may bring the Inspector forward and
-   send it to a pin;
+3. draw the menu bar with its title area, the toolbar and the status bar;
 4. handle the global shortcuts;
 5. draw the panels by index, never by iterator, because a panel may open another one while it draws;
-6. take a scene the Assets panel asked to open through the unsaved-changes question, hide the panels the Window menu
-   closed, and settle the default layout's front tabs;
+6. take a scene the Assets panel asked to open through the unsaved-changes question, take the Persist panel's go-to
+   request (the Inspector is brought forward and sent to the pin), bring the Persist panel forward when a pin was
+   added, hide the panels the Window menu closed, and settle the default layout's front tabs and the panel being
+   brought forward;
 7. draw the tab's context menu, Save scene as, the dialogs and the project trust question;
 8. paint the dock chrome over every tab bar ImGui laid out this frame, and retire the tabs of panels hidden in it;
 9. write the layout when a default was just built, or when ImGui reports a change (`io.WantSaveIniSettings`).
 
 **Menus and shortcuts.** The menu bar holds File, Edit, Assets, Entity, Play, Window and Help, drawn with
-`kit::menu_bar`, `kit::menu` and `kit::menu_item`. A menu's or item's key is its label, so ids are the ones ImGui's
-`BeginMenu` and `MenuItem` give the same labels, and tests activate items by id. A disabled kit item never presses,
-not even through `ActivateItemByID`, and a menu whose items are all disabled shows its title disabled. Edit >
-Preferences holds Themes, which opens the Theme editor, and Code ligatures, which sends `editor.preferences.set`
-from the UI client. The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) are `kit::shortcut`s on ImGui's
-global route, submitted every frame so the route stays claimed. A modal popup does not block a global route, so the
-shortcuts wait while a workspace dialog, Save scene as or the trust question is up. `play_action(state, hasScene)`
-in `editor_workspace_menus.cpp` is the one rule for Play: `play.start` while editing with a scene, `play.resume`
-while paused, and nothing while playing; F5, the Play menu and the toolbar's Play button follow it.
+`kit::menu_bar`, `kit::menu` and `kit::menu_item`, then its title area: the project's name in muted text, "/" in
+faint and the scene's file name in strong (without its folders or `assets://`; the scene's own name while it has no
+file, "Untitled" while that is empty too), passive kit labels keyed `TITLE_PROJECT_KEY`, `TITLE_DIVIDER_KEY` and
+`TITLE_SCENE_KEY` in the frame record. Without a scene the title area shows the project's name alone. A menu's or
+item's key is its label, so ids are the ones ImGui's `BeginMenu` and `MenuItem` give the same labels, and tests
+activate items by id. A disabled kit item never presses, not even through `ActivateItemByID`, and a menu whose items
+are all disabled shows its title disabled. Edit > Preferences holds Themes, which opens the Theme editor, and Code
+ligatures, which sends `editor.preferences.set` from the UI client. The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S,
+F5, Shift+F5) are `kit::shortcut`s on ImGui's global route, submitted every frame so the route stays claimed. A modal
+popup does not block a global route, so the shortcuts wait while a workspace dialog, Save scene as or the trust
+question is up. `play_action(state, hasScene)` in `editor_workspace_menus.cpp` is the one rule for Play:
+`play.start` while editing with a scene, `play.resume` while paused, and nothing while playing; F5 and the Play
+menu's Play follow it. The toolbar's Play/Pause toggle does the same while editing or paused, and while playing it is
+Pause (`play.pause`).
 
 **Script and prefab items.** After a separator, Assets ends with New script... (every build, with a project) and
 Compile scripts (a build with the scripting module, with a project, `scripts/Game.csproj` present, and no compile
@@ -214,29 +232,42 @@ two `support::tracked_command`s, which `poll_script_requests` takes once per fra
 - What an answer opens (a message or Script errors) waits while another workspace dialog, Save scene as, or the
   trust question is up, and they open one at a time.
 
-**Unsaved changes.** Opening a project or a scene, New scene, Quit and closing the window ask first while the scene
-has unsaved changes: Save, Discard or Cancel. The workspace holds a `pending_action` meanwhile and performs it after
-the answer. Saving while playing sends `play.stop` first, because saving is an editing-state command and the scene
-to keep is the edited one with the pins applied; a scene without a file goes through Save scene as, which carries
-the pending action.
+**Unsaved changes.** While the open scene has unsaved changes (`editor_context::scene_dirty`), the title area shows
+a 7 px dot in the play tone after the scene's name, with the tooltip "Unsaved changes" and no text beside it
+(`TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator: the status bar does not show the scene.
+Opening a project or a scene, New scene, Quit and closing the window ask first while the scene has unsaved changes:
+Save, Discard or Cancel. The workspace holds a `pending_action` meanwhile and performs it after the answer. Saving
+while playing sends `play.stop` first, because saving is an editing-state command and the scene to keep is the edited
+one with the pins applied; a scene without a file goes through Save scene as, which carries the pending action.
 
 **The toolbar and the status bar** are fixed bars, not dock nodes: each opens a `kit::viewport_bar` (a borderless
 window across the main viewport that reserves its strip of the work area from the next frame on) inside a
 `kit::stock_canary_scope` and fills it with a kit strip. `toolbar_panel::height()` is the main strip plus its line
 (41 px at 100 %) and `status_bar::height()` is 24 px at 100 %; both are 0 without a current kit context.
 
-- The toolbar holds, left to right, the gizmo tools, Pivot, Snap with its step field, a spacer, the play group and
-  the Persist pill, a second spacer, and Layout. The equal spacers centre the play group between Snap and Layout.
-  The tools, Pivot and Snap drive the Scene panel's gizmo, which the workspace passes in, and are disabled without
-  that panel. Snap's step field sets `joinedLeft`, so Snap draws the column they share. Step sends `play.step` without
-  a count. Layout opens a menu with Reset layout (`editor.layout.reset`). Undo and Redo live in the Edit menu and on
-  Ctrl+Z and Ctrl+Y only, and no text repeats the play state: the lit play controls show it.
-- The status bar's segments are the AI state, the scene and its unsaved mark, the pins (only while playing or paused
-  with something pinned), the AI port and its clients led by the online dot, the build, backend and GPU, and the
-  frame rate. The AI state is "Ready" while the AI port listens and no agent is connected and "Connected" while one
-  is, from `protocol_server::agent_count()`: TCP and stdio clients, counted once their `session.hello` passed where a
-  token is required, never the in-process AI session panel. While the port is off and no agent is connected, neither
-  AI segment exists. The texts are rebuilt into the same strings every frame, so steady frames allocate nothing.
+- The toolbar holds, left to right, the gizmo tools (Select, Move, Rotate, Scale), the space toggle, Snap joined to
+  its step field, a spacer, the play group (Play/Pause, Stop, Step), a second spacer, and Layout. The equal spacers
+  centre the play group between Snap and Layout. The tools, the space toggle and Snap drive the Scene panel's gizmo,
+  which the workspace passes in, and show the gizmo's defaults, disabled, without that panel. Select
+  (`gizmo_operation::SELECT`) draws no handles and starts no drag, so the Scene view only picks; the universal gizmo
+  (`UNIVERSAL`) has no button and is reachable from code alone. The space toggle is one icon button at
+  `ICON_XLARGE` (18 px), never lit: the globe (`space.global`) in global space and the cube (`space.local`) in local
+  space, a click switching to the other. Snap is an icon-only button, the magnet (`snap.magnet`), lit in the accent
+  while snapping is on; its step field sets `joinedLeft`, so Snap draws the column they share, is disabled while
+  snapping is off, and edits the step of the gizmo's current tool (Select snaps with the translate step).
+- Play/Pause is one toggle: Play while editing (`play.start`, disabled without a scene), Pause while playing
+  (`play.pause`), and lit while paused, when it resumes the game (`play.resume`). Stop sends `play.stop`. Step pauses
+  a running game first (`play.pause`, which is synchronous) and then sends `play.step` without a count. Layout opens
+  a menu with Reset layout (`editor.layout.reset`). Undo and Redo live in the Edit menu and on Ctrl+Z and Ctrl+Y only,
+  no text repeats the play state (the lit play controls show it), and the pins of a play session are the Persist
+  panel's, not a toolbar control's.
+- The status bar shows no state text, no scene and no pins. Its leading segment, the AI port after the online dot,
+  exists only while an AI transport is open: "AI port 47820" while the TCP port listens, "AI stdio" while a stdio
+  agent is connected without it, then ", 1 client" or ", N clients" from `protocol_server::agent_count()` (TCP and
+  stdio clients, counted once their `session.hello` passed where a token is required, never the in-process AI
+  session panel). Otherwise nothing leads. The build, backend and GPU (`Debug · D3D12 · <adapter>`, with `no GPU`
+  in place of an unknown adapter) and the frame rate over the last `FPS_FRAMES` (60) frames, in `MONO_SMALL`, trail
+  from the right. The texts are rebuilt into the same strings every frame, so steady frames allocate nothing.
 
 **The layout file.** The layout is kept in `project://.conjure/editor_layout.ini` (`LAYOUT_FILE`), read with
 `LoadIniSettingsFromMemory` and written with `SaveIniSettingsToMemory` and the virtual file system's
@@ -307,14 +338,31 @@ nothing drew, by design. Grid, Bounds and Physics are the editor's own overlays,
 alone and never into the renderer's debug draw, so the Game view, screenshots and exported games never show them;
 `ui/scene_overlays` computes their geometry as pure functions of matrices, cameras and rectangles.
 
+**The options strip.** The 32 px strip above the picture (`draw_options_strip`) holds icon controls 24 px tall and
+no text; each control's accessible name is its tooltip. From the left: 2D (`view.set_mode`), Orthographic
+(`view.set_camera`, locked on in 2D), Shaded, a spacer, the Grid, Bounds, Physics, Gizmos and Info toggles of
+`editor_context::debug_draw_flags` (`view.debug_draw`), a separator, and Focus (`view.focus`, F). Shaded is an icon
+button with a dropdown arrow whose menu chooses Lit or Ambient occlusion through `view.set_debug_view`; it shows
+`view.shading` while the view is lit and `view.shading.occlusion`, in the accent tone, while Ambient occlusion is on.
+The flags live in memory only, never on disk. Info is off by default; on, it shows the stats card (the play
+session's frame and time, the frame's CPU time, the GPU time of this view's passes where a GPU timed them and the
+draw calls the renderer recorded for it, the scene's sprites and entities) and the cursor chip (the world point under
+the pointer and, in 2D, the view's zoom). The card's line saying that Bounds or Physics left shapes out shows with
+Info off too, alone on the card, so a missing shape is never silent.
+
 The overlays stack in the options strip's order. The Grid lies under the scene. Over the picture, the bounds (muted, a
 selected entity's in the accent) come first and the colliders over them, so a collider as large as its entity's bounds
 stays visible where the two lines meet. The frame of an orthographic game camera (while Gizmos is on) and the
-selection outline follow, all clipped to the picture, inside the play border while playing. The gizmo is drawn next;
-over a gizmo handle the panel submits no input surface, because ImGuizmo starts a drag only when no item is hovered,
-and the wheel, F and the camera drags stay the panel's. A camera drag keeps the input surface from its press to its
-release, and a gizmo drag keeps the operation it began with. `update()` ends a gizmo drag whose window was not drawn
-in the last frame, so a switched tab cannot leave the undo transaction open.
+selection outline follow, all clipped to the picture, inside the play outline while playing. The camera's frame is
+labelled with the camera's name alone (its entity's name, else its short guid; `format_camera_label`), placed once
+the other overlays have claimed their room so that none covers another. The gizmo is drawn next; over a gizmo handle
+the panel submits no input surface, because ImGuizmo starts a drag only when no item is hovered, and the wheel, F and
+the camera drags stay the panel's. A camera drag keeps the input surface from its press to its release, and a gizmo
+drag keeps the operation it began with. `update()` ends a gizmo drag whose window was not drawn in the last frame, so
+a switched tab cannot leave the undo transaction open. The view-axes disc, the stats card and the cursor chip claim
+the picture's room in that order (`scene_overlay`). While playing or paused, the play outline, 2 px of the play
+colour around the picture, is stroked last in the picture's own clip, so it stays closed on all four sides over the
+marks, the gizmo's handles and every overlay. No banner marks play: the outline does.
 
 **The Game picture** is drawn over black, the colour of game pixels nothing was drawn into, with the play border
 while playing or paused, and without a scene or an enabled camera the panel shows an empty state that says why.
@@ -332,29 +380,54 @@ applier sets to the theme's panel colour, behind the panels.
 
 Play-mode persist is owned by `play_controller` and its `persist_list` (see [Applications](applications.md)). The UI
 works on `play_controller` directly as the UI client (0): `pin`, `unpin`, `persisted()`, `snapshot_component_json`,
-`marker_version()`, `simulation_frame()`, `changed_by` and `last_persist_report()`. Pins are UI state, not commands,
-so the inspector and the Persist panel never send them through the dispatcher and never move the scene revision.
-The toolbar's pill, the status bar and the Persist panel all count the same list.
+`marker_version()`, `pins_added()`, `simulation_frame()`, `changed_by` and `last_persist_report()`. Pins are UI
+state, not commands, so the inspector and the Persist panel never send them through the dispatcher and never move the
+scene revision. The Persist panel's tab badge counts the pins; no toolbar control or status bar segment shows them.
 
-- **The Inspector** shows the pins through the kit's row marks while playing or paused: a pin on the Entity button
-  (its menu pins with children, unpins the entity or everything on it), one on each component's header beside a
-  "changed in play" dot, and one on each field's row, which also shows a change dot when play changed the value and
-  the persisted mark when a pin keeps it. The dots compare the live component with `snapshot_component_json` through
-  `same_as_edited` and `changed_from_edited`, for the selected entity only, collapsed components included. A running
-  script's `started` and `created` flags are runtime state and never count, and a script field its edited form leaves
-  out compares with the class default from the script runtime. The results are cached until the scene revision,
-  `marker_version()` or `simulation_frame()` moves: a running game changes values without a command, so the key moves
-  every simulated frame, and a paused session reads nothing until a command or a pin.
-- **The Hierarchy** marks rows `PINNED` for an entity a pin names and `TOUCHED` for one an editor command changed
-  during play. `hierarchy_cache` rebuilds its rows when `marker_version()` moves, so it never diffs the scene.
-- **The Persist panel** (`ui/panels/persist_panel`) lists every pin in a `kit::table_view`: the entity, what the pin
-  keeps in the inspector's names, the value when play started and now (`before_summary`, `value_summary`), who changed
-  it last in play (`changed_by_text` of `play_controller::changed_by`, read from the play edit log) and an unpin
-  button. Unpin all sits in its tool row. While editing it shows what the last stop did with the pins
-  (`last_persist_report()`) until the next `play.start`.
-- **The toolbar's Persist pill** opens the pinned list under it, one row per pin; a row selects its entity with
-  `selection.set` from the UI client, brings the Inspector forward and sends it to the pin (`reveal_pin`), which opens
-  the section, scrolls to the row and lights it.
+- **The Inspector** shows the pins through the kit's row marks while playing or paused: the entity pin in the entity
+  block's header row (an icon-only button named by its state; its menu pins with children, unpins the entity or
+  everything on it), a pin at the right edge of each component's header beside a "changed in play" dot, and on each
+  field's row a leading status column, which shows the row's pin while anything in the row is pinned and otherwise a
+  change dot when play changed the value. The persisted mark shows on the values a pin keeps. A row nothing pins
+  shows no pin: an Alt + left click on a row pins the whole value or, again, unpins it, and on one component of a
+  plain vector (Position's Y) pins that component alone (`transform.position.y`, through
+  `property_field::component`), whose field then shows the persisted mark by itself
+  (`property_field_marks::persistedComponents`). The Entity section's header pin keeps the entity's own settings: a
+  component pin each for its name, layer, prefab instance and prefab link. The dots compare the live component with
+  `snapshot_component_json` through `same_as_edited` and `changed_from_edited`, for the selected entity only,
+  collapsed components included. A running script's `started` and `created` flags are runtime state and never count,
+  and a script field its edited form leaves out compares with the class default from the script runtime. The results
+  are cached until the scene revision, `marker_version()` or `simulation_frame()` moves: a running game changes
+  values without a command, so the key moves every simulated frame, and a paused session reads nothing until a
+  command or a pin.
+- **The Hierarchy** keeps two marker columns at the right edge of every row in play, filled or not, so they line up
+  down the tree (`kit::tree_row::markers`): the change dot at the edge and the pin just left of it, the child count
+  left of both. No text names a pin. The pin shows while a pin names the entity (`PINNED`), and the dot while an
+  editor command changed the entity (`TOUCHED`) and some change the play edit log holds for it is kept by no pin
+  (`UNPINNED_CHANGE`, decided with `persist_covers`; an ancestor's entity pin with children keeps its whole subtree),
+  so the dot goes out once every change is pinned. A change the running game made without a command marks nothing.
+  Resting on the columns explains them: "Pinned: kept when play stops", "Changed in play, not pinned" (both lines
+  when both show), or "Changed in play, every change pinned". `hierarchy_cache` rebuilds its rows when
+  `marker_version()` or the edit log's `places_version()` moves, never for a repeat of a place already logged, so it
+  never diffs the scene. A gizmo drag sends only the transform members it changed (`transform.position`,
+  `transform.rotation`, `transform.scale`), so pinning the rotation a rotate drag changed leaves nothing of the drag
+  unpinned.
+- **The Persist panel** (`ui/panels/persist_panel`) lists every pin in a selectable `kit::table_view`: the entity,
+  what the pin keeps in the inspector's names, the value when play started and now (`before_summary`,
+  `value_summary`), who changed it last in play (`changed_by_text` of `play_controller::changed_by`, read from the
+  play edit log) and an unpin button. Unpin all sits in its tool row, and the tab's badge counts the pins in the
+  persist tone. A row's click or activation (a double click, or Enter on the row the keyboard is on) selects its
+  entity with `selection.set` from the UI client; the workspace then takes the go-to request
+  (`take_go_to_request`), brings the Inspector forward with the focus (`show_panel`) and sends it to the pin
+  (`inspector_panel::reveal_pin`), which opens the section and the groups on the way, scrolls to the row and lights
+  it in the persist tone. A pin whose entity was destroyed in play goes nowhere. The rows of the primary selection's
+  entity draw selected, and a row's unpin takes its own click without pressing the row. While editing the panel shows
+  what the last stop did with the pins (`last_persist_report()`) until the next `play.start`.
+- **A new pin** brings the Persist panel forward. While playing or paused, when `play_controller::pins_added()` has
+  grown since the last frame (a pin that added an entry: from the Inspector, an Alt + left click, the entity pin or
+  the protocol's `play.persist`), the workspace calls `bring_forward`: the panel opens if it was closed and its tab
+  is selected in its dock node without taking the focus. The focus moves with the tab only when the focused window
+  shares that node, as a click on the tab would move it, and a floating panel is put in front of the others.
 
 ### Themes in the UI
 
@@ -448,8 +521,10 @@ without the engine's `imgui_layer`; the folders and labels are described in
 | `module_test_support.h` | a static module with a kit panel, a legacy panel, a kit icon and a kit drawer |
 
 `test_editor_workspace.cpp` draws the workspace in a `ui_kit` frame, as the layer brackets it, and sweeps every menu
-and dialog for canary ink and stock items in six themes at 100 and 150 %. `test_default_layout.cpp` builds the default
-layout over the Grid Sweeper fixture and compares it with the mockup's structural references.
+and dialog for canary ink and stock items in all 15 built-in themes at 100 and 150 %. `test_default_layout.cpp`
+builds the default layout over the Grid Sweeper fixture, sweeps its panels for canary ink and stock items in all 15
+built-in themes at 100 and 150 %, and compares its frame record, in the six original themes, with the structural
+references in `tests/editor/data/kit_layout/`, which were captured from the reviewed and approved editor.
 `test_theme_applier.cpp` drives the UI scale with `editor_ui_scale_for`, the texture limit with a null device
 created with a smaller `maxTextureDimension2d`, and the font folders with `set_font_folders`.
 
