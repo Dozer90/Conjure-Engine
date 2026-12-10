@@ -1645,7 +1645,8 @@ backend write never executes frontend behaviour" (`proposal_v0.2.md:218`) holds 
 
 ```cpp
 // engine/src/engine/subsystems/ui_subsystem.cpp
-void ui_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+core::result<void> ui_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+    CONJURE_UNUSED(context);
     ecs::system_desc publish = {};
     publish.name = core::string_id(SYSTEM_PUBLISH);            // "engine.ui_publish"
     publish.phase = ecs::system_phase::SYNC;
@@ -1653,6 +1654,7 @@ void ui_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &c
     publish.before.push_back(core::string_id("engine.render_sync"));
     publish.before.push_back(core::string_id("engine.audio_sync"));
     publish.run = [this](ecs::system_context &) { mRuntime->publish(); };
+    CONJURE_TRY(scheduler.add_system(std::move(publish)));
 
     // engine.ui_update reads scene::render_world_transform for anchors (13.6), so it declares that access; it
     // re-projects only chunks changed since systemContext.since_version() (10.10).
@@ -1662,11 +1664,19 @@ void ui_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &c
     update.flags = ecs::system_flags::EXCLUSIVE | ecs::system_flags::RUNS_WHILE_PAUSED;   // UI scripts run here (9.10)
     update.after.push_back(core::string_id(SYSTEM_PUBLISH));
     update.before.push_back(core::string_id("engine.audio_sync"));
+    CONJURE_TRY(scheduler.add_system(std::move(update)));
 
     // engine.ui_extract: EXTRACT, MAIN_THREAD | RUNS_WHILE_PAUSED, writes mServices->extractTarget->uiLists.
     // From U6 it also writes uiPanels and the panel quads, ordered after engine.render_extract (13.6.6).
+    CONJURE_TRY(scheduler.add_system(describe_extract()));
+    return core::result<void>::success();
 }
 ```
+
+`register_systems` returns the scheduler's error unchanged, as every subsystem does since the code sweep's F078
+(amended 2026-12-10; `engine/include/conjure/engine/engine_subsystem.h`): an error stops startup, `initialise()`
+answers `SCHEDULER_CONFLICT` naming the subsystem and unwinds every started subsystem, so the engine never runs
+with part of the UI's systems.
 
 The flags of `engine.ui_publish` and `engine.ui_extract` follow `engine.render_sync` and `engine.render_extract`
 (`main:engine/src/engine/subsystems/renderer_subsystem.cpp:216-223,289-309`). `engine.ui_update` is `EXCLUSIVE`, as the
