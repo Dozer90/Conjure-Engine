@@ -217,20 +217,12 @@ core::result<void> scripting_subsystem::post_startup(engine_context &context) {
     return core::result<void>::success();
 }
 
-void scripting_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+core::result<void> scripting_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
     CONJURE_UNUSED(context);
     if (mServices->scripting == nullptr || !mInitialised) {
-        return;
+        return core::result<void>::success();
     }
-    const core::result<void> registered =
-      scripting::register_script_systems(scheduler, *mServices->scripting, mServices->scriptReload.get());
-    if (!registered.has_value()) {
-        CONJURE_LOG_ERROR(
-          LOG_ENGINE,
-          "scripting: systems could not be registered: {}",
-          registered.get_error().to_string()
-        );
-    }
+    return scripting::register_script_systems(scheduler, *mServices->scripting, mServices->scriptReload.get());
 }
 
 void scripting_subsystem::begin_frame(engine_context &context) {

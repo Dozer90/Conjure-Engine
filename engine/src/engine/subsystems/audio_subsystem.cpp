@@ -99,10 +99,10 @@ core::result<void> audio_subsystem::startup(engine_context &context) {
     return core::result<void>::success();
 }
 
-void audio_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+core::result<void> audio_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
     CONJURE_UNUSED(context);
     if (mServices->audio == nullptr) {
-        return;
+        return core::result<void>::success();
     }
 
     using listener = const audio::audio_listener;
@@ -115,10 +115,7 @@ void audio_subsystem::register_systems(ecs::scheduler &scheduler, engine_context
       }
     );
     sync.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
-    core::result<ecs::system_id> added = scheduler.add_system(std::move(sync));
-    if (!added.has_value()) {
-        CONJURE_LOG_ERROR(LOG_ENGINE, "audio: {} could not be added: {}", SYSTEM_SYNC, added.get_error().to_string());
-    }
+    CONJURE_TRY(scheduler.add_system(std::move(sync)));
 
     ecs::system_desc finish = ecs::make_system<audio::audio_source>(
       core::string_id::intern(SYSTEM_FINISH_ONE_SHOTS),
@@ -129,15 +126,7 @@ void audio_subsystem::register_systems(ecs::scheduler &scheduler, engine_context
     );
     finish.flags = ecs::system_flags::MAIN_THREAD;
     finish.before.push_back(core::string_id::intern("scene.destroy_pending"));
-    added = scheduler.add_system(std::move(finish));
-    if (!added.has_value()) {
-        CONJURE_LOG_ERROR(
-          LOG_ENGINE,
-          "audio: {} could not be added: {}",
-          SYSTEM_FINISH_ONE_SHOTS,
-          added.get_error().to_string()
-        );
-    }
+    CONJURE_TRY(scheduler.add_system(std::move(finish)));
 
     // A source that goes takes its voice with it. REMOVED fires for a removed component and for every
     // component of a destroyed entity (world::clear and a scene unload included), before the data is gone.
@@ -151,6 +140,7 @@ void audio_subsystem::register_systems(ecs::scheduler &scheduler, engine_context
           }
         ));
     }
+    return core::result<void>::success();
 }
 
 void audio_subsystem::begin_frame(engine_context &context) {

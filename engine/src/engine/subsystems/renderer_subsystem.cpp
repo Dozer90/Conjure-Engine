@@ -383,7 +383,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     return core::result<void>::success();
 }
 
-void renderer_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+core::result<void> renderer_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
     CONJURE_UNUSED(context);
     ecs::system_desc bounds = ecs::make_system<const renderer::mesh_renderer_component, scene::local_bounds>(
       core::string_id::intern(SYSTEM_BOUNDS),
@@ -393,17 +393,9 @@ void renderer_subsystem::register_systems(ecs::scheduler &scheduler, engine_cont
       }
     );
     bounds.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
-    core::result<ecs::system_id> boundsAdded = scheduler.add_system(std::move(bounds));
-    if (!boundsAdded.has_value()) {
-        CONJURE_LOG_ERROR(
-          LOG_ENGINE,
-          "renderer: {} could not be added: {}",
-          SYSTEM_BOUNDS,
-          boundsAdded.get_error().to_string()
-        );
-    }
+    CONJURE_TRY(scheduler.add_system(std::move(bounds)));
     if (mServices->renderer == nullptr) {
-        return;
+        return core::result<void>::success();
     }
 
     ecs::system_desc sync = ecs::make_system<const renderer::mesh_renderer_component>(
@@ -414,25 +406,9 @@ void renderer_subsystem::register_systems(ecs::scheduler &scheduler, engine_cont
       }
     );
     sync.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
-    core::result<ecs::system_id> added = scheduler.add_system(std::move(sync));
-    if (!added.has_value()) {
-        CONJURE_LOG_ERROR(
-          LOG_ENGINE,
-          "renderer: {} could not be added: {}",
-          SYSTEM_SYNC,
-          added.get_error().to_string()
-        );
-    }
-
-    added = scheduler.add_system(describe_extract());
-    if (!added.has_value()) {
-        CONJURE_LOG_ERROR(
-          LOG_ENGINE,
-          "renderer: {} could not be added: {}",
-          SYSTEM_EXTRACT,
-          added.get_error().to_string()
-        );
-    }
+    CONJURE_TRY(scheduler.add_system(std::move(sync)));
+    CONJURE_TRY(scheduler.add_system(describe_extract()));
+    return core::result<void>::success();
 }
 
 void renderer_subsystem::begin_frame(engine_context &context) {

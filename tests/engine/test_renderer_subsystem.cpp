@@ -353,7 +353,7 @@ namespace {
                 schedulerDesc.parallelSystems = false;
                 schedulerDesc.parallelChunks = false;
                 ecs::scheduler scheduler(world, nullptr, schedulerDesc);
-                subsystem->register_systems(scheduler, context);
+                CONJURE_REQUIRE_OK(subsystem->register_systems(scheduler, context));
                 CONJURE_REQUIRE_OK(scheduler.finalise());
                 services.extractTarget = &target;
                 scheduler.run_phase(ecs::system_phase::EXTRACT, ecs::frame_info{});

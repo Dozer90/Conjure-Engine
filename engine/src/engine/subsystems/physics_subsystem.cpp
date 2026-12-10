@@ -90,19 +90,12 @@ core::result<void> physics_subsystem::startup(engine_context &context) {
     return core::result<void>::success();
 }
 
-void physics_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+core::result<void> physics_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
     CONJURE_UNUSED(context);
     if (mServices->physics == nullptr) {
-        return;
+        return core::result<void>::success();
     }
-    const core::result<void> registered = physics::register_systems(scheduler, *mServices->physics);
-    if (!registered.has_value()) {
-        CONJURE_LOG_ERROR(
-          LOG_ENGINE,
-          "physics: systems could not be registered: {}",
-          registered.get_error().to_string()
-        );
-    }
+    return physics::register_systems(scheduler, *mServices->physics);
 }
 
 void physics_subsystem::end_frame(engine_context &context) {

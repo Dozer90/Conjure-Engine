@@ -5,6 +5,7 @@
 #include "engine/frame_loop.h"
 #include "engine/frame_pacer.h"
 #include "engine/main_thread_queue.h"
+#include "engine/module_consumers/ecs_module_consumer.h"
 #include "engine/subsystems/assets_subsystem.h"
 #include "engine/subsystems/ecs_subsystem.h"
 #include "engine/subsystems/modules_subsystem.h"
@@ -37,16 +38,104 @@
 #include "conjure/core/log.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/ecs/ecs_error.h"
+#include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/system_phase.h"
+#include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_registry.h"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::engine;
+
+namespace {
+
+    /// <summary>
+    /// A system name the scheduler refused because its phase already held it.
+    /// </summary>
+    struct refused_system {
+        ecs::system_phase phase = ecs::system_phase::COUNT;
+        std::string name = {};
+    };
+
+    /// <summary>
+    /// The phase and name of a NAME_CONFLICT, read back from the words scheduler::add_system uses ("system
+    /// '<name>' already exists in phase <PHASE>"); nothing for any other error or other words. The startup
+    /// test that a module taking an engine system's name is named (test_startup_order.cpp) holds the two
+    /// together.
+    /// </summary>
+    [[nodiscard]] std::optional<refused_system> refused_system_of(const core::error &error) {
+        constexpr std::string_view PREFIX = "system '";
+        constexpr std::string_view INFIX = "' already exists in phase ";
+        if (!error.is(ecs::ecs_error::NAME_CONFLICT)) {
+            return std::nullopt;
+        }
+        const std::string_view message = error.message();
+        const usize prefix = message.find(PREFIX);
+        if (prefix == std::string_view::npos) {
+            return std::nullopt;
+        }
+        const usize nameBegin = prefix + PREFIX.size();
+        const usize infix = message.find(INFIX, nameBegin);
+        if (infix == std::string_view::npos) {
+            return std::nullopt;
+        }
+        const std::string_view phaseName = message.substr(infix + INFIX.size());
+        for (u32 index = 0; index < ecs::SYSTEM_PHASE_COUNT; ++index) {
+            const ecs::system_phase phase = static_cast<ecs::system_phase>(index);
+            if (ecs::to_string(phase) == phaseName) {
+                const std::string_view name = message.substr(nameBegin, infix - nameBegin);
+                return refused_system{.phase = phase, .name = std::string(name)};
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// <summary>
+    /// The SCHEDULER_CONFLICT startup step 18 answers when a subsystem could not register its systems (code
+    /// sweep F078). When the scheduler refused a name that a module loaded at startup took first, the error
+    /// names that module and the system (#215, 01_ecs.md D13), found through scheduler::find_system and
+    /// ecs_module_consumer::module_of_system.
+    /// </summary>
+    [[nodiscard]] core::error registration_failure(
+      std::string_view subsystem,
+      const core::error &failure,
+      const engine_services &services
+    ) {
+        const std::optional<refused_system> refused = refused_system_of(failure);
+        if (refused.has_value() && services.ecsConsumer != nullptr && services.modules != nullptr) {
+            const modules::module_id holder =
+              services.ecsConsumer->module_holding(refused->phase, core::string_id(std::string_view(refused->name)));
+            const modules::module_registry &registry = services.modules->registry();
+            if (holder.is_valid() && registry.is_valid(holder)) {
+                return core::make_error(
+                  engine_error::SCHEDULER_CONFLICT,
+                  std::format(
+                    "subsystem '{}' could not register its systems: module '{}' holds the engine system name '{}' "
+                    "in phase {}; a module must not take an engine system's name",
+                    subsystem,
+                    registry.manifest(holder).name,
+                    refused->name,
+                    ecs::to_string(refused->phase)
+                  )
+                );
+            }
+        }
+        return core::make_error(
+          engine_error::SCHEDULER_CONFLICT,
+          std::format("subsystem '{}' could not register its systems: {}", subsystem, failure.to_string())
+        );
+    }
+}
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -517,10 +606,14 @@ core::result<void> application::start_subsystems() {
         CONJURE_TRY(subsystem->post_startup(mContext));
     }
 
-    // Step 18.
+    // Step 18. A subsystem that cannot register a system stops startup (code sweep F078): the engine never runs
+    // with part of its systems missing.
     if (services.scheduler != nullptr) {
         for (const std::unique_ptr<engine_subsystem> &subsystem : mSubsystems) {
-            subsystem->register_systems(*services.scheduler, mContext);
+            const core::result<void> registered = subsystem->register_systems(*services.scheduler, mContext);
+            if (!registered.has_value()) {
+                return registration_failure(subsystem->name(), registered.get_error(), services);
+            }
         }
         const core::result<void> finalised = services.scheduler->finalise();
         if (!finalised.has_value()) {

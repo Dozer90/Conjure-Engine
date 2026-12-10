@@ -38,7 +38,10 @@ namespace conjure::engine {
         public:
             [[nodiscard]] std::string_view name() const noexcept override;
             [[nodiscard]] core::result<void> startup(engine_context &context) override;
-            void register_systems(ecs::scheduler &scheduler, engine_context &context) override;
+            [[nodiscard]] core::result<void> register_systems(
+              ecs::scheduler &scheduler,
+              engine_context &context
+            ) override;
 
             /// <summary>
             /// Drops the cached shapes no body references once a scene unloaded since the last frame end.

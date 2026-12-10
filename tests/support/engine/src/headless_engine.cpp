@@ -102,10 +102,13 @@ namespace {
                 return core::result<void>::success();
             }
 
-            void register_systems(ecs::scheduler &scheduler, engine::engine_context &context) override {
+            [[nodiscard]] core::result<void> register_systems(
+              ecs::scheduler &scheduler, engine::engine_context &context
+            ) override {
                 if (mRegister != nullptr) {
                     mRegister(scheduler, context);
                 }
+                return core::result<void>::success();
             }
 
             void shutdown(engine::engine_context &) override {}

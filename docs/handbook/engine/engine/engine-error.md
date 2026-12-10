@@ -38,7 +38,8 @@ enum class engine_error : u16 {
     SCRIPT_ASSEMBLY_LOAD_FAILED,    // the game assembly did not load while scripting.required (step 17)
     SCRIPT_RUNTIME_INIT_FAILED,     // a present runtime failed its handshake or version check (step 17)
     MODULE_LOAD_FAILED,             // a module named in modules.required did not load (step 15)
-    SCHEDULER_CONFLICT,             // scheduler::finalise rejected the registered systems (step 18)
+    SCHEDULER_CONFLICT,             // scheduler::finalise rejected the registered systems, or a subsystem
+                                    // could not register its systems (step 18)
     LAYER_ATTACH_FAILED,            // a layer's on_attach failed (step 19)
     STARTUP_SCENE_FAILED,           // the startup scene could not be loaded, or its source no longer
                                     // imports, in a runtime build (step 20)

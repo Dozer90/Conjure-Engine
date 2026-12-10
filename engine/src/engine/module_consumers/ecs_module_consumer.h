@@ -6,6 +6,7 @@
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
 #include "conjure/modules/module_consumer.h"
 #include "conjure/modules/module_registration_set.h"
@@ -122,6 +123,20 @@ namespace conjure::engine {
             /// The system ids a LOADED module registered (empty for an unknown id).
             /// </summary>
             [[nodiscard]] std::vector<ecs::system_id> systems_of(modules::module_id id) const;
+
+            /// <summary>
+            /// The LOADED module that added the system; an invalid module_id for a system no module added (an
+            /// engine or user subsystem's) and for a stale id.
+            /// </summary>
+            [[nodiscard]] modules::module_id module_of_system(ecs::system_id id) const noexcept;
+
+            /// <summary>
+            /// The LOADED module whose system holds 'name' in 'phase': scheduler::find_system, then
+            /// module_of_system. An invalid module_id when the phase holds no system of the name or a subsystem
+            /// holds it. Startup step 18 names the module this returns when the scheduler refuses an engine
+            /// system's name (01_ecs.md D13, #215).
+            /// </summary>
+            [[nodiscard]] modules::module_id module_holding(ecs::system_phase phase, core::string_id name) const;
 
         private:
             [[nodiscard]] module_record *find_record(modules::module_id id) noexcept;

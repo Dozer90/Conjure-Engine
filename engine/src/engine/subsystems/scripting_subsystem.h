@@ -55,7 +55,10 @@ namespace conjure::engine {
             [[nodiscard]] std::string_view name() const noexcept override;
             [[nodiscard]] core::result<void> startup(engine_context &context) override;
             [[nodiscard]] core::result<void> post_startup(engine_context &context) override;
-            void register_systems(ecs::scheduler &scheduler, engine_context &context) override;
+            [[nodiscard]] core::result<void> register_systems(
+              ecs::scheduler &scheduler,
+              engine_context &context
+            ) override;
             void begin_frame(engine_context &context) override;
             void shutdown(engine_context &context) override;
 

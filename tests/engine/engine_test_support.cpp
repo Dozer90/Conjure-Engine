@@ -237,12 +237,14 @@ engine_test::probe_subsystem::probe_subsystem(
   std::string name,
   std::vector<std::string> &log,
   bool failStartup,
-  bool failPostStartup
+  bool failPostStartup,
+  bool failRegisterSystems
 ) :
     mName(std::move(name)),
     mLog(&log),
     mFailStartup(failStartup),
-    mFailPostStartup(failPostStartup) {}
+    mFailPostStartup(failPostStartup),
+    mFailRegisterSystems(failRegisterSystems) {}
 
 engine_test::probe_subsystem::~probe_subsystem() {
     mLog->push_back(mName + ".destroyed");
@@ -271,10 +273,14 @@ core::result<void> engine_test::probe_subsystem::post_startup(engine_context &co
     return core::result<void>::success();
 }
 
-void engine_test::probe_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+core::result<void> engine_test::probe_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
     CONJURE_UNUSED(scheduler);
     CONJURE_UNUSED(context);
     mLog->push_back(mName + ".register_systems");
+    if (mFailRegisterSystems) {
+        return core::error(core::error_code::INVALID_ARGUMENT, mName + " refused to register its systems");
+    }
+    return core::result<void>::success();
 }
 
 void engine_test::probe_subsystem::begin_frame(engine_context &context) {

@@ -372,6 +372,22 @@ std::vector<ecs::system_id> ecs_module_consumer::systems_of(modules::module_id i
     return record == nullptr ? std::vector<ecs::system_id>{} : record->systems;
 }
 
+modules::module_id ecs_module_consumer::module_of_system(ecs::system_id id) const noexcept {
+    if (!id.is_valid()) {
+        return {};
+    }
+    for (const module_record &record : mRecords) {
+        if (std::find(record.systems.begin(), record.systems.end(), id) != record.systems.end()) {
+            return record.id;
+        }
+    }
+    return {};
+}
+
+modules::module_id ecs_module_consumer::module_holding(ecs::system_phase phase, core::string_id name) const {
+    return module_of_system(mScheduler->find_system(phase, name));
+}
+
 
 /*===========================================================================*/
 /*===========================================================================*/

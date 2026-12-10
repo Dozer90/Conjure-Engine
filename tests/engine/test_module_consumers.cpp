@@ -391,6 +391,38 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(lateRuns == 1);
     }
 
+    TEST_CASE("ecs_module_consumer - module_of_system and module_holding name the module that added a system") {
+        consumer_fixture fixture = {};
+        fixture.register_spinner();
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const std::vector<ecs::system_id> moduleSystems = consumer.systems_of(fixture.id);
+        REQUIRE(moduleSystems.size() == 1);
+        const core::string_id spin("test.module.spin");
+        CHECK(consumer.module_of_system(moduleSystems[0]) == fixture.id);
+        CHECK(consumer.module_holding(ecs::system_phase::UPDATE, spin) == fixture.id);
+
+        // A system no module added, a name the phase does not hold, another phase and the invalid id name nothing.
+        ecs::system_desc own = {};
+        own.name = core::string_id("test.engine.own");
+        own.phase = ecs::system_phase::UPDATE;
+        own.flags = ecs::system_flags::EXCLUSIVE;
+        own.run = [](ecs::system_context &) {};
+        const core::result<ecs::system_id> added = fixture.scheduler.add_system(std::move(own));
+        CONJURE_REQUIRE_OK(added);
+        CHECK_FALSE(consumer.module_of_system(added.value()).is_valid());
+        CHECK_FALSE(consumer.module_holding(ecs::system_phase::UPDATE, core::string_id("test.engine.own")).is_valid());
+        CHECK_FALSE(consumer.module_holding(ecs::system_phase::UPDATE, core::string_id("test.nobody")).is_valid());
+        CHECK_FALSE(consumer.module_holding(ecs::system_phase::LATE_UPDATE, spin).is_valid());
+        CHECK_FALSE(consumer.module_of_system(ecs::system_id{}).is_valid());
+
+        // Once the module is detached its old system id names nothing.
+        consumer.detach(fixture.id, nullptr);
+        CHECK_FALSE(consumer.module_of_system(moduleSystems[0]).is_valid());
+        CHECK_FALSE(consumer.module_holding(ecs::system_phase::UPDATE, spin).is_valid());
+    }
+
     TEST_CASE("regression - code sweep F077 a module system gains a component registered after its attach") {
         // The consumer used to drop a read or write name the registry did not know, silently and for good:
         // the system kept a smaller access set and shared a stage with a writer of the component once the

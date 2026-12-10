@@ -54,12 +54,9 @@ core::result<void> scene_subsystem::startup(engine_context &context) {
     return core::result<void>::success();
 }
 
-void scene_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+core::result<void> scene_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
     CONJURE_UNUSED(context);
-    const core::result<void> registered = scene::register_systems(scheduler, *mServices->scenes);
-    if (!registered.has_value()) {
-        CONJURE_LOG_ERROR(LOG_ENGINE, "scene: systems could not be registered: {}", registered.get_error().to_string());
-    }
+    return scene::register_systems(scheduler, *mServices->scenes);
 }
 
 void scene_subsystem::shutdown(engine_context &context) {

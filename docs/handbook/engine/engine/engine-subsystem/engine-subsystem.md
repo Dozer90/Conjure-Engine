@@ -77,11 +77,11 @@ class CONJURE_API engine_subsystem
 
 #### `register_systems` {#function-register-systems}
 
-<div class="function-declaration" id="function-register-systems-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> register_systems(
+<div class="function-declaration" id="function-register-systems-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_systems(
     <a href="../../ecs/scheduler/scheduler.html">ecs::scheduler</a> &amp;scheduler,
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context);</code></pre></div>
 
-<p>Adds this subsystem&#x27;s systems to the scheduler (step 18); the application finalises afterwards.</p>
+<p>Adds this subsystem&#x27;s systems to the scheduler (step 18); the application finalises afterwards. An error stops startup: <code>initialise()</code> answers <code>SCHEDULER_CONFLICT</code> naming the subsystem (and the startup module that holds the name, when the scheduler refused a name a module took first) and unwinds every started subsystem, so the engine never runs with part of its systems. Return the scheduler&#x27;s error unchanged: the application reads the refused name from it. The default adds nothing and succeeds.</p>
 
 #### `shutdown` {#function-shutdown}
 

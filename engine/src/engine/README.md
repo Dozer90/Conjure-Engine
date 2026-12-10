@@ -24,7 +24,10 @@ memory, the vfs mounts (`project://`, `assets://`, `engine://`, `cooked://`; `mo
 then the adapters in the order platform, rhi, assets, ecs, scene, audio, physics, renderer, scripting,
 modules (the subsystems a module entry adds through the `application` service join right behind it, step
 15), the user-added subsystems (step 16), every `post_startup` (the asset scan happens here, R33), every
-`register_systems` + `scheduler::finalise()`, the layers' `on_attach` and the startup scene. A failure shuts
+`register_systems` + `scheduler::finalise()`, the layers' `on_attach` and the startup scene. `register_systems`
+returns a result: a subsystem that cannot add a system stops startup with `SCHEDULER_CONFLICT` naming it, and when
+the scheduler refused a name a startup module took first the error also names that module and the system (found
+through `scheduler::find_system` and `ecs_module_consumer::module_of_system`; code sweep F078, #215). A failure shuts
 the started adapters down in reverse (detaching the layers first when step 20 failed) and the object stays
 reusable (state `CREATED`). `shutdown()` is idempotent and follows 06 3.5: `jobs.wait_idle()`,
 `device.wait_idle()`, `scene_manager::unload_all()`, `asset_manager::collect()`, layers, adapters in reverse,
@@ -265,7 +268,8 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   refuses (`REGISTRATION_CONFLICT`) a system whose name its phase already holds in the scheduler or that the
   module registers twice in one phase (`01_ecs.md` D13). That check sees only the systems added before the
   module loads: the engine adds its own at startup step 18, after the startup modules (step 15), so a startup
-  module can still take an engine system's name and the engine's `add_system` is then the one refused. A
+  module can still take an engine system's name and the engine's `add_system` is then the one refused, which
+  stops startup with an error naming the module and the system (`module_holding()`, #215). A
   `reads` / `writes` name the registry does not know is not refused: the lists become the system's
   `resolveAccess` hook, `attach()` logs one `WARN` per unknown name, and the scheduler adds the access when a
   component of that name is registered (`01_ecs.md` D15).

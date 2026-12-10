@@ -178,8 +178,9 @@ namespace {
                 return core::result<void>::success();
             }
 
-            void register_systems(ecs::scheduler &, engine::engine_context &) override {
+            [[nodiscard]] core::result<void> register_systems(ecs::scheduler &, engine::engine_context &) override {
                 sHookLog.record(hook_event::SUBSYSTEM_REGISTERED);
+                return core::result<void>::success();
             }
 
             void shutdown(engine::engine_context &) override {

@@ -46,8 +46,16 @@ namespace conjure::engine {
 
             /// <summary>
             /// Adds this subsystem's systems to the scheduler (step 18); the application finalises afterwards.
+            /// An error stops startup: initialise() answers SCHEDULER_CONFLICT naming the subsystem (and the
+            /// startup module that holds the name, when the scheduler refused a name a module took first) and
+            /// unwinds every started subsystem, so the engine never runs with part of its systems. Return the
+            /// scheduler's error unchanged: the application reads the refused name from it. The default adds
+            /// nothing and succeeds.
             /// </summary>
-            virtual void register_systems(ecs::scheduler &scheduler, engine_context &context);
+            [[nodiscard]] virtual core::result<void> register_systems(
+              ecs::scheduler &scheduler,
+              engine_context &context
+            );
 
             /// <summary>
             /// Main thread, frame step 5 (before FRAME_BEGIN).

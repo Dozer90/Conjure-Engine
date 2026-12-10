@@ -50,7 +50,7 @@ TEST_SUITE("engine/engine_subsystem") {
         CHECK(subsystem.name() == "minimal");
         CONJURE_CHECK_OK(subsystem.startup(context));
         CONJURE_CHECK_OK(subsystem.post_startup(context));
-        subsystem.register_systems(scheduler, context);
+        CONJURE_CHECK_OK(subsystem.register_systems(scheduler, context));
         subsystem.begin_frame(context);
         subsystem.end_frame(context);
         subsystem.shutdown(context);

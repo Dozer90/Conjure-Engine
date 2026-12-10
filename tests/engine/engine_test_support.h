@@ -130,8 +130,8 @@ namespace engine_test {
     );
 
     /// <summary>
-    /// A subsystem that records every call into a shared log as "<name>.<call>" and fails startup or
-    /// post_startup on demand.
+    /// A subsystem that records every call into a shared log as "<name>.<call>" and fails startup,
+    /// post_startup or register_systems on demand.
     /// </summary>
     class probe_subsystem final : public conjure::engine::engine_subsystem {
         private:
@@ -139,6 +139,7 @@ namespace engine_test {
             std::vector<std::string> *mLog = nullptr;
             bool mFailStartup = false;
             bool mFailPostStartup = false;
+            bool mFailRegisterSystems = false;
             bool mStarted = false;
 
         public:
@@ -146,7 +147,8 @@ namespace engine_test {
               std::string name,
               std::vector<std::string> &log,
               bool failStartup = false,
-              bool failPostStartup = false
+              bool failPostStartup = false,
+              bool failRegisterSystems = false
             );
             ~probe_subsystem() override;
 
@@ -154,7 +156,7 @@ namespace engine_test {
             [[nodiscard]] std::string_view name() const noexcept override;
             [[nodiscard]] conjure::core::result<void> startup(conjure::engine::engine_context &context) override;
             [[nodiscard]] conjure::core::result<void> post_startup(conjure::engine::engine_context &context) override;
-            void register_systems(
+            [[nodiscard]] conjure::core::result<void> register_systems(
               conjure::ecs::scheduler &scheduler,
               conjure::engine::engine_context &context
             ) override;
