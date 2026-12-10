@@ -9,6 +9,8 @@
 #include "conjure/core/uuid.h"
 
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <limits>
 #include <utility>
 
@@ -68,6 +70,44 @@ namespace {
         return ids;
     }
 
+    template <glm::length_t Length>
+    [[nodiscard]] bool all_finite(const glm::vec<Length, f32> &value) noexcept {
+        for (glm::length_t component = 0; component < Length; ++component) {
+            if (!std::isfinite(value[component])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool all_finite(const math::transform &value) noexcept {
+        const math::vec4 rotation(value.rotation.x, value.rotation.y, value.rotation.z, value.rotation.w);
+        return all_finite(value.position) && all_finite(rotation) && all_finite(value.scale);
+    }
+
+    /// <summary>
+    /// A light or camera scalar: missing keeps the default, anything else must be a JSON number within
+    /// the f32 range. null (what write_scalar writes for a non-finite value), a string such as "inf"
+    /// and a larger magnitude such as 1e39 are refused instead of read as the default (code sweep
+    /// L-err-1). The owner is "light" or "camera".
+    /// </summary>
+    [[nodiscard]] core::result<f32> read_scalar(
+      const core::json::value &object,
+      std::string_view owner,
+      std::string_view key,
+      f32 fallback
+    ) {
+        const core::json::value member = object[key];
+        if (!member.is_valid()) {
+            return fallback;
+        }
+        const f64 wide = member.is_number() ? member.as_f64() : std::numeric_limits<f64>::quiet_NaN();
+        if (!std::isfinite(wide) || std::abs(wide) > static_cast<f64>(std::numeric_limits<f32>::max())) {
+            return invalid_model(std::format("{} {} must be a finite number within the f32 range", owner, key));
+        }
+        return static_cast<f32>(wide);
+    }
+
     [[nodiscard]] core::result<light> read_light(const core::json::value &object) {
         light value = {};
         const std::string_view typeName = object["type"].as_string("point");
@@ -82,16 +122,22 @@ namespace {
         }
         if (const core::json::value colour = object["colour"]; colour.is_valid()) {
             core::result<math::vec3> parsed = colour.to<math::vec3>();
-            if (!parsed.has_value()) {
-                return invalid_model("light colour must be three numbers");
+            if (!parsed.has_value() || !all_finite(parsed.value())) {
+                return invalid_model("light colour must be three finite numbers");
             }
             value.colour = parsed.value();
         }
-        value.intensity = object["intensity"].as_f32(value.intensity);
-        value.range = object["range"].as_f32(value.range);
-        value.innerConeRadians = object["innerConeRadians"].as_f32(value.innerConeRadians);
-        value.outerConeRadians = object["outerConeRadians"].as_f32(value.outerConeRadians);
-        value.sourceRadius = object["sourceRadius"].as_f32(value.sourceRadius);
+        CONJURE_TRY_ASSIGN(value.intensity, read_scalar(object, "light", "intensity", value.intensity));
+        CONJURE_TRY_ASSIGN(value.range, read_scalar(object, "light", "range", value.range));
+        CONJURE_TRY_ASSIGN(
+          value.innerConeRadians,
+          read_scalar(object, "light", "innerConeRadians", value.innerConeRadians)
+        );
+        CONJURE_TRY_ASSIGN(
+          value.outerConeRadians,
+          read_scalar(object, "light", "outerConeRadians", value.outerConeRadians)
+        );
+        CONJURE_TRY_ASSIGN(value.sourceRadius, read_scalar(object, "light", "sourceRadius", value.sourceRadius));
         value.castsShadows = object["castsShadows"].as_bool(value.castsShadows);
         return value;
     }
@@ -106,11 +152,31 @@ namespace {
         } else {
             return invalid_model("camera projection must be perspective or orthographic");
         }
-        value.verticalFovRadians = object["verticalFovRadians"].as_f32(value.verticalFovRadians);
-        value.orthographicHeight = object["orthographicHeight"].as_f32(value.orthographicHeight);
-        value.nearPlane = object["nearPlane"].as_f32(value.nearPlane);
-        value.farPlane = object["farPlane"].as_f32(value.farPlane);
+        CONJURE_TRY_ASSIGN(
+          value.verticalFovRadians,
+          read_scalar(object, "camera", "verticalFovRadians", value.verticalFovRadians)
+        );
+        CONJURE_TRY_ASSIGN(
+          value.orthographicHeight,
+          read_scalar(object, "camera", "orthographicHeight", value.orthographicHeight)
+        );
+        CONJURE_TRY_ASSIGN(value.nearPlane, read_scalar(object, "camera", "nearPlane", value.nearPlane));
+        CONJURE_TRY_ASSIGN(value.farPlane, read_scalar(object, "camera", "farPlane", value.farPlane));
         return value;
+    }
+
+    /// <summary>
+    /// Writes a light or camera scalar. A model built in code can hold an infinity or NaN, which JSON
+    /// has no number for and which the json writer traps on (code sweep A8-2). It is written as null,
+    /// which read_scalar refuses with an error naming the value, so the model fails to load loudly
+    /// instead of ending the process. The glTF importer refuses such values before they get here.
+    /// </summary>
+    void write_scalar(f32 scalar, core::json::writer &out) {
+        if (!std::isfinite(scalar)) {
+            out.value(nullptr);
+            return;
+        }
+        out.value(scalar);
     }
 
     void write_light(const light &value, core::json::writer &out) {
@@ -120,15 +186,15 @@ namespace {
         out.key("colour");
         core::reflect::write_json(value.colour, out);
         out.key("innerConeRadians");
-        out.value(value.innerConeRadians);
+        write_scalar(value.innerConeRadians, out);
         out.key("intensity");
-        out.value(value.intensity);
+        write_scalar(value.intensity, out);
         out.key("outerConeRadians");
-        out.value(value.outerConeRadians);
+        write_scalar(value.outerConeRadians, out);
         out.key("range");
-        out.value(value.range);
+        write_scalar(value.range, out);
         out.key("sourceRadius");
-        out.value(value.sourceRadius);
+        write_scalar(value.sourceRadius, out);
         out.key("type");
         out.value(
           value.type == light_type::DIRECTIONAL ? "directional" : (value.type == light_type::POINT ? "point" : "spot")
@@ -139,15 +205,15 @@ namespace {
     void write_camera(const camera &value, core::json::writer &out) {
         out.begin_object();
         out.key("farPlane");
-        out.value(value.farPlane);
+        write_scalar(value.farPlane, out);
         out.key("nearPlane");
-        out.value(value.nearPlane);
+        write_scalar(value.nearPlane, out);
         out.key("orthographicHeight");
-        out.value(value.orthographicHeight);
+        write_scalar(value.orthographicHeight, out);
         out.key("projection");
         out.value(value.projection == projection_type::PERSPECTIVE ? "perspective" : "orthographic");
         out.key("verticalFovRadians");
-        out.value(value.verticalFovRadians);
+        write_scalar(value.verticalFovRadians, out);
         out.end_object();
     }
 
@@ -222,6 +288,11 @@ core::result<model_asset> model_asset::parse_json(std::string_view text) {
             core::result<math::transform> value = transform.to<math::transform>();
             if (!value.has_value()) {
                 return invalid_model("node transform is malformed");
+            }
+            // reflect reads null as NaN and "inf" as an infinity, which would give the node a NaN world
+            // matrix and NaN culling bounds (code sweep L-err-1).
+            if (!all_finite(value.value())) {
+                return invalid_model("node transform must hold finite numbers");
             }
             node.localTransform = value.value();
         }

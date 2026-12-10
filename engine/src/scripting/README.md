@@ -97,7 +97,8 @@ if (!id.is_valid()) {
 `add_script` queues the managed instance; `flush_pending()` (run by the frame_begin system and by every
 `run_phase`) creates it, so the entry has a slot from the next phase on. Fields travel as the blob of
 `script_fields.h` both ways: `set_field` applies one, `collect_entry_fields` refreshes the JSON the entry
-keeps, which is also what `serialize_entity_scripts` writes.
+keeps, which is also what `serialize_entity_scripts` writes. `blob_to_json` and `json_to_blob` spell non-finite
+FLOAT, DOUBLE and vector components as reflection does (F250): "inf", "-inf" and null for NaN.
 
 `initialise` fills the core entries of the table and then runs `on_core_entries_filled` over the complete table,
 before it validates the table, before the host's handshake and before any game assembly loads; the bindings bind it

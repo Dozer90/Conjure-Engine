@@ -92,6 +92,13 @@ that owns the last slot). The warning follows the option, so a primitive without
 the option on gets the same tangents unreported. An output change of the importer bumps
 `GLTF_IMPORTER_VERSION` (3 since this one).
 
+The glTF importer refuses non-finite material factors, light and camera values and node transforms
+(`PARSE_FAILURE` naming the field). Before it unpacks an accessor, it caps a mesh at the mesh asset's 2^28
+vertices and 2^30 indices, and caps a view-less sparse POSITION at 2^20 vertices its sparse elements leave unset.
+It refuses sparse index accessors (`UNSUPPORTED`) and imports a repeated scene root once. material_asset and
+model_asset write a non-finite scalar as null instead of trapping; their parse_json refuses null, strings, values
+past the f32 range and non-finite vectors or transforms.
+
 ## The frame
 
 `renderer::render(scene)` (render thread) does, in order:

@@ -90,7 +90,8 @@ namespace conjure::renderer {
         public:
             /// <summary>
             /// Parses the JSON form. Fails with PARSE_FAILURE for invalid JSON and INVALID_ARGUMENT for a
-            /// wrong member type, an unknown enumerator or a malformed uuid.
+            /// wrong member type, a factor that is not a finite number within the f32 range (null, "inf"
+            /// or 1e39 included), an unknown enumerator or a malformed uuid.
             /// </summary>
             [[nodiscard]] static core::result<material_asset> parse_json(std::string_view text);
 
@@ -100,7 +101,9 @@ namespace conjure::renderer {
             [[nodiscard]] static core::result<material_asset> parse_blob(std::span<const std::byte> bytes);
 
             /// <summary>
-            /// The canonical JSON form (sorted keys, deterministic).
+            /// The canonical JSON form (sorted keys, deterministic). JSON has no number for an infinity or
+            /// NaN: such a scalar factor is written as null, a vector factor as reflection spells it, and
+            /// parse_json refuses either, so the material fails to load instead of the writer trapping.
             /// </summary>
             [[nodiscard]] std::string to_json() const;
 

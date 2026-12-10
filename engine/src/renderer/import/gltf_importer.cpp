@@ -16,7 +16,6 @@
 #include <cmath>
 #include <cstring>
 #include <format>
-#include <limits>
 #include <memory>
 #include <span>
 #include <utility>
@@ -45,6 +44,18 @@ namespace {
     // glTF caps byteStride at 252; cgltf does not, and cgltf_validate multiplies the stride by the
     // element count without an overflow check.
     constexpr cgltf_size MAX_BYTE_STRIDE = 252;
+
+    // The vertex and index limits of a mesh asset (mesh_asset.cpp), checked before an accessor is
+    // unpacked. A sparse accessor without a buffer view has a count no file data bounds, so a file of
+    // a few hundred bytes could otherwise ask for tens of gigabytes before from_geometry refused the
+    // mesh, and the failed allocation ends the process (code sweep A8-1).
+    constexpr usize MAX_IMPORTED_VERTICES = usize{1} << 28;
+    constexpr usize MAX_IMPORTED_INDICES = usize{1} << 30;
+
+    // A view-less sparse POSITION accessor is all zeros except its sparse elements, so only those are
+    // file data. The rest are vertices at the origin that no byte of the file backs; without this cap a
+    // file of a few hundred bytes could still commit 12 GB or more below the mesh limit (code sweep A8-1).
+    constexpr usize MAX_UNBACKED_VERTICES = usize{1} << 20;
 
     constexpr std::array<std::string_view, 3> SUPPORTED_EXTENSIONS = {
       "KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_lights_punctual"
@@ -104,6 +115,51 @@ namespace {
 
     [[nodiscard]] core::error parse_failure(std::string_view detail) {
         return core::make_error(core::error_code::PARSE_FAILURE, "gltf: {}", detail);
+    }
+
+    /// <summary>
+    /// PARSE_FAILURE naming 'owner' and 'field' unless every value is finite. cgltf reads numbers with
+    /// atof, so a valid JSON number such as 1e999 (or 1e39, past the f32 range) arrives as an infinity
+    /// and a bare nan as NaN. Neither may reach an asset: material and model payloads are JSON, which
+    /// has no such number (the json writer traps on one, code sweep A2-2 and A8-2), and a non-finite
+    /// factor, light, camera or transform shades or places nothing sensibly (L-err-1).
+    /// </summary>
+    [[nodiscard]] core::result<void> require_finite(
+      std::string_view owner,
+      std::string_view field,
+      std::span<const f32> values
+    ) {
+        const bool finite = std::ranges::all_of(values, [](f32 value) {
+            return std::isfinite(value);
+        });
+        if (finite) {
+            return core::result<void>();
+        }
+        return parse_failure(std::format("{}: {} is not a finite number", owner, field));
+    }
+
+    [[nodiscard]] core::result<void> require_finite(std::string_view owner, std::string_view field, f32 value) {
+        return require_finite(owner, field, std::span<const f32>(&value, 1));
+    }
+
+    [[nodiscard]] core::result<void> require_finite(
+      std::string_view owner,
+      std::string_view field,
+      const math::vec3 &value
+    ) {
+        return require_finite(owner, field, std::span<const f32>(glm::value_ptr(value), 3));
+    }
+
+    [[nodiscard]] core::result<void> require_finite(
+      std::string_view owner,
+      std::string_view field,
+      const math::vec4 &value
+    ) {
+        return require_finite(owner, field, std::span<const f32>(glm::value_ptr(value), 4));
+    }
+
+    [[nodiscard]] std::string_view name_or_empty(const char *name) noexcept {
+        return name != nullptr ? std::string_view(name) : std::string_view();
     }
 
     [[nodiscard]] std::string_view cgltf_result_name(cgltf_result result) noexcept {
@@ -286,6 +342,18 @@ namespace {
             if (accessor.buffer_view == nullptr && !accessor.is_sparse) {
                 return core::make_error(core::error_code::UNSUPPORTED, "gltf: index accessor without data");
             }
+            // cgltf_accessor_read_index reads 0 for every element of a sparse accessor, which made each
+            // triangle (0, 0, 0). Refusing it also leaves no index accessor without a view: every count
+            // left is bounded by the bytes of its view (code sweep A8-1).
+            if (accessor.is_sparse) {
+                return core::make_error(
+                  core::error_code::UNSUPPORTED,
+                  "gltf: sparse index accessors are not supported"
+                );
+            }
+            if (accessor.count > MAX_IMPORTED_INDICES) {
+                return parse_failure("index accessor exceeds the index limit");
+            }
             sequence.resize(accessor.count);
             for (cgltf_size index = 0; index < accessor.count; ++index) {
                 const cgltf_size value = cgltf_accessor_read_index(&accessor, index);
@@ -301,6 +369,11 @@ namespace {
             }
         }
 
+        // A strip or a fan makes three indices of every index after the second.
+        const bool list = primitive.type == cgltf_primitive_type_triangles;
+        if (!list && sequence.size() > 2 && sequence.size() - 2 > MAX_IMPORTED_INDICES / 3) {
+            return parse_failure("primitive exceeds the index limit");
+        }
         std::vector<u32> triangles = {};
         switch (primitive.type) {
             case cgltf_primitive_type_triangles: {
@@ -445,8 +518,21 @@ namespace {
             if (positions == nullptr) {
                 return parse_failure(std::format("mesh '{}' primitive {} has no POSITION", name, primitiveIndex));
             }
-            if (positions->count > std::numeric_limits<u32>::max() - geometry.positions.size()) {
-                return parse_failure("mesh exceeds the vertex limit");
+            if (positions->count > MAX_IMPORTED_VERTICES - geometry.positions.size()) {
+                return parse_failure(std::format("mesh '{}' exceeds the vertex limit", name));
+            }
+            // check_view_ranges keeps sparse.count at or below count.
+            if (positions->buffer_view == nullptr && positions->is_sparse
+                && positions->count - positions->sparse.count > MAX_UNBACKED_VERTICES) {
+                return parse_failure(
+                  std::format(
+                    "mesh '{}' primitive {}: a POSITION without a buffer view has more than {} vertices no "
+                    "sparse element sets",
+                    name,
+                    primitiveIndex,
+                    MAX_UNBACKED_VERTICES
+                  )
+                );
             }
             const u32 baseVertex = static_cast<u32>(geometry.positions.size());
             const u32 vertexCount = static_cast<u32>(positions->count);
@@ -541,6 +627,9 @@ namespace {
 
             std::vector<u32> triangles = {};
             CONJURE_TRY_ASSIGN(triangles, triangulate(primitive, vertexCount));
+            if (triangles.size() > MAX_IMPORTED_INDICES - geometry.indices.size()) {
+                return parse_failure(std::format("mesh '{}' exceeds the index limit", name));
+            }
             for (u32 &index : triangles) {
                 index += baseVertex;
             }
@@ -760,7 +849,10 @@ namespace {
         return bytes;
     }
 
-    [[nodiscard]] material_desc import_material(
+    /// <summary>
+    /// The material_desc of a glTF material. PARSE_FAILURE when a factor is not finite.
+    /// </summary>
+    [[nodiscard]] core::result<material_desc> import_material(
       const cgltf_data &data,
       const cgltf_material &material,
       material_texture_indices &textureIndices,
@@ -831,6 +923,21 @@ namespace {
         desc.alphaCutoff = material.alpha_cutoff;
         desc.doubleSided = material.double_sided;
         desc.unlit = material.unlit;
+
+        // Every factor the file can set, under its glTF name; the ones it leaves out keep finite defaults.
+        const std::string owner = std::format(
+          "material {} ('{}')",
+          index_of(data, &material),
+          name_or_empty(material.name)
+        );
+        CONJURE_TRY(require_finite(owner, "baseColorFactor", desc.baseColourFactor));
+        CONJURE_TRY(require_finite(owner, "metallicFactor", desc.metallicFactor));
+        CONJURE_TRY(require_finite(owner, "roughnessFactor", desc.roughnessFactor));
+        CONJURE_TRY(require_finite(owner, "normalTexture.scale", desc.normalScale));
+        CONJURE_TRY(require_finite(owner, "occlusionTexture.strength", desc.occlusionStrength));
+        CONJURE_TRY(require_finite(owner, "emissiveFactor", desc.emissiveFactor));
+        CONJURE_TRY(require_finite(owner, "emissiveStrength", desc.emissiveStrength));
+        CONJURE_TRY(require_finite(owner, "alphaCutoff", desc.alphaCutoff));
         return desc;
     }
 
@@ -846,7 +953,22 @@ namespace {
         return std::clamp(std::sqrt(intensity / GLTF_LIGHT_RANGE_CUTOFF), GLTF_MIN_LIGHT_RANGE, GLTF_MAX_LIGHT_RANGE);
     }
 
-    [[nodiscard]] light import_light(const cgltf_light &source) noexcept {
+    /// <summary>
+    /// The light of a KHR_lights_punctual light. PARSE_FAILURE when a value it reads is not finite.
+    /// </summary>
+    [[nodiscard]] core::result<light> import_light(const cgltf_data &data, const cgltf_light &source) {
+        const std::string owner = std::format(
+          "light {} ('{}')",
+          static_cast<usize>(&source - data.lights),
+          name_or_empty(source.name)
+        );
+        CONJURE_TRY(require_finite(owner, "color", std::span<const f32>(source.color)));
+        CONJURE_TRY(require_finite(owner, "intensity", source.intensity));
+        CONJURE_TRY(require_finite(owner, "range", source.range));
+        if (source.type == cgltf_light_type_spot) {
+            CONJURE_TRY(require_finite(owner, "spot.innerConeAngle", source.spot_inner_cone_angle));
+            CONJURE_TRY(require_finite(owner, "spot.outerConeAngle", source.spot_outer_cone_angle));
+        }
         light value = {};
         switch (source.type) {
             case cgltf_light_type_directional: {
@@ -878,7 +1000,10 @@ namespace {
         return value;
     }
 
-    [[nodiscard]] camera import_camera(const cgltf_camera &source) noexcept {
+    /// <summary>
+    /// The camera of a glTF camera. PARSE_FAILURE when a value it keeps is not finite.
+    /// </summary>
+    [[nodiscard]] core::result<camera> import_camera(const cgltf_data &data, const cgltf_camera &source) {
         camera value = {};
         if (source.type == cgltf_camera_type_orthographic) {
             value.projection = projection_type::ORTHOGRAPHIC;
@@ -897,6 +1022,17 @@ namespace {
         if (value.farPlane <= value.nearPlane) {
             value.farPlane = value.nearPlane + 1000.0f;
         }
+        // Checked after the fix-ups: a NaN znear passes 'nearPlane <= 0', and a finite ymag can still
+        // overflow when it is doubled.
+        const std::string owner = std::format(
+          "camera {} ('{}')",
+          static_cast<usize>(&source - data.cameras),
+          name_or_empty(source.name)
+        );
+        CONJURE_TRY(require_finite(owner, "yfov", value.verticalFovRadians));
+        CONJURE_TRY(require_finite(owner, "ymag", value.orthographicHeight));
+        CONJURE_TRY(require_finite(owner, "znear", value.nearPlane));
+        CONJURE_TRY(require_finite(owner, "zfar", value.farPlane));
         return value;
     }
 
@@ -915,7 +1051,14 @@ namespace {
         u32 parent = INVALID_INDEX;
     };
 
-    [[nodiscard]] model_node convert_node(const node_import_context &context, const cgltf_node &node, u32 parent) {
+    /// <summary>
+    /// The model node of a glTF node. PARSE_FAILURE when its transform, light or camera is not finite.
+    /// </summary>
+    [[nodiscard]] core::result<model_node> convert_node(
+      const node_import_context &context,
+      const cgltf_node &node,
+      u32 parent
+    ) {
         model_node entry = {};
         entry.name = node.name != nullptr ? node.name : "";
         entry.parent = parent;
@@ -928,6 +1071,16 @@ namespace {
             entry.localTransform.position *= context.options.scale;
             entry.localTransform.scale *= context.options.scale;
         }
+        // Checked after the decomposition and the root scale, which can overflow finite input.
+        const std::string owner = std::format(
+          "node {} ('{}')",
+          static_cast<usize>(&node - context.data.nodes),
+          name_or_empty(node.name)
+        );
+        const math::quat &rotation = entry.localTransform.rotation;
+        CONJURE_TRY(require_finite(owner, "translation", entry.localTransform.position));
+        CONJURE_TRY(require_finite(owner, "rotation", math::vec4(rotation.x, rotation.y, rotation.z, rotation.w)));
+        CONJURE_TRY(require_finite(owner, "scale", entry.localTransform.scale));
         if (node.mesh != nullptr) {
             const u32 gltfMesh = index_of(context.data, node.mesh);
             entry.mesh = gltfMesh < context.meshIndexByGltfMesh.size() ? context.meshIndexByGltfMesh[gltfMesh]
@@ -939,19 +1092,20 @@ namespace {
         }
         if (context.options.importLights && node.light != nullptr) {
             entry.hasLight = true;
-            entry.lightData = import_light(*node.light);
+            CONJURE_TRY_ASSIGN(entry.lightData, import_light(context.data, *node.light));
         }
         if (context.options.importCameras && node.camera != nullptr) {
             entry.hasCamera = true;
-            entry.cameraData = import_camera(*node.camera);
+            CONJURE_TRY_ASSIGN(entry.cameraData, import_camera(context.data, *node.camera));
         }
         return entry;
     }
 
     /// <summary>
     /// Adds a root node and its subtree to the model, parents before children in document order.
+    /// PARSE_FAILURE as convert_node.
     /// </summary>
-    void import_tree(node_import_context &context, const cgltf_node &root) {
+    [[nodiscard]] core::result<void> import_tree(node_import_context &context, const cgltf_node &root) {
         // An explicit stack instead of recursion: a hostile file can nest nodes as deep as it likes,
         // which would overflow the call stack of an importer worker. Children are pushed in reverse so
         // they pop in document order.
@@ -960,7 +1114,9 @@ namespace {
         while (!stack.empty()) {
             const pending_node current = stack.back();
             stack.pop_back();
-            const u32 index = context.result.model.add_node(convert_node(context, *current.node, current.parent));
+            model_node entry = {};
+            CONJURE_TRY_ASSIGN(entry, convert_node(context, *current.node, current.parent));
+            const u32 index = context.result.model.add_node(std::move(entry));
             for (cgltf_size child = current.node->children_count; child > 0; --child) {
                 const cgltf_node *next = current.node->children[child - 1];
                 if (next != nullptr) {
@@ -968,6 +1124,7 @@ namespace {
                 }
             }
         }
+        return core::result<void>();
     }
 
     /// <summary>
@@ -1156,7 +1313,8 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
     for (cgltf_size index = 0; index < data.materials_count; ++index) {
         const cgltf_material &material = data.materials[index];
         material_texture_indices textureIndices = {};
-        const material_desc desc = import_material(data, material, textureIndices, result.warnings);
+        material_desc desc = {};
+        CONJURE_TRY_ASSIGN(desc, import_material(data, material, textureIndices, result.warnings));
         result.materials.emplace_back(desc, material_asset_name(data, material));
         result.materialTextures.push_back(textureIndices);
     }
@@ -1191,15 +1349,34 @@ core::result<gltf_import_result> gltf_importer::import_bytes(
     node_import_context context = {data, options, result, std::move(meshIndexByGltfMesh)};
     const cgltf_scene *scene = data.scene != nullptr ? data.scene : (data.scenes_count > 0 ? &data.scenes[0] : nullptr);
     if (scene != nullptr) {
+        // glTF requires a scene's root nodes to be unique, and neither cgltf_parse nor cgltf_validate
+        // checks it. A root listed again would import its whole subtree again, so a small file listing
+        // a deep chain many times multiplied into billions of nodes (code sweep A8-3). Each root is
+        // imported once; as every other node has one parent, so is every node.
+        std::vector<bool> listed(data.nodes_count, false);
+        usize repeats = 0;
         for (cgltf_size index = 0; index < scene->nodes_count; ++index) {
-            if (scene->nodes[index] != nullptr) {
-                import_tree(context, *scene->nodes[index]);
+            const cgltf_node *root = scene->nodes[index];
+            if (root == nullptr) {
+                continue;
             }
+            const usize nodeIndex = static_cast<usize>(root - data.nodes);
+            if (listed[nodeIndex]) {
+                ++repeats;
+                continue;
+            }
+            listed[nodeIndex] = true;
+            CONJURE_TRY(import_tree(context, *root));
+        }
+        if (repeats > 0) {
+            result.warnings.push_back(
+              std::format("the scene lists root nodes {} more time(s); each root is imported once", repeats)
+            );
         }
     } else {
         for (cgltf_size index = 0; index < data.nodes_count; ++index) {
             if (data.nodes[index].parent == nullptr) {
-                import_tree(context, data.nodes[index]);
+                CONJURE_TRY(import_tree(context, data.nodes[index]));
             }
         }
     }

@@ -11,7 +11,10 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include <array>
+#include <cmath>
 #include <cstring>
+#include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -61,6 +64,44 @@ namespace {
         REQUIRE(written.has_value());
         REQUIRE(written.value() == blob.size());
         return blob;
+    }
+
+    /// <summary>
+    /// A class with a FLOAT, a DOUBLE, a VEC3 and a FLOAT list, the kinds that carry floats.
+    /// </summary>
+    [[nodiscard]] script_class_info float_kinds_class() {
+        return make_class("Game.FloatKinds", {}, {
+          make_field("ratio", script_field_kind::FLOAT, "1.0"),
+          make_field("precise", script_field_kind::DOUBLE, "2.0"),
+          make_field("spatial", script_field_kind::VEC3, "[0,0,0]"),
+          make_field("floats", script_field_kind::LIST, "[]", script_field_kind::FLOAT),
+        });
+    }
+
+    /// <summary>
+    /// The f32 at 'index' of a payload of f32s (a FLOAT, a vector, or a FLOAT list after its u32 count).
+    /// </summary>
+    [[nodiscard]] f32 payload_f32(std::span<const u8> payload, usize index) {
+        REQUIRE(payload.size() >= (index + 1) * sizeof(f32));
+        f32 single = 0.0f;
+        std::memcpy(&single, payload.data() + index * sizeof(f32), sizeof(single));
+        return single;
+    }
+
+    /// <summary>
+    /// The payload of the field named 'name' in 'blob' (REQUIREs it).
+    /// </summary>
+    [[nodiscard]] std::span<const u8> payload_of(std::span<const u8> blob, std::string_view name) {
+        field_blob_reader reader(blob);
+        field_blob_field field = {};
+        while (true) {
+            const core::result<bool> more = reader.next(field);
+            REQUIRE(more.has_value());
+            REQUIRE(more.value());
+            if (field.hash == hash_of(name)) {
+                return field.payload;
+            }
+        }
     }
 }
 
@@ -449,5 +490,106 @@ TEST_SUITE("scripting/script_fields") {
         const core::result<core::json::document> empty = read_field_value(text, {});
         CONJURE_REQUIRE_OK(empty);
         CHECK(empty.value().root().as_string().empty());
+    }
+
+    TEST_CASE("regression - code sweep A10-2 NaN and infinite fields round-trip through the inspector JSON") {
+        // The managed side reports whatever a script holds. Before the fix blob_to_json handed an
+        // infinity or a NaN to the json library, whose non-finite trap ended the Development editor
+        // whenever the inspector, a save or a hot reload collected the fields.
+        log_capture logs = {};
+        const script_class_info info = float_kinds_class();
+        constexpr f32 INFINITY_F32 = std::numeric_limits<f32>::infinity();
+        constexpr f32 NAN_F32 = std::numeric_limits<f32>::quiet_NaN();
+        std::array<u8, 256> buffer = {};
+        field_blob_writer writer(buffer);
+        writer.begin();
+        writer.write_float(hash_of("ratio"), INFINITY_F32);
+        writer.write_double(hash_of("precise"), -std::numeric_limits<f64>::infinity());
+        const std::array<f32, 3> xyz = {NAN_F32, -INFINITY_F32, 1.5f};
+        writer.write_floats(hash_of("spatial"), script_field_kind::VEC3, xyz);
+        writer.begin_field(hash_of("floats"), script_field_kind::LIST, script_field_kind::FLOAT);
+        writer.write_u32(2);
+        const std::array<f32, 2> listed = {NAN_F32, INFINITY_F32};
+        writer.write_bytes(std::span<const u8>(reinterpret_cast<const u8 *>(listed.data()), sizeof(listed)));
+        writer.end_field();
+        const usize size = writer.finish();
+        const std::span<const u8> blob(buffer.data(), size);
+
+        const core::result<core::json::document> decoded = blob_to_json(info, blob);
+        CONJURE_REQUIRE_OK(decoded);
+        const core::json::value root = decoded.value().root();
+        CHECK(root["ratio"].as_string() == "inf");
+        CHECK(root["precise"].as_string() == "-inf");
+        REQUIRE(root["spatial"].size() == 3);
+        CHECK(root["spatial"][0].is_null());
+        CHECK(root["spatial"][1].as_string() == "-inf");
+        CHECK(root["spatial"][2].as_f64() == doctest::Approx(1.5));
+        REQUIRE(root["floats"].size() == 2);
+        CHECK(root["floats"][0].is_null());
+        CHECK(root["floats"][1].as_string() == "inf");
+
+        // The JSON goes back into a blob with the same values, not the defaults.
+        const std::vector<u8> again = encode(info, root);
+        CHECK(payload_f32(payload_of(again, "ratio"), 0) == INFINITY_F32);
+        const std::span<const u8> precise = payload_of(again, "precise");
+        REQUIRE(precise.size() == sizeof(f64));
+        f64 wide = 0.0;
+        std::memcpy(&wide, precise.data(), sizeof(wide));
+        CHECK(wide == -std::numeric_limits<f64>::infinity());
+        const std::span<const u8> spatial = payload_of(again, "spatial");
+        CHECK(std::isnan(payload_f32(spatial, 0)));
+        CHECK(payload_f32(spatial, 1) == -INFINITY_F32);
+        CHECK(payload_f32(spatial, 2) == 1.5f);
+        const std::span<const u8> floats = payload_of(again, "floats");
+        CHECK(std::isnan(payload_f32(floats, 1)));
+        CHECK(payload_f32(floats, 2) == INFINITY_F32);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("json_to_blob - takes the inf, -inf and null spellings of non-finite floats and no others") {
+        // Known-open FU19: the script-field JSON accepted numbers only, so the F250 spellings fell back
+        // to the field default.
+        log_capture logs = {};
+        const script_class_info info = float_kinds_class();
+        const std::vector<u8> blob = encode(
+          info,
+          json(R"({"ratio": "-inf", "precise": null, "spatial": ["inf", 2, null], "floats": ["-inf"]})").root()
+        );
+        CHECK(payload_f32(payload_of(blob, "ratio"), 0) == -std::numeric_limits<f32>::infinity());
+        const std::span<const u8> precise = payload_of(blob, "precise");
+        REQUIRE(precise.size() == sizeof(f64));
+        f64 wide = 0.0;
+        std::memcpy(&wide, precise.data(), sizeof(wide));
+        CHECK(std::isnan(wide));
+        const std::span<const u8> spatial = payload_of(blob, "spatial");
+        CHECK(payload_f32(spatial, 0) == std::numeric_limits<f32>::infinity());
+        CHECK(payload_f32(spatial, 1) == 2.0f);
+        CHECK(std::isnan(payload_f32(spatial, 2)));
+        CHECK(payload_f32(payload_of(blob, "floats"), 1) == -std::numeric_limits<f32>::infinity());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // Any other string is a mismatch: the default, with a warning naming the field.
+        const std::vector<u8> other = encode(
+          info,
+          json(R"({"ratio": "Infinity", "precise": "nan", "spatial": ["inf", "x", 0]})").root()
+        );
+        CHECK(payload_f32(payload_of(other, "ratio"), 0) == 1.0f);
+        const std::span<const u8> fallback = payload_of(other, "precise");
+        REQUIRE(fallback.size() == sizeof(f64));
+        std::memcpy(&wide, fallback.data(), sizeof(wide));
+        CHECK(wide == 2.0);
+        CHECK(payload_f32(payload_of(other, "spatial"), 0) == 0.0f);
+        CHECK(logs.count(core::log_level::WARN) == 3);
+        CHECK(logs.contains(core::log_level::WARN, "ratio"));
+        CHECK(logs.contains(core::log_level::WARN, "spatial"));
+
+        const core::json::document values = json(R"({"inf": "inf", "neg": "-inf", "nan": null, "word": "inf "})");
+        CHECK(is_value_compatible(script_field_kind::FLOAT, script_field_kind::FLOAT, values.root()["inf"]));
+        CHECK(is_value_compatible(script_field_kind::DOUBLE, script_field_kind::DOUBLE, values.root()["neg"]));
+        CHECK(is_value_compatible(script_field_kind::DOUBLE, script_field_kind::DOUBLE, values.root()["nan"]));
+        CHECK_FALSE(is_value_compatible(script_field_kind::FLOAT, script_field_kind::FLOAT, values.root()["word"]));
+        // Only the float kinds take the spellings.
+        CHECK_FALSE(is_value_compatible(script_field_kind::INT32, script_field_kind::INT32, values.root()["inf"]));
+        CHECK_FALSE(is_value_compatible(script_field_kind::INT64, script_field_kind::INT64, values.root()["nan"]));
     }
 }

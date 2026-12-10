@@ -70,13 +70,17 @@ namespace conjure::renderer {
             /// <summary>
             /// Parses the JSON form. Fails with PARSE_FAILURE for invalid JSON and INVALID_ARGUMENT for
             /// a wrong member type, a parent index that is not smaller than the node's own index (the
-            /// list is parent-first), or a mesh / material index out of range.
+            /// list is parent-first), a mesh / material index out of range, a node transform or light
+            /// colour that is not finite, or a light or camera scalar that is not a finite number within
+            /// the f32 range (null, "inf" or 1e39 included).
             /// </summary>
             [[nodiscard]] static core::result<model_asset> parse_json(std::string_view text);
             [[nodiscard]] static core::result<model_asset> parse_blob(std::span<const std::byte> bytes);
 
             /// <summary>
-            /// The canonical JSON form.
+            /// The canonical JSON form. JSON has no number for an infinity or NaN: such a light or camera
+            /// scalar is written as null, a transform or colour component as reflection spells it, and
+            /// parse_json refuses either, so the model fails to load instead of the writer trapping.
             /// </summary>
             [[nodiscard]] std::string to_json() const;
             [[nodiscard]] std::vector<std::byte> write_blob() const;

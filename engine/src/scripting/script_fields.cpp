@@ -8,9 +8,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
+#include <type_traits>
 
 using namespace conjure;
 using namespace conjure::scripting;
@@ -67,6 +70,63 @@ namespace {
         return (value + 3) & ~usize{3};
     }
 
+    /*---------------------------------------------------------------*/
+    // Non-finite floats
+
+    // JSON has no number for an infinity or for NaN. Script fields spell them as reflected fields do
+    // (code sweep F250): the infinities as these two strings and NaN as null. A "no limit" value or a
+    // NaN a script computed then survives the inspector, a save and a hot reload, and blob_to_json
+    // never hands the json library a non-finite real, which it traps on (code sweep A10-2).
+    constexpr std::string_view POSITIVE_INFINITY_TEXT = "inf";
+    constexpr std::string_view NEGATIVE_INFINITY_TEXT = "-inf";
+
+    /// <summary>
+    /// The JSON of a FLOAT or DOUBLE value or of one vector component: a number, "inf", "-inf" or null.
+    /// </summary>
+    [[nodiscard]] core::json::document float_json(f64 number) {
+        if (std::isnan(number)) {
+            return core::json::init_value(nullptr).to_document();
+        }
+        if (std::isinf(number)) {
+            return core::json::init_value(number > 0.0 ? POSITIVE_INFINITY_TEXT : NEGATIVE_INFINITY_TEXT).to_document();
+        }
+        return core::json::init_value(number).to_document();
+    }
+
+    /// <summary>
+    /// True for a JSON value float_json can produce: a number, "inf", "-inf" (exactly these spellings) or null.
+    /// </summary>
+    [[nodiscard]] bool is_float_json(const core::json::value &value) noexcept {
+        if (value.is_number() || value.is_null()) {
+            return true;
+        }
+        if (!value.is_string()) {
+            return false;
+        }
+        const std::string_view text = value.as_string();
+        return text == POSITIVE_INFINITY_TEXT || text == NEGATIVE_INFINITY_TEXT;
+    }
+
+    /// <summary>
+    /// The value of JSON that is_float_json accepts. A number keeps the conversion it always had: as_f32 for a
+    /// FLOAT (0 for a magnitude beyond the f32 range), as_f64 for a DOUBLE.
+    /// </summary>
+    template <typename Float>
+    [[nodiscard]] Float float_from_json(const core::json::value &value) noexcept {
+        if (value.is_null()) {
+            return std::numeric_limits<Float>::quiet_NaN();
+        }
+        if (value.is_string()) {
+            const Float infinity = std::numeric_limits<Float>::infinity();
+            return value.as_string() == POSITIVE_INFINITY_TEXT ? infinity : -infinity;
+        }
+        if constexpr (std::is_same_v<Float, f32>) {
+            return value.as_f32();
+        } else {
+            return value.as_f64();
+        }
+    }
+
     [[nodiscard]] bool is_scalar_compatible(script_field_kind kind, const core::json::value &value) noexcept {
         switch (kind) {
             case script_field_kind::BOOL:
@@ -74,10 +134,11 @@ namespace {
             case script_field_kind::INT32:
             case script_field_kind::ENUM:
             case script_field_kind::INT64:
-            case script_field_kind::FLOAT:
-            case script_field_kind::DOUBLE:
             case script_field_kind::ENTITY:
                 return value.is_number();
+            case script_field_kind::FLOAT:
+            case script_field_kind::DOUBLE:
+                return is_float_json(value);
             case script_field_kind::STRING:
                 return value.is_string();
             case script_field_kind::ASSET:
@@ -94,7 +155,7 @@ namespace {
                     return false;
                 }
                 for (const core::json::value element : value) {
-                    if (!element.is_number()) {
+                    if (!is_float_json(element)) {
                         return false;
                     }
                 }
@@ -134,12 +195,12 @@ namespace {
                 return;
             }
             case script_field_kind::FLOAT: {
-                const f32 single = value.as_f32();
+                const f32 single = float_from_json<f32>(value);
                 writer.write_bytes(std::span<const u8>(reinterpret_cast<const u8 *>(&single), sizeof(single)));
                 return;
             }
             case script_field_kind::DOUBLE: {
-                const f64 wide = value.as_f64();
+                const f64 wide = float_from_json<f64>(value);
                 writer.write_bytes(std::span<const u8>(reinterpret_cast<const u8 *>(&wide), sizeof(wide)));
                 return;
             }
@@ -162,7 +223,7 @@ namespace {
             case script_field_kind::QUAT:
             case script_field_kind::COLOR: {
                 for (const core::json::value element : value) {
-                    const f32 single = element.as_f32();
+                    const f32 single = float_from_json<f32>(element);
                     writer.write_bytes(std::span<const u8>(reinterpret_cast<const u8 *>(&single), sizeof(single)));
                 }
                 return;
@@ -220,12 +281,12 @@ namespace {
             case script_field_kind::FLOAT: {
                 f32 single = 0.0f;
                 std::memcpy(&single, payload.data(), sizeof(single));
-                return core::json::init_value(single).to_document();
+                return float_json(static_cast<f64>(single));
             }
             case script_field_kind::DOUBLE: {
                 f64 wide = 0.0;
                 std::memcpy(&wide, payload.data(), sizeof(wide));
-                return core::json::init_value(wide).to_document();
+                return float_json(wide);
             }
             case script_field_kind::ENTITY: {
                 u64 packed = 0;
@@ -249,7 +310,7 @@ namespace {
                 for (u32 index = 0; index < float_count(kind); ++index) {
                     f32 single = 0.0f;
                     std::memcpy(&single, payload.data() + index * sizeof(f32), sizeof(single));
-                    values.push_back(single);
+                    values.push_back(float_json(static_cast<f64>(single)));
                 }
                 return values;
             }

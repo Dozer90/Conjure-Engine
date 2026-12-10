@@ -121,9 +121,13 @@ namespace conjure::renderer {
             /// Imports from memory; external buffers and images are read through 'reader' (a null
             /// reader fails them with NOT_FOUND). Fails with PARSE_FAILURE for malformed glTF (also an
             /// accessor or buffer view reaching past its buffer, a byteStride above 252, a node cycle,
-            /// or a COLOR_0 that is not VEC3 or VEC4), NOT_FOUND for a missing buffer or image and
-            /// UNSUPPORTED for points / lines topology or an accessor layout the importer cannot read.
-            /// Node hierarchies of any depth import without recursion.
+            /// a COLOR_0 that is not VEC3 or VEC4, a mesh past 2^28 vertices or 2^30 indices, a POSITION
+            /// without a buffer view whose sparse elements leave more than 2^20 vertices unset, or a
+            /// material factor, imported light or camera value or node transform that is not finite, as
+            /// 1e999 or nan in the file reads), NOT_FOUND for a missing buffer or image and UNSUPPORTED for
+            /// points / lines topology or an accessor layout the importer cannot read. Node hierarchies of
+            /// any depth import without recursion; a root the scene lists more than once is imported once,
+            /// with a warning.
             /// </summary>
             [[nodiscard]] core::result<gltf_import_result> import_bytes(
               std::span<const std::byte> bytes,

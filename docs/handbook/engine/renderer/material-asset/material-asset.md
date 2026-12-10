@@ -89,7 +89,7 @@ class CONJURE_API material_asset
 <div class="function-declaration" id="function-parse-json-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="material-asset.html">material_asset</a>&gt; parse_json(
     std::string_view text);</code></pre></div>
 
-<p>Parses the JSON form. Fails with <code>PARSE_FAILURE</code> for invalid JSON and <code>INVALID_ARGUMENT</code> for a wrong member type, an unknown enumerator or a malformed uuid.</p>
+<p>Parses the JSON form. Fails with <code>PARSE_FAILURE</code> for invalid JSON and <code>INVALID_ARGUMENT</code> for a wrong member type, a factor that is not a finite number within the <code><a href="../../core/types.html#symbol-f32">f32</a></code> range (<code>null</code>, &quot;inf&quot; or 1e39 included), an unknown enumerator or a malformed uuid.</p>
 
 #### `set_name` {#function-set-name}
 
@@ -106,7 +106,7 @@ class CONJURE_API material_asset
 
 <div class="function-declaration" id="function-to-json-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string to_json() <span class="k">const</span>;</code></pre></div>
 
-<p>The canonical JSON form (sorted keys, deterministic).</p>
+<p>The canonical JSON form (sorted keys, deterministic). JSON has no number for an infinity or NaN: such a scalar factor is written as <code>null</code>, a vector factor as reflection spells it, and <code>parse_json</code> refuses either, so the material fails to load instead of the writer trapping.</p>
 
 #### `write_blob` {#function-write-blob}
 

@@ -18,7 +18,9 @@
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
+#include <array>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -385,5 +387,42 @@ TEST_SUITE("renderer/material_asset") {
         REQUIRE(assets::payload_as<material_asset>(fallback.value()) != nullptr);
         CHECK(*assets::payload_as<material_asset>(fallback.value()) == material_asset::fallback());
         CHECK(MATERIAL_ASSET_TYPE_NAME == "conjure.renderer.material");
+    }
+
+    TEST_CASE("regression - code sweep A2-2 A8-2 a non-finite factor is written as JSON parse_json refuses") {
+        // The scalar factors went straight to the json writer, which traps on an infinity or NaN: a
+        // material with one ended the editor when it was cooked.
+        material_asset material = sample_material();
+        material.desc().metallicFactor = std::numeric_limits<f32>::infinity();
+        material.desc().alphaCutoff = std::numeric_limits<f32>::quiet_NaN();
+        const std::string json = material.to_json();
+        const core::result<core::json::document> parsed = core::json::document::parse(json);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().root()["metallicFactor"].is_null());
+        CHECK(parsed.value().root()["alphaCutoff"].is_null());
+        CHECK(parsed.value().root()["roughnessFactor"].as_f64() == doctest::Approx(0.3));
+        const core::result<material_asset> loaded = material_asset::parse_json(json);
+        CONJURE_CHECK_ERROR(loaded, core::error_code::INVALID_ARGUMENT);
+        // The first factor parse_json reads of the two.
+        CHECK(std::string(loaded.get_error().message()).find("metallicFactor") != std::string::npos);
+    }
+
+    TEST_CASE("regression - code sweep L-err-1 parse_json refuses non-finite and out-of-range factors") {
+        // Before, 1e39 quietly became the default, and null or "inf" in a vector factor loaded as NaN or
+        // an infinity that reached the GPU constants.
+        const std::array<std::string_view, 5> refused = {
+          R"({"metallicFactor": 1e39})",
+          R"({"emissiveStrength": -1e300})",
+          R"({"baseColourFactor": [1, 1, null, 1]})",
+          R"({"emissiveFactor": ["inf", 0, 0]})",
+          R"({"alphaCutoff": null})",
+        };
+        for (const std::string_view text : refused) {
+            CAPTURE(text);
+            CONJURE_CHECK_ERROR(material_asset::parse_json(text), core::error_code::INVALID_ARGUMENT);
+        }
+        const core::result<material_asset> largest = material_asset::parse_json(R"({"emissiveStrength": 3.4e38})");
+        CONJURE_REQUIRE_OK(largest);
+        CHECK(largest.value().desc().emissiveStrength == doctest::Approx(3.4e38));
     }
 }

@@ -61,7 +61,7 @@ kind: header
     <a href="native-api.html#symbol-script-field-kind">script_field_kind</a> elementKind,
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;value) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True when a JSON value can be encoded as this kind (number for <code>INT32</code>, array of 3 numbers for <code>VEC3</code>, ...). An invalid value is never compatible.</p>
+<p>True when a JSON value can be encoded as this kind (number for <code>INT32</code>, a number, &quot;inf&quot;, &quot;-inf&quot; or <code>null</code> for <code>FLOAT</code> and <code>DOUBLE</code>, an array of 3 of those for <code>VEC3</code>, ...). An invalid value is never compatible.</p>
 
 #### `json_to_blob` {#function-json-to-blob}
 

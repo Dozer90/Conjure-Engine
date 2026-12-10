@@ -27,7 +27,11 @@
 //
 // Everything is little-endian and 4-byte aligned. The writer makes two passes without allocating (an
 // empty output span measures), the reader bounds-checks every read. json_to_blob / blob_to_json convert
-// between the blob and the scene JSON of one script class.
+// between the blob and the scene JSON of one script class. JSON has no number for an infinity or NaN, so a
+// FLOAT, a DOUBLE or a vector component that is not finite is spelled as reflection spells it (code sweep
+// F250): +infinity "inf", -infinity "-inf" and NaN null, in both directions. The class defaults the managed
+// side registers do not use these spellings yet: it still writes NaN as 0 and an infinity as the largest
+// finite value of its type (JsonText.Number).
 
 namespace conjure::scripting {
 
@@ -203,8 +207,8 @@ namespace conjure::scripting {
     );
 
     /// <summary>
-    /// True when a JSON value can be encoded as this kind (number for INT32, array of 3 numbers for VEC3,
-    /// ...). An invalid value is never compatible.
+    /// True when a JSON value can be encoded as this kind (number for INT32, a number, "inf", "-inf" or null
+    /// for FLOAT and DOUBLE, an array of 3 of those for VEC3, ...). An invalid value is never compatible.
     /// </summary>
     [[nodiscard]] CONJURE_API bool is_value_compatible(
       script_field_kind kind,

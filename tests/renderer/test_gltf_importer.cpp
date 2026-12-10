@@ -158,6 +158,28 @@ namespace {
     }
 
     /// <summary>
+    /// A triangle shown by one node, with 'material' as its material, 'node' spliced into the node after
+    /// its mesh, 'scene' as the scene's root list and 'extra' as further top-level members (each ending
+    /// in ", "). The defaults give a valid document.
+    /// </summary>
+    [[nodiscard]] std::string triangle_document(
+      std::string_view material = "{}",
+      std::string_view node = "",
+      std::string_view extra = "",
+      std::string_view scene = "[0]"
+    ) {
+        return embedded_document(
+          TRIANGLE_POSITIONS,
+          std::string(R"("bufferViews": [{"buffer": 0, "byteLength": 36}], )") +
+            R"("accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}], )" +
+            R"("materials": [)" + std::string(material) + "], " +
+            R"("meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}], )" +
+            R"("nodes": [{"mesh": 0)" + std::string(node) + "}], " + std::string(extra) +
+            R"("scenes": [{"nodes": )" + std::string(scene) + R"(}], "scene": 0)"
+        );
+    }
+
+    /// <summary>
     /// The message of a failed import, or an empty string when it succeeded.
     /// </summary>
     [[nodiscard]] std::string failure_message(const core::result<gltf_import_result> &imported) {
@@ -1350,5 +1372,236 @@ TEST_SUITE("renderer/gltf_importer") {
                 CHECK(context.warnings()[0].find("mesh 'wall': generateTangents is false") != std::string::npos);
             }
         }
+    }
+
+    TEST_CASE("regression - code sweep A2-2 A8-2 a non-finite material factor fails the import with PARSE_FAILURE") {
+        // cgltf reads 1e999 (and 1e39, past the f32 range) as an infinity and a bare nan as NaN. The
+        // importer copied them into the material, and the cooked material's JSON writer trapped on them,
+        // ending the editor on import.
+        const gltf_importer importer = {};
+        CONJURE_CHECK_OK(importer.import_bytes(bytes_of(triangle_document()), {}, nullptr));
+        struct bad_material {
+            std::string_view json = {};
+            std::string_view field = {};
+        };
+        const std::array<bad_material, 7> cases = {
+          bad_material{R"({"pbrMetallicRoughness": {"metallicFactor": 1e999}})", "metallicFactor"},
+          bad_material{R"({"pbrMetallicRoughness": {"roughnessFactor": nan}})", "roughnessFactor"},
+          bad_material{R"({"pbrMetallicRoughness": {"roughnessFactor": 1e39}})", "roughnessFactor"},
+          bad_material{R"({"pbrMetallicRoughness": {"baseColorFactor": [1, 1, -1e999, 1]}})", "baseColorFactor"},
+          bad_material{R"({"emissiveFactor": [nan, 0, 0]})", "emissiveFactor"},
+          bad_material{R"({"alphaMode": "MASK", "alphaCutoff": 1e999})", "alphaCutoff"},
+          bad_material{
+            R"({"extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 1e999}}})",
+            "emissiveStrength"
+          },
+        };
+        for (const bad_material &bad : cases) {
+            CAPTURE(bad.json);
+            const core::result<gltf_import_result> imported = importer.import_bytes(
+              bytes_of(triangle_document(bad.json)),
+              {},
+              nullptr
+            );
+            CONJURE_CHECK_ERROR(imported, core::error_code::PARSE_FAILURE);
+            const std::string message = failure_message(imported);
+            CHECK(message.find("material 0") != std::string::npos);
+            CHECK(message.find(bad.field) != std::string::npos);
+            CHECK(message.find("not a finite number") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("regression - code sweep A8-2 a non-finite light, camera or node transform fails the import") {
+        const gltf_importer importer = {};
+        constexpr std::string_view LIT_NODE = R"(, "extensions": {"KHR_lights_punctual": {"light": 0}})";
+        const auto lights = [](std::string_view light) {
+            return std::string(R"("extensionsUsed": ["KHR_lights_punctual"], )") +
+              R"("extensions": {"KHR_lights_punctual": {"lights": [)" + std::string(light) + "]}}, ";
+        };
+        gltf_import_options withCameras = {};
+        withCameras.importCameras = true;
+        const auto expectFailure = [&importer](
+          const std::string &text,
+          const gltf_import_options &options,
+          std::string_view owner,
+          std::string_view field
+        ) {
+            const core::result<gltf_import_result> imported = importer.import_bytes(bytes_of(text), options, nullptr);
+            CONJURE_CHECK_ERROR(imported, core::error_code::PARSE_FAILURE);
+            const std::string message = failure_message(imported);
+            CHECK(message.find(owner) != std::string::npos);
+            CHECK(message.find(field) != std::string::npos);
+            CHECK(message.find("not a finite number") != std::string::npos);
+        };
+
+        SUBCASE("light intensity") {
+            const std::string text = triangle_document(
+              "{}",
+              LIT_NODE,
+              lights(R"({"type": "point", "intensity": 1e999})")
+            );
+            expectFailure(text, {}, "light 0", "intensity");
+            // With lights off the value never reaches the model.
+            gltf_import_options withoutLights = {};
+            withoutLights.importLights = false;
+            CONJURE_CHECK_OK(importer.import_bytes(bytes_of(text), withoutLights, nullptr));
+        }
+        SUBCASE("light colour") {
+            const std::string text = triangle_document(
+              "{}",
+              LIT_NODE,
+              lights(R"({"type": "point", "color": [1, nan, 1]})")
+            );
+            expectFailure(text, {}, "light 0", "color");
+        }
+        SUBCASE("spot cone angle") {
+            const std::string text = triangle_document(
+              "{}",
+              LIT_NODE,
+              lights(R"({"type": "spot", "spot": {"outerConeAngle": nan}})")
+            );
+            expectFailure(text, {}, "light 0", "spot.outerConeAngle");
+        }
+        SUBCASE("perspective znear") {
+            // A NaN znear passes the importer's 'nearPlane <= 0' fix-up.
+            const std::string text = triangle_document(
+              "{}",
+              R"(, "camera": 0)",
+              R"("cameras": [{"type": "perspective", "perspective": {"yfov": 1.0, "znear": nan}}], )"
+            );
+            expectFailure(text, withCameras, "camera 0", "znear");
+            CONJURE_CHECK_OK(importer.import_bytes(bytes_of(text), {}, nullptr));
+        }
+        SUBCASE("orthographic ymag that overflows when doubled") {
+            const std::string text = triangle_document(
+              "{}",
+              R"(, "camera": 0)",
+              R"("cameras": [{"type": "orthographic", )"
+              R"("orthographic": {"xmag": 1, "ymag": 3e38, "znear": 0.1, "zfar": 100}}], )"
+            );
+            expectFailure(text, withCameras, "camera 0", "ymag");
+        }
+        SUBCASE("node translation") {
+            const std::string text = triangle_document("{}", R"(, "translation": [1e999, 0, 0])");
+            expectFailure(text, {}, "node 0", "translation");
+        }
+        SUBCASE("root scale overflowing a finite translation") {
+            gltf_import_options scaled = {};
+            scaled.scale = 1e30f;
+            const std::string text = triangle_document("{}", R"(, "translation": [0, 1e10, 0])");
+            expectFailure(text, scaled, "node 0", "translation");
+            CONJURE_CHECK_OK(importer.import_bytes(bytes_of(text), {}, nullptr));
+        }
+        SUBCASE("node matrix") {
+            const std::string text = triangle_document(
+              "{}",
+              R"(, "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, nan, 0, 0, 1])"
+            );
+            const core::result<gltf_import_result> imported = importer.import_bytes(bytes_of(text), {}, nullptr);
+            CONJURE_CHECK_ERROR(imported, core::error_code::PARSE_FAILURE);
+            CHECK(failure_message(imported).find("node 0") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("regression - code sweep A8-1 a view-less sparse accessor past the vertex limit fails at once") {
+        // Four billion VEC3 positions from a file of a few hundred bytes: the importer asked for 48 GB,
+        // and the failed allocation ended the process.
+        std::vector<f32> values(TRIANGLE_POSITIONS.begin(), TRIANGLE_POSITIONS.end());
+        values.push_back(0.0f);   // the one sparse index (u32 0)
+        const std::string sparse = R"("sparse": {"count": 1, "indices": {"bufferView": 1, "componentType": 5125}, )"
+                                   R"("values": {"bufferView": 0}})";
+        const std::string text = embedded_document(
+          values,
+          R"("bufferViews": [{"buffer": 0, "byteLength": 12}, {"buffer": 0, "byteOffset": 36, "byteLength": 4}], )"
+          R"("accessors": [{"componentType": 5126, "count": 4000000000, "type": "VEC3", )" + sparse + "}], " +
+            R"("meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], )" +
+            R"("nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0)"
+        );
+        const gltf_importer importer = {};
+        const core::result<gltf_import_result> imported = importer.import_bytes(bytes_of(text), {}, nullptr);
+        CONJURE_CHECK_ERROR(imported, core::error_code::PARSE_FAILURE);
+        CHECK(failure_message(imported).find("vertex limit") != std::string::npos);
+    }
+
+    TEST_CASE("regression - code sweep A8-1 a view-less sparse POSITION below the vertex limit is still bounded") {
+        // Below the 2^28 mesh limit, a few hundred bytes still committed 12 GB or more: every vertex past
+        // the sparse ones is a zero no byte of the file backs. At most 2^20 of those are allowed.
+        const auto document = [](u64 count) {
+            // Sparse elements 1 and 2 take the triangle's last two corners; vertex 0 stays at the origin.
+            std::vector<f32> values(TRIANGLE_POSITIONS.begin(), TRIANGLE_POSITIONS.end());
+            for (const u32 index : {1u, 2u}) {
+                values.push_back(0.0f);
+                std::memcpy(&values.back(), &index, sizeof(index));
+            }
+            const std::string sparse = R"("sparse": {"count": 2, "indices": {"bufferView": 1, )"
+                                       R"("componentType": 5125}, "values": {"bufferView": 0}})";
+            return embedded_document(
+              values,
+              R"("bufferViews": [{"buffer": 0, "byteOffset": 12, "byteLength": 24}, )"
+              R"({"buffer": 0, "byteOffset": 36, "byteLength": 8}], )"
+              R"("accessors": [{"componentType": 5126, "count": )" + std::to_string(count) +
+                R"(, "type": "VEC3", )" + sparse + "}], " +
+                R"("meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}], )" +
+                R"("nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0)"
+            );
+        };
+        const gltf_importer importer = {};
+        SUBCASE("one past the budget fails before any unpack") {
+            const std::string text = document((u64{1} << 20) + 3);
+            const core::result<gltf_import_result> imported = importer.import_bytes(bytes_of(text), {}, nullptr);
+            CONJURE_CHECK_ERROR(imported, core::error_code::PARSE_FAILURE);
+            CHECK(failure_message(imported).find("no sparse element sets") != std::string::npos);
+        }
+        SUBCASE("a small one still imports, its unset vertex at the origin") {
+            const gltf_import_result result = import_or_fail(importer, bytes_of(document(3)));
+            REQUIRE(result.meshes.size() == 1);
+            CHECK(result.meshes[0].vertex_count() == 3);
+            CONJURE_CHECK_APPROX(result.meshes[0].bounds().min, math::vec3(0.0f));
+            CONJURE_CHECK_APPROX(result.meshes[0].bounds().max, math::vec3(1.0f, 1.0f, 0.0f));
+        }
+    }
+
+    TEST_CASE("gltf_importer - a sparse index accessor fails with UNSUPPORTED, not as degenerate triangles") {
+        // cgltf_accessor_read_index reads 0 for every element of a sparse accessor, so the triangle
+        // imported as (0, 0, 0). A sparse index accessor without a view also had a count nothing bounded.
+        std::vector<f32> values(TRIANGLE_POSITIONS.begin(), TRIANGLE_POSITIONS.end());
+        values.push_back(0.0f);   // sparse index 0 (u32)
+        values.push_back(0.0f);   // its value, written over u32 2 below
+        u32 two = 2;
+        std::memcpy(&values.back(), &two, sizeof(two));
+        const std::string sparse = R"("sparse": {"count": 1, "indices": {"bufferView": 1, "componentType": 5125}, )"
+                                   R"("values": {"bufferView": 2}})";
+        const std::string text = embedded_document(
+          values,
+          R"("bufferViews": [{"buffer": 0, "byteLength": 36}, {"buffer": 0, "byteOffset": 36, "byteLength": 4}, )"
+          R"({"buffer": 0, "byteOffset": 40, "byteLength": 4}], )"
+          R"("accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}, )"
+          R"({"componentType": 5125, "count": 3, "type": "SCALAR", )" + sparse + "}], " +
+            R"("meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}], )" +
+            R"("nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0)"
+        );
+        const gltf_importer importer = {};
+        const core::result<gltf_import_result> imported = importer.import_bytes(bytes_of(text), {}, nullptr);
+        CONJURE_CHECK_ERROR(imported, core::error_code::UNSUPPORTED);
+        CHECK(failure_message(imported).find("sparse index") != std::string::npos);
+    }
+
+    TEST_CASE("regression - code sweep A8-3 a root the scene lists many times is imported once") {
+        // A three-node chain listed four times, and a fourth node listed twice, imported fourteen nodes: a
+        // small file listing a deep chain
+        // many times multiplied into billions.
+        const std::string text = R"({"asset": {"version": "2.0"}, )"
+                                 R"("nodes": [{"name": "a", "children": [1]}, {"name": "b", "children": [2]}, )"
+                                 R"({"name": "c"}, {"name": "d"}], )"
+                                 R"("scenes": [{"nodes": [0, 3, 0, 0, 3, 0]}], "scene": 0})";
+        const gltf_importer importer = {};
+        const gltf_import_result result = import_or_fail(importer, bytes_of(text));
+        REQUIRE(result.model.nodes().size() == 4);
+        CHECK(result.model.nodes()[0].name == "a");
+        CHECK(result.model.nodes()[1].name == "b");
+        CHECK(result.model.nodes()[2].name == "c");
+        CHECK(result.model.nodes()[3].name == "d");
+        CHECK(result.model.root_nodes() == std::vector<u32>{0, 3});
+        CHECK(import_warning_count(result, "4 more time(s)") == 1);
     }
 }

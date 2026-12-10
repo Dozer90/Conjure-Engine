@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -98,6 +100,10 @@ namespace {
         return core::make_error(core::error_code::INVALID_ARGUMENT, "material_asset: {}", detail);
     }
 
+    /// <summary>
+    /// A scalar factor: a JSON number within the f32 range. A larger magnitude is refused instead of
+    /// read as the default, and null (what to_json writes for a non-finite factor) is not a number.
+    /// </summary>
     [[nodiscard]] core::result<f32> read_number(const core::json::value &object, std::string_view key, f32 fallback) {
         const core::json::value member = object[key];
         if (!member.is_valid()) {
@@ -106,7 +112,35 @@ namespace {
         if (!member.is_number()) {
             return invalid_material(std::string(key) + " must be a number");
         }
+        const f64 wide = member.as_f64();
+        if (!std::isfinite(wide) || std::abs(wide) > static_cast<f64>(std::numeric_limits<f32>::max())) {
+            return invalid_material(std::string(key) + " must be a finite number within the f32 range");
+        }
         return member.as_f32(fallback);
+    }
+
+    template <glm::length_t Length>
+    [[nodiscard]] bool all_finite(const glm::vec<Length, f32> &value) noexcept {
+        for (glm::length_t component = 0; component < Length; ++component) {
+            if (!std::isfinite(value[component])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Writes a scalar factor. A material_desc built in code can hold an infinity or NaN, which JSON
+    /// has no number for and which the json writer traps on (code sweep A2-2, A8-2). It is written as
+    /// null, which parse_json refuses with an error naming the factor, so the material fails to load
+    /// loudly instead of ending the process. The glTF importer refuses such factors before they get here.
+    /// </summary>
+    void write_factor(f32 factor, core::json::writer &out) {
+        if (!std::isfinite(factor)) {
+            out.value(nullptr);
+            return;
+        }
+        out.value(factor);
     }
 
     [[nodiscard]] core::result<bool> read_bool(const core::json::value &object, std::string_view key, bool fallback) {
@@ -202,15 +236,15 @@ core::result<material_asset> material_asset::parse_json(std::string_view text) {
     }
     if (const core::json::value factor = root["baseColourFactor"]; factor.is_valid()) {
         core::result<math::vec4> value = factor.to<math::vec4>();
-        if (!value.has_value()) {
-            return invalid_material("baseColourFactor must be four numbers");
+        if (!value.has_value() || !all_finite(value.value())) {
+            return invalid_material("baseColourFactor must be four finite numbers");
         }
         desc.baseColourFactor = value.value();
     }
     if (const core::json::value factor = root["emissiveFactor"]; factor.is_valid()) {
         core::result<math::vec3> value = factor.to<math::vec3>();
-        if (!value.has_value()) {
-            return invalid_material("emissiveFactor must be three numbers");
+        if (!value.has_value() || !all_finite(value.value())) {
+            return invalid_material("emissiveFactor must be three finite numbers");
         }
         desc.emissiveFactor = value.value();
     }
@@ -274,7 +308,7 @@ std::string material_asset::to_json() const {
     core::json::writer out = {};
     out.begin_object();
     out.key("alphaCutoff");
-    out.value(mDesc.alphaCutoff);
+    write_factor(mDesc.alphaCutoff, out);
     out.key("alphaMode");
     out.value(alpha_mode_json(mDesc.alphaMode));
     out.key("baseColourFactor");
@@ -284,17 +318,17 @@ std::string material_asset::to_json() const {
     out.key("emissiveFactor");
     core::reflect::write_json(mDesc.emissiveFactor, out);
     out.key("emissiveStrength");
-    out.value(mDesc.emissiveStrength);
+    write_factor(mDesc.emissiveStrength, out);
     out.key("metallicFactor");
-    out.value(mDesc.metallicFactor);
+    write_factor(mDesc.metallicFactor, out);
     out.key("name");
     out.value(mName);
     out.key("normalScale");
-    out.value(mDesc.normalScale);
+    write_factor(mDesc.normalScale, out);
     out.key("occlusionStrength");
-    out.value(mDesc.occlusionStrength);
+    write_factor(mDesc.occlusionStrength, out);
     out.key("roughnessFactor");
-    out.value(mDesc.roughnessFactor);
+    write_factor(mDesc.roughnessFactor, out);
     out.key("textureUvSets");
     out.begin_array();
     for (const u8 set : mDesc.textureUvSets) {

@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -275,5 +276,83 @@ TEST_SUITE("renderer/model_asset") {
         CHECK(fallback.value().get() == nullptr);
         CHECK(MODEL_ASSET_TYPE_NAME == "conjure.renderer.model");
         CHECK(MODEL_FORMAT_VERSION == 1);
+    }
+
+    TEST_CASE("regression - code sweep A8-2 a non-finite light or camera value is written without trapping") {
+        // write_light and write_camera handed the json writer infinities and NaN, which it traps on.
+        // The value is written as null, and parse_json refuses it with an error naming the value.
+        model_asset lit = {};
+        model_node lamp = {};
+        lamp.hasLight = true;
+        lamp.lightData.intensity = std::numeric_limits<f32>::quiet_NaN();
+        static_cast<void>(lit.add_node(lamp));
+        const std::string litJson = lit.to_json();
+        CHECK(litJson.find(R"("intensity":null)") != std::string::npos);
+        const core::result<model_asset> litParsed = model_asset::parse_json(litJson);
+        CONJURE_CHECK_ERROR(litParsed, core::error_code::INVALID_ARGUMENT);
+        REQUIRE_FALSE(litParsed.has_value());
+        CHECK(std::string(litParsed.get_error().message()).find("light intensity") != std::string::npos);
+
+        model_asset viewed = {};
+        model_node eye = {};
+        eye.hasCamera = true;
+        eye.cameraData.farPlane = std::numeric_limits<f32>::infinity();
+        static_cast<void>(viewed.add_node(eye));
+        const std::string viewedJson = viewed.to_json();
+        CHECK(viewedJson.find(R"("farPlane":null)") != std::string::npos);
+        const core::result<model_asset> viewedParsed = model_asset::parse_json(viewedJson);
+        CONJURE_CHECK_ERROR(viewedParsed, core::error_code::INVALID_ARGUMENT);
+        REQUIRE_FALSE(viewedParsed.has_value());
+        CHECK(std::string(viewedParsed.get_error().message()).find("camera farPlane") != std::string::npos);
+    }
+
+    TEST_CASE("regression - code sweep L-err-1 parse_json refuses non-finite and out-of-range values") {
+        // A hand-edited .cmodel loaded these without a word: reflect read null and "inf" in a transform or a
+        // light colour as NaN and infinity (a NaN world matrix and NaN culling bounds), and as_f32 swapped
+        // 1e39, null or "inf" in a light or camera scalar for the default. (1e999 never parsed: the json
+        // reader refuses a number that overflows a double.)
+        const auto expectRefused = [](std::string_view node, std::string_view named) {
+            const std::string text = std::string(R"({"nodes": [)") + std::string(node) + "]}";
+            const core::result<model_asset> parsed = model_asset::parse_json(text);
+            CONJURE_CHECK_ERROR(parsed, core::error_code::INVALID_ARGUMENT);
+            REQUIRE_FALSE(parsed.has_value());
+            CHECK(std::string(parsed.get_error().message()).find(named) != std::string::npos);
+        };
+        SUBCASE("node transform") {
+            expectRefused(R"({"transform": {"position": [1e39, 0, 0]}})", "transform");
+            expectRefused(R"({"transform": {"position": ["inf", 0, 0]}})", "transform");
+            expectRefused(R"({"transform": {"position": [null, 0, 0]}})", "transform");
+            expectRefused(R"({"transform": {"rotation": [0, 0, 0, null]}})", "transform");
+            expectRefused(R"({"transform": {"scale": [1, "-inf", 1]}})", "transform");
+        }
+        SUBCASE("light") {
+            expectRefused(R"({"light": {"colour": [1, null, 1]}})", "light colour");
+            expectRefused(R"({"light": {"intensity": 1e39}})", "light intensity");
+            expectRefused(R"({"light": {"intensity": "inf"}})", "light intensity");
+            expectRefused(R"({"light": {"range": null}})", "light range");
+            expectRefused(R"({"light": {"innerConeRadians": -1e39}})", "light innerConeRadians");
+            expectRefused(R"({"light": {"outerConeRadians": "nan"}})", "light outerConeRadians");
+            expectRefused(R"({"light": {"sourceRadius": 1e39}})", "light sourceRadius");
+        }
+        SUBCASE("camera") {
+            expectRefused(R"({"camera": {"verticalFovRadians": null}})", "camera verticalFovRadians");
+            expectRefused(R"({"camera": {"orthographicHeight": 1e39}})", "camera orthographicHeight");
+            expectRefused(R"({"camera": {"nearPlane": "inf"}})", "camera nearPlane");
+            expectRefused(R"({"camera": {"farPlane": -3.5e38}})", "camera farPlane");
+        }
+        SUBCASE("finite values and missing members still load") {
+            const core::result<model_asset> parsed = model_asset::parse_json(
+              R"({"nodes": [{"transform": {"position": [1, 2, 3]}, "light": {"intensity": 3.0e38, "range": 7}, )"
+              R"("camera": {"farPlane": 500}}]})"
+            );
+            CONJURE_REQUIRE_OK(parsed);
+            const model_node &node = parsed.value().nodes()[0];
+            CHECK(node.localTransform.position == math::vec3(1.0f, 2.0f, 3.0f));
+            CHECK(node.lightData.intensity == doctest::Approx(3.0e38f));
+            CHECK(node.lightData.range == doctest::Approx(7.0f));
+            CHECK(node.lightData.innerConeRadians == light{}.innerConeRadians);
+            CHECK(node.cameraData.farPlane == doctest::Approx(500.0f));
+            CHECK(node.cameraData.nearPlane == camera{}.nearPlane);
+        }
     }
 }
