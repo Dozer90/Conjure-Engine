@@ -15,11 +15,11 @@
 // the fixed slots and gaps leave, by weight) or FIT (its measured content, which a FILL never takes from). Gaps go
 // between slots, padding before the first and after the last.
 //
-//   row_layout row(6.0f, 10.0f, 10.0f);     // gap 6, padding 10 at both ends: the inspector's property row
-//   row.fixed(6.0f);                        // change dot
-//   row.fixed(78.0f);                       // label
-//   row.fill();                             // values
-//   row.fixed(20.0f);                       // pin
+//   row_layout row(6.0f, 10.0f, 10.0f);     // gap 6, padding 10 at both ends
+//   row.fixed(6.0f);                        // a fixed slot
+//   row.fixed(78.0f);                       // another
+//   row.fill();                             // the rest
+//   row.fixed(20.0f);                       // a trailing fixed slot
 //   const row_arrangement placed = row.arrange(0.0f, 340.0f);   // 6 | 78 | 198 | 20
 //
 // A row holds at most MAX_ROW_SLOTS slots in place (no allocation), so a steady frame lays out without touching the

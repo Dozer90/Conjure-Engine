@@ -147,21 +147,21 @@ namespace kit_test {
 
             /// <summary>
             /// Shows a theme at a UI scale, which becomes the current one, over the display as it is (the sweeps draw
-            /// every scale in the 100 % client area; arrange_mockup() sizes the display to the scale).
+            /// every scale in the 100 % client area; arrange_golden() sizes the display to the scale).
             /// </summary>
             void show(std::string_view theme, conjure::f32 scale);
 
             /// <summary>
             /// The default layout at a UI scale over a display of the client area times that scale (whole pixels): the
-            /// fonts baked at it, the layout reset so its regions scale too, then the mockup's arrangement: its tabs
-            /// open, its panels in front of their nodes, the pointer away and the Hierarchy's tree at its top (the
-            /// scene's row first, as the mockup draws it), at rest: the overlay scrollbar the scroll showed has faded.
-            /// Shows 'theme'.
+            /// fonts baked at it, the layout reset so its regions scale too, then the goldens' arrangement (the
+            /// mockup's moment): its tabs open, its panels in front of their nodes, the pointer away and the
+            /// Hierarchy's tree at its top (the scene's row first, as the mockup draws it), at rest: the overlay
+            /// scrollbar the scroll showed has faded. Shows 'theme'.
             /// </summary>
-            void arrange_mockup(std::string_view theme, conjure::f32 scale);
+            void arrange_golden(std::string_view theme, conjure::f32 scale);
 
             /// <summary>
-            /// The UI scale arrange_mockup() last set.
+            /// The UI scale arrange_golden() last set.
             /// </summary>
             [[nodiscard]] conjure::f32 scale() const noexcept {
                 return mScale;

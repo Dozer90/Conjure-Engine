@@ -22,7 +22,7 @@
 // so a drag is one undo entry. It shows the entity block, the Entity section, a section per component and Add
 // component.
 //
-// Top to bottom (editor UX round 2, items 12, 13 and 13a):
+// Top to bottom:
 //
 // - The entity block: a note when several entities are selected (the primary, the one selected last, is shown); row 1,
 //   the enabled checkbox, the name field (TITLE, 26 px; entity.rename on a commit), while playing or paused the entity

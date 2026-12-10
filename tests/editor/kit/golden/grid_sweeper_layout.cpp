@@ -157,7 +157,7 @@ namespace kit_test {
         show(theme);
     }
 
-    void grid_sweeper_layout::arrange_mockup(std::string_view theme, f32 scale) {
+    void grid_sweeper_layout::arrange_golden(std::string_view theme, f32 scale) {
         mScale = scale;
         // The client area at the scale, in whole pixels (1300.5 at 150 % becomes 1300, as a window would be).
         mScope.set_display_size(math::vec2(

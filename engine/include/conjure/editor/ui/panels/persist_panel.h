@@ -15,10 +15,6 @@
 #include <string>
 #include <string_view>
 
-namespace conjure::scene {
-    class scene;
-}
-
 // The Persist panel (docs/design/04_editor.md D16, 3.13, 3.14; docs/design/04b_editor_widget_kit.md 3.16.3; registry
 // name "persist", open by default, docked beside Assets), drawn with the widget kit alone. While playing or paused a
 // tool row says what Stop does with the pins and offers Unpin all, and a kit::table_view lists every pin of the play
@@ -31,16 +27,20 @@ namespace conjure::scene {
 // and a persist-toned unpin on each row. While editing it says how pins are made and shows what the last stop did with
 // them (applied, and a table of the skipped pins with the reason) until the next play.start.
 //
-// The pins' table is selectable (editor UX round 2, item 16: the panel took the job of the toolbar's Persist pill,
-// item 5). A row's click, or its activation (a double click, Enter on the row the keyboard is on), goes to its pin:
-// the entity is selected through selection.set from the UI client, and the workspace takes the go-to request
-// (take_go_to_request) to bring the Inspector forward and send it to the pin (inspector_panel::reveal_pin: it scrolls
-// to what the pin keeps and lights it, 3.16.11 phase 3). A pin whose entity was destroyed in play goes nowhere: its row
-// sends nothing and the selection stays. The rows of the primary selection's entity draw selected; the unpin in a row
-// takes its own click and does not press the row. The tab counts the pins (decorate).
+// The pins' table is selectable (the panel took the job of the toolbar's old Persist pill). A row's click, or its
+// activation (a double click, Enter on the row the keyboard is on), goes to its pin: the entity is selected through
+// selection.set from the UI client, and the workspace takes the go-to request (take_go_to_request) to bring the
+// Inspector forward and send it to the pin (inspector_panel::reveal_pin: it scrolls to what the pin keeps and lights
+// it, 3.16.11 phase 3). A pin whose entity was destroyed in play goes nowhere: its row sends nothing and the selection
+// stays. The rows of the primary selection's entity draw selected; the unpin in a row takes its own click and does not
+// press the row. The tab counts the pins (decorate).
 //
 // It works on play_controller directly as the UI client (0) for the pins themselves: pins are UI state, not commands,
 // so drawing and unpinning never change the scene revision; the tab's badge counts the same list.
+
+namespace conjure::scene {
+    class scene;
+}
 
 namespace conjure::editor::ui {
 

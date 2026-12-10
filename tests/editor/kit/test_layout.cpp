@@ -44,7 +44,7 @@ TEST_SUITE("editor/kit/layout") {
           rect{math::vec2(0.0f, 2.0f), math::vec2(11.0f, 3.0f)});
     }
 
-    TEST_CASE("row_layout - the inspector's property row at 340 px gives 6 | 78 | 198 | 20") {
+    TEST_CASE("row_layout - fixed, fixed, fill, fixed at 340 px gives 6 | 78 | 198 | 20") {
         row_layout row(6.0f, 10.0f, 10.0f);
         CHECK(row.fixed(6.0f) == 0);
         CHECK(row.fixed(78.0f) == 1);
@@ -52,10 +52,10 @@ TEST_SUITE("editor/kit/layout") {
         CHECK(row.fixed(20.0f) == 3);
         const row_arrangement placed = row.arrange(0.0f, 340.0f);
         REQUIRE(placed.count == 4);
-        CHECK(placed.box(0) == slot_box{10.0f, 6.0f});      // change dot 10 to 16
-        CHECK(placed.box(1) == slot_box{22.0f, 78.0f});     // label 22 to 100
-        CHECK(placed.box(2) == slot_box{106.0f, 198.0f});   // values 106 to 304
-        CHECK(placed.box(3) == slot_box{310.0f, 20.0f});    // pin 310 to 330
+        CHECK(placed.box(0) == slot_box{10.0f, 6.0f});      // 10 to 16
+        CHECK(placed.box(1) == slot_box{22.0f, 78.0f});     // 22 to 100
+        CHECK(placed.box(2) == slot_box{106.0f, 198.0f});   // the fill, 106 to 304
+        CHECK(placed.box(3) == slot_box{310.0f, 20.0f});    // 310 to 330
         CHECK(placed.box(3).end() == 330.0f);
         CHECK(placed.overflow == 0.0f);
         CHECK(row.minimum_extent() == doctest::Approx(142.0f));
@@ -78,9 +78,9 @@ TEST_SUITE("editor/kit/layout") {
         CHECK(placed.box(4).end() == doctest::Approx(936.3f));
     }
 
-    TEST_CASE("row_layout - the toolbar's middle cluster centres between Snap and Undo with two equal spacers") {
-        // padding 0 10, gap 10: tools 152, Pivot 90, Snap 100, spacer, play 146, state 96, Persist 84, spacer,
-        // Undo 28, Redo 28, separator 1, Layout 110 (the measured widths of one frame).
+    TEST_CASE("row_layout - a cluster between two fills centres between its neighbours, the fills equal") {
+        // padding 0 10, gap 10: 152, 90, 100, fill, 146, 96, 84, fill, 28, 28, 1, 110 (one frame of a toolbar
+        // layout).
         row_layout toolbar(10.0f, 10.0f, 10.0f);
         (void) toolbar.fixed(152.0f);
         (void) toolbar.fit(90.0f);

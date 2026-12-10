@@ -267,7 +267,7 @@ namespace conjure::editor {
             /// How many pin() calls added an entry (persist_pin_result::added) since the controller was made, over
             /// every play session: the Inspector's pins, Alt+click, entity pins and the protocol's play.persist alike.
             /// A request an existing pin covered, an unpin and play.start's clearing of the list do not move it. The
-            /// workspace brings the Persist panel forward when it grows (editor UX round 2, item 16).
+            /// workspace brings the Persist panel forward when it grows.
             /// </summary>
             [[nodiscard]] u64 pins_added() const noexcept {
                 return mPinsAdded;

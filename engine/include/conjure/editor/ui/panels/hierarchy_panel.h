@@ -25,7 +25,7 @@
 //
 // - The rows: each entity's type icon (a prefab instance, a camera, a script, a group of children; none for an entity
 //   of no particular type, whose name keeps the column), its name (an unnamed one's short guid) and its child count.
-//   In play (editor UX round 2, item 15) every row keeps two marker columns at its right edge, filled or not, so they
+//   In play every row keeps two marker columns at its right edge, filled or not, so they
 //   line up down the tree: the dot's at the edge and the pin's just left of it, the child count left of both. No text
 //   names a pin: the pin icon shows when a pin names the entity, the dot while an editor command's change of the
 //   entity is kept by no pin (hierarchy_row_flags::UNPINNED_CHANGE; a change the running game made marks nothing).

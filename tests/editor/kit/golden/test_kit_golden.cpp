@@ -57,14 +57,14 @@
 #include <utility>
 #include <vector>
 
-// The widget kit's goldens (docs/design/04b_editor_widget_kit.md 3.16.10 item 5, "Visual"; kit_golden.h): every
-// section of the Widget gallery, and the default layout on the Grid Sweeper fixture the structural comparison uses
-// (grid_sweeper_layout.h), drawn headless with the bundled fonts in the six built-in themes at 100 and 150 %,
-// rasterised by soft_raster and compared with their references in tests/editor/data/kit_golden, lossless JPEG XL,
-// under the kit's own limits (kit_golden.h, KIT_LIMITS). They need no GPU, but the renderer module reads and writes the
-// references, so they compile with it only. The cases whose name carries [kit_visual] are labelled kit_visual and
-// kit_conformance (tests/editor/CMakeLists.txt), which the test presets leave out by name; CI runs them by label on its
-// Windows legs. Regenerate the references (every one whose pixels changed is rewritten) with:
+// The widget kit's goldens (docs/design/04b_editor_widget_kit.md 3.16.10 item 5, "Visual"; kit_golden.h): every section
+// of the Widget gallery, and the default layout on the Grid Sweeper fixture the structural comparison uses
+// (grid_sweeper_layout.h), drawn headless with the bundled fonts in the six golden themes (kit_test::GOLDEN_THEMES) at
+// 100 and 150 %, rasterised by soft_raster and compared with their references in tests/editor/data/kit_golden, lossless
+// JPEG XL, under the kit's own limits (kit_golden.h, KIT_LIMITS). They need no GPU, but the renderer module reads and
+// writes the references, so they compile with it only. The cases whose name carries [kit_visual] are labelled
+// kit_visual and kit_conformance (tests/editor/CMakeLists.txt), which the test presets leave out by name; CI runs them
+// by label on its Windows legs. Regenerate the references (every one whose pixels changed is rewritten) with:
 //
 //   bin/conjure_editor_tests -tc="*[kit_visual]*" --conjure-update-golden
 //
@@ -1041,7 +1041,7 @@ TEST_SUITE("editor/kit/golden") {
 
         std::vector<std::pair<std::string, core::image>> renders = {};
         for (const f32 scale : kit_test::GOLDEN_SCALES) {
-            layout.arrange_mockup(kit_test::GOLDEN_THEMES.front().name, scale);
+            layout.arrange_golden(kit_test::GOLDEN_THEMES.front().name, scale);
             REQUIRE(editor.context().selection().primary().to_string() == sweeper.cell19);
             for (const kit_test::golden_theme &entry : kit_test::GOLDEN_THEMES) {
                 CAPTURE(entry.name);

@@ -107,7 +107,7 @@ namespace conjure::editor::kit {
             {"size", ENUM, "regular", ICON_BUTTON_SIZES, FIXED, "As an icon button's."},
             {"iconSize", METRIC, "icon_large", {}, FIXED, "The icon's size."},
             {"iconColour", COLOUR_TOKEN, "text", {}, FIXED, "The icon's colour while off."},
-            {"emphasis", TONE, "accent", {}, FIXED, "The tone of the on look (play: the Pause button)."},
+            {"emphasis", TONE, "accent", {}, FIXED, "The tone of the on look (play: the Play toggle, paused)."},
             {"on", BOOL, "false", {}, TWO_WAY, "On: the tone's soft fill; a press asks to turn it over."},
             {"showLabel", BOOL, "false", {}, FIXED, "Draws the label after the icon; the width then fits it."},
         }};
@@ -666,7 +666,7 @@ namespace conjure::editor::kit {
         }};
 
         constexpr std::array<prop_desc, 2> BANNER_PROPS = {{
-            {"emphasis", TONE, "prefab", {}, FIXED, "The banner's tone (play: the play banner)."},
+            {"emphasis", TONE, "prefab", {}, FIXED, "The banner's tone (play: a banner in the play tone)."},
             {"anchor", RECORD, "none", {}, FIXED_NULLABLE, "Over a picture at a corner; none: in the flow."},
         }};
 

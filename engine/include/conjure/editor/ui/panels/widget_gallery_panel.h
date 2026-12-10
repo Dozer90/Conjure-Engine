@@ -28,7 +28,7 @@
 // - The variants cover the on and off looks, the PERSIST and PLAY tones, the field marks (persisted, invalid, read
 //   only), the built-in icons (check.tick, the kit's one glyph the mockup does not draw, among them) and the first
 //   containers: a toolbar strip of each size with its groups and spacers, and the status strip. The composite
-//   specimens follow the editor (editor UX round 2): the toolbar's Select, Move, Rotate and Scale, its space toggle,
+//   specimens follow the editor: the toolbar's Select, Move, Rotate and Scale, its space toggle,
 //   the icon-only Snap joined to its step and the Play/Pause toggle, Stop and Step; the Scene view's icon options
 //   strip; the status strip led by the AI port.
 // - The menus and popups (phase 2) open from buttons of their section: a popup menu whose rows show every state a

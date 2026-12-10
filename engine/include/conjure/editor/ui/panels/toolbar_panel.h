@@ -17,10 +17,10 @@
 //
 // The two spacers are equal, so the play group, the only centred cluster, sits midway between Snap and Layout (the
 // kit's one previous-frame cache: it lands one frame after a width change, and is hidden in the strip's first frame).
-// Every control earns its space (the owner's rulings of 2026-11-18 and of editor UX round 2): the lit play controls
+// Every control earns its space (the owner's rulings): the lit play controls
 // show the play state without a text beside them, Undo and Redo live in the Edit menu and on Ctrl+Z and Ctrl+Y, Step
 // has no count field, and the pins of a play session are the Persist panel's (its tab counts them, its rows select
-// and go to them; editor UX round 2, items 5 and 16), not a toolbar control's.
+// and go to them), not a toolbar control's.
 //
 // - The tools, the space toggle and Snap drive the gizmo of the Scene panel, which the workspace passes in (they are
 //   disabled while that panel does not exist). Select picks without handles (gizmo_operation::SELECT); Move, Rotate

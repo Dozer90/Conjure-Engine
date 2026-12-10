@@ -17,10 +17,10 @@
 
 // Property drawers (docs/design/04_editor.md 4.2, drawn with the widget kit: 04b_editor_widget_kit.md 3.16.3, 3.16.5):
 // one kit field per reflection field kind. The inspector reads a component as JSON, hands each field's value to the
-// drawer for its kind inside the property row the registry opens for it (kit::property_row: the change dot, the label,
-// the values, the pin) and, when the value changed, writes it back through component.set. Modules may replace the
-// drawer of a kind for their own tooling; a drawer draws the value's fields with the kit alone, in the row's values
-// slot (the kit's layout host while the row lives) or on the row's value lines (property_row::line).
+// drawer for its kind inside the property row the registry opens for it (kit::property_row: the status column, the
+// label, the values) and, when the value changed, writes it back through component.set. Modules may replace the drawer
+// of a kind for their own tooling; a drawer draws the value's fields with the kit alone, in the row's values slot (the
+// kit's layout host while the row lives) or on the row's value lines (property_row::line).
 //
 // The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed with Enter or a
 // click), a string a text field, a guid a field of its guid, an asset reference an asset slot showing the asset's file

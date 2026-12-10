@@ -178,7 +178,7 @@ class CONJURE_API play_controller
 
 <div class="function-declaration" id="function-pins-added-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-u64">u64</a> pins_added() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>How many <code><a href="#function-pin-1">pin</a>()</code> calls added an entry (<code>persist_pin_result::added</code>) since the controller was made, over every play session: the Inspector&#x27;s pins, Alt+click, entity pins and the protocol&#x27;s <code>play.persist</code> alike. A request an existing pin covered, an unpin and <code>play.start</code>&#x27;s clearing of the list do not move it. The workspace brings the Persist panel forward when it grows (editor UX round 2, item 16).</p>
+<p>How many <code><a href="#function-pin-1">pin</a>()</code> calls added an entry (<code>persist_pin_result::added</code>) since the controller was made, over every play session: the Inspector&#x27;s pins, Alt+click, entity pins and the protocol&#x27;s <code>play.persist</code> alike. A request an existing pin covered, an unpin and <code>play.start</code>&#x27;s clearing of the list do not move it. The workspace brings the Persist panel forward when it grows.</p>
 
 #### `resume` {#function-resume}
 

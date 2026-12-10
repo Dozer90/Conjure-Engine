@@ -131,7 +131,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-bring-forward-1"><pre><code><span class="k">bool</span> bring_forward(
     std::string_view name);</code></pre></div>
 
-<p>Brings a registered panel forward without taking the focus: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does, then over the next few frames, once its window is in its dock node&#x27;s tab bar, selects its tab there. The focus moves with the tab only when the focused window is in that node (as a click on the tab would move it); a floating window is put in front of the others. What a new pin does with the Persist panel while playing or paused (editor UX round 2, item 16). False when unknown. A later request replaces one not carried out yet.</p>
+<p>Brings a registered panel forward without taking the focus: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does, then over the next few frames, once its window is in its dock node&#x27;s tab bar, selects its tab there. The focus moves with the tab only when the focused window is in that node (as a click on the tab would move it); a floating window is put in front of the others. What a new pin does with the Persist panel while playing or paused. False when unknown. A later request replaces one not carried out yet.</p>
 
 #### `close_panel` {#function-close-panel}
 
@@ -372,7 +372,7 @@ class CONJURE_API editor_workspace
 <div class="function-declaration" id="function-show-panel-1"><pre><code><span class="k">bool</span> show_panel(
     std::string_view name);</code></pre></div>
 
-<p>Brings a registered panel to the front: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does and, when it next draws, gives its window the focus, which shows its tab in its dock node (from the frame after). What a Persist panel row&#x27;s go-to does with the Inspector (editor UX round 2, item 16). False when unknown. A later request replaces one not carried out yet.</p>
+<p>Brings a registered panel to the front: opens it as <code><a href="#function-open-panel-1">open_panel</a>()</code> does and, when it next draws, gives its window the focus, which shows its tab in its dock node (from the frame after). What a Persist panel row&#x27;s go-to does with the Inspector. False when unknown. A later request replaces one not carried out yet.</p>
 
 #### `start` {#function-start}
 

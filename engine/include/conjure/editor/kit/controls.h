@@ -186,8 +186,9 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// An icon button with an on state (.ib-on): on, it takes the tone's soft fill and its text colour (ACCENT:
-    /// accentSoft and accentText; PLAY: playSoft and playText, the Pause button; PERSIST: persistSoft and persist).
-    /// A label is drawn after the icon only when 'showLabel' is set; otherwise it is the accessible name.
+    /// accentSoft and accentText; PLAY: playSoft and playText, the toolbar's Play toggle while paused; PERSIST:
+    /// persistSoft and persist). A label is drawn after the icon only when 'showLabel' is set; otherwise it is the
+    /// accessible name.
     /// </summary>
     struct toggle_props {
         std::string_view icon = {};

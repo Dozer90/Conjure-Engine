@@ -17,6 +17,6 @@
 
 // The editor widget kit (docs/design/04b_editor_widget_kit.md): the one header modules include to draw editor UI with
 // the kit. Widgets and panels are drawn through the kit's tokens, painter and widget_scope, never with ImGui's stock
-// widgets, so every panel looks like the approved mockup in every theme.
+// widgets, so every panel looks like the approved editor in every theme.
 //
 // The public API page is docs/api/editor/widget-kit.md.

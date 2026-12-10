@@ -16,7 +16,7 @@
 //
 //   dot + AI port, clients   ...   build, backend and GPU   fps and ms (monospace)
 //
-// The bar shows no state text (editor UX round 2, item 17): no "Ready" or "Connected", no scene name or unsaved
+// The bar shows no state text: no "Ready" or "Connected", no scene name or unsaved
 // changes (the menu bar's title area marks unsaved changes with its dot), no pins (the Persist panel lists them). The
 // AI port segment leads, with the fixed "online" green dot, only while an AI transport is open: the TCP port listens
 // ("AI port 47820") or a stdio agent is connected without it ("AI stdio"), with the agents after it ("AI port 47820,

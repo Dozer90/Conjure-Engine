@@ -154,7 +154,7 @@ enum class metric : u8 {
     ICON,                   // 14: tree and component icons
     ICON_SMALL,             // 12: tab, search and action icons
     ICON_TINY,              // 10: chevrons
-    ICON_STATUS,            // 11: the status bar's and a tree row's pin
+    ICON_STATUS,            // 11: property row status column, tree row pin, status/overlay span icons
     PIN_ICON,               // 13
     PAD_CONTROL,            // 10: value buttons, menu items, bars
     PAD_FIELD,              // 6: fields, badges

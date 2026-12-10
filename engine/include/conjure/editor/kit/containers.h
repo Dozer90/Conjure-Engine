@@ -36,7 +36,10 @@ struct ImGuiWindow;
 //           kit::toolbar_group tools(strip, kit::group_look::SEGMENTED);
 //           for (const tool &each : TOOLS) { if (kit::toggle(each.key, {...})) { ... } }
 //       }
-//       (void) kit::button("pivot", {.label = "Pivot", .detail = "Local"});
+//       {
+//           kit::toolbar_group space(strip, kit::group_look::SEGMENTED);
+//           (void) kit::icon_button("space", {.icon = "space.local", .label = "Local space"});
+//       }
 //       strip.spacer();
 //       ... the play group ...
 //       strip.spacer();
@@ -791,9 +794,9 @@ namespace conjure::editor::kit {
             /// 1 px line the chrome paints below the tab bar or header, as the window's first row. A flush body's
             /// scrollbar takes no gutter: it lies over the body's right edge, in the padding its containers keep, its
             /// grab painted over them, as a tree view's does (3.16.12), so the body keeps the panel's whole width while
-            /// it scrolls (a 340 px inspector's rows keep their whole 219 px values slot, scrolled or not: 3.16.3,
-            /// editor UX round 2 item 14). The padding ImGui would add to unmigrated stock widgets stays for every
-            /// other panel. Before begin(), as the decoration (it asserts after, and is ignored).
+            /// it scrolls (a 340 px inspector's rows keep their whole 219 px values slot, scrolled or not: 3.16.3). The
+            /// padding ImGui would add to unmigrated stock widgets stays for every other panel. Before begin(), as the
+            /// decoration (it asserts after, and is ignored).
             /// </summary>
             void set_flush(bool flush) noexcept;
 
@@ -1695,10 +1698,10 @@ namespace conjure::editor::kit {
     // Overlays
     //
     // What the Scene view draws over its picture (3.16.3 Scene overlays): overlay cards (the stats chip at the top
-    // left, the cursor chip at the bottom left) and the play banner at the bottom right, anchored to a corner of the
-    // picture; and banners in the flow of a panel (the inspector's prefab banner). Cards and banners are declarative,
-    // as the status strip: their spans are collected, then measured, arranged by the pure arrange_overlay() and
-    // painted when the scope closes (after what the caller drew over the picture in between), one LABEL per span.
+    // left, the cursor chip at the bottom left), anchored to a corner of the picture; and banners in the flow of a
+    // panel (the inspector's prefab banner). Cards and banners are declarative, as the status strip: their spans are
+    // collected, then measured, arranged by the pure arrange_overlay() and painted when the scope closes (after what
+    // the caller drew over the picture in between), one LABEL per span.
 
     /// <summary>
     /// The corner of a rectangle an overlay is anchored to.
@@ -1847,7 +1850,7 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// A banner's tone and place: PREFAB (prefabSoft with a prefabLine edge, padding 5 8: the inspector's prefab
-    /// banner) or PLAY (playSoft, no edge, padding 4 10: the Scene view's play banner), RADIUS_CONTROL, spans GAP_ROW
+    /// banner) or PLAY (playSoft, no edge, padding 4 10: a banner in the play tone), RADIUS_CONTROL, spans GAP_ROW
     /// apart. Without an anchor it goes in the flow across the width left on the line (or where the layout host puts
     /// it), its trailing spans right-aligned; spans wider than that are cut to lie inside it, the trailing ones kept
     /// whole first and the last leading ones cut first, with an ellipsis. With an anchor it is as wide as its spans,

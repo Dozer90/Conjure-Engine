@@ -123,7 +123,7 @@ namespace conjure::editor::ui {
             static constexpr std::string_view SAVE_AS_HINT = "A path under assets://, saved as a .scene.json file.";
 
             /// <summary>
-            /// The frame record keys of the menu bar's title area (04_editor.md 3.15, the board's title row): the
+            /// The frame record keys of the menu bar's title area (04_editor.md 3.14, the board's title row): the
             /// project's name (muted), the "/" between (faint), the scene's file name (strong) and the unsaved-changes
             /// dot, a 7 px circle in the play tone after the name, drawn only while the open scene has unsaved changes
             /// (editor_context::scene_dirty), with no text beside it; hovered, it shows TITLE_UNSAVED_TIP.
@@ -283,8 +283,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Brings a registered panel to the front: opens it as open_panel() does and, when it next draws, gives its
             /// window the focus, which shows its tab in its dock node (from the frame after). What a Persist panel
-            /// row's go-to does with the Inspector (docs/design/04b_editor_widget_kit.md 3.16.11; editor UX round 2,
-            /// item 16). False when unknown. A later request replaces one not carried out yet.
+            /// row's go-to does with the Inspector. False when unknown. A later request replaces one not carried out
+            /// yet.
             /// </summary>
             bool show_panel(std::string_view name);
 
@@ -293,7 +293,7 @@ namespace conjure::editor::ui {
             /// the next few frames, once its window is in its dock node's tab bar, selects its tab there. The focus
             /// moves with the tab only when the focused window is in that node (as a click on the tab would move it);
             /// a floating window is put in front of the others. What a new pin does with the Persist panel while
-            /// playing or paused (editor UX round 2, item 16). False when unknown. A later request replaces one not
+            /// playing or paused. False when unknown. A later request replaces one not
             /// carried out yet.
             /// </summary>
             bool bring_forward(std::string_view name);

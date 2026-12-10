@@ -447,7 +447,8 @@ namespace conjure::editor::support {
             "Toggles the Scene view's own overlays, drawn in the Scene panel alone, never in the Game view, a game "
             "or any screenshot (the editor camera's included): the collision shapes (physics), each entity's bounds, "
             "the grid, the gizmos (the transform gizmo and the game camera's frame; the selection outline stays) "
-            "and the info readouts (the stats card and the cursor chip), off by default (NOT_AVAILABLE headless).",
+            "and the info readouts (the stats card and the cursor chip). Grid and gizmos start on, the rest off; "
+            "only the flags given change. NOT_AVAILABLE headless without --offscreen.",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"
             R"("grid":{"type":"boolean"},"gizmos":{"type":"boolean"},"info":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"physics":{"type":"boolean"},"bounds":{"type":"boolean"},)"

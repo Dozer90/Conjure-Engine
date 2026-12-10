@@ -129,9 +129,9 @@ namespace conjure::editor::ui {
         };
 
         /// <summary>
-        /// What Play does in a play state, one rule for F5, the Play menu's Play and the toolbar's Play button (04b
-        /// 3.16.12): it starts the scene while editing and resumes a paused game. nullptr while playing, and while
-        /// editing without a scene.
+        /// What Play does in a play state, one rule for F5 and the Play menu's Play, which the toolbar's Play toggle
+        /// follows (it also pauses while playing; 04b 3.16.12): it starts the scene while editing and resumes a paused
+        /// game. nullptr while playing, and while editing without a scene.
         /// </summary>
         [[nodiscard]] const menu_command *play_action(play_state state, bool hasScene) noexcept {
             if (state == play_state::PAUSED) {
@@ -196,7 +196,7 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The menu bar's title area after the menus, as the board's title row (04_editor.md 3.15): the project's name
+        /// The menu bar's title area after the menus, as the board's title row (04_editor.md 3.14): the project's name
         /// (muted), "/" (faint) and the scene's file name (strong), GAP_HEADER apart, then, only while the open scene
         /// has unsaved changes, a 7 px play-tone dot GAP_ROW after the name, with the tooltip "Unsaved changes" and no
         /// text beside it (editor UX round 2, the owner's 2026-12-09 decision: the status bar's scene text is gone).
