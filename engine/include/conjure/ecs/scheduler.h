@@ -38,6 +38,12 @@
 // systems gained access are rebuilt, so a system added before a component it names is packed correctly
 // from the next run_phase of its phase after that component is registered (a phase that is running when
 // the component is registered finishes with its current stages).
+//
+// An EXCLUSIVE system runs on the owner thread with the world unlocked and may call back in: add, remove,
+// enable or disable systems, finalise(), stages() or run another phase. A change to the phase that is running
+// applies from that phase's next run (01_ecs.md 3.5): the running phase keeps walking the stages it started
+// with, a rebuild of it waits until it has ended, and a removed system's record (whose run function may be on
+// the stack) is not cleared or reused before the outermost run_phase returns.
 
 namespace conjure::ecs {
 
@@ -98,6 +104,9 @@ namespace conjure::ecs {
             u32 mResolvedComponentCount = 0;               // registry count every access set was last resolved at
             std::unique_ptr<std::array<phase_state, SYSTEM_PHASE_COUNT>> mPhases{};
             const frame_info *mRunningFrame = nullptr;     // the frame of the run_phase in progress
+            std::array<u32, SYSTEM_PHASE_COUNT> mPhaseRunDepth = {};   // run_phase calls in progress, per phase
+            u32 mRunDepth = 0;                                          // run_phase calls in progress, all phases
+            std::vector<u32> mDeferredReleases = {};       // records removed during a run, released when it ends
 
         public:
             scheduler(ecs::world &target, core::jobs::job_system *jobs, scheduler_desc desc = {});
@@ -125,7 +134,14 @@ namespace conjure::ecs {
             [[nodiscard]] core::result<system_id> add_system(system_desc desc);
 
             /// <summary>
-            /// Removes a system (its pending commands are discarded). SYSTEM_NOT_FOUND for a stale id.
+            /// Removes a system (its pending commands are discarded, including the ones it records in a run
+            /// that is in progress). SYSTEM_NOT_FOUND for a stale id. The id is stale at once. Removed while
+            /// its phase runs (by itself or by another system), it is skipped by every stage of that run that
+            /// has not started yet; only a system already queued in the remover's own stage still runs that
+            /// time, and its commands are discarded. This is sooner than set_enabled(false), whose change
+            /// applies from the phase's next run. During a run_phase the record is released, and becomes
+            /// reusable by add_system, only when the outermost run_phase returns, because its run function
+            /// may still be executing.
             /// </summary>
             [[nodiscard]] core::result<void> remove_system(system_id id);
 
@@ -139,7 +155,9 @@ namespace conjure::ecs {
             /// Resolves every system's access again first when the registry has gained component types
             /// (01_ecs.md D15). Optional: run_phase builds lazily; the engine calls it at startup step 18
             /// and after every module load so configuration errors surface before the first frame
-            /// instead of inside it. Owner thread, outside a running phase.
+            /// instead of inside it. Owner thread. Called from a system while a phase runs, that phase is
+            /// left to be rebuilt before its next run (its current stages stay as they are); a cycle has
+            /// already been refused by add_system.
             /// </summary>
             [[nodiscard]] core::result<void> finalise();
 
@@ -164,7 +182,9 @@ namespace conjure::ecs {
             /// The stages of a phase. A phase left dirty by add_system, remove_system or set_enabled, or
             /// by an access set that grew with the registry (01_ecs.md D15), is rebuilt here first, which
             /// allocates and can fail, so the method is non-const by design (01_ecs.md D12). Empty for an
-            /// out-of-range phase or a failed rebuild. Owner thread, outside a running phase.
+            /// out-of-range phase or a failed rebuild. Owner thread. For a phase that is running (called
+            /// from one of its systems), the stages it is walking, not rebuilt: its changes apply from its
+            /// next run.
             /// </summary>
             [[nodiscard]] std::span<const stage_info> stages(system_phase target);
 
@@ -216,5 +236,6 @@ namespace conjure::ecs {
             void refresh_access();
             void run_system(system_record &record, const frame_info &frame);
             void mark_dirty(system_phase target);
+            void release_record(u32 index);
     };
 }

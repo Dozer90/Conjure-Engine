@@ -145,6 +145,13 @@ core::result<std::vector<u32>> scheduler::topological_order(
 
 core::result<void> scheduler::build_stages(system_phase target) {
     phase_state &state = (*mPhases)[static_cast<usize>(target)];
+    if (mPhaseRunDepth[static_cast<usize>(target)] > 0) {
+        // The phase is running (a system called finalise(), stages() or run_phase of its own phase): its
+        // stage loop walks state.stages and indexes state.timings, so they stay as they are and the phase
+        // stays dirty. Changes made while a phase runs apply from its next run (01_ecs.md 3.5); a cycle
+        // was already refused by add_system.
+        return core::result<void>::success();
+    }
     state.stages.clear();
     state.timings.clear();
 

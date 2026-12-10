@@ -113,19 +113,19 @@ core::result<void> scheduler::remove_system(system_id id) {
         return core::make_error(ecs_error::SYSTEM_NOT_FOUND, "remove_system with an unknown or stale id");
     }
     const system_phase phase = record->desc.phase;
+    // Dead from here on: find_record and every lookup skip it, so the id is stale and the system is out of
+    // the next build of its phase's stages.
     record->alive = false;
-    // The record waits on the free list for the next add_system; the room its buffers and grain scratch
-    // grew to belongs to the removed system's workload, so it goes back to the heap here (a grain buffer's
-    // destructor returns its reserved ids as well).
-    record->commands.clear();
-    record->commands.shrink_to_fit();
-    record->scratch.grainBuffers.clear();
-    record->scratch.grainBuffers.shrink_to_fit();
-    record->scratch.chunks.clear();
-    record->scratch.chunks.shrink_to_fit();
-    record->desc = {};
-    mFreeRecords.push_back(id.index);
     mark_dirty(phase);
+    if (mRunDepth > 0) {
+        // A phase is running (this is a system calling back in, 01_ecs.md 3.5). The record may be the one
+        // whose run function is executing, or one a stage job is running, so its description, command
+        // buffer and scratch stay untouched, and it stays off the free list so add_system cannot overwrite
+        // it, until the outermost run_phase returns and releases it.
+        mDeferredReleases.push_back(id.index);
+        return core::result<void>::success();
+    }
+    release_record(id.index);
     return core::result<void>::success();
 }
 
@@ -179,6 +179,31 @@ void scheduler::run_phase_filtered(system_phase target, const frame_info &frame,
         }
     }
 
+    // From here until the end of the stage loop the phase counts as running: a system calling back in
+    // cannot rebuild its stages (build_stages leaves it dirty) or release a removed record under the loop
+    // (remove_system defers that to the end of the outermost run). The guard leaves that state however the
+    // loop ends: engine systems never throw, but a test's REQUIRE inside a system ends its case by throwing,
+    // and raised counters would defer every later remove_system and freeze the phase's stages for good.
+    struct running_phase_guard {
+        scheduler &owner;
+        usize phase = 0;
+        const frame_info *previousFrame = nullptr;
+
+        ~running_phase_guard() {
+            owner.mRunningFrame = previousFrame;
+            --owner.mPhaseRunDepth[phase];
+            --owner.mRunDepth;
+            if (owner.mRunDepth == 0 && !owner.mDeferredReleases.empty()) {
+                for (const u32 index : owner.mDeferredReleases) {
+                    owner.release_record(index);
+                }
+                owner.mDeferredReleases.clear();
+            }
+        }
+    };
+    ++mPhaseRunDepth[static_cast<usize>(target)];
+    ++mRunDepth;
+    const running_phase_guard running{*this, static_cast<usize>(target), mRunningFrame};
     const bool parallelSystems = mJobs != nullptr && mDesc.parallelSystems;
     // The stage scratch lives in the phase state so a warmed-up phase allocates nothing; the frame is
     // reached through a member so the job closure stays small enough for every std::function SBO. The
@@ -190,7 +215,6 @@ void scheduler::run_phase_filtered(system_phase target, const frame_info &frame,
     std::vector<std::function<void()>> &jobs = state.jobScratch;
     std::vector<system_record *> &mainThread = state.mainThreadScratch;
     core::jobs::job_fence stageFence = {};
-    const frame_info *previousFrame = mRunningFrame;
     mRunningFrame = &frame;
     usize timingIndex = 0;
     for (const stage_info &stage : state.stages) {
@@ -199,8 +223,11 @@ void scheduler::run_phase_filtered(system_phase target, const frame_info &frame,
             if (record != nullptr && has_flag(record->desc.flags, required)) {
                 run_system(*record, frame);
                 state.timings[timingIndex] = system_timing{record->desc.name, record->lastMicroseconds};
-                const flush_report report = mWorld->flush(record->commands);
-                CONJURE_UNUSED(report);
+                // A system that removed itself during its run has its commands discarded with the record.
+                if (record->alive) {
+                    const flush_report report = mWorld->flush(record->commands);
+                    CONJURE_UNUSED(report);
+                }
             }
             ++timingIndex;
             continue;
@@ -244,7 +271,6 @@ void scheduler::run_phase_filtered(system_phase target, const frame_info &frame,
             ++timingIndex;
         }
     }
-    mRunningFrame = previousFrame;
 }
 
 std::span<const stage_info> scheduler::stages(system_phase target) {
@@ -388,4 +414,19 @@ void scheduler::run_system(system_record &record, const frame_info &frame) {
 
 void scheduler::mark_dirty(system_phase target) {
     (*mPhases)[static_cast<usize>(target)].dirty = true;
+}
+
+void scheduler::release_record(u32 index) {
+    system_record &record = *mSystems[index];
+    // The record waits on the free list for the next add_system; the room its buffers and grain scratch
+    // grew to belongs to the removed system's workload, so it goes back to the heap here (a grain buffer's
+    // destructor returns its reserved ids as well). Pending commands are discarded, never flushed.
+    record.commands.clear();
+    record.commands.shrink_to_fit();
+    record.scratch.grainBuffers.clear();
+    record.scratch.grainBuffers.shrink_to_fit();
+    record.scratch.chunks.clear();
+    record.scratch.chunks.shrink_to_fit();
+    record.desc = {};
+    mFreeRecords.push_back(index);
 }

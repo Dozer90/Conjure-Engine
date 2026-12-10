@@ -233,6 +233,18 @@ reused, so a stale id can never alias another type and every world on the same r
   `core::jobs::job_fence` held on `run_phase`'s stack (`job_system::schedule(jobs, fence)`, no shared
   counter), so a phase that has run once allocates nothing of its own afterwards, `parallelSystems`
   with a job system included (`test_scheduler.cpp` gates both modes at zero).
+- **Calling back in from a running phase.** An `EXCLUSIVE` system (owner thread, world unlocked) may add,
+  remove, enable or disable systems, call `finalise()` or `stages()` and run another phase. A change to the
+  phase that is running applies from that phase's next run: the scheduler counts the `run_phase` calls in
+  progress per phase, `build_stages` leaves a running phase dirty and its stages and timings untouched, so
+  the stage loop finishes over the list it started with (a system disabled mid-run still runs that time).
+  `remove_system` during any run marks the record dead at once (its id is stale, its name free) but leaves
+  its description, command buffer and scratch alone and keeps it off the free list until the outermost
+  `run_phase` returns, because its run function may be on the stack or on a worker; its commands of that
+  run are discarded, never flushed. Removal therefore acts sooner than disabling: every stage of the
+  running phase that has not started yet skips a removed system, and only one already queued in the
+  remover's own stage still runs that time. The running state is left by a scope guard, so a system that
+  throws (a test's `REQUIRE`) does not leave the phase frozen or later removals deferred.
 - **`parallel_for_chunks`** flattens the matched chunks, groups them into grains of
   `max(1, minEntitiesPerJob / capacity)` chunks, runs one job per grain with its own command buffer
   (inline without a job system or with `parallelChunks = false`) and appends the grain buffers to the

@@ -50,13 +50,16 @@ class CONJURE_API scheduler
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Releases</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDesc</code></td><td><code class="signature"><a href="scheduler-desc.html">scheduler_desc</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFreeRecords</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mJobs</code></td><td><code class="signature"><a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Next<wbr>Generation</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">1</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Phase<wbr>Run<wbr>Depth</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>u32,<wbr> SYSTEM_<wbr>PHASE_<wbr>COUNT&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPhases</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr>std::<wbr>array&lt;<wbr>phase_<wbr>state,<wbr> SYSTEM_<wbr>PHASE_<wbr>COUNT&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Registration<wbr>Counter</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Resolved<wbr>Component<wbr>Count</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRunDepth</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Running<wbr>Frame</code></td><td><code class="signature"><span class="k">const</span> <a href="../system-phase/frame-info.html">frame_info</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../scheduler.html">system_<wbr>record</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorld</code></td><td><code class="signature"><a href="../world/world.html">ecs::world</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -84,7 +87,7 @@ class CONJURE_API scheduler
 
 <div class="function-declaration" id="function-finalise-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; finalise();</code></pre></div>
 
-<p>Builds every phase&#x27;s stages now and reports <code>SYSTEM_CYCLE</code> and Debug access conflicts. Resolves every system&#x27;s access again first when the registry has gained component types. Optional: <code>run_phase</code> builds lazily; the engine calls it at startup step 18 and after every module load so configuration errors surface before the first frame instead of inside it. Owner thread, outside a running phase.</p>
+<p>Builds every phase&#x27;s stages now and reports <code>SYSTEM_CYCLE</code> and Debug access conflicts. Resolves every system&#x27;s access again first when the registry has gained component types. Optional: <code>run_phase</code> builds lazily; the engine calls it at startup step 18 and after every module load so configuration errors surface before the first frame instead of inside it. Owner thread. Called from a system while a phase runs, that phase is left to be rebuilt before its next run (its current stages stay as they are); a cycle has already been refused by <code>add_system</code>.</p>
 
 #### `find_system` {#function-find-system}
 
@@ -106,7 +109,7 @@ class CONJURE_API scheduler
 <div class="function-declaration" id="function-remove-system-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; remove_system(
     <a href="system-id.html">system_id</a> id);</code></pre></div>
 
-<p>Removes a system (its pending commands are discarded). <code>SYSTEM_NOT_FOUND</code> for a stale id.</p>
+<p>Removes a system (its pending commands are discarded, including the ones it records in a run that is in progress). <code>SYSTEM_NOT_FOUND</code> for a stale id. The id is stale at once. Removed while its phase runs (by itself or by another system), it is skipped by every stage of that run that has not started yet; only a system already queued in the remover&#x27;s own stage still runs that time, and its commands are discarded. This is sooner than <code><a href="#function-set-enabled-1">set_enabled</a>(false)</code>, whose change applies from the phase&#x27;s next run. During a <code>run_phase</code> the record is released, and becomes reusable by <code>add_system</code>, only when the outermost <code>run_phase</code> returns, because its run function may still be executing.</p>
 
 #### `run_phase` {#function-run-phase}
 
@@ -138,7 +141,7 @@ class CONJURE_API scheduler
 <div class="function-declaration" id="function-stages-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="stage-info.html">stage_info</a>&gt; stages(
     <a href="../system-phase.html#symbol-system-phase">system_phase</a> target);</code></pre></div>
 
-<p>The stages of a phase. A phase left dirty by <code>add_system</code>, <code>remove_system</code> or <code>set_enabled</code>, or by an access set that grew with the registry, is rebuilt here first, which allocates and can fail, so the method is non-const by design. Empty for an out-of-range phase or a failed rebuild. Owner thread, outside a running phase.</p>
+<p>The stages of a phase. A phase left dirty by <code>add_system</code>, <code>remove_system</code> or <code>set_enabled</code>, or by an access set that grew with the registry, is rebuilt here first, which allocates and can fail, so the method is non-const by design. Empty for an out-of-range phase or a failed rebuild. Owner thread. For a phase that is running (called from one of its systems), the stages it is walking, not rebuilt: its changes apply from its next run.</p>
 
 #### `system` {#function-system}
 
@@ -176,6 +179,11 @@ class CONJURE_API scheduler
 #### `refresh_access` {#function-refresh-access}
 
 <div class="function-declaration" id="function-refresh-access-1"><pre><code><span class="k">void</span> refresh_access();</code></pre></div>
+
+#### `release_record` {#function-release-record}
+
+<div class="function-declaration" id="function-release-record-1"><pre><code><span class="k">void</span> release_record(
+    <a href="../../core/types.html#symbol-u32">u32</a> index);</code></pre></div>
 
 #### `resolve_edges` {#function-resolve-edges}
 

@@ -25,6 +25,7 @@
 #include <atomic>
 #include <mutex>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1382,5 +1383,201 @@ TEST_SUITE("ecs/scheduler") {
         const u64 liveAfter = core::memory::snapshot().live_count();
         CHECK(liveAfter < liveBefore);
         CHECK(scheduler.system(added.value()) == nullptr);
+    }
+
+    TEST_CASE("regression - F258 a running exclusive system may remove itself and add systems [parallel]") {
+        // A one-shot EXCLUSIVE system removes itself, adds another system to its own phase and finalises from
+        // inside its run. Its run function and record stay intact until the run ends, the commands it records
+        // after its removal are discarded, the stage loop finishes over the stages it started with, and the
+        // new system runs from the phase's next run (01_ecs.md 3.5, D7 of the before-U0 slot).
+        for_each_job_mode([](core::jobs::job_system *jobs) {
+            ecs_fixture fixture = {};
+            world &world = fixture.world;
+            scheduler scheduler(world, jobs);
+            std::vector<std::string> log = {};
+            std::mutex mutex = {};
+            system_id self = {};
+            system_id added = {};
+            u32 oneShotRuns = 0;
+
+            system_desc oneShot = {};
+            oneShot.name = sid("one.shot");
+            oneShot.flags = system_flags::EXCLUSIVE;
+            oneShot.run = [&](system_context &context) {
+                ++oneShotRuns;
+                const std::span<const stage_info> before = scheduler.stages(system_phase::UPDATE);
+                CONJURE_REQUIRE_OK(scheduler.remove_system(self));
+                CHECK(scheduler.system(self) == nullptr);
+                CHECK_FALSE(scheduler.find_system(system_phase::UPDATE, sid("one.shot")).is_valid());
+                const core::result<system_id> late = scheduler.add_system(logging_system("late", log, mutex));
+                CONJURE_REQUIRE_OK(late);
+                added = late.value();
+                CONJURE_REQUIRE_OK(scheduler.finalise());
+                // The running phase is not rebuilt under its own loop.
+                const std::span<const stage_info> after = scheduler.stages(system_phase::UPDATE);
+                CHECK(after.data() == before.data());
+                CHECK(after.size() == before.size());
+                // Recorded after the removal, so discarded with the record.
+                const entity created = context.commands().create_entity();
+                CHECK_FALSE(context.world().is_alive(created));
+                const std::scoped_lock lock(mutex);
+                log.push_back("one.shot");
+            };
+            const core::result<system_id> oneShotId = scheduler.add_system(std::move(oneShot));
+            CONJURE_REQUIRE_OK(oneShotId);
+            self = oneShotId.value();
+            CONJURE_REQUIRE_OK(scheduler.add_system(logging_system("after", log, mutex)));
+            REQUIRE(scheduler.stages(system_phase::UPDATE).size() == 2);
+
+            const frame_info frame = {};
+            scheduler.run_phase(system_phase::UPDATE, frame);
+            CHECK(log == std::vector<std::string>{"one.shot", "after"});
+            CHECK(world.entity_count() == 0);
+            // The removed record was not reused while its run function was on the stack.
+            REQUIRE(added.is_valid());
+            CHECK(added.index != self.index);
+            CHECK(scheduler.system_count() == 2);
+
+            log.clear();
+            scheduler.run_phase(system_phase::UPDATE, frame);
+            CHECK(oneShotRuns == 1);
+            CHECK(index_of(log, "late") < log.size());
+            CHECK(index_of(log, "after") < log.size());
+            CHECK(log.size() == 2);
+            CHECK(scheduler.stages(system_phase::UPDATE).size() == 1);
+
+            // Released when the run ended: the next add_system reuses the record under a new generation.
+            const core::result<system_id> reused = scheduler.add_system(logging_system("reused", log, mutex));
+            CONJURE_REQUIRE_OK(reused);
+            CHECK(reused.value().index == self.index);
+            CHECK(reused.value().generation != self.generation);
+            CHECK(scheduler.system(self) == nullptr);
+        });
+    }
+
+    TEST_CASE("scheduler - changes to a running phase apply from its next run") {
+        // An EXCLUSIVE system disables a later system of its own phase and asks for the stages: the phase it
+        // is running keeps its stages (the disabled system still runs this time), and the next run is
+        // rebuilt without it. Another phase it changes and runs is rebuilt at once.
+        ecs_fixture fixture = {};
+        scheduler scheduler(fixture.world, nullptr);
+        std::vector<std::string> log = {};
+        std::mutex mutex = {};
+        system_id victim = {};
+        bool changed = false;
+
+        system_desc changer = logging_system("changer", log, mutex);
+        changer.flags = system_flags::EXCLUSIVE;
+        changer.run = [&](system_context &context) {
+            {
+                const std::scoped_lock lock(mutex);
+                log.push_back("changer");
+            }
+            if (changed) {
+                return;
+            }
+            changed = true;
+            const usize stageCount = scheduler.stages(system_phase::UPDATE).size();
+            CONJURE_REQUIRE_OK(scheduler.set_enabled(victim, false));
+            CHECK(scheduler.stages(system_phase::UPDATE).size() == stageCount);
+            CONJURE_REQUIRE_OK(scheduler.add_system(logging_system("inner", log, mutex, system_phase::FRAME_END)));
+            CHECK(scheduler.stages(system_phase::FRAME_END).size() == 1);
+            scheduler.run_phase(system_phase::FRAME_END, context.frame());
+        };
+        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(changer)));
+        const core::result<system_id> victimId = scheduler.add_system(logging_system("victim", log, mutex));
+        CONJURE_REQUIRE_OK(victimId);
+        victim = victimId.value();
+        REQUIRE(scheduler.stages(system_phase::UPDATE).size() == 2);
+
+        const frame_info frame = {};
+        scheduler.run_phase(system_phase::UPDATE, frame);
+        CHECK(log == std::vector<std::string>{"changer", "inner", "victim"});
+        CHECK(scheduler.last_timings(system_phase::UPDATE).size() == 2);
+
+        log.clear();
+        scheduler.run_phase(system_phase::UPDATE, frame);
+        CHECK(log == std::vector<std::string>{"changer"});
+        CHECK(scheduler.stages(system_phase::UPDATE).size() == 1);
+    }
+
+    TEST_CASE("regression - F258 a system removed by a stage peer keeps its record until the run ends [parallel]") {
+        // Two MAIN_THREAD systems share a stage, and the first removes the second, which is already queued to
+        // run in that stage: its run function, command buffer and scratch are left alone, so it runs this
+        // once, its commands of this run are discarded instead of flushed, and it never runs again. (Before
+        // the fix the record's description was cleared under the queue, so the victim's empty run function
+        // was called.) Deterministic in both job modes: MAIN_THREAD systems run in registration order.
+        for_each_job_mode([](core::jobs::job_system *jobs) {
+            ecs_fixture fixture = {};
+            world &world = fixture.world;
+            scheduler scheduler(world, jobs);
+            std::atomic<u32> victimRuns = 0;
+            system_id victim = {};
+
+            system_desc remover = {};
+            remover.name = sid("remover");
+            remover.flags = system_flags::MAIN_THREAD;
+            remover.run = [&](system_context &) {
+                if (scheduler.system(victim) != nullptr) {
+                    CONJURE_REQUIRE_OK(scheduler.remove_system(victim));
+                }
+            };
+            CONJURE_REQUIRE_OK(scheduler.add_system(std::move(remover)));
+            system_desc victimDesc = {};
+            victimDesc.name = sid("victim");
+            victimDesc.flags = system_flags::MAIN_THREAD;
+            victimDesc.run = [&victimRuns](system_context &context) {
+                victimRuns.fetch_add(1, std::memory_order_relaxed);
+                const entity created = context.commands().create_entity();
+                context.commands().add<position>(created, position{1.0f, 2.0f, 3.0f});
+            };
+            const core::result<system_id> victimId = scheduler.add_system(std::move(victimDesc));
+            CONJURE_REQUIRE_OK(victimId);
+            victim = victimId.value();
+            REQUIRE(scheduler.stages(system_phase::UPDATE).size() == 1);
+
+            const frame_info frame = {};
+            scheduler.run_phase(system_phase::UPDATE, frame);
+            CHECK(victimRuns.load() == 1);
+            CHECK(world.entity_count() == 0);
+            CHECK(scheduler.system(victim) == nullptr);
+            scheduler.run_phase(system_phase::UPDATE, frame);
+            CHECK(victimRuns.load() == 1);
+            CHECK(scheduler.system_count() == 1);
+        });
+    }
+
+    TEST_CASE("scheduler - a system that throws leaves the phase able to rebuild and release removed records") {
+        // Engine systems never throw, but a test's REQUIRE inside a system ends its case by throwing through
+        // run_phase. The running state is left on the way out: a later removal is released at once (its
+        // record is reused by the next add_system) and the phase is rebuilt on its next run.
+        ecs_fixture fixture = {};
+        scheduler scheduler(fixture.world, nullptr);
+        std::vector<std::string> log = {};
+        std::mutex mutex = {};
+        bool throwNow = true;
+
+        system_desc thrower = logging_system("thrower", log, mutex);
+        thrower.flags = system_flags::EXCLUSIVE;
+        thrower.run = [&throwNow](system_context &) {
+            if (throwNow) {
+                throw std::runtime_error("a system failed");
+            }
+        };
+        CONJURE_REQUIRE_OK(scheduler.add_system(std::move(thrower)));
+        const core::result<system_id> spare = scheduler.add_system(logging_system("spare", log, mutex));
+        CONJURE_REQUIRE_OK(spare);
+
+        const frame_info frame = {};
+        CHECK_THROWS_AS(scheduler.run_phase(system_phase::UPDATE, frame), std::runtime_error);
+        throwNow = false;
+
+        CONJURE_REQUIRE_OK(scheduler.remove_system(spare.value()));
+        const core::result<system_id> reused = scheduler.add_system(logging_system("reused", log, mutex));
+        CONJURE_REQUIRE_OK(reused);
+        CHECK(reused.value().index == spare.value().index);
+        log.clear();
+        scheduler.run_phase(system_phase::UPDATE, frame);
+        CHECK(log == std::vector<std::string>{"reused"});
     }
 }
