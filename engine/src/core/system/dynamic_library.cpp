@@ -35,6 +35,11 @@ dynamic_library &dynamic_library::operator=(dynamic_library &&other) noexcept {
 /*===========================================================================*/
 // Public methods (load, unload, symbol, extension and prefix live in dynamic_library_<platform>.cpp)
 
+void dynamic_library::leak() noexcept {
+    mHandle = nullptr;
+    mPath.clear();
+}
+
 std::string dynamic_library::decorate_name(std::string_view baseName) {
     if (baseName.empty()) {
         return {};

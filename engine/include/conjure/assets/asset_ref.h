@@ -85,7 +85,8 @@ namespace conjure::assets {
 
             /// <summary>
             /// Hot path: one atomic load, no hashing, no locking. Returns nullptr unless LOADED.
-            /// The pointer is valid until the end of the next frame.
+            /// The pointer is valid until the end of the next frame, unless the asset's type is
+            /// unregistered first: that frees the type's payloads at once (code sweep A9-1).
             /// </summary>
             [[nodiscard]] AssetType *get() const noexcept {
                 if (mSlot == nullptr) {

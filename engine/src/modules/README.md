@@ -67,10 +67,13 @@ the reload cascade hold whichever side loaded first.
 
 Every failure before the entry is side-effect free except for a closed handle; a failed entry or
 validation closes the binary and applies nothing. `unload` pre-checks (`HAS_DEPENDENTS`, the
-consumers' `can_detach`) are side-effect free; then `onDeactivating`, `module_unloading_event`, detach
+consumers' `can_detach`; the assets consumer refuses an unload or reload with `IN_USE`, under both policies, while
+an asset of one of the module's types is loaded or in flight) are side-effect free; then `onDeactivating`, `module_unloading_event`, detach
 in reverse order, context and registrations die, the binary closes, the generation increments and
 `module_unloaded_event` carries the old id and the name. A consumer still reporting live uses after
-detach puts the record in `FAULTED`: its binary stays resident and every later operation on the id
+detach puts the record in `FAULTED`: its binary stays resident, even after the manager is destroyed
+(`~module_manager` gives up its handle with `dynamic_library::leak()`, so code that outlives the manager, such as
+asset payloads and loaders, still runs; code sweep A14-2), and every later operation on the id
 returns `FAULTED` with the stored fault itself (never re-wrapped), and a refused request leaves that
 fault in `last_error()`. `reload` (FULL) is the cascade of the module plus its transitive LOADED dependents:
 detach with `reload_context` snapshots in reverse load order, close, reopen (a fresh shadow copy),
@@ -136,8 +139,8 @@ and keeps refusals in `last_error()` (except on a `FAULTED` module, which keeps 
 - `keepBinariesResident` (a debug aid) never closes a binary: on unload the handle and its shadow
   copy stay, and when a later load opens a new image the previous handle moves into the record's
   `residentBinaries` list (plain assignment would unload it, `core::dynamic_library`'s move
-  assignment closes the handle it replaces). Every resident image is released when the manager is
-  destroyed; their shadow copies are left on disk for the next manager's cache clean.
+  assignment closes the handle it replaces). Every resident image but a `FAULTED` module's current binary is
+  released when the manager is destroyed; their shadow copies are left on disk for the next manager's cache clean.
 - `export_layout` copies `registrations(id).managedAssemblies`, the manifest's assemblies plus the
   ones the entry added through `module_registrar::register_managed_assembly()`, and writes that full
   list into the exported manifest's `"managed"` array so the exported tree describes itself. The

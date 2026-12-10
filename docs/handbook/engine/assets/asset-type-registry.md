@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`asset_loader_lookup`](asset-type-registry/asset-loader-lookup.md) | What a load needs of its type, read under one lock: the loader and the version blobs must be cooked with. loader is <code>null</code> (and version 0) when the type is not registered. |
 | [`asset_type_desc`](asset-type-registry/asset-type-desc.md) | One registered type: identity, version, flags and the loader that produces its payloads. |
-| [`asset_type_registry_hooks`](asset-type-registry/asset-type-registry-hooks.md) | Callbacks the owning <code><a href="asset-manager/asset-manager.html">asset_manager</a></code> installs so the registry can refuse to unregister a type that is in use and can prepare pinned fallbacks at registration. |
+| [`asset_type_registry_hooks`](asset-type-registry/asset-type-registry-hooks.md) | Callbacks the owning <code><a href="asset-manager/asset-manager.html">asset_manager</a></code> installs so the registry can refuse to unregister a type that is in use, can free what the manager still holds of a type before it goes and can prepare pinned fallbacks at registration. |
 
 ## Classes
 

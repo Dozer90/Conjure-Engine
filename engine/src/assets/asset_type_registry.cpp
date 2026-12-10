@@ -95,6 +95,11 @@ core::result<void> asset_type_registry::unregister_type(asset_type_id id) {
           std::format("asset type '{}' has loaded or in-flight assets", existing->name)
         );
     }
+    // Payloads that outlive their slot (retired ones) are freed while the description, and the module whose
+    // code destroys them, are still there; the module may close its binary right after this call.
+    if (mHooks.onUnregistering) {
+        mHooks.onUnregistering(id);
+    }
 
     // The description is destroyed after the lock is released: a loader's destructor may be slow, and
     // nothing can reach it once the index no longer names it.
@@ -116,6 +121,11 @@ core::result<void> asset_type_registry::unregister_type(asset_type_id id) {
         mHooks.onUnregistered(id);
     }
     return core::status::success();
+}
+
+bool asset_type_registry::is_in_use(asset_type_id id) const {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_type_registry::is_in_use is main-thread only");
+    return mHooks.isInUse && mHooks.isInUse(id);
 }
 
 const asset_type_desc *asset_type_registry::find(asset_type_id id) const noexcept {

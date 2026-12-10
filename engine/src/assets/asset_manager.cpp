@@ -110,6 +110,7 @@ namespace {
     struct retired_payload {
         asset_payload payload = make_null_payload();
         u64 retireFrame = 0;
+        asset_type_id type = asset_type_id::INVALID;   // so unregistering the type can free it (code sweep A9-1)
     };
 
     struct pending_event {
@@ -523,7 +524,9 @@ struct asset_manager::state {
         data.lastError.reset();
         data.isReload = false;
         if (previous != nullptr) {
-            retired.push_back(retired_payload{std::move(previous), frameIndex});
+            retired.push_back(
+              retired_payload{std::move(previous), frameIndex, slot.type.load(std::memory_order_acquire)}
+            );
         }
         queue_event(slot, wasReload ? asset_event_kind::RELOADED : asset_event_kind::LOADED);
     }
@@ -595,6 +598,18 @@ struct asset_manager::state {
     void retire_pass() {
         std::erase_if(retired, [this](const retired_payload &item) {
             return item.retireFrame + RETIRE_FRAMES <= frameIndex;
+        });
+    }
+
+    /// <summary>
+    /// Frees the retired payloads of a type now, without waiting RETIRE_FRAMES: the type is being
+    /// unregistered, and its deleter is code of the module that registered it, which may close its
+    /// binary right after (code sweep A9-1). A pointer to such a payload is only usable by code that
+    /// knows the type, and that code goes with the module.
+    /// </summary>
+    void release_retired(asset_type_id type) {
+        std::erase_if(retired, [type](const retired_payload &item) {
+            return item.type == type;
         });
     }
 
@@ -890,7 +905,9 @@ struct asset_manager::state {
                 asset_payload previous = std::move(data.payload);
                 data.payload = make_null_payload();
                 if (previous != nullptr) {
-                    retired.push_back(retired_payload{std::move(previous), frameIndex});
+                    retired.push_back(
+                      retired_payload{std::move(previous), frameIndex, slot.type.load(std::memory_order_acquire)}
+                    );
                 }
                 data.dependencyHandles.clear();
                 data.dependencyIds.clear();
@@ -1056,6 +1073,9 @@ asset_manager::asset_manager(asset_manager_desc desc) :
         if (has_flag(typeDesc.flags, asset_type_flags::PINNED_FALLBACK)) {
             static_cast<void>(self->fallback_payload(typeDesc.id));
         }
+    };
+    hooks.onUnregistering = [self](asset_type_id type) {
+        self->release_retired(type);
     };
     hooks.onUnregistered = [self](asset_type_id type) {
         self->fallbacks.erase(type);

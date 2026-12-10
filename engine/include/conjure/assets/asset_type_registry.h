@@ -62,11 +62,13 @@ namespace conjure::assets {
 
     /// <summary>
     /// Callbacks the owning asset_manager installs so the registry can refuse to unregister a
-    /// type that is in use and can prepare pinned fallbacks at registration.
+    /// type that is in use, can free what the manager still holds of a type before it goes and can
+    /// prepare pinned fallbacks at registration.
     /// </summary>
     struct asset_type_registry_hooks {
         std::function<bool(asset_type_id)> isInUse = {};                       // any slot loaded or in flight
         std::function<void(const asset_type_desc &)> onRegistered = {};
+        std::function<void(asset_type_id)> onUnregistering = {};               // not in use; description still there
         std::function<void(asset_type_id)> onUnregistered = {};                // after the description is gone
     };
 
@@ -105,9 +107,18 @@ namespace conjure::assets {
 
             /// <summary>
             /// Plugin unload. TYPE_UNKNOWN for an unregistered id; INVALID_STATE while any slot of
-            /// the type is loaded or in flight. Only pointers to the removed description die.
+            /// the type is loaded or in flight. Otherwise the onUnregistering hook runs first, so the
+            /// manager frees the type's retired payloads while the module that defines the type is
+            /// still loaded (code sweep A9-1), and then the description goes. Only pointers to the
+            /// removed description and to those payloads die.
             /// </summary>
             [[nodiscard]] core::result<void> unregister_type(asset_type_id id);
+
+            /// <summary>
+            /// Whether the owning manager reports a loaded or in-flight asset of the type (the isInUse
+            /// hook), the state in which unregister_type refuses. False without a hook. Main thread only.
+            /// </summary>
+            [[nodiscard]] bool is_in_use(asset_type_id id) const;
 
             /// <summary>
             /// The description of a registered type, or nullptr. Any thread.

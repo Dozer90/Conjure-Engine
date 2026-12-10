@@ -43,6 +43,9 @@ struct asset_type_registry_hooks
     <span class="k">const</span> <a href="asset-type-desc.html">asset_type_desc</a> &amp;)&gt; onRegistered =;</code></pre></div>
 
 <div class="function-declaration" id="function-void-2"><pre><code>std::function&lt;<span class="k">void</span>(
+    asset_type_id)&gt; onUnregistering =;</code></pre></div>
+
+<div class="function-declaration" id="function-void-3"><pre><code>std::function&lt;<span class="k">void</span>(
     asset_type_id)&gt; onUnregistered =;</code></pre></div>
 
 <!-- doc-content:notes:start -->

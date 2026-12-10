@@ -77,6 +77,12 @@ class CONJURE_API dynamic_library
 
 <p>True while a library is loaded.</p>
 
+#### `leak` {#function-leak}
+
+<div class="function-declaration" id="function-leak-1"><pre><code><span class="k">void</span> leak() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Gives up the handle without unloading: the library stays mapped until the process exits and this object is left empty. For a library whose code may still be referenced after its owner goes (a <code>FAULTED</code> module). Safe to call when nothing is loaded.</p>
+
 #### `load` {#function-load}
 
 <div class="function-declaration" id="function-load-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../result/result.html">result</a>&lt;<a href="dynamic-library.html">dynamic_library</a>&gt; load(

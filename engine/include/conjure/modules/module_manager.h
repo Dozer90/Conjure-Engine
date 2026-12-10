@@ -90,7 +90,7 @@ namespace conjure::modules {
 
         public:
             module_manager(const module_manager_desc &desc, core::event_bus &events);
-            ~module_manager();                                  // unload_all()
+            ~module_manager();                                  // unload_all(); FAULTED binaries stay mapped
 
             module_manager(const module_manager &) = delete;
             module_manager &operator=(const module_manager &) = delete;

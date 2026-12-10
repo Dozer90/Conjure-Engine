@@ -4,9 +4,11 @@
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/process.h"
 
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <ios>
 #include <memory>
@@ -236,5 +238,49 @@ TEST_SUITE("testing/temp_directory") {
 
         CHECK(written == directory.path() / "sub" / "data.bin");
         CHECK(read_file(written) == "abc");
+    }
+
+    TEST_CASE("leaked_library_directory - each one is a fresh p<pid> directory under leaked_libraries") {
+        std::filesystem::path first = {};
+        {
+            const leaked_library_directory one = {};
+            const leaked_library_directory two = {};
+            first = one.path();
+            CHECK(one.path() != two.path());
+            CHECK(one.path().parent_path().filename() == "leaked_libraries");
+            CHECK(one.path().filename().string().starts_with(std::format("p{}_", core::current_process_id())));
+            // The second construction leaves this process's own directories alone.
+            CHECK(std::filesystem::is_directory(one.path()));
+            CHECK(std::filesystem::is_empty(one.path()));
+            if (!environment().temporaryRoot.empty()) {
+                CHECK(one.path().parent_path().parent_path() == environment().temporaryRoot);
+            }
+        }
+        // Nothing maps a file in it, so it goes on every platform.
+        CHECK_FALSE(std::filesystem::exists(first));
+    }
+
+    TEST_CASE("leaked_library_directory - on Windows construction removes what other processes left") {
+        std::filesystem::path root = {};
+        {
+            const leaked_library_directory probe = {};
+            root = probe.path().parent_path();
+        }
+        // pid 4294967295 is never a live process (Windows pids are multiples of 4).
+        const std::filesystem::path leftover = root / "p4294967295_0badf00d";
+        std::error_code failure = {};
+        std::filesystem::create_directories(leftover, failure);
+        REQUIRE_FALSE(static_cast<bool>(failure));
+        std::ofstream(leftover / "library.bin", std::ios::binary) << "payload";
+
+        const leaked_library_directory fresh = {};
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            CHECK_FALSE(std::filesystem::exists(leftover));
+        } else {
+            // Elsewhere each directory removes itself, so construction never touches another process's.
+            CHECK(std::filesystem::exists(leftover / "library.bin"));
+            std::filesystem::remove_all(leftover, failure);
+        }
+        CHECK(std::filesystem::is_directory(fresh.path()));
     }
 }

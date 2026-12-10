@@ -10,7 +10,7 @@ reader threads), `conjure::core_vfs` (the gate reads a component's bytes through
 | Header | Types | Purpose |
 |---|---|---|
 | `conjure/core/process.h` | `process`, `process_desc`, `process_result` | Spawn a program with an argument array (no shell), capture stdout/stderr, wait with an optional timeout, kill the whole process tree. `run()` blocks; `start()` / `is_running()` / `read_output()` / `wait()` drive it asynchronously. |
-| `conjure/core/dynamic_library.h` | `dynamic_library` | RAII `LoadLibraryExW` / `dlopen(RTLD_NOW \| RTLD_LOCAL)`, `symbol()` / `symbol_as<Fn>()`, `decorate_name("conjure_foo")` -> platform file name. |
+| `conjure/core/dynamic_library.h` | `dynamic_library` | RAII `LoadLibraryExW` / `dlopen(RTLD_NOW \| RTLD_LOCAL)`, `symbol()` / `symbol_as<Fn>()`, `leak()`, `decorate_name("conjure_foo")` -> platform file name. |
 | `conjure/core/runtime_loading.h` | `runtime_component`, `runtime_component_listing`, `runtime_loading::` | The allowlist gate of runtime-loaded components (#222): the startup window, the export's listing (`set_listing`), the identity of a listed file (`file_identity`, FNV-1a 64 of its bytes) and `admit()`, which every loading site asks before it opens a component. Enforced by default in Distribution only. |
 | `conjure/core/image.h` | `image`, `rgba8` | Row-major RGBA8 pixels, `load_png` / `load_file` / `encode_png` / `save_png` (stb_image, stb_image_write), `flip_vertical`, `compare` (mean absolute difference for golden tests). |
 
@@ -119,6 +119,9 @@ needs the operating system directly for a few of its modes.
   reporting a found file with the wrong architecture or an invalid code signature even when other
   locations say "no such file", a glibc "cannot open shared object file" naming another object, or
   any other dependency missing while the file itself exists).
+- `leak()` gives up the handle without unloading: the library stays mapped until the process exits. The module
+  manager uses it for a `FAULTED` module's binary, whose code may still run after the manager is gone (code sweep
+  A14-2).
 - `symbol_as<Fn>` copies the address bit-wise into the pointer type because object-to-function
   pointer casts are only conditionally supported.
 - `decorate_name` leaves a name that already ends with the platform extension unchanged and

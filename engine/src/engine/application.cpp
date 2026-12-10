@@ -291,6 +291,10 @@ core::result<void> application::initialise() {
         // A failure after step 19 (the startup scene) leaves the layers attached: detach them while the
         // window, device and module objects they point at are still alive.
         mLayers.detach_all(mContext);
+        // As in shutdown: a layer may have held the last handle to an asset of a module's type (code sweep A14-2).
+        if (mServices != nullptr && mServices->assetManager != nullptr) {
+            CONJURE_UNUSED(mServices->assetManager->collect());
+        }
         stop_subsystems();
         stop_core();
         mState = application_state::CREATED;
@@ -372,6 +376,11 @@ void application::shutdown() {
 
     // 3. Layers.
     mLayers.detach_all(mContext);
+    // Layers may have held the last handle to an asset of a module's type: collect again, so the modules
+    // stopped next can unregister their types (code sweep A14-2).
+    if (mServices != nullptr && mServices->assetManager != nullptr) {
+        CONJURE_UNUSED(mServices->assetManager->collect());
+    }
 
     // 4, 5. Subsystems then core.
     mPacer.reset();

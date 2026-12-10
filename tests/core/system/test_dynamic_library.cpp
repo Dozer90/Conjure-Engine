@@ -190,6 +190,42 @@ TEST_SUITE("core/dynamic_library") {
         CHECK_FALSE(library.is_loaded());
     }
 
+    TEST_CASE("dynamic_library - leak keeps the library mapped after every owner is gone") {
+        // A copy under its own name: the leaked image stays for the rest of the process, and a library of the
+        // test library's name already mapped would answer the bare-name cases.
+        const testing::leaked_library_directory directory = {};
+        const std::filesystem::path copy = directory.path() / dynamic_library::decorate_name("conjure_test_leaked");
+        std::error_code failure = {};
+        std::filesystem::copy_file(LIBRARY_PATH, copy, failure);
+        REQUIRE_FALSE(static_cast<bool>(failure));
+        const auto open_copy = [&copy]() {
+            result<dynamic_library> loaded = dynamic_library::load(copy);
+            REQUIRE(loaded.has_value());
+            return std::move(loaded).value();
+        };
+
+        dynamic_library leaked = open_copy();
+        leaked.leak();
+        CHECK_FALSE(leaked.is_loaded());
+        CHECK(leaked.path().empty());
+        CHECK(leaked.symbol("conjure_test_add") == nullptr);
+        leaked.leak();
+        CHECK_FALSE(leaked.is_loaded());
+
+        // A value written through a second owner survives that owner's unload only while the leaked reference
+        // keeps the image mapped; an unmapped library would come back with its initial value.
+        {
+            const dynamic_library second = open_copy();
+            int *constant = second.symbol_as<int *>("conjure_test_constant");
+            REQUIRE(constant != nullptr);
+            *constant = 7;
+        }
+        const dynamic_library third = open_copy();
+        const int *constant = third.symbol_as<int *>("conjure_test_constant");
+        REQUIRE(constant != nullptr);
+        CHECK(*constant == 7);
+    }
+
     TEST_CASE("dynamic_library - move construction and assignment transfer ownership") {
         dynamic_library original = load_test_library();
 

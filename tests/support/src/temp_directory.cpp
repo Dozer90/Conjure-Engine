@@ -5,13 +5,16 @@
 
 #include "conjure/core/error.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/process.h"
 #include "conjure/core/uuid.h"
 
 #include <cstddef>
+#include <format>
 #include <fstream>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 using namespace conjure::testing;
 
@@ -36,8 +39,7 @@ namespace {
     constexpr std::size_t UNIQUE_SUFFIX_LENGTH = 8;
     constexpr int MAX_NAME_ATTEMPTS = 16;
 
-    std::filesystem::path create_unique_directory(std::string_view prefix) {
-        const std::filesystem::path root = temporary_root();
+    std::filesystem::path create_unique_directory(const std::filesystem::path &root, std::string_view prefix) {
         std::error_code failure = {};
         std::filesystem::create_directories(root, failure);
         REQUIRE_MESSAGE(!failure, "temp_directory: cannot create " << root.string() << ": " << failure.message());
@@ -63,10 +65,10 @@ namespace {
 // Constructors and destructors
 
 temp_directory::temp_directory() :
-    mPath(create_unique_directory({})) {}
+    mPath(create_unique_directory(temporary_root(), {})) {}
 
 temp_directory::temp_directory(std::string_view prefix) :
-    mPath(create_unique_directory(prefix)) {}
+    mPath(create_unique_directory(temporary_root(), prefix)) {}
 
 temp_directory::~temp_directory() {
     // A case may have built a folder past MAX_PATH inside, which remove_all reaches only below the long form.
@@ -75,6 +77,33 @@ temp_directory::~temp_directory() {
     if (failure) {
         WARN_MESSAGE(false, "temp_directory: could not remove " << mPath.string() << ": " << failure.message());
     }
+}
+
+leaked_library_directory::leaked_library_directory() {
+    const std::filesystem::path root = temporary_root() / "leaked_libraries";
+    const std::string ownPrefix = std::format("p{}", conjure::core::current_process_id());
+    if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+        // What other processes left: a library maps only while its process lives, and a live one's is locked, so
+        // its directory stays. This process's own directories are skipped: a case may not have loaded its library
+        // into one yet.
+        std::vector<std::filesystem::path> stale = {};
+        std::error_code failure = {};
+        for (const std::filesystem::directory_entry &entry : std::filesystem::directory_iterator(root, failure)) {
+            if (!entry.path().filename().string().starts_with(ownPrefix + "_")) {
+                stale.push_back(entry.path());
+            }
+        }
+        for (const std::filesystem::path &directory : stale) {
+            std::error_code ignored = {};
+            std::filesystem::remove_all(extended_length_path(directory), ignored);
+        }
+    }
+    mPath = create_unique_directory(root, ownPrefix);
+}
+
+leaked_library_directory::~leaked_library_directory() {
+    std::error_code ignored = {};
+    std::filesystem::remove_all(extended_length_path(mPath), ignored);
 }
 
 

@@ -56,6 +56,14 @@ namespace conjure::core {
             void unload() noexcept;
 
             /// <summary>
+            /// Gives up the handle without unloading: the library stays mapped until the process exits
+            /// and this object is left empty. For a library whose code may still be referenced after its
+            /// owner goes (a FAULTED module, docs/design/07_modules.md). Safe to call when nothing is
+            /// loaded.
+            /// </summary>
+            void leak() noexcept;
+
+            /// <summary>
             /// True while a library is loaded.
             /// </summary>
             [[nodiscard]] bool is_loaded() const noexcept {

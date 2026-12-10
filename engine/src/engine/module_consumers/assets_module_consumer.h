@@ -20,8 +20,12 @@
 // The assets module consumer (docs/design/07_modules.md 9 "Needs from assets", R24, R37): instantiates the
 // importer and asset-type factories a module registered (assets::importer_extension_desc /
 // asset_type_extension_desc), mounts the manifest's content directories as modules://<name>/ and undoes
-// both on detach. Asset residency is the manager's: a type whose slots are still loaded cannot be
-// unregistered (INVALID_STATE from the registry), which is logged as an ERROR on detach.
+// both on detach. Asset residency is the manager's, and a type's loader and payload deleters are code of
+// the module (code sweep A14-2, L-conc-1): the consumer vetoes an unload or a reload while an asset of
+// one of the module's types is loaded or in flight. A type or importer that still cannot be unregistered
+// at detach (an unload without the pre-check, at shutdown) is reported by live_use_count(), so the module
+// manager faults the module and does not close its binary under that code; a FAULTED module's binary
+// stays mapped until the process exits, after the module manager itself is gone.
 
 namespace conjure::engine {
 
@@ -30,9 +34,10 @@ namespace conjure::engine {
             struct module_record {
                 modules::module_id id = {};
                 std::string name = {};
-                std::vector<std::string> importerIds = {};
-                std::vector<assets::asset_type_id> types = {};
+                std::vector<std::string> importerIds = {};        // after detach: the ones it could not unregister
+                std::vector<assets::asset_type_id> types = {};   // after detach: the ones it could not unregister
                 bool contentMounted = false;
+                bool detached = false;                            // detach ran; the record keeps only stuck types
             };
 
             assets::asset_type_registry *mTypes = nullptr;
@@ -74,15 +79,27 @@ namespace conjure::engine {
               const modules::module_registration_set &set
             ) override;
 
+            /// <summary>
+            /// IN_USE while an asset of one of the module's types is loaded or in flight, under either
+            /// policy: the consumer cannot take assets from the scenes and scripts holding them, and the
+            /// type's code must outlive them.
+            /// </summary>
             [[nodiscard]] core::result<void> can_detach(modules::module_id id, modules::unload_policy policy) override;
 
             /// <summary>
-            /// Unregisters the importers and types and unmounts the content.
+            /// Unregisters the importers and types and unmounts the content. The manager frees the
+            /// types' retired payloads as they are unregistered. A type or importer a registry refuses
+            /// to unregister stays in the record, for live_use_count().
             /// </summary>
             void detach(modules::module_id id, modules::reload_context *reload) override;
 
             void restore(modules::module_id id, const modules::reload_context &reload) override;
 
+            /// <summary>
+            /// Before detach: how many of the module's asset types have a loaded or in-flight asset.
+            /// After detach: how many of its types and importers are still registered (their code is
+            /// the module's, so its binary must stay resident).
+            /// </summary>
             [[nodiscard]] u32 live_use_count(modules::module_id id) const override;
 
             /// <summary>
@@ -94,5 +111,6 @@ namespace conjure::engine {
 
         private:
             [[nodiscard]] module_record *find_record(modules::module_id id) noexcept;
+            [[nodiscard]] const module_record *find_record(modules::module_id id) const noexcept;
     };
 }

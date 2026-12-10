@@ -179,6 +179,38 @@ TEST_SUITE("assets/asset_type_registry") {
         CHECK(removed == make_asset_type_id("conjure.test.hooked"));
     }
 
+    TEST_CASE("asset_type_registry - is_in_use asks the hook and onUnregistering runs before the description goes") {
+        asset_type_registry registry = {};
+        const asset_type_id id = make_asset_type_id("conjure.test.unregistering");
+        CHECK_FALSE(registry.is_in_use(id));   // no hook: nothing is in use
+
+        bool inUse = true;
+        std::vector<std::string> calls = {};
+        asset_type_registry_hooks hooks = {};
+        hooks.isInUse = [&inUse](asset_type_id) {
+            return inUse;
+        };
+        hooks.onUnregistering = [&registry, &calls](asset_type_id unregistering) {
+            calls.push_back(registry.find(unregistering) != nullptr ? "unregistering:present" : "unregistering:gone");
+        };
+        hooks.onUnregistered = [&registry, &calls](asset_type_id unregistered) {
+            calls.push_back(registry.find(unregistered) != nullptr ? "unregistered:present" : "unregistered:gone");
+        };
+        registry.set_hooks(std::move(hooks));
+        CONJURE_REQUIRE_OK(registry.register_type(named_desc("conjure.test.unregistering")));
+
+        CHECK(registry.is_in_use(id));
+        CONJURE_CHECK_ERROR(registry.unregister_type(id), core::error_code::INVALID_STATE);
+        CHECK(calls.empty());   // a refused removal frees nothing
+
+        inUse = false;
+        CHECK_FALSE(registry.is_in_use(id));
+        CONJURE_REQUIRE_OK(registry.unregister_type(id));
+        CHECK(calls == std::vector<std::string>{"unregistering:present", "unregistered:gone"});
+        CONJURE_CHECK_ERROR(registry.unregister_type(id), assets_error::TYPE_UNKNOWN);
+        CHECK(calls.size() == 2);
+    }
+
     TEST_CASE("asset_type_registry - find_loader_and_version reads the loader and the version together") {
         asset_type_registry registry = {};
         const asset_type_id id = asset_type_traits<test_asset>::id();

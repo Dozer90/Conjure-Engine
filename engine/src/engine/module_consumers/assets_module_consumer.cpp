@@ -158,9 +158,23 @@ void assets_module_consumer::attach(
 }
 
 core::result<void> assets_module_consumer::can_detach(modules::module_id id, modules::unload_policy policy) {
-    CONJURE_UNUSED(id);
+    // REMOVE_INSTANCES cannot help here: unloading the assets is the manager's and their holders' call, and a
+    // detach that cannot unregister a type would fault the module for good.
     CONJURE_UNUSED(policy);
-    return core::result<void>::success();
+    const module_record *record = find_record(id);
+    if (record == nullptr) {
+        return core::result<void>::success();
+    }
+    const u32 uses = live_use_count(id);
+    if (uses == 0) {
+        return core::result<void>::success();
+    }
+    return core::make_error(
+      modules::module_error::IN_USE,
+      "assets: {} asset type(s) of module '{}' still have loaded or in-flight assets",
+      uses,
+      record->name
+    );
 }
 
 void assets_module_consumer::detach(modules::module_id id, modules::reload_context *reload) {
@@ -169,7 +183,10 @@ void assets_module_consumer::detach(modules::module_id id, modules::reload_conte
     if (record == nullptr) {
         return;
     }
-    for (const std::string &importerId : record->importerIds) {
+    // An importer is the module's code too: one the registry refuses to drop (an import batch in flight) stays in
+    // the record like a stuck type.
+    std::vector<std::string> stuckImporters = {};
+    for (std::string &importerId : record->importerIds) {
         const core::result<void> removed = mImporters->unregister_importer(importerId);
         if (!removed.has_value()) {
             CONJURE_LOG_ERROR(
@@ -178,8 +195,12 @@ void assets_module_consumer::detach(modules::module_id id, modules::reload_conte
               importerId,
               removed.get_error().to_string()
             );
+            if (mImporters->find(importerId) != nullptr) {
+                stuckImporters.push_back(std::move(importerId));
+            }
         }
     }
+    std::vector<assets::asset_type_id> stuck = {};
     for (const assets::asset_type_id type : record->types) {
         const core::result<void> removed = mTypes->unregister_type(type);
         if (!removed.has_value()) {
@@ -189,11 +210,21 @@ void assets_module_consumer::detach(modules::module_id id, modules::reload_conte
               record->name,
               removed.get_error().to_string()
             );
+            stuck.push_back(type);
         }
     }
     if (record->contentMounted) {
         const core::result<void> unmounted = mContent->remove_root(record->name);
         CONJURE_UNUSED(unmounted);
+    }
+    if (!stuck.empty() || !stuckImporters.empty()) {
+        // The registries still hold a loader or an importer the module built, so the record stays and
+        // live_use_count() reports it: the module manager then keeps the binary resident.
+        record->importerIds = std::move(stuckImporters);
+        record->types = std::move(stuck);
+        record->contentMounted = false;
+        record->detached = true;
+        return;
     }
     const usize index = static_cast<usize>(record - mRecords.data());
     mRecords.erase(mRecords.begin() + static_cast<isize>(index));
@@ -205,8 +236,25 @@ void assets_module_consumer::restore(modules::module_id id, const modules::reloa
 }
 
 u32 assets_module_consumer::live_use_count(modules::module_id id) const {
-    CONJURE_UNUSED(id);
-    return 0;
+    const module_record *record = find_record(id);
+    if (record == nullptr) {
+        return 0;
+    }
+    u32 uses = 0;
+    for (const assets::asset_type_id type : record->types) {
+        const bool live = record->detached ? mTypes->find(type) != nullptr : mTypes->is_in_use(type);
+        if (live) {
+            ++uses;
+        }
+    }
+    if (record->detached) {
+        for (const std::string &importerId : record->importerIds) {
+            if (mImporters->find(importerId) != nullptr) {
+                ++uses;
+            }
+        }
+    }
+    return uses;
 }
 
 
@@ -216,6 +264,15 @@ u32 assets_module_consumer::live_use_count(modules::module_id id) const {
 
 assets_module_consumer::module_record *assets_module_consumer::find_record(modules::module_id id) noexcept {
     for (module_record &record : mRecords) {
+        if (record.id == id) {
+            return &record;
+        }
+    }
+    return nullptr;
+}
+
+const assets_module_consumer::module_record *assets_module_consumer::find_record(modules::module_id id) const noexcept {
+    for (const module_record &record : mRecords) {
         if (record.id == id) {
             return &record;
         }

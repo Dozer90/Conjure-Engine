@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/assert_capture.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "fake_consumer.h"
@@ -17,6 +18,7 @@
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/event_bus.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/log.h"
 #include "conjure/core/string_id.h"
 
 #include <cstdint>
@@ -466,5 +468,41 @@ TEST_SUITE("modules/module_manager_shared") {
         CONJURE_REQUIRE_OK(fixture.host.manager.unload(fixture.id("module_alpha")));
         CHECK(events
           == std::vector<std::string>{"loaded:module_alpha", "failed:ABI_MISMATCH", "unloaded:module_alpha"});
+    }
+
+    TEST_CASE("regression - code sweep A14-2 a FAULTED module's binary stays mapped after the manager goes") {
+        const conjure::testing::leaked_library_directory folder = {};
+        const std::filesystem::path root = copy_fixture_to("module_alpha", folder.path() / "module_alpha");
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        std::filesystem::path binary = {};
+        {
+            fake_consumer consumer{"assets"};
+            shared_host host = {};
+            host.manager.add_consumer(consumer);
+            const result<module_id> added = host.manager.add_manifest(root / MODULE_MANIFEST_FILE_NAME);
+            CONJURE_REQUIRE_OK(added);
+            const module_id alpha = added.value();
+            CONJURE_REQUIRE_OK(host.manager.load(alpha));
+            binary = host.manager.registry().binary_path(alpha);
+
+            // A consumer still has a live use after detach (an asset of a type the module defines, held by a
+            // subsystem that stops after the modules): the module is FAULTED and its binary must outlive the
+            // manager, because the subsystems still holding that code are destroyed later.
+            consumer.liveUsesAfterDetach = 1;
+            conjure::testing::expect_assert guard = {};
+            CONJURE_CHECK_ERROR(host.manager.unload(alpha, unload_policy::REMOVE_INSTANCES), module_error::FAULTED);
+            CHECK(guard.count() == (CONJURE_ASSERTS_ENABLED ? 1u : 0u));
+            REQUIRE(host.manager.registry().state(alpha) == module_state::FAULTED);
+        }
+        CHECK(logs.contains(log_level::WARN, "stays mapped until the process exits"));
+
+        // A second handle reaches the image alpha's entry activated, whose counter is 1. Had the manager closed
+        // the binary, this load would map a fresh image whose counter is 0.
+        const result<dynamic_library> again = dynamic_library::load(binary);
+        CONJURE_REQUIRE_OK(again);
+        const count_fn activated = again->symbol_as<count_fn>("conjure_alpha_activated_count");
+        REQUIRE(activated != nullptr);
+        CHECK(activated() == 1);
     }
 }

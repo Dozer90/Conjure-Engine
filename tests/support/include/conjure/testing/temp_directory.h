@@ -61,6 +61,35 @@ namespace conjure::testing {
     };
 
     /// <summary>
+    /// A unique, empty directory p&lt;pid&gt;_&lt;8 hex digits&gt; under &lt;temporary root&gt;/leaked_libraries/
+    /// (the root temp_directory uses) for a shared library a case leaves mapped until the process exits:
+    /// core::dynamic_library::leak(), or a FAULTED module's binary. Windows cannot delete a mapped file, so there
+    /// the destructor's removal may fail and stays silent, and construction first removes what other processes left
+    /// in leaked_libraries/ (a library a live process maps is locked and stays; a directory another live process
+    /// has not loaded its library into yet can go, so cases using this do not run in parallel copies of one test
+    /// program). Elsewhere a mapped file can be deleted and the destructor removes the directory.
+    /// </summary>
+    class leaked_library_directory {
+        private:
+            std::filesystem::path mPath = {};
+
+        public:
+            leaked_library_directory();
+            ~leaked_library_directory();
+
+            leaked_library_directory(const leaked_library_directory &) = delete;
+            leaked_library_directory &operator=(const leaked_library_directory &) = delete;
+
+        public:
+            /// <summary>
+            /// Absolute path of the directory.
+            /// </summary>
+            [[nodiscard]] const std::filesystem::path &path() const noexcept {
+                return mPath;
+            }
+    };
+
+    /// <summary>
     /// A folder length past Windows' MAX_PATH (260) with room for the files below it, for long_directory().
     /// </summary>
     inline constexpr usize PAST_MAX_PATH = 300;

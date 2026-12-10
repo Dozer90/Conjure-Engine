@@ -364,6 +364,24 @@ module_manager::module_manager(const module_manager_desc &desc, event_bus &event
 
 module_manager::~module_manager() {
     unload_all();
+
+    // A FAULTED module's binary may still be referenced after the manager goes: a consumer kept live uses of it
+    // (an asset type whose loader and payloads outlive the manager, say), and the subsystems that hold them stop
+    // later. Its handle is given up instead of closed, so the binary stays mapped until the process exits (code
+    // sweep A14-2). On Windows its shadow copy then stays in the instance folder for a later start to remove.
+    for (const module_id id : mRegistry.all()) {
+        module_record *record = mRegistry.record(id);
+        if (record == nullptr || record->state != module_state::FAULTED || !record->library.is_loaded()) {
+            continue;
+        }
+        CONJURE_LOG_WARN(
+          LOG_MODULES,
+          "module '{}' is FAULTED; its binary '{}' stays mapped until the process exits",
+          record->manifest.name,
+          record->library.path().generic_string()
+        );
+        record->library.leak();
+    }
 }
 
 
@@ -621,7 +639,10 @@ result<void> module_manager::reload(module_id id, reload_scope scope) {
     collect_reload_cascade(*record, cascade);
 
     // Pre-checks are side-effect free: a veto anywhere in the cascade reloads nothing. Instances
-    // are snapshotted and restored, so they never count as "in use" here.
+    // are snapshotted and restored, so a consumer that can snapshot them does not count them as "in
+    // use" here. One that cannot still vetoes: the assets consumer refuses while an asset of one of
+    // the module's types is loaded or in flight, since the type could not be unregistered (code sweep
+    // A14-2).
     for (const module_id member : cascade) {
         for (module_consumer *consumer : mConsumers) {
             if (scope == reload_scope::MANAGED_ONLY && !consumer->participates_in_managed_reload()) {

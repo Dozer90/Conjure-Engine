@@ -173,6 +173,38 @@ TEST_SUITE("assets/asset_manager") {
         CHECK(fixture.manager->fallback<test_asset>() == nullptr);
     }
 
+    TEST_CASE("regression - code sweep A9-1 unregistering a type frees its retired payloads first") {
+        // A retired payload's deleter is code of the module that registered its type; the module may close its
+        // binary right after the unregister, so the payloads cannot wait for RETIRE_FRAMES or ~asset_manager.
+        pipeline_fixture fixture = {};
+        controls().liveCountedAssets = 0;
+        auto source = std::make_unique<memory_asset_source>();
+        source->add(make_test_blob(test_id(1), "counted", {}, asset_type_traits<counted_asset>::id()));
+        source->add(make_test_blob(test_id(2), "plain"));
+        fixture.manager->swap_source(std::move(source));
+        {
+            const asset_handle counted = fixture.manager->load(test_id(1));
+            const asset_handle plain = fixture.manager->load(test_id(2));
+            settle(*fixture.manager);
+            REQUIRE(counted.state() == asset_state::LOADED);
+            REQUIRE(plain.state() == asset_state::LOADED);
+        }
+        CHECK(fixture.manager->collect() == 2);
+        CHECK(fixture.manager->stats().retired == 2);
+        CHECK(controls().liveCountedAssets.load() == 1);
+
+        // Retired payloads do not keep a type in use: unloaded assets never block an unregister.
+        CHECK_FALSE(fixture.manager->types().is_in_use(asset_type_traits<counted_asset>::id()));
+        CONJURE_REQUIRE_OK(fixture.manager->types().unregister_type(asset_type_traits<counted_asset>::id()));
+        CHECK(controls().liveCountedAssets.load() == 0);
+        // Only the payloads of that type went; the other one keeps its frames.
+        CHECK(fixture.manager->stats().retired == 1);
+        fixture.manager->begin_frame(fixture.manager->frame_index() + RETIRE_FRAMES);
+        fixture.manager->update();
+        fixture.manager->end_frame();
+        CHECK(fixture.manager->stats().retired == 0);
+    }
+
     TEST_CASE("asset_manager - pin protects a slot from collect") {
         pipeline_fixture fixture = {};
         fixture.manager->swap_source(source_with({{test_id(1), "one"}}));

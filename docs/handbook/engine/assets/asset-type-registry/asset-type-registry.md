@@ -85,6 +85,13 @@ class CONJURE_API asset_type_registry
 
 <p>The loader and the version of a type, read together under one lock so a load sees a consistent pair even while the main thread changes the registry. Any thread.</p>
 
+#### `is_in_use` {#function-is-in-use}
+
+<div class="function-declaration" id="function-is-in-use-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_in_use(
+    <a href="../asset-types.html#symbol-asset-type-id">asset_type_id</a> id) <span class="k">const</span>;</code></pre></div>
+
+<p>Whether the owning manager reports a loaded or in-flight asset of the type (the <code>isInUse</code> hook), the state in which <code>unregister_type</code> refuses. False without a hook. Main thread only.</p>
+
 #### `register_type` {#function-register-type}
 
 <div class="function-declaration" id="function-register-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_type(
@@ -116,7 +123,7 @@ class CONJURE_API asset_type_registry
 <div class="function-declaration" id="function-unregister-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; unregister_type(
     <a href="../asset-types.html#symbol-asset-type-id">asset_type_id</a> id);</code></pre></div>
 
-<p>Plugin unload. <code>TYPE_UNKNOWN</code> for an unregistered id; <code>INVALID_STATE</code> while any slot of the type is loaded or in flight. Only pointers to the removed description die.</p>
+<p>Plugin unload. <code>TYPE_UNKNOWN</code> for an unregistered id; <code>INVALID_STATE</code> while any slot of the type is loaded or in flight. Otherwise the <code>onUnregistering</code> hook runs first, so the manager frees the type&#x27;s retired payloads while the module that defines the type is still loaded, and then the description goes. Only pointers to the removed description and to those payloads die.</p>
 
 ### Private
 
