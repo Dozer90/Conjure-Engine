@@ -10,11 +10,15 @@ Added 2026-11-17 from the owner's requirements for the editor's look:
 - **Future:** the kit is extendable, and module authors make their own widgets. The authoring concept is
   [`18_editor_ui_authoring.md`](18_editor_ui_authoring.md); it is not scheduled.
 
-The visual target is the owner-approved mockup: one 1600 x 900 artboard (`Main.dc.html`), drawn in Midnight while
-playing and paused, whose five other themes are token swaps of the same layout. The owner's renders of all six are in
-[`docs/assets/editor_mockup/`](../assets/editor_mockup/README.md). Where the mockup and this document disagree, this
-document wins. Two kinds of point stay open on purpose and are marked where they occur: the docking path, which the
-phase 0 spike decides (3.16.8), and the mockup rulings of 3.16.12, which the owner may overrule.
+The visual target was first the owner-approved mockup: one 1600 x 900 artboard (`Main.dc.html`), drawn in Midnight
+while playing and paused, whose five other themes are token swaps of the same layout. The owner's renders of all six
+are in [`docs/assets/editor_mockup/`](../assets/editor_mockup/README.md), kept as the starting design. Since 2026-12-09
+the reference is the approved editor itself: its goldens and structural references are captured from the build whose
+render the owner approved, never from the mockup (the owner's ruling and the approval flow are in
+[3.16.12](#31612-mockup-rulings-the-owner-may-overrule), "The approved editor is the reference"; 3.16.10 item 5).
+Where the mockup and this document disagree, this document wins. Two kinds of point stay open on purpose and are
+marked where they occur: the docking path, which the phase 0 spike decides (3.16.8), and the mockup rulings of
+3.16.12, which the owner may overrule.
 
 How this design was chosen: two architecture proposals were scored against the owner's criteria (fidelity to the
 mockup, the no-stock guarantee, containers, extensibility, frame cost, risk, testability). An immediate-mode kit on
@@ -35,7 +39,8 @@ default code font with its ligatures (3.16.2), and the operating system's title 
 - [3.16.9 Module access](#3169-module-access)
 - [3.16.10 Testing](#31610-testing)
 - [3.16.11 Migration order and phases](#31611-migration-order-and-phases), with
-  [the Persist pill's pinned list](#the-persist-pills-pinned-list-phases-2-and-3)
+  [the Persist pill's pinned list](#the-persist-pills-pinned-list-phases-2-and-3) (the Persist panel's rows since
+  2026-12-09)
 - [3.16.12 Mockup rulings (the owner may overrule)](#31612-mockup-rulings-the-owner-may-overrule)
 - [3.16.13 Risks](#31613-risks)
 - [3.16.14 Future goal: text shaping and other languages](#31614-future-goal-text-shaping-and-other-languages)
@@ -95,7 +100,7 @@ namespace conjure::editor::kit {
         core::string_id icon = {};
         std::string_view detail = {};       // muted text after the label (mono where it is a number)
         button_look look = button_look::FRAMED;
-        tone emphasis = tone::NONE;         // PERSIST for the Persist pill
+        tone emphasis = tone::NONE;         // PERSIST: the entity pin (the Persist pill until 2026-12-09)
         bool dropdown = false;              // trailing chevron.down
     };
 
@@ -217,12 +222,12 @@ enum class colour_token : u8 {
 **As built (phase 1).**
 
 - **The five roles** are members of `theme_colours`, marked `theme_colour_role::optional`, with the table's values in
-  the six built-in files (which, being complete files, must list them). `derive_theme_roles(theme)` computes the
-  derivations (`PREFAB_SOFT_MIX`, `PREFAB_LINE_MIX`, `OVERLAY_OPACITY`, `STATUS_DIM_MIX`); the pull-back is
-  `readable_mix`'s step-down search with the rule's own measure (strong on `prefabSoft` at 4.5:1, the weakest contrast
-  of `statusDim` against every status colour at 3:1). The derived values are used whenever a file leaves a role out,
-  a file that names a built-in base included. `validate_theme` checks the two new rules; the Theme editor offers
-  alpha for `prefabLine`, `overlay` and `frame`.
+  the six built-in files (which, being complete files, must list them; the nine built-ins of 2026-12-09 list theirs,
+  3.16.12). `derive_theme_roles(theme)` computes the derivations (`PREFAB_SOFT_MIX`, `PREFAB_LINE_MIX`,
+  `OVERLAY_OPACITY`, `STATUS_DIM_MIX`); the pull-back is `readable_mix`'s step-down search with the rule's own measure
+  (strong on `prefabSoft` at 4.5:1, the weakest contrast of `statusDim` against every status colour at 3:1). The derived
+  values are used whenever a file leaves a role out, a file that names a built-in base included. `validate_theme` checks
+  the two new rules; the Theme editor offers alpha for `prefabLine`, `overlay` and `frame`.
 - **Derived states:** `CONTROL_HOVERED` is `control` up to 50 % towards `accentSoft` (the old applier's button mix),
   `GHOST_HOVERED` `control` up to 25 %, `ROW_HOVERED` `panel` up to 40 %, `SELECTED_HOVERED` `accentSoft` up to 25 %
   towards `accent` (with `accentText`), each through `readable_mix`, and `FOCUS_RING` is `accent`. `CONTROL_HELD`, 75 %
@@ -243,6 +248,8 @@ enum class colour_token : u8 {
   is one for every tone (3.16.4 as built). Metrics added:
   `ICON_STATUS` 11 (the status bar's and a tree row's pin), `GAP_CHECK` 5 (a checkbox and its label, the status dot
   and its text), `GAP_ICON_TEXT` 4 (a status icon and its text) and `DASH` 3 (a dashed outline's dashes and gaps).
+  Since 2026-12-09 `ICON_STATUS` is a tree row's pin and a property row's status column (the status bar shows no pin),
+  and `ICON_XLARGE` 18 (the toolbar's space toggle) joins the icon sizes.
 - **Visible steps and dimmed disabled looks (the owner's ruling of 2026-11-18 and the one state rule, 3.16.12).** The
   families with a hovered and a held step (control, ghost, selected, accent, play, persist, and the warning and error
   tones) follow one rule. Four go through `kit::derive_state_steps` in `tokens.h`, which the theme applier's stock
@@ -701,8 +708,11 @@ of the few candidate rules. `bench_editor` gains a console scenario that holds i
 ## 3.16.3 Mockup geometry
 
 These are the mockup's numbers, worked out from its CSS at 1:1 (the browser runtime it needs, `support.js`, is not in
-the artifact, so it cannot be rendered locally). Version 1 of the conformance references (3.16.10) is written by hand
-from these tables.
+the artifact, so it cannot be rendered locally). Version 1 of the conformance references (3.16.10) was written by hand
+from these tables. Since 2026-12-09 the approved editor is the reference (3.16.12): version 2 is captured from its
+frame record, and the rows below that editor UX round 2 changed (the menu bar's title area, the toolbar, the Persist
+pill, the view-options strip, the Scene overlays, tree rows, the entity block, property rows and the status bar)
+describe the approved editor, with the mockup's part kept where it still holds.
 
 **Frame.** The editor keeps the operating system's caption, so the mockup's 32 px title area and its 1 px bottom line
 are not drawn. The editor's client area is therefore **1600 x 867**, and every region keeps the mockup's size:
@@ -726,37 +736,38 @@ The default layout constants of 3.14 (262, 340, 236, a 0.59 bottom-left share) a
 
 | Element | Geometry and anatomy | Tokens |
 |---|---|---|
-| Menu bar | padding 0 6, gap 2; items are borderless ghost buttons 22 tall, padding 0 10 | `menu`; items `CONTROL` in `text` |
-| Toolbar | padding 0 10, gap 10. Order: tools group, Pivot, Snap and its step, spacer, play group, Persist pill, spacer, Layout. The two spacers are equal, so the middle cluster centres between Snap's step and Layout. The mockup's state text, Undo, Redo and separator are left out (3.16.12) | `chrome.toolbar` |
-| Segmented group | `sunken`, radius 6, padding 2, gap 2, 30 tall. Tools: five 28 px buttons (152 wide); play: four 34 px buttons (146 wide) | `sunken` |
-| Icon button `.ib` | 28 x 26, radius 5, transparent, 16 px icon 6 in and 5 down. On: `accentSoft` fill, `accentText` icon. Variants: play 34 x 26, header action 22 x 22 | `text` |
-| Value button `.tb` | 26 tall including its border, padding 0 10, gap 6, 1 px `controlLine` border, radius 5, `control` fill; optional muted detail, leading 12 to 14 px icon, trailing 10 px chevron. Small variants 24 and 22 | `CONTROL` in `text` |
-| Play controls | Play icon `play`; Pause on (`playSoft` fill, `playText` icon); Step, Stop `text`. The lit controls show the play state; the mockup's state text after them is left out (3.16.12) | |
-| Persist pill | a `.tb` with `persist` border and text on `persistSoft`; filled 13 px pin plus "Persist 4". Pressed, it opens the pinned list (3.16.11, phase 2) | |
+| Menu bar | padding 0 6, gap 2; items are borderless ghost buttons 22 tall, padding 0 10. Since 2026-12-09 the title area follows the menus (the mockup's title row, 3.16.12): the project's name (`muted`), "/" (`faint`) and the scene's file name (`strong`), 8 apart, then, only while the scene has unsaved changes, a 7 px `play` dot 6 after it with the tooltip "Unsaved changes" | `menu`; items `CONTROL` in `text` |
+| Toolbar | padding 0 10, gap 10. Order since 2026-12-09: tools group (Select, Move, Rotate, Scale), the space toggle in a group of its own, Snap and its step, spacer, play group, spacer, Layout. The two spacers are equal, so the play group centres between Snap's step and Layout. The mockup's state text, Undo, Redo and separator are left out (3.16.12); Pivot and the Persist pill are gone (2026-12-09) | `chrome.toolbar` |
+| Segmented group | `sunken`, radius 6, padding 2, gap 2, 30 tall. Tools: four 28 px toggles (122 wide; the mockup's five, 152); space: one 28 px icon button (32 wide); play: three 34 px buttons (110 wide; the mockup's four, 146) | `sunken` |
+| Icon button `.ib` | 28 x 26, radius 5, transparent, 16 px icon 6 in and 5 down. On: `accentSoft` fill, `accentText` icon. Variants: play 34 x 26, header action 22 x 22, small 24 x 24 (the view-options strip, 14 px icon); the space toggle's icon is 18 px (`ICON_XLARGE`) | `text` |
+| Value button `.tb` | 26 tall including its border, padding 0 10, gap 6, 1 px `controlLine` border, radius 5, `control` fill; optional muted detail, leading 12 to 14 px icon, trailing 10 px chevron. Small variants 24 and 22. Snap is one with its 16 px `snap.magnet` icon and no label | `CONTROL` in `text` |
+| Play controls | Since 2026-12-09: Play/Pause, one toggle (the Play icon in `play` while editing; the Pause icon in `text` while playing; the Pause icon on, `playSoft` fill and `playText`, while paused), then Stop and Step in `text`. The lit controls show the play state; the mockup's state text after them is left out (3.16.12) | |
+| Persist pill | gone since 2026-12-09: the Persist panel's rows list the pins and go to them, and its tab counts them (3.16.11). It was a `.tb` with `persist` border and text on `persistSoft`; filled 13 px pin plus "Persist 4"; pressed, it opened the pinned list (3.16.11, phase 2) | |
 | Separator `.sep` | 1 x 20 | `controlLine` |
 | Tab strip and tab | strip 28 plus a 1 px `line2` bottom line that runs under the active tab; tab padding 0 12, gap 6, 1 px `line2` right edge, no close or menu button. Width 12 + [12 icon + 6] + text + [6 + badge] + 12 + 1. Active: `panel` fill, `strong` text, 2 px `accent` bar along the top | `tabbar`; `BODY` `muted` |
 | Tab badge, status dot | badge 15 tall, padding 0 6, radius 8 (Persist: `persist` on `persistSoft`; Console: `playText` on `playSoft`); dot 7 px `ONLINE` | `BADGE` |
 | Panel header `.ph` | single-panel node (Hierarchy): 28 plus 1 px `line2`, padding 0 10, gap 8, title flex, 22 px action | `head`; `HEADING` `strong` |
 | Search field | 26 tall plus 1 px border, padding 0 8, gap 6, radius 5, 12 px search icon; console filter 22 tall, no icon | `sunken`, `controlLine`; placeholder `faint` |
-| Tree row `.hr` | 22 tall, gap 6, indent 6 + 16 per depth; chevron 10 (or a spacer), type icon 14, name, trailing pin + "entity", pin count + 6 px change dot, child count, or dot alone. Selected: `accentSoft` fill, radius 4, x 4 to 258, name `accentText` | `BODY` `text`; root `HEADING` `strong` |
+| Tree row `.hr` | 22 tall, gap 6, indent 6 + 16 per depth; chevron 10 (or a spacer), type icon 14, name, trailing child count. In play (since 2026-12-09; the mockup's pin + "entity" and pin count are gone) two fixed marker columns end every row: from the right, the 6 px change dot (`play`), 5, the 11 px pin (filled, `persist`), 4, then the count; the dot shows only while a change of the entity is kept by no pin. Selected: `accentSoft` fill, radius 4, x 4 to 258, name `accentText` | `BODY` `text`; root `HEADING` `strong` |
 | Panel footer | 24 plus 1 px `line2` above, padding 0 10, start and end text | `CAPTION` `faint` |
-| View-options strip | 32 plus 1 px `line2`, padding 0 8, gap 8: 2D, Orthographic, Shaded (chevron), spacer, Grid / Bounds / Physics / Gizmos checkboxes (gap 5), separator, Focus + "F" | `panel` |
+| View-options strip | 32 plus 1 px `line2`, padding 0 8, gap 8. Since 2026-12-09 icons alone, each control's name in its tooltip: the 2D and Orthographic toggles, Shaded (a 24 px button of `view.shading`, `view.shading.occlusion` while Ambient occlusion, with a chevron), spacer, the Grid, Bounds, Physics, Gizmos and Info toggles, separator, Focus ("Focus (F)"); the toggles and Focus are 24 x 24 with a 14 px icon, on in the accent tone. The mockup's checkboxes (gap 5) and text are gone | `panel` |
 | Checkbox `.chk` | 14 x 14, radius 3, 1 px `controlLine`, `sunken`; on: `accent` fill and border (as built the accent fill, `ACCENT_FILL`), plus a tick in `accentText` (3.16.12) | |
-| Scene overlays | stats chip at 12, 12 (padding 8 10, radius 6, gap 3, four lines `MONO_SMALL`); view-axes disc 64 px at top right 12; cursor chip bottom left 12 / 10 (padding 4 8, radius 5); play banner bottom right 12 / 10 (padding 4 10, radius 5); selection outline 2 px `accent`, radius 7, 4 px outside the bounds; camera frame dashed 1 px `frame`; play border 2 px `play` inside the picture | `overlay`; banner `playSoft` / `playText` |
-| Entity block | padding 10 10 8, gap 6, 1 px `line2` below. Row 1: checkbox, 26 px name field (`TITLE`), Entity pin button. Row 2: guid (`MONO_SMALL`, elided) and Layer. Prefab banner: padding 5 8, radius 5, gap 6. Open / Revert / Apply: 24 tall, flex 1, gap 6 | banner `prefabSoft`, `prefabLine` |
+| Scene overlays | stats chip at 12, 12 (padding 8 10, radius 6, gap 3, four lines `MONO_SMALL`) and cursor chip bottom left 12 / 10 (padding 4 8, radius 5), both only with Info on (off by default since 2026-12-09); view-axes disc 64 px at top right 12; selection outline 2 px `accent`, radius 7, 4 px outside the bounds; camera frame dashed 1 px `frame`, labelled with the camera's name alone; play border 2 px `play` inside the picture, drawn last, over the marks, the gizmo and every overlay. The mockup's play banner (bottom right 12 / 10, padding 4 10, radius 5, `playSoft` / `playText`) is gone (2026-12-09) | `overlay` |
+| Entity block | padding 10 10 8, gap 6, 1 px `line2` below. Row 1: checkbox, 26 px name field (`TITLE`), the entity pin (an icon alone since 2026-12-09, play only), then the settings button (`action.more`, "Inspector settings", whose menu holds Advanced). The mockup's row 2, guid (`MONO_SMALL`, elided) and Layer, is gone since 2026-12-09: Layer is the Entity section's row, the guid its Guid row in Advanced. Prefab banner: padding 5 8, radius 5, gap 6. Open / Revert / Apply: 24 tall, flex 1, gap 6 | banner `prefabSoft`, `prefabLine` |
+| Entity section | since 2026-12-09, a component section titled "Entity" between the entity block and the components, open by default: the Layer row (an enum field of the project's layer names), and in Advanced the Guid row (`MONO`) and the entity's own components as groups; its header pin persists the entity's settings (3.16.12) | as a component section |
 | Component section | 1 px `line2` above; header 28, `head`, padding 0 10, gap 8: chevron at x 10, icon at 28, title at 50, trailing pin, checkbox or mono tag. Body padding 8 10 10, row gap 5 | `HEADING` `strong` |
-| Property row | 22 tall, gap 6. Slots in a 340 px inspector: change dot 10 to 16, label 22 to 100 (78), values 106 to 304 (198), pin 310 to 330 (20) | label `BODY` `muted` |
+| Property row | 22 tall, gap 6. Slots in a 340 px inspector since 2026-12-09: status 10 to 21 (11: the row's pin, else its change dot), label 27 to 105 (78), values 111 to 330 (219); no pin slot at the end, a row is pinned by Alt + left click. The mockup's were change dot 10 to 16, label 22 to 100, values 106 to 304 (198), pin 310 to 330 (20) | label `BODY` `muted`; `persist` while the row shows its pin |
 | Value field `.fld` | 22 tall, 1 px `controlLine`, radius 4, `sunken`, padding 0 6, `MONO` `strong` (`BODY` for text values) | |
 | Axis tag `.ax` | 14 x 22, radius 4 on the outer side, joined to its field (3.16.12) | axis colours, `AXIS` |
 | Colour swatch, asset slot | swatch flex, 22 tall, radius 4, filled with the value; asset slot: 22 px thumbnail then a text field | |
-| Pin `.pin` | 20 x 20, radius 4, transparent, 13 px outline pin in `faint`; on: `persistSoft` fill, filled pin in `persist` | |
-| Change dot, persisted field | dot 6 px `play` in the change slot; persisted field: `persist` border plus a 1 px `persistSoft` ring outside | |
+| Pin `.pin` | 20 x 20, radius 4, transparent, 13 px outline pin in `faint`; on: `persistSoft` fill, filled pin in `persist`. Since 2026-12-09 a property row shows its pin in its status column as an 11 px icon alone in `persist` (filled, or the outline for a partial pin), no square | |
+| Change dot, persisted field | dot 6 px `play` in the status column (the change slot until 2026-12-09); persisted field: `persist` border plus a 1 px `persistSoft` ring outside, on one vector component alone where only that component is pinned | |
 | Add component | full width, 28 tall, dashed 1 px `controlLine`, 12 px add icon; wrapper padding 12 10 | |
 | Thumbnail | 72 x 72, radius 6, `sunken`, 1 px `line`; caption 76 wide, `CAPTION`, one line with ellipsis | |
 | Panel tool row | 30 plus 1 px `line2`, padding 0 10, gap 8 (Persist: info text, spacer, Clear all; Console: All levels, filter, Auto-scroll, Clear) | |
-| Persist table | columns `150 170 1fr 150 26`, gap 10; header 24 `CAPTION` `faint` with a `line` rule; rows 30 with `line` rules; edit column `LOG`: before `faint`, arrow `text`, after `persist` | |
+| Persist table | columns `150 170 1fr 150 26`, gap 10; header 24 `CAPTION` `faint` with a `line` rule; rows 30 with `line` rules; edit column `LOG`: before `faint`, arrow `text`, after `persist`. Since 2026-12-09 the rows are selectable, the primary selection's pins drawn selected (3.16.11) | |
 | Console line `.log` | `LOG`, 19 tall, gap 10: time (12 cells) `faint`, level (40) INFO `accent` / WARN `play`, category (64) `muted`, message `text` (WARN rows `playText`), ellipsis | `sunken` |
-| Status bar | 24, padding 0 10, gap 16, no separators: the AI state ("Ready" or "Connected", 3.16.12), scene and unsaved (`statusDim`), pin + persist count, spacer, `ONLINE` dot + AI port and clients, build and GPU, fps and ms (`MONO_SMALL`). Neither AI segment shows while the port is off and no agent is connected | `chrome.status`; `CAPTION` status text |
+| Status bar | 24, padding 0 10, gap 16, no separators. Since 2026-12-09: the `ONLINE` dot + AI port and clients, leading, only while an AI transport is open (the TCP port listens or a stdio agent is connected), spacer, build and GPU, fps and ms (`MONO_SMALL`). The mockup's AI state ("Ready"), scene and unsaved (`statusDim`) and pin + persist count are gone (3.16.12); the title area's dot marks unsaved changes | `chrome.status`; `CAPTION` status text |
 
 Structural lines are `line2`, data rules are `line`, control edges are `controlLine`; there are no rules inside content
 and splitters are 1 px.
@@ -766,8 +777,8 @@ and splitters are 1 px.
 Each widget has props, `measure`, `draw` and a free function (3.16.1).
 
 - **Buttons:** `button` in looks FRAMED (`.tb`), GHOST (menu bar), DASHED (Add component) and PRIMARY, with the PERSIST
-  tone for the Persist pill. Options: detail text in `muted` (mono where it is a number), icon, trailing chevron,
-  shortcut hint in `faint`, width auto or fill.
+  tone for the Persist pill (the inspector's entity pin since 2026-12-09, when the pill went). Options: detail text in
+  `muted` (mono where it is a number), icon, trailing chevron, shortcut hint in `faint`, width auto or fill.
 - **Small controls:** `icon_button`; `toggle` (on is `accentSoft` with `accentText`, with a tone option such as the play
   group's `playSoft`); `segmented`; `checkbox` with a tick (as built in `ACCENT_FILL_TEXT`, the theme's `accentText`,
   on the accent fill `ACCENT_FILL`, 3.16.12); `pin_toggle`; `badge`; `dot`; `text`; `separator`; `dropdown`.
@@ -845,12 +856,13 @@ The review of phase 1 settled these points of the authoring API (each with a tes
   slot), without which the widget goes at the cursor or where the current `layout_host` puts it. Props hold the state
   the model owns (`on`, `checked`, `selected`, `open`); controls return the press, fields an `edit_result`. Icon names
   are strings of the registry (`std::string_view`), not `core::string_id`.
-- **Buttons:** the four looks, the `tone` emphasis, detail (`monoDetail`), shortcut (a hint in `faint` on the plain
-  look at rest; hovered, held and on a tone in the detail's colour, 3.16.12), icon (`iconSize`), chevron,
-  `control_height` 26, 24, 22 and 28, `compact` padding 8, `fill`. `icon_button` (28 x 26, `PLAY` 34 x 26, `HEADER`
-  22 x 22), `toggle` (`on` takes the tone's soft fill and text, `ACCENT` by default, `PLAY` for Pause), `segmented` (a
-  sunken track of toggles: the tools group is 152 x 30, the play group 146 x 30, as the mockup), `checkbox` (14 px;
-  ticked, the accent fill `ACCENT_FILL` and its steps as fill and edge with a `check.tick` in its ink
+- **Buttons:** the four looks, the `tone` emphasis, detail (`monoDetail`), shortcut (a hint in `faint` on the plain look
+  at rest; hovered, held and on a tone in the detail's colour, 3.16.12), icon (`iconSize`), chevron, `control_height`
+  26, 24, 22 and 28, `compact` padding 8, `fill`. `icon_button` (28 x 26, `PLAY` 34 x 26, `HEADER` 22 x 22, and since
+  2026-12-09 `SMALL` 24 x 24 for the Scene view's options strip), `toggle` (`on` takes the tone's soft fill and text,
+  `ACCENT` by default, `PLAY` for Pause, Play/Pause since 2026-12-09), `segmented` (a sunken track of toggles: the tools
+  group is 152 x 30, the play group 146 x 30, as the mockup; 122 x 30 and 110 x 30 since 2026-12-09, 3.16.3), `checkbox`
+  (14 px; ticked, the accent fill `ACCENT_FILL` and its steps as fill and edge with a `check.tick` in its ink
   `ACCENT_FILL_TEXT`, the theme's `accentText`; a `PRIMARY` button has the same fill, its label, detail, shortcut, icon
   and chevron in the same ink, 3.16.2 and 3.16.12), `pin_toggle`, `badge`, `dot`, `label` (the spec's `text`: the
   function cannot be named `text`, the typography's `kit::text` namespace has that name), `separator` and `dropdown`
@@ -941,12 +953,16 @@ The review of phase 1 settled these points of the authoring API (each with a tes
   shows, and starts its edit from, "1.00e+300" instead of an empty text; `format_number` returns an empty text only when
   not even that fits its buffer (one under 25 bytes).
 - **Vector fields:** each component is a number field joined to its 14 px axis tag (3.16.12), components `GAP_ROW`
-  apart: 198 px gives three 48 px fields (`arrange_vector`). W takes `muted`.
+  apart: 198 px gives three 48 px fields (`arrange_vector`). W takes `muted`. Since 2026-12-09 the components abut
+  (`GAP_VECTOR` 0; the tags are 15 px since phase 4b): 189 px gives three 48 px fields, the inspector's 219 px three
+  of 58 (3.16.12).
 - **The colour swatch** opens a placeholder popup on ImGui's popup stack, drawn with kit labels, which shows the value
   and says the picker arrives with phase 4; until then it never edits. The swatch clears the layout host around the
   popup's body, so its labels are laid out in the popup window, never by a strip or group the swatch sits in.
 - **The asset slot** is a 22 px thumbnail (a preview colour until thumbnails exist, else a sunken square) and a text
-  field with the asset's name.
+  field with the asset's name. Since 2026-12-09 the field shows `asset_slot_props::display` at rest (the value itself
+  when it is empty), and an edit edits the value, never the display: the inspector passes the asset's name outside
+  Advanced and its guid in it.
 - **Composites** (segmented, vector field, asset slot) open a frame scope that is passive, not hoverable and not
   focusable (`widget_options::hoverable`), place their parts at explicit rectangles under `id_scope(key)`, and put
   ImGui's layout cursor back with `layout_guard` (`save_layout_state`, `restore_layout_state`: the cursor fields
@@ -971,8 +987,8 @@ All containers are RAII scope objects and cannot be copied.
 |---|---|
 | `panel_shell` | the body of every panel. Publishes the tab decoration (icon, badge, status dot, unsaved), adds header actions, wraps the content below its strips in a scrolling child, and offers `footer(start, end)`: 24 px, `CAPTION` in `faint` |
 | `toolbar_strip`, `toolbar_group` | strip sizes MAIN 40, SUB 32, TOOL 30. Groups are PLAIN or SEGMENTED (`sunken`, padding 2, gap 2, radius 1.2r). `spacer()` is flexible; `separator()` |
-| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag. Body padding 8 10 10, row gap 5. Row slots `[change 6][label 78][values...][pin 20]`, gap 6. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`: a label its slot would cut wraps between words onto lines of its own, the row as tall as its lines need (3.16.12, Project settings) |
-| `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot; selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
+| `property_grid`, `property_section`, `property_row` | section header 28: chevron, icon, title, then a trailing pin, checkbox or mono tag; the header's pin shows only while pins can exist (`property_grid_props::pinColumn`, play; since 2026-12-09 it reserves no row slot). Body padding 8 10 10, row gap 5. Row slots `[status 11][label 78][values...]`, gap 6, since 2026-12-09 (`property_row_slots {status, label, values}`; they were `[change 6][label 78][values...][pin 20]`): the status column shows the row's pin while anything in it is pinned, else its play change dot, so a label starts at the same x on every row; a pinnable row is pinned by an Alt + left click, which its values never see, and its label then takes `persist`. `row_marks {changedByPlay, persisted, pinnable, pinned}` replaces `property_field_hooks`; `note()` adds an inline `CAPTION` note. As built, `property_row_props` holds `label`, `hint` (the row's tooltip), `marks`, `pinLabel`, `changeLabel`, `lines`, `readOnly`, `mixed` and `wrapLabel`: a label its slot would cut wraps between words onto lines of its own, the row as tall as its lines need (3.16.12, Project settings) |
+| `tree_view` | `ImGuiListClipper`, 22 px rows, indent 6 + 16 per depth, chevron, type icon, name, trailing badge, count or dot (since 2026-12-09 a pin and a dot in marker columns of their own, `tree_row::pinned` and `tree_row::markers`, placed at `tree_row_parts::pin` and `dot`); selected row `accentSoft` with radius 4; drag and drop with an insert line; inline rename |
 | `list_view` | log rows (time, level, category, message columns) and history rows |
 | `table_view` | column template such as `150 170 1fr 150 26` with gap 10; header 24 in `faint`; rows 30; `line` rules; ImGui's resize and sort kept under kit header cells |
 | `grid_view` | 72 px thumbnails with 76 px captions |
@@ -1034,11 +1050,23 @@ All containers are RAII scope objects and cannot be copied.
   `persist.pin` and `persist.pin.outline`, `history.undo` and `history.redo`, `chevron.down` (rotated -90 degrees when
   collapsed), `action.add`, `action.remove`, `search`, `entity.*` (scene, camera, script, group, prefab), `tab.*`
   (scene, game) and `component.*` (transform, sprite, script). New glyphs drawn in the same style, such as the console
-  levels, are shown to the owner in the Widget gallery before they are used.
+  levels, are shown to the owner in the Widget gallery before they are used. Since 2026-12-09 (editor UX round 2) the
+  set also holds the owner's own `space.global` and `space.local` (the toolbar's space toggle) and `snap.magnet`
+  (Snap; `snap.grid` stays for the gallery), and house icons in the same style: `view.2d`, `view.orthographic`,
+  `view.shading`, `view.shading.occlusion` (Shaded while Ambient occlusion is on), `view.grid`, `view.bounds`,
+  `view.physics`, `view.gizmos`, `view.info` and `view.focus` (the Scene view's options strip) and `action.more` (the
+  inspector's settings button).
 - **Rendering:** each icon is flattened once per (icon, pixel size) at 0.25 px tolerance and cached; the cache is
   dropped when the atlas or the scale changes. A draw copies the cached mesh with an offset and the token colour.
-- **Not supported in v1:** holes and even-odd fills. The brand logo has an interior hole (its third subpath lies inside
-  the first), so it keeps the existing brand PNGs. A raster path can come later, or with ImGui 1.92's dynamic atlas.
+- **Fills (since 2026-12-09):** `fill-rule`, `nonzero` or `evenodd`, on any element, inherited as SVG inherits it. A
+  filled shape's subpaths form one region under its rule, so holes work under either rule and either winding; rings
+  that cross each other or themselves are drawn as the union of their subpaths instead. The hole work of one icon mesh
+  (one icon at one pixel size, all its shapes together) is capped at 4,194,304 counted steps (a step is a segment pair
+  the crossing check tests, a containment test or an edge its winding test walks, or a point a bridge or ear test
+  tests); past the cap, or with a region no ear can be cut from, the icon is refused at that size: the crossed box in
+  `error`, one WARN. v1 supported neither holes nor even-odd fills; the brand logo, whose third subpath is a hole in
+  its first, still keeps the existing brand PNGs, and moving it off them is a later, separate item. A raster path can
+  come later, or with ImGui 1.92's dynamic atlas.
 - **Not icons:** the view-axes widget and the gizmo are drawn by code.
 - **Modules** register icons with `kit_icon_desc`; the module owns them and they are removed on detach. A missing icon
   draws a crossed box in `error` and warns once.
@@ -1046,13 +1074,18 @@ All containers are RAII scope objects and cannot be copied.
 **As built (phase 1).** The parser (`icon_svg.cpp`) and the registry (`icons.cpp`) follow this section; the built-ins
 are the 31 icons of the list above in `kit/icons/<name>.svg`, embedded by `embed_builtin_icons.cmake`, and `check.tick`,
 the checkbox's tick (3.16.12), drawn in the same style and shown to the owner in the Widget gallery ([Editor: the widget
-kit, icons](../handbook/editor/widget-kit.md#icons) has the details). A mesh is what ImGui's own anti-aliased
-tessellation (`AddConcavePolyFilled`, `AddPolyline`) produces for the flattened icon in a scratch draw list, so a cached
-icon has ImGui's fringes. The cache is checked against the draw list's atlas coordinates (the white pixel and the baked
-line texture; a rebuilt atlas rebuilds the meshes in place) and dropped by `kit_context` when the scale changes. Paints
-are `currentColor` (the caller's token), a token (`var(--accent)`: snap.grid, search, entity.script, entity.prefab and
-component.script carry theirs) or a literal. `kit_icon_desc` arrives with the module records (phase 4); until then
-modules call `icon_registry::add`.
+kit, icons](../handbook/editor/widget-kit.md#icons) has the details). Since 2026-12-09 the built-ins are 46: those 32
+and the fourteen of editor UX round 2 above, each listed in `CONJURE_EDITOR_ICON_FILES`
+(`engine/src/editor/CMakeLists.txt`). A mesh is what ImGui's own anti-aliased tessellation (`AddConcavePolyFilled`,
+`AddPolyline`) produces for the flattened icon in a scratch draw list, so a cached icon has ImGui's fringes. Since
+2026-12-09 a filled shape with holes is the one exception: the private `kit/icon_fill` bridges each outer ring's holes
+to it and ear-clips the result, and the mesher writes those triangles in ImGui's own layout, fringe included; a shape of
+one ring, or of several without a hole, is filled as before, so every earlier built-in's mesh is unchanged (a test pins
+their vertex and index counts, and under MSVC a digest of their vertices). The cache is checked against the draw list's
+atlas coordinates (the white pixel and the baked line texture; a rebuilt atlas rebuilds the meshes in place) and
+dropped by `kit_context` when the scale changes. Paints are `currentColor` (the caller's token), a token
+(`var(--accent)`: snap.grid, search, entity.script, entity.prefab and component.script carry theirs) or a literal.
+`kit_icon_desc` arrives with the module records (phase 4); until then modules call `icon_registry::add`.
 
 The review of phase 1 made the subset safe against a hostile file and the mesh faithful to SVG:
 
@@ -1069,8 +1102,9 @@ The review of phase 1 made the subset safe against a hostile file and the mesh f
   what 16-bit indices reach) at its size is refused, cached as refused and drawn as the crossed box, with one WARN each
   time it is built.
 - **Fills** are normalised to clockwise before `AddConcavePolyFilled` (ImGui's anti-aliased fill expects clockwise
-  points), so a counter-clockwise subpath draws the same edges as a clockwise one. A drawing command after `z`
-  starts a new subpath at the closed one's start, and points within 1e-3 px of the previous one are dropped.
+  points), so a counter-clockwise subpath draws the same edges as a clockwise one (a shape with holes takes the hole
+  mesher's path instead since 2026-12-09, above). A drawing command after `z` starts a new subpath at the closed one's
+  start, and points within 1e-3 px of the previous one are dropped.
 - **Strokes.** Joins follow SVG with its initial miter limit of 4 (a sharper miter becomes a bevel); a bevel is a real
   bevel, and a round join a bevel plus a disc only where the corner differs from the miter by more than the flattening
   tolerance; a stroke that turns back on itself ends and starts again. Round caps are discs and square caps extend
@@ -1119,8 +1153,8 @@ The review of phase 1 made the subset safe against a hostile file and the mesh f
 4. **Stock-item counter.** Through the `IMGUI_ENABLE_TEST_ENGINE` hooks (`ImGuiTestEngineHook_ItemAdd`), any labelled
    item submitted outside a kit widget counts as stock. It catches stock text widgets that the canary cannot see.
 5. **Sweep tests.**
-   - Every panel, menu, popup and dialog, in all six themes at 100 % and 150 %: zero canary vertices and zero stock
-     items.
+   - Every panel, menu, popup and dialog, in every built-in theme (six, and fifteen since 2026-12-09) at 100 % and
+     150 %: zero canary vertices and zero stock items.
    - Reverse pass: each PRIMITIVE colour, set to magenta in turn, must show up somewhere, so the table cannot rot.
    - ProggyClean is absent from the atlas whenever the bundled fonts exist.
 6. **Review checklist line:** "no ImGui widget outside the kit; tokens, not literal colours or pixels".
@@ -1206,11 +1240,12 @@ The review of phase 1 made the subset safe against a hostile file and the mesh f
   includes through `include_directives()` too, as the kit-only rule does, and `include-order` reads `#if` and `#endif`
   on the copy with literals blanked: the text of a raw string literal (a test's embedded source, say) is no directive
   for any of them. The checker's output over the whole repository did not change.
-- **Sweep tests (item 5), first surfaces.** The toolbar and the status bar are drawn in all six themes at 100 and
-  150 %, in every play state, Editing, Playing and Paused (the toolbar with and without the Scene panel's gizmo; the
-  status bar's sweep stepped through Paused only after the review, and since 2026-11-18 also covers the AI port off,
-  with no AI segment, and an agent connected, with its dot): zero canary vertices, zero stock items, no canary
-  warning. The reverse pass and the ProggyClean check come with the global canary (phase 4).
+- **Sweep tests (item 5), first surfaces.** The toolbar and the status bar are drawn in every built-in theme (all
+  fifteen since 2026-12-09) at 100 and 150 %, in every play state, Editing, Playing and Paused (the toolbar with and
+  without the Scene panel's gizmo; the status bar's sweep stepped through Paused only after the review, and since
+  2026-11-18 also covers the AI port off, with no AI segment, and an agent connected, with its dot): zero canary
+  vertices, zero stock items, no canary warning. The reverse pass and the ProggyClean check come with the global canary
+  (phase 4).
 
 ## 3.16.8 Docking and tabs
 
@@ -1315,8 +1350,8 @@ Tests live in `tests/editor/kit/test_<header>.cpp`, one per public header, with 
 
 1. **Pure, no ImGui:**
    - tokens for every theme at 100, 125, 150 and 200 %, including the five roles, their rules and their derivations;
-   - layout fixtures from the mockup: the inspector row at 340 px gives 6 | 78 | 198 | 20; the Persist columns; joined
-     vector fields; the toolbar's centred cluster;
+   - layout fixtures from the mockup: the inspector row at 340 px gives 6 | 78 | 198 | 20 (11 | 78 | 219 since
+     2026-12-09, 3.16.5); the Persist columns; joined vector fields; the toolbar's centred cluster;
    - the icon parser's problems; the catalogue's two-way check; a dump to `docs/generated/kit_tokens.json`;
    - the `GSUB` reader over hand-built tables (types 1, 6 and 7, a bad offset, an unsupported type that turns
      ligatures off).
@@ -1333,21 +1368,29 @@ Tests live in `tests/editor/kit/test_<header>.cpp`, one per public header, with 
    - `CONJURE_CHECK_NO_ALLOCATIONS` on steady frames of the toolbar, status bar, hierarchy and console;
    - `bench_editor` with the default layout under 1 ms of CPU (kit plus ImGui, Development build) and no more than 1.3
      times today's vertices; the hierarchy under 0.15 ms at any entity count.
-5. **Mockup comparison.**
-   - **Structural, every CI run.** References in `tests/editor/data/kit_mockup/layout_<theme>.json`; version 1 is
-     written by hand from 3.16.3. Later versions may be exported by `tools/export_mockup_layout.py` from a headless
-     browser render, once the mockup's `support.js` runtime is available. The test builds the Grid Sweeper fixture
-     (Cell (19) selected, play paused, four pins) and compares frame-record rectangles within 1 px at 1600 x 867.
-     Fills and borders are compared as token names (which absorbs the adjusted palettes) and fonts as type roles; text
-     is not compared.
+5. **Mockup comparison** (the approved editor's since 2026-12-09: the owner's ruling and the approval flow are in
+   3.16.12, "The approved editor is the reference").
+   - **Structural, every CI run.** References in `tests/editor/data/kit_layout/layout_<theme>.json` for the six
+     original themes, version 2, captured from the editor's own frame record of the approved build: run with
+     `--conjure-update-golden`, the structural case rewrites the rectangle and token keys each entry already gives, and
+     adds none. The entries, their selectors and notes are written by people; an entry whose selector finds nothing
+     fails in both modes. The test builds the Grid Sweeper fixture (Cell (19) selected, play paused, four pins, Info
+     off) and compares frame-record rectangles within 1 px at 1600 x 867, so the tolerance now catches a regression
+     against the approved editor. Fills and borders are compared as token names (which absorbs the adjusted palettes)
+     and fonts as type roles; text is not compared. Version 1, in `tests/editor/data/kit_mockup/` until 2026-12-09, was
+     written by hand from 3.16.3; the export from a headless render of the mockup that it left for later was never
+     built, and is dropped.
    - **Visual, on every pull request and at each owner checkpoint.** A CPU rasteriser of `ImDrawData` writes
      deterministic images per theme at 100 % and 150 %, kept as lossless JPEG XL goldens in an ordinary folder outside
      LFS (`tests/editor/data/kit_golden/`) under the kit's own limits (3.16.12, "Phase 5 goldens and conformance";
-     the plan named PNG in LFS under the tolerances of 08_testing.md). Per theme, a review
-     triptych puts the owner's mockup render ([`docs/assets/editor_mockup/`](../assets/editor_mockup/README.md),
+     the plan named PNG in LFS under the tolerances of 08_testing.md). Every run leaves each default-layout render
+     twice in the test output (`kit_golden/layout/<theme>_<percent>/`): `render.png`, masked as compared, and
+     `review.png`, the same capture unmasked, which is what the owner approves. Until 2026-12-09 a review triptych per
+     theme put the owner's mockup render ([`docs/assets/editor_mockup/`](../assets/editor_mockup/README.md),
      2000 x 1125, scaled to the artboard and cropped below the title row), the kit's render and a difference image
-     with text regions masked side by side. It goes to the owner at each checkpoint (look before showing) and is not a
-     gate. A real-backend screenshot through `screenshot_service` serves as a smoke check.
+     with text regions masked side by side; it went to the owner at each checkpoint and was never a gate, and it is
+     retired with its tool and its text mask. A real-backend screenshot through `screenshot_service` serves as a
+     smoke check.
 6. **The existing 334 UI tests** are ported with each panel's migration. `test_theme_applier.cpp` splits into
    `test_stock_style.cpp` and `test_tokens.cpp`.
 
@@ -1412,25 +1455,25 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
 |---|---|---|
 | 0. Spike (half a round) | Tab paths 1 and 2 against the pass criteria. Verify `TempInputText` inside a kit frame, `StartMouseMovingWindowOrNode` from a header, the test-engine hook signatures and which colours the docking preview reads. Fonts: download the three pinned archives (fonts lane), load every weight through `font_loader`, list the `calt` lookup types of Fira Code 6.2 (and JetBrains Mono 2.304), and prove the private-glyph atlas path with a negative bearing. Prototype the CPU rasteriser. Time a 10k-row hierarchy. Output: a one-page decision memo | throwaway, about 600 kept |
 | 1. Foundation | Kit module, tokens and the five roles, the bundled fonts with their notices (F200) and ten roles, read-only code ligatures, icons, painter, `widget_scope` with the measure and draw split, pure layout, base controls and fields, frame record, canary and stock table, test support, Widget gallery. **Migrate:** status bar, toolbar. **Owner checkpoint:** the gallery shows every widget with its derived hover, focus and disabled states in six themes (the mockup draws none) | 4.5k + 3k, plus about 1k + 0.7k for fonts and ligatures |
-| 2. Shell | Dock chrome (the path phase 0 chose), `panel_shell` and the `editor_panel` signature, menus, popups, modals, tooltips, the sweep test turned on. **Migrate:** workspace menus and dialogs, start screen. **Deliver:** the Persist pill's pinned list, a row selecting its entity and showing the Inspector (below) | 2.5k kit + 1.5k migrated + 2k |
-| 3. Default layout | Tree, property containers, all fields, table, list, overlay card, banner, picture. **Migrate:** hierarchy; inspector with property drawers (`row_marks` replace the hooks); Scene view (32 px options strip, stats and cursor chips, view-axes widget, play banner, selection outline, gizmo axis colours); Persist; console. **Deliver:** a pinned list row scrolling the inspector to its field and highlighting it (below). **Owner checkpoint:** triptychs of the default layout in six themes | 3k kit + 3k migrated + 2.5k |
+| 2. Shell | Dock chrome (the path phase 0 chose), `panel_shell` and the `editor_panel` signature, menus, popups, modals, tooltips, the sweep test turned on. **Migrate:** workspace menus and dialogs, start screen. **Deliver:** the Persist pill's pinned list, a row selecting its entity and showing the Inspector (below; the Persist panel's rows since 2026-12-09) | 2.5k kit + 1.5k migrated + 2k |
+| 3. Default layout | Tree, property containers, all fields, table, list, overlay card, banner, picture. **Migrate:** hierarchy; inspector with property drawers (`row_marks` replace the hooks); Scene view (32 px options strip, stats and cursor chips, view-axes widget, play banner (gone since 2026-12-09), selection outline, gizmo axis colours); Persist; console. **Deliver:** a pinned list row scrolling the inspector to its field and highlighting it (below; a Persist panel row since 2026-12-09). **Owner checkpoint:** triptychs of the default layout in six themes (since 2026-12-09 the review render of the default layout in Midnight, 3.16.10 item 5) | 3k kit + 3k migrated + 2.5k |
 | 4. Remaining | Grid view, sparkline, progress, colour picker, gradient stops, ligatures in the active edit field. **Migrate:** Game, Project settings, assets (a table now; tiles when a thumbnail source exists), History, Profiler, AI session, Export, Theme editor (last). Module records and COMPAT; the include rule denies by default; the `support::` look helpers are deleted | 2k kit + 2k migrated + 2k |
 | 5. Proof and docs | Goldens, conformance in CI, budgets, catalogue descriptions, `docs/api/editor/widget-kit.md`, the handbook page "Writing a kit widget", `docs/api/editor/themes.md` and `docs/api/editor/fonts.md` | 1k + data, 1k |
-| Post-MVP platform track | The integrated 32 px caption bar: borderless window, native hit-testing, caption buttons; Windows first. Until then the breadcrumb and the unsaved dot go into the OS window title | platform-sized |
+| Post-MVP platform track | The integrated 32 px caption bar: borderless window, native hit-testing, caption buttons; Windows first. Until then the breadcrumb and the unsaved dot go into the OS window title (since 2026-12-09 into the menu bar's title area instead, 3.16.3) | platform-sized |
 
 - **Totals:** about 14k lines of kit code, about 6.5k lines of panels rewritten (expected to end about 25 % shorter),
   about 11k lines of tests. Six agent rounds plus reviews.
 - **As built (phase 1): the Widget gallery.** `widget_gallery_panel` (`conjure/editor/ui/panels/widget_gallery_panel.h`,
   registry name `widget_gallery`): Window > Widget gallery, closed by default, floating when opened, drawn with the kit
-  alone inside a `stock_canary_scope`. A theme row switches between the six built-ins (`editor.theme.set`); each section
-  is a table of state columns (rest, hovered, held, focused, disabled) for the buttons in their looks and tones, the
-  icon buttons, toggles (play tone), pins, checkboxes, segmented controls, dropdowns and fields; a marks table
-  (persisted, invalid, read only, all three); the passive widgets and the ten type roles; every built-in icon; and a
-  toolbar strip of each size with the status strip. The Rest column is live, the hovered, held and focused columns are
-  previews (`state_preview_scope`). Tests hold it to zero canary vertices and zero stock items in all six themes at 100
-  and 150 %. Each section is an id scope of its own for its whole body (review fix: the first build's scope ended with
-  the section's header, so two sections' widgets shared ImGui ids and hovering one cell drew ImGui's id-conflict
-  tooltip); a test requires every id of the window to be unique.
+  alone inside a `stock_canary_scope`. A theme row switches between the built-ins (`editor.theme.set`; since 2026-12-09
+  a dropdown of all fifteen, 3.16.12); each section is a table of state columns (rest, hovered, held, focused, disabled)
+  for the buttons in their looks and tones, the icon buttons, toggles (play tone), pins, checkboxes, segmented controls,
+  dropdowns and fields; a marks table (persisted, invalid, read only, all three); the passive widgets and the ten type
+  roles; every built-in icon; and a toolbar strip of each size with the status strip. The Rest column is live, the
+  hovered, held and focused columns are previews (`state_preview_scope`). Tests hold it to zero canary vertices and zero
+  stock items in every built-in theme at 100 and 150 %. Each section is an id scope of its own for its whole body
+  (review fix: the first build's scope ended with the section's header, so two sections' widgets shared ImGui ids and
+  hovering one cell drew ImGui's id-conflict tooltip); a test requires every id of the window to be unique.
 - **As built (phase 1): the status bar and the toolbar** are drawn with the kit alone and joined the include rule
   (3.16.7). The toolbar is a `viewport_bar` with a MAIN strip: a SEGMENTED group of toggles for the gizmo's tools, the
   Pivot button, Snap joined to its step field, a spacer, a SEGMENTED group for Play, Pause (a play-toned toggle), Step
@@ -1452,15 +1495,27 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
   step field is as wide as "00.00" or as its step's text when that is longer, so a longer step widens it. Phase 1 first
   built a step count field (as wide as "100000"), the state text in a fixed slot, Undo, Redo and a separator before
   Layout, and led the status bar with the play state; the owner's rulings of 2026-11-18 removed them (3.16.12), and the
-  Widget gallery's toolbar and status previews follow.
-- **Data gaps:** console timestamps, before values, "changed by" attribution, the prefab override count, the layer, GPU
+  Widget gallery's toolbar and status previews follow. Editor UX round 2 (2026-12-09, #249) rebuilt both bars: Select
+  joined the tools, Pivot became the space toggle, Play and Pause became one toggle, and the Persist pill, the AI state,
+  the scene, the unsaved changes and the pin segment left them (3.16.12, "Toolbar" and "Status bar"; the unsaved
+  changes moved to the menu bar's title area, 3.16.3).
+- **Data gaps:** console timestamps, before values, "changed by" attribution, the prefab override count, GPU
   milliseconds and draw calls are small backend tasks, scheduled with the panel that shows each one. Until then the
-  slot is left out, never faked. (The AI client count was one until 2026-11-18.)
+  slot is left out, never faked. (The AI client count was one until 2026-11-18, and the layer until 2026-12-09, when
+  the Entity section's Layer row came, 3.16.12.)
 
 ### The Persist pill's pinned list (phases 2 and 3)
 
-The owner's request of 2026-11-18: a click on the pill lists the pinned references, and a click on one goes straight
-to it ("That way you can quickly change the values or unpin them if need be"). It is a deliverable of phases 2 and 3:
+The owner's request of 2026-11-18: a click on the pill lists the pinned references, and a click on one goes straight to
+it ("That way you can quickly change the values or unpin them if need be"). It is a deliverable of phases 2 and 3, and
+this section records it as built. Since editor UX round 2 (2026-12-09, #249) the pill and its list are gone: the Persist
+panel's rows do the list's job. A row is selectable; its click or activation (a double click, or Enter) selects the
+pin's entity, brings the Inspector forward and reveals the pin there (`inspector_panel::reveal_pin`, as below), a row of
+a destroyed entity sends nothing, the rows of the primary selection's pins draw selected, and a row's unpin button keeps
+its own click. The panel's tab counts the pins, and each pin added in play brings the panel forward
+(`play_controller::pins_added`). Reveal targets gained the Entity section: a pin of the entity's layer goes to its Layer
+row, a pin of its parent, prefab instance or prefab link to that group in Advanced (the Entity section's header while
+Advanced is off), and a pin of the entity whole or of its name, enabled flag or guid to the entity block.
 
 - **Phase 2, with the kit's popups.** Pressing the pill opens a popup under it listing every pin of the play session
   (`play_controller::persisted()`), one row per pin in pin order, so there are as many rows as the pill counts.
@@ -1498,24 +1553,39 @@ to it ("That way you can quickly change the values or unpin them if need be"). I
 
 ## 3.16.12 Mockup rulings (the owner may overrule)
 
-Each ruling below departs from the mockup on purpose and stands until the owner overrules it. "Owner" marks the
-owner's own rulings; the others were made in the build under the owner's standing guidance (the two principles below,
-and to ask the owner only when truly necessary). "Decided" marks the integrator's decisions of 2026-11-18 under that
-guidance: nine, which settled every ruling the build had left to confirm but the two of the font atlas, still marked
-"to confirm" for the owner's word, then, after the phase 1 checkpoint's images, a revision of the accent fill and the
-content guarantee, and, after the fifth set of them, one state rule for every family and an open dropdown's own look
-(S1 and S2, below). The owner's rulings of 2026-11-18 replaced four of phase 1's: the play state as the
-first status segment, the Step count field, Undo and Redo buttons disabled during play, and the AI client count left
-out as a data gap.
+Each ruling below departs from the mockup on purpose and stands until the owner overrules it. "Owner" marks the owner's
+own rulings; the others were made in the build under the owner's standing guidance (the two principles below, and to ask
+the owner only when truly necessary). "Decided" marks the integrator's decisions of 2026-11-18 under that guidance:
+nine, which settled every ruling the build had left to confirm but the two of the font atlas, still marked "to confirm"
+for the owner's word, then, after the phase 1 checkpoint's images, a revision of the accent fill and the content
+guarantee, and, after the fifth set of them, one state rule for every family and an open dropdown's own look (S1 and S2,
+below). The owner's rulings of 2026-11-18 replaced four of phase 1's: the play state as the first status segment, the
+Step count field, Undo and Redo buttons disabled during play, and the AI client count left out as a data gap. Editor UX
+round 2 (2026-12-09, #249), the owner's review of the Midnight build, changed the toolbar, the status bar, the Scene
+view's strip and overlays, the hierarchy's rows, the inspector and the Persist panel; the rulings it changed carry its
+date below, and since then the approved editor, not the mockup, is the reference (the next ruling).
 
 - **Two principles (owner, 2026-11-18):**
   - every control earns its space: a control, a field or a text is added only for a named use case, and no text
     repeats what a lit control already shows;
   - the mockup's colours are a target, not a contract: a colour that does not work in practice is changed as a code
     issue would be ("You don't need to stick to the exact colours of the mock-up"), and the change is recorded here.
+- **The approved editor is the reference (owner, 2026-12-09):** "I don't want a strict 1:1 pixel and colour match with
+  the design, the 'golden' images should be based on the final, approved design from the actual editor." The mockup
+  and the owner's renders of it ([`docs/assets/editor_mockup/`](../assets/editor_mockup/README.md)) stay as the
+  starting design and are no test input: the structural references are captured from the editor's frame record, the
+  pixel goldens are the editor's renders, and the triptych is retired (3.16.10 item 5). The approval flow:
+  - each round's build renders the default layout, and every run of the layout golden leaves its review render,
+    `review.png`, unmasked, beside the masked `render.png` it compares;
+  - the owner approves the Midnight render at 100 % alone; the other themes are approved automatically from the same
+    build (owner: "the theme colours can just be automatically approved as they are");
+  - the goldens and the structural references are regenerated (`--conjure-update-golden`) only from a build the owner
+    approved, never to make a failing check pass. The first capture is of build 196cc68c, approved on 2026-12-10: the
+    goldens in the six original themes at 100 and 150 %, the structural references in the same six at 100 %.
 - **Fields and controls:**
   - axis tags join their fields, so vector fields are 48 px wide (the mockup's 6 px gap left 42 px, too narrow for
-    "-1.25");
+    "-1.25"). Since 2026-12-09 (owner) the components abut as well (`GAP_VECTOR` 0, was 5), so a 340 px inspector's
+    vector fields are 58 px wide in the row's 219 px of values, and a colour picker is 252 px wide (was 267);
   - the checkbox shows a tick, which High contrast needs (meaning must not rest on fill colour alone);
   - the enum field and the "All levels" dropdown get chevrons, as Layout and Shaded have;
   - field heights are 26 and 22 outer, dropping the mockup's extra pixels from its unset box sizing;
@@ -1524,27 +1594,36 @@ out as a data gap.
   - the inspector scrolls, with a 6 px token-coloured scrollbar (the mockup clips its last rows and draws none);
   - change-dot insets are unified at 8 px.
 - **Toolbar:**
-  - the tools group holds the editor's tools, Move, Rotate, Scale and All (the universal gizmo, shown as its label:
-    the mockup has no glyph for it); the mockup's Select and Rect tools do not exist in the editor, so their slots
-    are left out, never faked;
+  - the tools group held the editor's tools, Move, Rotate, Scale and All (the universal gizmo, shown as its label: the
+    mockup has no glyph for it); the mockup's Select and Rect tools did not exist in the editor, so their slots were
+    left out, never faked. Since 2026-12-09 (owner) the group is Select, Move, Rotate and Scale: Select is a real tool
+    (`gizmo_operation::SELECT`, Q in the Scene panel), under which the Scene view picks entities by click and draws no
+    handles; All left the toolbar (the universal gizmo stays reachable from code) and Rect stays out;
+  - the space toggle (owner, 2026-12-09) replaces the Pivot button's text: one 28 x 26 icon button alone in its
+    group, the owner's globe (`space.global`) in global space and cube (`space.local`) in local space at 18 px, its
+    tooltip naming the mode. It is never lit, since neither space is an "on" state; a click switches to the other;
   - Snap is a toggle (accent look while on) joined to a field that edits the current tool's step (the mockup draws
-    the step as muted text inside the button); the field is disabled while snapping is off;
+    the step as muted text inside the button); the field is disabled while snapping is off. Since 2026-12-09 (owner)
+    its face is the owner's magnet icon (`snap.magnet`, 16 px) without the word, its tooltip "Snap on" or "Snap off";
   - Snap draws the edge it shares with its step, in the colour of the enabled half, never a disabled overdraw
     (decided): `controlLine` while snapping is off, its accent while on, and `DISABLED_LINE` only when both halves are
     disabled (no Scene panel); the step's own three other sides dim while it is disabled (`joinedLeft`, 3.16.4 as
     built). The first build drew the disabled step's dimmed edge over the live Snap's;
   - Step advances one fixed update and has no count field (owner: "Provide a use case where that would be required
     otherwise do not include it"; none was named). The toolbar's Step and Play > Step send `play.step {}`; the command
-    keeps its `fixedSteps` argument for agents and tests;
+    keeps its `fixedSteps` argument for agents and tests. Since 2026-12-09 Step is also live while the game runs: it
+    pauses the game first, then steps;
   - no Undo and Redo buttons (owner: the keyboard shortcuts are universally understood and need not take the space).
     Edit > Undo and Redo and Ctrl+Z / Ctrl+Y stay, and do nothing while play freezes the undo stack; the separator the
     mockup draws before Layout goes with the buttons;
   - no play-state text beside the play group (owner: it repeats the lit buttons and adds visual clutter). The controls
-    show the state: while editing a scene Play is live in the play colour and the rest are disabled (without a scene
-    all four are); while playing Pause and Stop are live; while paused Pause is on (`playSoft`) and Play, Step and
-    Stop are live;
-  - the play group and the Persist pill centre between Snap's step and Layout, as the two equal spacers give (the
-    mockup's own flex construction), not on the window's centre (decided);
+    show the state. Since 2026-12-09 (owner) the group is Play/Pause, Stop and Step, Play and Pause one toggle that
+    shows Play while editing and Pause in play: while editing a scene it is Play, live in the play colour, and Stop and
+    Step are disabled (without a scene all three are); while playing it is Pause, and all three are live; while paused
+    Pause is on (`playSoft`) and a press resumes. Until then the group was four buttons, Play, Pause, Step and Stop:
+    Play live while editing, Pause and Stop while playing, and while paused Pause on with Play, Step and Stop live;
+  - the play group centres between Snap's step and Layout, as the two equal spacers give (the mockup's own flex
+    construction), not on the window's centre (decided; with the Persist pill beside it until 2026-12-09);
   - Play also resumes a paused game (the mockup draws Play live while paused), and so do F5 and Play > Play: one rule
     (`play_action` in `editor_workspace_menus.cpp`) gives `play.start` while editing with a scene, `play.resume`
     while paused and nothing while playing, for the shortcut, the menu item and the toolbar's tooltip ("Resume the
@@ -1556,19 +1635,45 @@ out as a data gap.
     then no longer pins the selection (`persist_selection`, `play.persist` with ENTITY scope for every selected
     entity, the only way to pin several at once): the Inspector's entity pin pins one entity whole, and pinning a
     multiple selection at once gets no place of its own until someone names a use case for it (decided, 3.16.11).
+    Since 2026-12-09 (owner) the pill is gone: the Persist panel lists the pins, its rows go to them, and its tab
+    counts them (3.16.11).
 - **Status bar:**
-  - the first segment is the AI state, which is what the mockup's "Ready" means (owner): "Ready" while the AI port
-    listens and no agent is connected, "Connected" while at least one is, and no segment while neither. The play state
-    is not repeated there: the toolbar's lit controls show it;
+  - the first segment was the AI state, which is what the mockup's "Ready" means (owner): "Ready" while the AI port
+    listened and no agent was connected, "Connected" while at least one was, and no segment while neither. The play
+    state is not repeated there: the toolbar's lit controls show it. Since 2026-12-09 (owner) the bar shows no state
+    text: no AI state, scene, unsaved changes or pins. The AI port segment, with its online dot, leads; build and GPU,
+    then the frame rate, trail. The unsaved changes are the title area's dot (3.16.3), the pins the Persist panel's;
   - the AI port segment counts the agents, as the mockup's client count does ("AI port 47820, 1 client", then
     "3 clients"). Agents are TCP and stdio clients, with `--ai-token` only once their `session.hello` carried the
     token; in-process loopback clients (the AI session panel, tests) are not (decided);
   - the AI segments exist only while an agent can reach the editor (decided; the owner: "If that was not active, it
     would not appear, and when an agent is connected, it changes to 'Connected'"): with the TCP port off and no agent
-    connected the status bar shows no AI segment at all, where the first build said "AI off"; a stdio agent with the
-    TCP port off (`--ai-stdio --ai-port 0`) shows "Connected" and "AI stdio, 1 client" with the online dot;
-  - the scene shows as its path under `assets://` rather than its file name, the pin segment only while playing or
-    paused, and the backend's name only with a renderer.
+    connected the status bar shows no AI segment at all, where the first build said "AI off"; a stdio agent with the TCP
+    port off (`--ai-stdio --ai-port 0`) shows "AI stdio, 1 client" with the online dot (until 2026-12-09 with
+    "Connected" before it);
+  - the scene showed as its path under `assets://` rather than its file name, and the pin segment only while playing
+    or paused, until 2026-12-09 removed both; the backend's name shows only with a renderer.
+- **Inspector (owner, 2026-12-09):**
+  - the entity block's first row ends in the entity pin, an icon alone shown in play, and the settings button
+    (`action.more`, "Inspector settings"), whose menu holds Advanced: a check item, off at every launch, never saved
+    and not on the protocol. Advanced shows what a user seldom needs: the Guid row, the entity's parent link, prefab
+    instance and prefab link, and an asset reference's guid where its name shows otherwise;
+  - the Entity section, a component section open by default, holds the Layer row (an enum field of the project's
+    layer names) and, in Advanced, the rows above; its header pin persists the entity's own settings, a component pin
+    each for its name, layer, prefab instance and prefab link (its name and tooltip "Persist the entity's settings
+    (name, layer)" list what it covers); the guid, the parent link and the disabled tag are the entity's, which the
+    entity pin keeps;
+  - a property row leads with its status column (3.16.5), the label taking `persist` while the column shows the
+    row's pin; the trailing pin slot is gone, and an Alt + left click pins the whole value, or one component of a
+    plain vector ("transform.position.y"), or unpins it.
+- **Built-in themes (owner, 2026-12-09):** nine colour themes join the six, fifteen in all, which the owner does not
+  review: Emerald, Citrine, Amethyst, Ruby, Tangerine, Teal, Rose, Sky and Graphite, after High contrast, so the six
+  keep their places. Each is a simple dark variation of Midnight (base dark, Midnight's fonts and metrics, the panel
+  family tinted towards its hue, the accent family in it, flat chrome), passes `validate_theme`, and meets every rule
+  the per-theme checks hold, which run on all fifteen. A failure only in a new theme is fixed in that theme's file,
+  never by narrowing a check: Emerald, Teal, Rose and Graphite raised `controlLine` 3 in each channel so the derived
+  disabled edge keeps `MIN_STATE_STEP` (2.0) from it and from `control` (Emerald's `#343e37` became `#37413a`). The
+  goldens, the structural references and the per-theme figures of this section stay the six original themes'.
 - **High contrast's state looks (owner: disabled controls looked almost like enabled ones; the colour principle
   above).** Made general token rules, so every theme gets them and no rest look or theme file changes (3.16.2 and
   3.16.4 as built):
@@ -1636,14 +1741,14 @@ out as a data gap.
     yellow already reads with the hover step taken towards its black ink, so its fill is the accent, darker hovered and
     paler held (S1). `test_tokens.cpp` pins the table, the least amount and the contrast falling hovered and rising
     held, and `test_controls.cpp` finds only the fill and `accentText` drawn inside a primary button and a ticked box in
-    every state of all six themes;
+    every state of every built-in theme;
   - **what every family draws reads on every fill (the content guarantee).** For each emphasis family the kit draws
     (plain: a framed or ghost button, an icon button or toggle that is off, a pin that is off, the Play button; the
     primary button and the ticked checkbox; a toggle that is on, a segmented group's on cell, an accent-toned button, a
     selected row or tab; the play tone; the persist tone; the warning and error tones; a `FIELD` dropdown, whose value
     is `strong`; and their disabled look), the content keeps at least 4.5:1 as text and 3:1 as an icon
-    (`MIN_ICON_CONTRAST`: a tick, a pin, the Play button's triangle) on its rest, hovered and held fills in all six
-    built-in themes. A ghost has no fill at rest: its content keeps it on `panel`, `head`, `sunken` and `menu`. Where a
+    (`MIN_ICON_CONTRAST`: a tick, a pin, the Play button's triangle) on its rest, hovered and held fills in every
+    built-in theme. A ghost has no fill at rest: its content keeps it on `panel`, `head`, `sunken` and `menu`. Where a
     derived step would break it, the step is pulled back, within the one state rule (S1, below; `derive_state_steps`
     under `content_contrast`, 3.16.2 as built). The selected, play and persist families and the accent fill already held
     it (lowest then Autumn's selected held, 4.55:1). The plain family's steps kept only `text`; they now keep `muted` (a
@@ -1681,9 +1786,9 @@ out as a data gap.
     step they took, `error` fell under 4.5:1 in Midnight (4.44) and High contrast (4.24). They have steps of their own
     now, `ALERT_HOVERED` and `ALERT_HELD` (3.16.2 as built), framed or ghost (review fix).
 
-    `test_tokens.cpp` measures every family's content on each of its fills in all six themes, and `test_controls.cpp`
-    the drawn vertices of 16 widgets in rest, hovered, held and disabled: inside each, every opaque colour is its fill,
-    its edge or its content, and the content reads on the fill under it;
+    `test_tokens.cpp` measures every family's content on each of its fills in every built-in theme, and
+    `test_controls.cpp` the drawn vertices of 16 widgets in rest, hovered, held and disabled: inside each, every opaque
+    colour is its fill, its edge or its content, and the content reads on the fill under it;
   - **the stock widgets of the panels not yet migrated dim and step as the kit's do (decided; 3.16.7 as built).** A
     disabled stock menu item draws its label and shortcut in `DISABLED_TEXT` at full opacity, as a disabled kit
     widget's content (High contrast's `#898989`, 5.6:1 on the popup's `head`, beside an enabled item's `#c4c4c4`
@@ -1764,8 +1869,8 @@ out as a data gap.
     to 4.66:1 (High contrast's yellow 12.25:1). On its other surfaces a ghost's states lie at least 3.38 apart (its
     hover on Deep Ocean's `head`), and its held fill at least 3.85 from each surface. `test_tokens.cpp` checks the
     direction, the steps and every content's floor for every family (the ghost and the tones on their four surfaces)
-    in all six themes, and pins the thirteen state tokens and the tones' two; `test_controls.cpp` checks the same on
-    the drawn vertices of 15 widgets at rest, hovered and held in all six;
+    in every built-in theme, and pins the thirteen state tokens and the tones' two in the six original ones;
+    `test_controls.cpp` checks the same on the drawn vertices of 15 widgets at rest, hovered and held in every built-in;
   - **S2, an open dropdown has a look of its own** instead of held's: the hovered fill plus the accent edge of the
     focus style (`FOCUS_RING`), so open differs clearly from closed at rest, and from closed hovered by its edge. The
     `BUTTON` look draws `CONTROL_HOVERED` inside the accent edge, the `FIELD` look stays `sunken` with the accent edge;
@@ -1791,7 +1896,9 @@ out as a data gap.
     density 2 without them, where asking for 2 directly keeps MONO's.
 - **Undrawn states** (hover, pressed, focus, disabled, collapsed, menus, tooltips, scrollbars) are derived by rule and
   approved in the Widget gallery at the phase 1 checkpoint.
-- **Caption:** while the OS title bar stays, the title row's breadcrumb and unsaved dot go into the window title.
+- **Caption:** while the OS title bar stays, the title row's breadcrumb and unsaved dot go into the window title. Since
+  2026-12-09 they go into the kit menu bar's title area instead, after the menus (3.16.3): the project, "/" and the
+  scene's file name, and the dot, the editor's one mark of unsaved changes.
 - **Code ligatures** (with the font decision): on by default with a per-user switch, and a ligature that holds the
   caret is drawn as plain characters while editing.
 - **Dock chrome (phase 2, decided):**
@@ -1862,12 +1969,12 @@ out as a data gap.
 - **The Hierarchy's Add (phase 2, decided):** its stock body button became the header action of the mockup
   (`action.add`, "Add an entity"), disabled without a scene; the filter takes the whole row.
 - **The Widget gallery's popups (phase 2, decided):** a menu row's states show inside a sample popup menu, at the
-  popup's width (a table cell cannot give a row its menu's width), beside the pinned list with rows and without, a
-  dialog, each opened from a button of the section, and a context menu with a panel tab's rows, which a right click on
-  its button opens. Since 2026-12-03 the section also has the row "Enum, a name disabled" (key `choices`): an enum
-  field over Off, 2x, 4x and 8x with 8x greyed (`enum_field_props::enabled`), as the Project settings MSAA row shows on
-  a GPU without 8x. Its opened list, the field and its list cropped together, is the golden `gallery_open/choices`
-  (the section goldens never show a popup open).
+  popup's width (a table cell cannot give a row its menu's width), beside the pinned list with rows and without (kept as
+  the popup list's sample of pins since the pill went on 2026-12-09), a dialog, each opened from a button of the
+  section, and a context menu with a panel tab's rows, which a right click on its button opens. Since 2026-12-03 the
+  section also has the row "Enum, a name disabled" (key `choices`): an enum field over Off, 2x, 4x and 8x with 8x greyed
+  (`enum_field_props::enabled`), as the Project settings MSAA row shows on a GPU without 8x. Its opened list, the field
+  and its list cropped together, is the golden `gallery_open/choices` (the section goldens never show a popup open).
 - **The workspace's dialogs, the start screen and the pinned list (phase 2, decided):**
   - a dialog's field sits under its label (`BODY` `muted`), `REGULAR` tall across the dialog (paths in `MONO`); hints
     are `BODY` `muted` and a problem `BODY` in `error` under the fields, wrapped at the dialog's width (a word wider
@@ -1886,7 +1993,8 @@ out as a data gap.
     (`kit::close_popup`, review fix);
   - a pinned list row reads "Entity > component > field" with the field's path after its component ("position",
     "scripts[0].fields.x"), an entity pin "Entity" or "Entity + children"; the toolbar asks for the Inspector
-    (`toolbar_panel::take_panel_request`) and the workspace shows it right after the toolbar draws, in the same frame;
+    (`toolbar_panel::take_panel_request`) and the workspace shows it right after the toolbar draws, in the same frame.
+    The list and these two rulings went with the pill on 2026-12-09 (3.16.11);
   - the Export dialog's progress is a bar the dialog paints (`sunken`, filled in `accent`, a `controlLine` edge) until
     the kit's `progress` (phase 4).
 - **The kit's input and screen, and the swatch's placeholder (phase 2, decided):**
@@ -1919,7 +2027,8 @@ out as a data gap.
   - a section header and a group row are ghosts on `head` and `panel` (hovered or focused `GHOST_HOVERED`, pressed
     `GHOST_HELD`); a header's trailing parts from its edge: pin (in the rows' pin column), change dot, checkbox, tag;
   - rows keep the pin slot only while pins can exist (`property_grid_props::pinColumn`); a group's rows indent their
-    labels 14 px per depth, under the group's label after its chevron;
+    labels 14 px per depth, under the group's label after its chevron. Since 2026-12-09 no row has a pin slot (the
+    status column shows a row's pin, 3.16.5), and `pinColumn` says only that pins exist, so headers show their pins;
   - a revealed row is lit by a `persistSoft` band 4 px across and 2 px down past it, 1 s, then fading over 0.6 s; a
     request waits 3 frames of its grid for the target;
   - MIXED shows a faint dash (`ICON_TINY` by 1 px; the baked fonts have no em dash), and an edit of mixed values
@@ -1953,7 +2062,8 @@ out as a data gap.
 - **Integration of phase 3a (decided):**
   - the frame record names a section's header `SECTION`, a property row `PROPERTY_ROW`, a group's row
     `PROPERTY_GROUP`, an overlay card or banner `OVERLAY` and a picture `PICTURE`;
-  - the Persist pill is drawn open (S2's look in the persist tone, `button_props::open`) while its pinned list is up;
+  - the Persist pill is drawn open (S2's look in the persist tone, `button_props::open`) while its pinned list is up
+    (until the pill went, 2026-12-09);
   - `tree_view::preview_drop` shows a drop's marker without a drag, as `state_preview_scope` shows a state, and
     `property_grid_props::width` gives a grid its own width: the Widget gallery's drop line and 340 px inspector;
   - the Widget gallery shows the phase 3 widgets in their states, the data views, and a sample inspector beside a
@@ -1989,7 +2099,11 @@ out as a data gap.
   - an entity's type icon is its prefab instance's, camera's, script's or group's (it has children), in that order; one
     of no type has none and keeps the icon's column (`tree_row::iconSpace`); an unnamed one reads as its short guid;
   - in play a pin and "entity" (or "entity + children") mark an entity pinned whole, "N pinned" its value and component
-    pins, the change dot an edit's change, each explained in a tooltip over the row's trailing parts (`tree_row::hint`);
+    pins, the change dot an edit's change, each explained in a tooltip over the row's trailing parts (`tree_row::hint`).
+    Since 2026-12-09 (owner) the words and counts are gone: every row in play has two marker columns
+    (`tree_row::markers`), the filled pin while any pin keeps something of the entity (`tree_row::pinned`) and the dot
+    while a change of it is kept by no pin, with the hints "Pinned: kept when play stops", "Changed in play, not
+    pinned" and "Changed in play, every change pinned" (3.16.3);
   - the hierarchy's footer counts the scene's entities and the selection ("67 entities", "1 selected", none at 0);
   - the hierarchy and the console begin flush (`panel_shell::set_flush`), the Persist panel in play only: its sentences
     while editing keep the window's padding;
@@ -2000,7 +2114,8 @@ out as a data gap.
   - the hierarchy reads the selection of the rows it draws as it draws them, so no frame walks every row (3.16.10);
   - the Persist table's Value column names what a pin keeps by the pinned list's titles in `BODY` ("Transform >
     Position", "Whole entity": the inspector's names, so the registered ones lose nothing a user reads); headers
-    Entity, Value and Now; the Now column holds the value now and what Stop does otherwise; not selectable (mockup);
+    Entity, Value and Now; the Now column holds the value now and what Stop does otherwise; not selectable (mockup),
+    until 2026-12-09 (owner), when its rows took the pinned list's job and became selectable (3.16.11);
   - left out as data gaps (3.16.11): the Persist table's "Changed by" column and before values, the console's time
     column; the console's lines drop the stock panel's frame number with it;
   - the Persist unpin is the persist pin toggle with `action.remove`; the tool row keeps "Unpin all" (the mockup's
@@ -2020,13 +2135,15 @@ out as a data gap.
 
 - **The Scene view on the kit (phase 3b, decided):**
   - the options strip holds 2D and Orthographic (value buttons in the accent tone while on, as Snap; Orthographic is
-    disabled in 2D, which is always orthographic), Grid, Bounds, Physics and Focus with its "F";
+    disabled in 2D, which is always orthographic), Grid, Bounds, Physics and Focus with its "F". Since 2026-12-09
+    (owner) every control is an icon, its name in its tooltip, and Info joins the toggles (3.16.3);
   - left out, never faked at the time: the mockup's Shaded menu (the renderer drew one shading; it followed in wave 3
     layer 9, 3.16.12) and Gizmos checkbox (nothing hid the gizmo); Grid, Bounds and Physics keep the context's flags
     `view.debug_draw` reports (drawn since pre-landing);
-  - the stats chip: the play session's frame and time while playing or paused, the frames' CPU time (less the pacer's
-    sleep, over 30 frames), the scene's sprites and entities (its guids, as the Hierarchy's footer counts them, not a
-    script's raw entities); GPU milliseconds and draw calls are data gaps;
+  - the stats chip (and the cursor chip), shown only while Info is on since 2026-12-09, off by default (owner;
+    `debug_draw_flags::info`): the play session's frame and time while playing or paused, the frames' CPU time (less the
+    pacer's sleep, over 30 frames), the scene's sprites and entities (its guids, as the Hierarchy's footer counts them,
+    not a script's raw entities); GPU milliseconds and draw calls are data gaps;
   - the cursor chip: the world point under the pointer on the 2D view's plane or the 3D view's ground, while the pointer
     is over the picture; the mockup's zoom is left out (the editor camera has no zoom level);
   - the view-axes disc: balls 14 px, 20 px out, an axis seen end on an 8 px dot, a 1 px `line` edge (High contrast's
@@ -2034,16 +2151,18 @@ out as a data gap.
     balls overlap, the one drawn on top takes the click;
   - the camera frame is drawn for an orthographic game camera at the project window's shape, labelled with its camera's
     name, "Camera, orthographic 10 units" (`resolve_camera`; its short guid when unnamed); a perspective camera's view is
-    a frustum and is not drawn;
+    a frustum and is not drawn. Since 2026-12-09 (owner) the label is the camera's name alone;
   - a frame the projection turns is labelled above the corner of the rectangle around it, a long name cut with an
     ellipsis; a camera whose planes or height make no box (far at or before near) draws no frame;
   - the selection outline takes the bounds a click picks with (`pick_bounds`: `scene::world_bounds` of the
     `local_bounds` that `engine.render_bounds` writes from the mesh asset, else the mesh's or sprite quad's own
     bounds, else a fixed box), at most 256 outlined and 1024 selected entities looked at a frame;
-  - the overlays claim the picture in order (play banner, disc, stats, cursor); one that does not fit or meets an
-    earlier one is left out that frame, so the panel never scrolls and the wheel stays the camera's;
+  - the overlays claim the picture in order (play banner, disc, stats, cursor; disc, stats, cursor since the banner
+    went on 2026-12-09); one that does not fit or meets an earlier one is left out that frame, so the panel never
+    scrolls and the wheel stays the camera's;
   - the corner status line (mode, play state, camera, tool) gave way to the mockup's chips: the mode is the 2D button,
-    the play state the toolbar and the banner, the tool and space the toolbar; no scene is the picture's empty state;
+    the play state the toolbar and the banner (the play outline instead of the banner since 2026-12-09), the tool and
+    space the toolbar; no scene is the picture's empty state;
   - in an edit a gizmo handle of an axis lights in its axis colour 45 % towards white (`gizmo_hover_colour`: Midnight's
     accent is Z's blue, so a hovered X read as Z); the centre handles, and every handle in play, keep the highlight;
   - the panel reads the pointer and keys through `kit/input.h`, so it and `scene_overlays` include no ImGui;
@@ -2058,9 +2177,11 @@ out as a data gap.
     (`component.set`, `component.remove` for the last), its Copy as JSON that script alone (a one-script component): the
     whole script component's pin has no place in the panel;
   - left out (3.16.11): the Layer slot, the prefab banner's Open and Revert (no command) and its override count, and
-    the header checkbox (no component has an enabled state); the stock path and parent lines go (the Hierarchy's);
+    the header checkbox (no component has an enabled state); the stock path and parent lines go (the Hierarchy's). The
+    layer came on 2026-12-09 as the Entity section's Layer row (3.16.3);
   - section icons only where the kit has a glyph (transform, sprite, script, camera); the Entity pin is the mockup's
-    Entity button, plain with the outline pin while nothing keeps the whole entity, persist-toned while something does;
+    Entity button, plain with the outline pin while nothing keeps the whole entity, persist-toned while something does.
+    Since 2026-12-09 (owner) it is the pin icon alone, shown in play only;
   - a field's row shows its own change dot against the snapshot of play.start, and the persisted mark while a pin keeps
     the value (its own or a wider one); a partly pinned value shows on its pin alone;
   - Add component opens a kit popup menu, not a popup list: a live search field (`search_field_props::live`) narrows
@@ -2072,11 +2193,13 @@ out as a data gap.
   - an edit left open as another entity is selected never lands on it (code sweep F525): the fields' ids are the
     entity's own (`property_walk::valueScope`), and the name field renames the entity its edit began on;
   - a pin without a label is named "Persist <label>"; a read-only swatch shows its value as a chip
-    `READ_ONLY_SWATCH_INSET` inside a clear frame; an open button in a tone (the Persist pill) keeps the tone's own
-    colour for its edge, doubled by a ring outside it, never the accent (the v8 images);
+    `READ_ONLY_SWATCH_INSET` inside a clear frame; an open button in a tone (the Persist pill, until 2026-12-09) keeps
+    the tone's own colour for its edge, doubled by a ring outside it, never the accent (the v8 images);
   - a pinned list row also hands its pin to the inspector (`toolbar_panel::take_reveal_request`,
     `inspector_panel::reveal_pin`): a script's values pin goes to its section's header, an agent's pin of a part of a
-    value ("transform.position.x") to the row of that value.
+    value ("transform.position.x") to the row of that value. Since 2026-12-09 a Persist panel row hands it
+    (`persist_panel::take_go_to_request`, which the workspace passes to `reveal_pin`), and a pin of the entity's
+    settings goes to the Entity section (3.16.11).
 
 - **Integration of phase 3b (decided):**
   - the inspector draws the components an entity was given first, then its own (name, guid, parent, disabled, prefab
@@ -2091,7 +2214,9 @@ out as a data gap.
   - the include rule follows a repository header named like ImGui's (`conjure/renderer/imgui_renderer.h`) as any other,
     so `scene_picture`, which includes no ImGui, joins it;
   - the structural references are `tests/editor/data/kit_mockup/layout_<theme>.json` (version 1, 68 entries from 3.16.3,
-    the mockup's tabs open); a size 3.16.3 leaves to the text (a tab's width) is not compared.
+    the mockup's tabs open); a size 3.16.3 leaves to the text (a tab's width) is not compared. Since 2026-12-09 they
+    are `tests/editor/data/kit_layout/layout_<theme>.json`, version 2, captured from the approved editor (3.16.10
+    item 5).
 
 - **The data gaps filled (phase 4a, decided):**
   - a console line carries the time it was logged: the time column shows it local (`core::format_log_time`), and
@@ -2102,13 +2227,17 @@ out as a data gap.
   - Changed by is the latest command's origin (inspector, gizmo drag, editor, AI client; `play_edit_log`) while the value
     holds what it left, else "game", not the task's "script": the running game's systems move values too;
   - the Layer slot is a compact ghost dropdown of all 32 layers (by name, else index), so the guid's line is 22 px, not
-    16; it writes through `component.set` or `component.add`, so undo removes a layer component it added;
+    16; it writes through `component.set` or `component.add`, so undo removes a layer component it added. Since
+    2026-12-09 (owner) the guid's line is gone: the layer is the Entity section's Layer row, an enum field writing the
+    same way, its unnamed layers "Layer N", and the guid its Guid row in Advanced (3.16.3);
   - the prefab banner's path is in `prefab`, not the accent, with the overrides `prefab.revert` drops (the root's name,
     transform and parent are not overrides) muted at its end; Revert and Apply share the row; no Open (no prefab mode);
   - the stats chip's gpu and draw calls are the Scene view's own (`render_stats::views`), gpu only where a GPU timed
     them (never the null device's zeros), and `profiler.frame_stats` reports `gpuMs` null there too;
   - the entity's own sections (name, guid, parent, disabled, layer, prefab markers) are collapsed until opened, and a
-    component new in play dots its rows, since an open section's header leaves its dot to them.
+    component new in play dots its rows, since an open section's header leaves its dot to them. Since 2026-12-09 they
+    are no sections: the entity block and the Entity section show them (the parent link, prefab instance and prefab
+    link as groups in Advanced, without pins), and the Entity section's header pin keeps the entity's settings.
 
 - **History, AI session, Project settings, Game and Assets on the kit, and the layout follow-ups (phase 4a, decided):**
   - History: a row's click (or Enter) steps the stack to it, one `history.undo` or `history.redo` with a count; its
@@ -2122,7 +2251,8 @@ out as a data gap.
   - Assets: a table (Path 1fr in MONO, Type 180, Status 110 muted), live filter and import fields (Import disabled while
     empty), empty states for none and no match, "Copy UUID", Delete in the error tone, the dialog "Delete open scene";
   - the Hierarchy's filter field is 28 px, the mockup's 26 px box with its border (other fields keep 26 and 22), 8 below
-    the header and 6 above the tree, with no rule; a pin's hint says what Stop keeps (whole, with children, N pinned);
+    the header and 6 above the tree, with no rule; a pin's hint says what Stop keeps (whole, with children, N pinned;
+    since 2026-12-09 the marker hints of phase 3b's hierarchy ruling, above);
   - a selection that exists when the Hierarchy first draws is scrolled to (the structural test compares the tree at its
     top), and Reset layout brings each region's first panel forward, the focus moving with it in its node.
 
@@ -2198,7 +2328,8 @@ out as a data gap.
     `view.get_camera`, `view.mode` and `view.set_mode` report `zoom` in percent, null in 3D;
   - Gizmos is the options strip's fourth flag, after Physics: `view.debug_draw`'s `gizmos` (on by default); off, the
     transform gizmo (a drag in progress ends with its transaction) and the game camera's frame are not drawn, the
-    selection outline is. The Shaded menu followed in wave 3 layer 9 (3.16.12).
+    selection outline is. The Shaded menu followed in wave 3 layer 9 (3.16.12). Since 2026-12-09 it is an icon toggle
+    (`view.gizmos`), and Info, the fifth, follows it;
 
 - **Module records, COMPAT and the include rule (phase 4b, decided):**
   - the kit-only rule covers every C++ source under `engine/include/conjure/editor/`, `engine/src/editor/` and
@@ -2223,9 +2354,11 @@ out as a data gap.
     close, only its fields are disabled; the path fields stay editable where their button is not; Delete asks in a kit
     dialog that is destructive (Enter does not delete);
   - vector components are a 15 px tag and a 48 px field, 5 apart (`AXIS_TAG_WIDTH` 15, `GAP_VECTOR`), as the owner's
-    render; the picker's channels too, so it is 267 px wide (was 266);
+    render; the picker's channels too, so it is 267 px wide (was 266). Since 2026-12-09 (owner) they abut
+    (`GAP_VECTOR` 0) and the picker is 252 px wide ("Fields and controls", above);
   - a flush panel's body scrolls under an overlay scrollbar, as the tree does: the inspector's rows keep 3.16.3's 198 px
-    values slot while it scrolls (the gutter left 192, too narrow for "-1.25");
+    values slot while it scrolls (the gutter left 192, too narrow for "-1.25"); 219 px since the pin slot went,
+    2026-12-09;
   - a float colour is HDR only where its field allows (`colour_swatch_props::hdr` false by default); an HDR colour's
     swatch, chips and alpha strip show it divided by its intensity (`shown_hdr_colour`), never each channel clamped;
   - the picker's area handle travels the area inset by its radius, so it stays inside at value 1; a grid's area below
@@ -2299,11 +2432,16 @@ out as a data gap.
     owner's six renders (`docs/assets/editor_mockup/<theme>.jxl`) decoded as `kit_golden/mockup/<theme>.png` in the
     test output, and `kit_triptych.py --build-dir` reads them from there: the tool reads PNG alone, no longer a
     committed reference, no longer decodes WebP through Windows Imaging Component, and no longer reports a render
-    that differs from the committed reference (the golden run that left the render compared it);
+    that differs from the committed reference (the golden run that left the render compared it). Since 2026-12-09 a
+    layout run leaves its masked `render.png` and the unmasked `review.png` instead, and the text mask, the mockup case
+    and `tools/kit_triptych.py` with its test are retired (3.16.10 item 5); update mode runs only on a build the owner
+    approved (3.16.12);
   - the fixture's console holds its six lines alone: the .NET runtime's warnings on play.start depended on the build;
   - the conformance suite is tagged `[kit_conformance]` in its cases' names, not matched by a pattern;
   - a golden masks with a fixed hatch what differs between runs or builds: each console line's local time, the status
-    bar right of its pins segment (the build's configuration, the frame rate) and the stats chip's CPU time;
+    bar right of its pins segment (the build's configuration, the frame rate) and the stats chip's CPU time. Since
+    2026-12-09 the status bar's mask runs from its first trailing segment (build, backend and GPU) to its right end,
+    and the stats chip's CPU line is masked only where the chip is drawn (Info is off in the fixture);
   - the layout golden shows the views at rest, as the mockup does: the Hierarchy's overlay scrollbar, which the
     fixture's scroll to the tree's top shows, lingers and fades out first.
 
@@ -2366,9 +2504,10 @@ out as a data gap.
     shows its own asks `kit::tooltip_due`. Nor does one show while a mouse button is down or the item is held (ImGui's
     active item, by the pointer or by Space or Enter), nor where a press left the pointer resting until it moves (the
     real-window v13 run: a held checkbox showed its tooltip after ImGui's delay);
-  - the status bar's pins segment shows only while something is pinned; Save scene as's hint reads "A path under
-    assets://, saved as a .scene.json file." (true with or without the suffix);
-  - `kit_triptych.py` takes a mockup's top by its theme in both modes, and says why a render is too short for it;
+  - the status bar's pins segment shows only while something is pinned (gone since 2026-12-09); Save scene as's hint
+    reads "A path under assets://, saved as a .scene.json file." (true with or without the suffix);
+  - `kit_triptych.py` takes a mockup's top by its theme in both modes, and says why a render is too short for it
+    (retired with the triptych on 2026-12-09);
   - Grid, Bounds and Physics are the Scene panel's own overlays, painted with the kit, never through the renderer's
     debug draw (F519): no Game view, screenshot (the editor camera's too) or game shows them. They stack in the options
     strip's order: the Grid under the scene, then the bounds, then the colliders over them, so a collider as large as
@@ -2383,7 +2522,8 @@ out as a data gap.
     trigger's dashed only when all are, a convex collider's hull) and a character as its capsule, in `script` (no role
     names physics), a trigger's dashes running on around its outline;
   - Bounds and Physics hand over only shapes their view may show, at most 16384 entities and 16384 lines a frame; while
-    either leaves shapes out the stats chip says so ("some bounds left out"), never silently;
+    either leaves shapes out the stats chip says so ("some bounds left out"), never silently. Since 2026-12-09 it says
+    so with Info off too, that line then alone on the chip;
   - the camera frame's label goes above the frame, else inside it, and right of or below an overlay it would meet (the
     real window's wider stats chip covered it), moved left at the picture's right edge; while playing, the marks end
     inside the play border;
@@ -2398,7 +2538,9 @@ out as a data gap.
 - **The Shaded menu (2026-12-02, wave 3 layer 9).** The Scene panel's options strip holds the mockup's Shaded menu
   after Orthographic, a dropdown labelled with the view's shading mode, Lit or Ambient occlusion, the two the
   renderer has (`view.set_debug_view`); the label takes the accent tone while the mode is not Lit. The panel draws
-  in that mode, and `view.screenshot` takes its own `debugView`.
+  in that mode, and `view.screenshot` takes its own `debugView`. Since 2026-12-09 (owner) it is an icon with its
+  chevron, `view.shading` while Lit and `view.shading.occlusion` while Ambient occlusion, in the accent tone then, its
+  name ("Shading: Lit", "Shading: Ambient occlusion") its tooltip; the menu's items are unchanged.
 
 ## 3.16.13 Risks
 
@@ -2409,8 +2551,8 @@ out as a data gap.
 | Fira Code's `GSUB` needs lookup types outside the subset | no ligatures | phase 0 lists the types first; the subset grows to what the pinned file uses, or plain text draws with one INFO |
 | ImGui stays at 1.91.9b while 1.92 reworks fonts | font roles, private glyphs, spacer glyphs or the patch need rework | the kit isolates ImGui; a version `static_assert` and behaviour tests detect drift (`predict_packing` replays 1.91.9b's builder, and its tests compare it with `Build()`); 1.92 is a separate kit-only task |
 | The font atlas at the largest settings | a texture past the GPU's limit is never uploaded and the editor shows no text; at kit scale 6 and rasterizer density 4 the atlas wanted 4096 x 32768 (128 MB as alpha), past the 16384 of D3D12 and many Vulkan GPUs | resolved on 2026-11-18 (3.16.2 as built, 3.16.12): the atlas fits the device's `maxTextureDimension2d`, giving up ligatures, then raster density, then raster scale; a 16384 GPU gets 4096 x 16384 (64 MB as alpha) with MONO's ligatures only |
-| Visible deviations from the mockup | the owner sees a difference from what was approved | the rulings of 3.16.12; owner checkpoints in phases 1 and 3 with triptychs |
-| No local render of the mockup | conformance has no oracle | hand-written references from 3.16.3; the owner's renders for review |
+| Visible deviations from the mockup | the owner sees a difference from what was approved | the rulings of 3.16.12; owner checkpoints in phases 1 and 3 with triptychs; since 2026-12-09 the approved editor is the reference, and the owner approves its Midnight review render (3.16.12) |
+| No local render of the mockup | conformance has no oracle | hand-written references from 3.16.3; the owner's renders for review. Resolved on 2026-12-09: the references are captured from the approved editor (3.16.10 item 5) |
 | Test churn (334 UI tests), the UI branch busy during migration | slow rounds, conflicts | keys hash like ImGui labels; text still logged; one surface per commit in the 3.16.11 order |
 | Immediate-mode layout limits | one hidden first frame for the toolbar's centred cluster | pure layout for declared rows and strips |
 | Native widgets bypass the kit | stock look in module panels | callbacks receive `widget_scope` and `painter` only; the stock-item counter reports per module |
