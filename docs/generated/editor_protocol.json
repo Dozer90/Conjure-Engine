@@ -308,7 +308,7 @@
         },
         {
             "name": "asset.set",
-            "summary": "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by dotted path and reimports it.",
+            "summary": "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses leaves the file as it was. Other asset types are refused.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4981,5 +4981,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "7a22b561dd1b1248"
+    "schemaHash": "5d46ef779cc6b31a"
 }

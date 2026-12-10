@@ -100,7 +100,7 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    `scenes/main`). Deleting the project's startup scene emits `warning {code: "STARTUP_SCENE_DELETED"}`.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
-   An import or restore whose import fails puts the destination back as it was (F090).
+   An import, restore or `asset.set` whose import fails puts the destination back as it was (F090, F507).
 4. `ASYNC` handlers park an `async_reply`; `editor_context::tick` resolves completions once per frame and
    delivers them to the client's sink or transport. At most 8 pending per client (`BUSY`), with the
    `--timeout-seconds` deadline (`TIMEOUT`). A reply completed inside its own handler is matched by ticket

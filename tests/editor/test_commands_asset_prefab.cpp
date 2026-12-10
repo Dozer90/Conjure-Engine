@@ -2668,6 +2668,90 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["status"].as_string() == "OK");
     }
 
+    TEST_CASE("regression - code sweep F507 asset.set whose reimport fails leaves the file and .meta byte for byte") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::filesystem::path file = editor.project_directory() / "assets" / "materials" / "stone.cmat";
+        write_file(file, R"({"name": "stone", "alphaMode": "opaque", "metallicFactor": 0.25})");
+        const std::string uuid = std::string(editor.ok(
+          "asset.import",
+          core::json::object({{"source", "materials/stone.cmat"}})
+        ).root()["uuid"].as_string());
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response response = editor.send(
+          "asset.set",
+          core::json::object({{"asset", uuid}, {"path", "alphaMode"}, {"value", "sideways"}})
+        );
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(response.errorMessage.find("import of") != std::string::npos);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["status"].as_string() == "OK");
+    }
+
+    TEST_CASE("asset.set - a path takes the component path syntax: [i] edits one element, a malformed path is "
+      "refused") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "materials" / "stone.cmat";
+        write_file(file, R"({"name": "stone", "baseColourFactor": [0.1, 0.2, 0.3, 1.0]})");
+        const std::string uuid = std::string(editor.ok(
+          "asset.import",
+          core::json::object({{"source", "materials/stone.cmat"}})
+        ).root()["uuid"].as_string());
+
+        const core::json::document set = editor.ok(
+          "asset.set",
+          core::json::object({{"asset", uuid}, {"path", "baseColourFactor[1]"}, {"value", 0.5}})
+        );
+        CHECK(set.root()["previous"].as_f64() == doctest::Approx(0.2));
+        const core::json::document written = core::json::document::parse(editor_test::read_text_file(file)).value();
+        const core::json::value colour = written.root()["baseColourFactor"];
+        REQUIRE(colour.size() == 4);
+        CHECK(colour[0].as_f64() == doctest::Approx(0.1));
+        CHECK(colour[1].as_f64() == doctest::Approx(0.5));
+        CHECK(colour[2].as_f64() == doctest::Approx(0.3));
+        CHECK(editor.fail(
+          "asset.set",
+          core::json::object({{"asset", uuid}, {"path", "baseColourFactor[9]"}, {"value", 0.5}})
+        ) == protocol_error_code::PATH_NOT_FOUND);
+
+        // Malformed paths are refused before the file is read or written.
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        for (const std::string_view path : {"", "a..b", "a.", "baseColourFactor[x]", "baseColourFactor[", "a/b"}) {
+            CAPTURE(path);
+            CHECK(editor.fail(
+              "asset.set",
+              core::json::object({{"asset", uuid}, {"path", path}, {"value", 1}})
+            ) == protocol_error_code::INVALID_ARGS);
+        }
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+    }
+
+    TEST_CASE("asset.set - an asset that is not JSON is refused and keeps its bytes") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "textures" / "cell.png");
+        const std::string uuid = std::string(editor.ok(
+          "asset.import",
+          core::json::object({{"source", "textures/cell.png"}})
+        ).root()["uuid"].as_string());
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const protocol_response response = editor.send(
+          "asset.set",
+          core::json::object({{"asset", uuid}, {"path", "width"}, {"value", 4}})
+        );
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(response.errorMessage.find("JSON assets only") != std::string::npos);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+    }
+
     TEST_CASE("prefab.instantiate - a pinned root guid derives every member guid, the same on each run") {
         // Every id the case creates is pinned, so the derived member guids are fixed values: the committed
         // samples/feature_test scene holds guids derived this way, so a change to the derivation must fail here and

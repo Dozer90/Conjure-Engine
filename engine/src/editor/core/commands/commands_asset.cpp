@@ -1004,6 +1004,28 @@ namespace conjure::editor::support {
 #endif
         }
 
+        /// <summary>
+        /// The RFC 6901 pointer of a property path in a JSON asset (code sweep F507, D11): the path is written as
+        /// component paths are (reflection_path::parse: dotted names, "[i]" for an array element), each name a member
+        /// and each index an element. Names hold identifier characters only, so none needs the pointer's '~' escapes.
+        /// INVALID_ARGS for a malformed path.
+        /// </summary>
+        [[nodiscard]] core::result<std::string> json_pointer_of(std::string_view pathText) {
+            core::result<reflection_path> parsed = reflection_path::parse(pathText);
+            if (!parsed.has_value()) {
+                return invalid_args(std::format("args.path: {}", parsed.get_error().message()));
+            }
+            std::string pointer = "";
+            for (const path_segment &segment : parsed.value().segments()) {
+                pointer += '/';
+                pointer += segment.name;
+                if (segment.index.has_value()) {
+                    pointer += std::format("/{}", *segment.index);
+                }
+            }
+            return pointer;
+        }
+
         core::result<command_outcome> asset_set(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
@@ -1013,6 +1035,7 @@ namespace conjure::editor::support {
             if (!value.is_valid()) {
                 return invalid_args("args.value: a value is required");
             }
+            CONJURE_TRY_ASSIGN(const std::string pointer, json_pointer_of(pathText));
             CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_asset(*database, reference));
             const std::optional<std::string> filePath = database->file_path_of(id);
             if (!filePath.has_value()) {
@@ -1029,14 +1052,6 @@ namespace conjure::editor::support {
                   *filePath
                 ));
             }
-            std::string pointer = "";
-            for (const std::string_view segment : core::str::split(pathText, '.', false)) {
-                pointer += '/';
-                pointer += std::string(segment);
-            }
-            if (pointer.empty()) {
-                return invalid_args("args.path: a property path is required");
-            }
             const core::json::value previousValue = parsed.value().at_pointer(pointer);
             if (!previousValue.is_valid()) {
                 return core::make_error(
@@ -1044,9 +1059,7 @@ namespace conjure::editor::support {
                   std::format("path '{}' does not exist in the asset", pathText)
                 );
             }
-            core::json::document previous = previousValue.is_valid() ? core::json::document::from_value(
-              previousValue
-            ) : core::json::document();
+            const core::json::document previous = core::json::document::from_value(previousValue);
             // The undo puts the file back byte for byte: a re-serialisation would change its formatting.
             CONJURE_TRY_ASSIGN(command_inverse restore, restore_inverse_for(*database, id));
             if (!parsed.value().set_pointer(pointer, value)) {
@@ -1055,6 +1068,9 @@ namespace conjure::editor::support {
                   std::format("path '{}' cannot be set in the asset", pathText)
                 );
             }
+            // A value the asset's importer refuses is found only by the import after the write: the source and its
+            // .meta then get these bytes back and the asset is cooked from them again (D4).
+            CONJURE_TRY_ASSIGN(const source_backup backup, back_up_source(*database, *filePath));
             const std::string updated = parsed.value().to_string(true);
             const core::result<void> written = database->vfs().write_file_atomic(
               *filePath,
@@ -1063,7 +1079,10 @@ namespace conjure::editor::support {
             if (!written.has_value()) {
                 return io_error(std::format("cannot write '{}': {}", *filePath, written.get_error().message()));
             }
-            CONJURE_TRY(import_now(context, *database, id));
+            const core::result<void> imported = import_now(context, *database, id);
+            if (!imported.has_value()) {
+                return roll_back_source(context, *database, backup, imported.get_error());
+            }
             if (context.assets() != nullptr) {
                 context.assets()->reload(id);
             }
@@ -1240,7 +1259,9 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.set",
-            "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by dotted path and reimports it.",
+            "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component "
+            "paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses "
+            "leaves the file as it was. Other asset types are refused.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"path":{"type":"string"},"value":{}},)"
             R"("required":["asset","path","value"]})",
             ANY_OBJECT_SCHEMA.data(),
