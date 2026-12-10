@@ -82,6 +82,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mSceneOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScenePath</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScreenshots</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../screenshot-service/screenshot-service.html">screenshot_<wbr>service</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Build<wbr>Succeeded</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Compile<wbr>Token</code></td><td><code class="signature">std::weak_ptr&lt;<span class="k">void</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSelection</code></td><td><code class="signature"><a href="../selection-set/selection-set.html">selection_set</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Selection<wbr>Subscription</code></td><td><code class="signature"><a href="../../../engine/core/event/event-subscription.html">core::event_subscription</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -280,7 +281,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-last-script-configuration-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;last_script_configuration() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The build configuration of the last <code>script.compile</code> that succeeded (&quot;Debug&quot; until one did, and again after a <code>project.open</code>): <code>script.reload</code> loads scripts/bin/&lt;configuration&gt;/Game.dll by default.</p>
+<p>The build configuration of the last <code>script.compile</code> that succeeded (&quot;Debug&quot; until one did, and again after a <code>project.open</code>). Once one succeeded (<code>script_build_succeeded</code>), <code>script.reload</code> without an assembly loads scripts/bin/&lt;configuration&gt;/Game.dll; before, it reloads the assembly already loaded, and this configuration&#x27;s output only when none is.</p>
 
 #### `module_consumer` {#function-module-consumer}
 
@@ -421,6 +422,12 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-screenshots-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../screenshot-service/screenshot-service.html">screenshot_service</a> &amp;screenshots() <span class="k">noexcept</span>;</code></pre></div>
 
+#### `script_build_succeeded` {#function-script-build-succeeded}
+
+<div class="function-declaration" id="function-script-build-succeeded-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> script_build_succeeded() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True once a <code>script.compile</code> succeeded since the engine was bound (<code>false</code> again after a <code>project.open</code>): <code>script.reload</code> without an assembly then loads that build&#x27;s output, not the assembly <code>project.json</code> named and the engine loaded at startup (L-hands-4).</p>
+
 #### `script_compile_pending` {#function-script-compile-pending}
 
 <div class="function-declaration" id="function-script-compile-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> script_compile_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -464,7 +471,7 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-set-last-script-configuration-1"><pre><code><span class="k">void</span> set_last_script_configuration(
     std::string configuration);</code></pre></div>
 
-<p>Records the configuration of a <code>script.compile</code> that succeeded (<code>compile_task</code> calls it); <code><a href="#function-rebind-1">rebind</a>()</code> resets it to &quot;Debug&quot;.</p>
+<p>Records the configuration of a <code>script.compile</code> that succeeded (<code>compile_task</code> calls it) and marks <code><a href="#function-script-build-succeeded-1">script_build_succeeded</a>()</code>; <code><a href="#function-rebind-1">rebind</a>()</code> resets the configuration to &quot;Debug&quot; and clears the mark.</p>
 
 #### `set_prebuilt_managed_directory` {#function-set-prebuilt-managed-directory}
 

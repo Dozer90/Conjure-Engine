@@ -1021,6 +1021,122 @@ TEST_SUITE("editor/commands_script") {
         const core::json::document loaded = editor.ok("script.reload", args);
         CHECK(std::filesystem::path(std::string(loaded.root()["assembly"].as_string())) == assembly);
     }
+
+    TEST_CASE("regression - code sweep L-hands-4 script.reload after script.compile loads the new build when "
+              "scripting.assembly is custom") {
+        // The feature_test layout: project.json names managed/Game.dll, which script.compile never writes.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = "\"scripting\": {\"enabled\": true, \"assembly\": \"managed/Game.dll\"}";
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        const auto loaded_path = [](const core::json::document &reply) {
+            return std::filesystem::path(std::string(reply.root()["assembly"].as_string()));
+        };
+        constexpr std::string_view NOT_THE_BUILD = "scripting.assembly names";
+
+        // The scratch project has no file there at startup, so it is loaded the way startup loads it.
+        const std::filesystem::path configured = root / "managed" / "Game.dll";
+        write_file(configured, "the assembly project.json names");
+        const core::json::document named = core::json::object({{"assembly", "managed/Game.dll"}});
+        REQUIRE(loaded_path(editor.ok("script.reload", named)) == configured);
+        // Before any build, script.reload reloads the loaded assembly.
+        CHECK(loaded_path(editor.ok("script.reload")) == configured);
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, NOT_THE_BUILD));
+
+        // A script.compile that succeeded records its configuration (compile_task; the null host has no SDK). The
+        // next script.reload loads that build, not the stale assembly the engine loaded first, and WARNs that the
+        // next start loads managed/Game.dll.
+        const std::filesystem::path debug = root / "scripts" / "bin" / "Debug" / "Game.dll";
+        write_file(debug, "the Debug build");
+        editor.context().set_last_script_configuration("Debug");
+        CHECK(loaded_path(editor.ok("script.reload")) == debug);
+        CHECK(editor.log().contains(core::log_level::WARN, NOT_THE_BUILD));
+
+        // A later Release build is loaded, not the Debug build loaded by the reload before it.
+        const std::filesystem::path release = root / "scripts" / "bin" / "Release" / "Game.dll";
+        write_file(release, "the Release build");
+        editor.context().set_last_script_configuration("Release");
+        CHECK(loaded_path(editor.ok("script.reload")) == release);
+
+        // An explicit assembly still wins over the build's output.
+        CHECK(loaded_path(editor.ok("script.reload", named)) == configured);
+    }
+
+    TEST_CASE("regression - code sweep L-hands-4 a script.compile that succeeds makes script.reload load its output") {
+        // The case above records the build by hand; this one runs script.compile itself, so compile_task must record
+        // a successful build and must not record a failed one. The fake dotnet stands in for the SDK: its build
+        // exits as the replay says and writes nothing, so the test writes each Game.dll a real build would.
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = "\"scripting\": {\"enabled\": true, \"assembly\": \"managed/Game.dll\"}";
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
+        const auto loaded_path = [](const core::json::document &reply) {
+            return std::filesystem::path(std::string(reply.root()["assembly"].as_string()));
+        };
+        const std::filesystem::path configured = root / "managed" / "Game.dll";
+        write_file(configured, "the assembly project.json names");
+        REQUIRE(loaded_path(editor.ok("script.reload", core::json::object({{"assembly", "managed/Game.dll"}}))) ==
+                configured);
+
+        const std::filesystem::path release = root / "scripts" / "bin" / "Release" / "Game.dll";
+        write_file(release, "the Release build");
+        const testing::temp_directory built("editor_script_compile_succeeds");
+        editor_test::use_fake_dotnet(editor, built, "when build exit 0\necho 10.0.100\n");
+        const protocol_response compiled =
+          editor.send("script.compile", core::json::object({{"configuration", "Release"}}));
+        REQUIRE_MESSAGE(compiled.ok, compiled.errorMessage);
+        CHECK(compiled.result.root()["succeeded"].as_bool(false));
+        CHECK(editor.context().script_build_succeeded());
+        CHECK(editor.context().last_script_configuration() == "Release");
+        CHECK(loaded_path(editor.ok("script.reload")) == release);
+
+        // A failed build records nothing: the next script.reload still loads the last good build.
+        const std::filesystem::path debug = root / "scripts" / "bin" / "Debug" / "Game.dll";
+        write_file(debug, "a stale Debug build");
+        const testing::temp_directory failing("editor_script_compile_fails");
+        editor_test::use_fake_dotnet(editor, failing, "when build exit 1\necho 10.0.100\n");
+        const protocol_response failed =
+          editor.send("script.compile", core::json::object({{"configuration", "Debug"}}));
+        const bool failedBuildSucceeded = failed.ok && failed.result.root()["succeeded"].as_bool(false);
+        CHECK_FALSE(failedBuildSucceeded);
+        CHECK(editor.context().last_script_configuration() == "Release");
+        CHECK(loaded_path(editor.ok("script.reload")) == release);
+    }
+
+    TEST_CASE("regression - code sweep L-hands-4 script.reload of the build does not warn when scripting.assembly "
+              "names the build's output") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson =
+          "\"scripting\": {\"enabled\": true, \"assembly\": \"scripts/bin/Debug/Game.dll\"}";
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path debug = editor.project_directory() / "scripts" / "bin" / "Debug" / "Game.dll";
+        write_file(debug, "the Debug build");
+        editor.context().set_last_script_configuration("Debug");
+        const core::json::document reloaded = editor.ok("script.reload");
+        CHECK(std::filesystem::path(std::string(reloaded.root()["assembly"].as_string())) == debug);
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "scripting.assembly names"));
+    }
+
+    TEST_CASE("regression - code sweep L-hands-4 project.open clears the build default of script.reload") {
+        editor_test::headless_editor editor = {};
+        CHECK_FALSE(editor.context().script_build_succeeded());
+        editor.context().set_last_script_configuration("Release");
+        CHECK(editor.context().script_build_succeeded());
+        // Another project's build is not this one's.
+        const conjure::testing::temp_directory other = {};
+        const core::json::document where = core::json::object({{"path", other.path().generic_string()}});
+        (void) editor.ok(
+          "project.create",
+          core::json::object({{"path", other.path().generic_string()}, {"name", "Other"}})
+        );
+        editor.trust_project(other.path());
+        (void) editor.ok("project.open", where);
+        editor.pump(1);     // the engine restarts on the next frame
+        REQUIRE(editor.ok("project.info").root()["name"].as_string() == "Other");
+        CHECK_FALSE(editor.context().script_build_succeeded());
+        CHECK(editor.context().last_script_configuration() == "Debug");
+    }
 #endif
 
     TEST_CASE("script.write - replaces a source whole and leaves no temporary beside it") {

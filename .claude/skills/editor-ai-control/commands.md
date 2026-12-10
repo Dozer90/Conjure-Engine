@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `f33dd60fa4486841`
+- schemaHash: `0f5ca6a589cea500`
 - commands: 123
 
 ## `asset.create_folder`
@@ -2173,7 +2173,9 @@ Result:
 Flags: `requires_project`
 
 Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is relative to the
-project root.
+project root. Without one it loads the output of the last script.compile that succeeded
+(scripts/bin/\<configuration>/Game.dll); before any such build it reloads the assembly already loaded, or the Debug
+output when none is.
 
 Arguments:
 

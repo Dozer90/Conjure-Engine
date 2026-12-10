@@ -241,6 +241,7 @@ namespace conjure::editor {
             std::filesystem::path mBootstrapProject = {};
             std::filesystem::path mPrebuiltManagedDirectory = {};   // empty = engine().managed_directory()
             std::string mLastScriptConfiguration = "Debug"; // of the last script.compile that succeeded
+            bool mScriptBuildSucceeded = false;             // a script.compile succeeded since the engine was bound
             debug_draw_flags mDebugDraw = {};
             view_mode mViewMode = view_mode::THREE_D;
             shading_mode mShadingMode = shading_mode::LIT;
@@ -772,15 +773,26 @@ namespace conjure::editor {
 
             /// <summary>
             /// The build configuration of the last script.compile that succeeded ("Debug" until one did, and again
-            /// after a project.open): script.reload loads scripts/bin/<configuration>/Game.dll by default.
+            /// after a project.open). Once one succeeded (script_build_succeeded), script.reload without an assembly
+            /// loads scripts/bin/<configuration>/Game.dll; before, it reloads the assembly already loaded, and this
+            /// configuration's output only when none is.
             /// </summary>
             [[nodiscard]] const std::string &last_script_configuration() const noexcept {
                 return mLastScriptConfiguration;
             }
 
             /// <summary>
-            /// Records the configuration of a script.compile that succeeded (compile_task calls it); rebind() resets
-            /// it to "Debug".
+            /// True once a script.compile succeeded since the engine was bound (false again after a project.open):
+            /// script.reload without an assembly then loads that build's output, not the assembly project.json
+            /// named and the engine loaded at startup (code sweep L-hands-4).
+            /// </summary>
+            [[nodiscard]] bool script_build_succeeded() const noexcept {
+                return mScriptBuildSucceeded;
+            }
+
+            /// <summary>
+            /// Records the configuration of a script.compile that succeeded (compile_task calls it) and marks
+            /// script_build_succeeded(); rebind() resets the configuration to "Debug" and clears the mark.
             /// </summary>
             void set_last_script_configuration(std::string configuration);
 

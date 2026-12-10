@@ -13,6 +13,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/export.h"
+#include "conjure/engine/project.h"
 
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     #include "conjure/scripting/managed_build.h"
@@ -800,6 +801,38 @@ namespace conjure::editor::support {
 #endif
         }
 
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        /// <summary>
+        /// After script.reload loaded the last build's output by default: one WARN when project.json's
+        /// scripting.assembly names another file. The build never writes that file, so the next start (and its
+        /// hot reload watch) loads it, not this build (code sweep L-hands-4). Nothing is copied over it: it is the
+        /// project's own file, and a CMake build such as feature_test's may own it.
+        /// </summary>
+        void warn_if_build_is_not_the_configured_assembly(
+          const editor_context &context,
+          const std::filesystem::path &loaded
+        ) {
+            const engine::project *project = context.project();
+            if (project == nullptr || project->description().scripting.gameAssembly.empty()) {
+                return;
+            }
+            const std::filesystem::path configured =
+              project_relative_path(context, project->description().scripting.gameAssembly);
+            std::error_code ignored = {};
+            if (configured.lexically_normal() == loaded.lexically_normal() ||
+                std::filesystem::equivalent(configured, loaded, ignored)) {
+                return;
+            }
+            CONJURE_LOG_WARN(
+              LOG_EDITOR,
+              "script.reload loaded the last build's output '{}', but project.json's scripting.assembly names '{}', "
+              "which script.compile does not write: the next start loads that file, not this build",
+              loaded.generic_string(),
+              configured.generic_string()
+            );
+        }
+#endif
+
         core::result<command_outcome> script_reload(command_invocation &invocation) {
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
             editor_context &context = invocation.context;
@@ -807,7 +840,12 @@ namespace conjure::editor::support {
             if (runtime == nullptr) {
                 return not_available("the scripting runtime is not running");
             }
-            std::filesystem::path assembly = runtime->assembly_path();
+            // An explicit assembly wins. Otherwise a script.compile that succeeded makes its output the default
+            // (code sweep L-hands-4): the loaded assembly is the one project.json named at startup, which the build
+            // does not write when scripting.assembly names another file. Before any build, the loaded assembly is
+            // reloaded, and the Debug output is the default only when none is loaded.
+            const bool buildDefault = !invocation.args.contains("assembly") && context.script_build_succeeded();
+            std::filesystem::path assembly = buildDefault ? std::filesystem::path() : runtime->assembly_path();
             if (invocation.args.contains("assembly")) {
                 assembly = project_relative_path(context, string_or(invocation.args, "assembly", ""));
             }
@@ -835,6 +873,9 @@ namespace conjure::editor::support {
             if (!reloaded.has_value()) {
                 // The file exists, so the build did its part: the runtime could not load what it produced.
                 return core::make_error(protocol_error_code::IO_ERROR, reloaded.get_error().message());
+            }
+            if (buildDefault) {
+                warn_if_build_is_not_the_configured_assembly(context, assembly);
             }
             const scripting::script_runtime_stats stats = runtime->stats();
             core::json::document result = core::json::object({
@@ -1187,7 +1228,9 @@ namespace conjure::editor::support {
           make_command(
             "script.reload",
             "Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is "
-            "relative to the project root.",
+            "relative to the project root. Without one it loads the output of the last script.compile that succeeded "
+            "(scripts/bin/<configuration>/Game.dll); before any such build it reloads the assembly already loaded, "
+            "or the Debug output when none is.",
             R"({"type":"object","properties":{"assembly":{"type":"string"}}})",
             R"({"type":"object","properties":{"assembly":{"type":"string"},"reloadCount":{"type":"integer"},)"
             R"("classes":{"type":"integer"}}})",

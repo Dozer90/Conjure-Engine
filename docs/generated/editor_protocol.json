@@ -4177,7 +4177,7 @@
         },
         {
             "name": "script.reload",
-            "summary": "Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is relative to the project root.",
+            "summary": "Reloads the game assembly (hot reload) through the script runtime; a relative assembly path is relative to the project root. Without one it loads the output of the last script.compile that succeeded (scripts/bin/<configuration>/Game.dll); before any such build it reloads the assembly already loaded, or the Debug output when none is.",
             "flags": [
                 "requires_project"
             ],
@@ -4993,5 +4993,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "f33dd60fa4486841"
+    "schemaHash": "0f5ca6a589cea500"
 }

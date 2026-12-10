@@ -222,6 +222,7 @@ namespace conjure::editor {
         mFrameTasks.clear();
         mScreenshots->cancel_pending();
         mLastScriptConfiguration = "Debug";
+        mScriptBuildSucceeded = false;
         mConsumerInstalled = false;
         // The UI layer that registered a host was the old engine's and is gone with it; the new engine's layer
         // registers its own when it attaches, after this call.
@@ -407,6 +408,7 @@ namespace conjure::editor {
 
     void editor_context::set_last_script_configuration(std::string configuration) {
         mLastScriptConfiguration = std::move(configuration);
+        mScriptBuildSucceeded = true;
     }
 
     void editor_context::set_user_config_directory(std::filesystem::path directory) {
