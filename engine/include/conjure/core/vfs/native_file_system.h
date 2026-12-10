@@ -22,7 +22,8 @@ namespace conjure::core::vfs {
     /// driver has no flush at all still takes the write, without this guarantee, and logs one
     /// warning per process; on macOS the flush is fsync, which hands the data to the drive without
     /// waiting for the drive's own write cache, so the guarantee there is only as strong as that
-    /// cache.
+    /// cache. Neither write_file_atomic nor a rename onto an existing file replaces a read-only file
+    /// (IO_FAILURE, as write_native_file_atomic describes).
     /// </summary>
     class CONJURE_API native_file_system final : public file_system {
         private:
@@ -110,12 +111,15 @@ namespace conjure::core::vfs {
     /// form, "//?/C:/...", where the path needed or already had it) beside the temporary. A failure removes the
     /// new file again; should that removal fail as well, it stays beside 'path'.
     ///
-    /// Replacing is not writing through. POSIX: the file at 'path' afterwards is a new one with mode 0666 less
-    /// the umask; a read-only file in a writable folder is replaced, and the old file's custom mode, access
-    /// control lists, extended attributes and hard links are not kept; a symbolic link to a file (or a dangling
-    /// one) at 'path' is replaced by a regular file and the file it named is not written. Windows: a file with
-    /// the read-only attribute, or one that another program holds open without sharing deletion, is not replaced
-    /// (IO_FAILURE); the new file takes the access control list the folder hands down, not the old file's.
+    /// Replacing is not writing through. A read-only file is not replaced on any platform (IO_FAILURE naming the
+    /// file "read-only", the file and the folder left as they were; #214): on POSIX a regular file whose mode has
+    /// no write bit for anyone, whoever the process runs as (root included), on Windows a file with the read-only
+    /// attribute. POSIX: the file at 'path' afterwards is a new one with mode 0666 less the umask; the old file's
+    /// custom mode, access control lists, extended attributes and hard links are not kept; a symbolic link to a
+    /// file (or a dangling one) at 'path' is replaced by a regular file and the file it named is not written,
+    /// whatever its mode. Windows: a file that another program holds open without sharing deletion is not
+    /// replaced either (IO_FAILURE); the new file takes the access control list the folder hands down, not the
+    /// old file's.
     /// </summary>
     [[nodiscard]] CONJURE_API result<void> write_native_file_atomic(
       const std::filesystem::path &path,
@@ -129,7 +133,8 @@ namespace conjure::core::vfs {
     /// 0600; Windows: an access control list that names that user alone, inherits nothing from the folder
     /// and makes the user the owner), and that file then takes the place of 'path' in one step. A reader
     /// therefore sees the old contents or the new ones, never a part, and what was at 'path' before (a
-    /// file with wider permissions, a symbolic link) is replaced, not written through. The folder must
+    /// file with wider permissions, a symbolic link) is replaced, not written through; a read-only file
+    /// there is not replaced (IO_FAILURE, as at write_native_file_atomic). The folder must
     /// exist. 'path' must name a file: an empty path, one that ends in a separator and one that is a
     /// directory are INVALID_ARGUMENT, and nothing is created.
     ///

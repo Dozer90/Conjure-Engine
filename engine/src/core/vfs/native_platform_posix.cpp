@@ -72,6 +72,8 @@ namespace {
 
     // Every permission bit of the group and of others.
     constexpr mode_t GROUP_AND_OTHERS_MODE = S_IRWXG | S_IRWXO;
+    // A file whose mode has none of these is read-only to everyone, root included (replace_file, #214).
+    constexpr mode_t ANY_WRITE_MODE = S_IWUSR | S_IWGRP | S_IWOTH;
 
     // True for a regular file of the effective user that carries no permission bit for its group or for
     // others.
@@ -292,6 +294,16 @@ std::filesystem::path internal::always_extended_native_path(const std::filesyste
 }
 
 result<void> internal::replace_file(const std::filesystem::path &source, const std::filesystem::path &target) {
+    // rename(2) asks only for a writable folder, so a read-only file would be replaced silently; it is refused
+    // here as Windows refuses it (#214). The mode bits decide, not access(2): root passes every access check.
+    struct stat info = {};
+    if (::lstat(target.c_str(), &info) == 0 && S_ISREG(info.st_mode)
+        && (info.st_mode & ANY_WRITE_MODE) == 0) {
+        return make_error(
+          error_code::IO_FAILURE,
+          std::format("replace '{}' with '{}': the file is read-only", path_to_utf8(target), path_to_utf8(source))
+        );
+    }
     // POSIX rename(2) replaces an existing destination file atomically.
     std::error_code code = {};
     std::filesystem::rename(source, target, code);

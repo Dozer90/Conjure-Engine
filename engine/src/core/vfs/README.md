@@ -51,13 +51,17 @@ the new ones. That costs one device flush per call (milliseconds); `write_file` 
 `write_native_file_atomic(path, data)` is the same replace for an on-disk path outside any root:
 `json::document::write_file` and the editor's script writes use it.
 
-Replacing is not writing through, for both atomic writes on disk (C11). POSIX: the file at the path
-afterwards is a new one with mode 0666 less the umask; a read-only file in a writable folder is
-replaced; the old file's custom mode, access control lists, extended attributes and hard links are not
-kept; a symbolic link at the path is replaced by a regular file and the file it named is not written.
-Windows: a file with the read-only attribute, or one another program holds open without sharing
-deletion, is not replaced (`IO_FAILURE`); the new file takes the access control list the folder hands
-down, not the old file's.
+Replacing is not writing through, for both atomic writes on disk (C11). A read-only file is not
+replaced on any platform (`IO_FAILURE` naming the file "read-only", both files left as they were; #214):
+`internal::replace_file` checks the target first, so the atomic writes, `write_private_file` and a
+native rename onto an existing file all refuse it. POSIX counts a regular file whose mode has no write
+bit for anyone as read-only, whoever the process runs as (root passes every access check, so the mode
+bits decide, not `access(2)`); Windows counts the read-only attribute, which its rename refuses anyway.
+POSIX: the file at the path afterwards is a new one with mode 0666 less the umask; the old file's
+custom mode, access control lists, extended attributes and hard links are not kept; a symbolic link at
+the path is not inspected: it is replaced by a regular file and the file it named is not written.
+Windows: a file another program holds open without sharing deletion is not replaced either
+(`IO_FAILURE`); the new file takes the access control list the folder hands down, not the old file's.
 
 ## Implementation notes
 
@@ -239,7 +243,8 @@ calls, the rank of the refusal); the other files cover the interface defaults, t
 flushing writer itself, entries with names that cannot be created being read, moved and removed
 under an ordinary root and under one in the extended-length form, a dotted name next to its plain
 neighbour, write times, private files: content, the restriction read back, a file open to others and a
-symbolic link being replaced, the refusals), `path_utils::is_portable_name`, the
+symbolic link being replaced, the refusals; a read-only target refused by every replacing call and the
+write-bit rule, #214), `path_utils::is_portable_name`, the
 memory specifics (counter semantics, snapshots, concurrent writers and readers) and the mount
 table (routing, error pass-through, cross-mount rename with its error codes and their order, which is
 that of a rename within one backend, nested tables and the

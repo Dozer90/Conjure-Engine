@@ -138,13 +138,13 @@ namespace conjure::editor::support {
         /// script.create, the fixed name Game.csproj for ensure_csproj. It is not normalised again and no
         /// portable-name rule is applied. Replacing is not writing through. POSIX: the file's folder must be
         /// writable (a writable file in a write-protected folder is not saved), and the new file has mode 0666 less
-        /// the umask; a read-only file in a writable folder is replaced, and the old file's mode, access control
-        /// lists, extended attributes and hard links are not kept; a symbolic link at the path (script.create's and
-        /// Game.csproj's paths are not resolved first; a dangling one passes their exists() test) is replaced by a
-        /// regular file. Windows: a file with the read-only attribute, or one another program holds open without
-        /// sharing deletion, is not replaced; the new file takes the folder's access control list. Every failure, a
-        /// directory at the path included, is IO_ERROR naming the file. Should the temporary survive a failed
-        /// replace, it stays beside the file as "<name>.tmp-<uuid>", which script.list and the project's **/*.cs
+        /// the umask; a read-only file (no write bit for anyone) is not replaced, and otherwise the old file's mode,
+        /// access control lists, extended attributes and hard links are not kept; a symbolic link at the path
+        /// (script.create's and Game.csproj's paths are not resolved first; a dangling one passes their exists() test)
+        /// is replaced by a regular file. Windows: a file with the read-only attribute, or one another program holds
+        /// open without sharing deletion, is not replaced; the new file takes the folder's access control list. Every
+        /// failure, a directory at the path included, is IO_ERROR naming the file. Should the temporary survive a
+        /// failed replace, it stays beside the file as "<name>.tmp-<uuid>", which script.list and the project's **/*.cs
         /// compile glob ignore.
         /// </summary>
         core::result<void> write_text(const std::filesystem::path &file, std::string_view text) {

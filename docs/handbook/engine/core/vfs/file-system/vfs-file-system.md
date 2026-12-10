@@ -118,7 +118,7 @@ class CONJURE_API file_system
     std::string_view from,
     std::string_view to) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Moves a file or directory. An existing file at <code>to</code> is replaced (even while a reader holds it open); an existing directory there is <code>ALREADY_EXISTS</code>. The parent of <code>to</code> must exist (<code>NOT_FOUND</code>). Renaming an entry onto itself succeeds and changes nothing; renaming it onto another spelling of itself on a case-insensitive volume changes the case. <code>to</code> is a name this call creates, so it must be portable (header comment, <code>INVALID_ARGUMENT</code>, checked before <code>from</code> is looked up); <code>from</code> may be any name that exists.</p>
+<p>Moves a file or directory. An existing file at <code>to</code> is replaced (even while a reader holds it open); a backend may refuse a read-only file there (<code>IO_FAILURE</code>), as <code><a href="../native-file-system/vfs-native-file-system.html">native_file_system</a></code> does (#214). An existing directory there is <code>ALREADY_EXISTS</code>. The parent of <code>to</code> must exist (<code>NOT_FOUND</code>). Renaming an entry onto itself succeeds and changes nothing; renaming it onto another spelling of itself on a case-insensitive volume changes the case. <code>to</code> is a name this call creates, so it must be portable (header comment, <code>INVALID_ARGUMENT</code>, checked before <code>from</code> is looked up); <code>from</code> may be any name that exists.</p>
 
 #### `stat` {#function-stat}
 

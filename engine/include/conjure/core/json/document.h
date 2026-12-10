@@ -284,7 +284,7 @@ namespace conjure::core::json {
             /// part. The cost is one device flush per call. Missing parent directories are created; a relative
             /// path is resolved against the working directory. Replacing is not writing through: what it does
             /// to the file's permissions, links and attributes is listed at write_native_file_atomic (a
-            /// read-only file is refused on Windows and replaced on POSIX). INVALID_STATE when the document
+            /// read-only file is refused on every platform). INVALID_STATE when the document
             /// cannot be serialised (nothing is written), INVALID_ARGUMENT when the path is empty or ends in a
             /// separator or a directory (or a link to one) is at the path, IO_FAILURE for anything else; messages
             /// name the file (a refused rename in the form handed to the system, see write_native_file_atomic).

@@ -33,6 +33,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -41,6 +42,33 @@ using namespace conjure::core::vfs;
 using namespace conjure::testing::vfs_helpers;
 
 namespace {
+    // Every write bit: removed, the read-only attribute on Windows, no write permission for anyone on POSIX.
+    constexpr std::filesystem::perms ANY_WRITE =
+      std::filesystem::perms::owner_write | std::filesystem::perms::group_write | std::filesystem::perms::others_write;
+
+    // Takes every write bit from a file for one scope and gives them back when the scope ends, a failed REQUIRE
+    // included: Windows refuses to delete a read-only file, so the temporary folder could not remove it.
+    class scoped_read_only_file {
+        private:
+            std::filesystem::path mPath = {};
+
+        public:
+            explicit scoped_read_only_file(std::filesystem::path path)
+                : mPath(std::move(path)) {
+                std::error_code failure = {};
+                std::filesystem::permissions(mPath, ANY_WRITE, std::filesystem::perm_options::remove, failure);
+                REQUIRE_FALSE(failure);
+            }
+
+            ~scoped_read_only_file() {
+                std::error_code ignored = {};
+                std::filesystem::permissions(mPath, ANY_WRITE, std::filesystem::perm_options::add, ignored);
+            }
+
+            scoped_read_only_file(const scoped_read_only_file &) = delete;
+            scoped_read_only_file &operator=(const scoped_read_only_file &) = delete;
+    };
+
     std::vector<std::string> native_entries(const std::filesystem::path &directory) {
         std::vector<std::string> names = {};
         std::error_code ignored = {};
@@ -1251,5 +1279,97 @@ TEST_SUITE("core/native_file_system") {
         CHECK(read_native(target) == "relative");
         CHECK(native_entries(target.parent_path()) == std::vector<std::string>{"relative.bin"});
         CHECK(native_entries(directory.path()) == std::vector<std::string>{"nested"});
+    }
+
+    TEST_CASE("regression - #214 an atomic replace refuses a read-only file and leaves both files as they were") {
+        const testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path target = directory.write_file("save.bin", "the kept contents");
+        // No write bit for anyone: the read-only attribute on Windows, mode 0444 or less on POSIX.
+        const scoped_read_only_file readOnly(target);
+        native_file_system fileSystem(directory.path());
+        std::vector<std::string> expected = {"save.bin"};
+        result<void> refused = result<void>::success();
+
+        SUBCASE("write_file_atomic") {
+            refused = fileSystem.write_file_atomic("save.bin", to_bytes("replaced"));
+        }
+        SUBCASE("write_native_file_atomic") {
+            refused = write_native_file_atomic(target, to_bytes("replaced"));
+        }
+        SUBCASE("write_private_file") {
+            if (!private_files_supported(directory.path())) {
+                return;
+            }
+            refused = write_private_file(target, to_bytes("replaced"));
+        }
+        SUBCASE("rename over it") {
+            directory.write_file("source.bin", "the moving contents");
+            expected.push_back("source.bin");
+            refused = fileSystem.rename("source.bin", "save.bin");
+            CHECK(read_native(directory.path() / "source.bin") == "the moving contents");
+        }
+
+        CONJURE_CHECK_ERROR(refused, error_code::IO_FAILURE);
+        if (!refused.has_value()) {
+            CHECK(refused.get_error().message().find("read-only") != std::string::npos);
+            CHECK(refused.get_error().message().find("save.bin") != std::string::npos);
+        }
+        CHECK(read_native(target) == "the kept contents");
+        // The temporaries of the atomic writes are gone again.
+        std::vector<std::string> entries = native_entries(directory.path());
+        std::sort(entries.begin(), entries.end());
+        CHECK(entries == expected);
+    }
+
+    TEST_CASE("replace_file - any write bit lets a file be replaced, only a file with none is read-only") {
+        const testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path target = directory.write_file("target.bin", "old");
+        // The owner's own write bit is gone but the group's is set: not read-only by the rule (on Windows the call
+        // leaves the attribute clear, since a write bit remains).
+        std::error_code ignored = {};
+        std::filesystem::permissions(
+          target,
+          std::filesystem::perms::owner_read | std::filesystem::perms::group_write,
+          std::filesystem::perm_options::replace,
+          ignored
+        );
+        REQUIRE_FALSE(ignored);
+        const std::filesystem::path source = directory.write_file("source.bin", "new");
+        CONJURE_REQUIRE_OK(internal::replace_file(source, target));
+        CHECK(read_native(target) == "new");
+        CHECK(native_entries(directory.path()) == std::vector<std::string>{"target.bin"});
+
+        // The replacement is a new file with its own mode; take every write bit from it and try again.
+        const scoped_read_only_file readOnly(target);
+        const std::filesystem::path second = directory.write_file("second.bin", "newer");
+        CONJURE_CHECK_ERROR(internal::replace_file(second, target), error_code::IO_FAILURE);
+        CHECK(read_native(target) == "new");
+        CHECK(read_native(second) == "newer");
+    }
+
+    TEST_CASE("replace_file - a symbolic link to a read-only file is replaced, and the file it named is kept") {
+        // The link is judged by itself (lstat on POSIX, the link's own attributes on Windows), never by the file it
+        // names, so the replace goes through and the read-only file stays as it was.
+        const testing::temp_directory directory("core_vfs_native");
+        const std::filesystem::path victim = directory.write_file("victim.bin", "untouched");
+        const scoped_read_only_file readOnly(victim);
+        const std::filesystem::path link = directory.path() / "link.bin";
+        std::error_code linkError = {};
+        std::filesystem::create_symlink(victim, link, linkError);
+        if constexpr (CONJURE_PLATFORM_WINDOWS != 0) {
+            if (linkError) {
+                // Windows creates symbolic links only for administrators or in developer mode.
+                MESSAGE("this account cannot create a symbolic link (" << linkError.message()
+                                                                         << "): the case did not run");
+                return;
+            }
+        }
+        REQUIRE_FALSE(linkError);
+
+        CONJURE_REQUIRE_OK(write_native_file_atomic(link, to_bytes("in place of the link")));
+        std::error_code ignored = {};
+        CHECK_FALSE(std::filesystem::is_symlink(std::filesystem::symlink_status(link, ignored)));
+        CHECK(read_native(link) == "in place of the link");
+        CHECK(read_native(victim) == "untouched");
     }
 }

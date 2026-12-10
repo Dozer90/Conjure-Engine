@@ -205,7 +205,13 @@ namespace conjure::core::vfs::internal {
     /// <summary>
     /// Moves 'source' over 'target' so that readers see either the old or the new file, never a
     /// mix. 'target' may or may not exist; an existing file there is replaced even while another
-    /// caller holds it open through open_read_handle.
+    /// caller holds it open through open_read_handle. A read-only file at 'target' is not replaced
+    /// (IO_FAILURE, both files left as they were; #214): on Windows a file with the read-only
+    /// attribute, on POSIX a regular file whose mode has no write bit for anyone, whoever the process
+    /// runs as (root included, which the operating system would let through). Every atomic write
+    /// (write_file_atomic, write_native_file_atomic, write_private_file) and the native rename over an
+    /// existing file go through here. A symbolic link at 'target' is not inspected and is replaced. The
+    /// check and the rename are two steps, so a mode changed between them is not seen.
     /// </summary>
     [[nodiscard]] result<void> replace_file(const std::filesystem::path &source, const std::filesystem::path &target);
 

@@ -597,6 +597,17 @@ std::filesystem::path internal::always_extended_native_path(const std::filesyste
 }
 
 result<void> internal::replace_file(const std::filesystem::path &source, const std::filesystem::path &target) {
+    // The rename below refuses a read-only file by itself (access denied); naming the reason gives both
+    // platforms one message (#214). A link (reparse point) is left to the rename, as on POSIX.
+    const DWORD attributes = GetFileAttributesW(target.c_str());
+    const DWORD skipped = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT;
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0
+        && (attributes & skipped) == 0) {
+        return make_error(
+          error_code::IO_FAILURE,
+          std::format("replace '{}' with '{}': the file is read-only", path_to_utf8(target), path_to_utf8(source))
+        );
+    }
     DWORD errorCode = rename_posix(source, target);
     if (errorCode == 0) {
         return result<void>::success();
