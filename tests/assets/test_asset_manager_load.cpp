@@ -6,6 +6,7 @@
 #include "conjure/core/jobs/dedicated_thread.h"
 
 #include <algorithm>
+#include <format>
 #include <limits>
 #include <memory>
 #include <stop_token>
@@ -921,6 +922,40 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(batch.loaded_count() == 1000);
         CHECK(fixture.manager().stats().loaded == 1000);
         CHECK(controls().loadCpuCalls.load() == 1000);
+    }
+
+    TEST_CASE("regression - code sweep F025 types registered and unregistered while loads are in flight [parallel]") {
+        // Every load job looks its loader up on a worker; a module attach or detach meanwhile registers or removes
+        // other types on the main thread, which used to rebuild the registry's index under those lookups.
+        constexpr u64 BLOB_COUNT = 400;
+        constexpr u32 MAX_ROUNDS = 100000;
+        load_fixture fixture(4);
+        std::vector<asset_id> ids = {};
+        for (u64 index = 1; index <= BLOB_COUNT; ++index) {
+            ids.push_back(test_id(index));
+            fixture.add(test_id(index), "blob " + std::to_string(index));
+        }
+        asset_load_batch batch = fixture.manager().load_batch(ids);
+        asset_type_registry &types = fixture.manager().types();
+
+        u32 rounds = 0;
+        while (!batch.is_complete() && rounds < MAX_ROUNDS) {
+            asset_type_desc churn = {};
+            churn.name = std::format("conjure.test.churn{}", rounds % 5);
+            churn.id = make_asset_type_id(churn.name);
+            const asset_type_id churnId = churn.id;
+            CONJURE_REQUIRE_OK(types.register_type(std::move(churn)));
+            CONJURE_REQUIRE_OK(types.unregister_type(churnId));
+            fixture.manager().update();
+            ++rounds;
+        }
+        fixture.manager().flush();
+
+        CAPTURE(rounds);
+        CHECK(batch.is_complete());
+        CHECK(batch.loaded_count() == BLOB_COUNT);
+        CHECK(fixture.manager().stats().loaded == BLOB_COUNT);
+        CHECK(types.size() == 3);
     }
 
     TEST_CASE("cancel_load - a queued load and one waiting in FINALISING return to UNLOADED and publish nothing") {

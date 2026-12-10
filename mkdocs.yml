@@ -267,6 +267,7 @@ nav:
                   - "pack_asset_source": handbook/engine/assets/asset-source/pack-asset-source.md
               - "asset_type_registry.h":
                   - handbook/engine/assets/asset-type-registry.md
+                  - "asset_loader_lookup": handbook/engine/assets/asset-type-registry/asset-loader-lookup.md
                   - "asset_type_desc": handbook/engine/assets/asset-type-registry/asset-type-desc.md
                   - "asset_type_registry": handbook/engine/assets/asset-type-registry/asset-type-registry.md
                   - "asset_type_registry_hooks": handbook/engine/assets/asset-type-registry/asset-type-registry-hooks.md

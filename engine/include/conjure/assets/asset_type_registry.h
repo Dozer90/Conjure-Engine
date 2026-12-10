@@ -10,6 +10,7 @@
 
 #include <functional>
 #include <memory>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -51,6 +52,15 @@ namespace conjure::assets {
     }
 
     /// <summary>
+    /// What a load needs of its type, read under one lock: the loader and the version blobs must be
+    /// cooked with. loader is null (and version 0) when the type is not registered.
+    /// </summary>
+    struct asset_loader_lookup {
+        const asset_loader *loader = nullptr;
+        u32 version = 0;
+    };
+
+    /// <summary>
     /// Callbacks the owning asset_manager installs so the registry can refuse to unregister a
     /// type that is in use and can prepare pinned fallbacks at registration.
     /// </summary>
@@ -61,18 +71,22 @@ namespace conjure::assets {
     };
 
     /// <summary>
-    /// The set of registered asset types. Registration and removal happen on the main thread
-    /// before systems run (or at plugin attach/detach); lookups are safe from any thread between
-    /// those calls. Every description lives in its own heap block, so a pointer returned by
-    /// find() stays valid until that type is unregistered; unregistering one type never moves
-    /// another description.
+    /// The set of registered asset types. Registration and removal happen on the main thread (at
+    /// startup or at module attach/detach); find(), find_loader(), find_loader_and_version() and size()
+    /// are safe from any thread at any time, also while the main thread registers or removes a type
+    /// (load jobs call them on workers): the tables are guarded by a shared mutex, taken shared by the
+    /// lookups and exclusively by the changes (code sweep F025). Every description lives in its own heap
+    /// block, so a pointer returned by find() stays valid until that type is unregistered; unregistering
+    /// one type never moves another description, and a type with loads in flight cannot be unregistered.
     /// </summary>
     class CONJURE_API asset_type_registry {
         private:
+            // Guards mTypes, mView and mIndexById. The hooks run outside it, so they may call find().
+            mutable std::shared_mutex mMutex = {};
             std::vector<std::unique_ptr<asset_type_desc>> mTypes = {};   // registration order, never moved
             std::vector<const asset_type_desc *> mView = {};             // the same descriptions, for types()
             core::flat_hash_map<asset_type_id, usize> mIndexById = {};
-            asset_type_registry_hooks mHooks = {};
+            asset_type_registry_hooks mHooks = {};                       // main thread only
 
         public:
             asset_type_registry();
@@ -95,26 +109,50 @@ namespace conjure::assets {
             /// </summary>
             [[nodiscard]] core::result<void> unregister_type(asset_type_id id);
 
+            /// <summary>
+            /// The description of a registered type, or nullptr. Any thread.
+            /// </summary>
             [[nodiscard]] const asset_type_desc *find(asset_type_id id) const noexcept;
+
+            /// <summary>
+            /// The description of the type whose name hashes to the id, or nullptr. Any thread.
+            /// </summary>
             [[nodiscard]] const asset_type_desc *find(std::string_view name) const noexcept;
+
+            /// <summary>
+            /// The loader of a registered type, or nullptr (unknown type, or one registered without a
+            /// loader). Any thread.
+            /// </summary>
             [[nodiscard]] const asset_loader *find_loader(asset_type_id id) const noexcept;
 
             /// <summary>
-            /// Every registered type in registration order. The span is valid until the next
-            /// registration or removal; the descriptions it points at follow the find() rule.
+            /// The loader and the version of a type, read together under one lock so a load sees a
+            /// consistent pair even while the main thread changes the registry. Any thread.
+            /// </summary>
+            [[nodiscard]] asset_loader_lookup find_loader_and_version(asset_type_id id) const noexcept;
+
+            /// <summary>
+            /// Every registered type in registration order. Main thread only: no lock can cover a span
+            /// after it is returned. The span is valid until the next registration or removal; the
+            /// descriptions it points at follow the find() rule.
             /// </summary>
             [[nodiscard]] std::span<const asset_type_desc *const> types() const noexcept;
 
-            [[nodiscard]] usize size() const noexcept {
-                return mTypes.size();
-            }
+            /// <summary>
+            /// Number of registered types. Any thread.
+            /// </summary>
+            [[nodiscard]] usize size() const noexcept;
 
             /// <summary>
-            /// Installs the manager's callbacks. Engine plumbing, not for general use.
+            /// Installs the manager's callbacks. Main thread only. Engine plumbing, not for general use.
             /// </summary>
             void set_hooks(asset_type_registry_hooks hooks);
 
         private:
-            void rebuild_index();
+            // mMutex held exclusively.
+            void rebuild_index_locked();
+
+            // mMutex held (shared or exclusive).
+            [[nodiscard]] const asset_type_desc *find_locked(asset_type_id id) const noexcept;
     };
 }

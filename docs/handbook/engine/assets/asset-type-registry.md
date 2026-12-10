@@ -11,12 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/assets/asset_type_registry.h` |
 | API ↗ | [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md) |
 
-<p>The set of registered asset types. Registration and removal happen on the main thread before systems run (or at plugin attach/detach); lookups are safe from any thread between those calls. Every description lives in its own heap block, so a pointer returned by <code>find()</code> stays valid until that type is unregistered; unregistering one type never moves another description.</p>
+<p>The set of registered asset types. Registration and removal happen on the main thread (at startup or at module attach/detach); <code>find()</code>, <code>find_loader()</code>, <code>find_loader_and_version()</code> and <code>size()</code> are safe from any thread at any time, also while the main thread registers or removes a type (load jobs call them on workers): the tables are guarded by a shared mutex, taken shared by the lookups and exclusively by the changes. Every description lives in its own heap block, so a pointer returned by <code>find()</code> stays valid until that type is unregistered; unregistering one type never moves another description, and a type with loads in flight cannot be unregistered.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
+| [`asset_loader_lookup`](asset-type-registry/asset-loader-lookup.md) | What a load needs of its type, read under one lock: the loader and the version blobs must be cooked with. loader is <code>null</code> (and version 0) when the type is not registered. |
 | [`asset_type_desc`](asset-type-registry/asset-type-desc.md) | One registered type: identity, version, flags and the loader that produces its payloads. |
 | [`asset_type_registry_hooks`](asset-type-registry/asset-type-registry-hooks.md) | Callbacks the owning <code><a href="asset-manager/asset-manager.html">asset_manager</a></code> installs so the registry can refuse to unregister a type that is in use and can prepare pinned fallbacks at registration. |
 
@@ -24,7 +25,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`asset_type_registry`](asset-type-registry/asset-type-registry.md) | The set of registered asset types. Registration and removal happen on the main thread before systems run (or at plugin attach/detach); lookups are safe from any thread between those calls. Every description lives in its own heap block, so a pointer returned by <code>find()</code> stays valid until that type is unregistered; unregistering one type never moves another description. |
+| [`asset_type_registry`](asset-type-registry/asset-type-registry.md) | The set of registered asset types. Registration and removal happen on the main thread (at startup or at module attach/detach); <code>find()</code>, <code>find_loader()</code>, <code>find_loader_and_version()</code> and <code>size()</code> are safe from any thread at any time, also while the main thread registers or removes a type (load jobs call them on workers): the tables are guarded by a shared mutex, taken shared by the lookups and exclusively by the changes. Every description lives in its own heap block, so a pointer returned by <code>find()</code> stays valid until that type is unregistered; unregistering one type never moves another description, and a type with loads in flight cannot be unregistered. |
 
 ## Functions
 

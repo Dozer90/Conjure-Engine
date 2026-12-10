@@ -3,11 +3,16 @@
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/core/jobs/job_system.h"
 
+#include <atomic>
 #include <format>
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace conjure;
 using namespace conjure::assets;
@@ -172,6 +177,120 @@ TEST_SUITE("assets/asset_type_registry") {
         inUse = false;
         CONJURE_REQUIRE_OK(registry.unregister_type(make_asset_type_id("conjure.test.hooked")));
         CHECK(removed == make_asset_type_id("conjure.test.hooked"));
+    }
+
+    TEST_CASE("asset_type_registry - find_loader_and_version reads the loader and the version together") {
+        asset_type_registry registry = {};
+        const asset_type_id id = asset_type_traits<test_asset>::id();
+        const asset_loader_lookup missing = registry.find_loader_and_version(id);
+        CHECK(missing.loader == nullptr);
+        CHECK(missing.version == 0);
+
+        CONJURE_REQUIRE_OK(
+          registry.register_type(make_asset_type_desc<test_asset>(std::make_unique<test_loader>(), 7))
+        );
+        const asset_loader_lookup found = registry.find_loader_and_version(id);
+        CHECK(found.loader == registry.find_loader(id));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(found.loader).type() == id);
+        CHECK(found.version == 7);
+
+        // A type registered without a loader still reports its version.
+        CONJURE_REQUIRE_OK(registry.register_type(named_desc("conjure.test.loaderless", 4)));
+        const asset_loader_lookup loaderless =
+          registry.find_loader_and_version(make_asset_type_id("conjure.test.loaderless"));
+        CHECK(loaderless.loader == nullptr);
+        CHECK(loaderless.version == 4);
+    }
+
+    TEST_CASE("regression - code sweep F025 the hooks may look types up while the registry changes") {
+        // The tables are locked while they change; the hooks run outside that lock, so a hook that calls find()
+        // neither deadlocks nor reads a half-built index.
+        asset_type_registry registry = {};
+        const asset_type_id id = make_asset_type_id("conjure.test.hooked");
+        const asset_type_desc *seenAtRegistration = nullptr;
+        bool foundWhileChecking = false;
+        bool goneAfterRemoval = false;
+        usize sizeAfterRemoval = 99;
+        asset_type_registry_hooks hooks = {};
+        hooks.onRegistered = [&registry, &seenAtRegistration](const asset_type_desc &desc) {
+            seenAtRegistration = registry.find(desc.name);
+        };
+        hooks.isInUse = [&registry, &foundWhileChecking](asset_type_id checked) {
+            foundWhileChecking = registry.find_loader_and_version(checked).version == 2;
+            return false;
+        };
+        hooks.onUnregistered = [&registry, &goneAfterRemoval, &sizeAfterRemoval](asset_type_id removed) {
+            goneAfterRemoval = registry.find(removed) == nullptr;
+            sizeAfterRemoval = registry.size();
+        };
+        registry.set_hooks(std::move(hooks));
+
+        CONJURE_REQUIRE_OK(registry.register_type(named_desc("conjure.test.hooked", 2)));
+        CHECK(seenAtRegistration == registry.find(id));
+        CHECK(seenAtRegistration != nullptr);
+        CONJURE_REQUIRE_OK(registry.unregister_type(id));
+        CHECK(foundWhileChecking);
+        CHECK(goneAfterRemoval);
+        CHECK(sizeAfterRemoval == 0);
+    }
+
+    TEST_CASE("regression - code sweep F025 lookups on workers while the main thread changes the registry [parallel]") {
+        // Load jobs look types up on workers while a module attach or detach registers or removes others on the main
+        // thread. Each change used to rebuild the index under the readers' feet.
+        constexpr u32 READER_COUNT = 4;
+        static constexpr u32 CHANGE_COUNT = 500;
+        asset_type_registry registry = {};
+        CONJURE_REQUIRE_OK(
+          registry.register_type(make_asset_type_desc<test_asset>(std::make_unique<test_loader>(), 3))
+        );
+        const asset_type_id stable = asset_type_traits<test_asset>::id();
+        const asset_type_id churned = make_asset_type_id("conjure.test.churned");
+
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = READER_COUNT;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        std::atomic<bool> stop = false;
+        std::atomic<u32> started = 0;
+        std::atomic<u32> badLookups = 0;
+        std::vector<std::function<void()>> readers = {};
+        for (u32 index = 0; index < READER_COUNT; ++index) {
+            readers.emplace_back([&registry, &stop, &started, &badLookups, stable, churned] {
+                started.fetch_add(1);
+                while (!stop.load(std::memory_order_acquire)) {
+                    const asset_loader_lookup lookup = registry.find_loader_and_version(stable);
+                    if (lookup.loader == nullptr || lookup.version != 3 || registry.find(stable) == nullptr) {
+                        badLookups.fetch_add(1);
+                    }
+                    // Only by value: the main thread may free the churned description as soon as find() returns,
+                    // which the find() contract allows (a pointer lives until its type is unregistered).
+                    const asset_loader_lookup churnedLookup = registry.find_loader_and_version(churned);
+                    if (churnedLookup.loader != nullptr || churnedLookup.version > CHANGE_COUNT) {
+                        badLookups.fetch_add(1);
+                    }
+                    if (registry.size() == 0) {
+                        badLookups.fetch_add(1);
+                    }
+                }
+            });
+        }
+        const core::jobs::job_handle running = jobs.schedule(std::span<const std::function<void()>>(readers));
+        REQUIRE(spin_until([&started] { return started.load() == READER_COUNT; }));
+
+        for (u32 change = 0; change < CHANGE_COUNT; ++change) {
+            // Two types at once make the index grow and shrink, not only flip one entry.
+            const std::string extra = std::format("conjure.test.extra{}", change % 7);
+            CONJURE_REQUIRE_OK(registry.register_type(named_desc("conjure.test.churned", change + 1)));
+            CONJURE_REQUIRE_OK(registry.register_type(named_desc(extra)));
+            CONJURE_REQUIRE_OK(registry.unregister_type(churned));
+            CONJURE_REQUIRE_OK(registry.unregister_type(make_asset_type_id(extra)));
+        }
+        stop.store(true, std::memory_order_release);
+        jobs.wait(running);
+        jobs.stop();
+
+        CHECK(badLookups.load() == 0);
+        CHECK(registry.size() == 1);
     }
 
     TEST_CASE("CONJURE_DECLARE_ASSET_TYPE - the traits id matches the registered description") {

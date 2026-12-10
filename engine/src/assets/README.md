@@ -104,7 +104,9 @@ the stack.
 One rule (D13): every mutating call on `asset_manager`, `asset_database`, `hot_reload_controller`,
 `asset_cooker`, the registries and the watcher is main-thread only (asserted). Safe from any thread:
 `asset_ref` copy / `get()` / `state()` / `version()`, `asset_handle` copy / move / destroy (atomic
-counter), `asset_type_registry::find*` and `importer_registry::find*` between registrations,
+counter), `asset_type_registry::find*` and `size()` at any time (shared mutex, taken exclusively by
+`register_type` / `unregister_type`, whose hooks run outside it so they may look types up; `types()` returns a
+span no lock can cover, so it is main-thread only; code sweep F025), `importer_registry::find*` between registrations,
 `asset_source::read`, `asset_database` lookups (shared lock), `asset_cache` reads and writes. Jobs
 run the blob read + `load_cpu_stage`, importer `import()`, source hashing and the watcher stat pass.
 Shared state and its guard: the completion vector (mutex, swapped once per `update()`), the source
