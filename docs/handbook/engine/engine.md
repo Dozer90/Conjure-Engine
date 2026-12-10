@@ -107,17 +107,76 @@ destructor (section 12).
 
 ### The frame loop
 
-`frame_loop::run_frame()` runs the frame sequence: `engine_time::begin_frame` (the first frame uses the fixed delta,
-every later one the clock, the forced delta or the `step_frame(delta)` override, clamped to
+`application::run_frame()` first applies the module load, unload and reload requests queued since the last frame
+(`module_manager::apply_pending`), between frames, with the component registry held for redefinition; while the
+registry cannot be held (a reader is open on another thread) the requests wait for the next frame. It then calls
+`frame_loop::run_frame()`, which runs the frame sequence: `engine_time::begin_frame` (the first frame uses the fixed
+delta, every later one the clock, the forced delta or the `step_frame(delta)` override, clamped to
 `maxFrameDeltaSeconds`), `frame_memory::reset`, the event pump with top-down layer dispatch and `input::end_frame`,
-the main-thread queue, `subsystems.begin_frame` and `layers.on_frame_begin`, `FRAME_BEGIN`, the fixed loop
-(`fixed_step_clock::advance` gives the step count and the interpolation alpha; `step_fixed(n)` overrides it),
-`UPDATE`, `layers.on_update`, `LATE_UPDATE`, `TRANSFORM`, `SYNC`, `layers.on_imgui` / `on_imgui_end`, `EXTRACT`
-(only with a renderer), `render_frame`, `FRAME_END`, `subsystems.end_frame`, `layers.on_frame_end`,
-`layers.apply_pending`, the pacer, `frame_stats::commit`. Each phase receives one `ecs::frame_info` from
-`make_frame_info(time)`; `inFixedStep` is true only inside the three fixed phases. `PAUSED` runs `UPDATE` and
-`LATE_UPDATE` through `run_phase_filtered(RUNS_WHILE_PAUSED)`; `STEP_ONCE` and `step_fixed` leave the mode
-`PAUSED` afterwards. `frame_memory::reset()` refuses while a phase is marked in flight.
+the swapchain resize (`apply_pending_resize`, see [Swapchain resizes](#swapchain-resizes)), the main-thread queue,
+`subsystems.begin_frame` and `layers.on_frame_begin`, `FRAME_BEGIN`, the fixed loop (see
+[Time and the fixed step](#time-and-the-fixed-step)), `UPDATE`, `layers.on_update`, `LATE_UPDATE`, `TRANSFORM`,
+`SYNC`, `layers.on_imgui` / `on_imgui_end`, `EXTRACT` (only with a renderer), `render_frame` (skipped while the window
+is minimised), `FRAME_END`, `subsystems.end_frame`, `layers.on_frame_end`, `layers.apply_pending`, the pacer,
+`frame_stats::commit`. Each phase receives one `ecs::frame_info` from `make_frame_info(time)`; `inFixedStep` is true
+only inside the three fixed phases. `PAUSED` runs `UPDATE` and `LATE_UPDATE` through
+`run_phase_filtered(RUNS_WHILE_PAUSED)`; `STEP_ONCE` and `step_fixed` leave the mode `PAUSED` afterwards.
+`frame_memory::reset()` refuses while a phase is marked in flight.
+
+#### Time and the fixed step
+
+`engine_time::begin_frame` clamps the raw delta to `maxFrameDeltaSeconds` and scales it by `timeScale` (a NaN,
+infinite or negative scale is 0) into `deltaTime` and `time`; `unscaledDeltaTime` and `unscaledTime` keep the clamped
+value. While the mode is `RUNNING` or `STEP_ONCE`, `fixed_step_clock::advance(deltaTime)` turns the scaled delta into
+the step count and the interpolation alpha, capped at `maxStepsPerFrame` (the spiral-of-death guard drops the rest and
+sets `droppedFixedTime`). The time scale has then already decided how many steps run, so each step adds the unscaled
+`fixedDeltaTime` to `fixedTime` (`advance_fixed_step`); adding the scaled delta as well would move `fixedTime` at the
+square of the scale.
+
+A forced frame (`application::step_fixed(n)`, the editor's play.step) runs even while `PAUSED` and follows the same
+scale:
+
+- Its unscaled delta is exactly `n * fixedDeltaTime`, whatever the clock says and never shortened by
+  `maxFrameDeltaSeconds`, and `begin_frame` scales it like any delta. On frame 0 it replaces the one fixed step that
+  frame otherwise runs.
+- It runs `floor(n * timeScale + carry)` fixed steps (with a 1e-9 allowance, so a scale such as 0.1 completes a step
+  after ten forced frames), without the `maxStepsPerFrame` cap, after resetting the accumulator. The fraction of a step
+  left over is kept in `application::mForcedStepCarry` and shown as `interpolationAlpha`; at a time scale of 0 the
+  frame runs no step.
+- The carry is dropped by `cancel_fixed_steps()`, by `initialise()` and by any frame that is not forced: resuming
+  restarts the accumulator from zero.
+- `fixed_steps_pending()` is true from `step_fixed()` until the forced frame takes the request as it starts; the
+  editor's play.step answers on it, because under the scale the frame may run no fixed step at all.
+
+So `fixedTime` keeps pace with `time`, to within one fixed step, while `RUNNING` and across a run of forced frames.
+`PAUSED` frames advance `time` and not `fixedTime`.
+
+#### Swapchain resizes
+
+The pump never resizes: `handle_window_event` records the newest non-zero size a `framebuffer_resized_event`
+brought, so a pump with several sizes gives one resize. Layers see the event during the pump, before the swapchain is
+resized; nothing renders in between. Right after the pump `apply_pending_resize` resizes once:
+
+1. To the size the events brought, when they brought one. It replaces any retry an earlier frame queued; a different
+   size starts a new failure count, so during a drag each size may fail once without ending the process, while an
+   event of the queued size is that retry and keeps its count.
+2. Otherwise to the size an earlier frame queued. A size queued in this frame waits for the next one: a retry in the
+   frame that failed would meet the same state.
+
+The resize goes through `renderer::resize_swapchain` when a renderer exists, because the renderer must drop its
+framebuffers over the back buffers first, and through `swapchain::resize` otherwise. A failure logs a WARN and queues
+the same size for the next frame, after that frame's pump; a second failure in a row of that size logs an ERROR and
+quits with `RUNTIME_FAILURE`. A success clears the count.
+
+The swapchain can also ask for a resize itself. After a successful `render_frame`, a renderer whose acquire or present
+was refused with `rhi_error::OUT_OF_DATE` reports `render_stats::swapchainOutOfDate`, and `queue_out_of_date_resize`
+queues a resize to the window's `framebuffer_size()` for the next frame: a Vulkan surface can go out of date at the
+same size (a display-mode or output change), when no resize event would ever come and every later acquire would fail.
+Nothing is queued without a window, at 0 x 0 (a minimised window, which the resize events leave alone too) or when a
+resize is already queued. A failure of that resize counts toward the same two-failure quit, and so does a resize the
+swapchain refuses as `OUT_OF_DATE` (a Vulkan surface that is 0 x 0 at that moment).
+
+#### Close requests
 
 A close request is decided inside the event pump (`frame_loop::pump_events`), before the rest of the frame runs:
 
@@ -144,7 +203,7 @@ deferred to `layer_stack::apply_pending` like any other.
 | Adapter | Creates | Owns per frame |
 |---|---|---|
 | `platform_subsystem` | the window (`glfw` or `null`) and the `input` | the event pump, `skip_next_mouse_delta` after a cursor-mode change |
-| `rhi_subsystem` | the device (`AUTO` tries the platform default then the other compiled backend), the swapchain (not headless; `RGBA8_UNORM` for the editor, `RGBA8_SRGB` for the runtime: `swapchain_format`), the shader library | resize handling (retry once, then `RUNTIME_FAILURE`) |
+| `rhi_subsystem` | the device (`AUTO` tries the platform default then the other compiled backend), the swapchain (not headless; `RGBA8_UNORM` for the editor, `RGBA8_SRGB` for the runtime: `swapchain_format`), the shader library | nothing per frame; the frame loop resizes the swapchain ([Swapchain resizes](#swapchain-resizes)) |
 | `assets_subsystem` | importer registry, `asset_manager`, `asset_database` (development) or `pack_reader` (cooked), the file watcher and `hot_reload_controller` when `assets_settings::hotReload` is set (off in `headless_defaults()`: the watcher's stat pass allocates on a job thread) | `begin_frame` (manager begin + update + hot reload), `end_frame` |
 | `ecs_subsystem` | `component_registry`, `world`, `scheduler` | nothing per frame; the scheduler runs the phases |
 | `scene_subsystem` | `scene_manager`, the layer table from `project.json` | registers the four scene systems, loads the startup scene, `time.interpolatePhysics` -> `transform_system::set_interpolation_enabled` |
@@ -152,7 +211,7 @@ deferred to `layer_stack::apply_pending` like any other.
 | `physics_subsystem` | `physics_world` from `physics::physics_settings::from_json(project.physics, extensions.physics_layers)`; `engine::physics_config` supplies `enabled`, and `gravity` / `maxBodies` when the section does not name them | attaches the world, registers the physics systems and asset types, forwards `RELOADED`, and after a scene unload (`on_before_unload`) runs `collect_shapes()` at the next `end_frame` |
 | `renderer_subsystem` | `renderer`, `debug_draw` | registers the renderer components; adds `engine.render_bounds` (SYNC, main thread, runs while paused) with or without a renderer, so the null device and rendering disabled have it too: it adds or rewrites `local_bounds` from the loaded mesh asset's bounds, removes them while the mesh is null, unloaded or has no valid bounds, and once the mesh renderer goes removes only the bounds it wrote itself (another writer's stay); adds `engine.render_sync` / `engine.render_extract` only when a renderer exists; drives `upload_*` / `release_*` from asset events, converts `model_asset` to prefabs; submits camera views only for a runtime with a swapchain (`presents_cameras`) and gives the editor's renderer a back-buffer clear (`default_back_buffer_clear`) |
 | `scripting_subsystem` | `script_runtime` over the .NET host or the null host, `hot_reload_controller` | `initialize` + `load_game_assembly` in `post_startup` (after the bindings filled the table), the six scripting systems; on `on_before_unload` destroys the script instances of the unloading subtrees (`destroy_entities`), and every instance (`destroy_all`) only when `scene_manager::unload_leaves_nothing_alive` says no entity survives |
-| `modules_subsystem` | `module_manager` with the three consumers, the manifest-only static modules, the project's manifests and search paths | `apply_pending` per frame; `allowSharedLibraries` for a windowed host or a headless host with a project; an `EDITOR` host with a project shadow-copies binaries into `<project>/.conjure/module_cache`; the folder is shared and numbered from 1, so on Windows only one editor per project can load a native game module (a second editor's copy over the locked binary is `BINARY_COPY_FAILED`) |
+| `modules_subsystem` | `module_manager` with the three consumers, the manifest-only static modules, the project's manifests and search paths | nothing per frame: queued requests apply in `application::run_frame` before the frame ([The frame loop](#the-frame-loop)), and the shutdown's `unload_all` holds the component registry too; `allowSharedLibraries` for a windowed host or a headless host with a project; an `EDITOR` host with a project shadow-copies binaries into `<project>/.conjure/module_cache`; the folder is shared and numbered from 1, so on Windows only one editor per project can load a native game module (a second editor's copy over the locked binary is `BINARY_COPY_FAILED`) |
 
 The renderer and audio component types are registered whenever the libraries are compiled, even with rendering
 or audio disabled, so a headless server still loads scenes that carry them.
@@ -248,13 +307,15 @@ warning and the failure on a folder in the output; `notices.up_to_date` and `not
 
 ### Failure handling
 
-As 06 6: an invalid configuration fails `initialise()` before anything is created; a subsystem failure unwinds
-in reverse; a resize failure retries once; `render_frame` device loss logs, calls `on_device_lost()` and quits
-with `DEVICE_LOST`; any other `render_frame` error is logged once per distinct message and three consecutive
-failures quit with `RUNTIME_FAILURE` (`application::inject_render_failure(error, frames)` drives it in tests,
-`rhi::device::simulate_device_loss()` the loss); the spiral-of-death guard drops the leftover fixed time with one
-WARN per interval; frame-arena overflow falls back to the heap and counts; a missing .NET runtime is fatal when
-`scripting.required`, else a WARN; a required module that does not load is `MODULE_LOAD_FAILED`.
+An invalid configuration fails `initialise()` before anything is created; a subsystem failure unwinds in reverse; a
+failed swapchain resize is retried once, in the next frame after its pump, and a second failure of the same size
+quits with `RUNTIME_FAILURE` ([Swapchain resizes](#swapchain-resizes)); `render_frame` device loss (`DEVICE_LOST`
+from the renderer, including a loss during its wait for a free frame, or a renderer already lost) logs, calls
+`on_device_lost()` and quits with `DEVICE_LOST`; any other `render_frame` error is logged once per distinct message
+and three consecutive failures quit with `RUNTIME_FAILURE` (`application::inject_render_failure(error, frames)`
+drives it in tests, `rhi::device::simulate_device_loss()` the loss); the spiral-of-death guard drops the leftover
+fixed time with one WARN per interval; frame-arena overflow falls back to the heap and counts; a missing .NET runtime
+is fatal when `scripting.required`, else a WARN; a required module that does not load is `MODULE_LOAD_FAILED`.
 
 ### Open items
 
@@ -310,6 +371,16 @@ topic files of the engine loop (`test_startup_order`, `test_phase_order`, `test_
 `test_application_headless`, `test_render_transform`, `test_render_failure`) plus one file per adapter with
 behaviour of its own and the module consumers. `engine_test_support.h` provides `headless_config()` /
 `inline_config()`, probe subsystems and layers that record their calls, `write_project` and the phase probes.
+
+The application builds no swapchain on the null window, so `test_render_failure.cpp` drives `frame_loop` over
+services of its own (an initialised headless application plus a null window, the null device, a null swapchain and
+a renderer presenting to it) for the swapchain cases. A second renderer that drew a swapchain view holds a back
+buffer, and the null swapchain refuses to resize while one is referenced, so a resize really fails: the cases cover
+the retry in the next frame, the quit on a second failure, a newer size replacing the retry with a retry of its own,
+an event of the retry's own size counting toward the quit, and the resize that answers an injected
+`null_fault::ACQUIRE_OUT_OF_DATE`. `test_engine_time.cpp` checks that a fixed step adds the unscaled fixed delta and
+that `fixedTime` keeps pace with `time` at half speed; `test_application.cpp` checks forced frames at time scales of
+0, one half (the carried half step) and 2 (twice the steps, uncapped), and `fixed_steps_pending()`.
 The cross-module scenarios (600 headless frames, the physics stack, determinism at 0 / 2 / 8 workers, physics
 interpolation, project boot, render failure) live in `tests/integration/` over `conjure::testing::headless_engine`;
 the export round trip needs the downloaded assets of `samples/feature_test`, so it lives in `tests/downloaded/`;

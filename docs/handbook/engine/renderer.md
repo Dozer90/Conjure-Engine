@@ -104,9 +104,13 @@ shader library, then one device shader per stage). No other renderer source name
    is settled: the MSAA sample count is lowered to the largest the device supports and the renderer has not refused,
    and the pipelines of a count not built yet are created. Nothing of the frame is recorded yet, so a refused count
    never leaves a half-recorded frame, and a scene that changes the group renders the new count from its own frame on.
-1. `begin_frame`: acquire the back buffer (when a swapchain exists), open the frame command list, clear the back
-   buffer when `set_back_buffer_clear` gave a colour (see [The back-buffer clear](#the-back-buffer-clear)), flush
-   the queued asset uploads under the 64 MB budget, collect the graveyard.
+1. `begin_frame`: acquire the back buffer (when a swapchain exists), wait for a free frame (see
+   [Frames in flight and GPU timings](#frames-in-flight-and-gpu-timings)), advance the timer ring, collect what
+   finished command lists held, open the frame command list, clear the back buffer when `set_back_buffer_clear`
+   gave a colour (see [The back-buffer clear](#the-back-buffer-clear)), flush the queued asset uploads under the
+   64 MB budget, collect the graveyard. An acquire that reports `DEVICE_LOST` ends `render()` with that error; any
+   other refused acquire skips the frame: every view counts in `render_stats::viewsSkipped`, an `OUT_OF_DATE`
+   refusal sets `render_stats::swapchainOutOfDate`, and `render()` succeeds without recording.
 2. `prepare`: build sprites and debug lines once (past `MAX_SPRITES_PER_FRAME`, `sprite_batcher` keeps every
    `SCREEN` sprite it can and drops the `WORLD` sprites last in sort order first), allocate the local-light shadow
    atlas scene-wide (importance measured from view 0; casters culled with `atlasLayerMask`, the union of the layer
@@ -122,7 +126,11 @@ shader library, then one device shader per stage). No other renderer source name
    validates (a read before write asserts in Debug, logs an ERROR and skips the pass), culls backwards, computes
    lifetimes and takes its transients from the pool (no aliasing, NVRHI automatic barriers).
 4. ImGui into the swapchain (editor builds), after every view, so the panels cover the views of the back buffer.
-5. `end_frame`: close, execute, present, evict idle transients and binding sets, fill `render_stats`.
+5. `end_frame`: close, execute (keeping the submission id), set the slot's event query, present, evict idle
+   transients and binding sets, fill `render_stats`. A present that reports `DEVICE_LOST`, or a device found lost
+   after it, ends `render()` with `DEVICE_LOST`; a present refused as `OUT_OF_DATE` also sets
+   `render_stats::swapchainOutOfDate`, which the engine's frame loop answers with a resize to the window's
+   framebuffer size in its next frame.
 
 `world_sprites` and `debug_draw` run before exposure, bloom and the tonemapper, so world sprites and debug lines
 are post-processed like the 3D scene; `screen_sprites` runs after the tonemapper. A 2D project that wants its
@@ -144,6 +152,46 @@ no register on Vulkan. Shared shader headers take no texture or sampler paramete
 optimizer would store one into a variable that Vulkan refuses; `shadows.hlsli` reads the shadow maps through four
 functions `forward_pbr.hlsl` defines. The [RHI](rhi.md#shader-pipeline) chapter has the build side,
 and `test_shader_asset.cpp` scans every SPIR-V blob for all three rules.
+
+#### Frames in flight and GPU timings
+
+`MAX_FRAMES_IN_FLIGHT` (4, `frame_resources.h`: a swapchain of up to three buffers plus the frame being recorded)
+bounds every renderer, with or without a swapchain. `renderer_state` holds one event query per slot
+(`frameEvents`, created by `renderer::create`, which fails with `RESOURCE_CREATION_FAILED` when the device refuses
+one) and the submission id each slot's last frame got from `executeCommandLists` (`frameSubmissions`). A frame's
+slot is `framesSubmitted % MAX_FRAMES_IN_FLIGHT`:
+
+1. After the acquire, or at once without a swapchain, and before anything is recorded, the frame waits for the frame
+   its slot last held, the one submitted four frames earlier, through `rhi::device::wait_for_submission` (see
+   [Device over `device_backend`](rhi.md#32-device-over-device_backend) in the RHI chapter), then resets the slot's
+   event query. NVRHI's wait on a query that was never set returns at once, so the first four frames do not block.
+2. After `executeCommandLists` the frame stores the returned id in its slot, sets the slot's event query on the
+   graphics queue and counts itself in `framesSubmitted`. The reset before the set is what Vulkan's `setEventQuery`
+   requires.
+
+The wait goes through the rhi device instead of NVRHI's `waitEventQuery` because NVRHI's Vulkan event-query wait
+throws `vk::DeviceLostError` when the GPU is lost while the CPU waits for it, which is when a hang becomes a loss.
+A wait that fails marks the renderer lost, and `render()` returns `DEVICE_LOST` before the timer ring, the garbage
+collection or the command list is touched. Without the bound a headless renderer, which no swapchain holds back,
+would run ahead of a slower GPU, past the volatile view-constant versions (`VIEW_CONSTANT_VERSIONS` keeps one per
+view per frame in flight) and past the timer ring. A windowed run that is GPU-bound without vsync (mailbox or
+immediate) can now block here at four frames in flight, which is the intended bound. A frame skipped at the acquire
+submits nothing: it neither waits nor takes a slot.
+
+The timer ring (`timer_ring.h`) times passes in Development and Debug builds on a device that reports timer queries;
+the null device reports them and reads 0, so the path runs headless while `render_stats::gpuTimed` stays false
+there. It holds `MAX_FRAMES_IN_FLIGHT` slots of up to `MAX_QUERIES_PER_FRAME` (48) queries, and its `begin_frame()`
+runs right after the wait, so it advances only on submitted frames: the queries of submitted frame N are read when
+submitted frame N + 4 begins, after the wait for frame N, so reading them never waits for the GPU and a query is
+ready when it is read. A query found not ready all the same is reset before its slot begins it again, because NVRHI's
+Vulkan backend asserts that a started query is not begun again (the null device reports such a begin as an ERROR),
+and its view counts as untimed for that frame. The resolved timings fill `render_stats::passTimings`;
+`passTimingsWhole` says no pass of that frame went untimed, and `timer_ring::resolve_views` gives each view the sum of
+its own target's passes, so a view loses its GPU time only to a pass of its own that went untimed (past the cap, a
+query the device refused, or one not ready). Queries are created for all four slots at once the first time a frame
+needs more than any frame before it, so a steady pass count creates none after its first frame; the device's
+timer-query budget (NVRHI's default is 256) is shared by every renderer on it, and the one query it refuses is named
+in a single WARN.
 
 #### The back-buffer clear
 
@@ -369,13 +417,18 @@ against the renderer's own face matrices; a step PCSS still shows past a cube-fa
 ### Failure model
 
 `renderer::create` fails at start-up with `SHADER_NOT_FOUND` (naming the shader key), `PIPELINE_CREATION_FAILED`
-or `RESOURCE_CREATION_FAILED`; nothing is created mid-frame except a blit pipeline the first time a new target
-format appears (outside frames). A program is validated whole before any of its shaders is created, so a stage
-missing from `index.json` stops creation at the program that needs it; a blob file the index lists but the
+or `RESOURCE_CREATION_FAILED` (also when the device refuses one of the event queries that bound the frames in
+flight), and with `DEVICE_LOST` on a lost device; nothing is created mid-frame except a blit pipeline the first time
+a new target format appears (outside frames). A program is validated whole before any of its shaders is created, so a
+stage missing from `index.json` stops creation at the program that needs it; a blob file the index lists but the
 directory lacks is found when that stage is loaded, with the same code. `render` fails only with
-`rhi_error::DEVICE_LOST`; everything else about a scene is clamped and counted (views beyond `MAX_VIEWS`, lights
-beyond `MAX_LIGHTS_PER_VIEW`, sprite and debug caps, atlas overflow). A stale gpu id draws the fallback and WARNs
-once per id (for the first 1024 such ids).
+`rhi_error::DEVICE_LOST`: on a device already lost, from the acquire, from the wait for a free frame, from the
+present, or when the device is found lost after the present. The renderer then stays lost (`is_lost()`) and every
+later `render` fails the same way. Everything else about a scene is clamped and counted (views beyond `MAX_VIEWS`,
+lights beyond `MAX_LIGHTS_PER_VIEW`, sprite and debug caps, atlas overflow). A stale gpu id draws the fallback and
+WARNs once per id (for the first 1024 such ids). A swapchain refused as `OUT_OF_DATE` is not a failure either: the
+frame is skipped at the acquire, or recorded and executed but not presented, and `render_stats::swapchainOutOfDate`
+asks the caller for a resize.
 
 Warnings of the frame path follow one rule: a WARN is logged when its condition
 starts, not again while it lasts, and is armed again once a frame has seen the condition end. The condition is
@@ -426,10 +479,12 @@ acquire or present without losing the device (`test_renderer_failures.cpp`).
 
 <!-- doc-content:threading:start -->
 `create`, `render`, `render_frame`, `begin_extract` / `end_extract`, `find_*`, render targets and `read_back`
-belong to the render thread (the main thread in v1). `upload_*` and `release_*` may be called from any thread.
-Culling and draw-list building run on `job_system::parallel_for` when a job system is given; the render thread
-helps with queued jobs while it waits, so a job may call `upload_*` / `release_*` in the middle of `render()`,
-which is why the cache never hands its mutex to the frame. No NVRHI object is created outside `flush_uploads`.
+belong to the render thread (the main thread in v1). `render` may block that thread in its wait for a free frame,
+until the GPU has finished the frame submitted `MAX_FRAMES_IN_FLIGHT` frames earlier. `upload_*` and `release_*`
+may be called from any thread. Culling and draw-list building run on `job_system::parallel_for` when a job system is
+given; the render thread helps with queued jobs while it waits, so a job may call `upload_*` / `release_*` in the
+middle of `render()`, which is why the cache never hands its mutex to the frame. No NVRHI object is created outside
+`flush_uploads`.
 
 <a id="6-deviations-from-the-design"></a>
 <!-- doc-content:threading:end -->
@@ -483,6 +538,18 @@ are generated in the tests (no binary assets); `test_jpeg_xl.cpp` covers the JPE
 header and the private `import/jpeg_xl_codec.h`. `tests/integration/test_assets_renderer_headless.cpp` covers the
 asset pipeline into the renderer.
 
+Frames in flight and the timer ring are tested on the null device, which counts event queries set and waited on
+(`null_device_stats::eventQueriesSet`, `eventQueryWaits`). `test_renderer_null_frame.cpp` checks that a headless
+renderer's first `MAX_FRAMES_IN_FLIGHT` frames find their slots unused and each later frame waits for one.
+`test_renderer_failures.cpp` checks that a loss in that wait (`null_fault::SUBMISSION_WAIT`) fails `render` with
+`DEVICE_LOST`, that `create` fails with `RESOURCE_CREATION_FAILED` when the device refuses a frame's event query
+(`null_fault::EVENT_QUERY`), that a frame skipped at the acquire leaves the timer ring where it was, and that an
+`OUT_OF_DATE` acquire or present (`null_fault::ACQUIRE_OUT_OF_DATE`, `PRESENT_OUT_OF_DATE`) sets
+`render_stats::swapchainOutOfDate`. The `timer_ring` cases in `test_render_graph.cpp` cover query creation for every
+slot at once, the per-frame cap, the targets named by resolved timings, a frame read only once none of its command
+lists can be in flight, and a query that was not ready reset before its slot uses it again (deferred with
+`null_device::defer_timer_queries`).
+
 The null command list only counts what it records, so `renderer_test_support` (`make_device`,
 `make_headless_renderer`) creates the null device with `enableDebugLayer`: NVRHI's validation layer then logs
 misuse (recording on a closed list, a draw without a graphics state, a binding set whose resource does not fit
@@ -490,7 +557,7 @@ its slot) as an ERROR, which fails every case holding a `log_capture`. The alloc
 `make_raw_headless_renderer` instead, so they measure the renderer and not the validation layer's bookkeeping.
 
 ```
-python tools/build.py --build-dir build/mod_renderer --target conjure_renderer_tests --test -R renderer
+python tools/build.py --target conjure_renderer_tests --test -R renderer
 ```
 <!-- doc-content:testing:end -->
 

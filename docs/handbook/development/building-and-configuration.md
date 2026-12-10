@@ -487,12 +487,41 @@ produced at build time, not configure time, because its header hash must follow 
 
 | Target area | Build integration |
 |---|---|
-| Managed assemblies | `conjure_add_managed_project()` and `managed/CMakeLists.txt`. The root `CMakeLists.txt` includes `cmake/ConjureManaged.cmake`, so `managed/` and `samples/` can both call the function. A call from a directory that `include(ConjureManaged)` does not enclose, where `CONJURE_MANAGED_CMAKE_FILE` or `CONJURE_DOTNET_EXECUTABLE` reads empty, stops the configure with an error. |
+| Managed assemblies | `conjure_add_managed_project()` and `managed/CMakeLists.txt`. The root `CMakeLists.txt` includes `cmake/ConjureManaged.cmake`, so `managed/` and `samples/` can both call the function. A call from a directory that `include(ConjureManaged)` does not enclose, where `CONJURE_MANAGED_CMAKE_FILE`, `CONJURE_DOTNET_EXECUTABLE` or `CONJURE_DOTNET_COMMAND` reads empty, stops the configure with an error. The SDK and the commands are in [The .NET SDK](#the-net-sdk). |
 | Export | `engine::export_pipeline`, called by the editor's `--export` option and `project.export` command. |
 | Benchmarks | `tests/benchmarks`, with one CTest entry per scenario under label `benchmark`. |
 | Engine-level test fixtures | `conjure_add_test_module()` with `ENGINE`, or `ENGINE` plus `LINK_ENGINE_SHARED` for the shared-library variant. |
 
 See [Testing and Benchmarks](testing-and-benchmarks.md) for fixture contracts, golden-image configuration, and supported test targets.
+
+### The .NET SDK
+
+`cmake/ConjureManaged.cmake` takes the `dotnet` program from `NetHost_DOTNET_EXECUTABLE` (`cmake/FindNetHost.cmake`)
+or else from `PATH`, as `CONJURE_DOTNET_EXECUTABLE`; with `CONJURE_BUILD_MANAGED` on, a missing program stops the
+configure. dotnet runs from the source root, so the repository's `global.json` chooses the SDK wherever the build tree
+lies. The configure asks that SDK for its version, prints it, and fails, naming the cause, when no installed SDK is
+one `global.json` accepts or the one it selects is older than `CONJURE_DOTNET_MIN_MAJOR`.
+
+Every dotnet command the build runs starts with the prefix `CONJURE_DOTNET_COMMAND`, which the same file defines:
+
+```cmake
+set(CONJURE_DOTNET_COMMAND
+    "${CMAKE_COMMAND}" -E env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 "${CONJURE_DOTNET_EXECUTABLE}"
+)
+```
+
+That covers the version check above, the `dotnet build` of every `conjure_add_managed_project()` target and the
+`dotnet publish` of the managed SDK's export copy in `managed/CMakeLists.txt`. `DOTNET_CLI_TELEMETRY_OPTOUT=1` stops
+the .NET CLI from sending usage data and `DOTNET_NOLOGO=1` suppresses its first-run banner, so building Conjure from
+source sends nothing whatever the builder's own environment says. The editor and the exporter give the dotnet
+commands they start the same two variables (`engine/src/engine/dotnet_sdk.cpp`, `export_commands.cpp` and
+`engine/src/scripting/managed_build.cpp`).
+
+> [!IMPORTANT]
+> A new dotnet command in a CMake file must start with `${CONJURE_DOTNET_COMMAND}` (or be a `cmake -E env` that sets
+> `DOTNET_CLI_TELEMETRY_OPTOUT=1` itself). Both workflows set the two variables at workflow level for every step, and
+> `tools/check_dotnet_telemetry.py` fails the `style-and-headers` job on a dotnet command in a CMake file or a workflow
+> without the opt-out ([Repository checks](continuous-integration.md#repository-checks)).
 
 ## Related
 
@@ -632,6 +661,8 @@ Options are declared in the root `CMakeLists.txt` (`CONJURE_ENABLE_TSAN` in `cma
 | `CONJURE_ENABLE_ASAN` / `_UBSAN` / `_TSAN` | OFF | sanitizers; TSan is exclusive with ASan and needs GCC or Clang |
 | `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` | OFF | build Jolt with `CROSS_PLATFORM_DETERMINISTIC` (bit-identical physics across platforms; slower) |
 | `CONJURE_TEST_GOLDEN_IMAGES` | OFF | enables the golden-image test configuration |
+| `CONJURE_PRECOMPILED_HEADERS` | OFF | precompiles the standard headers of `CONJURE_PRECOMPILED_HEADER_LIST` (in `cmake/ConjureModule.cmake`) privately for each engine library; tests and the header self-check never use it, so the default build still proves includes |
+| `CONJURE_UNITY_BUILD` | OFF | compiles each engine library as batched unity translation units; the sources are not unity-clean yet, so a library may fail with redefinition errors, and configure warns while it is ON |
 
 <a id="contents"></a>
 <!-- doc-content:body:end -->

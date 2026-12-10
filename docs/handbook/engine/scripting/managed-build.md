@@ -47,13 +47,25 @@ class dedicated_thread;
 
 <p><code>value</code> with the characters MSBuild treats specially in a command-line property value written as the %XX escapes MSBuild decodes: &#x27;%&#x27; (which starts an escape itself), &#x27;;&#x27; and &#x27;,&#x27; (which separate properties) and &#x27;&quot;&#x27; (which quotes). dotnet hands -o to MSBuild as a property too. Every other <code><a href="../core/types.html#symbol-byte">byte</a></code>, UTF-8 included, is kept.</p>
 
+## Implementation Notes
+
+<!-- doc-content:threading:start -->
+With a running `job_system`, `managed_build_runner::build` runs `dotnet build` on a `core::jobs::dedicated_thread`
+named `dotnet-build`, never on a job: the build blocks for seconds, which would hold a worker that long and stall
+any frame that helps with the queue meanwhile. With no job system, or a stopped one, the build runs inline inside
+`build()`. Either way the report reaches `onComplete` through `core::jobs::post_to_main_thread`, so the callback
+runs on the main thread at the next `drain_main_thread_queue()`, and `is_building()` drops only once the report is
+queued. `wait()`, which the destructor also calls, joins the thread, so the report is in the main-thread queue when
+it returns. One build runs at a time: `build()` asserts and ignores the call while one is running. When a build
+fails the way it does without a usable SDK (no compiler error, or a `NETSDK` or `MSB4236` error), the editor's
+`script.compile` command asks `dotnet` for its SDK (`engine::find_dotnet_sdk`) the same way, on a dedicated thread
+named `dotnet-probe`, and its result reaches the command through the main-thread queue. Both names stay within
+the 15 bytes Linux and macOS keep of a thread name.
+<!-- doc-content:threading:end -->
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
-
-<!-- doc-content:threading:start -->
-
-<!-- doc-content:threading:end -->
 
 <!-- doc-content:extensions:start -->
 

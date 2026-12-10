@@ -67,9 +67,54 @@ class state;
 | <a id="variable-jobs::MAX_QUEUED_JOBS"></a><code>jobs::MAX_QUEUED_JOBS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../types.html#symbol-usize">usize</a></code> | <code class="signature"><a href="../types.html#symbol-usize">usize</a>{<span class="mi">1</span>} &lt;&lt; <span class="mi">20</span></code> | Upper bound accepted for <code>job_system_desc::maxQueuedJobs</code>. <code>start()</code> reserves one pointer per slot in each priority lane (24 bytes per unit), so the bound keeps a stray value from exhausting memory. |
 | <a id="variable-jobs::MAX_WORKER_COUNT"></a><code>jobs::MAX_WORKER_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">256</span></code> | Upper bound accepted for <code>job_system_desc::workerCount</code>. |
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+### What a waiting thread helps with
+
+`wait()`, and so the caller loop of `parallel_for` that ends in it, bounds the queued jobs it runs while it waits.
+`wait_idle()` and the drain in `stop()` run every queued job, `LOW` included, because they wait for all of them.
+
+- **Threads outside the pool skip unrelated `LOW` jobs.** `state::wait` takes from the `LOW` lane freely only when
+  the waiting thread is one of this system's workers (`sCurrentSystem == mOwner`). Any other thread (the main
+  thread, a `dedicated_thread`, a worker of another system) pops from `HIGH` and `NORMAL`, and once both are empty
+  searches `LOW` for the jobs of the counter it waits for. A frame's stage fence therefore never runs an unrelated
+  long `LOW` job inside the frame, and the workers still take every `LOW` job.
+- **Helping depth.** A thread-local `sHelpDepth` counts the helped jobs on the thread's stack across every
+  system: `execute()` raises it around each helped job and folds it into the thread's `maxHelpDepth` slot. One
+  `wait()` reads it once, because it is back at its entry value whenever a helped job returns. At
+  `JOB_HELP_DEPTH_LIMIT` or deeper the wait takes only the queued jobs of its own counter (`pop_awaited_locked`),
+  searched newest first from the lane tails, highest lane first and `LOW` included: a waiter normally queued its
+  children just before it waited, so they sit at the tail. `take_locked` removes such a job from the middle of its
+  ring by moving the jobs behind it up one place, so the lane keeps its order. Without the bound, waits that took
+  the next unrelated job at the queue head nested without limit, thousands of frames deep for 8,000
+  schedule-and-wait jobs.
+- **Every queued job keeps a thread that may run it.** Neither bound keeps a waiter from the queued jobs of its own
+  counter, in any lane, so each queued job can be run by the thread waiting for it or by a free worker, and no wait
+  depends on another thread being free. A worker past the limit waiting on job `J`, and a main thread that took
+  `J` and waits on `J`'s `LOW` child, would otherwise both be barred from the child.
+- **The push-generation sleep.** The queue can now hold jobs a given waiter must not take, so a non-empty queue no
+  longer means there is work for it. `commit_enqueue_locked` bumps the atomic `mPushGeneration` as its last step,
+  after the job is in its lane. A waiter reads the generation before each search, and after a search that found
+  nothing it does not search again until the generation changes, since popping never makes a job eligible. It then
+  spins the idle window and blocks on the completion monitor until its counter reaches zero or the generation
+  changes; `notify_pushed` wakes blocked waiters on every push. A waiter that may take none of the queued jobs
+  therefore stays off the queue lock.
+- **Cost.** The search for a waiter's own jobs is linear in the lane length under the queue lock, and a waiter that
+  keeps finding nothing repeats it after every push. It runs only past the depth limit, or on a thread outside the
+  pool once the lanes above `LOW` are empty, so the lanes it scans are normally short.
 <!-- doc-content:notes:end -->
+
+<!-- doc-content:tests:start -->
+`tests/core/jobs/test_job_system.cpp` checks both bounds through `job_system_stats::maxHelpDepth`. 8,000
+schedule-and-wait jobs and a nested `parallel_for` finish no deeper than `JOB_HELP_DEPTH_LIMIT + 1`, with 0 and 8
+workers. With the only worker held in a gate, 48 parents helped by the main thread reach exactly
+`JOB_HELP_DEPTH_LIMIT + 1`, because the parent at the limit runs only its own leaf. With the worker held, a wait
+outside the pool leaves an unrelated `LOW` job queued but runs the `LOW` job it waits for, and `wait_idle()` runs
+`LOW` jobs there; a worker waiting inside a `LOW` job runs its `LOW` child. A chain of `LOW` jobs that puts the
+only worker at the limit checks that the main thread still runs the `LOW` child it waits for, the case that would
+deadlock if either bound could keep a waiter from its own jobs.
+<!-- doc-content:tests:end -->
 
 <!-- doc-content:threading:start -->
 
@@ -78,10 +123,6 @@ class state;
 <!-- doc-content:extensions:start -->
 
 <!-- doc-content:extensions:end -->
-
-<!-- doc-content:tests:start -->
-
-<!-- doc-content:tests:end -->
 
 <!-- doc-legacy-anchors:start -->
 <a id="constructors"></a>

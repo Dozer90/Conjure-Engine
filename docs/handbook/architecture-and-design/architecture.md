@@ -120,11 +120,12 @@ phase, never mid-phase.
 
 ```
 step_frame()
+  modules.apply_pending            between frames, with the component registry held
   time.begin_frame                 clock | forced delta | step_frame(delta) | step_fixed(n)
   frame_memory.reset               safe: every scheduler job of frame N-1 finished at FRAME_END
   window.pump_events -> input      [platform]
   main-thread queue drain          [core::jobs::drain_main_thread_queue]
-  subsystems.begin_frame           assets update + hot reload, modules.apply_pending, scripting frame block, ImGui::NewFrame
+  subsystems.begin_frame           assets update + hot reload, scripting frame block, ImGui::NewFrame
   FRAME_BEGIN     scene.apply_pending_loads | scripting.frame_begin
   [ x N fixed steps, skipped while PAUSED ]
     FIXED_UPDATE  scripting.collision_dispatch (previous step's contacts) -> scripting.fixed_update
@@ -137,6 +138,17 @@ step_frame()
   EXTRACT         engine.render_extract into the renderer's render_scene ; renderer.render_frame
   FRAME_END       scripting.frame_end, scene.destroy_pending, audio one-shots, stats
 ```
+
+Module load, unload and reload requests apply between frames. `application::run_frame` calls
+`module_manager::apply_pending()` before the frame loop starts, because the module manager refuses to apply them
+inside a frame ([Threading Model](../engine/modules.md#threading-model) of the Modules module). While requests are
+pending it holds the component registry for redefinition (`hold_for_redefinition()`), so a module's component code
+is taken out and given back only while no reader is open; readers that start meanwhile wait for the hold. When a
+reader is already open the hold is refused, and the requests stay queued for the next frame.
+
+> [!WARNING]
+> A module entry point or consumer must not wait on a job that reads the component registry: the job waits for the
+> hold that the module request already holds.
 
 Pause: the editor keeps `simulation_mode::PAUSED` while editing (fixed loop and non-`RUNS_WHILE_PAUSED`
 UPDATE systems skipped; TRANSFORM/SYNC/EXTRACT still run so edits render) and `script_mode::EDIT`. Play is

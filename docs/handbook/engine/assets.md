@@ -131,6 +131,24 @@ keeps each `asset_type_desc` in its own heap block (`vector<unique_ptr>` plus a 
 a `flat_hash_map` index), so a `find()` pointer survives the removal of any other type, which is why `types()`
 returns `span<const asset_type_desc *const>`, a span of pointers to registered type descriptors.
 
+The registry follows the database's lock rule: lookups anywhere, changes on the main thread. One
+`std::shared_mutex` guards the three tables. `find(id)`, `find(name)`, `find_loader`, `find_loader_and_version`
+and `size()` take it shared, so load jobs on workers may call them at any time, also while the main thread
+registers or removes a type; `register_type` and `unregister_type` take it exclusively around the change and the
+index rebuild. `find_loader_and_version` returns an `asset_loader_lookup` (loader and version) read under one lock,
+so `detail::load_cpu_stage` never pairs one type's loader with another registration's version. `types()` is main
+thread only (asserted), because no lock can cover a span after it is returned; `set_hooks` and `is_in_use` are
+main thread only as well. The manager's hooks run outside the lock, so they may look types up.
+
+`unregister_type` refuses with `INVALID_STATE` while the `isInUse` hook reports a loaded or in-flight asset of the type;
+`is_in_use(id)` asks the same hook, so the engine's assets module consumer can refuse a module unload (`IN_USE`) before
+it unregisters anything. Loads start only on the main thread, so none can start between that check and the removal. Next
+the `onUnregistering` hook runs while the description is still registered; the manager installs it as
+`release_retired(type)`, which frees that type's retired payloads at once (see [Publish, retire and
+collect](#publish-retire-and-collect)). Then the description is taken out under the lock and destroyed after the lock is
+released, since a loader's destructor may be slow and nothing can reach it once the index no longer names it, and
+`onUnregistered` runs last. A refused removal calls neither hook.
+
 ### Database: scan, hashing and import
 
 ### 3.1 Scan
@@ -232,7 +250,8 @@ not, which gives hot reload its dependencies-first order for free.
    `slot_data::sequence` breaks ties; `load()` on a queued slot with a higher priority moves it), set
    `LOADING`, bump `slot_data::generation`, schedule a job. The job takes the source lock (shared) for the
    `asset_source::read`, then runs `detail::load_cpu_stage` (type check against the slot's type when it is
-   not `INVALID`, `find_loader`, `load_cpu`) and pushes a `load_completion {slotIndex, generation, header,
+   not `INVALID`, `find_loader_and_version`, `TYPE_VERSION_MISMATCH` when the blob was cooked with another
+   version of the type, `load_cpu`) and pushes a `load_completion {slotIndex, generation, header,
    dependencies, output}` to the `completion_queue`.
 2. **Drain completions**: one mutex-guarded vector swapped out once. Every scheduled job produces exactly one
    completion and `drain_completions()` alone decrements `jobsInFlight`, whatever became of the slot; a
@@ -269,7 +288,12 @@ with the current `frameIndex`, queue `LOADED` or `RELOADED`. A reload that fails
 `dependencyIds` from the published `dependencyHandles`, so `stats().bytesResident` and the dependency list keep
 describing the payload that is still published. The retire pass destroys
 entries with `retireFrame + RETIRE_FRAMES <= frameIndex`, so a pointer from `get()` is valid until the end of
-the next frame and the test with `counted_asset` pins the exact frame.
+the next frame and the test with `counted_asset` pins the exact frame. The one exception is a type being
+unregistered: each `retired_payload` records its type, and `unregister_type`'s `onUnregistering` hook calls
+`release_retired(type)`, which frees that type's retired payloads at once. Their deleter is code of the module that
+registered the type, and the module may close its binary right after the call; a pointer to such a payload is
+usable only by code that knows the type, and that code goes with the module. Retired payloads of other types keep
+their `RETIRE_FRAMES`, and retired payloads never count as in use, so they cannot veto an unload.
 
 `collect()` loops until no change: every `LOADED` slot with `strongRefs == 0` and not `pinned` gets
 `object = nullptr`, `version++`, `UNLOADED`, its payload retired, its dependency handles released (which can
@@ -288,7 +312,9 @@ and continues in Distribution.
 ### Hot reload and the watcher job
 
 `polling_file_watcher::poll()` schedules one stat pass on the job system when `interval` has elapsed since the
-last pass started (interval 0 means every poll) and applies the previous pass's table: a path whose
+last pass started (interval 0 means every poll) and applies the previous pass's table. The pass is a `LOW` job:
+it stats every file under the roots, and a main-thread wait for a frame's stage never runs an unrelated `LOW` job.
+In the table, a path whose
 `(size, writeTime)` differs from the snapshot is moved to `mPending`; it is reported `MODIFIED` / `ADDED` only
 when the **next** pass sees the same pending value (one stable interval of debounce), and a pending value that
 changes again restarts the wait. Removals go through `mPendingRemoval` the same way, and a change reverted
@@ -355,12 +381,13 @@ cases that shape the code:
 
 ### Open items
 
-Native OS watchers behind `file_watcher` (for projects above ~50k files); zero-copy payload aliasing and
-memory-mapped packs; LRU eviction (today `collect()` is explicit); stripping database, importer and cooker
-sources from Distribution builds; streaming loads; several packs per export; the editor commands
-"regenerate uuid" / "repair meta" over the functions this module exposes. The integration suites are implemented in `tests/integration/test_assets_renderer_headless.cpp`,
-`tests/integration/test_assets_scene.cpp`; the benchmarks `bench_asset_ref_get`, `bench_asset_load` and
-`bench_pack_lookup` are still owed (`tests/benchmarks/` has no assets scenario yet).
+Native OS watchers behind `file_watcher` (for projects above ~50k files); zero-copy payload aliasing and memory-mapped
+packs; LRU eviction (today `collect()` is explicit); stripping database, importer and cooker sources from Distribution
+builds; streaming loads; several packs per export; the editor commands "regenerate uuid" / "repair meta" over the
+functions this module exposes. The integration suites are implemented in
+`tests/integration/test_assets_renderer_headless.cpp`, `tests/integration/test_assets_scene.cpp`; the benchmarks
+`bench_asset_ref_get`, `bench_asset_load` and `bench_pack_lookup` are still owed (`tests/benchmarks/` has no assets
+scenario yet).
 
 ### Related
 
@@ -385,14 +412,17 @@ One rule: every mutating call on `asset_manager`, `asset_database`, `hot_reload_
 | completion vector | one `std::mutex`, swapped once per `update()` |
 | source list | `std::shared_mutex` held shared for the whole `asset_source::read`, exclusive by `swap_source` / `add_source`, so a source is never destroyed under a running read (a job that has not started resolves the new source) |
 | database | `std::shared_mutex`; lookups anywhere, mutations main thread; the stale check reads blob headers outside the lock |
+| asset type registry | `std::shared_mutex`; `find*` and `size()` shared from any thread, `register_type` / `unregister_type` exclusive on the main thread; the hooks run outside it; `types()`, `is_in_use` and `set_hooks` main thread only |
 | `sub_asset_table` | `std::mutex`; new uuids allocated by importer jobs, merged on the main thread |
 | watcher result table and ready list | `std::mutex`; `add_root` waits for a pass in flight |
 | `importer_registry::mImportsInFlight` | atomic; `unregister_importer` refused while non-zero |
 
 Safe from any thread: `asset_ref` copy / `get()` / `state()` / `version()`, `asset_handle` copy / move /
-destroy, `asset_type_registry::find*` and `importer_registry::find*` between registrations,
-`asset_source::read`, `asset_database` lookups, `asset_cache` reads and writes. Jobs run the blob read plus
-`load_cpu_stage`, importer `import()`, source hashing and the watcher stat pass. No `std::thread` is created
+destroy, `asset_type_registry::find*` and `size()` at any time (also while the main thread registers or removes a
+type; a `find()` pointer stays valid until its own type is unregistered), `importer_registry::find*` between
+registrations, `asset_source::read`, `asset_database` lookups, `asset_cache` reads and writes. Jobs run the blob
+read plus `load_cpu_stage`, importer `import()`, source hashing and the watcher stat pass (a `LOW` job, so a
+main-thread wait for a frame's stage never runs it). No `std::thread` is created
 here; everything goes through `core::jobs::job_system` (0 workers = inline, which most tests use).
 <!-- doc-content:threading:end -->
 
@@ -406,7 +436,7 @@ here; everything goes through `core::jobs::job_system` (0 workers = inline, whic
 | New blob provider | derive `asset_source` (`contains`, `type_of`, `find_by_path`, `read`; `read` must be thread-safe) and pass it to `swap_source` / `add_source` |
 | Native file watching | derive `file_watcher` (`add_root`, `snapshot`, `poll`); the controller only needs debounced changes |
 | Plugin modules | `importer_extension_desc` / `asset_type_extension_desc` records instantiated by the engine's assets consumer through `register_*_extension` |
-| Manager plumbing | `asset_type_registry::set_hooks` (`isInUse`, `onRegistered`, `onUnregistered`) is installed by the manager; not for general use |
+| Manager plumbing | `asset_type_registry::set_hooks` (`isInUse`, `onRegistered`, `onUnregistering`, `onUnregistered`) is installed by the manager; not for general use. `is_in_use` exposes the `isInUse` hook to the engine's assets module consumer |
 <!-- doc-content:extensions:end -->
 
 ## Testing
@@ -430,12 +460,13 @@ and `test_export_roundtrip` cover the cross-cutting topics. Everything is headle
 | File | Proves |
 |---|---|
 | `test_asset_ref`, `test_asset_handle_lifetime`, `test_asset_slot` | 24-byte layout and the reflect contract, strong count exactness, unbound behaviour, the destructor assert |
-| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager |
+| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers |
+| `test_asset_type_registry` | registration rules, stable description pointers, the refused removal, the hook order (`onUnregistering` with the description present, `onUnregistered` after it is gone, neither on a refusal), `is_in_use`, `find_loader_and_version`, hooks that look types up while the registry changes, lookups on workers while the main thread registers and removes types |
 | `test_asset_database`, `test_import_cache` | scan, duplicate policy, moves, `MISSING_SOURCE`, refused uuid change (and the re-created and moved-here exceptions, with the WARN for a lost meta), CSR graphs, a 200-member Tarjan component, side files, snapshot round trip and a forged record count, parallel import of 1,000 sources equal to serial byte for byte, staleness on each input, dropped sub-assets, a source rewritten mid-import, unwritable metas, paths leaving the mount |
 | `test_asset_cache`, `test_cooked_blob` | path layout, `is_valid` per field, truncation, flipped bytes, mislabelled uuid, the wrap-around regressions, the owning parse overload |
 | `test_file_watcher`, `test_hot_reload` | debounce, temporaries, `add_root` during a pass, one WARN for a failing pass; leaf / flagged / unflagged propagation, settings and importer changes (a same-version switch through `write_meta()` too), no second import for a database-written meta, side files (including one missing at import), removal and return, deferral while in flight, `CACHE_MISS` self-heal and no retry loop after a failed repair |
 | `test_asset_source`, `test_asset_pack`, `test_asset_cooker`, `test_export_roundtrip` | the source contract over all four sources, `swap_source` under a parked read, pack validation and dedup, closure rules (a dependency swapped or deleted before the cook), all-or-nothing, byte-identical cooks, pack loads equal to cache loads |
-| `test_asset_extension_desc`, `test_binary_asset`, `test_asset_type_registry`, `test_asset_importer`, `test_asset_loader`, `test_asset_meta`, `test_asset_payload`, `test_asset_types`, `test_assets_error` | the remaining headers |
+| `test_asset_extension_desc`, `test_binary_asset`, `test_asset_importer`, `test_asset_loader`, `test_asset_meta`, `test_asset_payload`, `test_asset_types`, `test_assets_error` | the remaining headers |
 <!-- doc-content:testing:end -->
 
 <!-- doc-legacy-anchors:start -->

@@ -126,8 +126,9 @@ a self-test in `tests/support/tests/` (`conjure_support_tests`, label `support`)
 | `conjure/testing/assert_capture.h` | `expect_assert`: `count()`, `failures()` (span of `asserted_failure`, at most `CAPACITY = 8`), `last_message()`, `reset()`; `CONJURE_CHECK_ASSERTS(statement)` | code that must assert; scopes nest, record asserts from helper threads, and never allocate |
 | `conjure/testing/memory_guard.h` | `memory_guard`: `check()`, `reset_baseline()`, `live_delta()`, `baseline()` | leak detection: the destructor fails the case when live allocations differ from the baseline |
 | `conjure/testing/allocation_scope.h` | `allocation_scope`: `allocation_count()`, `free_count()`, `allocated_bytes()`, `reset()`; `CONJURE_CHECK_NO_ALLOCATIONS(statement)` | allocation gates on hot paths (`parallel_for` dispatch, `slot_map` lookup) |
-| `conjure/testing/temp_directory.h` | `temp_directory` (optional name prefix): `path()`, `file(name)`, `write_text(name, text) -> result<void>`, `write_file(path, contents)` | the only place tests may do file I/O; unique per instance under `environment().temporaryRoot`, removed on destruction |
+| `conjure/testing/temp_directory.h` | `temp_directory` (optional name prefix): `path()`, `file(name)`, `write_text(name, text) -> result<void>`, `write_file(path, contents)`; `leaked_library_directory`: `path()` | `temp_directory` is the only place tests may do file I/O; unique per instance under `environment().temporaryRoot`, removed on destruction. `leaked_library_directory` is its counterpart for a shared library a case leaves mapped until the process exits (`core::dynamic_library::leak()`, or the binary of a module that faulted): a fresh `p<process id>_<8 hex digits>` directory under `<temporary root>/leaked_libraries/`. Windows cannot delete a mapped file, so there the destructor's removal may fail and stays silent, and construction first removes what other processes left in `leaked_libraries/` (a library a live process maps is locked and stays); a case that uses it therefore must not run in parallel copies of one test program. Elsewhere the destructor removes the directory |
 | `conjure/testing/test_assets.h` | `repo_asset(relativePath)`, `downloaded_asset(relativePath)` | fixtures under `tests/assets` (always present) and `tests/.downloaded` (behind `precondition::DOWNLOADED_ASSETS`) |
+| `conjure/testing/truetype_builder.h` | `make_ligature_font(options)` with `ligature_font_options` (`withGsub`, `gsub`, `calt`, `withGdef`, `extraGlyphs`, `extraGlyphsInked`, `tildeGlyph`, `equalGlyphArrayDelta`, `zeroSearchFields`, `outlineGlyphs`, `kernPairs`); `ligature_glyph`, `glyph_id`, `outline_glyph`, `outline_glyph_id`, `LIGATURE_FONT_UNITS_PER_EM`, `LIGATURE_FONT_CELL`, `LIGATURE_FONT_CHARACTERS`, `set_glyph_box`; the table builders `coverage_format1`/`2`, `single_format1`/`2`, `single_format1_range`, `chain_format1`/`2`/`3`, `ligature_subtable`, `build_gsub`, `build_gdef`, `make_standard_calt`, `build_chained_generations_gsub`; `kern_pair`, `build_kern`, `standard_kern_pairs` | a hand-built TrueType font, written from the public OpenType specification, whose every rule a test knows, so the text module's tests and the widget kit's typography tests need no downloaded font. It has the tables ImGui's rasteriser and the kit's font loader read (`cmap`, `glyf`, `head`, `hhea`, `hmtx`, `loca`, `maxp`) plus `GDEF` and `GSUB`: box glyphs one 600-unit cell wide, a spacer, three ligature glyphs, a glyph two cells wide and a combining mark. Outline glyphs (a ring whose inner contour is a hole, and a triangle) and a `kern` table are opt-in, so the default font keeps its bytes. The builders compose other tables, damaged ones included |
 
 ### Null pointers
 
@@ -155,8 +156,11 @@ leaves doctest's assertions without a `try`/`catch`.
 
 `tests/support/engine/` builds `conjure_test_support_engine` (`conjure::test_support_engine`; the `_shared`
 twin for `LINK_ENGINE_SHARED` executables) on top of the core library and `conjure::engine`, with the optional
-renderer, physics, audio and scripting libraries when they are compiled. In a tree with ImGui (an editor build) it
-also takes ImGui's include directories and definitions, never its code, for `soft_raster`. Where the editor core is
+renderer, physics, audio and scripting libraries when they are compiled. `soft_raster`'s core builds in every tree.
+In a tree with ImGui (an editor build) the library also compiles `soft_raster`'s ImGui entry
+(`soft_raster_imgui.cpp`), takes ImGui's include directories and definitions for it, never its code, and defines
+`CONJURE_TESTING_SOFT_RASTER_IMGUI=1` publicly: `soft_raster.h` declares the entry only under that switch, so a tree
+without ImGui refuses a call at compile time instead of at link time. Where the editor core is
 built, the static library (not the `_shared` twin, whose executables have the editor core inside `conjure_shared`)
 also compiles `stress_sample` and links `conjure::editor_core`. Where the bindings are built, both variants compile
 `binding_exclusions` (`conjure_shared` holds the bindings too). Headers are under
@@ -172,9 +176,45 @@ also compiles `stress_sample` and links `conjure::editor_core`. Where the bindin
 | `conjure/testing/sample_project.h` | `sample_stage_options`, `stage_sample_project`, `downloaded_asset_project_options`, `stage_downloaded_asset_project`, the constants `SAMPLE_DOWNLOADED_ASSETS_FILE`, `SAMPLE_PLUGIN_FOLDER`, `SAMPLE_MANAGED_FOLDER` and `DOWNLOADED_PROJECT_ASSETS_ROOT` | copying a sample, or the smallest project one downloaded asset imports in, into a scratch folder before a test opens it ([Staging a sample project](#staging-a-sample-project)) |
 | `conjure/testing/stress_sample.h` | the sample's names and counts (`STRESS_SAMPLE_COMMAND_FILE`, `STRESS_SAMPLE_SCENE_FILE`, `STRESS_SAMPLE_GENERATED_SCENES`, `STRESS_SAMPLE_MESH_META_FILE`, `STRESS_SAMPLE_MESH_SUB_ASSET`, `STRESS_SAMPLE_GRID_SIDE`, `STRESS_SAMPLE_BOX_COUNT`, `STRESS_SAMPLE_ENTITY_COUNT`, `STRESS_SAMPLE_BODY_COUNT`), `HEADLESS_EDITOR_REPLY_TIMEOUT_SECONDS` (30 s), `MISSING_DOTNET_EXECUTABLE`, `stress_sample_replay`, `headless_editor_options`, `stress_sample_mesh_id`, `stage_stress_sample`, `replay_stress_sample` | staging `samples/stress_test`, replaying its command file through an in-process headless editor over the copy and then booting the scene the replay saved, as `integration.stress_sample` and `benchmark.engine.full_frame_10k_stress_sample` do; `headless_editor_options` (headless, no protocol server, the engine at `WARN`, a scratch user configuration folder, the 30 s asynchronous-reply timeout, the project trusted for that editor only) serves any test's in-process headless editor; built only where `conjure::editor_core` exists, and only in the static library |
 | `conjure/testing/golden_image.h` | `golden_options`, `golden_result`, `golden_reference_format`, `golden_image::render_headless`, `render_offscreen`, `platform_backend_name`, `compare`, `compare_images`, `make_diff`, `reference_path`, `output_directory` | the golden-image scenarios. `render_headless` renders a scene through a `headless_engine` on the software adapter of the backend `backendName` names (`"d3d12"`, WARP, or `"vulkan"`; `platform_backend_name()` is the platform's) into a `width` x `height` off-screen target, steps `settleFrames` frames at 1/60 s and reads the picture back; it refuses a bad size, any other backend name and, without `projectDirectory`, a scene path that is not absolute before it builds a fixture, and returns `INVALID_STATE` when no camera drew a view. `render_offscreen` is the same behind `CONJURE_TEST_GOLDEN_IMAGES`. References are `reference/<scene>/<backend>.jxl`, lossless JPEG XL tagged sRGB that the renderer module reads and writes (`.png` with `referenceFormat` `PNG`); update mode writes in the reference's format, and `actual.png` and `diff.png` stay PNG. The default limits let up to 0.5 % of the pixels be wholly wrong (a 33x33 block at 640x360), so review the reference images of a PR, which is the guard against a small missing object |
-| `conjure/testing/soft_raster.h` | `soft_raster` (`add_texture`, `clear`, `draw`, `pixels`, `pixel`, `width`, `height`, `pixel_hash`, `to_image`, `write_png`), `raster_texture`, `raster_stats` (`outOfRangeTriangles` among its counters) | rasterising ImGui's `ImDrawData` on the CPU into the same bytes on every compiler and platform (integer pipeline after one rounding to 8 sub-pixel bits, top-left fill rule, the renderer backend's scissor arithmetic), for the [widget kit goldens](#widget-kit-goldens) and the painter's pixel-coverage cases; built only in a tree with ImGui, and the header itself includes no ImGui |
+| `conjure/testing/raster_draw_list.h` | `raster_draw_list` (`vertices`, `indices`, `commands`), `raster_vertex` (`x`, `y`, `u`, `v`, `colour`), `raster_command` (`clip`, `texture`, `vertexOffset`, `firstIndex`, `indexCount`, `edgeGain`, `material`), `raster_clip`, `raster_material` (`SOLID`, `TEXTURE`, `COVERAGE`, `SDF`), `pack_raster_colour`, `sdf_target_pixels_per_bake_pixel`, `sdf_edge_gain` | the input of `soft_raster`'s core, with no ImGui type: triangles in target pixels, drawn three indices at a time from each command's `firstIndex`, every index counted from its `vertexOffset`, under the command's scissor, texture and material. Colours are straight-alpha RGBA8, red in the low byte (`pack_raster_colour`); texture coordinates are fractions of the texture. `SOLID` draws the vertex colour and reads no texture, `TEXTURE` multiplies it by an RGBA8 texel, `COVERAGE` multiplies its alpha by a one-byte coverage texel (`raster_texture_format::R8`), and `SDF` multiplies its alpha by the coverage of a one-byte signed distance field, `saturate(0.5 + (s - 128) * edgeGain)`, with `edgeGain` from `sdf_edge_gain` |
+| `conjure/testing/soft_raster.h` | `soft_raster` (`add_texture`, `clear`, `draw`, `pixels`, `pixel`, `width`, `height`, `pixel_hash`, `to_image`, `write_png`), `raster_texture` (`format`: `raster_texture_format::RGBA8` or `raster_texture_format::R8`), `raster_stats` (`outOfRangeTriangles` and `rejectedCommands` among its counters) | rasterising draw lists on the CPU into the same bytes on every compiler and platform (integer pipeline after one rounding to 8 sub-pixel bits, top-left fill rule, the renderer backend's scissor arithmetic), for the [widget kit goldens](#widget-kit-goldens) and the painter's pixel-coverage cases. The core, `draw(const raster_draw_list &)`, builds in every tree; a command whose indices leave the list, or an `SDF` command whose edge gain is not finite, is negative or is 2^20 or more, is not drawn and counts in `rejectedCommands`. `draw(const ImDrawData &)` is an adapter that maps ImGui's vertices and clip rectangles through `DisplayPos` and `FramebufferScale` into target pixels and draws them through the core, skipping and counting draw callbacks; it exists only where ImGui does (above), and the header itself includes no ImGui |
 | `conjure/testing/binding_exclusions.h` | `binding_exclusion` (`id`, `function`, `reason`), `binding_exclusion_list` (`exclusions`, `problems`, `valid()`), `read_binding_exclusions(root)`, `load_binding_exclusions(path)` | the rules of `tests/binding_exclusions.json` in one place for the two tests that apply them, `bindings.call_counters` (offline) and the `feature_test` scene run: `schema` 1, an `exclusions` array, every `function` a native entry named once, every `reason` non-empty and on one line. Each broken rule is one message in `problems` and its entry is left out of `exclusions`; loading fails only for a file that cannot be read or is not JSON. Self-test: `tests/support/tests/engine/test_binding_exclusions.cpp`; built only where `conjure::bindings` exists |
 | `conjure/testing/log_category.h` | `LOG_TESTING` | the library's own messages |
+
+A draw list for `soft_raster`'s core is built by hand, as its self-test
+(`tests/support/tests/engine/test_soft_raster.cpp`) builds them; this one draws a single red triangle on black:
+
+```cpp
+#include "conjure/testing/doctest.h"
+#include "conjure/testing/raster_draw_list.h"
+#include "conjure/testing/soft_raster.h"
+
+using namespace conjure;
+using namespace conjure::testing;
+
+TEST_CASE("soft_raster - a SOLID triangle draws its vertex colour") {
+    constexpr u32 RED_VERTEX = pack_raster_colour(255, 0, 0, 255);
+    raster_draw_list list = {};
+    list.vertices.push_back(raster_vertex{0.0f, 0.0f, 0.0f, 0.0f, RED_VERTEX});
+    list.vertices.push_back(raster_vertex{16.0f, 0.0f, 0.0f, 0.0f, RED_VERTEX});
+    list.vertices.push_back(raster_vertex{0.0f, 16.0f, 0.0f, 0.0f, RED_VERTEX});
+    list.indices = {0, 1, 2};
+    list.commands.push_back(raster_command{
+      .clip = {0.0f, 0.0f, 32.0f, 32.0f},
+      .texture = 0,
+      .vertexOffset = 0,
+      .firstIndex = 0,
+      .indexCount = 3,
+      .edgeGain = 0.0f,
+      .material = raster_material::SOLID
+    });
+
+    soft_raster raster(32, 32);
+    raster.clear({0, 0, 0, 255});
+    CHECK(raster.draw(list).triangles == 1);
+    CHECK(raster.pixel(2, 2) == core::rgba8{255, 0, 0, 255});
+}
+```
 
 > [!WARNING]
 > `memory_guard` sees doctest's own bookkeeping. Create the guard after the `SUBCASE` selection (or call

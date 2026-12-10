@@ -27,6 +27,12 @@ both matrices, what each job proves, the sanitizer settings, and how to reproduc
 - `CONJURE_TEST_ALLOWED_SKIPS: golden` at workflow level: the only label a pull request may skip wholesale; the
   case-name tags a leg may skip (`skip-tags` in the matrix) are `window`, `downloaded` and `audio_device` on
   every leg plus `gpu` on the Linux legs (section 3, "Check skips").
+- `DOTNET_CLI_TELEMETRY_OPTOUT: "1"` and `DOTNET_NOLOGO: "1"` at workflow level (nightly too): every dotnet command
+  of every step (`dotnet format`, the `actions/setup-dotnet` step, the dotnet commands the tests start) sends no
+  .NET CLI usage data and prints no first-run banner. The build sets the same two variables on its own dotnet
+  commands ([The .NET SDK](building-and-configuration.md#the-net-sdk)), and
+  [`check_dotnet_telemetry.py`](#repository-checks) fails `style-and-headers` when a workflow that runs dotnet
+  lacks them.
 - No secrets or deployments; JUnit reports and `test_output` are uploaded as artefacts when a leg fails.
 
 Every job runs on one of two self-hosted runners that share one PC; no job uses a GitHub-hosted runner.
@@ -50,7 +56,7 @@ runner exists.
 | `windows-msvc-dev` | Windows | `windows-msvc-dev` | yes, plus the kit goldens and the export smoke | the optimised Development configuration: nothing depends on unoptimised code order or uninitialised memory that Debug hides; `conjure_editor --headless --trust-project --export` of a copy of `samples/feature_test` booted by `conjure_runtime --headless --scripting --frames 120`, which runs the sample's exported scripts on the CLR |
 | `linux-gcc-debug` | Linux | `linux-gcc-debug` | yes | GCC with `-Wall -Wextra -Wpedantic ... -Werror`, libstdc++, POSIX backends (`*_posix.cpp`) |
 | `linux-clang-sanitize` | Linux | `linux-clang-sanitize` with `-DCONJURE_WITH_SCRIPTING=OFF` | yes | Clang with AddressSanitizer and UndefinedBehaviorSanitizer; leak detection on; any report fails the test; scripting is off because CoreCLR is not sanitizer-clean; the Vulkan loader sees lavapipe only (section 4) |
-| `style-and-headers` | Windows | `windows-msvc-debug` (header check only) | no | `check_style.py --tests-mirror-headers`, the tests of the Distribution path check (`tools/tests/test_check_distribution_paths.py`), `check_exports.py` and its self-test, the `check_distribution_symbols.py` and `ctest_check_skips.py` self-tests, `check_docs.py` with the documentation tool suites, `regenerate_docs.py --check` and `mkdocs build --strict`, the `conjure_header_check` target, `dotnet format --verify-no-changes` on the three managed projects (blocking; the last step, run after a failed step too) |
+| `style-and-headers` | Windows | `windows-msvc-debug` (header check only) | no | `check_style.py --tests-mirror-headers`, the tests of the Distribution path check (`tools/tests/test_check_distribution_paths.py`), `check_exports.py` and its self-test, the `check_distribution_symbols.py` and `ctest_check_skips.py` self-tests, `check_dotnet_telemetry.py` and `check_portability.py` with their self-tests ([Repository checks](#repository-checks)), `check_docs.py` with the documentation tool suites, `regenerate_docs.py --check` and `mkdocs build --strict`, the `conjure_header_check` target, `dotnet format --verify-no-changes` on the three managed projects (blocking; the last step, run after a failed step too) |
 
 The Windows legs and `linux-gcc-debug` require scripting (`requires-scripting: true` in the matrix). A configure
 that finds no .NET host pack only warns and turns scripting and the managed build off, and the `[dotnet]` cases are
@@ -91,6 +97,37 @@ so they need no GPU; the test presets leave their label, `kit_visual`, out by na
 a step of their own, "Kit goldens", after the downloaded-asset and process tests. Their references were made with
 MSVC, so the Linux legs and the nightly runs leave them out. The step's JUnit report joins the skip check and the
 uploaded reports ([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens)).
+
+### Repository checks
+
+Two checks of the "Tool self-tests" step of `style-and-headers` read the repository, not a build. Each runs as
+`python -I tools/<check>.py` and again with `--self-test` (the cases in `tools/tests/`), prints one finding per line
+and exits with 1 when it reports any.
+
+`tools/check_dotnet_telemetry.py` keeps the .NET CLI from sending usage data from a build or a runner:
+
+- In every tracked `CMakeLists.txt` and `*.cmake`, a `COMMAND` whose program is dotnet (`${CONJURE_DOTNET_EXECUTABLE}`,
+  any other `${..._DOTNET_EXECUTABLE}`, a variable set from one of those, or a literal `dotnet` or `dotnet.exe`) must
+  start with `${CONJURE_DOTNET_COMMAND}` or be a `cmake -E env` that sets `DOTNET_CLI_TELEMETRY_OPTOUT=1`. Every
+  definition of the prefix must carry the opt-out ([The .NET SDK](building-and-configuration.md#the-net-sdk)).
+- Every workflow that runs dotnet (the `actions/setup-dotnet` step or a `dotnet` command in a step) sets
+  `DOTNET_CLI_TELEMETRY_OPTOUT` to `1` in its workflow-level `env`, and no job or step sets it to anything else.
+- Comments, quoted text and bracket arguments that only mention dotnet are not commands and are not reported.
+
+`tools/check_portability.py` holds the code a Distribution build ships (`engine/src`, `engine/include` and
+`runtime/src` without the editor, and the shipped C# of `Conjure.Managed` and `Conjure.Bootstrap`) to the
+repository's console-portability rules. Its data lives in `tools/portability/`:
+
+| File | Holds | The check fails when |
+|---|---|---|
+| `runtime_components.json` | the allowlist of components a Distribution build may load at run time: each one's loading sites, identity and libraries | code calls the operating system's loader outside the `core::dynamic_library` backends; a `dynamic_library::load` is not a listed site or does not ask `runtime_loading::admit` for its component first; a library's own loading entry point (such as `glfwInit` or `ma_context_init`) is called outside its listed startup files; the shipped C# loads assemblies or native libraries outside the files the C# runtime entry lists; shipped code calls `runtime_loading::set_enforced`; a listed site no longer exists; a `runtime_component` has no entry; a dependency `third_party/` fetches is not classified as loading code or not; or the allowlist table of the contributor conventions does not name the same entries and libraries |
+| `existing_violations.json` | per file, the count of lines of existing code that break the other rules: file IO outside `core/vfs`, `platform` and the platform backends (`*_windows`, `*_posix` and the like), operating-system headers outside `platform`, `core/system`, `core/vfs` and those backends, graphics-API headers outside `rhi`; and the engine modules without a memory budget | a count grows, a file that is not listed breaks a rule, or a listed count is higher than the code ("stale: lower it"), so the list only shrinks |
+| `memory_budgets.json` | one row per engine module (the editor aside), with its budget or none | an engine module has no row, or a module listed as unbudgeted now has a budget |
+
+The allowlist has no exceptions: a new runtime-loaded component joins it, and the conventions' table, by review. After
+a change removes existing violations, `python -I tools/check_portability.py --write-existing` rewrites
+`existing_violations.json` from the tree; review its diff, which must only shrink. At run time the gate itself is
+`conjure/core/runtime_loading.h` ([runtime_loading.h](../engine/core/runtime-loading.md)).
 
 <a id="3-steps-of-every-job"></a>
 
@@ -169,7 +206,7 @@ nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_de
    | `windows-msvc-dev` | `python tools/build.py --preset windows-msvc-dev --clean --test` |
    | `linux-gcc-debug` | `python tools/build.py --preset linux-gcc-debug --clean --test` |
    | `linux-clang-sanitize` | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 python tools/build.py --preset linux-clang-sanitize --clean --test -- -DCONJURE_WITH_SCRIPTING=OFF` |
-   | `style-and-headers` | `python tools/check_style.py --tests-mirror-headers && python tools/check_exports.py && python tools/check_docs.py && python tools/docs.py build`, then `dotnet format --verify-no-changes managed/<project>/<project>.csproj` for `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts` |
+   | `style-and-headers` | `python tools/check_style.py --tests-mirror-headers && python tools/check_exports.py && python -I tools/check_dotnet_telemetry.py && python -I tools/check_portability.py && python tools/check_docs.py && python tools/docs.py build`, then `dotnet format --verify-no-changes managed/<project>/<project>.csproj` for `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts` |
    | nightly `distribution-export` | `python tools/build.py --preset windows-msvc-dist --clean --test` (the unit suite without asserts), then `python tools/check_distribution_symbols.py --build-dir build/windows-msvc-dist` |
 
    Compilers on the runners: MSVC on the Windows runner, set up by `ilammy/msvc-dev-cmd`; the GCC (`g++`) and
@@ -271,7 +308,8 @@ The configure presets no workflow uses are for local work only: `windows-msvc-as
 
 - Architecture: build and configuration matrix
 - `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `CMakePresets.json`, `cmake/ConjureSanitizers.cmake`,
-  `tools/ctest_check_skips.py`, `tools/check_distribution_symbols.py`
+  `tools/ctest_check_skips.py`, `tools/check_distribution_symbols.py`, `tools/check_dotnet_telemetry.py`,
+  `tools/check_portability.py`, `tools/portability/`
 - [Setup and First Run](../getting-started/setup-and-first-run.md), [Testing and Benchmarks](testing-and-benchmarks.md), [Building and Configuration](building-and-configuration.md)
 
 <a id="contents"></a>

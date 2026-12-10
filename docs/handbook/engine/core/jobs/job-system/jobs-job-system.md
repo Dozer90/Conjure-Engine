@@ -162,6 +162,15 @@ class CONJURE_API job_system
     <a href="../job-system.html#symbol-jobs-detail-range-invoke-fn">detail::range_invoke_fn</a> invoke,
     <span class="k">const</span> <span class="k">void</span> *context);</code></pre></div>
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+`wait()` reads two things once on entry: whether the calling thread is one of this system's workers, and the
+thread's helped-job depth. A thread outside the pool takes no `LOW` job that belongs to another counter, and a
+thread already `JOB_HELP_DEPTH_LIMIT` helped jobs deep takes only its own counter's queued jobs, newest first. A
+waiter that finds nothing it may run sleeps until the next push changes the system's push generation, not until
+the queue is non-empty, so it stays off the queue lock while the queue holds only jobs it must not take.
+`wait_idle()` and `stop()` keep running every queued job. The search, the removal from the middle of a lane and
+the cost are described in
+[what a waiting thread helps with](../job-system.md#what-a-waiting-thread-helps-with).
 <!-- doc-content:notes:end -->

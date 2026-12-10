@@ -223,7 +223,10 @@ Attach script and Create prefab act on the entity that was primary as they opene
 they say "The entity is gone: select another one." Compile scripts and Create prefab wait for their answers through
 two `support::tracked_command`s, which `poll_script_requests` takes once per frame, before the dialogs draw:
 
-- Compile scripts: success sends `script.reload` when a scripting runtime exists. A `COMPILE_FAILED` whose
+- Compile scripts: success sends `script.reload` with no assembly when a scripting runtime exists, so the running
+  scripts become the build just made (`scripts/bin/<configuration>/Game.dll`); a failed reload is a message. When
+  `project.json`'s `scripting.assembly` names another file, the reload logs a WARN naming both paths, because the
+  build never writes that file and the next start loads it, not this build. A `COMPILE_FAILED` whose
   diagnostics hold at least one error opens Script errors. Any other failure, warnings alone or no diagnostics
   included, is a message with the command's text, and `CANCELLED` (the engine went away) shows nothing.
 - Create prefab: Create is disabled while the request waits. While the dialog is up, a refusal (at dispatch, or
@@ -232,7 +235,8 @@ two `support::tracked_command`s, which `poll_script_requests` takes once per fra
 - What an answer opens (a message or Script errors) waits while another workspace dialog, Save scene as, or the
   trust question is up, and they open one at a time.
 
-**Unsaved changes.** While the open scene has unsaved changes (`editor_context::scene_dirty`), the title area shows
+**Unsaved changes.** While the open scene has unsaved changes (`editor_context::scene_dirty`, set by the rule in
+[Scene dirty state](editor.md#scene-dirty-state)), the title area shows
 a 7 px dot in the play tone after the scene's name, with the tooltip "Unsaved changes" and no text beside it
 (`TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator: the status bar does not show the scene.
 Opening a project or a scene, New scene, Quit and closing the window ask first while the scene has unsaved changes:

@@ -40,12 +40,27 @@ kind: header
 
 <p>Builds a description from the loader&#x27;s type and the traits name; the id comes from the name.</p>
 
-<!-- doc-content:notes:start -->
+## Implementation Notes
 
+<!-- doc-content:notes:start -->
+`unregister_type` runs in a fixed order. It refuses with `INVALID_STATE` while the `isInUse` hook reports a loaded or
+in-flight asset of the type, the same answer `is_in_use(id)` gives the engine's assets module consumer, which refuses a
+module unload with `IN_USE` before it unregisters anything. Then `onUnregistering` runs with the description still
+registered: the manager frees the type's retired payloads there, the one exception to `RETIRE_FRAMES`, because their
+deleter is code of the module that registered the type and that module may close its binary right after the call. Only
+then is the description removed under the lock and destroyed outside it, and `onUnregistered` runs. The sequence is
+described in [Type identity](../assets.md#22-type-identity) and the hooks in
+[`asset_type_registry_hooks`](asset-type-registry/asset-type-registry-hooks.md).
 <!-- doc-content:notes:end -->
 
 <!-- doc-content:threading:start -->
-
+Lookups anywhere, changes on the main thread. One `std::shared_mutex` guards the description list, the `types()`
+view and the id index: `find`, `find_loader`, `find_loader_and_version` and `size()` take it shared and are safe
+from any thread at any time, and `register_type` and `unregister_type` (main thread only, asserted) take it
+exclusively around the change. A load reads its loader and version through `find_loader_and_version`, under one
+lock, so the pair always comes from one registration. `types()` is main thread only (asserted), because no lock
+can cover a span after it is returned; `set_hooks` and `is_in_use` are main thread only too. The hooks run outside
+the lock. Loads start only on the main thread, so none can start between the in-use check and the removal.
 <!-- doc-content:threading:end -->
 
 <!-- doc-content:extensions:start -->

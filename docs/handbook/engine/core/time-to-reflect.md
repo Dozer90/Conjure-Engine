@@ -65,7 +65,7 @@ Purpose: the engine's threading primitives, and the only area that creates `std:
 
 | Header | Contents |
 |---|---|
-| `conjure/core/jobs/job_system.h` | `job_priority {HIGH, NORMAL, LOW}`, `job_system_desc {workerCount, maxQueuedJobs, threadNamePrefix}`, `job_system_stats`, `job_system`: `start`, `stop`, `is_running`, `worker_count`, `schedule(fn)` / `schedule(span)`, `wait`, `wait_idle`, `parallel_for(count, grain, body)` / `parallel_for(count, body)`, static `thread_index()`, `current()`, `stats()` |
+| `conjure/core/jobs/job_system.h` | `job_priority {HIGH, NORMAL, LOW}`, `job_system_desc {workerCount, maxQueuedJobs, threadNamePrefix}`, `job_system_stats`, `job_system`: `start`, `stop`, `is_running`, `worker_count`, `schedule(fn)` / `schedule(span)`, `wait`, `wait_idle`, `parallel_for(count, grain, body)` / `parallel_for(count, body)`, static `thread_index()`, `current()`, `stats()`; `JOB_HELP_DEPTH_LIMIT = 16` |
 | `conjure/core/jobs/job_handle.h` | `job_handle`: shared 64-bit completion counter, `valid`, `is_complete`, `pending`, `reset` |
 | `conjure/core/jobs/parallel_for.h` | `default_grain`, `range_count`, `parallel_for_range`, `parallel_for_each` (any callable, no `std::function` at the call site) |
 | `conjure/core/jobs/main_thread.h` | `is_main_thread`, `set_main_thread`, `reset_main_thread`, `main_thread_id`, `post_to_main_thread`, `drain_main_thread_queue`, `main_thread_queue_size` |
@@ -96,7 +96,13 @@ Purpose: the engine's threading primitives, and the only area that creates `std:
   `schedule` returns.
 - **Waiting helps.** `wait()` and `wait_idle()` pop and execute queued jobs until the counter reaches zero and
   only then sleep on a process-wide completion monitor that is signalled only when somebody is blocked, so the
-  hot path never locks it; waiting from a worker never deadlocks, even on a single worker. `wait_idle()`
+  hot path never locks it; waiting from a worker never deadlocks, even on a single worker. `wait()` bounds what
+  it helps with: a thread outside the pool skips the `LOW` jobs it does not wait for, and a thread already
+  `JOB_HELP_DEPTH_LIMIT` (16) helped jobs deep takes only the queued jobs of its own counter, so unrelated jobs
+  cannot nest without limit. Neither bound keeps a waiter from its own jobs. Because the queue can then hold jobs
+  a waiter must not take, a waiter that found nothing sleeps until the next push changes the push generation,
+  not until the queue is non-empty; see
+  [what a waiting thread helps with](jobs/job-system.md#what-a-waiting-thread-helps-with). `wait_idle()`
   inside a job publishes the caller's own execution frames so two in-flight jobs both calling it return
   instead of waiting for each other (only a call outside every job guarantees a completely idle system).
   Finishing a job wakes the monitor when a counter or the active count reaches zero, or when the active
@@ -127,7 +133,8 @@ configure time.
 (`[parallel]`); coverage includes `wait()` from inside jobs, nested `parallel_for`, two jobs calling
 `wait_idle()` at once on 1 and 8 workers, a `wait_idle()` inside a batch job and inside a `parallel_for` range
 whose sibling of the same batch finishes after the waiter has parked, a worker of one system scheduling a batch
-into another (counted in the external statistics slot), and `stop()`/`start()` cycling under four producers.
+into another (counted in the external statistics slot), `stop()`/`start()` cycling under four producers, and
+the two helping bounds (`maxHelpDepth` against `JOB_HELP_DEPTH_LIMIT`, `LOW` jobs on threads outside the pool).
 
 ## 3. json
 
@@ -241,11 +248,18 @@ helpers (`namespace conjure::core::vfs`).
   for an on-disk path outside any root: no normalising, no root and no portable-name check; a bare file name
   is written in the working directory. Both atomic writes share one body,
   `internal::replace_native_file_durably`. `json::document::write_file` and the editor's script writes use it.
-- Replacing is not writing through. On POSIX the file at the path afterwards is a new one with mode 0666 less
-  the umask: a read-only file in a writable folder is replaced, and the old file's custom mode, access control
-  lists, extended attributes and hard links are not kept (a symbolic link at the path becomes a regular file).
-  On Windows a file with the read-only attribute, or one another program holds open without sharing deletion,
-  is not replaced (`IO_FAILURE`), and the new file takes the access control list the folder hands down.
+- Replacing is not writing through. A read-only file is not replaced on any platform: every atomic write
+  (`write_file_atomic`, `write_native_file_atomic`, `write_private_file`) and a native `rename` onto an existing
+  file go through `internal::replace_file`, which checks the target first and refuses a read-only file with
+  `IO_FAILURE` naming it, both files left as they were. Windows counts the read-only attribute, which its rename
+  refuses anyway; POSIX counts a regular file whose mode has no write bit for anyone, whoever the process runs
+  as, because `rename(2)` asks only for a writable folder and root passes every access check, so the mode bits
+  decide, not `access(2)`. The check and the rename are two steps, so a mode changed between them is not seen.
+  Otherwise, on POSIX the file at the path afterwards is a new one with mode 0666 less the umask, and the old
+  file's custom mode, access control lists, extended attributes and hard links are not kept (a symbolic link at
+  the path is not inspected and becomes a regular file). On Windows a file another program holds open without
+  sharing deletion is not replaced either (`IO_FAILURE`), and the new file takes the access control list the
+  folder hands down.
 - Recursive `enumerate` and `remove_all` start their walk from the
   extended-length form on Windows, so an entry nested past the classic path limit below a short root is still
   reached; write times convert without reading a clock, so an unchanged file always reports the same value.
@@ -254,12 +268,21 @@ helpers (`namespace conjure::core::vfs`).
 - The mount table validates schemes, accepts `assets` and `assets://` interchangeably, refuses to mount itself
   (directly or through other tables) and moves files across backends by copy-and-remove. `rename` first
   follows both URIs through nested tables to the backends that store them, so one backend reached by two
-  routes gets a real rename. The move keeps the rename contract against those backends and in the order of a
-  backend's own rename (an escape or a read-only backend at either end, a backend root at either end and a
-  destination name that is not portable are refused before either file is looked up; then a missing source, a
-  directory at the destination and a missing destination parent, all before anything is copied), writes the
-  copy atomically and removes a new copy again when the source cannot
-  be removed. Engine mounts: `project://`, `assets://`, `engine://`, `cooked://`, `modules://<name>/`.
+  routes gets a real rename. Two `native_file_system` backends whose roots nest (the engine mounts `project://`
+  at the project and `assets://` at its assets folder) are one storage too: after the escape, read-only, root and
+  destination-name checks at both ends, `rename` places the inner root under the outer one (`root_offset_below`:
+  lexically, then by `std::filesystem::equivalent` up the inner root's ancestors) and makes one `rename` on the
+  outer backend with both paths relative to its root. A file renamed onto its own other name is therefore kept
+  (copy-and-remove would delete it), a respelling changes only the case, and a directory moves; the outer
+  backend's errors name its own paths, not the URIs. When that rename fails with `IO_FAILURE` (a link takes the
+  inner root onto another volume), the call falls back to copy-and-remove. Native roots that do not nest but
+  meet on disk still copy, except onto the source's own directory entry (`is_same_native_entry`), which is
+  `UNSUPPORTED` and changes nothing. The cross-backend move keeps the rename contract against those backends
+  and in the order of a backend's own rename (an escape or a read-only backend at either end, a backend root at
+  either end and a destination name that is not portable are refused before either file is looked up; then a
+  missing source, a directory at the destination and a missing destination parent, all before anything is
+  copied), writes the copy atomically and removes a new copy again when the source cannot be removed. Engine
+  mounts: `project://`, `assets://`, `engine://`, `cooked://`, `modules://<name>/`.
 
 ### 4.3 Threading
 

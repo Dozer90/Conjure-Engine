@@ -14,7 +14,14 @@ kind: module
 | Source Folder Path | `engine/src/ui` |
 
 <!-- doc-content:purpose:start -->
-The UI module will hold the game UI runtime: documents, the presentation store, layout, input routing and focus, and painting to draw data. It depends on core, assets, platform and text, and its CMake rules refuse any link to the ECS, the scene, scripting, physics, the renderer or audio. It ships in every build.
+`conjure::ui` (target `conjure_ui`, alias `conjure::ui`) is the engine's game UI module, the library the game's
+menus, HUDs and in-world panels will be built with, apart from the editor's ImGui interface. Today it holds only its
+log category, `LOG_UI`, and the dependency rule that keeps it apart from the ECS, the scene, scripting, physics, the
+renderer and audio. No engine or editor code uses it yet. It is part of `conjure_shared` and ships in every build,
+Distribution included.
+
+This chapter is for people building the UI module or changing what it may depend on. See
+`engine/src/ui/README.md` for additional implementation notes.
 <!-- doc-content:purpose:end -->
 
 ## Dependency Graph
@@ -30,23 +37,87 @@ The UI module will hold the game UI runtime: documents, the presentation store, 
 ## Breakdown
 
 <!-- doc-content:breakdown:start -->
-Today the module holds only its log category. The runtime follows with the UI system.
+### Shape of the module
+
+`engine/src/ui/CMakeLists.txt` declares `conjure_add_module(ui ...)` with one public header, `log_category.h`, and
+one source, `log_category.cpp`, which defines `LOG_UI` under the category name `"ui"`. Its public dependencies are
+`conjure::core`, `conjure::assets`, `conjure::platform` and [`conjure::text`](text.md); no source uses more than core
+yet. There is no `CONJURE_WITH_*` option: `engine/CMakeLists.txt` lists `ui` last in `CONJURE_ENGINE_MODULES`, after
+`text`.
+
+| Header (`conjure/ui/`) | Contents | Source |
+|---|---|---|
+| `log_category.h` | `LOG_UI`, the category `"ui"` | `log_category.cpp` |
+
+### The dependency rule
+
+The module must never link `conjure_ecs`, `conjure_scene`, `conjure_scripting`, `conjure_physics`,
+`conjure_renderer` or `conjure_audio`, directly or through another library, so that the UI runtime stays usable
+without a world, a renderer or a script host. `engine/src/ui/CMakeLists.txt` states the rule with
+`conjure_forbid_dependency(conjure_ui ...)` from `cmake/ConjureDependencyRules.cmake`:
+
+- The call records the rule and defers the check to the end of the configure (`cmake_language(DEFER)` on the
+  top-level directory), when every target of the build exists, so a rule may name libraries defined later.
+- The check walks `conjure_ui`'s link graph breadth-first through `LINK_LIBRARIES` and `INTERFACE_LINK_LIBRARIES`,
+  following every target they name. ALIAS names count as the targets they alias. Generator expressions are read, not
+  evaluated: `$<LINK_ONLY:x>`, `$<BUILD_INTERFACE:x>`, `$<LINK_LIBRARY:feature,x,y>` (how `conjure_shared` links
+  every engine library whole-archive), conditions other than the literal 0 and `$<IF:...>` all name their libraries,
+  in every configuration at once.
+- The first forbidden library found fails the configure with the path that reached it:
+  `conjure_forbid_dependency: conjure_ui must not depend on <library>, but it reaches it through conjure_ui -> ... ->
+  <library>`.
+
+A forbidden name that is no target in the build (a module its `CONJURE_WITH_*` option turned off) is ignored, and so
+would be a misspelt one. `tests/ui/CMakeLists.txt` therefore calls `conjure_require_dependency_rule(conjure_ui ...)`
+with the same six names, which fails the configure unless the recorded rule forbids exactly those, in any order. A
+change to the rule changes both lists.
+
+> [!IMPORTANT]
+> Adding a library to `conjure_ui`'s dependencies that links any of the six, however indirectly, fails the
+> configure on every platform. Move the shared code below the forbidden library instead of relaxing the rule.
+
+### Related
+
+- README: `engine/src/ui/README.md`
+- 📘 API: [UI](../../api/ui/index.md)
+- 🛠 Handbook: [Text module](text.md), [Building and Configuration](../development/building-and-configuration.md)
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model
 
 <!-- doc-content:threading:start -->
-Nothing is shared yet.
+Nothing is shared yet. `LOG_UI` may be logged under from any thread.
 <!-- doc-content:threading:end -->
 
 ## Extension Points
 
 <!-- doc-content:extensions:start -->
-None yet.
+None yet. `conjure_forbid_dependency` and `conjure_require_dependency_rule` are general: another module can state a
+rule of its own the same way, with its own `conjure_require_dependency_rule` in its test directory.
 <!-- doc-content:extensions:end -->
 
 ## Testing
 
 <!-- doc-content:testing:start -->
-`tests/ui/` builds `conjure_ui_tests` (the log category) and the configure probes that hold the dependency rule.
+`tests/ui/` builds `conjure_ui_tests`: `test_log_category.cpp` checks that `LOG_UI` is registered as `ui` and that
+its messages reach the sinks under that name, and `conjure_header_check` compiles the public header on its own. The
+module's entry in `tools/portability/memory_budgets.json` allows it no allocations of its own.
+
+The dependency rule is proved by configure probes in `tests/CMakeLists.txt`, each configuring a small project of
+libraries named `probe_*` and matching its output:
+
+| Probe (`build.`) | Proves |
+|---|---|
+| `forbid_dependency_fails_configure` | a forbidden library reached through another library, by its ALIAS inside `$<LINK_ONLY:...>`, fails the configure, naming the path |
+| `forbid_dependency_whole_archive_fails_configure` | the same inside `$<LINK_LIBRARY:WHOLE_ARCHIVE,...,$<BUILD_INTERFACE:...>>` |
+| `forbid_dependency_condition_fails_configure` | the same inside a configuration condition (`$<$<CONFIG:Release>:...>`) |
+| `forbid_dependency_passes` | a library that keeps to its rule configures: a forbidden name that is no target and a `$<0:...>` link are ignored |
+| `dependency_rule_missing_fails_configure` | `conjure_require_dependency_rule` fails when no rule was stated |
+| `dependency_rule_misspelt_fails_configure` | it fails when the rule names a misspelt library |
+| `dependency_rule_matches` | it passes when the rule matches |
+
+```
+python tools/build.py --target conjure_ui_tests
+ctest --test-dir <build dir> -R "^ui\.|forbid_dependency|dependency_rule"
+```
 <!-- doc-content:testing:end -->

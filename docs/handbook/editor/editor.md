@@ -138,6 +138,34 @@ replays as an `asset.restore` while playing for that reason); otherwise it is `E
 selection): every `selection.changed` carries it through `emit_selection_changed`, the selection's `on_changed`
 handler and `play.stop` alike, and the `selection.*` answers add `entities` and `count` to it.
 
+### Scene dirty state
+
+`editor_context::scene_dirty()` is true when the open scene differs from its file; the title bar's unsaved-changes
+dot and the Save, Discard or Cancel question read it. Only a change to the scene sets it:
+
+- `command_dispatcher::conclude_mutation` sets it for every successful mutation that is neither `NO_UNDO` nor
+  `ON_DISK`. An `ON_DISK` command (`asset.*`, `script.write`, `project.set_settings` and the like) changes the
+  project's files, not the scene, so it leaves a saved scene clean. An `ASYNC` | `MUTATES` command sets it when it
+  completes, not when it is dispatched.
+- `history.undo` and `history.redo` set nothing themselves on success: each inverse or replay they dispatch goes
+  through the same rule, so undoing a scene edit dirties the scene and undoing a file command does not. A step
+  that fails part-way sets it, because the commands applied before the failure changed the scene.
+- Commands that are not undoable manage the flag themselves: `editor.batch` leaves it to its children,
+  `scene.save` clears it, `scene.save_as` clears it through `editor_context::set_scene_path`, and `scene.new`,
+  `scene.open` and `scene.close` clear it through `editor_context::set_scene_state`.
+- Module commands are forced to `NO_UNDO`, so the dispatcher never sets the flag for them. The module consumer
+  sets it after a successful handler of a command the module flags `MUTATES` and `REQUIRES_SCENE` and not
+  `ON_DISK`.
+- Play mode: `play_controller::start` records the flag, scene edits during play set it as usual, and
+  `play_controller::stop` puts the recorded value back after restoring the snapshot, since the scene is again the
+  one it was at `play.start`. A failed restore sets it instead (the emptied scene no longer matches its file), and
+  pinned values applied with `APPLY_PINS` set it through the scene commands `persist_list::apply` dispatches.
+
+`test_command_dispatcher` checks that file commands, their undo and their redo leave a saved scene clean while a
+scene edit and its undo dirty it; `test_play_controller` checks that `play.stop` puts back a clean and a dirty
+flag and that applied pins dirty a saved scene while discarded ones do not; `test_editor_module_consumer` covers
+a module scene edit, a command without a scene, an `ON_DISK` command and a failing one.
+
 ### The protocol
 
 `protocol_server::start(options, projectRoot)` opens TCP on `first_port()` (nine fallback ports when the port
