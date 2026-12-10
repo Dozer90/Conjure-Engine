@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/core/types.h` |
 | API ↗ | [Data types](../../../api/core/data-types.md) |
 
-<p>Declarations for <code>types.h</code>.</p>
+<p>Fundamental type aliases. They live directly in the conjure namespace so every nested module namespace (<code>conjure::ecs</code>, <code><a href="../renderer/renderer/renderer.html">conjure::renderer</a></code>, ...) can use them unqualified.</p>
 
 ## Type Aliases
 

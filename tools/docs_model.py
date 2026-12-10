@@ -178,7 +178,9 @@ class SourceModel:
         main = next((row for row in rows if row.name == path.stem and row.summary and row.defined), None)
         if main:
             return clean(main.summary)
-        before = source.split("namespace ", 1)[0]
+        # The file comment ends at the first namespace declaration, never at the word inside a comment's prose.
+        declaration = re.search(r"(?m)^[ \t]*(?:inline[ \t]+)?namespace\b", source)
+        before = source[:declaration.start()] if declaration else source
         for block in re.findall(r"(?m)(?:^//[^\n]*\n)+", before):
             block = re.split(r"\n[ \t]*//[ \t]*\n", block, maxsplit=1)[0]
             value = re.sub(r"(?m)^//[ \t]?", "", block)

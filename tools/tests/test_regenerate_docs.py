@@ -214,6 +214,17 @@ namespace conjure::widgets {
         detail = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
         self.assertIn("Every method is main-thread only except state().", html.unescape(re.sub(r"<[^>]*>", "", detail)))
 
+    def test_a_file_comment_that_says_namespace_is_still_the_header_purpose(self):
+        header = self.root / "engine/include/conjure/widgets/widget.h"
+        header.write_text('#pragma once\n// Widget aliases. They live directly in the conjure namespace so every\n'
+                          '// nested namespace (conjure::ecs, ...) can use them.\n'
+                          'namespace conjure::widgets { struct widget {}; }\n', encoding="utf-8")
+        planned, _ = self.generator.plan(self.root)
+        detail = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
+        visible = html.unescape(re.sub(r"<[^>]*>", "", detail))
+        self.assertIn("They live directly in the conjure namespace so every nested namespace", visible)
+        self.assertNotIn("Declarations for widget.h", visible)
+
     def test_authored_prose_is_kept_verbatim_and_its_citations_are_reported(self):
         # Regeneration never rewrites an author's sentence: a removal can leave it broken ("cannot take ( and"), and
         # nothing would report it afterwards. The citation stays, and the policy check reports the line instead.
