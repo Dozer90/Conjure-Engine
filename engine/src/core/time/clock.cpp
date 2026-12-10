@@ -2,9 +2,10 @@
 
 #include "conjure/core/assert.h"
 
+#include "core/time/clock_platform.h"
+
 #include <algorithm>
 #include <chrono>
-#include <thread>
 
 // Definitions stay inside the namespace instead of using a using-directive: the C library
 // declares ::clock(), which would make the unqualified name ambiguous at global scope.
@@ -20,7 +21,7 @@ namespace conjure::core {
         constexpr f64 SECONDS_PER_TICK =
           static_cast<f64>(source_clock::period::num) / static_cast<f64>(source_clock::period::den);
 
-        // Longest single sleep_for call; comfortably inside every standard library's tick range.
+        // Longest single platform sleep; comfortably inside every operating system's wait range.
         constexpr f64 MAX_SLEEP_STEP_SECONDS = 1.0;
 
         u64 raw_ticks() noexcept {
@@ -80,15 +81,15 @@ namespace conjure::core {
     }
 
     void steady_clock::sleep_until(f64 seconds) {
-        // Sleep for the bulk of the wait and spin for the last SPIN_WINDOW_SECONDS: OS sleeps
-        // routinely overshoot by a millisecond or more, which is too coarse for frame pacing.
-        // Each sleep is capped so a huge or infinite deadline never overflows the integral tick
-        // count the standard library converts the duration to; the loop re-reads the clock and
-        // keeps sleeping until the deadline is near.
+        // Sleep for the bulk of the wait and spin for the last SPIN_WINDOW_SECONDS: even the finest
+        // OS sleep (detail::sleep_for_seconds, a high-resolution timer on Windows) can overshoot by
+        // a fraction of a millisecond, which is too coarse for frame pacing. Each sleep is capped so
+        // a huge or infinite deadline never overflows the integral count the operating system takes;
+        // the loop re-reads the clock and keeps sleeping until the deadline is near.
         f64 remaining = seconds - now_seconds();
         while (remaining > SPIN_WINDOW_SECONDS) {
             const f64 sleepSeconds = std::min(remaining - SPIN_WINDOW_SECONDS, MAX_SLEEP_STEP_SECONDS);
-            std::this_thread::sleep_for(std::chrono::duration<f64>(sleepSeconds));
+            detail::sleep_for_seconds(sleepSeconds);
             remaining = seconds - now_seconds();
         }
 

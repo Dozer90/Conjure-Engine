@@ -4,6 +4,8 @@
 
 #include "conjure/core/clock.h"
 
+#include <algorithm>
+#include <array>
 #include <limits>
 #include <memory>
 
@@ -211,7 +213,7 @@ TEST_SUITE("core/clock") {
         core::steady_clock first = {};
         const core::steady_clock second = {};
 
-        // The one wall-clock dependent check in this suite: time never runs backwards.
+        // The monotonicity check: time never runs backwards.
         f64 previous = first.now_seconds();
         CHECK(previous >= 0.0);
         for (int iteration = 0; iteration < 1000; ++iteration) {
@@ -252,5 +254,38 @@ TEST_SUITE("core/clock") {
             first.sleep_until(deadline);
             CHECK(first.now_seconds() >= deadline);
         }
+    }
+
+    TEST_CASE("regression - F230 steady clock sleep_until overshoots by under 1.5 ms at the median of 50 sleeps "
+              "[timing]") {
+        // Regression: on Windows the sleeping part of the wait went through std::this_thread::sleep_for at the
+        // default 15.6 ms timer tick, so each wait woke up to a whole tick late and a frame pacer asking for 60 Hz
+        // ran near 30 Hz. The old code fails this case only when the process runs at the default tick: while
+        // another process holds the system timer resolution raised, the old sleep_for wakes on time too, so an
+        // old build passing here does not mean the case is broken. Each 5 ms wait is longer than the spin window,
+        // so every one takes the sleeping path. The median of 50 keeps one late wake-up from deciding the case;
+        // the bound is the overshoot a pacer can afford, not a tolerance for the old tick. The [timing] tag makes
+        // CTest run the case alone (this directory's CMakeLists.txt): cases running beside it on every core would
+        // delay its wake-ups.
+        constexpr usize SLEEP_COUNT = 50;
+        constexpr f64 WAIT_SECONDS = 0.005;
+        constexpr f64 MAX_MEDIAN_OVERSHOOT_SECONDS = 0.0015;
+        static_assert(WAIT_SECONDS > core::steady_clock::SPIN_WINDOW_SECONDS);
+
+        core::steady_clock source = {};
+        std::array<f64, SLEEP_COUNT> overshoots = {};
+        for (f64 &overshoot : overshoots) {
+            const f64 deadline = source.now_seconds() + WAIT_SECONDS;
+            source.sleep_until(deadline);
+            overshoot = source.now_seconds() - deadline;
+        }
+
+        std::sort(overshoots.begin(), overshoots.end());
+        const f64 median = (overshoots[SLEEP_COUNT / 2 - 1] + overshoots[SLEEP_COUNT / 2]) * 0.5;
+        const f64 largest = overshoots.back();
+        CAPTURE(median);
+        CAPTURE(largest);
+        CHECK(overshoots.front() >= 0.0);
+        CHECK(median < MAX_MEDIAN_OVERSHOOT_SECONDS);
     }
 }
