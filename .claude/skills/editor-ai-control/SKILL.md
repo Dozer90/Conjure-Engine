@@ -350,6 +350,10 @@ Notes on particular commands:
   `"lit"` or `"ambient_occlusion"` (the ambient-occlusion term alone as grey, for tuning SSAO). Editor state: no
   undo, nothing in the scene changes. `view.screenshot` does not follow it: it takes its own `debugView`
   (default `"lit"`).
+- `view.debug_draw {physics?, bounds?, grid?, gizmos?, info?}` sets the Scene panel's overlays and answers all five
+  flags; a flag left out keeps its value. `grid` and `gizmos` start on, `physics`, `bounds` and `info` (the stats
+  card and cursor chip) off. Editor state in memory only: no undo, never saved. No screenshot shows these overlays,
+  the editor camera's included. `NOT_AVAILABLE` headless without `--offscreen`.
 
 Events (`session.subscribe` chooses which a client gets):
 

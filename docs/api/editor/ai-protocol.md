@@ -174,6 +174,12 @@ the 2D view its zoom in percent (100 at the orthographic height `view.set_mode {
 `view.mode` answers `{mode, orthographic, zoom}`. `view.get_camera` answers the editor camera (`position`, `target`,
 `fov` in degrees, `orthographic`, `orthographicHeight`, `near`, `far`) with the view's `mode` and `zoom`.
 
+`view.debug_draw {physics?, bounds?, grid?, gizmos?, info?}` turns the Scene view's own overlays on and off, as its
+options strip does, and answers all five flags. A flag it is not given keeps its value. `grid` and `gizmos` start on,
+the others off. `gizmos` covers the transform gizmo and the game camera's frame, and `info` the stats card and the
+cursor chip. The Scene panel alone draws these overlays: no Game view, screenshot, or exported game shows them. The
+flags are kept in memory only, never on disk. Headless without `--offscreen` the command is `NOT_AVAILABLE`.
+
 ### Themes, preferences and the layout
 
 These commands change per-user UI state, like the selection: nothing is recorded for undo and the revision

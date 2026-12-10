@@ -11,7 +11,7 @@
 
 <!-- doc-content:purpose:start -->
 The editor's look is data. A [theme](../glossary.md) is a small JSON file of [colour roles](../glossary.md), chrome
-fills, fonts, and metrics. Six themes ship with the editor and every user can save their own, gradients included.
+fills, fonts, and metrics. Fifteen themes ship with the editor and every user can save their own, gradients included.
 The active theme is a per-user setting, never a project setting, so choosing one never changes a project's files.
 
 `conjure/editor/theme.h` holds the data model, the file format, and the rules. `conjure/editor/theme_library.h`
@@ -153,7 +153,7 @@ widget is themed for free. `theme_colour_roles()` lists them in file order.
 | `control`, `controlLine` | buttons and frames; their edge |
 | `text`, `strong`, `muted`, `faint` | body text; emphasised text; secondary text; hints and disabled text |
 | `accent`, `accentSoft`, `accentText` | selection, focus, and the active tool; the selection background; text on `accentSoft` |
-| `play`, `playSoft`, `playText` | play mode; its soft fill (the Pause button while paused); text on `playSoft` |
+| `play`, `playSoft`, `playText` | play mode; its soft fill (the toolbar's Play/Pause toggle while paused); text on `playSoft` |
 | `persist`, `persistSoft` | values pinned to survive Stop; their soft fill |
 | `prefab`, `prefabSoft`, `prefabLine` | prefab instances; the prefab banner's fill and border |
 | `script`, `warning`, `error` | script components and their icons; warnings; errors |
@@ -203,7 +203,7 @@ status fill and its text must be opaque. The Theme editor offers an alpha channe
 
 ## Built-in themes
 
-`builtin_themes()` returns the six built-in themes in a fixed order, and `find_builtin_theme(name)` finds one by
+`builtin_themes()` returns the 15 built-in themes in a fixed order, and `find_builtin_theme(name)` finds one by
 name in any letter case. They are compiled into the editor from their theme files (`builtin_theme_files()`).
 
 | Theme | Character |
@@ -214,6 +214,21 @@ name in any letter case. They are compiled into the editor from their theme file
 | Aurora | near-black panels, a violet accent, a green to magenta status bar, a radial Scene backdrop |
 | Synthwave | purple panels, a pink accent, a purple to orange status bar, a linear Scene backdrop |
 | High contrast | black panels, white text, a yellow accent, a rounding of 2, a flat black Scene backdrop |
+| Emerald | green-tinted panels, an emerald accent (`#00af65`), a flat green status bar (`#1d5a38`) |
+| Citrine | yellow-tinted panels, a citrine accent (`#ffdf52`), a flat olive status bar (`#5a4c02`) |
+| Amethyst | violet-tinted panels, an amethyst accent (`#a970ff`), a flat violet status bar (`#534174`) |
+| Ruby | red-tinted panels, a ruby accent (`#e0475a`), a flat red status bar (`#74373b`) |
+| Tangerine | orange-tinted panels, a tangerine accent (`#e57505`), a flat brown status bar (`#6f3e1a`) |
+| Teal | teal-tinted panels, a teal accent (`#0caba3`), a flat teal status bar (`#045954`) |
+| Rose | rose-tinted panels, a rose accent (`#f566a5`), a flat rose status bar (`#70374e`) |
+| Sky | blue-tinted panels, a sky accent (`#0ba4dc`), a flat blue status bar (`#015473`) |
+| Graphite | neutral grey panels, a pale grey accent (`#dae0eb`), a flat grey status bar (`#474d58`) |
+
+The last nine are Midnight tinted in one colour. The panels, lines, and controls take the tint; the text, fonts,
+metrics, and other role colours stay Midnight's. Each has a flat status bar in a dark shade of its accent, with a
+`statusDim` to match, and a flat Scene backdrop. A role colour that would read too close to the accent moves instead:
+`persist` in Emerald and Teal; `play`, `warning`, and `error` in Citrine and Tangerine; `script` in Amethyst; `error`
+in Ruby and Rose; and `prefab` and `script` in Sky.
 
 Midnight comes first. Every other built-in file names `"base": "dark"`, so Midnight is what any member it left out
 would fall back to, though each lists every member. Built-in themes are read-only: saving or deleting one is
@@ -356,7 +371,7 @@ editor's `change_fill_kind`, `add_fill_stop`, and `remove_fill_stop`.
 | `core::json::document theme_to_json(const theme &value)` | writes every member as a document |
 | `std::string serialise_theme(const theme &value)` | writes every member as a file's text |
 | `std::vector<theme_problem> validate_theme(const theme &value)` | every violation of the [rules](#validation-rules) |
-| `std::span<const theme> builtin_themes()` | the six built-in themes, in their fixed order |
+| `std::span<const theme> builtin_themes()` | the 15 built-in themes, in their fixed order |
 | `const theme *find_builtin_theme(std::string_view name)` | a built-in by name, in any letter case; `nullptr` when there is none |
 | `std::span<const builtin_theme_file> builtin_theme_files()` | the built-in theme files as the build embedded them |
 | `std::span<const theme_colour_role> theme_colour_roles()` | every colour role, in file order |

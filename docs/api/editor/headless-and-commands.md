@@ -431,6 +431,8 @@ is `FIELD`, `COMPONENT` or `ENTITY`.
   `persist.changed` when the list changed, and both answer `WRONG_PLAY_STATE` while editing.
 - `persisted()` is the list: `entries()`, `size()`, `is_pinned(guid)` and `version()`, which moves on every change.
   `marker_version()` moves with it and with the entities touched in play, so a UI cache compares one number.
+- `pins_added()` counts the `pin()` calls that added an entry, over every play session, from the Inspector and
+  `play.persist` alike; the workspace brings the Persist panel forward when it grows.
 
 `stop(play_stop_mode::APPLY_PINS)` reads the pinned values with `persist_list::capture(context, snapshot)` before the
 script runtime leaves play mode (its `OnDestroy` calls may change the scene), restores the snapshot and applies them
@@ -475,6 +477,11 @@ protocol client's commands are always `CLIENT`. The log keeps at most `play_edit
 forgets the oldest past that; start and stop clear it. `same_json_value(left, right)` compares numbers by value and
 objects regardless of member order, and `changed_from_edited(context, component, live, before, pointer)` says
 whether play changed the value at one pointer.
+
+`places_version()` moves when the log gains a place it did not hold or forgets any, and never goes back, so the
+hierarchy's change dot compares one number. `persist_covers(entry, entity, component, pointer)`
+(`conjure/editor/persist_list.h`) says whether a pin keeps a place of its own entity: an `ENTITY` pin every place,
+a `COMPONENT` pin those of its component, and a `FIELD` pin those within its pointer.
 
 ## Picking, screenshots, camera, console
 
@@ -597,11 +604,11 @@ callback receives the raw ImGui context, still loads but is deprecated (📘 [Th
 | `result<void> play_controller::start()` / `stop(play_stop_mode = play_stop_mode::DISCARD_PINS)` / `pause()` / `resume()` / `step(u32, async_reply)` | play mode |
 | `u64 play_controller::simulation_frame()` / `f64 simulation_time()` / `u64 simulation_fixed_steps()` | the play session's clocks |
 | `void play_controller::keep_file_edit(string_view, command_request, command_inverse)` / `usize kept_file_edits()` / `void note_unrecorded_edit(span<const uuid> = {})` / `bool touched_in_play(const uuid &)` / `span<const uuid> touched_entities()` | edits made while playing |
-| `result<persist_pin_result> play_controller::pin(const persist_request &)` / `result<usize> unpin(const persist_unpin_request &)` / `const persist_list &persisted()` / `const persist_report &last_persist_report()` | play-mode persist |
+| `result<persist_pin_result> play_controller::pin(const persist_request &)` / `result<usize> unpin(const persist_unpin_request &)` / `const persist_list &persisted()` / `const persist_report &last_persist_report()` / `u64 pins_added()` | play-mode persist |
 | `result<json::document> play_controller::snapshot_component_json(const uuid &, string_view)` / `const scene_snapshot *snapshot()` / `u64 marker_version()` | the scene before play, for the UI's markers |
 | `persist_capture persist_list::capture(editor_context &, const scene_snapshot &)` / `static persist_report apply(editor_context &, const persist_capture &)` / `static persist_report drop(const persist_capture &, string_view)` | reading and applying the pins at a stop |
 | `edit_origin play_controller::changed_by(const persist_entry &)` / `void note_play_edit(const command_inverse &, const json::value &, u32)` / `edit_origin_scope(play_controller &, edit_origin)` | who changed what during play |
-| `void play_edit_log::note(editor_context &, const command_inverse &, const json::value &, edit_origin)` / `edit_origin changed_by(editor_context &, const persist_entry &)` / `string_view to_string(edit_origin)` | the log of play edits |
+| `void play_edit_log::note(editor_context &, const command_inverse &, const json::value &, edit_origin)` / `edit_origin changed_by(editor_context &, const persist_entry &)` / `string_view to_string(edit_origin)` / `u64 places_version()` / `bool persist_covers(const persist_entry &, const uuid &, string_view, string_view)` | the log of play edits |
 | `bool same_as_edited(editor_context &, string_view, const json::value &, const json::value &)` / `bool changed_from_edited(editor_context &, string_view, const json::document &, const json::document &, string_view)` / `bool same_json_value(const json::value &, const json::value &)` | comparing a component with its form of before play |
 | `pick_result pick(const math::ray &, span<const pick_candidate>, const pick_context &, pick_mode)` | picking |
 | `void screenshot_service::request(const screenshot_request &, async_reply)` / `bool available()` | screenshots |

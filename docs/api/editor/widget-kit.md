@@ -222,8 +222,8 @@ in their window; passive ones take none, except `sparkline`, whose key identifie
 
 | Control | What it is | Returns |
 |---|---|---|
-| `button` | a `FRAMED`, `GHOST`, `DASHED`, or `PRIMARY` button: an icon, the label, a muted detail, a shortcut hint, and a chevron; a `tone` recolours it | pressed |
-| `icon_button` | a borderless icon button; its `label` is the accessible name, recorded and never drawn | pressed |
+| `button` | a `FRAMED`, `GHOST`, `DASHED`, or `PRIMARY` button: an icon, the label, a muted detail, a shortcut hint, and a chevron; a `tone` recolours it. An icon-only button records `name` as its accessible name | pressed |
+| `icon_button` | a borderless icon button; its `label` is the accessible name, recorded and never drawn. `icon_button_size`: `REGULAR` 28 x 26 (tools), `PLAY` 34 x 26 (the play group), `HEADER` 22 x 22 (a header's action), `SMALL` 24 x 24 (the Scene view's options strip) | pressed |
 | `toggle` | an icon button with an on state, in the tone's soft fill when on | pressed |
 | `segmented` | exclusive choices on a sunken track, the `selected` one on | the index pressed |
 | `checkbox` | a 14 px box, ticked in the accent fill, with an optional label; takes field marks | pressed |
@@ -252,28 +252,38 @@ does not parse) in the frame it ends. The editor's undo stack coalesces on these
 | `text_field` | one line of text in a type role, a placeholder in faint while empty. It holds 1 KiB unless `unbounded`; a longer value is edited read-only. `live` follows the text as it is typed; `takeFocus` starts the edit in this frame |
 | `search_field` | a text field with a leading search icon; without an icon, the console's filter |
 | `number_field` | over `f64`, `f32`, `i64`, `i32`, or `u64`. Dragging changes the value live (`speed` per pixel, clamped to `minimum` and `maximum`); a click without a drag, a double click, Ctrl+click, or Enter edits the text. `inf`, `-inf`, and `nan` are accepted. Integers stay exact across their whole type. `unit` shows after the value at rest (`"13 px"`) |
-| `vector_field` | 2 to 4 floats, each a number field joined to its tag: `AXES` (X Y Z W), `CHANNELS` (R G B A), `RECT` (X Y W H) or `NONE` |
+| `vector_field` | 2 to 4 floats, each a number field joined to its tag: `AXES` (X Y Z W), `CHANNELS` (R G B A), `RECT` (X Y W H) or `NONE`. The components abut (`GAP_VECTOR` is 0). `persisted` marks single components: bit k for component k, for a value pinned in part |
 | `angle_field` | 1 to 4 angles in degrees, shown with `ANGLE_UNIT` (°); the caller converts to radians or a quaternion |
 | `enum_field` | a `FIELD` dropdown that opens a popup list of names; a chosen row reports `started` and `committed` in one frame. `enum_field_props::enabled`, one `bool` per name in the order of `names`, greys out single names: a `false` name is a disabled row of the list and cannot be chosen ([Popups](#popups)). If it is the selected name, the field still shows it as the value, in its normal look. Names past the end of `enabled` stay enabled |
 | `reference_field` | an entity reference: shows a display name at rest, edits the value itself |
 | `colour_swatch` | an 8-bit colour or 3 or 4 float channels; opens the [colour picker](#the-colour-picker), carries its colour by drag and drop, and copies or pastes its hex from its context menu |
-| `asset_slot` | a 22 px thumbnail and a text field with the asset's name |
+| `asset_slot` | a 22 px thumbnail and a text field. At rest the field shows `display` (the asset's name where the value is its guid), or the value when `display` is empty; an edit edits the value, never the display |
 
 `format_number` and `parse_number` are the text rules of number fields.
 
 ### Property rows
 
 The inspector's rows are `property_row` scopes inside a `property_section` of a `property_grid`
-([Containers](#containers)). A row lays out `[change dot][label][values][pin]` and is the layout host while it lives,
-so the values submitted inside go left to right in its values slot. Pass `row.field_marks()` in your fields' props
-so they take the row's persisted, read-only, and mixed marks.
+([Containers](#containers)). A row lays out `[status][label][values]`, 6 px apart: at 320 px, a 340 px inspector
+less its padding, the slots are 11, 78, and 219 px wide. The row is the layout host while it lives, so the values
+submitted inside go left to right in its values slot. Pass `row.field_marks()` in your fields' props so they take the
+row's persisted, read-only, and mixed marks.
+
+- **The status column** is on every row, in edit and in play, so a label starts at the same place whatever it
+  shows. While `marks.pin` is not `OFF` (pinned, pinned in part, or kept by a wider pin) it shows the pin, recorded
+  as a `PIN_TOGGLE` keyed `"pin"`, and the label takes the persist colour; otherwise the change dot when play changed
+  the value; otherwise nothing.
+- **Alt+click.** An Alt+left click on a row whose `marks.pinnable` is set pins it: `pin_pressed()` reports it, as it
+  does a press of the status pin, and `alt_pin_at()` gives the click's point. The row claims the click before its
+  values are drawn, so they start no edit, drag, or popup. Without `pinnable` it is an ordinary click. A
+  `property_group` works the same way.
 
 | `property_row_props` member | Purpose |
 |---|---|
 | `label` | the row's label, in `BODY` muted |
 | `hint` | the row's tooltip over its label and values; empty: the label where its slot cuts it |
-| `marks` | a `row_marks`: the change dot, the persisted mark, and the pin during play |
-| `pinLabel`, `changeLabel` | the pin's accessible name and tooltip, the change dot's tooltip |
+| `marks` | a `row_marks`: the status column's pin or change dot, and the persisted mark, during play |
+| `pinLabel`, `changeLabel` | the status pin's accessible name and tooltip, the change dot's tooltip |
 | `lines` | how many value lines the row has (a matrix's four) |
 | `readOnly`, `mixed` | the values take `READ_ONLY` or `MIXED` (`field_marks()`) |
 | `wrapLabel` | a label its slot would cut wraps between words onto lines of its own, and the row grows as tall as it needs, so the label reads whole |
@@ -281,7 +291,9 @@ so they take the row's persisted, read-only, and mixed marks.
 Without `wrapLabel`, a label wider than its slot ends in an ellipsis. `property_grid_props::labelWidth` widens the
 label slot of every row of a grid, in pixels at 100 %; the grid takes it as it is, never under the default 78
 (`property_label_width`). A grid of long labels passes the smaller of its widest label and
-`property_label_room(gridWidth, pinColumn, tokens)`, so its values keep their 198 px at 100 % (`PROPERTY_VALUES_WIDTH`).
+`property_label_room(gridWidth, tokens)`, so its values keep at least 198 px at 100 % (`PROPERTY_VALUES_WIDTH`).
+`property_grid_props::pinColumn` says pins exist (play), so section headers show their pins at their right edge;
+rows keep no pin slot either way.
 
 ## The colour picker
 
@@ -322,9 +334,9 @@ colour and position under the bar. The Theme editor uses it for a theme's
 - **`property_grid`, `property_section`, `property_row`, `property_group`** are the inspector's body: a grid of
   collapsible sections (a component each), their rows ([Property rows](#property-rows)) and nested groups. A
   `property_reveal` sends the grid to a section or a row: it opens it, scrolls it into view, and highlights it.
-- **`overlay_card`** and **`banner`** show spans of text over a picture or in the flow of a panel (the stats chip,
-  the play banner, the prefab banner). **`picture(key, props)`** shows a texture of the ImGui renderer over its
-  backdrop, with the play border, as the Scene and Game panels do.
+- **`overlay_card`** and **`banner`** show spans of text over a picture or in the flow of a panel (the Scene view's
+  stats card and cursor chip, the Inspector's prefab banner). **`picture(key, props)`** shows a texture of the ImGui
+  renderer over its backdrop, with the play border, as the Scene and Game panels do.
 
 > [!WARNING]
 > A strip's `spacer()` needs the width of everything after it, which an immediate-mode strip learns only at its end.
@@ -370,7 +382,7 @@ how many rows there are, draws the rows the view asks for in a `while (view.step
 
 | View | Use |
 |---|---|
-| `tree_view` | a hierarchy: selection, expansion, keyboard moves, drag and drop, inline rename; `events()` reports what the user asked for |
+| `tree_view` | a hierarchy: selection, expansion, keyboard moves, drag and drop, inline rename; `events()` reports what the user asked for. A `tree_row` ends with its count, then a pin (`pinned`) and the change dot; with `markers` it keeps the pin and dot columns even when empty, so they line up down the tree |
 | `grid_view` | tiles with thumbnails or type icons, dragged out as `GRID_DRAG_PAYLOAD` |
 | `list_view` | console lines (`LOG`) or undo history entries (`HISTORY`), optionally following the bottom |
 | `table_view`, `table_row` | sortable, resizable columns of cells |
@@ -389,10 +401,16 @@ token by its theme name, such as `var(--accent)`) or `#rrggbb`. Anything else is
 
 - **Limits** keep a hostile file from exhausting the parser or the mesher: `ICON_MAX_GROUP_DEPTH` (32),
   `ICON_MAX_ELEMENTS` (1024), `ICON_MAX_ATTRIBUTES` (64), `ICON_MAX_COMMANDS` (4096) and the viewBox bounds
-  `ICON_VIEW_BOX_MIN_SIZE` and `ICON_VIEW_BOX_MAX_EXTENT`. Holes and even-odd fills are not supported.
-- **The registry.** The kit context's `icon_registry` holds 32 built-in icons (`builtin_icon_names()`: `tool.*`,
-  `play.*`, `persist.pin`, `history.*`, `entity.*`, `component.*`, `check.tick`, and others). `add(name, svg)`
-  registers one more (`ALREADY_EXISTS`, or `INVALID_ARGUMENT` with the problems) and `remove(name)` drops it.
+  `ICON_VIEW_BOX_MIN_SIZE` and `ICON_VIEW_BOX_MAX_EXTENT`.
+- **Fills.** `fill-rule` is `nonzero` (the default) or `evenodd`, inherited as SVG inherits it
+  (`icon_element::fillRule`). A filled shape's subpaths form one region, so holes work by either rule and either
+  winding. Subpaths that cross each other or themselves are drawn as their union. The hole work of one icon at one
+  size is capped at 4,194,304 counted steps; past that, or with a region that cannot be cut into triangles, the icon
+  is refused at that size: a crossed box and one WARN.
+- **The registry.** The kit context's `icon_registry` holds 46 built-in icons (`builtin_icon_names()`: `tool.*`,
+  `play.*`, `persist.pin`, `history.*`, `entity.*`, `component.*`, `space.*`, `snap.*`, `view.*`, `action.*`,
+  `check.tick`, and others). `add(name, svg)` registers one more (`ALREADY_EXISTS`, or `INVALID_ARGUMENT` with the
+  problems) and `remove(name)` drops it.
 - **Drawing.** An icon is flattened once per pixel size and cached. A name with no icon draws a crossed box in the
   error colour and warns once. `icon_tint::CALLER` gives every paint the caller's colour, which a disabled widget
   uses.
@@ -467,7 +485,7 @@ Window > Widget gallery opens `widget_gallery_panel` (`conjure/editor/ui/panels/
 name `widget_gallery`, closed by default). It shows every widget of the catalogue, except the frames it is drawn in
 or around (`FRAME_WIDGETS`), in every state the kit derives, in the current theme. Each section is a table: a row
 per widget or variant, and the columns Rest, Hovered, Held, Focused, and Disabled. The Rest column holds live widgets
-to try. A theme row switches between the six built-in themes
+to try. The Theme dropdown names the shown theme, and its menu switches between the built-in themes
 (`show_theme(context, name)`, which sends `editor.theme.set`). Each section's title names its widgets in its tooltip
 (`sections()`, `section_hint()`).
 <!-- doc-content:body:end -->
@@ -529,7 +547,7 @@ to try. A theme row switches between the six built-in themes
 | `bool empty_state(std::string_view key, const empty_state_props &props, const std::optional<rect> &bounds = std::nullopt)` | an empty view's icon, line, and action; true in the frame the action is pressed |
 | `icon_parse_result parse_icon_svg(std::string_view text)` | parses an icon file |
 | `core::result<void> icon_registry::add(std::string_view name, std::string_view svg)` | registers an icon; `remove(name)` drops it and `find(name)` looks it up |
-| `std::span<const std::string_view> builtin_icon_names()` | the 32 built-in icons |
+| `std::span<const std::string_view> builtin_icon_names()` | the 46 built-in icons |
 | `std::optional<math::vec2> mouse_position()`, `math::vec2 mouse_delta()`, `f32 mouse_wheel()`, `bool mouse_down(mouse_button button)` | the pointer |
 | `bool key_pressed(platform::key key, bool repeat = false)`, `bool key_chord_pressed(platform::key key, platform::key_modifier_flags modifiers = platform::key_modifier_flags::NONE)` | the keyboard |
 | `void leave_input_to_engine(bool mouse, bool keyboard)` | gives the next frame's events to the engine |

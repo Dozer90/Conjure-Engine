@@ -39,7 +39,7 @@ Usage and complete examples are described in the reference sections below.
 | Put the panels back where they started | Window > Reset layout, the toolbar's Layout menu, `editor_workspace::request_layout_reset()`, or `editor.layout.reset` over the protocol |
 | Open or create a project from the UI | the start screen, or File > Open project..., New project... and Recent projects (`request_open_project`, `request_create_project`) |
 | Draw a field kind differently | `property_drawer_registry::set(field_kind, drawer)` |
-| Keep a value tuned during play | its pin in the Inspector; the Persist panel lists the pins ([Persist in the workspace](#persist-in-the-workspace)) |
+| Keep a value tuned during play | its pin in the Inspector, or Alt+click its row; the Persist panel lists the pins ([Persist in the workspace](#persist-in-the-workspace)) |
 | Change the editor's look | Edit > Preferences > Themes... ([Themes](themes.md)) |
 | Draw panels in a test without the engine's ImGui layer | `imgui_frame_scope` around `begin_frame()`... `end_frame()` on the null device |
 <!-- doc-content:at_a_glance:end -->
@@ -110,8 +110,8 @@ The dialog also closes by itself when a protocol client trusts the project meanw
 A project opened for the first time gets this layout, built with ImGui's DockBuilder:
 
 ```text
-menu bar    File  Edit  Assets  Entity  Play  Window  Help
-toolbar     tools  Pivot  Snap|step      Play Pause Step Stop  Persist      Layout
+menu bar    File  Edit  Assets  Entity  Play  Window  Help   project / scene ●
+toolbar     Select Move Rotate Scale  space  Snap|step   Play/Pause Stop Step    Layout
 +---------------+----------------------------------+-------------------------------+
 | Hierarchy     | Scene | Game                     | Inspector | Project settings  |
 | 262 px wide   | the central node                 | 340 px wide                   |
@@ -119,7 +119,7 @@ toolbar     tools  Pivot  Snap|step      Play Pause Step Stop  Persist      Layo
 | Assets | Persist | Profiler | History            | Console | AI session          |
 | 236 px tall; the two halves share the width 1.45 to 1                           |
 +----------------------------------------------------------------------------------+
-status bar  AI state  scene  pins                  AI port, clients  build, GPU  fps
+status bar  ● AI port, clients                                      build, GPU  fps
 ```
 
 - The first tab of each region is in front: Scene, Hierarchy, Inspector, Assets and Console.
@@ -187,6 +187,15 @@ filled in as `prefabs/<entity name>`, and its Create button waits while the requ
 dialog and a success closes it. Cancel only closes the dialog: the request still completes, and a later refusal is
 a message.
 
+### The title area and unsaved changes
+
+After the menus, the menu bar names what is open: the project's name (muted), a "/" (faint) and the scene's file
+name (strong), without its folders. A scene without a file shows its own name, or "Untitled". While the scene has
+unsaved changes (`editor_context::scene_dirty()`), a 7 px dot in the play colour follows the name, with the tooltip
+"Unsaved changes" and no text beside it. Without a scene only the project's name shows; the start screen shows none
+of it. The frame record keys are `editor_workspace::TITLE_PROJECT_KEY`, `TITLE_DIVIDER_KEY`, `TITLE_SCENE_KEY` and
+`TITLE_UNSAVED_KEY`.
+
 Opening a project (`request_open_project`, `request_create_project`), opening a scene (`request_open_scene`, also a
 scene the Assets panel opens), New scene (`request_new_scene`), Quit (`request_quit`) and closing the window (its
 close button or Alt+F4: `request_close`, which the layer answers as the engine's `layer::on_close_request`) ask first
@@ -211,11 +220,10 @@ Opening a project that nobody answered for meets the trust question instead of f
 Two fixed bars frame the dockspace. They are not panels, so they cannot be closed, undocked or lost.
 
 - The toolbar (`toolbar_panel`, `conjure/editor/ui/panels/toolbar_panel.h`), under the menu bar, holds the gizmo's
-  tools (Move, Rotate, Scale, All), Pivot (world or local axes), Snap and its step, the play controls (Play, Pause,
-  Step, Stop), the Persist pill with the pin count and the pinned list, and Layout with Reset layout.
-- The status bar (`status_bar`, `conjure/editor/ui/status_bar.h`), along the bottom, shows the AI state, the scene
-  and its unsaved changes, the pins while playing, the AI port with its clients, the build, backend and GPU, and the
-  frame rate.
+  tools (Select, Move, Rotate, Scale), the space toggle (global or local axes), Snap and its step, the play controls
+  (Play/Pause, Stop, Step), and Layout with Reset layout.
+- The status bar (`status_bar`, `conjure/editor/ui/status_bar.h`), along the bottom, shows the AI port with its
+  clients while an agent can reach the editor, the build, backend and GPU, and the frame rate.
 
 Both are drawn with the widget kit. The status bar is drawn on the start screen too; the toolbar only while a
 project is open. Every control, segment and key is on
@@ -267,18 +275,18 @@ its window; a panel drawn on its own (a test) keeps its title. The built-in pane
 |---|---|---|
 | `viewport_panel` (`conjure/editor/ui/panels/viewport_panel.h`) | Scene | the scene through the editor camera, with picking, camera navigation, the gizmo and the editor's overlays ([below](#the-scene-game-and-project-settings-panels)) |
 | `game_panel` (`conjure/editor/ui/panels/game_panel.h`) | Game | what the player sees, through the game camera; while playing it hands the mouse and the keyboard to the game ([below](#the-scene-game-and-project-settings-panels)) |
-| `hierarchy_panel` (`conjure/editor/ui/panels/hierarchy_panel.h`) | Hierarchy | the scene tree from `hierarchy_cache`; click, Ctrl+click and Shift+click (range) selection; drag to reparent, or drop on the scene's row or below the rows to move to the root; inline rename with F2 or the context menu (`begin_rename`, `is_renaming`), committed by Enter or a click elsewhere and cancelled by Escape; a filter. A selection made elsewhere expands its ancestors and scrolls to its row. During play, the pin and change markers |
-| `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, layer; a prefab instance's root adds the prefab banner with Revert and Apply), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per component, so a drag is one undo entry; Add component. During play, the pins and change dots |
+| `hierarchy_panel` (`conjure/editor/ui/panels/hierarchy_panel.h`) | Hierarchy | the scene tree from `hierarchy_cache`; click, Ctrl+click and Shift+click (range) selection; drag to reparent, or drop on the scene's row or below the rows to move to the root; inline rename with F2 or the context menu (`begin_rename`, `is_renaming`), committed by Enter or a click elsewhere and cancelled by Escape; a filter. A selection made elsewhere expands its ancestors and scrolls to its row. During play, a pin column and a change-dot column at each row's right edge |
+| `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, and the settings button, whose Advanced is off at every launch; a prefab instance's root adds the prefab banner with Revert and Apply), the Entity section (Layer; in Advanced the guid, the parent link and the prefab markers), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per component, so a drag is one undo entry; Add component. During play, the pins and change dots, and Alt+click pins a row |
 | `project_settings_panel` (`conjure/editor/ui/panels/project_settings_panel.h`) | Project settings | the open project's `project.json`, each member edited through `project.set_settings` ([below](#the-scene-game-and-project-settings-panels)) |
 | `asset_browser_panel` (`conjure/editor/ui/panels/asset_browser_panel.h`) | Assets | the database's assets as a table (path, type, status) with a filter and an import field; a double click opens a scene (as File > Open scene does) or instantiates a prefab, and a row's menu has Reimport, Open scene, Instantiate, Copy UUID and Delete. Deleting the file behind the open scene asks first: a "Delete open scene" dialog whose Close and delete closes the scene and deletes the file (`request_delete`, `has_pending_delete`, `confirm_pending_delete`, `cancel_pending_delete`). Close and delete is disabled while playing or paused, because `asset.delete` refuses to close the scene then; any other asset is deleted at once and comes back with undo |
-| `persist_panel` (`conjure/editor/ui/panels/persist_panel.h`) | Persist | the pins of the play session, and after a stop what it kept and skipped ([Persist in the workspace](#persist-in-the-workspace)) |
+| `persist_panel` (`conjure/editor/ui/panels/persist_panel.h`) | Persist | the pins of the play session, each row going to its pin in the Inspector, and after a stop what it kept and skipped; a new pin brings it forward ([Persist in the workspace](#persist-in-the-workspace)) |
 | `console_panel` (`conjure/editor/ui/panels/console_panel.h`) | Console | the `console_buffer` ring with a level and a category filter, auto-scroll and clear; its tab counts the warnings and errors since the last clear |
 | `history_panel` (`conjure/editor/ui/panels/history_panel.h`) | History | a Start row and the undo entries, oldest first, each with its label and who made it; a click steps the stack to that entry (`history.undo` or `history.redo` with a count); Clear. Closed by default |
 | `profiler_panel` (`conjure/editor/ui/panels/profiler_panel.h`) | Profiler | the frame times from `engine::frame_stats` as a plot, the latest frame's phases, the world's entities and the frame memory's high water, and with a script runtime a Scripts section (the main thread's managed allocation, the heap size and the collections of the latest frame); Pause holds the plot. Closed by default |
 | `ai_session_panel` (`conjure/editor/ui/panels/ai_session_panel.h`) | AI session | a request line sent through an in-process loopback client and the transcript of what was sent and what came back. When it connects, the transcript notes the paths of the token file, the inspect-only token file and the audit log as INFO lines (never a token), then the panel says `session.hello`, with the full-control token only when `--ai-token` or `--ai-inspect-token` set one. The footer shows the server's port, its agents and all its connections, whether a token is set, and the port file. Closed by default |
 | `export_dialog` (`conjure/editor/ui/panels/export_dialog.h`) | Export | the output directory (a relative one is relative to the project root, as in the command), Export, a progress bar from the `progress` events and a status line (an export is always a Distribution export, so there is no configuration to pick). Closed by default |
 | `theme_editor_panel` (`conjure/editor/ui/panels/theme_editor_panel.h`) | Themes | the themes, the active one and a working copy to edit, opened from Edit > Preferences > Themes... ([Themes](themes.md)). Closed by default |
-| `widget_gallery_panel` (`conjure/editor/ui/panels/widget_gallery_panel.h`) | Widget gallery | every widget of the kit in every state it derives, in the current theme, with a row that switches between the six built-in themes (`show_theme(context, name)`, `editor.theme.set`). Closed by default |
+| `widget_gallery_panel` (`conjure/editor/ui/panels/widget_gallery_panel.h`) | Widget gallery | every widget of the kit in every state it derives, in the current theme, with a Theme dropdown that switches between the built-in themes (`show_theme(context, name)`, `editor.theme.set`). Closed by default |
 
 ```cpp
 #include "conjure/editor/kit/controls.h"
@@ -328,11 +336,12 @@ The Scene view keeps rendering behind a Game tab in front, so close the Scene pa
 time. Without a window there is no ImGui renderer: the views are still drawn when a renderer exists, and nothing is
 shown (`pictures_drawn()` stays 0).
 
-**Scene panel** (`viewport_panel`, registry name `viewport`). Under its options strip (2D, Orthographic, Shaded,
-Grid, Bounds, Physics, Gizmos and Focus) it shows the scene through the editor camera. The Shaded menu, labelled
-with the shading mode, picks Lit or Ambient occlusion (the ambient-occlusion term alone as grey, for tuning SSAO)
-through `view.set_debug_view`, and the picture is drawn in that mode; its label takes the accent colour while the
-mode is not Lit. The panel paints the theme's
+**Scene panel** (`viewport_panel`, registry name `viewport`). Under its options strip it shows the scene through the
+editor camera. The strip's controls are icons with no text, each named in its tooltip: 2D, Orthographic, Shaded, then
+the Grid, Bounds, Physics, Gizmos and Info toggles, and Focus. The Shaded menu picks Lit or Ambient occlusion (the
+ambient-occlusion term alone as grey, for tuning SSAO) through `view.set_debug_view`, and the picture is drawn in
+that mode; its tooltip names the mode, and its icon changes and takes the accent colour while the mode is Ambient
+occlusion. The panel paints the theme's
 viewport backdrop and the Grid first and draws the picture over them. The picture keeps the scene's coverage as
 alpha (`renderer::view_flags::KEEP_COVERAGE_ALPHA`), so the backdrop and the Grid show only where the scene draws
 nothing, and the scene covers the Grid. A `view.screenshot` of the `"editor"` camera keeps an opaque grey there
@@ -340,18 +349,22 @@ instead, so the screenshot and the panel differ where nothing drew. The 2D view 
 post-processing).
 
 The overlays stack in the options strip's order: the Grid under the scene, then over the picture the bounds, then
-the colliders over the bounds, so a collider as large as its entity's bounds still shows. The game camera's frame and
-the selection outline go over those. The overlays are the editor's own: no Game view, screenshot or exported game
-shows them.
+the colliders over the bounds, so a collider as large as its entity's bounds still shows. The game camera's frame,
+labelled with the camera's name, and the selection outline go over those. Info, off by default, adds the stats card
+(the play session's frame and time, the frame's CPU time, the view's GPU time and draw calls, and the scene's sprites
+and entities) and the cursor chip (the world point under the pointer and, in 2D, the zoom). When Bounds or Physics
+leave shapes out, a line of the stats card says so, and that line shows with Info off too. While playing or paused
+the play outline frames the picture, drawn last over everything else; no banner is shown. The overlays are the
+editor's own: no Game view, screenshot or exported game shows them.
 
 The panel's input: orbit (right drag; in 2D it pans), pan (middle drag), zoom (wheel), Focus (F), picking (left
-click, with Ctrl or Shift to add to the selection) and the gizmo, whose tools are the toolbar's (`gizmo()`). W, E and
-R pick the gizmo's operation while the panel is focused or under the cursor, unless a text field has the keyboard
-or a gizmo drag is open. Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle
-drag still move the camera; a camera drag goes on from its press over the picture until its release, wherever the
-cursor goes. When the panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its undo
-transaction. The picture, the pick ray and the gizmo use the same camera and rectangle, so what is clicked is what is
-seen.
+click, with Ctrl or Shift to add to the selection) and the gizmo, whose tools are the toolbar's (`gizmo()`). Q, W, E
+and R pick the tool (Select, Move, Rotate, Scale) while the panel is focused or under the cursor, unless a text field
+has the keyboard or a gizmo drag is open. A click picks in every tool: Select draws no handles, so it only picks.
+Over a gizmo handle the left button is the gizmo's, while the wheel, F and a right or middle drag still move the
+camera; a camera drag goes on from its press over the picture until its release, wherever the cursor goes. When the
+panel is hidden in the middle of a gizmo drag, `update()` ends the drag and its undo transaction. The picture, the
+pick ray and the gizmo use the same camera and rectangle, so what is clicked is what is seen.
 
 **Game panel** (`game_panel`, registry name `game`). It draws the camera the engine shows first, `view.screenshot`'s
 `"game"` (the camera `engine::find_main_camera` picks, as the runtime does: a main camera first, then the highest
@@ -418,11 +431,12 @@ constructor installs the built-in drawers; `set(kind, drawer)` replaces one, and
 built-in one.
 
 The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed), a string a text
-field, a guid or an asset reference a field of its guid, an entity reference a field showing the entity's name, a
-vector a vector field with axis tags (a colour, by its name, a swatch), a rotation an angle field of its Euler angles
-in degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three lines, an
-enumeration an enum field (a flags enumeration a checkbox per flag), and anything else its value in short, read only.
-A nested struct, a list and a JSON object are groups of rows.
+field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its
+guid while it is edited (the Inspector shows the guid in Advanced), an entity reference a field showing the entity's
+name, a vector a vector field with axis tags (a colour, by its name, a swatch), a rotation an angle field of its
+Euler angles in degrees, a matrix four rows of four numbers, a transform its position, rotation and scale on three
+lines, an enumeration an enum field (a flags enumeration a checkbox per flag), and anything else its value in short,
+read only. A nested struct, a list and a JSON object are groups of rows.
 
 - Numbers are held to whichever of the field's `min` and `max` attributes are set: a value typed or dragged outside
   them is clamped. Integers are edited in their own type's range.
@@ -443,28 +457,38 @@ for its three angles; typing one angle repairs it, with the angles that are stil
 For tools of your own, `draw_object(type, object, readOnly, section, walk)` and `draw_json(label, value, readOnly,
 section, walk)` draw a whole value into an open `kit::property_section`. The `property_walk` gives the base path and
 pointer, and its `property_marks` ask the caller for each field's row marks (`property_field { field, path, pointer,
-container }`) and report a pin press. The inspector's pins and change dots are drawn this way.
+container, component }`) and report a pin press: the row's status pin, or an Alt+click on the row. An Alt+click on
+one component of a plain vector names that component (`property_field::component`, 0 for x to 3 for w), so the
+caller can pin it alone. The inspector's pins and change dots are drawn this way.
 
 `gizmo_controller` drives ImGuizmo: the first manipulated frame opens an undo transaction and caches the selected
 entities' world matrices, every frame with a delta dispatches `component.set_many` on the local transforms
-(through the parents' inverse world matrices, pivoting at the centroid), the release ends the transaction. A
-selected entity whose ancestor is also selected follows that ancestor instead of receiving the delta itself.
-`set_operation` (translate, rotate, scale), `set_space` (world, local), `set_snap(enabled, translate,
-rotateDegrees, scale)` (defaults 0.5, 15 and 0.1, off; the toolbar's Snap toggle and step field drive it,
-`snap_enabled()` and the step getters read it back), `is_over()` (the mouse is over a handle of the gizmo the last
-`draw` showed; false after a frame with nothing selected, so picking works again). `end_drag` closes the drag's undo
-transaction; when the left button is still down (the Scene panel was hidden in the middle of the drag) the gizmo
-stays hidden until the button is released, so that press cannot start a second drag.
+(through the parents' inverse world matrices, pivoting at the centroid), the release ends the transaction. It sends
+only the members the drag changed: a move sends the position, a rotate or scale what moved, so pinning that member
+alone keeps the whole drag. A selected entity whose ancestor is also selected follows that ancestor instead of
+receiving the delta itself.
 
-`hierarchy_cache` is the hierarchy panel's flat row list. `refresh_if_dirty(scene, selection, play)` rebuilds the
-rows, one pre-order walk, when the scene's structure, the expansion state, the filter or, given a play controller,
-its `marker_version()` changed, and `invalidate()` forces the next rebuild. The expansion state (`set_expanded(scene,
-entity, expanded)`, `is_expanded(scene, entity)`, `reveal`) is keyed by the entity's guid, so it survives play and
-stop and never passes to an entity that reuses an index. `set_filter` is a name filter, and `refresh_labels(scene,
-selection, first, last)` re-reads the names, enabled state and selection of rows already built, O(range) and without
-a rebuild; the panel calls it for the visible rows. The rows are
+- `set_operation`: `SELECT`, `TRANSLATE`, `ROTATE` or `SCALE`. `SELECT` draws no handles and starts no drag.
+  `UNIVERSAL`, all three at once, has no toolbar button.
+- `set_space` (world, local).
+- `set_snap(enabled, translate, rotateDegrees, scale)`: defaults 0.5, 15 and 0.1, off. The toolbar's Snap toggle
+  and step field drive it, and `snap_enabled()` and the step getters read it back.
+- `is_over()`: the mouse is over a handle of the gizmo the last `draw` showed; false after a frame with nothing
+  selected, so picking works again.
+- `end_drag` closes the drag's undo transaction. When the left button is still down (the Scene panel was hidden in
+  the middle of the drag) the gizmo stays hidden until the button is released, so that press cannot start a second
+  drag.
+
+`hierarchy_cache` is the hierarchy panel's flat row list. `refresh_if_dirty(scene, selection, play)` rebuilds the rows,
+one pre-order walk, when the scene's structure, the expansion state, the filter or, given a play controller, its
+`marker_version()` or its edit log's `places_version()` changed, and `invalidate()` forces the next rebuild. The
+expansion state (`set_expanded(scene, entity, expanded)`, `is_expanded(scene, entity)`, `reveal`) is keyed by the
+entity's guid, so it survives play and stop and never passes to an entity that reuses an index. `set_filter` is a name
+filter, and `refresh_labels(scene, selection, first, last)` re-reads the names, enabled state and selection of rows
+already built, O(range) and without a rebuild; the panel calls it for the visible rows. The rows are
 `hierarchy_row { entity, nameId, parent, children, pins, depth, flags }`; in a play session the flags add `PINNED`,
-`PINNED_WHOLE`, `PINNED_WITH_CHILDREN` and `TOUCHED`.
+`PINNED_WHOLE`, `PINNED_WITH_CHILDREN`, `TOUCHED` and `UNPINNED_CHANGE`. `UNPINNED_CHANGE` marks a touched entity with
+a logged change that no pin keeps, its own or an ancestor's pin with children; it is the hierarchy's dot.
 
 ## Persist in the workspace
 
@@ -472,21 +496,27 @@ While playing or paused the panels show and make the pins of play-mode persist: 
 of discarding them. The commands are on [The AI control protocol](ai-protocol.md#keeping-values-from-play) and the
 C++ side on [Headless mode and the command model](headless-and-commands.md#play-mode-persist). The panels pin and
 unpin through `play_controller` directly, as the UI client (0): pins are UI state, like the selection, so drawing and
-pinning never change the scene revision. The toolbar's Persist pill, the status bar and the Persist panel count the
-same list; a row of the pill's pinned list selects its entity and brings the Inspector to the pin.
+pinning never change the scene revision. The Persist panel lists the pins and its tab counts them. A new pin, from
+any panel or client, brings the Persist panel forward without taking the focus (`editor_workspace::bring_forward`).
 
-- **Inspector.** A pin on the Entity button, whose menu pins with the children, unpins the entity or unpins
-  everything on it; one on each component's header, beside a "changed in play" dot; and one on each field's row,
-  which also shows a change dot when play changed the value and the persisted mark when a pin keeps it. Of a script,
-  only its fields take a pin: the script entry's class and hash and its `started` and `created` flags are not
-  values, so they have no toggle. On an entity created during play any pin keeps the whole entity, and the entity
-  block says so.
+- **Inspector.** The entity pin, an icon-only button beside the name, whose menu pins with the children, unpins the
+  entity or unpins everything on it. A pin on each component's header, beside a "changed in play" dot; the Entity
+  section's pin keeps the entity's name, layer and prefab markers. On each field's row, a leading status column: the
+  pin while anything in the row is pinned, else a change dot when play changed the value. A pinned value shows the
+  persisted mark. Of a script, only its fields take a pin: the script entry's class and hash and its `started` and
+  `created` flags are not values, so they have no toggle. On an entity created during play any pin keeps the whole
+  entity, and the entity block says so.
+- **Alt+click.** An Alt+click on a row pins its whole value, or unpins it. On one component of a plain vector
+  (Position's Y; not a colour swatch or a UV rect) it pins that component alone (`transform.position.y`), and only
+  that component shows the persisted mark.
 - **Changed in play.** The dots compare the component with the scene of before play, for the selected entity only,
   collapsed components included. A running script's `started` and `created` flags, and the class defaults its
   edited form leaves out, do not count.
-- **Hierarchy.** A row shows the pins that name its entity ("entity" for an entity pinned whole, "2 pinned" for its
-  values or components) and a change dot when an editor command changed the entity; their tooltips say what Stop
-  keeps, or that Stop puts an unpinned edit back.
+- **Hierarchy.** Every row keeps two marker columns at its right edge, filled or not, so they line up down the tree:
+  the dot at the edge and the pin just left of it. No text names a pin. The pin shows when a pin names the entity,
+  and the dot while a change an editor command made to the entity is kept by no pin; a change the running game made
+  marks nothing. Their tooltips: "Pinned: kept when play stops", "Changed in play, not pinned", or "Changed in play,
+  every change pinned".
 - **Persist panel** (`persist_panel`, `conjure/editor/ui/panels/persist_panel.h`, open by default beside Assets).
   While playing or paused a tool row says what Stop does with the pins and offers Unpin all, and a table lists every
   pin in pin order. A row shows the entity, what the pin keeps in the inspector's names ("Transform > Position",
@@ -496,6 +526,10 @@ same list; a row of the pill's pinned list selects its entity and brings the Ins
   in short, never as JSON: an f32 in its shortest form, `0.2` rather than `0.20000000298023224` (`value_summary`).
   While editing the panel says how pins are made and shows what the last stop did: how many pins it applied, and a
   table of the skipped pins with their reasons, until the next play.
+- **Going to a pin.** A row's click, double click or Enter selects its entity (`selection.set`). The workspace then
+  brings the Inspector forward and sends it to the pin (`inspector_panel::reveal_pin`), which scrolls to what the pin
+  keeps and lights it in the persist colour for a moment. A pin whose entity was destroyed in play goes nowhere. The
+  selected entity's rows draw selected, and a row's Unpin takes its own click.
 
 ## Testing the UI
 
@@ -523,7 +557,7 @@ one). Nothing is rendered, so every panel can be drawn against the null device i
 | `class editor_panel { explicit editor_panel(std::string title, bool open = true); title(); is_open(); set_open(bool); draw(editor_context &); virtual draw_contents(editor_context &, kit::panel_shell &) }` | a panel |
 | `void editor_panel::set_registry_name(string_view)` / `registry_name()` / `window_name()` / `static window_name_for(string_view title, string_view registryName)` | the panel's window identity |
 | `void panel_registry::add(panel_descriptor)` / `add_module_panel(const module_panel_entry &)` / `bool remove(string_view)` / `usize remove_owned_by(string_view)` / `find(string_view)` / `descriptors()` | the panel list |
-| `void editor_workspace::create_default_panels(editor_context &)` / `sync_module_panels` / `update` / `draw` / `bool open_panel(string_view)` / `show_panel` / `close_panel` / `find_panel` | the workspace |
+| `void editor_workspace::create_default_panels(editor_context &)` / `sync_module_panels` / `update` / `draw` / `bool open_panel(string_view)` / `show_panel` / `bring_forward` / `close_panel` / `find_panel` | the workspace; `show_panel` gives a panel the focus, `bring_forward` only selects its tab |
 | `result<void> editor_workspace::load_layout(editor_context &)` / `save_layout(editor_context &)` / `void set_layout_file(std::string)` / `request_layout_reset()` / `bool default_layout_pending()` / `static u32 dockspace_id()` | the layout and its file |
 | `void editor_workspace::request_save_scene(editor_context &)` / `request_save_scene_as` / `bool save_scene_as(editor_context &, string_view)` / `save_as_pending()` | Save scene and Save scene as |
 | `result<void> editor_workspace::request_open_project(editor_context &, string_view)` / `request_create_project(editor_context &, string_view, string_view)` / `request_open_scene` / `void request_new_scene` / `request_quit` / `bool request_close(editor_context &)` / `result<void> resolve_unsaved_prompt(editor_context &, unsaved_choice)` | switching projects and scenes, quitting |
@@ -536,8 +570,8 @@ one). Nothing is rendered, so every panel can be drawn against the null device i
 | `game_view_status game_panel::status()` / `pictures_drawn()` / `views_submitted()` / `routes_mouse_to_game()` / `routes_keyboard_to_game()` | the Game panel |
 | `bool project_settings_panel::apply_setting(editor_context &, string_view section, string_view key, const json::document &)` / `last_error()` | Project settings |
 | `bool project_settings_panel::apply_render_default(editor_context &, string_view group, string_view field, const json::document &value)`; `DEFAULTS_KEY`, `ENGINE_DEFAULT_MENU_KEY`, `ENGINE_DEFAULT_ITEM` | one leaf of `rendering.defaults` (`group` its project key, `field` the reflected name, a null value for the engine default); the Defaults group's key, and the right-click menu's key and item |
-| `static string persist_panel::value_summary(editor_context &, const persist_entry &, usize)` / `before_summary(...)` / `target_text(...)` / `rows_drawn()` / `skips_drawn()` | the Persist panel |
-| `void inspector_panel::reveal_pin(const persist_entry &)` / `bool changed_in_play(string_view)` | the inspector's pins and markers |
+| `static string persist_panel::value_summary(editor_context &, const persist_entry &, usize)` / `before_summary(...)` / `target_text(...)` / `rows_drawn()` / `skips_drawn()` / `optional<persist_entry> take_go_to_request()` | the Persist panel; the pin a row asked to go to, once |
+| `void inspector_panel::reveal_pin(const persist_entry &)` / `bool changed_in_play(string_view)` / `bool advanced()` / `void set_advanced(bool)` | the inspector's pins and markers, and its Advanced setting |
 | `bool hierarchy_cache::refresh_if_dirty(const scene::scene &, const selection_set &, const play_controller * = nullptr)` / `invalidate()` / `set_filter` / `set_expanded(const scene::scene &, entity, bool)` / `reveal` / `refresh_labels` / `rows()` | the hierarchy rows |
 | `void hierarchy_panel::begin_rename(editor_context &, ecs::entity)` / `is_renaming()` | inline rename |
 | `imgui_frame_scope::begin_frame()` / `end_frame()` / `set_mouse(const math::vec2 &, bool)` / `set_display_size(const math::vec2 &)` | a frame for tests |
