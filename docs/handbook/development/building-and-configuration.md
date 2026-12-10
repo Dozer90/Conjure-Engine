@@ -321,8 +321,8 @@ chapter documents them in full; the build-relevant facts are:
   editor's sources to the widget kit's `kit-only` include rule), `tools/check_docs.py` plus its self-test
   as `docs.check` and `docs.check_tool` (label `docs`), and the self-tests of `tools/build.py`,
   `tools/prune_builds.py`, `tools/download_test_assets.py`, `tools/generate_native_api.py` and
-  `tools/kit_triptych.py` as `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`,
-  `native_api.generator_tool` and `kit.triptych_tool` (label `tools`), each with a 120 s timeout, when a Python 3
+  `tools/generate_agent_skills.py` as `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`,
+  `native_api.generator_tool` and `agents.skills_tool` (label `tools`), each with a 120 s timeout, when a Python 3
   interpreter is found. The self-tests live in `tools/tests/` and never touch the network.
 - Independently of Python, it registers `build.abi_identity_non_ascii_path` (label `build`, 60 s timeout):
   `cmake/ConjureSharedLibrary.cmake` in script mode over a header list that names a path with a non-ASCII

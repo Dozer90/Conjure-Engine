@@ -232,7 +232,7 @@ option exits with code 3.
 | `--conjure-seed=N` (decimal or `0x` hex) | `CONJURE_TEST_SEED` | `0x5EED` | seeds `core::random::default_engine()`; read back through `environment().seed` |
 | `--conjure-threads=N` (<= 1024) | `CONJURE_TEST_THREADS` | `clamp(hardware_concurrency(), 2, 8)` | `environment().jobThreadCount`; `0` runs every job inline |
 | `--conjure-isolated` | `CONJURE_TEST_ISOLATED` | off (CTest passes it) | unmet preconditions exit 77 instead of returning |
-| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | tests that keep a reference overwrite it: the [GPU golden images](#gpu-golden-images), the [widget kit goldens](#widget-kit-goldens), the protocol dump `docs/generated/editor_protocol.json` and the scene round-trip fixture |
+| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | tests that keep a reference overwrite it: the [GPU golden images](#gpu-golden-images), the [widget kit goldens](#widget-kit-goldens), the editor's [structural references](#structural-references), the protocol dump `docs/generated/editor_protocol.json` and the scene round-trip fixture |
 | `--conjure-continue-on-assert` | `CONJURE_TEST_CONTINUE_ON_ASSERT` | off | an unexpected assert on the test thread fails the case and continues instead of aborting |
 | - | `CONJURE_TEST_WINDOW=1` | off | `precondition::REAL_WINDOW` holds; never in CI |
 | - | `CONJURE_TEST_DOWNLOADED_ASSET_ROOT` | compile definition | the one variable that overrides a compiled-in path, for testing the precondition itself |
@@ -511,7 +511,7 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `kit_conformance` | the widget kit's conformance suite: the editor cases tagged `[kit_conformance]` or `[kit_visual]`, plus `style.check` and `style.check_tool` ([Editor and widget kit tests](#editor-and-widget-kit-tests)) | run, except the `kit_visual` cases among them |
 | `kit_visual` | the widget kit's goldens, the editor cases tagged `[kit_visual]` (timeout 600 s; [Widget kit goldens](#widget-kit-goldens)) | excluded by every test preset; pull-request CI runs them on its Windows legs |
 | `build` | `editor.kit_labels` (the kit's labels checked against their tags in the build tree), `build.abi_identity_non_ascii_path` (the ABI identity script over a non-ASCII path), `build.managed_project_references` (the managed `<ProjectReference>` parser through the source-tree check), the configure probes `build.missing_engine_module_fails_configure`, `build.missing_core_area_fails_configure`, `build.missing_test_module_fails_configure`, `build.missing_core_test_area_fails_configure`, `build.missing_benchmarks_fail_configure`, `build.missing_integration_fails_configure` (a listed directory without its CMakeLists.txt stops the configure) `build.development_links_without_incremental` (Development links with /INCREMENTAL:NO), `build.msvc_flag_rules` (the MSVC flag rules for cl/clang-cl defaults, hand-set flags and poisoned caches, and the repair command's preset and options) and `build.msvc_flags_without_environment_fail_configure` (a cache with empty MSVC flags stops the configure with the repair command); the fourteen notices probes of `cmake/ConjureNotices.cmake` (`notices.configure_*`, `notices.*_fails_configure`, `notices.host_files_without_flag_fail_configure`, `notices.ship_places_and_restores_the_file`); `runtime.msvc_runtime_folder_rules` (labels `runtime;build`: which Visual C++ redistributable folder a Distribution build ships, probed over fake folders on every platform) | run |
-| `tools` | `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`, `native_api.generator_tool`, `kit.triptych_tool`, `agents.skills_tool`, `runtime.check_distribution_symbols_tool` (labels `runtime;tools`): the tool self-tests; `build.driver_tool` and `build.prune_tool` are not under `build` | run |
+| `tools` | `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`, `native_api.generator_tool`, `agents.skills_tool`, `runtime.check_distribution_symbols_tool` and `runtime.check_distribution_paths_tool` (both labelled `runtime;tools`): the tool self-tests; `build.driver_tool` and `build.prune_tool` are not under `build` | run |
 | `third_party` | the libjxl pin probes `third_party.jxl_*` (also labelled `build`), listed in [JPEG XL](../project-reference/third-party-dependencies/jpeg-xl.md#5-checks) | run |
 | `managed` | `conjure_managed_sources_match.<name>` and `conjure_managed_source_tree_clean.<name>`, registered per managed project by `cmake/ConjureManaged.cmake` | run |
 | `docs` | `docs.check`, `docs.check_tool`, `docs.driver_tool`, `docs.regeneration_tool`, `docs.generated_up_to_date` | run |
@@ -551,7 +551,7 @@ the header's own sub-directory:
 | `tests/editor/kit/support/` | `kit_test_support.{h,cpp}`: a headless kit frame, the probe of the kit's stock-item counter, draw probes | as above |
 | `tests/editor/kit/text/` | the typography's private `text/` headers: the font loader, the OpenType reader, the GSUB reader, the code ligatures over a hand-built font and over the bundled Fira Code, the ligature atlas and the shaped-run cache | as above |
 | `tests/editor/kit/golden/` | the kit goldens and their Grid Sweeper fixture ([Widget kit goldens](#widget-kit-goldens)) | the kit and the UI exist |
-| `tests/editor/data/` | `commands/` (command files), `protocol_corpus/`, `kit_mockup/` (the structural layout references, `layout_<theme>.json`) and `kit_golden/` (the golden references) | data, never built |
+| `tests/editor/data/` | `commands/` (command files), `protocol_corpus/`, `kit_layout/` (the [structural references](#structural-references), `layout_<theme>.json`) and `kit_golden/` (the golden references) | data, never built |
 
 The UI and kit cases run headless over the null backends. They draw into an ImGui frame without a renderer backend
 (`conjure/editor/ui/imgui_frame_scope.h`), click widgets by id (`ImGui::ActivateItemByID`, through
@@ -567,9 +567,11 @@ The widget kit's conformance suite carries the label `kit_conformance`, so `ctes
 It holds:
 
 - the cases whose name carries `[kit_conformance]`: per widget family and per panel, no canary ink and no stock ImGui
-  item, idle and while editing; the stock colour table; the reverse pass, in which every PRIMITIVE colour of that
-  table shows somewhere the editor draws; and the structural comparison of the Grid Sweeper default layout with
-  `tests/editor/data/kit_mockup/layout_<theme>.json` in six themes;
+  item, idle and while editing, every per-theme sweep running all 15 built-in themes
+  (`kit_test::builtin_theme_names()`); the stock colour table; the reverse pass, in which every PRIMITIVE colour of
+  that table shows somewhere the editor draws; and the structural comparison of the Grid Sweeper default layout with
+  `tests/editor/data/kit_layout/layout_<theme>.json` in the six golden themes
+  ([Structural references](#structural-references));
 - the `[kit_visual]` goldens (below);
 - `style.check` and `style.check_tool`, which hold the editor's sources to the `kit-only` include rule.
 
@@ -584,6 +586,24 @@ their tags. It runs `tests/editor/check_kit_labels.cmake`, which lists what each
 exactly the tagged cases and the two style entries, and the filters of the `base-test` and `nightly-test` presets
 must leave every `[kit_visual]` case out.
 
+### Structural references
+
+`tests/editor/ui/test_default_layout.cpp` compares the Grid Sweeper default layout (Cell (19) selected, play paused,
+four pins) with the reviewed and approved editor by structure rather than by pixels. It draws the layout at 100 % in
+the editor's 1600 x 867 client area in each of the six golden themes, the original built-ins the
+[goldens](#widget-kit-goldens) draw, and matches every entry of `tests/editor/data/kit_layout/layout_<theme>.json`
+(format version 2) with an item of the kit's frame record through the entry's selector. Every edge or size the entry
+gives must lie within the file's tolerance, 1 px, and the colour tokens (`fill`, `line`, `text`) and type role
+(`role`) it gives must match by name; text is not compared. An entry whose selector finds nothing fails. The case is
+tagged `[kit_conformance]`, not `[kit_visual]`, so the default test presets run it.
+
+The values are captured from the editor, not measured by hand. Run with `--conjure-update-golden`, the case captures
+instead of comparing: from the item each entry's selector finds, it rewrites only the rectangle and token keys the
+entry already has, keeps every name, selector and note, adds no key, and writes the file as 4-space JSON, logging
+one warning that names it. When an entry's selector finds nothing, that theme's file is not written and the case
+fails; such an entry, like a new one, is edited by hand. [Regenerating the references](#regenerating-the-references)
+says which build to capture from.
+
 ## Widget kit goldens
 
 The widget kit's goldens are CPU renders of editor frames compared with committed reference images. They need no GPU:
@@ -592,8 +612,10 @@ compiler, optimisation level and platform. They are not the [GPU golden images](
 their labels, `kit_visual` and `kit_conformance`, hold no `golden`, so the nightly GPU jobs' `ctest -L golden` (a
 regular expression) never selects them.
 
-`tests/editor/kit/golden/test_kit_golden.cpp` draws, headless, with the bundled fonts, in the six built-in themes at
-100 % and 150 % UI scale:
+`tests/editor/kit/golden/test_kit_golden.cpp` draws, headless, with the bundled fonts, in the six golden themes at
+100 % and 150 % UI scale. The golden themes are the six original built-ins, `kit_test::GOLDEN_THEMES`: Midnight,
+Autumn, Deep Ocean, Aurora, Synthwave, and High contrast. The nine built-in themes added after them have no goldens
+and no structural references, but every per-theme [conformance](#conformance) sweep runs all 15. The goldens are:
 
 - every section of the Widget gallery, each cropped to its content;
 - the gallery's "Enum, a name disabled" field with its list open (8x greyed), the field and the list cropped together
@@ -626,8 +648,10 @@ root in its anti-aliased edges and libm differ between processors. A missing ico
 change of a whole fill within the channel tolerance.
 
 What differs between runs or builds by design is masked before the comparison with a fixed two-grey hatch
-(`kit_test::mask_area`), which the reference holds as well: each console line's local time, the status bar right of
-its leading segments (the build's configuration and the frame rate), and the CPU time of the Scene view's stats chip.
+(`kit_test::mask_area`), which the reference holds as well: each console line's local time; the status bar from its
+first trailing segment, the build's configuration, backend and GPU, to its right end, which takes in the frame rate;
+and the CPU time line of the Scene view's stats card, only when the card is drawn (Info, which shows it, is off by
+default).
 
 ### Running and reading failures
 
@@ -645,47 +669,39 @@ A failing comparison writes two PNG files under
 unreadable reference fails and writes `actual.png` alone. Every comparison first removes the failure images an
 earlier run left in its folder, and a passing comparison writes none.
 
+### Reviewing the layout
+
+Every run of the default layout's golden, passing or failing and in update mode too, leaves two PNG files for each
+theme and scale under `build/<preset>/test_output/conjure_editor_tests/kit_golden/layout/<variant>/`, both from the
+same capture:
+
+| File | Content |
+|---|---|
+| `render.png` | the render with the areas above masked, as it was compared with its reference |
+| `review.png` | the same render unmasked: the editor exactly as it draws, the image a person reviews |
+
+The references are the reviewed and approved editor's own renders, so a change to how the editor looks is judged on
+`review.png`, and the pull request's rewritten references show it. The comparison removes only its failure images,
+so both files stay until the next run.
+
 ### Regenerating the references
 
 ```bash
 build/<preset>/bin/conjure_editor_tests -tc="*[kit_visual]*" --conjure-update-golden
+build/<preset>/bin/conjure_editor_tests -tc="*structural references*" --conjure-update-golden
 ```
 
-In update mode a reference is rewritten whenever its pixels differ at all from the render, even where the limits
-would pass, so an intended change shows in the pull request's images; a reference equal to the render is left
-untouched, and the check passes once the write succeeds. References are encoded at `kit_test::REFERENCE_EFFORT`, 7,
+The first command rewrites the goldens; the second captures the [structural references](#structural-references) from
+the same build. In update mode a golden is rewritten whenever its pixels differ at all from the render, even where the
+limits would pass, so an intended change shows in the pull request's images; a golden equal to the render is left
+untouched, and the check passes once the write succeeds. Goldens are encoded at `kit_test::REFERENCE_EFFORT`, 7,
 libjxl's default effort, on the test's job system; the bytes are the same with or without worker threads, and a
 lossless file holds the same pixels at every effort. There is no other step.
 
 > [!IMPORTANT]
-> Review every rewritten reference before committing it. Update mode accepts any change, so the images in the pull
-> request are the only guard against an unintended one.
-
-### Review triptychs
-
-A layout run also leaves, under `build/<preset>/test_output/conjure_editor_tests/kit_golden/`, what
-`tools/kit_triptych.py` reads:
-
-| File | Content |
-|---|---|
-| `layout/<variant>/render.png` | the layout's render, masked, as it was compared with its reference |
-| `layout/<variant>/text_mask.png` | where the same frame drew text, white on black, with the masked areas added |
-| `mockup/<theme>.png` | the approved editor mockup's render in that theme (`docs/assets/editor_mockup/<theme>.jxl`), decoded |
-
-The tool uses Python's standard library alone, which cannot decode JPEG XL, so it reads these PNG files and refuses a
-`.jxl` file with that advice:
-
-```bash
-python tools/kit_triptych.py --build-dir build/<preset> --out-dir <folder>
-python tools/kit_triptych.py --render <render.png> --mockup <mockup.png> --text-mask <text_mask.png> --out <file.png>
-```
-
-`--build-dir` makes one `triptych_<variant>.png` per layout reference and `triptych_stats.txt`, and fails, naming the
-run to make, when the render or the mockup render is missing. Each triptych puts side by side the mockup render
-(cropped below its title row and resampled by area to the render's size), the kit's render, and their CIEDE2000
-difference with the text hatched in blue. The statistics give the share of pixels past each difference threshold
-outside the hatching, per region of the layout. The triptych is for review and is not a gate; the goldens are.
-`kit.triptych_tool` (label `tools`) is the tool's self-test.
+> Regenerate the goldens and the structural references only from a build whose `review.png` renders were reviewed and
+> approved, never to make a failing check pass. Update mode accepts any change, so review every rewritten reference
+> before committing it: the images in the pull request are the only guard against an unintended one.
 
 ## GPU golden images
 

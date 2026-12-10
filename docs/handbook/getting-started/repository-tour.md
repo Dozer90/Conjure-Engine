@@ -139,7 +139,7 @@ tests/editor/                          conjure_editor_tests: the editor_core hea
 tests/editor/kit/                      test_<header>.cpp per public header of conjure/editor/kit; support/ (the kit's
                                        test frame and probes), text/ (the font loader, GSUB reader and code
                                        ligatures, private headers), golden/ (the kit goldens)
-tests/editor/data/                     command files, the protocol corpus, kit_mockup/ (the structural layout
+tests/editor/data/                     command files, the protocol corpus, kit_layout/ (the structural layout
                                        references) and kit_golden/ (the golden references, lossless JPEG XL)
 ```
 
@@ -186,7 +186,6 @@ Conventions worth knowing when looking for something:
 | `tools/ctest_check_skips.py` | fails a CI run when a skipped test carries no allowed label or name tag, reading the ctest JUnit output; used in `ci.yml` and `nightly.yml`, with `--self-test` in `style-and-headers` |
 | `tools/generate_native_api.py` | generates `native_api_hash.h`, `NativeApi.g.cs` and `docs/generated/native_api_manifest.json` from `native_api.inl`, and `BindingStatus.g.cs` from `bindings_error.inl`; CTest `conjure_scripting_api_generated_up_to_date` runs `--check` |
 | `tools/generate_brand_icons.py`, `tools/tests/test_generate_brand_icons.py` | the editor icon ([Branding and Application Icons](../project-reference/branding-and-application-icons.md)); CTest `brand.icons_up_to_date` and `brand.icons_tool` |
-| `tools/kit_triptych.py`, `tools/tests/test_kit_triptych.py` | the widget kit's review triptychs (the approved mockup's render, the kit's render and their difference) from what a run of the kit goldens left in a build tree ([Widget kit goldens](../development/testing-and-benchmarks.md#widget-kit-goldens)); CTest `kit.triptych_tool` |
 | `tools/third_party_notices.py`, `tools/tests/test_third_party_notices.py` | writes and checks `THIRD_PARTY_NOTICES.md` from a build tree's notices manifest (`--build-dir`, `--manifest`, `--check`); CTest `notices.up_to_date` and `notices.tool` |
 | `tools/tests/test_build.py`, `test_prune_builds.py`, `test_check_style.py`, `test_download_test_assets.py`, `test_generate_native_api.py` | the self-tests of `build.py`, `prune_builds.py`, `check_style.py`, `download_test_assets.py` and `generate_native_api.py`; CTest `build.driver_tool`, `build.prune_tool`, `style.check_tool`, `test_assets.downloader_tool`, `native_api.generator_tool` |
 | `tools/docs.py` | `install`, `serve`, `build`, `check` for the documentation site |

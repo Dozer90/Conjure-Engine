@@ -39,10 +39,11 @@ mkdocs.yml                               site configuration and navigation
 ```
 
 `docs/assets/` holds two kinds of file. Conjure's own are `brand/` (the logo masters and per-size icon drawings),
-`diagrams/` (the module dependency graphs), `editor_mockup/` (the six renders of the approved editor mockup, one
-per built-in theme, as lossless JPEG XL: the editor's visual target, which the widget kit's goldens decode for the
-review triptych, `tools/kit_triptych.py`), `README.txt`, the version stamp `material-version.txt`, and Conjure's own
-`stylesheets/conjure-docs.css`, `javascripts/conjure-docs.js` and `javascripts/handbook-redirects.js`.
+`diagrams/` (the module dependency graphs), `editor_mockup/` (the six renders of the approved editor mockup, saved on
+2026-11-17, one per original built-in theme, as lossless JPEG XL: the editor's starting design, kept as history;
+since editor UX round 2, #249, 2026-12-09, the approved editor's own renders are the reference and no tool reads
+them), `README.txt`, the version stamp `material-version.txt`, and Conjure's own `stylesheets/conjure-docs.css`,
+`javascripts/conjure-docs.js` and `javascripts/handbook-redirects.js`.
 Every other file is vendored: it is registered with its notice in `third_party/CMakeLists.txt` and its licence text
 lies under `docs/assets/licenses/`. `tools/tests/test_docs_site.py` holds the folder to that split. The README of an
 asset folder (`editor_mockup/README.md`) describes its files to people browsing the repository and is excluded from
