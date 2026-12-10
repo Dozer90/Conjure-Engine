@@ -19,6 +19,22 @@
 using namespace conjure;
 using namespace conjure::ecs;
 
+namespace {
+
+    /// <summary>
+    /// The refusal of an archetype holding a type that detach_ops left without code (code sweep A14-3).
+    /// </summary>
+    [[nodiscard]] core::error unavailable_component(const component_registry &registry, component_id id) {
+        return core::make_error(
+          ecs_error::UNKNOWN_COMPONENT,
+          std::format(
+            "component '{}' is unavailable: the module that supplied its code is not loaded",
+            registry.info(id).name.to_string()
+          )
+        );
+    }
+}
+
 /*===========================================================================*/
 /*===========================================================================*/
 // iteration_scope
@@ -494,6 +510,17 @@ core::result<void> world::ensure_records(u32 highestIndex) {
 }
 
 core::result<archetype *> world::archetype_for(const component_mask &mask) {
+    // Every structural path that places an entity (create, add, instantiate, flush) resolves its archetype
+    // here, so this is where a type without code is refused (code sweep A14-3). Checked before the cache: an
+    // archetype made while the type was available stays in the map.
+    const component_id unavailable = mRegistry->first_unavailable(mask);
+    if (unavailable.is_valid()) {
+        return unavailable_component(*mRegistry, unavailable);
+    }
+    return find_or_create_archetype(mask);
+}
+
+core::result<archetype *> world::find_or_create_archetype(const component_mask &mask) {
     // The empty archetype is resolved once by the constructor (null until then): an entity without
     // components, the commonest creation, skips the hash lookup of the mask.
     if (mask.none() && mEmptyArchetype != nullptr) {
@@ -513,6 +540,12 @@ core::result<archetype *> world::archetype_for(const component_mask &mask) {
 }
 
 core::result<archetype *> world::archetype_with(archetype &source, component_id id, bool added) {
+    // A move refuses only an unavailable type it adds (code sweep A14-3), checked before the cached edge. The
+    // source's other types are already placed: an entity that keeps an unavailable trivial type (its columns
+    // stay across a reload) may still gain or lose other types, whether the edge is cached or not.
+    if (added && !mRegistry->is_available(id)) {
+        return unavailable_component(*mRegistry, id);
+    }
     archetype::archetype_edge &edge = source.edge(id);
     archetype *cached = added ? edge.withAdded : edge.withRemoved;
     if (cached != nullptr) {
@@ -524,8 +557,8 @@ core::result<archetype *> world::archetype_with(archetype &source, component_id 
     } else {
         mask.clear(id);
     }
-    CONJURE_TRY_ASSIGN(archetype *resolved, archetype_for(mask));
-    // archetype_for may have grown the edge vector of 'source'; look the edge up again.
+    CONJURE_TRY_ASSIGN(archetype *resolved, find_or_create_archetype(mask));
+    // find_or_create_archetype may have grown the edge vector of 'source'; look the edge up again.
     archetype::archetype_edge &refreshed = source.edge(id);
     if (added) {
         refreshed.withAdded = resolved;

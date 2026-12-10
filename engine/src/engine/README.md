@@ -73,6 +73,11 @@ schedules the watcher's 500 ms stat pass on a job thread. Schema 1 reserves the 
 these settings: a `project.json` that used the key for its own data is no longer preserved in `extensions`, and
 unknown members of the section are dropped on `save()` like those of every other section.
 
+Module load, unload and reload requests apply in `application::run_frame` before the frame opens
+(`module_manager::apply_pending`, code sweep A14-1), not in the modules subsystem's `begin_frame`. The component
+registry is held across them (`hold_for_redefinition`, A14-3); while it cannot be held (an off-thread reader is
+open) the requests wait for the next frame. The modules subsystem's shutdown holds it across `unload_all` too.
+
 `frame_loop::run_frame()` is 06 3.1 verbatim. The scheduler receives one `ecs::frame_info` per phase built by
 `make_frame_info(engine_time)`; `inFixedStep` is true only inside FIXED_UPDATE / PHYSICS_STEP / FIXED_END.
 PAUSED runs UPDATE / LATE_UPDATE through `run_phase_filtered(RUNS_WHILE_PAUSED)`; STEP_ONCE and
@@ -273,6 +278,10 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   `reads` / `writes` name the registry does not know is not refused: the lists become the system's
   `resolveAccess` hook, `attach()` logs one `WARN` per unknown name, and the scheduler adds the access when a
   component of that name is registered (`01_ecs.md` D15).
+- `ecs_module_consumer` tracks the component types each module supplies. Detach hands a type's code to another
+  loaded module that supplies it (`rebind_ops`) or takes it out (`detach_ops`), and attaching a module that
+  supplies an unavailable type rebinds it; a refusal keeps the binary resident, and `can_detach` answers
+  `UNLOAD_BLOCKED` while the registry is busy (code sweep A14-3).
 - Extraction is serial on the main thread (R8 v1: job-parallel preparation lives inside the renderer).
 - `frame_memory` warns about overflow once per `OVERFLOW_WARNING_INTERVAL` (60) resets rather than once per
   wall-clock second, so the rule holds under a manual clock.

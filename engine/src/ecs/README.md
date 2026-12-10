@@ -319,7 +319,8 @@ reused, so a stale id can never alias another type and every world on the same r
   scopes on other threads wait, so the redefinition cannot be refused after the type was emptied. The
   hot-reload flow is serialise -> `remove_from_all` -> `redefine_dynamic` -> `add_raw` ->
   `component_from_json`; scripting holds the registry across it and skips the reload with a warning when the
-  hold is refused.
+  hold is refused. `holds_redefinition()` says whether the calling thread holds it already (a module request in
+  `application::run_frame`), so a nested step reuses that hold instead of being refused.
   `register_described` deep-copies the module's description, nested struct and enum descriptions
   included, keeps the copy only when the registration succeeds, and takes the record's
   `component_serializer` as given. `describe_component<T>` leaves the hooks null for a reflected type:
@@ -327,6 +328,13 @@ reused, so a stale id can never alias another type and every world on the same r
   component never calls into the module after it has unloaded (`make_default_serializer<T>` would point
   at the module's instantiation). A type without reflection must supply `writeJson` and `readJson`,
   which is how scripting's `script_component` serialises its store handle as the script set.
+- **Module code (code sweep A14-3).** A type registered from a module record keeps its id across the module's
+  unload and reload: `rebind_ops` gives it the code of the binary loaded again, and `detach_ops` takes the
+  module's code out before the binary closes, leaving the type unavailable. Both write the `component_info` in
+  place, so they need the same quiescent point as `redefine_dynamic`. `is_available` and `first_unavailable`
+  answer lock-free while no type is unavailable. A world refuses to place an entity in an archetype that holds an
+  unavailable type (`UNKNOWN_COMPONENT`; a move refuses only an unavailable type it adds), and
+  `read_archive_json` keeps such a type's data as an unresolved component.
 - **`world_hash`** visits archetypes in ascending order of their mask hash, entities in chunk order,
   and hashes the entity id plus every component (name hash combined with the bytes of every reflected
   field for trivial types, nested structs walked, so padding never takes part, and an `ASSET_REF` field

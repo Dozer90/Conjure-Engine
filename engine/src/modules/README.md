@@ -94,7 +94,8 @@ one `SKIPPED` on this platform, or one `FAULTED` (with its error). `discover()` 
 `MANIFEST_NOT_FOUND` for a search directory that does not exist or cannot be listed (also when the
 listing fails halfway: every directory walk uses the non-throwing `increment(error_code)`); an
 unreadable directory never passes for an empty one. `request_load/unload/reload` enqueue;
-`apply_pending()` performs the queue at the frame start, drops requests for stale ids with a warning
+`apply_pending()` performs the queue between frames (`application::run_frame` calls it before the frame opens,
+code sweep A14-1), drops requests for stale ids with a warning
 and keeps refusals in `last_error()` (except on a `FAULTED` module, which keeps its fault).
 
 ## Binaries, manifests and the ABI identity

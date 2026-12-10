@@ -59,6 +59,8 @@ class CONJURE_API component_registry
 <tr><td>private</td><td><code class="signature">m<wbr>Redefinition<wbr>Holder</code></td><td><code class="signature"><span class="k">mutable</span> std::thread::id</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSerial</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTypes</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../component/component-info.html">component_<wbr>info</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUnavailable</code></td><td><code class="signature"><a href="../component/component-mask.html">component_mask</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Unavailable<wbr>Count</code></td><td><code class="signature">std::atomic&lt;<a href="../../core/types.html#symbol-u32">u32</a>&gt;</code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorlds</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>vector&lt;<wbr><a href="../world/world.html">world</a> *&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -73,12 +75,26 @@ class CONJURE_API component_registry
 
 <p>Number of registered types, <code><a href="../serialization/unresolved-components.html">unresolved_components</a></code> included. Lock-free.</p>
 
+#### `detach_ops` {#function-detach-ops}
+
+<div class="function-declaration" id="function-detach-ops-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; detach_ops(
+    <a href="../component/component-id.html">component_id</a> id);</code></pre></div>
+
+<p>Takes the code of a module out of a type before the module&#x27;s binary closes: the lifecycle ops and the serializer hooks are cleared, so nothing calls into the unloaded library, and the type becomes unavailable until <code>rebind_ops</code> gives it code again. A world refuses to place an entity in an archetype that holds an unavailable type (<code>UNKNOWN_COMPONENT</code>), so no new instance is made, and <code>read_archive_json</code> keeps the type&#x27;s data as an unresolved component. The id, name, layout and reflection description stay. It writes the <code><a href="../component/component-info.html">component_info</a></code> in place, so it runs only at a quiescent point (<code>REGISTRY_BUSY</code>, and nothing changes, otherwise). <code>UNKNOWN_COMPONENT</code> for an id that is not registered, is <code><a href="../serialization/unresolved-components.html">unresolved_components</a></code> or is <code>DYNAMIC</code>; <code>COMPONENT_IN_USE</code> while a live world holds an instance of a type that is not <code>TRIVIAL</code> (strip them first: their destructor is the module&#x27;s). A type that is unavailable already is a success.</p>
+
 #### `find` {#function-find}
 
 <div class="function-declaration" id="function-find-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../component/component-id.html">component_id</a> find(
     <a href="../../core/string-id/string-id.html">core::string_id</a> name) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The id registered under <code>name</code>, or <code>INVALID</code>.</p>
+
+#### `first_unavailable` {#function-first-unavailable}
+
+<div class="function-declaration" id="function-first-unavailable-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../component/component-id.html">component_id</a> first_unavailable(
+    <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask) <span class="k">const</span>;</code></pre></div>
+
+<p>The lowest id of <code>mask</code> whose type is unavailable (<code>detach_ops</code>), <code>INVALID</code> when there is none. Lock-free while no type is unavailable.</p>
 
 #### `has_instances` {#function-has-instances}
 
@@ -93,6 +109,12 @@ class CONJURE_API component_registry
 
 <p>Holds the registry quiescent for the calling thread until the returned scope is released: new <code><a href="registry-read-scope.html">registry_read_scope</a></code> readers on other threads wait, so a multi-step hot reload (empty the type, <code>redefine_dynamic</code>, add the instances back) cannot be refused after it has emptied the type. <code>REGISTRY_BUSY</code>, and nothing is held, when the registry is not quiescent (<code><a href="#function-is-quiescent-1">is_quiescent</a>()</code>) or a redefinition is already held. Release it promptly: off-thread loaders wait on it.</p>
 
+#### `holds_redefinition` {#function-holds-redefinition}
+
+<div class="function-declaration" id="function-holds-redefinition-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> holds_redefinition() <span class="k">const</span>;</code></pre></div>
+
+<p>True when the calling thread holds this registry&#x27;s redefinition (<code>hold_for_redefinition</code>). A step that can run inside a larger held operation, such as a managed component redefinition inside a module reload the application holds, checks it instead of asking for a second hold, which is refused.</p>
+
 #### `id_of` {#function-id-of}
 
 <div class="function-declaration" id="function-id-of-1"><pre><code><span class="k">template</span> &lt;<a href="../component.html#symbol-named-component">named_component</a> ComponentType&gt; [[<span class="na">nodiscard</span>]] <a href="../component/component-id.html">component_id</a> id_of() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -105,6 +127,13 @@ class CONJURE_API component_registry
     <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The description of a registered id. Asserts and returns the <code><a href="../serialization/unresolved-components.html">unresolved_components</a></code> description for an id that is not registered. Lock-free.</p>
+
+#### `is_available` {#function-is-available}
+
+<div class="function-declaration" id="function-is-available-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_available(
+    <a href="../component/component-id.html">component_id</a> id) <span class="k">const</span>;</code></pre></div>
+
+<p>True when <code>id</code> names a registered type that <code>detach_ops</code> did not make unavailable. Lock-free while no type is unavailable.</p>
 
 #### `is_quiescent` {#function-is-quiescent}
 
@@ -123,13 +152,21 @@ class CONJURE_API component_registry
 
 <div class="function-declaration" id="function-on-redefined-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/event/event.html">core::event</a>&lt;<span class="k">const</span> <a href="../component/component-info.html">component_info</a> &amp;&gt; &amp;on_redefined() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Fires once per successful <code>redefine_dynamic</code>, on the calling thread, after the registry lock is released and the worlds have re-laid out their archetypes, with the new description. Caches keyed by the type (editor inspectors, bindings) refresh here.</p>
+<p>Fires once per successful <code>redefine_dynamic</code> or <code>rebind_ops</code>, on the calling thread, after the registry lock is released (and, for <code>redefine_dynamic</code>, after the worlds have re-laid out their archetypes), with the new description. Caches keyed by the type (editor inspectors, bindings) refresh here.</p>
 
 #### `on_registered` {#function-on-registered}
 
 <div class="function-declaration" id="function-on-registered-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/event/event.html">core::event</a>&lt;<span class="k">const</span> <a href="../component/component-info.html">component_info</a> &amp;&gt; &amp;on_registered() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Fires once per new registration, on the registering thread, after the registry lock is released.</p>
+
+#### `rebind_ops` {#function-rebind-ops}
+
+<div class="function-declaration" id="function-rebind-ops-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; rebind_ops(
+    <a href="../component/component-id.html">component_id</a> id,
+    <span class="k">const</span> <a href="../component-type-desc/component-type-desc.html">component_type_desc</a> &amp;desc);</code></pre></div>
+
+<p>Gives a type registered from a module record (<code>register_described</code>) the code of another binary while keeping its id: the lifecycle ops, the serializer hooks and the reflection description of <code>desc</code> replace the type&#x27;s own. A module loaded again, by a hot reload or after an unload, brings that code at new addresses, and a re-registration of the name keeps the old ones. The description is deep-copied as <code>register_described</code> copies it; the superseded copy stays alive for the registry&#x27;s lifetime. A type <code>detach_ops</code> made unavailable is available again afterwards, then <code>on_redefined</code> fires with the new description. It overwrites the <code><a href="../component/component-info.html">component_info</a></code> in place, so it runs only at a quiescent point, as <code>redefine_dynamic</code> does: <code>REGISTRY_BUSY</code>, and nothing changes, otherwise. <code>UNKNOWN_COMPONENT</code> for an id that is not registered, is <code><a href="../serialization/unresolved-components.html">unresolved_components</a></code> or is <code>DYNAMIC</code>; <code>NAME_CONFLICT</code> when <code>desc</code> names another type or differs in size, alignment or flags; <code>COMPONENT_IN_USE</code> when the type is unavailable, is not <code>TRIVIAL</code> and a live world holds an instance (bytes no code made); the layout errors of <code>register_described</code> (<code>UNSUPPORTED_FIELD</code>, <code>BAD_ALIGNMENT</code>, <code>INVALID_ARGUMENT</code>) for <code>desc</code>. The caller vouches that the new code reads values the old code made: the layout is the same.</p>
 
 #### `redefine_dynamic` {#function-redefine-dynamic}
 

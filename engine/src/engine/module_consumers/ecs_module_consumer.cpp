@@ -30,6 +30,20 @@ namespace {
         return registry.manifest(id).name;
     }
 
+    /// <summary>
+    /// True when a type's description points into the code of the binary that registered it: lifecycle ops (a
+    /// type that is not trivially copyable) or serializer hooks (a type without reflection). Only such a type
+    /// needs its code taken out before that binary closes (code sweep A14-3); the registry deep-copies the
+    /// reflection description itself.
+    /// </summary>
+    [[nodiscard]] bool references_module_code(const ecs::component_info &info) noexcept {
+        const ecs::component_ops &ops = info.ops;
+        const ecs::component_serializer &serializer = info.serializer;
+        return ops.constructDefault != nullptr || ops.destruct != nullptr || ops.relocate != nullptr
+          || ops.copy != nullptr || serializer.writeJson != nullptr || serializer.readJson != nullptr
+          || serializer.remapEntities != nullptr;
+    }
+
     [[nodiscard]] core::error conflict(std::string_view module, std::string_view detail) {
         return core::make_error(
           modules::module_error::REGISTRATION_CONFLICT,
@@ -233,6 +247,28 @@ void ecs_module_consumer::attach(
     record.id = id;
 
     for (const ecs::component_type_desc *desc : modules::extensions_of<ecs::component_type_desc>(set)) {
+        const ecs::component_id existing = mRegistry->find(core::string_id(std::string_view(desc->name)));
+        if (existing.is_valid() && !mRegistry->is_available(existing)) {
+            // The type lost its code when the binary that supplied it closed (a reload of this module, or
+            // another module that registered the name unloaded). This binary's code takes over; a
+            // re-registration alone would keep the old addresses (code sweep A14-3).
+            const core::result<void> rebound = mRegistry->rebind_ops(existing, *desc);
+            if (!rebound.has_value()) {
+                CONJURE_LOG_ERROR(
+                  LOG_ENGINE,
+                  "ecs module consumer: module '{}': component '{}' could not take this module's code and stays "
+                  "unavailable: {}",
+                  module,
+                  desc->name,
+                  rebound.get_error().to_string()
+                );
+                continue;
+            }
+            record.components.push_back(existing);
+            record.descriptions.push_back(*desc);
+            record.supplied.push_back(existing);
+            continue;
+        }
         core::result<ecs::component_id> registered = mRegistry->register_described(*desc);
         if (!registered.has_value()) {
             // validate() accepted the layout; anything left is a registry limit worth hearing about.
@@ -245,6 +281,11 @@ void ecs_module_consumer::attach(
             continue;
         }
         record.components.push_back(registered.value());
+        record.descriptions.push_back(*desc);
+        if (!existing.is_valid()) {
+            // A name already registered (by the engine or a loaded module) keeps its own code.
+            record.supplied.push_back(registered.value());
+        }
     }
 
     for (const ecs::system_extension_desc *desc : modules::extensions_of<ecs::system_extension_desc>(set)) {
@@ -281,6 +322,19 @@ void ecs_module_consumer::attach(
 }
 
 core::result<void> ecs_module_consumer::can_detach(modules::module_id id, modules::unload_policy policy) {
+    // detach takes the module's code out of its types, which needs a quiescent registry. An asset loader
+    // reading component descriptions on a job thread makes it busy for a moment: refuse now rather than
+    // keep the binary resident later (code sweep A14-3). Under either policy, and before the in-use count. The
+    // engine holds the registry across the requests it applies, so there this sees the hold and passes.
+    const module_record *record = find_record(id);
+    if (record != nullptr && supplies_code(*record) && !mRegistry->is_quiescent()) {
+        return core::make_error(
+          modules::module_error::UNLOAD_BLOCKED,
+          "ecs: the component registry is busy (a reader on another thread or a locked world), so the code of "
+          "module {}'s components cannot be taken out now; try again",
+          modules::to_string(id)
+        );
+    }
     if (policy != modules::unload_policy::REFUSE_IF_IN_USE) {
         return core::result<void>::success();
     }
@@ -298,7 +352,7 @@ core::result<void> ecs_module_consumer::can_detach(modules::module_id id, module
 
 void ecs_module_consumer::detach(modules::module_id id, modules::reload_context *reload) {
     module_record *record = find_record(id);
-    if (record == nullptr) {
+    if (record == nullptr || record->detached) {
         return;
     }
 
@@ -337,6 +391,36 @@ void ecs_module_consumer::detach(modules::module_id id, modules::reload_context 
         reload->store(core::string_id(std::string_view("ecs.snapshot")), bytes);
     }
 
+    // The binary closes after detach (code sweep A14-3). A type whose code it supplied is handed to another
+    // loaded module that registered the same type, or left without code (unavailable) until a binary that
+    // supplies it loads again. One the registry refuses keeps this record, so live_use_count keeps the
+    // module counted and the module manager keeps the binary resident instead of closing it under the type.
+    std::vector<ecs::component_id> stuck = {};
+    for (const ecs::component_id component : record->supplied) {
+        if (!references_module_code(mRegistry->info(component)) || hand_over(*record, component)) {
+            continue;
+        }
+        const core::result<void> detached = mRegistry->detach_ops(component);
+        if (!detached.has_value()) {
+            CONJURE_LOG_ERROR(
+              LOG_ENGINE,
+              "ecs module consumer: the code of component '{}' could not be taken out before its module "
+              "unloads, so the module's binary stays resident: {}",
+              mRegistry->info(component).name.to_string(),
+              detached.get_error().to_string()
+            );
+            stuck.push_back(component);
+        }
+    }
+    if (!stuck.empty()) {
+        record->systems.clear();
+        record->components.clear();
+        record->descriptions.clear();
+        record->supplied = std::move(stuck);
+        record->detached = true;
+        return;
+    }
+
     const usize index = static_cast<usize>(record - mRecords.data());
     mRecords.erase(mRecords.begin() + static_cast<isize>(index));
 }
@@ -354,6 +438,10 @@ u32 ecs_module_consumer::live_use_count(modules::module_id id) const {
     const module_record *record = find_record(id);
     if (record == nullptr) {
         return 0;
+    }
+    if (record->detached) {
+        // The types whose code the registry would not take out (detach): the binary must stay resident.
+        return static_cast<u32>(record->supplied.size());
     }
     u32 total = 0;
     for (const ecs::component_id component : record->components) {
@@ -392,6 +480,40 @@ modules::module_id ecs_module_consumer::module_holding(ecs::system_phase phase, 
 /*===========================================================================*/
 /*===========================================================================*/
 // Private methods
+
+bool ecs_module_consumer::supplies_code(const module_record &record) const {
+    return std::any_of(record.supplied.begin(), record.supplied.end(), [this](ecs::component_id component) {
+        return references_module_code(mRegistry->info(component));
+    });
+}
+
+bool ecs_module_consumer::hand_over(const module_record &record, ecs::component_id component) {
+    for (module_record &other : mRecords) {
+        if (&other == &record || other.detached) {
+            continue;
+        }
+        const auto found = std::find(other.components.begin(), other.components.end(), component);
+        if (found == other.components.end()) {
+            continue;
+        }
+        const usize slot = static_cast<usize>(found - other.components.begin());
+        const core::result<void> rebound = mRegistry->rebind_ops(component, other.descriptions[slot]);
+        if (!rebound.has_value()) {
+            CONJURE_LOG_WARN(
+              LOG_ENGINE,
+              "ecs module consumer: component '{}' could not take the code of module {}, which registered it "
+              "too: {}",
+              mRegistry->info(component).name.to_string(),
+              modules::to_string(other.id),
+              rebound.get_error().to_string()
+            );
+            continue;
+        }
+        other.supplied.push_back(component);
+        return true;
+    }
+    return false;
+}
 
 ecs_module_consumer::module_record *ecs_module_consumer::find_record(modules::module_id id) noexcept {
     for (module_record &record : mRecords) {

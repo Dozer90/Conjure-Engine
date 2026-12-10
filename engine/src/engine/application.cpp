@@ -39,6 +39,7 @@
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system_phase.h"
@@ -794,6 +795,29 @@ core::result<void> application::run_frame(std::optional<f64> deltaOverride) {
     CONJURE_ASSERT(!mInFrame, "step_frame() re-entered");
     if (mInFrame) {
         return core::make_error(engine_error::NOT_INITIALISED, "step_frame() re-entered from inside a frame");
+    }
+    // Module load, unload and reload requests queued since the last frame (editor commands, a module's own
+    // requests) apply here, between frames: the module manager refuses them inside one (07_modules.md D5, code
+    // sweep A14-1). The component registry is held across them (code sweep A14-3): an unload or reload takes a
+    // module's component code out and gives it back at quiescent points only, so an off-thread reader that
+    // opened between the consumers' checks and those steps would leave the type stuck. Readers that start
+    // meanwhile wait for the hold; when the registry cannot be held now (a reader is open), the requests stay
+    // queued for the next frame. Module entries and consumers therefore must not wait on a job that reads the
+    // registry.
+    if (mServices->modules != nullptr && mServices->modules->pending_count() > 0) {
+        const core::result<ecs::registry_redefinition_scope> held = mServices->components != nullptr
+          ? mServices->components->hold_for_redefinition()
+          : core::result<ecs::registry_redefinition_scope>(ecs::registry_redefinition_scope{});
+        if (held.has_value()) {
+            mServices->modules->apply_pending();
+        } else {
+            CONJURE_LOG_DEBUG(
+              LOG_ENGINE,
+              "{} module request(s) wait for the next frame: {}",
+              mServices->modules->pending_count(),
+              held.get_error().message()
+            );
+        }
     }
     mInFrame = true;
     const core::result<void> result = mFrameLoop->run_frame(deltaOverride);

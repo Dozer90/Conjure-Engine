@@ -131,9 +131,9 @@ namespace conjure::ecs {
     /// <summary>
     /// Owns the component_info of every registered type. Thread-safe: every method takes the registry
     /// mutex except info(), is_registered(), count() and types(), which read the pre-reserved,
-    /// append-only vector guarded by the atomic count. redefine_dynamic is the exception to that lock-free
-    /// read: it changes a description in place, so it runs only at a quiescent point (see is_quiescent()).
-    /// Non-copyable and non-movable (worlds and caches hold its address).
+    /// append-only vector guarded by the atomic count. redefine_dynamic, rebind_ops and detach_ops are the
+    /// exceptions to that lock-free read: they change a description in place, so they run only at a quiescent
+    /// point (see is_quiescent()). Non-copyable and non-movable (worlds and caches hold its address).
     /// </summary>
     class CONJURE_API component_registry {
         private:
@@ -152,6 +152,8 @@ namespace conjure::ecs {
             mutable std::condition_variable mRedefinitionEnded = {};   // readers wait here while one is held
             mutable u32 mReadScopes = 0;                   // open registry_read_scopes, under mMutex
             mutable std::thread::id mRedefinitionHolder = {};          // the holding thread, or none; mMutex
+            component_mask mUnavailable = {};              // types detach_ops left without code, under mMutex
+            std::atomic<u32> mUnavailableCount = 0;        // bits set in mUnavailable: the lock-free answer at 0
             core::event<const component_info &> mOnRegistered = {};
             core::event<const component_info &> mOnRedefined = {};
 
@@ -235,6 +237,50 @@ namespace conjure::ecs {
             [[nodiscard]] core::result<void> redefine_dynamic(component_id id, const dynamic_component_desc &desc);
 
             /// <summary>
+            /// Gives a type registered from a module record (register_described) the code of another binary
+            /// while keeping its id: the lifecycle ops, the serializer hooks and the reflection description of
+            /// 'desc' replace the type's own (07_modules.md 3.6, code sweep A14-3). A module loaded again, by a
+            /// hot reload or after an unload, brings that code at new addresses, and a re-registration of the
+            /// name keeps the old ones. The description is deep-copied as register_described copies it; the
+            /// superseded copy stays alive for the registry's lifetime. A type detach_ops made unavailable is
+            /// available again afterwards, then on_redefined fires with the new description. It overwrites the
+            /// component_info in place, so it runs only at a quiescent point, as redefine_dynamic does:
+            /// REGISTRY_BUSY, and nothing changes, otherwise. UNKNOWN_COMPONENT for an id that is not
+            /// registered, is unresolved_components or is DYNAMIC; NAME_CONFLICT when 'desc' names another type
+            /// or differs in size, alignment or flags; COMPONENT_IN_USE when the type is unavailable, is not
+            /// TRIVIAL and a live world holds an instance (bytes no code made); the layout errors of
+            /// register_described (UNSUPPORTED_FIELD, BAD_ALIGNMENT, INVALID_ARGUMENT) for 'desc'. The caller
+            /// vouches that the new code reads values the old code made: the layout is the same.
+            /// </summary>
+            [[nodiscard]] core::result<void> rebind_ops(component_id id, const component_type_desc &desc);
+
+            /// <summary>
+            /// Takes the code of a module out of a type before the module's binary closes (code sweep A14-3):
+            /// the lifecycle ops and the serializer hooks are cleared, so nothing calls into the unloaded
+            /// library, and the type becomes unavailable until rebind_ops gives it code again. A world refuses
+            /// to place an entity in an archetype that holds an unavailable type (UNKNOWN_COMPONENT), so no new
+            /// instance is made, and read_archive_json keeps the type's data as an unresolved component. The
+            /// id, name, layout and reflection description stay. It writes the component_info in place, so it
+            /// runs only at a quiescent point (REGISTRY_BUSY, and nothing changes, otherwise). UNKNOWN_COMPONENT
+            /// for an id that is not registered, is unresolved_components or is DYNAMIC; COMPONENT_IN_USE while
+            /// a live world holds an instance of a type that is not TRIVIAL (strip them first: their destructor
+            /// is the module's). A type that is unavailable already is a success.
+            /// </summary>
+            [[nodiscard]] core::result<void> detach_ops(component_id id);
+
+            /// <summary>
+            /// True when 'id' names a registered type that detach_ops did not make unavailable. Lock-free while
+            /// no type is unavailable.
+            /// </summary>
+            [[nodiscard]] bool is_available(component_id id) const;
+
+            /// <summary>
+            /// The lowest id of 'mask' whose type is unavailable (detach_ops), INVALID when there is none.
+            /// Lock-free while no type is unavailable.
+            /// </summary>
+            [[nodiscard]] component_id first_unavailable(const component_mask &mask) const;
+
+            /// <summary>
             /// The id of a C++ type, INVALID when it is not registered here. Cached per type and
             /// registry serial, so the lookup costs one atomic load after the first call.
             /// </summary>
@@ -315,6 +361,14 @@ namespace conjure::ecs {
             [[nodiscard]] core::result<registry_redefinition_scope> hold_for_redefinition() const;
 
             /// <summary>
+            /// True when the calling thread holds this registry's redefinition (hold_for_redefinition). A step
+            /// that can run inside a larger held operation, such as a managed component redefinition inside a
+            /// module reload the application holds (code sweep A14-3), checks it instead of asking for a
+            /// second hold, which is refused.
+            /// </summary>
+            [[nodiscard]] bool holds_redefinition() const;
+
+            /// <summary>
             /// Fires once per new registration, on the registering thread, after the registry lock
             /// is released.
             /// </summary>
@@ -323,9 +377,10 @@ namespace conjure::ecs {
             }
 
             /// <summary>
-            /// Fires once per successful redefine_dynamic, on the calling thread, after the registry lock is
-            /// released and the worlds have re-laid out their archetypes, with the new description. Caches keyed
-            /// by the type (editor inspectors, bindings) refresh here.
+            /// Fires once per successful redefine_dynamic or rebind_ops, on the calling thread, after the
+            /// registry lock is released (and, for redefine_dynamic, after the worlds have re-laid out their
+            /// archetypes), with the new description. Caches keyed by the type (editor inspectors, bindings)
+            /// refresh here.
             /// </summary>
             [[nodiscard]] core::event<const component_info &> &on_redefined() noexcept {
                 return mOnRedefined;

@@ -5,6 +5,7 @@
 #include "conjure/core/types.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system_phase.h"
 #include "conjure/ecs/world.h"
@@ -33,6 +34,27 @@
 // stored in the reload_context; non-trivial components (whose ops point into module code) are stripped.
 // This replaces the column-blob snapshot of 07_modules.md 3.6 with a cheaper invariant that holds by
 // construction; engine/src/engine/README.md records the deviation.
+//
+// Component code across unload and reload (code sweep A14-3): a type that is not trivially copyable, or has
+// serializer hooks, points into the code of the binary that registered it first. A module "supplies" the types
+// it registered first, and those it takes over. Before its binary closes, detach hands each supplied type to
+// another loaded module that registered the same type (component_registry::rebind_ops), or else takes the code
+// out (component_registry::detach_ops): the type stays registered but unavailable, so no instance of it is made
+// and a scene keeps its data as unresolved. The next attach of a binary that registers the type, the same
+// module reloaded or another one, gives it that binary's code (rebind_ops). When the registry refuses the
+// detach, the record stays and live_use_count keeps counting it, so the module manager keeps the binary
+// resident (FAULTED) rather than close it under the type. rebind_ops and detach_ops run only at a quiescent point,
+// so the engine holds the registry (component_registry::hold_for_redefinition) across every module request it
+// applies (application::run_frame) and across the unload at shutdown: an off-thread reader that starts between
+// can_detach and those steps waits instead of making them fail. A caller that drives the module_manager directly
+// (tests, tools) gets can_detach's snapshot check only.
+//
+// Known limit (code sweep A14-3 review S3, a LATER item): an entity_archive decoded before a FULL reload (a loaded
+// scene or prefab asset) keeps values the old binary made. Once attach rebinds the type, the new binary's copy and
+// destroy run on them. The layout is the same, but a member that carries a code pointer into the old binary (a
+// std::function, a shared_ptr control block's deleter, a polymorphic member) then calls unmapped code. Worlds are
+// safe (non-trivial instances are stripped before the binary closes); cached archives are not until the asset
+// manager drops or re-decodes the archives holding a reloaded module's non-trivial types.
 
 namespace conjure::engine {
 
@@ -41,7 +63,10 @@ namespace conjure::engine {
             struct module_record {
                 modules::module_id id = {};
                 std::vector<ecs::component_id> components = {};
+                std::vector<ecs::component_type_desc> descriptions = {};   // the module's record per component
+                std::vector<ecs::component_id> supplied = {};    // types whose code is this module's
                 std::vector<ecs::system_id> systems = {};
+                bool detached = false;  // detach left 'supplied' with this module's code: the binary stays
             };
 
             ecs::component_registry *mRegistry = nullptr;
@@ -85,7 +110,10 @@ namespace conjure::engine {
             /// named one of the components registered here. Each system's read and write names are
             /// resolved by the scheduler through its resolveAccess hook; one WARN is logged per name that
             /// is still not registered once the module's own components are (the system keeps running
-            /// without that access and gains it when a component of the name is registered).
+            /// without that access and gains it when a component of the name is registered). A component
+            /// registered but unavailable (its code was taken out when the binary that supplied it closed) gets
+            /// this module's code through component_registry::rebind_ops; when the registry refuses, an ERROR
+            /// is logged and the type stays unavailable.
             /// </summary>
             void attach(
               modules::module_id id,
@@ -94,13 +122,18 @@ namespace conjure::engine {
             ) override;
 
             /// <summary>
-            /// IN_USE under REFUSE_IF_IN_USE while entities carry the module's components.
+            /// IN_USE under REFUSE_IF_IN_USE while entities carry the module's components. UNLOAD_BLOCKED under
+            /// either policy while the module supplies component code and the registry is not quiescent
+            /// (component_registry::is_quiescent): detach could not take the code out. A snapshot unless the
+            /// caller holds the registry, as application::run_frame does for the requests it applies.
             /// </summary>
             [[nodiscard]] core::result<void> can_detach(modules::module_id id, modules::unload_policy policy) override;
 
             /// <summary>
             /// Removes the systems; strips every instance of the module's components (all of them on a plain
-            /// unload, the non-trivial ones on a reload).
+            /// unload, the non-trivial ones on a reload); then hands each type whose code the module supplied
+            /// to another loaded module that registered it, or takes the code out of it (see the header
+            /// comment). A type the registry refuses keeps the record, counted by live_use_count.
             /// </summary>
             void detach(modules::module_id id, modules::reload_context *reload) override;
 
@@ -111,6 +144,7 @@ namespace conjure::engine {
 
             /// <summary>
             /// Entities holding at least one of the module's components, summed over its component types.
+            /// After a detach the registry refused, the number of types that keep the module's code.
             /// </summary>
             [[nodiscard]] u32 live_use_count(modules::module_id id) const override;
 
@@ -139,6 +173,17 @@ namespace conjure::engine {
             [[nodiscard]] modules::module_id module_holding(ecs::system_phase phase, core::string_id name) const;
 
         private:
+            /// <summary>
+            /// True when one of the types the record supplies points into its module's code.
+            /// </summary>
+            [[nodiscard]] bool supplies_code(const module_record &record) const;
+
+            /// <summary>
+            /// Gives 'component' the code of another loaded module that registered it too; false when there
+            /// is none or the registry refuses every one.
+            /// </summary>
+            [[nodiscard]] bool hand_over(const module_record &record, ecs::component_id component);
+
             [[nodiscard]] module_record *find_record(modules::module_id id) noexcept;
             [[nodiscard]] const module_record *find_record(modules::module_id id) const noexcept;
     };

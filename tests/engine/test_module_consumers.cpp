@@ -5,6 +5,8 @@
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/memory_file_system.h"
@@ -34,10 +36,14 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <span>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <vector>
 
 // The module consumers (docs/design/07_modules.md D3, D6, 9; R2, R19, R24): the ECS consumer turns
@@ -54,9 +60,18 @@ namespace {
     struct spinner {
         f32 speed = 1.0f;
     };
+
+    /// <summary>
+    /// A module component that is not trivially copyable: its ops are the module binary's code.
+    /// </summary>
+    struct module_label {
+        std::string text = "module default";
+    };
 }
 
 CONJURE_COMPONENT(spinner, "test.module.spinner");
+CONJURE_REFLECT_STRUCT(module_label, "test.module.label", CONJURE_FIELD(text));
+CONJURE_COMPONENT(module_label, "test.module.label");
 
 namespace {
 
@@ -98,6 +113,56 @@ namespace {
         system.writeCount = static_cast<u32>(writes.size());
         system.run = &spin;
         return system;
+    }
+
+    /// <summary>
+    /// The calls each binary of module_label's module made through the label's ops: index 0 for the first
+    /// build, 1 for the rebuilt one (or another module registering the same type).
+    /// </summary>
+    std::array<u32, 2> sLabelOpsCalls = {};
+
+    /// <summary>
+    /// module_label's ops as one binary compiled them: counted per binary, then the real lifecycle, so
+    /// values stay valid whichever binary built them (the layout is the same).
+    /// </summary>
+    template <usize Binary>
+    struct label_binary {
+        static void construct(void *destination, u32 count) {
+            ++sLabelOpsCalls[Binary];
+            ecs::make_component_ops<module_label>().constructDefault(destination, count);
+        }
+
+        static void destruct(void *object, u32 count) {
+            ++sLabelOpsCalls[Binary];
+            ecs::make_component_ops<module_label>().destruct(object, count);
+        }
+
+        static void relocate(void *destination, void *source, u32 count) {
+            ++sLabelOpsCalls[Binary];
+            ecs::make_component_ops<module_label>().relocate(destination, source, count);
+        }
+
+        static void copy(void *destination, const void *source, u32 count) {
+            ++sLabelOpsCalls[Binary];
+            ecs::make_component_ops<module_label>().copy(destination, source, count);
+        }
+
+        /// <summary>
+        /// Registers the label component as this binary describes it into 'set'.
+        /// </summary>
+        static void register_into(modules::module_registration_set &set) {
+            ecs::component_type_desc described = ecs::describe_component<module_label>();
+            described.ops = ecs::component_ops{&construct, &destruct, &relocate, &copy};
+            modules::module_registrar registrar(set);
+            registrar.register_extension(described);
+        }
+    };
+
+    /// <summary>
+    /// The bytes of a label value, for world::add_raw (which copies them through the type's ops.copy).
+    /// </summary>
+    [[nodiscard]] std::span<const std::byte> bytes_of(const module_label &value) {
+        return std::span<const std::byte>(reinterpret_cast<const std::byte *>(&value), sizeof(module_label));
     }
 
     [[nodiscard]] ecs::component_mask mask_of(ecs::component_id id) {
@@ -608,6 +673,195 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(consumer.components_of(fixture.id)[0] == component);
         CHECK(consumer.live_use_count(fixture.id) == 1);
         consumer.detach(fixture.id, nullptr);
+    }
+
+    TEST_CASE("regression - code sweep A14-3 a reloaded module's non-trivial component runs the new binary's ops") {
+        consumer_fixture fixture = {};
+        label_binary<0>::register_into(fixture.set);
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id label = consumer.components_of(fixture.id).at(0);
+        sLabelOpsCalls = {};
+        const core::result<ecs::entity> holder = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(holder);
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(holder.value(), label));
+        CHECK(sLabelOpsCalls[0] == 1);
+
+        // A FULL reload: detach strips the instance with the old code, which then leaves the type.
+        modules::reload_context snapshot = {};
+        CONJURE_REQUIRE_OK(consumer.can_detach(fixture.id, modules::unload_policy::REMOVE_INSTANCES));
+        consumer.detach(fixture.id, &snapshot);
+        CHECK(fixture.world.instance_count(label) == 0);
+        CHECK_FALSE(fixture.registry.is_available(label));
+        CHECK(consumer.live_use_count(fixture.id) == 0);
+        const u32 oldBinaryCalls = sLabelOpsCalls[0];
+
+        // The rebuilt binary attaches: the same id, the new binary's ops for every later value.
+        fixture.set = {};
+        label_binary<1>::register_into(fixture.set);
+        CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        consumer.restore(fixture.id, snapshot);
+        CHECK(consumer.components_of(fixture.id).at(0) == label);
+        CHECK(fixture.registry.is_available(label));
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(holder.value(), label));
+        const module_label copied = {.text = "copied"};
+        const core::result<ecs::entity> copy = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(copy);
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(copy.value(), label, bytes_of(copied)));
+        CHECK(sLabelOpsCalls[0] == oldBinaryCalls);
+        CHECK(sLabelOpsCalls[1] >= 2);
+        const module_label *read = static_cast<const module_label *>(fixture.world.get_raw(copy.value(), label, false));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(read).text == "copied");
+        consumer.detach(fixture.id, nullptr);
+        CHECK(sLabelOpsCalls[0] == oldBinaryCalls);
+    }
+
+    TEST_CASE("regression - code sweep A14-3 an unloaded module's component makes no instance until code is supplied") {
+        consumer_fixture fixture = {};
+        label_binary<0>::register_into(fixture.set);
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id label = consumer.components_of(fixture.id).at(0);
+        consumer.detach(fixture.id, nullptr);
+        sLabelOpsCalls = {};
+
+        // A plain unload: the type keeps its id and name, but nothing may make a value of it.
+        CHECK(fixture.registry.find(core::string_id("test.module.label")) == label);
+        CHECK_FALSE(fixture.registry.is_available(label));
+        const core::result<ecs::entity> target = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(target);
+        CONJURE_CHECK_ERROR(fixture.world.add_raw(target.value(), label), ecs::ecs_error::UNKNOWN_COMPONENT);
+        CONJURE_CHECK_ERROR(fixture.world.create_entity(mask_of(label)), ecs::ecs_error::UNKNOWN_COMPONENT);
+        CHECK(sLabelOpsCalls[0] == 0);
+
+        // Another module that registers the type supplies its code.
+        consumer_fixture other = {};
+        modules::module_id otherId = {};
+        otherId.index = 4;
+        otherId.generation = 1;
+        modules::module_context otherContext(
+          otherId,
+          modules::module_host_kind::TEST,
+          modules::host_engine_version(),
+          other.manifest,
+          std::filesystem::path("C:/modules/other"),
+          other.services
+        );
+        label_binary<1>::register_into(other.set);
+        consumer.attach(otherId, otherContext, other.set);
+        CHECK(fixture.registry.is_available(label));
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(target.value(), label));
+        CHECK(sLabelOpsCalls[0] == 0);
+        CHECK(sLabelOpsCalls[1] == 1);
+        consumer.detach(otherId, nullptr);
+    }
+
+    TEST_CASE("ecs_module_consumer - an unload hands a shared component's code to the module still loaded") {
+        consumer_fixture fixture = {};
+        label_binary<0>::register_into(fixture.set);
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id label = consumer.components_of(fixture.id).at(0);
+
+        consumer_fixture other = {};
+        modules::module_id otherId = {};
+        otherId.index = 4;
+        otherId.generation = 1;
+        modules::module_context otherContext(
+          otherId,
+          modules::module_host_kind::TEST,
+          modules::host_engine_version(),
+          other.manifest,
+          std::filesystem::path("C:/modules/other"),
+          other.services
+        );
+        label_binary<1>::register_into(other.set);
+        consumer.attach(otherId, otherContext, other.set);
+        CHECK(consumer.components_of(otherId).at(0) == label);
+        sLabelOpsCalls = {};
+
+        // The first module supplied the code; when it unloads, the module that registered the type too does.
+        consumer.detach(fixture.id, nullptr);
+        CHECK(fixture.registry.is_available(label));
+        const core::result<ecs::entity> target = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(target);
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(target.value(), label));
+        CHECK(sLabelOpsCalls[0] == 0);
+        CHECK(sLabelOpsCalls[1] == 1);
+
+        // The last one takes the code out.
+        consumer.detach(otherId, nullptr);
+        CHECK_FALSE(fixture.registry.is_available(label));
+        CHECK(consumer.live_use_count(otherId) == 0);
+    }
+
+    TEST_CASE("ecs_module_consumer - a busy registry blocks the unload of a module that supplies component code") {
+        consumer_fixture fixture = {};
+        label_binary<0>::register_into(fixture.set);
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id label = consumer.components_of(fixture.id).at(0);
+
+        std::atomic<bool> opened = false;
+        core::jobs::dedicated_thread reader("registry reader", [&](std::stop_token stop) {
+            const ecs::registry_read_scope reading(fixture.registry);
+            opened.store(true, std::memory_order_release);
+            while (!stop.stop_requested()) {
+                std::this_thread::yield();
+            }
+        });
+        while (!opened.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        CONJURE_CHECK_ERROR(
+          consumer.can_detach(fixture.id, modules::unload_policy::REMOVE_INSTANCES),
+          modules::module_error::UNLOAD_BLOCKED
+        );
+        CONJURE_CHECK_ERROR(
+          consumer.can_detach(fixture.id, modules::unload_policy::REFUSE_IF_IN_USE),
+          modules::module_error::UNLOAD_BLOCKED
+        );
+        reader.request_stop();
+        reader.join();
+        CONJURE_CHECK_OK(consumer.can_detach(fixture.id, modules::unload_policy::REMOVE_INSTANCES));
+
+        // A module with only trivial, hook-less components supplies no code and is never blocked.
+        consumer_fixture trivial = {};
+        trivial.register_spinner();
+        ecs_module_consumer plain(trivial.registry, trivial.world, trivial.scheduler);
+        plain.attach(trivial.id, *trivial.context, trivial.set);
+        CONJURE_CHECK_OK(plain.can_detach(trivial.id, modules::unload_policy::REMOVE_INSTANCES));
+        plain.detach(trivial.id, nullptr);
+        consumer.detach(fixture.id, nullptr);
+        CHECK_FALSE(fixture.registry.is_available(label));
+    }
+
+    TEST_CASE("regression - code sweep A14-3 component code the registry keeps holds the module's binary") {
+        // An instance in a second world (which the consumer does not strip) keeps detach_ops from taking the
+        // code out: the record stays and live_use_count keeps the module counted, so the manager keeps the
+        // binary resident instead of closing it under the type.
+        consumer_fixture fixture = {};
+        label_binary<0>::register_into(fixture.set);
+        ecs_module_consumer consumer(fixture.registry, fixture.world, fixture.scheduler);
+        consumer.attach(fixture.id, *fixture.context, fixture.set);
+        const ecs::component_id label = consumer.components_of(fixture.id).at(0);
+        {
+            ecs::world preview(fixture.registry);
+            const core::result<ecs::entity> held = preview.create_entity(mask_of(label));
+            CONJURE_REQUIRE_OK(held);
+
+            log_capture logs = {};
+            logs.allow_errors();
+            consumer.detach(fixture.id, nullptr);
+            CHECK(logs.count(core::log_level::ERR) == 1);
+            CHECK(fixture.registry.is_available(label));
+            CHECK(consumer.live_use_count(fixture.id) == 1);
+            CHECK(consumer.components_of(fixture.id).empty());
+            consumer.detach(fixture.id, nullptr);
+            CHECK(consumer.live_use_count(fixture.id) == 1);
+        }
     }
 
     TEST_CASE("module_content_file_system - routes by module name and lists the roots") {

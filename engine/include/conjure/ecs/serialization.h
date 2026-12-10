@@ -185,8 +185,9 @@ namespace conjure::ecs {
     );
 
     /// <summary>
-    /// Parses an archive written by write_archive_json. Unknown component names are preserved in an
-    /// unresolved_components component (one INFO log each); malformed component JSON fails the whole
+    /// Parses an archive written by write_archive_json. Unknown component names, and the names of types the
+    /// registry holds unavailable (component_registry::detach_ops: their module is not loaded), are preserved
+    /// in an unresolved_components component (one INFO log each); malformed component JSON fails the whole
     /// load with SERIALIZATION_FAILED and an "<entity index>/<component>/<field>" path; an entity
     /// reference outside the archive fails with ARCHIVE_CORRUPT.
     /// </summary>

@@ -447,6 +447,11 @@ class CONJURE_API world
 <div class="function-declaration" id="function-find-alive-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="world-entity-record.html">entity_record</a> *find_alive(
     <a href="../entity/entity.html">entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `find_or_create_archetype` {#function-find-or-create-archetype}
+
+<div class="function-declaration" id="function-find-or-create-archetype-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../archetype/archetype.html">archetype</a> *&gt; find_or_create_archetype(
+    <span class="k">const</span> <a href="../component/component-mask.html">component_mask</a> &amp;mask);</code></pre></div>
+
 #### `finish_add` {#function-finish-add}
 
 <div class="function-declaration" id="function-finish-add-1"><pre><code><span class="k">void</span> finish_add(

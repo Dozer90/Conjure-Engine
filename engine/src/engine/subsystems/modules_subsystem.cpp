@@ -13,6 +13,7 @@
 
 #include "conjure/core/log.h"
 #include "conjure/core/runtime_loading.h"
+#include "conjure/ecs/component_registry.h"
 #include "conjure/modules/module_error.h"
 #include "conjure/modules/module_manifest.h"
 
@@ -270,16 +271,24 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     return core::result<void>::success();
 }
 
-void modules_subsystem::begin_frame(engine_context &context) {
-    CONJURE_UNUSED(context);
-    if (mServices->modules != nullptr) {
-        mServices->modules->apply_pending();
-    }
-}
-
 void modules_subsystem::shutdown(engine_context &context) {
     context.modules = nullptr;
     if (mServices->modules != nullptr) {
+        // Held like application::run_frame holds the module requests (code sweep A14-3): unloading takes the
+        // modules' component code out at quiescent points, and a reader opening meanwhile would leave a type
+        // with code of a closed binary. The jobs are idle by now, so a refusal means a reader outside them.
+        core::result<ecs::registry_redefinition_scope> held =
+          core::result<ecs::registry_redefinition_scope>(ecs::registry_redefinition_scope{});
+        if (mServices->components != nullptr) {
+            held = mServices->components->hold_for_redefinition();
+            if (!held.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_ENGINE,
+                  "modules: unloading without holding the component registry: {}",
+                  held.get_error().message()
+                );
+            }
+        }
         mServices->modules->unload_all();
     }
     if (mContentMounted) {

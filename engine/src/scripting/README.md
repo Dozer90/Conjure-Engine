@@ -65,7 +65,8 @@ and would disagree with the memory native reads. `ComponentType<T>.Id` is cached
 `ScriptRuntime.Shutdown` forgets the native table (`NativeBridge.Reset`): the host may free it right after.
 
 An `[EcsComponent]` whose layout changed across a reload is redefined by `component_register_managed` under
-`component_registry::hold_for_redefinition()` (code sweep F257).
+`component_registry::hold_for_redefinition()` (code sweep F257); a hold its thread already has (a module reload in
+`application::run_frame`, A14-3, `holds_redefinition()`) is reused instead of refused.
 
 ## Using it
 

@@ -648,6 +648,20 @@ core::result<entity_archive> conjure::ecs::read_archive_json(
                 );
                 continue;
             }
+            // A type whose module is not loaded has no code to build a value with (code sweep A14-3): its data
+            // is kept as it was read, like an unknown component's, and resolves once the module is loaded again.
+            if (!registry.is_available(id)) {
+                CONJURE_LOG_INFO(
+                  LOG_ECS,
+                  "entity {}: component '{}' preserved: the module that supplied its code is not loaded",
+                  entityIndex,
+                  member.key
+                );
+                unresolved.entries.push_back(
+                  unresolved_component{std::string(member.key), core::json::to_string(member.item)}
+                );
+                continue;
+            }
             const component_info &info = registry.info(id);
             if (info.is_transient()) {
                 continue;

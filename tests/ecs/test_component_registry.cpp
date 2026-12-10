@@ -65,6 +65,13 @@ namespace registry_test {
         std::string text = {};
         std::array<u8, 32 - sizeof(std::string) % 32> values = {};
     };
+
+    /// <summary>
+    /// A module's non-trivial component (code sweep A14-3): its ops are the module binary's code.
+    /// </summary>
+    struct module_text {
+        std::string text = "module default";
+    };
 }
 
 template <>
@@ -95,6 +102,8 @@ CONJURE_COMPONENT(registry_test::same_layout_twin, "test.position");
 CONJURE_COMPONENT(registry_test::oversized, "test.oversized");
 CONJURE_COMPONENT(registry_test::over_aligned, "test.over_aligned");
 CONJURE_COMPONENT(registry_test::non_trivial_aligned, "test.non_trivial_aligned");
+CONJURE_REFLECT_STRUCT(registry_test::module_text, "test.module_text", CONJURE_FIELD(text));
+CONJURE_COMPONENT(registry_test::module_text, "test.module_text");
 
 namespace {
     dynamic_component_desc make_dynamic(
@@ -110,9 +119,241 @@ namespace {
         desc.alignment = alignment;
         return desc;
     }
+
+    /// <summary>
+    /// The calls each "binary" of module_text's ops received: index 0 for the first, 1 for the rebuilt one.
+    /// </summary>
+    std::array<u32, 2> sBinaryOpsCalls = {};
+
+    /// <summary>
+    /// The ops of module_text as one binary of its module compiled them: counted per binary, then the real
+    /// lifecycle, so values stay valid whichever binary built them (the layout is the same).
+    /// </summary>
+    template <usize Binary>
+    struct binary_ops {
+        static void construct(void *destination, u32 count) {
+            ++sBinaryOpsCalls[Binary];
+            make_component_ops<registry_test::module_text>().constructDefault(destination, count);
+        }
+
+        static void destruct(void *object, u32 count) {
+            ++sBinaryOpsCalls[Binary];
+            make_component_ops<registry_test::module_text>().destruct(object, count);
+        }
+
+        static void relocate(void *destination, void *source, u32 count) {
+            ++sBinaryOpsCalls[Binary];
+            make_component_ops<registry_test::module_text>().relocate(destination, source, count);
+        }
+
+        static void copy(void *destination, const void *source, u32 count) {
+            ++sBinaryOpsCalls[Binary];
+            make_component_ops<registry_test::module_text>().copy(destination, source, count);
+        }
+
+        [[nodiscard]] static component_type_desc desc() {
+            component_type_desc described = describe_component<registry_test::module_text>();
+            described.ops = component_ops{&construct, &destruct, &relocate, &copy};
+            return described;
+        }
+    };
 }
 
 TEST_SUITE("ecs/component_registry") {
+
+    TEST_CASE("component_registry - rebind_ops replaces the ops of a matching layout and refuses a different one") {
+        component_registry registry = {};
+        const core::result<component_id> id = registry.register_described(binary_ops<0>::desc());
+        CONJURE_REQUIRE_OK(id);
+        world world(registry);
+        sBinaryOpsCalls = {};
+
+        // The rebuilt binary registers the name again: the registry keeps the first binary's ops.
+        CHECK(registry.register_described(binary_ops<1>::desc()).value() == id.value());
+        CHECK(registry.info(id.value()).ops.constructDefault == &binary_ops<0>::construct);
+
+        u32 redefinitions = 0;
+        const core::event_subscription token = registry.on_redefined().subscribe([&](const component_info &) {
+            ++redefinitions;
+        });
+        CONJURE_REQUIRE_OK(registry.rebind_ops(id.value(), binary_ops<1>::desc()));
+        CHECK(redefinitions == 1);
+        CHECK(registry.info(id.value()).ops.constructDefault == &binary_ops<1>::construct);
+        CHECK(registry.info(id.value()).reflection != nullptr);
+        CHECK(registry.is_available(id.value()));
+
+        const core::result<entity> created = world.create_entity();
+        CONJURE_REQUIRE_OK(created);
+        CONJURE_REQUIRE_OK(world.add_raw(created.value(), id.value()));
+        CHECK(sBinaryOpsCalls[0] == 0);
+        CHECK(sBinaryOpsCalls[1] == 1);
+        CONJURE_REQUIRE_OK(world.destroy_entity(created.value()));
+        CHECK(sBinaryOpsCalls[0] == 0);
+
+        // A different layout, another name, an unknown id, a dynamic type and unresolved_components are refused.
+        component_type_desc wider = binary_ops<1>::desc();
+        wider.size += 8;
+        CONJURE_CHECK_ERROR(registry.rebind_ops(id.value(), wider), ecs_error::NAME_CONFLICT);
+        component_type_desc flagged = binary_ops<1>::desc();
+        flagged.flags |= component_flags::TRANSIENT;
+        CONJURE_CHECK_ERROR(registry.rebind_ops(id.value(), flagged), ecs_error::NAME_CONFLICT);
+        component_type_desc renamed = binary_ops<1>::desc();
+        renamed.name = "test.other_text";
+        CONJURE_CHECK_ERROR(registry.rebind_ops(id.value(), renamed), ecs_error::NAME_CONFLICT);
+        CONJURE_CHECK_ERROR(
+          registry.rebind_ops(component_id{200}, binary_ops<1>::desc()),
+          ecs_error::UNKNOWN_COMPONENT
+        );
+        CONJURE_CHECK_ERROR(registry.rebind_ops(component_id{0}, binary_ops<1>::desc()), ecs_error::UNKNOWN_COMPONENT);
+        const std::array<dynamic_field_desc, 1> fields = {
+            dynamic_field_desc{core::string_id("value"), core::reflect::type_id_of<f32>(), 0},
+        };
+        const core::result<component_id> dynamic = registry.register_dynamic(make_dynamic("dyn.rebind", fields, 4, 4));
+        CONJURE_REQUIRE_OK(dynamic);
+        CONJURE_CHECK_ERROR(registry.rebind_ops(dynamic.value(), binary_ops<1>::desc()), ecs_error::UNKNOWN_COMPONENT);
+        CHECK(registry.info(id.value()).ops.constructDefault == &binary_ops<1>::construct);
+        CHECK(redefinitions == 1);
+    }
+
+    TEST_CASE("regression - code sweep A14-3 detach_ops leaves a type without code until rebind_ops supplies it") {
+        component_registry registry = {};
+        const core::result<component_id> id = registry.register_described(binary_ops<0>::desc());
+        CONJURE_REQUIRE_OK(id);
+        world world(registry);
+        sBinaryOpsCalls = {};
+        component_mask textMask = {};
+        textMask.set(id.value());
+
+        // A live instance of a non-trivial type holds the module's code: it is stripped first. Adding it to an
+        // empty entity caches the archetype and the empty archetype's edge to it.
+        const core::result<entity> holder = world.create_entity();
+        CONJURE_REQUIRE_OK(holder);
+        CONJURE_REQUIRE_OK(world.add_raw(holder.value(), id.value()));
+        CONJURE_CHECK_ERROR(registry.detach_ops(id.value()), ecs_error::COMPONENT_IN_USE);
+        CHECK(registry.is_available(id.value()));
+        CONJURE_REQUIRE_OK(world.destroy_entity(holder.value()));
+
+        // The module's binary is about to close: nothing may call its code afterwards.
+        CONJURE_REQUIRE_OK(registry.detach_ops(id.value()));
+        CONJURE_REQUIRE_OK(registry.detach_ops(id.value()));
+        CHECK_FALSE(registry.is_available(id.value()));
+        CHECK(registry.first_unavailable(textMask) == id.value());
+        CHECK_FALSE(registry.first_unavailable(component_mask{}).is_valid());
+        const component_info &detached = registry.info(id.value());
+        CHECK(detached.ops.constructDefault == nullptr);
+        CHECK(detached.ops.destruct == nullptr);
+        CHECK(detached.ops.copy == nullptr);
+        CHECK(detached.ops.relocate == nullptr);
+        CHECK(detached.reflection != nullptr);
+        CHECK(registry.find(core::string_id("test.module_text")) == id.value());
+
+        // The world refuses every new instance, through the cached archetype and edge too, and runs no code.
+        const u32 callsBefore = sBinaryOpsCalls[0];
+        const core::result<entity> plain = world.create_entity();
+        CONJURE_REQUIRE_OK(plain);
+        CONJURE_CHECK_ERROR(world.add_raw(plain.value(), id.value()), ecs_error::UNKNOWN_COMPONENT);
+        CONJURE_CHECK_ERROR(world.create_entity(textMask), ecs_error::UNKNOWN_COMPONENT);
+        CHECK(sBinaryOpsCalls[0] == callsBefore);
+        CHECK(world.instance_count(id.value()) == 0);
+
+        // The rebuilt binary's code makes the type available again.
+        CONJURE_REQUIRE_OK(registry.rebind_ops(id.value(), binary_ops<1>::desc()));
+        CHECK(registry.is_available(id.value()));
+        CHECK_FALSE(registry.first_unavailable(textMask).is_valid());
+        CONJURE_REQUIRE_OK(world.add_raw(plain.value(), id.value()));
+        CHECK(sBinaryOpsCalls[0] == callsBefore);
+        CHECK(sBinaryOpsCalls[1] == 1);
+        CONJURE_REQUIRE_OK(world.destroy_entity(plain.value()));
+
+        // Unknown ids, unresolved_components and dynamic types are not module code.
+        CONJURE_CHECK_ERROR(registry.detach_ops(component_id{200}), ecs_error::UNKNOWN_COMPONENT);
+        CONJURE_CHECK_ERROR(registry.detach_ops(component_id{0}), ecs_error::UNKNOWN_COMPONENT);
+        CHECK_FALSE(registry.is_available(component_id{200}));
+    }
+
+    TEST_CASE("regression - code sweep A14-3 an entity keeping an unavailable trivial type still moves") {
+        // A trivially copyable type keeps its columns when its code is taken out (a reload whose rebind was
+        // refused leaves it so). A move refuses only an unavailable type it adds: whether the edge to the
+        // destination is cached must not decide if the entity can gain or lose other types.
+        component_registry registry = {};
+        const core::result<component_id> kept = registry.register_component<position>();
+        const core::result<component_id> other = registry.register_component<velocity>();
+        const core::result<component_id> extra = registry.register_component<health>();
+        CONJURE_REQUIRE_OK(kept);
+        CONJURE_REQUIRE_OK(other);
+        CONJURE_REQUIRE_OK(extra);
+        world world(registry);
+        component_mask both = {};
+        both.set(kept.value());
+        both.set(other.value());
+        const core::result<entity> holder = world.create_entity(both);
+        CONJURE_REQUIRE_OK(holder);
+
+        CONJURE_REQUIRE_OK(registry.detach_ops(kept.value()));
+        CHECK_FALSE(registry.is_available(kept.value()));
+
+        // No edge out of {kept, other} is cached yet.
+        CONJURE_REQUIRE_OK(world.remove_raw(holder.value(), other.value()));
+        CONJURE_REQUIRE_OK(world.add_raw(holder.value(), extra.value()));
+        CHECK(world.has_raw(holder.value(), kept.value()));
+        CHECK_FALSE(world.has_raw(holder.value(), other.value()));
+        CHECK(world.has_raw(holder.value(), extra.value()));
+        CHECK(world.instance_count(kept.value()) == 1);
+
+        // A new instance of the unavailable type is still refused, by an add and by a creation.
+        const core::result<entity> fresh = world.create_entity();
+        CONJURE_REQUIRE_OK(fresh);
+        CONJURE_CHECK_ERROR(world.add_raw(fresh.value(), kept.value()), ecs_error::UNKNOWN_COMPONENT);
+        CONJURE_CHECK_ERROR(world.create_entity(both), ecs_error::UNKNOWN_COMPONENT);
+        CHECK(world.instance_count(kept.value()) == 1);
+    }
+
+    TEST_CASE("component_registry - holds_redefinition names the holding thread only") {
+        // A managed redefinition inside a module reload the application holds checks this instead of taking a
+        // second hold, which is refused even on the holding thread.
+        component_registry registry = {};
+        CHECK_FALSE(registry.holds_redefinition());
+        core::result<registry_redefinition_scope> held = registry.hold_for_redefinition();
+        CONJURE_REQUIRE_OK(held);
+        CHECK(registry.holds_redefinition());
+        CONJURE_CHECK_ERROR(registry.hold_for_redefinition(), ecs_error::REGISTRY_BUSY);
+        std::atomic<bool> heldElsewhere = true;
+        core::jobs::dedicated_thread("hold probe", [&](std::stop_token) {
+            heldElsewhere.store(registry.holds_redefinition(), std::memory_order_release);
+        }).join();
+        CHECK_FALSE(heldElsewhere.load(std::memory_order_acquire));
+        held.value().release();
+        CHECK_FALSE(registry.holds_redefinition());
+    }
+
+    TEST_CASE("component_registry - detach_ops and rebind_ops wait for a quiescent registry") {
+        component_registry registry = {};
+        const core::result<component_id> id = registry.register_described(binary_ops<0>::desc());
+        CONJURE_REQUIRE_OK(id);
+        world world(registry);
+
+        std::atomic<bool> opened = false;
+        core::jobs::dedicated_thread reader("registry reader", [&](std::stop_token stop) {
+            const registry_read_scope reading(registry);
+            opened.store(true, std::memory_order_release);
+            while (!stop.stop_requested()) {
+                std::this_thread::yield();
+            }
+        });
+        while (!opened.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        CONJURE_CHECK_ERROR(registry.detach_ops(id.value()), ecs_error::REGISTRY_BUSY);
+        CHECK(registry.is_available(id.value()));
+        CONJURE_CHECK_ERROR(registry.rebind_ops(id.value(), binary_ops<1>::desc()), ecs_error::REGISTRY_BUSY);
+        CHECK(registry.info(id.value()).ops.constructDefault == &binary_ops<0>::construct);
+        reader.request_stop();
+        reader.join();
+
+        CONJURE_REQUIRE_OK(registry.detach_ops(id.value()));
+        CONJURE_REQUIRE_OK(registry.rebind_ops(id.value(), binary_ops<1>::desc()));
+        CHECK(registry.info(id.value()).ops.constructDefault == &binary_ops<1>::construct);
+    }
 
     TEST_CASE("component_registry - register trivial non trivial and tag") {
         component_registry registry = {};

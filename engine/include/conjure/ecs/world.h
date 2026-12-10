@@ -598,6 +598,7 @@ namespace conjure::ecs {
             [[nodiscard]] bool is_reserved(entity target) const noexcept;
             [[nodiscard]] core::result<void> ensure_records(u32 highestIndex);
             [[nodiscard]] core::result<archetype *> archetype_for(const component_mask &mask);
+            [[nodiscard]] core::result<archetype *> find_or_create_archetype(const component_mask &mask);
             [[nodiscard]] core::result<archetype *> archetype_with(archetype &source, component_id id, bool added);
             void relayout_archetypes(component_id id);
             void begin_structural() noexcept;

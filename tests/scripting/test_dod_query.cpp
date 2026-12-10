@@ -1451,6 +1451,39 @@ TEST_SUITE("scripting/dod_query") {
         CHECK(logs.contains(core::log_level::WARN, "reset to zero"));
     }
 
+    TEST_CASE("regression - code sweep A14-3 a managed layout change inside a held module reload is redefined") {
+        // A FULL module reload reloads the game assembly while the application holds the registry on this
+        // thread (application::run_frame). A second hold is refused even on the holding thread, so the changed
+        // layout used to be refused as non-quiescent; the outer hold covers the redefinition now.
+        log_capture logs = {};
+        scripting_fixture fixture = {};
+        const conjure_native_api &api = fixture.runtime.native_api();
+        const std::string name = "Game.HeldReload";
+        const std::string schemaV1 = managed_schema(R"({"name":"value","type":"i32","offset":0})");
+        const conjure_managed_component_desc first = managed_component(name, schemaV1, 4, 4);
+        const u32 id = api.component_register_managed(&first);
+        REQUIRE(id != 0);
+        const ecs::component_id componentId{static_cast<u16>(id)};
+        const ecs::entity entity = fixture.create_entity();
+        const i32 value = 42;
+        CONJURE_REQUIRE_OK(fixture.world.add_raw(entity, componentId, std::as_bytes(std::span<const i32>(&value, 1))));
+        const std::string schemaV2 = managed_schema(
+          R"({"name":"value","type":"i32","offset":0},{"name":"extra","type":"f32","offset":4})"
+        );
+        const conjure_managed_component_desc second = managed_component(name, schemaV2, 8, 4);
+
+        core::result<ecs::registry_redefinition_scope> held = fixture.registry.hold_for_redefinition();
+        CONJURE_REQUIRE_OK(held);
+        CHECK(api.component_register_managed(&second) == id);
+        CHECK(fixture.registry.info(componentId).size == 8);
+        CHECK(fixture.world.has_raw(entity, componentId));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "non-quiescent point"));
+        // The outer hold is still the caller's until it releases it.
+        CHECK(fixture.registry.holds_redefinition());
+        held.value().release();
+        CHECK_FALSE(fixture.registry.holds_redefinition());
+    }
+
     TEST_CASE("dod query - PositionWriter frames allocate nothing after warm-up [dotnet]" * doctest::timeout(60)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};

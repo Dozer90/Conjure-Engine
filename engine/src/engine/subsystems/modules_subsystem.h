@@ -17,7 +17,10 @@
 // modules of the built-in libraries, the project's manifests (<project>/module.json plus modules.searchPaths)
 // and <engine>/plugins, then load_all(). A module named in modules.required (or the game module) that is not
 // LOADED afterwards is MODULE_LOAD_FAILED; other failures warn. Module entries may add subsystems through the
-// application service during this step only. apply_pending() runs at frame step 5; modules:// is mounted
+// application service during this step only. Pending load, unload and reload requests apply between frames:
+// application::run_frame calls module_manager::apply_pending() before the frame opens, at the sync point the
+// manager requires (code sweep A14-1; inside the frame it would assert and keep them), with the component
+// registry held (A14-3; shutdown's unload_all holds it too). modules:// is mounted
 // over the assets consumer's content file system. An EDITOR host with a project shadow-copies module binaries
 // below <project>/.conjure/module_cache (07 D9) so module.build can relink them. That folder is the root every editor
 // on the project shares: at its first shadow copy each module manager makes its own p<pid>-<8 hex>/ folder there, holds
@@ -50,7 +53,6 @@ namespace conjure::engine {
         public:
             [[nodiscard]] std::string_view name() const noexcept override;
             [[nodiscard]] core::result<void> startup(engine_context &context) override;
-            void begin_frame(engine_context &context) override;
             void shutdown(engine_context &context) override;
 
             /// <summary>

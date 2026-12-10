@@ -196,6 +196,43 @@ TEST_SUITE("ecs/serialization") {
         CHECK(canonical(out.finish()) == canonical(expectedLive));
     }
 
+    TEST_CASE("regression - code sweep A14-3 a component whose module is unloaded is read as preserved data") {
+        // detach_ops took the type's code out when its module unloaded: a scene naming it keeps the data
+        // verbatim instead of building a value without code, and reads it as the live type once a binary
+        // supplies the code again (rebind_ops).
+        component_registry registry = {};
+        const core::result<component_id> id = registry.register_described(describe_component<name_component>());
+        CONJURE_REQUIRE_OK(id);
+        world world(registry);
+        CONJURE_REQUIRE_OK(registry.detach_ops(id.value()));
+
+        const std::string input = R"({"entities":[{"components":{"test.name":{"value":"kept"}}}]})";
+        testing::log_capture logs = {};
+        core::result<entity_archive> loaded = read_archive_json(parse(input).root(), registry);
+        CONJURE_REQUIRE_OK(loaded);
+        CHECK(logs.count(core::log_level::INFO) == 1);
+        REQUIRE(loaded.value().entity_count() == 1);
+        CHECK_FALSE(loaded.value().entries()[0].mask.test(id.value()));
+        CHECK(loaded.value().entries()[0].mask.test(component_id{0}));
+        CHECK(canonical(archive_text(loaded.value())) == canonical(input));
+
+        // Instantiating it places the preserved data, not the type without code.
+        const std::shared_ptr<const entity_archive> shared =
+          std::make_shared<const entity_archive>(std::move(loaded).value());
+        std::vector<entity> roots(1);
+        CONJURE_REQUIRE_OK(world.instantiate_batch(shared, roots));
+        CHECK(world.has_raw(roots[0], component_id{0}));
+        CHECK_FALSE(world.has_raw(roots[0], id.value()));
+
+        CONJURE_REQUIRE_OK(registry.rebind_ops(id.value(), describe_component<name_component>()));
+        const core::result<entity_archive> reloaded = read_archive_json(parse(input).root(), registry);
+        CONJURE_REQUIRE_OK(reloaded);
+        REQUIRE(reloaded.value().entries()[0].mask.test(id.value()));
+        const name_component &value =
+          *reinterpret_cast<const name_component *>(reloaded.value().component_bytes(0, id.value()).data());
+        CHECK(value.value == "kept");
+    }
+
     TEST_CASE("serialization - a preserved component shadowed by a registered one round trips") {
         // Data read while 'test.late' was unknown is preserved. Once the type is registered and the entity
         // holds it, writing must emit the name once (the live value): a second key would make the file

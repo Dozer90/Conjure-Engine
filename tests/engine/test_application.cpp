@@ -14,10 +14,14 @@
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/core/reflect/reflect.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/native_file_system.h"
+#include "conjure/ecs/component.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/scheduler.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/world.h"
@@ -29,8 +33,12 @@
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
+#include "conjure/modules/module_context.h"
+#include "conjure/modules/module_entry.h"
 #include "conjure/modules/module_manager.h"
+#include "conjure/modules/module_registrar.h"
 #include "conjure/modules/module_registry.h"
+#include "conjure/modules/module_types.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
@@ -54,7 +62,10 @@
     #include "engine/subsystems/renderer_components.h"
 #endif
 
+#include <array>
+#include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
@@ -63,6 +74,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -72,13 +84,129 @@
 // (W5-GOLDEN-NIGHTLY-B): its refusals everywhere, and on D3D12's software adapter (WARP) the picture a headless
 // runtime's camera draws into the off-screen target, lit and as the ambient-occlusion debug view. The [gpu] cases
 // name D3D12 explicitly and need the probe of engine_test_support.cpp: they skip (77) where D3D12 is not compiled.
-// Also the runtime-loading startup window the runtime host's application opens and closes (#222).
+// Also the module requests a frame applies at its sync point (code sweep A14-1) and the runtime-loading startup
+// window the runtime host's application opens and closes (#222).
+
+namespace {
+
+    /// <summary>
+    /// A module component that is not trivially copyable: its ops are the module binary's code.
+    /// </summary>
+    struct requested_label {
+        std::string text = "label";
+    };
+}
+
+CONJURE_REFLECT_STRUCT(requested_label, "test.requested_label", CONJURE_FIELD(text));
+CONJURE_COMPONENT(requested_label, "test.requested_label");
 
 using namespace conjure;
 using namespace conjure::engine;
 using namespace conjure::testing;
 
 namespace {
+
+    /// <summary>
+    /// Runs of request_module_entry, and the calls each of its "binaries" made through requested_label's ops:
+    /// the entry's first run is binary 0, every later run (a reload) binary 1.
+    /// </summary>
+    u32 sRequestModuleEntries = 0;
+    std::array<u32, 2> sRequestedLabelOps = {};
+
+    template <usize Binary>
+    struct requested_label_binary {
+        static void construct(void *destination, u32 count) {
+            ++sRequestedLabelOps[Binary];
+            ecs::make_component_ops<requested_label>().constructDefault(destination, count);
+        }
+
+        static void destruct(void *object, u32 count) {
+            ++sRequestedLabelOps[Binary];
+            ecs::make_component_ops<requested_label>().destruct(object, count);
+        }
+
+        static void relocate(void *destination, void *source, u32 count) {
+            ++sRequestedLabelOps[Binary];
+            ecs::make_component_ops<requested_label>().relocate(destination, source, count);
+        }
+
+        static void copy(void *destination, const void *source, u32 count) {
+            ++sRequestedLabelOps[Binary];
+            ecs::make_component_ops<requested_label>().copy(destination, source, count);
+        }
+
+        [[nodiscard]] static ecs::component_type_desc desc() {
+            ecs::component_type_desc described = ecs::describe_component<requested_label>();
+            described.ops = ecs::component_ops{&construct, &destruct, &relocate, &copy};
+            return described;
+        }
+    };
+
+    /// <summary>
+    /// The entry of the static module the request cases load: it registers requested_label with the ops of
+    /// the binary this run stands for.
+    /// </summary>
+    modules::module_entry_status request_module_entry(modules::module_context &context) {
+        ++sRequestModuleEntries;
+        const ecs::component_type_desc label =
+          sRequestModuleEntries == 1 ? requested_label_binary<0>::desc() : requested_label_binary<1>::desc();
+        context.registrar().register_extension(label);
+        return modules::module_entry_status::OK;
+    }
+
+    constexpr const char *REQUEST_MODULE_MANIFEST =
+      R"({"schema": 1, "name": "test.requests", "version": "1.0.0", "engine": "*"})";
+
+    constexpr const char *READER_MODULE_MANIFEST =
+      R"({"schema": 1, "name": "test.reader_requests", "version": "1.0.0", "engine": "*"})";
+
+    /// <summary>
+    /// The registry an off-thread reader opens on while the reader module deactivates (null: no reader), the
+    /// reader's progress, and whether it was reading when onDeactivating returned.
+    /// </summary>
+    const ecs::component_registry *sReaderRegistry = nullptr;
+    std::atomic<bool> sReaderStarted = false;
+    std::atomic<bool> sReaderEntered = false;
+    bool sReaderEnteredDuringDeactivation = false;
+    std::optional<core::jobs::dedicated_thread> sDeactivationReader = std::nullopt;
+
+    /// <summary>
+    /// onDeactivating of the reader module (code sweep A14-3 review S1). It runs after the consumers' can_detach
+    /// and before their detach: an asset loader that starts reading component descriptions there, on a job
+    /// thread, and keeps reading until the case stops it. It waits until the reader has started and, bounded,
+    /// until it reads.
+    /// </summary>
+    void open_reader_while_deactivating(modules::module_context &context) {
+        CONJURE_UNUSED(context);
+        if (sReaderRegistry == nullptr || sDeactivationReader.has_value()) {
+            return;
+        }
+        const ecs::component_registry *registry = sReaderRegistry;
+        sDeactivationReader.emplace("deactivation reader", [registry](std::stop_token stop) {
+            sReaderStarted.store(true, std::memory_order_release);
+            const ecs::registry_read_scope reading(*registry);
+            sReaderEntered.store(true, std::memory_order_release);
+            while (!stop.stop_requested()) {
+                std::this_thread::yield();
+            }
+        });
+        while (!sReaderStarted.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        for (u32 spin = 0; spin < 100000 && !sReaderEntered.load(std::memory_order_acquire); ++spin) {
+            std::this_thread::yield();
+        }
+        sReaderEnteredDuringDeactivation = sReaderEntered.load(std::memory_order_acquire);
+    }
+
+    /// <summary>
+    /// request_module_entry, plus the reader that starts while the module deactivates.
+    /// </summary>
+    modules::module_entry_status reader_module_entry(modules::module_context &context) {
+        const modules::module_entry_status status = request_module_entry(context);
+        context.registrar().set_lifecycle(modules::module_lifecycle{.onDeactivating = &open_reader_while_deactivating});
+        return status;
+    }
 
     /// <summary>
     /// A user subsystem that records whether the runtime-loading startup window was open when it started.
@@ -1003,6 +1131,141 @@ TEST_SUITE("engine/application") {
         if (initialise) {
             app.shutdown();
         }
+    }
+
+    TEST_CASE("regression - code sweep A14-1 module requests queued between frames apply at the next sync point") {
+        // The editor's module.load, module.unload and module.reload only queue a request; before the fix the
+        // frame applied the queue inside itself, where the manager asserts and keeps it for good.
+        modules::static_module_desc moduleDesc = {};
+        moduleDesc.identifier = "test.requests";
+        moduleDesc.manifestJson = REQUEST_MODULE_MANIFEST;
+        moduleDesc.entry = &modules::detail::entry_thunk<&request_module_entry>;
+        sRequestModuleEntries = 0;
+        sRequestedLabelOps = {};
+
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+        const core::string_id moduleName("test.requests");
+        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
+        CONJURE_REQUIRE_OK(added);
+
+        manager.request_load(added.value());
+        CHECK(manager.pending_count() == 1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager.pending_count() == 0);
+        CHECK(sRequestModuleEntries == 1);
+        const modules::module_id loaded = manager.registry().find(moduleName);
+        CHECK(manager.registry().state(loaded) == modules::module_state::LOADED);
+
+        // An instance of the module's non-trivial component, made by the first binary's code.
+        ecs::world &world = CONJURE_REQUIRE_NOT_NULL(app.context().world);
+        const ecs::component_id label = world.registry().find(core::string_id("test.requested_label"));
+        REQUIRE(label.is_valid());
+        const core::result<ecs::entity> holder = world.create_entity();
+        CONJURE_REQUIRE_OK(holder);
+        CONJURE_REQUIRE_OK(world.add_raw(holder.value(), label));
+
+        // A FULL reload, as module.reload asks for it: applied by the next frame, the module's entry runs again
+        // and every later value of the component is made by the reloaded binary's code (code sweep A14-3).
+        manager.request_reload(loaded, modules::reload_scope::FULL);
+        CONJURE_REQUIRE_OK(app.step_frame(1.0 / 60.0));
+        CHECK(manager.pending_count() == 0);
+        CHECK(sRequestModuleEntries == 2);
+        const modules::module_id reloaded = manager.registry().find(moduleName);
+        CHECK(manager.registry().state(reloaded) == modules::module_state::LOADED);
+        const u32 firstBinaryCalls = sRequestedLabelOps[0];
+        const requested_label copied = {.text = "copied"};
+        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(&copied), sizeof(copied));
+        CONJURE_REQUIRE_OK(world.add_raw(holder.value(), label, bytes));
+        CHECK(sRequestedLabelOps[0] == firstBinaryCalls);
+        CHECK(sRequestedLabelOps[1] >= 1);
+
+        manager.request_unload(reloaded, modules::unload_policy::REMOVE_INSTANCES);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager.pending_count() == 0);
+        CHECK(manager.registry().state(manager.registry().find(moduleName)) == modules::module_state::UNLOADED);
+        CHECK(world.instance_count(label) == 0);
+        CHECK_FALSE(world.registry().is_available(label));
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep A14-3 a reader that starts during a module reload waits for it") {
+        // review S1: can_detach found the registry quiescent, then an off-thread reader opened before the ecs
+        // consumer took the module's code out of its component. detach_ops and the attach's rebind_ops were
+        // refused, the consumer kept the record, and the manager asserted and faulted the module. The frame now
+        // holds the registry across the requests it applies, so the reader waits for the reload.
+        modules::static_module_desc moduleDesc = {};
+        moduleDesc.identifier = "test.reader_requests";
+        moduleDesc.manifestJson = READER_MODULE_MANIFEST;
+        moduleDesc.entry = &modules::detail::entry_thunk<&reader_module_entry>;
+        sRequestModuleEntries = 0;
+        sRequestedLabelOps = {};
+        sReaderRegistry = nullptr;
+        sReaderStarted.store(false);
+        sReaderEntered.store(false);
+        sReaderEnteredDuringDeactivation = false;
+
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        modules::module_manager &manager = CONJURE_REQUIRE_NOT_NULL(app.context().modules);
+        ecs::world &world = CONJURE_REQUIRE_NOT_NULL(app.context().world);
+        const core::string_id moduleName("test.reader_requests");
+        const core::result<modules::module_id> added = manager.add_static_module(moduleDesc);
+        CONJURE_REQUIRE_OK(added);
+
+        // While a reader is open the registry cannot be held: the request waits for a later frame.
+        {
+            std::atomic<bool> opened = false;
+            core::jobs::dedicated_thread reader("frame reader", [&](std::stop_token stop) {
+                const ecs::registry_read_scope reading(world.registry());
+                opened.store(true, std::memory_order_release);
+                while (!stop.stop_requested()) {
+                    std::this_thread::yield();
+                }
+            });
+            while (!opened.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            manager.request_load(added.value());
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(manager.pending_count() == 1);
+            CHECK(sRequestModuleEntries == 0);
+        }
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(manager.pending_count() == 0);
+        const modules::module_id loaded = manager.registry().find(moduleName);
+        CHECK(manager.registry().state(loaded) == modules::module_state::LOADED);
+        const ecs::component_id label = world.registry().find(core::string_id("test.requested_label"));
+        REQUIRE(label.is_valid());
+        const core::result<ecs::entity> holder = world.create_entity();
+        CONJURE_REQUIRE_OK(holder);
+        CONJURE_REQUIRE_OK(world.add_raw(holder.value(), label));
+
+        // The reader starts while the module deactivates, between the checks and the consumers' detach.
+        const testing::expect_assert asserts;
+        sReaderRegistry = &world.registry();
+        manager.request_reload(loaded, modules::reload_scope::FULL);
+        CONJURE_REQUIRE_OK(app.step_frame(1.0 / 60.0));
+        sReaderRegistry = nullptr;
+        REQUIRE(sDeactivationReader.has_value());
+        CHECK_FALSE(sReaderEnteredDuringDeactivation);
+        sDeactivationReader->request_stop();
+        sDeactivationReader.reset();
+        CHECK(sReaderEntered.load(std::memory_order_acquire));
+        CHECK(asserts.count() == 0);
+
+        // The reload completed: the module is LOADED again and its component runs the reloaded binary's code.
+        CHECK(sRequestModuleEntries == 2);
+        CHECK(manager.registry().state(manager.registry().find(moduleName)) == modules::module_state::LOADED);
+        CHECK(world.registry().is_available(label));
+        const u32 firstBinaryCalls = sRequestedLabelOps[0];
+        const requested_label copied = {.text = "copied"};
+        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(&copied), sizeof(copied));
+        CONJURE_REQUIRE_OK(world.add_raw(holder.value(), label, bytes));
+        CHECK(sRequestedLabelOps[0] == firstBinaryCalls);
+        CHECK(sRequestedLabelOps[1] >= 1);
+        app.shutdown();
     }
 
     TEST_CASE("application - the runtime-loading window closes after startup") {

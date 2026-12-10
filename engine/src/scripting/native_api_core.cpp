@@ -429,8 +429,12 @@ namespace {
         // is how "reset to zero" is implemented; without instances redefine_dynamic alone suffices. The
         // redefinition runs only at a quiescent point (01_ecs.md 2.2), so the registry is held quiescent first
         // and stays so until the instances are back (off-thread loaders wait meanwhile): a refusal then leaves
-        // the live instances and their data untouched instead of failing after remove_from_all.
-        core::result<ecs::registry_redefinition_scope> held = registry->hold_for_redefinition();
+        // the live instances and their data untouched instead of failing after remove_from_all. A module reload
+        // holds the registry already on this thread (application::run_frame, code sweep A14-3) and reloads the
+        // game assembly inside it; a second hold is refused, so that hold covers this one.
+        core::result<ecs::registry_redefinition_scope> held = registry->holds_redefinition()
+          ? core::result<ecs::registry_redefinition_scope>(ecs::registry_redefinition_scope{})
+          : registry->hold_for_redefinition();
         if (!held.has_value()) {
             CONJURE_LOG_WARN(
               LOG_SCRIPTING,

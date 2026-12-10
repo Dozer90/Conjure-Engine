@@ -122,7 +122,7 @@ class world;
     <span class="k">const</span> <a href="../core/json/value/json-value.html">core::json::value</a> &amp;in,
     <span class="k">const</span> <a href="component-registry/component-registry.html">component_registry</a> &amp;registry);</code></pre></div>
 
-<p>Parses an archive written by <code>write_archive_json</code>. Unknown component names are preserved in an <code><a href="serialization/unresolved-components.html">unresolved_components</a></code> component (one <code>INFO</code> log each); malformed component JSON fails the whole load with <code>SERIALIZATION_FAILED</code> and an &quot;&lt;entity index&gt;/&lt;component&gt;/&lt;field&gt;&quot; path; an entity reference outside the archive fails with <code>ARCHIVE_CORRUPT</code>.</p>
+<p>Parses an archive written by <code>write_archive_json</code>. Unknown component names, and the names of types the registry holds unavailable (<code>component_registry::detach_ops</code>: their module is not loaded), are preserved in an <code><a href="serialization/unresolved-components.html">unresolved_components</a></code> component (one <code>INFO</code> log each); malformed component JSON fails the whole load with <code>SERIALIZATION_FAILED</code> and an &quot;&lt;entity index&gt;/&lt;component&gt;/&lt;field&gt;&quot; path; an entity reference outside the archive fails with <code>ARCHIVE_CORRUPT</code>.</p>
 
 #### `read_component_json` {#function-read-component-json}
 

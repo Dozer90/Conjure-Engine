@@ -431,6 +431,137 @@ core::result<void> component_registry::redefine_dynamic(component_id id, const d
     return core::result<void>::success();
 }
 
+core::result<void> component_registry::rebind_ops(component_id id, const component_type_desc &desc) {
+    if (!is_registered(id) || id.value == 0 || has_flag(info(id).flags, component_flags::DYNAMIC)) {
+        return core::make_error(
+          ecs_error::UNKNOWN_COMPONENT,
+          "rebind_ops needs a registered type that is neither dynamic nor unresolved_components"
+        );
+    }
+    const component_info &current = info(id);
+    if (desc.name == nullptr || core::string_id(std::string_view(desc.name)) != current.name) {
+        return core::make_error(ecs_error::NAME_CONFLICT, "rebind_ops cannot rename a component");
+    }
+
+    component_info replacement = {};
+    replacement.id = id;
+    replacement.name = current.name;
+    replacement.size = desc.size;
+    replacement.alignment = desc.alignment;
+    replacement.flags = desc.flags;
+    replacement.ops = desc.ops;
+    replacement.serializer = desc.serializer;
+    replacement.defaultValue = current.defaultValue;
+    if (!same_layout(current, replacement)) {
+        return core::make_error(
+          ecs_error::NAME_CONFLICT,
+          "component '" + current.name.to_string() + "' cannot be rebound to a different layout"
+        );
+    }
+    // Everything that can fail on the description alone is settled before the quiescent check, so the check
+    // and the swap sit together under one lock (as in redefine_dynamic).
+    std::vector<std::unique_ptr<core::reflect::type_info>> copiedTypes = {};
+    std::vector<std::unique_ptr<core::reflect::enum_info>> copiedEnums = {};
+    if (desc.reflection != nullptr) {
+        replacement.reflection = deep_copy_type(*desc.reflection, copiedTypes, copiedEnums);
+    }
+    CONJURE_TRY(validate_layout(replacement));
+    CONJURE_TRY(collect_field_offsets(replacement));
+
+    {
+        const std::scoped_lock lock(mMutex);
+        if (!is_quiescent_locked()) {
+            return core::make_error(
+              ecs_error::REGISTRY_BUSY,
+              "rebind_ops needs every world unlocked and owned by the calling thread and no open reader"
+            );
+        }
+        // The instances of an unavailable type that is not trivial were made without its code (worlds refuse
+        // them, so none should exist); trivial bytes, such as the columns a module reload keeps, need none.
+        if (mUnavailable.test(id) && !replacement.is_trivial() && has_instances_locked(id)) {
+            return core::make_error(
+              ecs_error::COMPONENT_IN_USE,
+              "rebind_ops of an unavailable, non-trivial type while instances exist; remove_from_all first"
+            );
+        }
+        // The superseded description stays alive: archives and inspector caches may still point at it.
+        for (std::unique_ptr<core::reflect::type_info> &copy : copiedTypes) {
+            mDynamicTypes.push_back(std::move(copy));
+        }
+        for (std::unique_ptr<core::reflect::enum_info> &copy : copiedEnums) {
+            mDynamicEnums.push_back(std::move(copy));
+        }
+        mTypes[id.value] = std::move(replacement);
+        if (mUnavailable.test(id)) {
+            mUnavailable.clear(id);
+            mUnavailableCount.fetch_sub(1, std::memory_order_release);
+        }
+    }
+    CONJURE_LOG_DEBUG(LOG_ECS, "component '{}' (id {}) rebound to new code", mTypes[id.value].name, id.value);
+    mOnRedefined.emit(mTypes[id.value]);
+    return core::result<void>::success();
+}
+
+core::result<void> component_registry::detach_ops(component_id id) {
+    if (!is_registered(id) || id.value == 0 || has_flag(info(id).flags, component_flags::DYNAMIC)) {
+        return core::make_error(
+          ecs_error::UNKNOWN_COMPONENT,
+          "detach_ops needs a registered type that is neither dynamic nor unresolved_components"
+        );
+    }
+    const std::scoped_lock lock(mMutex);
+    if (mUnavailable.test(id)) {
+        return core::result<void>::success();
+    }
+    if (!is_quiescent_locked()) {
+        return core::make_error(
+          ecs_error::REGISTRY_BUSY,
+          "detach_ops needs every world unlocked and owned by the calling thread and no open reader"
+        );
+    }
+    component_info &target = mTypes[id.value];
+    if (!target.is_trivial() && has_instances_locked(id)) {
+        return core::make_error(
+          ecs_error::COMPONENT_IN_USE,
+          "detach_ops while instances of a non-trivial type exist; remove_from_all first"
+        );
+    }
+    target.ops = {};
+    target.serializer = {};
+    mUnavailable.set(id);
+    mUnavailableCount.fetch_add(1, std::memory_order_release);
+    return core::result<void>::success();
+}
+
+bool component_registry::is_available(component_id id) const {
+    if (!is_registered(id)) {
+        return false;
+    }
+    if (mUnavailableCount.load(std::memory_order_acquire) == 0) {
+        return true;
+    }
+    const std::scoped_lock lock(mMutex);
+    return !mUnavailable.test(id);
+}
+
+component_id component_registry::first_unavailable(const component_mask &mask) const {
+    if (mUnavailableCount.load(std::memory_order_acquire) == 0) {
+        return component_id{};
+    }
+    const std::scoped_lock lock(mMutex);
+    if (!mask.contains_any(mUnavailable)) {
+        return component_id{};
+    }
+    const u32 registered = count();
+    for (u32 index = 1; index < registered; ++index) {
+        const component_id candidate{static_cast<u16>(index)};
+        if (mask.test(candidate) && mUnavailable.test(candidate)) {
+            return candidate;
+        }
+    }
+    return component_id{};
+}
+
 component_id component_registry::find(core::string_id name) const noexcept {
     const std::scoped_lock lock(mMutex);
     const auto found = mByName.find(name);
@@ -478,6 +609,11 @@ core::result<registry_redefinition_scope> component_registry::hold_for_redefinit
     }
     mRedefinitionHolder = std::this_thread::get_id();
     return registry_redefinition_scope(*this);
+}
+
+bool component_registry::holds_redefinition() const {
+    const std::scoped_lock lock(mMutex);
+    return mRedefinitionHolder == std::this_thread::get_id();
 }
 
 
