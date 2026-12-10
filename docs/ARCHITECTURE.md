@@ -115,12 +115,13 @@ phase, never mid-phase. Full sequence: `06_engine_loop.md` 3.1.
 
 ```
 step_frame()
+  modules.apply_pending            between frames, component registry held; refused hold -> next frame
   time.begin_frame                 clock | forced delta | step_frame(delta) | step_fixed(n) override
   frame_memory.reset               safe: every scheduler job of frame N-1 finished at FRAME_END
   window.pump_events -> layers / input.apply ; input.end_frame      [platform]
   main-thread queue drain                                            [core::jobs::post_to_main_thread]
   subsystems.begin_frame           assets: begin_frame + update (+ hot_reload_controller.update)
-                                   modules: apply_pending            scripting: write frame_block
+                                   scripting: write frame_block
                                    imgui_layer: ImGui::NewFrame
   FRAME_BEGIN     scene.apply_pending_loads | scripting.frame_begin (reload tick, OnCreate flush)
   [ x N fixed steps, skipped while PAUSED ]
@@ -140,6 +141,13 @@ step_frame()
   FRAME_END       scripting.frame_end (OnDestroy flush), scene.destroy_pending, audio one-shots, stats
   subsystems.end_frame ; layers.on_frame_end ; layers.apply_pending ; pacer ; stats.commit
 ```
+
+Module load, unload and reload requests apply before the frame opens: `application::run_frame` calls
+`module_manager::apply_pending()` ahead of the frame loop, because the manager refuses them inside a frame
+(`07_modules.md` D5). When requests are pending it holds the component registry across them
+(`hold_for_redefinition`), so no off-thread reader opens while a module's component code is taken out or given back;
+if a reader keeps the hold from being taken, the requests stay queued for the next frame. Module entries and
+consumers therefore must not wait on a job that reads the registry (amended 2026-12-11, code sweep A14-1, A14-3).
 
 Thread model (`06_engine_loop.md` 5, R38): main thread = orchestration, all structural world changes, all
 managed code (scripting systems are `EXCLUSIVE`), ImGui, GPU resource creation, submission. Job workers =

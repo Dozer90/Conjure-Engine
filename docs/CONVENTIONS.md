@@ -133,8 +133,11 @@ is its summary.
   `"slot_map - erase invalidates the handle generation"`. Variants are `SUBCASE`s, never copies.
   Loops use `CAPTURE(index)`. Name tags, filterable with `-tc` when running an executable directly:
   `[slow]` (> 1 s), `[parallel]` (asserts on multi-worker behaviour), `[scripting]`, `[window]`
-  (needs a real window; guarded by `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`). Every bug fix
-  adds `TEST_CASE("regression - <issue id> <summary>")`.
+  (needs a real window; guarded by `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`), `[timing]` (measures
+  real sleeps on the steady clock). A `[timing]` case gets the CTest label `timing` and `RUN_SERIAL` from its
+  directory's tag-label side file (`tests/core/time/CMakeLists.txt`), so no other case runs beside it and delays its
+  wake-ups; no preset excludes the label, so it runs in the default set (amended 2026-12-11, code sweep F230).
+  Every bug fix adds `TEST_CASE("regression - <issue id> <summary>")`.
 - `REQUIRE` only when continuing would dereference an invalid result; `CHECK` otherwise. Floats use
   `doctest::Approx` or `CONJURE_CHECK_APPROX`. Results use `CONJURE_REQUIRE_OK`, `CONJURE_CHECK_OK`
   and `CONJURE_CHECK_ERROR(expression, errorCode)`. Every fixture is a local in the case body
@@ -158,7 +161,10 @@ is its summary.
   not derived from `environment().seed`, file I/O outside `temp_directory`, third-party headers
   (test through the public API), absolute paths, reading environment variables (only `test_main`
   does). `* doctest::skip()` requires a comment with the tracking issue; `[scripting]` cases carry
-  `* doctest::timeout(60)`.
+  `* doctest::timeout(60)`. The steady-clock cases of `tests/core/time/test_clock.cpp` are the sanctioned exception
+  to the wall-clock rule: they test `core::steady_clock` and `default_clock()` themselves (monotonic readings,
+  `sleep_until` never returning early, the `[timing]` overshoot case), so they read and sleep on the real clock
+  through those, never through `sleep_for` (amended 2026-12-11, code sweep F230).
 - Tests are headless: use the `null` backends. No test may require a GPU, window, or audio device.
 - Every public type gets at least: construction/destruction, happy path, failure path (each
   `error_code` a `result` function can return), edge cases (empty, max, invalid or stale handle).

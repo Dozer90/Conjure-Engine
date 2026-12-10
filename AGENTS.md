@@ -134,7 +134,14 @@ and keeps the presets' binary directories unless `--include-presets` is given.
 Options: `CONJURE_WITH_RENDERER/PHYSICS/AUDIO/SCRIPTING`, `CONJURE_BUILD_EDITOR/RUNTIME/TESTS/
 BENCHMARKS/SAMPLES/MANAGED`, `CONJURE_RHI_D3D12/VULKAN`, `CONJURE_ENABLE_ASAN/UBSAN/TSAN`,
 `CONJURE_WARNINGS_AS_ERRORS`, `CONJURE_PLATFORM_GLFW`, `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC`,
-`CONJURE_TEST_GOLDEN_IMAGES`.
+`CONJURE_TEST_GOLDEN_IMAGES`, `CONJURE_PRECOMPILED_HEADERS`, `CONJURE_UNITY_BUILD`.
+The last two speed up local builds and are OFF by default, in every preset and in CI, so the default build still proves
+that each source file includes what it uses. Both touch the engine libraries only (`conjure_add_module`,
+`conjure_add_core_area`), never the tests or the header self-check. `CONJURE_PRECOMPILED_HEADERS` precompiles, per
+library and privately, the standard headers of `CONJURE_PRECOMPILED_HEADER_LIST` (edit it in `cmake/ConjureModule.cmake`
+from `tools/header_audit.py --pch-candidates`; a `-D` value is ignored). `CONJURE_UNITY_BUILD` compiles each engine
+library as batched unity translation units; the sources are not unity-clean yet, so a library may fail with redefinition
+errors, and the configure warns when it is ON.
 Presets live in `CMakePresets.json`; `tools/build.py` wraps them and sets up MSVC on Windows.
 Configure Windows trees only through `tools/build.py`: a tree configured from a shell without the MSVC environment
 (a bare `cmake --preset`) caches empty compiler flags and is refused at configure time; repair it with
