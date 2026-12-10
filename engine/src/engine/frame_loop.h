@@ -26,13 +26,27 @@ namespace conjure::engine {
             static constexpr f64 DROPPED_TIME_WARNING_INTERVAL_SECONDS = 1.0;
 
         private:
+            /// <summary>
+            /// A swapchain resize for a later frame: the retry of one that failed, or the answer to a swapchain that
+            /// reported OUT_OF_DATE. It is applied in step 3 of the first frame after queuedFrame, unless that
+            /// frame's events bring a newer size.
+            /// </summary>
+            struct pending_resize {
+                math::uvec2 size = {};
+                u64 queuedFrame = 0;
+            };
+
+        private:
             application *mApp = nullptr;
             engine_services *mServices = nullptr;
             frame_sample mSample = {};
             std::string mLastRenderError = {};
             std::optional<core::error> mInjectedRenderFailure = std::nullopt;   // replaces render_frame's result
             u32 mInjectedRenderFailureFrames = 0;
-            std::optional<math::uvec2> mPendingResize = std::nullopt;   // a resize that failed once
+            // The newest framebuffer size this frame's events brought, applied once after the pump (code sweep A13-1).
+            std::optional<math::uvec2> mResizeEvent = std::nullopt;
+            std::optional<pending_resize> mPendingResize = std::nullopt;
+            u64 mFrameCount = 0;    // run_frame calls so far, the running one included
             f64 mLastFrameClockSeconds = 0.0;
             f64 mLastDroppedWarningSeconds = -1.0e9;
             u64 mJobsExecutedAtFrameStart = 0;
@@ -71,6 +85,7 @@ namespace conjure::engine {
             void run_fixed_steps(u32 stepCount);
             [[nodiscard]] bool render();
             void handle_render_failure(const core::error &error);
+            void queue_out_of_date_resize();
             void apply_pending_resize();
             void apply_resize(math::uvec2 size);
     };

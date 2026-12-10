@@ -486,6 +486,12 @@ void null_command_list::convertCoopVecMatrices(
 void null_command_list::beginTimerQuery(nvrhi::ITimerQuery *query) {
     reference(query);
     null_timer_query *timer = dynamic_cast<null_timer_query *>(query);
+    if (timer != nullptr && timer->is_ended()) {
+        // NVRHI's Vulkan backend asserts !query->started here, a flag only resetTimerQuery and getTimerQueryTime
+        // clear. The null device asks for the reset between an end and the next begin, the rule the timer ring
+        // keeps, and reports the begin that would abort a Debug Vulkan run (code sweep A6-1).
+        report_error("beginTimerQuery: the query was ended and has not been reset since");
+    }
     if (timer != nullptr) {
         timer->begin();
     }

@@ -14,10 +14,12 @@
 
 // GPU timer queries per pass (docs/design/02_renderer.md 3.1 step 1, 4.2 render_stats::passTimings).
 // A ring of MAX_FRAMES_IN_FLIGHT frames: the queries of frame N are resolved when frame
-// N + MAX_FRAMES_IN_FLIGHT begins, the first frame by which every command list of frame N has left the
-// GPU, so the GPU never blocks the CPU and a query is ready when it is read. A ring shorter than
+// N + MAX_FRAMES_IN_FLIGHT begins. renderer::render calls begin_frame only for a frame it submits, right after
+// waiting for the frame that slot last held (code sweep A6-1, A6-2), so every command list of
+// frame N has left the GPU and a query is ready when it is read. A ring shorter than
 // MAX_FRAMES_IN_FLIGHT reads frame N while its command lists can still be in flight, so its queries can be
-// unready and the views they time lose their GPU time. Enabled only in Development and
+// unready and the views they time lose their GPU time. A query found not ready is reset before its slot begins
+// it again (NVRHI's Vulkan backend asserts that a started query is not begun). Enabled only in Development and
 // Debug builds on devices that report timer queries (the null device reports them and returns 0, which
 // keeps this path covered headless). Queries are created for every slot together the first time a frame
 // needs one more than any frame before it, so a steady pass count creates none after its first frame and
@@ -65,7 +67,9 @@ namespace conjure::renderer {
 
         public:
             /// <summary>
-            /// Resolves the oldest frame's queries into resolved() and makes its slot current.
+            /// Resolves the oldest frame's queries into resolved() and makes its slot current; a query that is not
+            /// ready is reset and its target counted in incomplete(). Called once per submitted frame, so a frame
+            /// that records nothing never moves the ring.
             /// </summary>
             void begin_frame();
 

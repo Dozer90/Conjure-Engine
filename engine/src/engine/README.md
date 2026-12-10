@@ -301,9 +301,17 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
 - `engine_error` gained `SCRIPT_RUNTIME_INIT_FAILED`: a runtime that is present but fails its handshake or
   version check is no longer reported as `SCRIPT_RUNTIME_NOT_FOUND`.
 - Owed from 06 10: `tests/integration/test_engine_render_failure.cpp` is covered headless by
-  `tests/engine/test_render_failure.cpp` (the null device has no swapchain, so the resize retry and the pacer
-  under a real present run only with a window); `test_engine_physics_interpolation.cpp` and
-  `tests/benchmarks/bench_engine_frame.cpp` are not delivered yet.
+  `tests/engine/test_render_failure.cpp`. The application builds no swapchain on the null window, so its
+  swapchain cases (the resize retry, the OUT_OF_DATE resize) drive `frame_loop` over services of their own with a
+  null swapchain; the pacer under a real present runs only with a window. `test_engine_physics_interpolation.cpp`
+  and `tests/benchmarks/bench_engine_frame.cpp` are not delivered yet.
+- Swapchain resizes (code sweep A13-1, L-port-1): `frame_loop` resizes once per frame, after the event pump, to
+  the newest framebuffer size the events brought; failing that, to a size an earlier frame queued. A failed resize
+  queues its one retry for the next frame (06 6; a second failure of the same size quits with RUNTIME_FAILURE).
+  A newer size replaces the retry and, when it differs, gets a retry of its own. A frame whose acquire or present
+  the swapchain refused as OUT_OF_DATE
+  (`render_stats::swapchainOutOfDate`) queues a resize to the window's framebuffer size, skipped at 0 x 0, because
+  a Vulkan surface can go out of date at the same size and no resize event would come.
 
 ## How to test
 

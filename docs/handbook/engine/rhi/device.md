@@ -38,11 +38,14 @@ enum class null_fault : u8 {
     ACQUIRE_OUT_OF_DATE,
     PRESENT_FAILED,
     GRAPHICS_PIPELINE,
-    TEXTURE
+    TEXTURE,
+    PRESENT_OUT_OF_DATE,
+    SUBMISSION_WAIT,
+    EVENT_QUERY
 };
 ```
 
-A failure the <code>null</code> backend can be told to report once, so the engine&#x27;s error paths run in CTest without a GPU: <code>WAIT_IDLE</code> makes the next waitForIdle fail (<code>wait_idle()</code> then marks the <code><a href="device/device.html">device</a></code> lost), <code>PRESENT</code> makes the next <code>null</code> swapchain present report <code><a href="device/device.html">device</a></code> loss. <code>ACQUIRE_OUT_OF_DATE</code> makes the next <code>null</code> swapchain acquire fail with <code>rhi_error::OUT_OF_DATE</code> and <code>PRESENT_FAILED</code> the next present with <code>rhi_error::PRESENT_FAILED</code>; neither marks the <code><a href="device/device.html">device</a></code> lost or advances the back-buffer index, the way a real swapchain refuses without <code><a href="device/device.html">device</a></code> loss. <code>GRAPHICS_PIPELINE</code> makes the next createGraphicsPipeline return <code>null</code> and report an error, the way a driver refuses a pipeline, without marking the <code><a href="device/device.html">device</a></code> lost (a call the <code>null</code> <code><a href="device/device.html">device</a></code> refuses for a missing vertex shader does not count). <code>TEXTURE</code> does the same to the next createTexture, the way a <code><a href="device/device.html">device</a></code> out of memory refuses a texture (a call refused for a zero size or an unknown format does not count, nor do staging textures or handles for native textures).
+A failure the <code>null</code> backend can be told to report once, so the engine&#x27;s error paths run in CTest without a GPU: <code>WAIT_IDLE</code> makes the next waitForIdle fail (<code>wait_idle()</code> then marks the <code><a href="device/device.html">device</a></code> lost), <code>PRESENT</code> makes the next <code>null</code> swapchain present report <code><a href="device/device.html">device</a></code> loss. <code>ACQUIRE_OUT_OF_DATE</code> makes the next <code>null</code> swapchain acquire fail with <code>rhi_error::OUT_OF_DATE</code> and <code>PRESENT_FAILED</code> the next present with <code>rhi_error::PRESENT_FAILED</code>; neither marks the <code><a href="device/device.html">device</a></code> lost or advances the back-buffer index, the way a real swapchain refuses without <code><a href="device/device.html">device</a></code> loss. <code>PRESENT_OUT_OF_DATE</code> makes the next present fail with <code>rhi_error::OUT_OF_DATE</code> the same way. <code>SUBMISSION_WAIT</code> makes the next <code>device::wait_for_submission</code> see <code><a href="device/device.html">device</a></code> loss, the way a GPU that hangs while the CPU waits for it is removed (the <code><a href="device/device.html">device</a></code> is then lost). <code>EVENT_QUERY</code> makes the next createEventQuery return <code>null</code> and report an error, without marking the <code><a href="device/device.html">device</a></code> lost. <code>GRAPHICS_PIPELINE</code> makes the next createGraphicsPipeline return <code>null</code> and report an error, the way a driver refuses a pipeline, without marking the <code><a href="device/device.html">device</a></code> lost (a call the <code>null</code> <code><a href="device/device.html">device</a></code> refuses for a missing vertex shader does not count). <code>TEXTURE</code> does the same to the next createTexture, the way a <code><a href="device/device.html">device</a></code> out of memory refuses a texture (a call refused for a zero size or an unknown format does not count, nor do staging textures or handles for native textures).
 
 ## Forward Declarations
 
@@ -56,6 +59,12 @@ struct impl;
 
 ```cpp
 class IDevice;
+```
+
+### `IEventQuery` {#symbol-ieventquery}
+
+```cpp
+class IEventQuery;
 ```
 
 <!-- doc-content:notes:start -->

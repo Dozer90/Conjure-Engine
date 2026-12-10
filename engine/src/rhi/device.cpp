@@ -222,6 +222,37 @@ void device::wait_idle() {
     mImpl->backend->flush_queues();
 }
 
+core::result<void> device::wait_for_submission(u64 submissionId, nvrhi::IEventQuery &query) {
+    // A lost device is never waited on: NVRHI's Vulkan wait would throw. The backend's own wait comes first; only a
+    // backend without one waits through the event query, which returns on a removed device there.
+    if (!is_lost()) {
+        switch (mImpl->backend->wait_for_submission(submissionId)) {
+            case submission_wait::FINISHED: {
+                return core::result<void>::success();
+            }
+            case submission_wait::DEVICE_LOST: {
+                CONJURE_LOG_ERROR(
+                  LOG_RHI,
+                  "the {} device was lost while waiting for submission {}",
+                  to_string(backend()),
+                  submissionId
+                );
+                mImpl->messages->mark_lost();
+                break;
+            }
+            case submission_wait::USE_EVENT_QUERY: {
+                mImpl->nvrhiDevice->waitEventQuery(&query);
+                break;
+            }
+        }
+    }
+    // The polling is_lost() also sees a removal that ended an event-query wait (D3D12's fence reads UINT64_MAX).
+    if (is_lost()) {
+        return core::make_error(rhi_error::DEVICE_LOST, "the {} device is lost", to_string(backend()));
+    }
+    return core::result<void>::success();
+}
+
 std::optional<null_device_stats> device::null_stats() const {
     null_backend::null_device *nullDevice = mImpl->backend->as_null();
     if (nullDevice == nullptr) {

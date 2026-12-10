@@ -16,7 +16,8 @@
 // cycle 0, 1, ..., bufferCount - 1, 0. Every call is counted in null_device_stats. An armed
 // null_fault::PRESENT makes one present() report device loss the way a real backend does, while
 // null_fault::ACQUIRE_OUT_OF_DATE and null_fault::PRESENT_FAILED make one acquire() or present()
-// refuse with OUT_OF_DATE or PRESENT_FAILED and leave the device healthy and the index where it was.
+// refuse with OUT_OF_DATE or PRESENT_FAILED and leave the device healthy and the index where it was;
+// null_fault::PRESENT_OUT_OF_DATE does the same to one present() with OUT_OF_DATE.
 // resize() refuses with SWAPCHAIN_CREATION_FAILED while a back buffer is referenced outside the
 // swapchain, as IDXGISwapChain::ResizeBuffers does (the chain is left as it was). Created with
 // transferDestination false (device_desc::nullBackBufferTransferDestination), it simulates a Vulkan surface

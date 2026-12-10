@@ -25,6 +25,15 @@ namespace conjure::rhi {
         class null_device;
     }
 
+    /// <summary>
+    /// How device_backend::wait_for_submission ended.
+    /// </summary>
+    enum class submission_wait : u8 {
+        FINISHED,           // the submission left the GPU
+        DEVICE_LOST,        // the wait saw device loss
+        USE_EVENT_QUERY     // the backend has no wait of its own; device::wait_for_submission waits on the event query
+    };
+
     class swapchain_backend {
         public:
             swapchain_backend();
@@ -90,6 +99,15 @@ namespace conjure::rhi {
             /// blocks on a removed device.
             /// </summary>
             virtual void flush_queues() noexcept;
+
+            /// <summary>
+            /// Blocks until the graphics-queue submission 'submissionId' (the value executeCommandLists returned; 0
+            /// is none) has finished, without a call that throws on device loss. The default answers
+            /// USE_EVENT_QUERY: NVRHI's D3D12 event-query wait returns on a removed device (the fence reads
+            /// UINT64_MAX), and the null device finishes work at once. Vulkan waits on the queue's timeline semaphore
+            /// itself, because NVRHI's Vulkan event-query wait throws vk::DeviceLostError (code sweep A6-2).
+            /// </summary>
+            [[nodiscard]] virtual submission_wait wait_for_submission(u64 submissionId) noexcept;
 
             /// <summary>
             /// True when the device runs under an API debug layer it did not ask for. The D3D12 layer is

@@ -53,6 +53,8 @@ namespace conjure::rhi {
         u32 commandListsSubmitted = 0;
         u32 garbageCollections = 0;
         u32 waitsForIdle = 0;
+        u32 eventQueriesSet = 0;        // setEventQuery
+        u32 eventQueryWaits = 0;        // waitEventQuery on a set query (a wait for submitted work)
 
         // Recorded work.
         u32 draws = 0;                  // draw + drawIndexed

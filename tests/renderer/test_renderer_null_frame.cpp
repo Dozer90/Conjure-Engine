@@ -6,6 +6,7 @@
 #include "renderer_test_support.h"
 
 #include "renderer/culling.h"
+#include "renderer/frame_resources.h"
 
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/debug_draw.h"
@@ -711,6 +712,30 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(third.executed("forward_opaque"));
         CHECK(third.executed("tonemap"));
         CHECK(third.shadowTilesAllocated == 0);
+    }
+
+    TEST_CASE("regression - code sweep A6-2 a headless renderer waits for the frame MAX_FRAMES_IN_FLIGHT back") {
+        // Without a swapchain nothing held the CPU back: a slower GPU fell any number of frames behind, past the
+        // MAX_FRAMES_IN_FLIGHT versions of the volatile view constants (Vulkan dropped the write) and the timer
+        // ring. Each frame now sets its slot's event query after it submits, and the frame that comes back to the
+        // slot waits on it before it records.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const render_target_id target = make_target(*fixture, math::uvec2(16, 16));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), target));
+        fixture.device->reset_null_stats();
+
+        constexpr u32 FRAME_COUNT = 3 * MAX_FRAMES_IN_FLIGHT;
+        for (u32 frame = 1; frame <= FRAME_COUNT; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(fixture->render(scene));
+            const rhi::null_device_stats stats = fixture.device->null_stats().value();
+            CHECK(stats.eventQueriesSet == frame);
+            // Frames 1 to MAX_FRAMES_IN_FLIGHT find their slots unused; each later frame waited for one.
+            CHECK(stats.eventQueryWaits == (frame > MAX_FRAMES_IN_FLIGHT ? frame - MAX_FRAMES_IN_FLIGHT : 0u));
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("null_frame - zero views is a no-op frame and a swapchain view is skipped when headless") {

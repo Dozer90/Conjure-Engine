@@ -81,6 +81,10 @@ void null_device::inject_fault(null_fault fault, u32 matchingCallsToSkip) noexce
     mPendingFault.store((skip << FAULT_SKIP_SHIFT) | static_cast<u64>(fault), std::memory_order_release);
 }
 
+void null_device::defer_timer_queries(u32 pollCount) noexcept {
+    mTimerQueriesNotReady.store(pollCount, std::memory_order_relaxed);
+}
+
 bool null_device::consume_fault(null_fault fault) noexcept {
     if (fault == null_fault::NONE) {
         return false;
@@ -391,6 +395,10 @@ nvrhi::InputLayoutHandle null_device::createInputLayout(
 // Queries
 
 nvrhi::EventQueryHandle null_device::createEventQuery() {
+    if (consume_fault(null_fault::EVENT_QUERY)) {
+        report_error("createEventQuery: refused by the injected null_fault::EVENT_QUERY");
+        return nullptr;
+    }
     record([](null_device_stats &stats) {
         ++stats.eventQueriesCreated;
     });
@@ -399,6 +407,9 @@ nvrhi::EventQueryHandle null_device::createEventQuery() {
 
 void null_device::setEventQuery(nvrhi::IEventQuery *query, nvrhi::CommandQueue) {
     null_event_query *event = dynamic_cast<null_event_query *>(query);
+    record([](null_device_stats &stats) {
+        ++stats.eventQueriesSet;
+    });
     if (event != nullptr) {
         event->set();
     }
@@ -409,7 +420,17 @@ bool null_device::pollEventQuery(nvrhi::IEventQuery *query) {
     return event != nullptr && event->is_signalled();
 }
 
-void null_device::waitEventQuery(nvrhi::IEventQuery *) {}
+void null_device::waitEventQuery(nvrhi::IEventQuery *query) {
+    // Work submits and completes at once here, so a wait never blocks; only a wait on a query that was set (one
+    // that stands for submitted work, as on a real backend) is counted.
+    const null_event_query *event = dynamic_cast<null_event_query *>(query);
+    if (event == nullptr || !event->is_signalled()) {
+        return;
+    }
+    record([](null_device_stats &stats) {
+        ++stats.eventQueryWaits;
+    });
+}
 
 void null_device::resetEventQuery(nvrhi::IEventQuery *query) {
     null_event_query *event = dynamic_cast<null_event_query *>(query);
@@ -427,7 +448,17 @@ nvrhi::TimerQueryHandle null_device::createTimerQuery() {
 
 bool null_device::pollTimerQuery(nvrhi::ITimerQuery *query) {
     const null_timer_query *timer = dynamic_cast<null_timer_query *>(query);
-    return timer != nullptr && timer->is_started() && timer->is_ended();
+    if (timer == nullptr || !timer->is_started() || !timer->is_ended()) {
+        return false;
+    }
+    // defer_timer_queries: a query whose command list a real GPU has not finished yet.
+    u32 deferred = mTimerQueriesNotReady.load(std::memory_order_relaxed);
+    while (deferred > 0) {
+        if (mTimerQueriesNotReady.compare_exchange_weak(deferred, deferred - 1u, std::memory_order_relaxed)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 float null_device::getTimerQueryTime(nvrhi::ITimerQuery *) {
@@ -833,6 +864,13 @@ core::result<std::unique_ptr<swapchain_backend>> null_device_backend::create_swa
 
 bool null_device_backend::poll_device_removed() noexcept {
     return false;
+}
+
+submission_wait null_device_backend::wait_for_submission(u64) noexcept {
+    if (mDevice->consume_fault(null_fault::SUBMISSION_WAIT)) {
+        return submission_wait::DEVICE_LOST;
+    }
+    return submission_wait::USE_EVENT_QUERY;
 }
 
 null_device *null_device_backend::as_null() noexcept {

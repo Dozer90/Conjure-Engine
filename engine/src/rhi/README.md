@@ -20,8 +20,8 @@ accessors that `conjure_renderer` records through.
 | `backend.h` | `graphics_backend { NULL_DEVICE, D3D12, VULKAN }`, `device_capabilities`, `to_string`, `parse_graphics_backend`, `is_backend_compiled`, `default_graphics_backend` |
 | `texture_format.h` | `texture_format` (the 22 engine formats; `BGRA8_UNORM`, the last, was appended for code sweep F013), constexpr `bytes_per_pixel`, `bytes_per_block`, `block_size`, `row_pitch`, `is_depth`, `is_srgb`, `is_compressed`, `to_string`, `parse_texture_format` |
 | `native_window.h` | `native_window_kind`, `native_window` (opaque OS handles; mirrors `platform::native_window_handle` field for field) |
-| `null_device_stats.h` | `null_device_stats`: resource creations by type, command-list lifecycle, recorded draws / dispatches / clears / writes / copies, debug marker names, swapchain acquires / presents / resizes |
-| `device.h` | `null_fault`, `device_desc`, `device` (`create`, `backend`, `desc`, `capabilities`, `is_lost`, `native_device`, `run_garbage_collection`, `wait_idle`, `null_stats`, `reset_null_stats`, `simulate_device_loss`, `inject_null_fault`) |
+| `null_device_stats.h` | `null_device_stats`: resource creations by type, command-list lifecycle, recorded draws / dispatches / clears / writes / copies, debug marker names, swapchain acquires / presents / resizes, event query sets and waits |
+| `device.h` | `null_fault`, `device_desc`, `device` (`create`, `backend`, `desc`, `capabilities`, `is_lost`, `native_device`, `run_garbage_collection`, `wait_idle`, `null_stats`, `reset_null_stats`, `simulate_device_loss`, `inject_null_fault`, `wait_for_submission`: the frames-in-flight wait, a raw timeline-semaphore wait on Vulkan and the event query elsewhere; DEVICE_LOST marks the device lost) |
 | `swapchain.h` | `swapchain_desc`, `swapchain` (`create`, `acquire`, `present`, `resize`, `back_buffer`, `buffer_count`, `current_index`, `desc`, `owner`) |
 | `shader_library.h` | `shader_stage`, `shader_key`, `shader_blob`, `shader_library` (`open`, `get`, `contains`, `reload`, `entry_count`, `loaded_blob_count`, `backend`, `directory`) |
 
@@ -30,7 +30,8 @@ accessors that `conjure_renderer` records through.
 ```
 engine/src/rhi/
   device.cpp, device_impl.h        public device over a device_backend; validation wrapper when enableDebugLayer
-  device_backend.h/.cpp            the private interfaces every backend implements + swapchain_desc validation
+  device_backend.h/.cpp            the private interfaces every backend implements + swapchain_desc validation;
+                                   submission_wait and the wait_for_submission virtual (default USE_EVENT_QUERY)
   swapchain.cpp                    public swapchain over a swapchain_backend
   shader_library.cpp               index.json parsing, lazy blob loading, reload
   message_callback.h/.cpp          nvrhi::IMessageCallback -> LOG_RHI; NVRHI's "Device Removed!" Error or a
@@ -66,7 +67,11 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   `inject_null_fault(null_fault::WAIT_IDLE | PRESENT)` arms one failure on the null backend so the
   "failed waitForIdle marks the device lost" and "present reports DEVICE_LOST" paths run in CTest;
   `ACQUIRE_OUT_OF_DATE` and `PRESENT_FAILED` make one null acquire or present refuse with that error
-  without losing the device, so a caller's "skip the frame, warn once" paths run headless too.
+  without losing the device, so a caller's "skip the frame, warn once" paths run headless too;
+  `PRESENT_OUT_OF_DATE` refuses one present as `OUT_OF_DATE`, `SUBMISSION_WAIT` loses the device during
+  `wait_for_submission`, and `EVENT_QUERY` refuses one `createEventQuery`. The private test hook
+  `null_device::defer_timer_queries` makes ended timer queries answer not ready for N polls, and a
+  `beginTimerQuery` on a query ended and not reset reports an `Error`, mirroring NVRHI Vulkan's assert.
 - **Present failures.** An acquire or present the API refuses for a reason other than removal or an
   out-of-date surface (`DXGI_ERROR_INVALID_CALL`, an unexpected `VkResult`) is
   `rhi_error::PRESENT_FAILED`; `SWAPCHAIN_CREATION_FAILED` is reserved for creation and resize.

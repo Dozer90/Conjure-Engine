@@ -74,6 +74,12 @@ namespace conjure::renderer {
         std::unique_ptr<gpu_resource_cache> resources = nullptr;
         frame_resources frame = {};
         std::unique_ptr<timer_ring> timers = nullptr;
+        // One event query and submission id per frame in flight, set after each submitted frame: render() waits
+        // for the slot's frame (submitted MAX_FRAMES_IN_FLIGHT frames earlier) through rhi::device::wait_for_submission
+        // before it records (code sweep A6-2). A submission id of 0 is a slot no frame has used yet.
+        std::array<nvrhi::EventQueryHandle, MAX_FRAMES_IN_FLIGHT> frameEvents = {};
+        std::array<u64, MAX_FRAMES_IN_FLIGHT> frameSubmissions = {};
+        u64 framesSubmitted = 0;                                  // frames whose command list render() executed
         nvrhi::CommandListHandle commandList = nullptr;
         nvrhi::SamplerHandle shadowSampler = nullptr;
         nvrhi::SamplerHandle linearClampSampler = nullptr;

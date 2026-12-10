@@ -216,4 +216,58 @@ TEST_SUITE("rhi/device_lost") {
         CHECK(logs.contains(core::log_level::ERR, "waitForIdle failed while destroying the null device"));
         CHECK(logs.contains(core::log_level::INFO, "destroying null device"));
     }
+
+    TEST_CASE("device_lost - wait_for_submission on a healthy device waits on the event query") {
+        log_capture logs = {};
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        const nvrhi::EventQueryHandle query = native.createEventQuery();
+        REQUIRE(query != nullptr);
+        created->reset_null_stats();
+
+        // A query never set stands for no submission: nothing to wait for.
+        CONJURE_CHECK_OK(created->wait_for_submission(0, *query));
+        native.setEventQuery(query, nvrhi::CommandQueue::Graphics);
+        CONJURE_CHECK_OK(created->wait_for_submission(1, *query));
+
+        CHECK(created->null_stats().value().eventQueryWaits == 1);
+        CHECK_FALSE(created->is_lost());
+    }
+
+    TEST_CASE("regression - code sweep A6-2 a loss during wait_for_submission fails with DEVICE_LOST") {
+        // On Vulkan the renderer's frames-in-flight wait went through NVRHI's event-query wait, which throws
+        // vk::DeviceLostError when the GPU is lost while the CPU waits; nothing catches it. The rhi wait reports the
+        // loss instead, and SUBMISSION_WAIT stands in for it on the null device.
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        const nvrhi::EventQueryHandle query = native.createEventQuery();
+        REQUIRE(query != nullptr);
+        native.setEventQuery(query, nvrhi::CommandQueue::Graphics);
+        created->reset_null_stats();
+        created->inject_null_fault(null_fault::SUBMISSION_WAIT);
+
+        const core::result<void> waited = created->wait_for_submission(1, *query);
+
+        CONJURE_CHECK_ERROR(waited, rhi_error::DEVICE_LOST);
+        CHECK(created->is_lost());
+        CHECK(logs.contains(core::log_level::ERR, "the null device was lost while waiting for submission 1"));
+        CHECK(created->null_stats().value().eventQueryWaits == 0);
+    }
+
+    TEST_CASE("device_lost - wait_for_submission on a lost device fails without waiting") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        const nvrhi::EventQueryHandle query = native.createEventQuery();
+        REQUIRE(query != nullptr);
+        native.setEventQuery(query, nvrhi::CommandQueue::Graphics);
+        created->simulate_device_loss();
+        created->reset_null_stats();
+
+        CONJURE_CHECK_ERROR(created->wait_for_submission(1, *query), rhi_error::DEVICE_LOST);
+        CHECK(created->null_stats().value().eventQueryWaits == 0);
+    }
 }

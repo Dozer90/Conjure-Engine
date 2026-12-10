@@ -138,7 +138,20 @@ A window resize goes through `renderer::resize_swapchain(size)`, never through `
 framebuffer cache holds a framebuffer over every back buffer a view or the ImGui pass has drawn into, and a
 swapchain cannot recreate buffers that are still referenced (D3D12 refuses, and so does the null backend, so the
 order is tested headless). The call waits for the GPU, clears the framebuffer and binding-set caches, collects
-what the last command list held and only then resizes (code sweep F044).
+what the last command list held and only then resizes (code sweep F044). A frame whose acquire or present the
+swapchain refused as OUT_OF_DATE sets `render_stats::swapchainOutOfDate`; the engine's frame loop answers it with a
+resize to the window's framebuffer size in its next frame (code sweep L-port-1).
+
+`render()` bounds the frames in flight to `MAX_FRAMES_IN_FLIGHT` (4) with or without a swapchain (code sweep A6-2):
+`renderer_state::frameEvents` holds one event query per slot, set after each submitted frame, and
+`frameSubmissions` the id `executeCommandLists` returned for it. Before it records, a frame waits for its slot's
+frame (the one submitted four frames earlier) through `rhi::device::wait_for_submission`: D3D12 and the null device
+wait on the event query, Vulkan on the graphics queue's timeline semaphore, because NVRHI's Vulkan event-query wait
+throws `vk::DeviceLostError` when the GPU is lost during it. A loss seen there makes `render()` return
+`DEVICE_LOST`. A headless renderer has no swapchain to hold the CPU back, and without the wait a slower GPU fell
+behind the volatile view-constant versions (Vulkan dropped the write) and the timer ring. A frame skipped at the
+acquire submits nothing: it neither waits nor takes a slot, and the timer ring's `begin_frame` runs after the wait,
+so it moves only with the submitted frames.
 
 ### Steady-state frames allocate nothing
 
@@ -161,14 +174,15 @@ therefore owned by the renderer and reset in place:
   and `compile` works in member scratch; `pass_shared::binding_desc()` hands every pass the one
   `nvrhi::BindingSetDesc` (NVRHI's holds a `std::vector`) to fill before it looks the set up in the cache.
 - `shadow_atlas_allocator` keeps its all-or-nothing node backup and the settled flags as members.
-- `timer_ring` holds `MAX_FRAMES_IN_FLIGHT` (4) slots: the queries of frame N are read when frame N + 4
-  begins, once none of its command lists can still be in flight, so reading them never waits for the GPU
-  and a query is ready when it is read (a shorter ring would read a frame still in flight and lose its
-  views' times). It creates a query for all four slots at once the first time a frame needs one more than
-  any frame before it (never per slot on its first use, which would allocate in frames 1..4), so a
-  steady pass count creates nothing after its first frame and an idle ring holds no query: NVRHI's
-  default timer-query budget is 256 per device and every renderer on the device shares it (at most
-  `MAX_QUERIES_PER_FRAME` x 4 = 48 x 4 = 192 per ring). One WARN names the query the device refused; the
+- `timer_ring` holds `MAX_FRAMES_IN_FLIGHT` (4) slots: the queries of frame N are read when submitted frame
+  N + 4 begins, right after that frame waited for frame N, so reading them never waits for the GPU and a query
+  is ready when it is read (a shorter ring would read a frame still in flight and lose its views' times). A
+  query found not ready all the same is reset before its slot begins it again, since NVRHI's Vulkan backend
+  asserts that a started query is not begun (code sweep A6-1). It creates a query for all four slots at once
+  the first time a frame needs one more than any frame before it (never per slot on its first use, which would
+  allocate in frames 1..4), so a steady pass count creates nothing after its first frame and an idle ring holds
+  no query: NVRHI's default timer-query budget is 256 per device and every renderer on the device shares it (at
+  most `MAX_QUERIES_PER_FRAME` x 4 = 48 x 4 = 192 per ring). One WARN names the query the device refused; the
   passes beyond it go untimed. `query_count()` exposes the total for tests. Each query records the target
   of the view whose pass it timed (`set_target`), and a pass that went untimed (past
   `MAX_QUERIES_PER_FRAME`, a query the device refused, one not ready when its frame came round) records

@@ -62,7 +62,12 @@ void timer_ring::begin_frame() {
         for (usize index = 0; index < frame.used; ++index) {
             nvrhi::ITimerQuery *query = frame.queries[index].Get();
             if (query == nullptr || !mDevice.pollTimerQuery(query)) {
-                // Not ready a whole ring of frames on (or never made): its view's time would be a partial sum.
+                // Not ready a whole ring of frames on (or never made): its view's time would be a partial sum. The
+                // query is reset all the same (code sweep A6-1): this slot begins it again in this frame, and NVRHI's
+                // Vulkan backend asserts that a query is not begun while it is still started.
+                if (query != nullptr) {
+                    mDevice.resetTimerQuery(query);
+                }
                 mIncompleteOverflow = !add_once(mIncomplete, frame.targets[index]) || mIncompleteOverflow;
                 continue;
             }

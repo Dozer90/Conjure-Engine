@@ -83,6 +83,7 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
     const engine_config &config = app.mDesc.config;
     const core::stopwatch frameWatch = {};
     mSample = {};
+    ++mFrameCount;
     mJobsExecutedAtFrameStart = mServices->jobs.stats().executed;
     if (app.mPacer != nullptr) {
         app.mPacer->begin_frame();
@@ -117,7 +118,8 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
         mServices->frameMemory->reset();
     }
 
-    // 3. Events and input.
+    // 3. Events and input. The swapchain is resized once, after the pump: to the newest size the events brought, or
+    //    else to the size an earlier frame queued (a failed resize's one retry, an OUT_OF_DATE answer).
     pump_events();
     apply_pending_resize();
 
@@ -338,7 +340,8 @@ void frame_loop::handle_window_event(const platform::event &event) {
     }
     const platform::framebuffer_resized_event *resized = platform::event_as<platform::framebuffer_resized_event>(event);
     if (resized != nullptr && resized->width > 0 && resized->height > 0) {
-        apply_resize(math::uvec2(resized->width, resized->height));
+        // Applied after the pump (apply_pending_resize), so a pump that brings several sizes resizes once.
+        mResizeEvent = math::uvec2(resized->width, resized->height);
     }
 }
 
@@ -404,6 +407,9 @@ bool frame_loop::render() {
     }
     mConsecutiveRenderFailures = 0;
     mLastRenderError.clear();
+    if (mServices->renderer->stats().swapchainOutOfDate) {
+        queue_out_of_date_resize();
+    }
     return mServices->swapchain != nullptr && mApp->mDesc.config.window.vsync;
 #else
     return false;
@@ -436,11 +442,40 @@ void frame_loop::handle_render_failure(const core::error &error) {
     }
 }
 
-void frame_loop::apply_pending_resize() {
-    if (!mPendingResize.has_value()) {
+void frame_loop::queue_out_of_date_resize() {
+    // The swapchain asked to be resized (rhi_error::OUT_OF_DATE) but the window may report no new size: the surface
+    // changed at the same size (a display mode or output change), so no resize event would ever come and every
+    // later acquire would fail (code sweep L-port-1). The next frame resizes to the framebuffer size; a minimised
+    // window (0 x 0) is left alone, as the resize events leave it. A resize already queued keeps its place.
+    if (mServices->window == nullptr || mPendingResize.has_value()) {
         return;
     }
-    const math::uvec2 size = *mPendingResize;
+    const math::uvec2 size = mServices->window->framebuffer_size();
+    if (size.x == 0 || size.y == 0) {
+        return;
+    }
+    mPendingResize = pending_resize{.size = size, .queuedFrame = mFrameCount};
+}
+
+void frame_loop::apply_pending_resize() {
+    if (mResizeEvent.has_value()) {
+        // A newer size replaces whatever an earlier frame queued (code sweep A13-1). A different size is a new
+        // resize with its own retry: during a drag each size may fail once without ending the process.
+        const math::uvec2 size = *mResizeEvent;
+        mResizeEvent = std::nullopt;
+        if (mPendingResize.has_value() && mPendingResize->size != size) {
+            mResizeFailures = 0;
+        }
+        mPendingResize = std::nullopt;
+        apply_resize(size);
+        return;
+    }
+    // A resize queued in this frame waits for the next one: a retry in the frame that failed would meet the same
+    // state and end the process on the second failure (code sweep A13-1, 06_engine_loop.md 6).
+    if (!mPendingResize.has_value() || mPendingResize->queuedFrame >= mFrameCount) {
+        return;
+    }
+    const math::uvec2 size = mPendingResize->size;
     mPendingResize = std::nullopt;
     apply_resize(size);
 }
@@ -473,5 +508,5 @@ void frame_loop::apply_resize(math::uvec2 size) {
         return;
     }
     CONJURE_LOG_WARN(LOG_ENGINE, "swapchain resize failed, retrying next frame: {}", resized.get_error().to_string());
-    mPendingResize = size;
+    mPendingResize = pending_resize{.size = size, .queuedFrame = mFrameCount};
 }

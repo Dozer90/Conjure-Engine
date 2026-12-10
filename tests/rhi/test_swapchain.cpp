@@ -378,6 +378,29 @@ TEST_SUITE("rhi/swapchain") {
         CHECK(created->null_stats().value().presents == 2);
     }
 
+    TEST_CASE("swapchain - an injected PRESENT_OUT_OF_DATE refuses one present as OUT_OF_DATE") {
+        log_capture logs = {};
+        const std::unique_ptr<device> created = make_null_device();
+        core::result<std::unique_ptr<swapchain>> chain = swapchain::create(
+          *created,
+          headless_window(),
+          small_swapchain_desc()
+        );
+        CONJURE_REQUIRE_OK(chain);
+        swapchain &target = *chain.value();
+        CONJURE_CHECK_OK(target.acquire());
+
+        created->inject_null_fault(null_fault::PRESENT_OUT_OF_DATE);
+        CONJURE_CHECK_ERROR(target.present(), rhi_error::OUT_OF_DATE);
+
+        CHECK_FALSE(created->is_lost());
+        CHECK(target.current_index() == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        CONJURE_CHECK_OK(target.acquire());
+        CONJURE_CHECK_OK(target.present());
+        CHECK(target.current_index() == 1);
+    }
+
     TEST_CASE("swapchain - [gpu] a headless D3D12 swapchain clears and presents every back buffer") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         log_capture logs = {};

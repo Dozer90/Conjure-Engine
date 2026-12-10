@@ -4,6 +4,8 @@
 #include "conjure/testing/temp_directory.h"
 #include "renderer_test_support.h"
 
+#include "renderer/frame_resources.h"
+
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/gpu_ids.h"
 #include "conjure/renderer/light.h"
@@ -21,6 +23,7 @@
 #include "conjure/core/image.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
@@ -812,6 +815,82 @@ TEST_SUITE("renderer/failures") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - code sweep L-port-1 an OUT_OF_DATE acquire sets render_stats::swapchainOutOfDate") {
+        // OUT_OF_DATE asks for a resize; the frame loop needs to be told, or nothing resizes a swapchain whose surface
+        // went out of date at the same size. A refusal of another kind asks for no resize.
+        log_capture logs = {};
+        const presenting_renderer fixture = make_presenting_renderer();
+        renderer_type &instance = *fixture.instance;
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().swapchainOutOfDate);
+        fixture.device->inject_null_fault(rhi::null_fault::ACQUIRE_OUT_OF_DATE);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().swapchainOutOfDate);
+        CHECK(instance.stats().viewsSkipped == 1);
+        fixture.device->inject_null_fault(rhi::null_fault::PRESENT_FAILED);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().swapchainOutOfDate);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().swapchainOutOfDate);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - code sweep L-port-1 an OUT_OF_DATE present sets render_stats::swapchainOutOfDate") {
+        // The present half of L-port-1: a frame that was recorded and executed but whose present the swapchain
+        // refused as OUT_OF_DATE asks for the same resize as an out-of-date acquire.
+        log_capture logs = {};
+        const presenting_renderer fixture = make_presenting_renderer();
+        renderer_type &instance = *fixture.instance;
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+
+        fixture.device->inject_null_fault(rhi::null_fault::PRESENT_OUT_OF_DATE);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK(instance.stats().swapchainOutOfDate);
+        CHECK(instance.stats().viewsRendered == 1);
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().swapchainOutOfDate);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+#if CONJURE_DEV_TOOLS_ENABLED
+    TEST_CASE("regression - code sweep A6-1 a frame skipped at the acquire leaves the timer ring where it was") {
+        // begin_frame ran before the acquire, so each skipped frame moved the ring on and a slot was read again
+        // fewer than four submitted frames after it was recorded, while its queries could still be on the GPU. A
+        // skipped frame now neither moves the ring nor waits or takes a frame-in-flight slot.
+        log_capture logs = {};
+        const presenting_renderer fixture = make_presenting_renderer();
+        renderer_type &instance = *fixture.instance;
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 5.0f), math::vec3(0.0f), render_target_id()));
+        fixture.device->reset_null_stats();
+
+        CONJURE_REQUIRE_OK(instance.render(scene));     // submitted frame 1 records its timer queries
+        CHECK(instance.stats().passTimings.empty());
+        for (u32 skipped = 0; skipped < 3; ++skipped) {
+            CAPTURE(skipped);
+            fixture.device->inject_null_fault(rhi::null_fault::ACQUIRE_OUT_OF_DATE);
+            CONJURE_REQUIRE_OK(instance.render(scene));
+            CHECK(instance.stats().viewsSkipped == 1);
+        }
+        // Submitted frames 2 to 4 come to slots no frame has used yet; frame 5 comes back to frame 1's.
+        for (u32 submitted = 2; submitted <= 4; ++submitted) {
+            CAPTURE(submitted);
+            CONJURE_REQUIRE_OK(instance.render(scene));
+            CHECK(instance.stats().passTimings.empty());
+        }
+        CONJURE_REQUIRE_OK(instance.render(scene));
+        CHECK_FALSE(instance.stats().passTimings.empty());
+        const rhi::null_device_stats stats = fixture.device->null_stats().value();
+        CHECK(stats.eventQueriesSet == 5);
+        CHECK(stats.eventQueryWaits == 1);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
+
     TEST_CASE("regression - code sweep F612 a refused present is logged once until one succeeds") {
         // Every frame whose present was refused without device loss used to log a WARN. The frame is
         // recorded and executed either way, and render() succeeds.
@@ -932,6 +1011,44 @@ TEST_SUITE("renderer/failures") {
         CHECK(fixture->is_lost());
         CONJURE_CHECK_ERROR(fixture->render(render_scene()), rhi::rhi_error::DEVICE_LOST);
         CHECK(fixture->frame_count() == 0);
+    }
+
+    TEST_CASE("regression - code sweep A6-2 a device lost in the frames-in-flight wait fails render with DEVICE_LOST") {
+        // On Vulkan the wait went through NVRHI's event-query wait, which throws vk::DeviceLostError when the GPU is
+        // lost while the CPU waits for it, and nothing caught it. The wait now goes through
+        // rhi::device::wait_for_submission; SUBMISSION_WAIT is the null device's loss during that wait.
+        log_capture logs = {};
+        logs.allow_errors();
+        headless_renderer fixture = make_headless_renderer();
+        for (u32 frame = 0; frame < MAX_FRAMES_IN_FLIGHT; ++frame) {
+            CONJURE_REQUIRE_OK(fixture->render(render_scene()));
+        }
+        fixture.device->reset_null_stats();
+        fixture.device->inject_null_fault(rhi::null_fault::SUBMISSION_WAIT);
+
+        // The fifth frame is the first to wait for a submitted one.
+        CONJURE_CHECK_ERROR(fixture->render(render_scene()), rhi::rhi_error::DEVICE_LOST);
+        CHECK(fixture->is_lost());
+        CHECK(fixture.device->is_lost());
+        CHECK(fixture.device->null_stats().value().commandListsSubmitted == 0);
+        CONJURE_CHECK_ERROR(fixture->render(render_scene()), rhi::rhi_error::DEVICE_LOST);
+    }
+
+    TEST_CASE("failures - create fails with RESOURCE_CREATION_FAILED when the device refuses a frame event query") {
+        log_capture logs = {};
+        logs.allow_errors();
+        std::unique_ptr<rhi::device> device = make_device();
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device);
+        device->inject_null_fault(rhi::null_fault::EVENT_QUERY, MAX_FRAMES_IN_FLIGHT - 1);
+
+        const core::result<std::unique_ptr<renderer_type>> refused = renderer_type::create(
+          headless_desc(*device, *shaders)
+        );
+
+        CONJURE_CHECK_ERROR(refused, renderer_error::RESOURCE_CREATION_FAILED);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("event queries") != std::string::npos);
+        CHECK_FALSE(device->is_lost());
     }
 
     TEST_CASE("failures - create on a lost device fails with DEVICE_LOST") {

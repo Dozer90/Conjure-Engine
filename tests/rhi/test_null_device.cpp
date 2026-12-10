@@ -6,6 +6,8 @@
 #include "conjure/testing/test_environment.h"
 #include "rhi_test_support.h"
 
+#include "rhi/backends/null/null_device.h"
+
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/null_device_stats.h"
 
@@ -527,6 +529,23 @@ TEST_SUITE("rhi/null_device") {
         CHECK_FALSE(created->is_lost());
         CHECK(stats_of(*created).texturesCreated == 2);
         CHECK(stats_of(*created).stagingTexturesCreated == 1);
+    }
+
+    TEST_CASE("null_device - an armed event query fault refuses one createEventQuery") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+
+        created->inject_null_fault(null_fault::EVENT_QUERY, 1);
+        CHECK(native.createEventQuery() != nullptr);
+        CHECK(native.createEventQuery() == nullptr);
+        CHECK(native.createEventQuery() != nullptr);
+
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "createEventQuery: refused by the injected null_fault::EVENT_QUERY"));
+        CHECK_FALSE(created->is_lost());
+        CHECK(stats_of(*created).eventQueriesCreated == 2);
     }
 
     TEST_CASE("null_device - arming a fault replaces the armed one and the count applies to every fault") {
@@ -1180,6 +1199,78 @@ TEST_SUITE("rhi/null_device") {
         native.resetTimerQuery(timer);
         CHECK_FALSE(native.pollTimerQuery(timer));
         CHECK(stats_of(*created).timerQueriesBegun == 1);
+    }
+
+    TEST_CASE("null_device - event query sets and waits on set queries are counted") {
+        // The renderer's frames-in-flight bound (code sweep A6-2) is observed through these counters: a wait on a
+        // query that was never set, or was reset since, stands for no submitted work and is not counted.
+        log_capture logs = {};
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        const nvrhi::EventQueryHandle event = native.createEventQuery();
+        REQUIRE(event != nullptr);
+
+        native.waitEventQuery(event);
+        CHECK(stats_of(*created).eventQueriesSet == 0);
+        CHECK(stats_of(*created).eventQueryWaits == 0);
+        native.setEventQuery(event, nvrhi::CommandQueue::Graphics);
+        native.waitEventQuery(event);
+        native.waitEventQuery(event);
+        CHECK(stats_of(*created).eventQueriesSet == 1);
+        CHECK(stats_of(*created).eventQueryWaits == 2);
+        native.resetEventQuery(event);
+        native.waitEventQuery(event);
+        native.waitEventQuery(nullptr);
+        CHECK(stats_of(*created).eventQueryWaits == 2);
+        created->reset_null_stats();
+        CHECK(stats_of(*created).eventQueriesSet == 0);
+        CHECK(stats_of(*created).eventQueryWaits == 0);
+    }
+
+    TEST_CASE("null_device - deferred timer queries answer not ready, and a begin before the reset reports an error") {
+        // defer_timer_queries stands in for a GPU that has not finished a query's command list; the error stands in
+        // for NVRHI Vulkan's assert(!query->started) in beginTimerQuery (code sweep A6-1).
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IDevice &native = *created->native_device();
+        null_backend::null_device *nullDevice = dynamic_cast<null_backend::null_device *>(&native);
+        REQUIRE(nullDevice != nullptr);
+        const nvrhi::TimerQueryHandle timer = native.createTimerQuery();
+        const nvrhi::CommandListHandle commandList = native.createCommandList();
+        REQUIRE(timer != nullptr);
+        const auto record = [&]() {
+            commandList->open();
+            commandList->beginTimerQuery(timer);
+            commandList->endTimerQuery(timer);
+            commandList->close();
+        };
+
+        record();
+        nullDevice->defer_timer_queries(2);
+        CHECK_FALSE(native.pollTimerQuery(timer));
+        CHECK_FALSE(native.pollTimerQuery(timer));
+        CHECK(native.pollTimerQuery(timer));
+        // A query that has not ended consumes no deferral.
+        nullDevice->defer_timer_queries(1);
+        CHECK_FALSE(native.pollTimerQuery(nullptr));
+        native.resetTimerQuery(timer);
+        CHECK_FALSE(native.pollTimerQuery(timer));
+        record();
+        CHECK_FALSE(native.pollTimerQuery(timer));
+        CHECK(native.pollTimerQuery(timer));
+        // 0 disarms.
+        nullDevice->defer_timer_queries(3);
+        nullDevice->defer_timer_queries(0);
+        CHECK(native.pollTimerQuery(timer));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+
+        // Begun again without the reset: reported, and the query is begun all the same.
+        record();
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "beginTimerQuery: the query was ended and has not been reset"));
+        CHECK(native.pollTimerQuery(timer));
+        CHECK_FALSE(created->is_lost());
     }
 
     TEST_CASE("null_device - a texture bound to a shader over the slice its framebuffer writes reports an error") {

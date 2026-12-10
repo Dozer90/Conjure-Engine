@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <string_view>
 #include <utility>
@@ -232,6 +233,29 @@ bool vulkan_device_backend::poll_device_removed() noexcept {
     u64 completed = 0;
     const VkResult result = dispatch().vkGetSemaphoreCounterValue(mDevice, tracking, &completed);
     return is_device_lost_result(result);
+}
+
+submission_wait vulkan_device_backend::wait_for_submission(u64 submissionId) noexcept {
+    if (mDevice == VK_NULL_HANDLE || mNvrhiDevice == nullptr || dispatch().vkWaitSemaphores == nullptr) {
+        return submission_wait::USE_EVENT_QUERY;
+    }
+    if (submissionId == 0) {
+        return submission_wait::FINISHED;
+    }
+    const VkSemaphore tracking = mNvrhiDevice->getQueueSemaphore(nvrhi::CommandQueue::Graphics);
+    VkSemaphoreWaitInfo waitInfo = {};
+    waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+    waitInfo.semaphoreCount = 1;
+    waitInfo.pSemaphores = &tracking;
+    waitInfo.pValues = &submissionId;
+    const VkResult result = dispatch().vkWaitSemaphores(mDevice, &waitInfo, UINT64_MAX);
+    if (result == VK_SUCCESS) {
+        return submission_wait::FINISHED;
+    }
+    if (!is_device_lost_result(result)) {
+        CONJURE_LOG_ERROR(LOG_RHI, "vkWaitSemaphores failed with {}", describe_vk_result(result));
+    }
+    return submission_wait::DEVICE_LOST;
 }
 
 bool vulkan_device_backend::is_lost() noexcept {

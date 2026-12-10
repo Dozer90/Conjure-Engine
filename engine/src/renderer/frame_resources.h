@@ -20,7 +20,10 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Frames whose command lists may be in flight at once: a swapchain of up to three buffers plus
-    /// the one being recorded.
+    /// the one being recorded. renderer::render holds every renderer to it, with or without a swapchain
+    /// (code sweep A6-2): before it records a frame it waits for the frame it submitted
+    /// MAX_FRAMES_IN_FLIGHT frames earlier (rhi::device::wait_for_submission), so the view constant
+    /// versions and the timer ring below never meet a frame that is still on the GPU.
     /// </summary>
     inline constexpr u32 MAX_FRAMES_IN_FLIGHT = 4;
 

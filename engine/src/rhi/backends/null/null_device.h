@@ -46,6 +46,7 @@ namespace conjure::rhi::null_backend {
             // The armed null_fault in the low 8 bits, the matching calls still to let through above them: one word,
             // so arming and consuming never see a fault with another fault's count.
             std::atomic<u64> mPendingFault = 0;
+            std::atomic<u32> mTimerQueriesNotReady = 0;    // defer_timer_queries: polls still to answer not ready
             nvrhi::AftermathCrashDumpHelper mAftermathHelper = {};
 
         public:
@@ -92,6 +93,14 @@ namespace conjure::rhi::null_backend {
             /// that is to fail, which disarms it.
             /// </summary>
             [[nodiscard]] bool consume_fault(null_fault fault) noexcept;
+
+            /// <summary>
+            /// The next 'pollCount' pollTimerQuery calls on a query that has ended answer not ready, as a real GPU
+            /// does for a query whose command list it has not finished; 0 disarms. For the renderer tests of the
+            /// timer ring's not-ready path (renderer/timer_ring.h), which reach the device through this private
+            /// header.
+            /// </summary>
+            void defer_timer_queries(u32 pollCount) noexcept;
 
             /// <summary>
             /// The message callback of the owning device, for backend objects that report device loss.
@@ -290,6 +299,12 @@ namespace conjure::rhi::null_backend {
               const swapchain_desc &desc
             ) override;
             [[nodiscard]] bool poll_device_removed() noexcept override;
+
+            /// <summary>
+            /// DEVICE_LOST for an armed null_fault::SUBMISSION_WAIT (consumed), else USE_EVENT_QUERY: work finishes at
+            /// once here, and the event-query wait counts in null_device_stats::eventQueryWaits.
+            /// </summary>
+            [[nodiscard]] submission_wait wait_for_submission(u64 submissionId) noexcept override;
             [[nodiscard]] null_device *as_null() noexcept override;
     };
 

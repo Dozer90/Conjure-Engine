@@ -64,6 +64,11 @@ core::result<void> null_swapchain::present() {
         // healthy and the image is not advanced.
         return core::make_error(rhi_error::PRESENT_FAILED, "null present refused (injected null_fault)");
     }
+    if (mDevice.consume_fault(null_fault::PRESENT_OUT_OF_DATE)) {
+        // A Vulkan surface that changed under the swapchain (VK_ERROR_OUT_OF_DATE_KHR): the device stays healthy,
+        // the image is not advanced, and the caller resizes.
+        return core::make_error(rhi_error::OUT_OF_DATE, "null present refused as out of date (injected null_fault)");
+    }
     mCurrentIndex = (mCurrentIndex + 1) % mDesc.bufferCount;
     return core::result<void>::success();
 }

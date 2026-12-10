@@ -73,8 +73,8 @@ namespace conjure::renderer {
     /// <summary>
     /// What one view of the last render() drew, in the order it was rendered: the draw calls it recorded and, where
     /// render_stats::gpuTimed, the GPU time of the passes timed into its target, from the frame passTimings
-    /// resolved (four frames back, once no command list of it can still be in flight: timer queries are read
-    /// without waiting for the GPU).
+    /// resolved (four submitted frames back: render() has waited for that frame to leave the GPU before it reads its
+    /// timer queries, and a frame skipped at the acquire does not count).
     /// </summary>
     struct view_stats {
         render_target_id target = {};       // invalid = the swapchain
@@ -92,7 +92,8 @@ namespace conjure::renderer {
     /// settings group out of its range is logged when the problem starts and not again while it lasts
     /// (renderer::render), and dropped shadow tiles are not logged at all. Read the counters to follow a
     /// problem that lasts. A frame whose back buffer could not be acquired counts every view of the scene
-    /// as skipped and the scene's settings groups it clamped (settingsClamped), and fills nothing else.
+    /// as skipped and the scene's settings groups it clamped (settingsClamped), sets swapchainOutOfDate when the
+    /// swapchain answered OUT_OF_DATE, and fills nothing else.
     /// </summary>
     struct CONJURE_API render_stats {
         u32 viewsRendered = 0;
@@ -130,6 +131,10 @@ namespace conjure::renderer {
         // supports and the renderer has not refused (renderer::render); 1 when no view rendered.
         u32 msaaSampleCount = 1;
         bool backBufferCleared = false;     // set_back_buffer_clear's colour was cleared into the back buffer
+        // The swapchain refused this frame's acquire or present with rhi_error::OUT_OF_DATE ("resize and try
+        // again"). The engine's frame loop answers it with a resize to the window's framebuffer size in its next
+        // frame, after the event pump; a host that drives render() itself calls resize_swapchain.
+        bool swapchainOutOfDate = false;
         // Executed passes in order (every view); holds the largest frame, MAX_VIEWS full view graphs.
         core::small_vector<const char *, MAX_VIEWS * MAX_PASSES_PER_VIEW> passNames = {};
         core::small_vector<pass_timing, 48> passTimings = {};    // Development builds with timer queries
@@ -310,6 +315,10 @@ namespace conjure::renderer {
             /// renders at one sample. FXAA runs on every view that post-processes (not NO_POST_PROCESS, not the
             /// ambient-occlusion debug view); MSAA on every view.
             /// render_stats::msaaSampleCount reports the count used.
+            /// At most four frames are in flight, with or without a swapchain: before it records, a frame waits for
+            /// the GPU to finish the frame submitted four frames earlier (a frame the acquire skipped submits
+            /// nothing and does not count). A swapchain that answers OUT_OF_DATE sets
+            /// render_stats::swapchainOutOfDate.
             /// </summary>
             [[nodiscard]] core::result<void> render(const render_scene &scene);
 

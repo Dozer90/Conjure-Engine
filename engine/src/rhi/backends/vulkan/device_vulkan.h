@@ -75,6 +75,14 @@ namespace conjure::rhi::vulkan_backend {
             [[nodiscard]] bool poll_device_removed() noexcept override;
 
             /// <summary>
+            /// Waits on the graphics queue's timeline semaphore (NVRHI signals the submission id on it) with the raw
+            /// vkWaitSemaphores, which returns VK_ERROR_DEVICE_LOST where NVRHI's event-query wait would throw
+            /// vk::DeviceLostError through vulkan.hpp. Any other failure is reported as loss too: the GPU's progress
+            /// can no longer be known. USE_EVENT_QUERY before creation finished.
+            /// </summary>
+            [[nodiscard]] submission_wait wait_for_submission(u64 submissionId) noexcept override;
+
+            /// <summary>
             /// device::is_lost() for the backend's own objects: the reported flag, else the poll, which marks the flag
             /// when it finds the device lost. Every teardown that waits on or collects from NVRHI asks it first.
             /// </summary>

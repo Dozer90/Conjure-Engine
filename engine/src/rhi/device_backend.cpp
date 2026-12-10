@@ -40,6 +40,10 @@ null_backend::null_device *device_backend::as_null() noexcept {
 
 void device_backend::flush_queues() noexcept {}
 
+submission_wait device_backend::wait_for_submission(u64) noexcept {
+    return submission_wait::USE_EVENT_QUERY;
+}
+
 bool device_backend::debug_layer_inherited() const noexcept {
     return false;
 }

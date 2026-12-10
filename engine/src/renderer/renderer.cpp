@@ -409,6 +409,15 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     if (CONJURE_DEV_TOOLS_ENABLED && desc.device->capabilities().timerQueries) {
         state.timers = std::make_unique<timer_ring>(device);
     }
+    for (nvrhi::EventQueryHandle &event : state.frameEvents) {
+        event = device.createEventQuery();
+        if (event == nullptr) {
+            return core::make_error(
+              renderer_error::RESOURCE_CREATION_FAILED,
+              "the device refused the event queries that bound the frames in flight"
+            );
+        }
+    }
 
     // Pass objects (one per graph row, cascades and bloom mips enumerated).
     pass_shared &shared = state.shared;
@@ -1992,9 +2001,6 @@ core::result<void> renderer::render(const render_scene &scene) {
     state.stats.reset();
     state.resources->reset_counters();
     state.pool->reset_counters();
-    if (state.timers != nullptr) {
-        state.timers->begin_frame();
-    }
 
     // The scene's settings groups are sanitised once here, before step 0 reads the anti-aliasing group and before
     // any view reads the others. A frame skipped at the acquire below has still sanitised them, counted the clamps
@@ -2029,9 +2035,31 @@ core::result<void> renderer::render(const render_scene &scene) {
         }
         if (!acquired.has_value()) {
             state.stats.viewsSkipped = static_cast<u32>(scene.views.size());
+            // OUT_OF_DATE asks for a resize (swapchain::acquire); the engine's frame loop answers the flag with one
+            // to the window's framebuffer size (code sweep L-port-1). Nothing else would: no window event comes
+            // when the surface changes at the same size.
+            state.stats.swapchainOutOfDate = acquired.get_error().is(rhi::rhi_error::OUT_OF_DATE);
             return core::result<void>();
         }
         backBuffer = swapchain->back_buffer(acquired.value());
+    }
+
+    // Frames in flight (code sweep A6-2): the frame submitted MAX_FRAMES_IN_FLIGHT frames ago must have left the GPU
+    // before this one records. The swapchain does not throttle a headless renderer at all, and the volatile view
+    // constants and the timer ring hold that many frames only. A frame skipped at the acquire above submits nothing,
+    // so it neither waits nor takes a slot, and it leaves the timer ring where it was (code sweep A6-1): the ring
+    // resolves a frame's queries MAX_FRAMES_IN_FLIGHT submitted frames on, right after that frame's wait.
+    // The wait goes through the rhi device: NVRHI's own Vulkan event-query wait throws vk::DeviceLostError when
+    // the GPU is lost while the CPU waits for it, which is when a hang becomes a loss.
+    const u64 frameSlot = state.framesSubmitted % MAX_FRAMES_IN_FLIGHT;
+    nvrhi::IEventQuery *const frameEvent = state.frameEvents[frameSlot].Get();
+    if (!state.desc.device->wait_for_submission(state.frameSubmissions[frameSlot], *frameEvent).has_value()) {
+        state.lost = true;
+        return device_lost_error();
+    }
+    device.resetEventQuery(frameEvent);
+    if (state.timers != nullptr) {
+        state.timers->begin_frame();
     }
     state.desc.device->run_garbage_collection();
     state.commandList->open();
@@ -2080,12 +2108,17 @@ core::result<void> renderer::render(const render_scene &scene) {
     // 5. end_frame.
     state.commandList->close();
     nvrhi::ICommandList *frameList = state.commandList.Get();
-    device.executeCommandLists(&frameList, 1);
+    state.frameSubmissions[frameSlot] = device.executeCommandLists(&frameList, 1);
+    device.setEventQuery(frameEvent, nvrhi::CommandQueue::Graphics);
+    ++state.framesSubmitted;
     if (swapchain != nullptr) {
         core::result<void> presented = swapchain->present();
         if (!presented.has_value() && presented.get_error().is(rhi::rhi_error::DEVICE_LOST)) {
             state.lost = true;
             return device_lost_error();
+        }
+        if (!presented.has_value() && presented.get_error().is(rhi::rhi_error::OUT_OF_DATE)) {
+            state.stats.swapchainOutOfDate = true;     // answered like an out-of-date acquire
         }
         // Like the acquire: logged when presenting starts to fail, armed again by a present that
         // succeeds (R19). The frame was recorded and executed either way.

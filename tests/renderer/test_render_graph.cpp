@@ -11,6 +11,7 @@
 #include "renderer/render_graph.h"
 #include "renderer/timer_ring.h"
 #include "renderer/transient_pool.h"
+#include "rhi/backends/null/null_device.h"
 
 #include "conjure/renderer/limits.h"
 #include "conjure/renderer/renderer.h"
@@ -538,6 +539,54 @@ TEST_SUITE("renderer/render_graph") {
         CHECK(ring.resolved().size() == timer_ring::MAX_QUERIES_PER_FRAME);
         CHECK(created() == timer_ring::MAX_QUERIES_PER_FRAME * timer_ring::FRAME_COUNT);
         CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("regression - code sweep A6-1 timer_ring resets a query that was not ready before its slot reuses it") {
+        // A query found not ready was skipped without a reset, and the same begin_frame made its slot current, so
+        // that frame's first begin() began a query still started: NVRHI Vulkan's assert(!query->started) aborts a
+        // Debug run there, and the null device reports it as an ERROR. The raw device: no validation layer between
+        // the ring and the null device, whose deferral stands in for a GPU that has not finished the frame.
+        log_capture logs = {};
+        std::unique_ptr<rhi::device> device = renderer_support::make_raw_device();
+        nvrhi::IDevice &native = *device->native_device();
+        rhi::null_backend::null_device &nullDevice =
+          CONJURE_REQUIRE_NOT_NULL(dynamic_cast<rhi::null_backend::null_device *>(&native));
+        timer_ring ring(native);
+        nvrhi::CommandListHandle commandList = native.createCommandList();
+        REQUIRE(commandList != nullptr);
+        const render_target_id target = render_target_id::from_u64(0x0000000100000003ull);
+        const auto frame = [&]() {
+            ring.begin_frame();
+            commandList->open();
+            ring.set_target(target);
+            ring.begin(*commandList, "pass");
+            ring.end(*commandList);
+            commandList->close();
+            nvrhi::ICommandList *list = commandList.Get();
+            native.executeCommandLists(&list, 1);
+        };
+        for (usize index = 0; index < timer_ring::FRAME_COUNT; ++index) {
+            frame();
+        }
+
+        // The first frame's slot comes round with its query not ready: untimed, reset and begun again.
+        nullDevice.defer_timer_queries(1);
+        frame();
+        CHECK(ring.resolved().empty());
+        CHECK_FALSE(ring.whole());
+        REQUIRE(ring.incomplete().size() == 1);
+        CHECK(ring.incomplete()[0] == target);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+
+        // The query it began again resolves a whole ring later, as every other one does.
+        for (usize index = 1; index < timer_ring::FRAME_COUNT; ++index) {
+            frame();
+            CHECK(ring.resolved().size() == 1);
+        }
+        frame();
+        CHECK(ring.resolved().size() == 1);
+        CHECK(ring.whole());
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("timer_ring - each resolved timing names the target of the view whose passes it timed") {

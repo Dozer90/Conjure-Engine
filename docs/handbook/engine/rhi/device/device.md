@@ -125,6 +125,14 @@ class CONJURE_API device
 
 <p>Behaves as if the API reported <code><a href="device.html">device</a></code> removal: routes NVRHI&#x27;s own &quot;Device Removed!&quot; error through the message callback so <code><a href="#function-is-lost-1">is_lost</a>()</code> becomes <code>true</code>. Exists for the engine&#x27;s <code><a href="device.html">device</a></code>-loss tests on every backend.</p>
 
+#### `wait_for_submission` {#function-wait-for-submission}
+
+<div class="function-declaration" id="function-wait-for-submission-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; wait_for_submission(
+    <a href="../../core/types.html#symbol-u64">u64</a> submissionId,
+    nvrhi::IEventQuery &amp;query);</code></pre></div>
+
+<p>Blocks until the graphics-queue submission <code>submissionId</code> (the value nvrhi&#x27;s executeCommandLists returned; 0 is none) has finished on the GPU. <code>query</code> is an event query set on the graphics queue right after that submission: <code>D3D12</code> and the <code>null</code> backend wait on it; Vulkan waits on the queue&#x27;s timeline semaphore instead, because NVRHI&#x27;s Vulkan event-query wait throws <code>vk::DeviceLostError</code> on a lost <code><a href="device.html">device</a></code>. Fails with <code>rhi_error::DEVICE_LOST</code>, and marks the <code><a href="device.html">device</a></code> lost, when the <code><a href="device.html">device</a></code> is lost before or during the wait. A render-thread call.</p>
+
 #### `wait_idle` {#function-wait-idle}
 
 <div class="function-declaration" id="function-wait-idle-1"><pre><code><span class="k">void</span> wait_idle();</code></pre></div>

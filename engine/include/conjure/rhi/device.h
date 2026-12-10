@@ -15,11 +15,12 @@
 // created over the requested backend; conjure_renderer records into it through native_device().
 // NVRHI itself stays in engine/src: this header forward-declares nvrhi::IDevice only.
 //
-// Threading: creation, destruction, run_garbage_collection and wait_idle belong to the render
+// Threading: creation, destruction, run_garbage_collection, wait_idle and wait_for_submission belong to the render
 // thread (the main thread in v1). is_lost() may be read from any thread.
 
 namespace nvrhi {
     class IDevice;
+    class IEventQuery;
 }
 
 namespace conjure::rhi {
@@ -31,6 +32,10 @@ namespace conjure::rhi {
     /// ACQUIRE_OUT_OF_DATE makes the next null swapchain acquire fail with rhi_error::OUT_OF_DATE and
     /// PRESENT_FAILED the next present with rhi_error::PRESENT_FAILED; neither marks the device lost
     /// or advances the back-buffer index, the way a real swapchain refuses without device loss.
+    /// PRESENT_OUT_OF_DATE makes the next present fail with rhi_error::OUT_OF_DATE the same way.
+    /// SUBMISSION_WAIT makes the next device::wait_for_submission see device loss, the way a GPU that hangs
+    /// while the CPU waits for it is removed (the device is then lost). EVENT_QUERY makes the next
+    /// createEventQuery return null and report an error, without marking the device lost.
     /// GRAPHICS_PIPELINE makes the next createGraphicsPipeline return null and report an error, the way a
     /// driver refuses a pipeline, without marking the device lost (a call the null device refuses for a
     /// missing vertex shader does not count). TEXTURE does the same to the next createTexture, the way a device
@@ -44,7 +49,10 @@ namespace conjure::rhi {
         ACQUIRE_OUT_OF_DATE,
         PRESENT_FAILED,
         GRAPHICS_PIPELINE,
-        TEXTURE
+        TEXTURE,
+        PRESENT_OUT_OF_DATE,
+        SUBMISSION_WAIT,
+        EVENT_QUERY
     };
 
     struct device_desc {
@@ -133,6 +141,16 @@ namespace conjure::rhi {
             /// Blocks until the GPU is idle. A failed wait marks the device lost.
             /// </summary>
             void wait_idle();
+
+            /// <summary>
+            /// Blocks until the graphics-queue submission 'submissionId' (the value nvrhi's executeCommandLists
+            /// returned; 0 is none) has finished on the GPU. 'query' is an event query set on the graphics queue
+            /// right after that submission: D3D12 and the null backend wait on it; Vulkan waits on the queue's
+            /// timeline semaphore instead, because NVRHI's Vulkan event-query wait throws vk::DeviceLostError on a
+            /// lost device. Fails with rhi_error::DEVICE_LOST, and marks the device lost, when the device is lost
+            /// before or during the wait. A render-thread call.
+            /// </summary>
+            [[nodiscard]] core::result<void> wait_for_submission(u64 submissionId, nvrhi::IEventQuery &query);
 
             /// <summary>
             /// Snapshot of what the null backend recorded; nullopt on D3D12 and Vulkan.
