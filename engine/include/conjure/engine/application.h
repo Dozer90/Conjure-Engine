@@ -100,6 +100,7 @@ namespace conjure::engine {
             usize mStartedSubsystemCount = 0;
             usize mUserSubsystemBegin = 0;                              // first user subsystem in mSubsystems
             usize mUserSubsystemCount = 0;                              // user subsystems moved in at initialise()
+            f64 mForcedStepCarry = 0.0;                                 // fraction of a step scaled step_fixed owes
             u32 mPendingFixedSteps = 0;                                 // step_fixed(): steps the next frame runs
             bool mFixedStepsPending = false;
             bool mQuitRequested = false;
@@ -144,17 +145,31 @@ namespace conjure::engine {
             [[nodiscard]] core::result<void> step_frame(f64 deltaSeconds);
 
             /// <summary>
-            /// Editor play.step: the next frame runs exactly fixedSteps fixed steps regardless of the clock
-            /// (its frame delta is fixedSteps * fixedDeltaTime) and leaves the mode PAUSED afterwards (R13).
+            /// Editor play.step: the next frame ignores the clock, takes fixedSteps * fixedDeltaTime as its unscaled
+            /// delta (never clamped) and leaves the mode PAUSED afterwards (R13). The step honours the time scale: the
+            /// frame runs floor(fixedSteps * timeScale + carry) fixed steps, with no step cap, and carries the fraction
+            /// of a step left over to the next forced frame, so a run of forced frames advances fixedTime by the same
+            /// scaled time as time, to within one fixed step. Paused frames still advance time and not fixedTime. At a
+            /// time scale of zero the frame advances nothing.
             /// </summary>
             void step_fixed(u32 fixedSteps) noexcept;
 
             /// <summary>
             /// Drops a step_fixed request the next frame has not consumed yet, so that frame runs as the
-            /// simulation mode says. Editor play.stop calls it: a forced step overrides PAUSED, and a step
-            /// left behind would run the simulation over the restored editing scene. A no-op without a request.
+            /// simulation mode says, and the fraction of a step scaled forced steps carried. Editor play.stop
+            /// calls it: a forced step overrides PAUSED, and a step left behind would run the simulation over the
+            /// restored editing scene. Without a request it only drops the carried fraction.
             /// </summary>
             void cancel_fixed_steps() noexcept;
+
+            /// <summary>
+            /// True from step_fixed() until the frame that runs it has taken the request (its step 1), or until
+            /// cancel_fixed_steps(). Once it is false after a step_fixed(), the forced frame has run or is running.
+            /// The editor's play.step answers on it: under the scaled rule the frame may run no fixed step at all.
+            /// </summary>
+            [[nodiscard]] bool fixed_steps_pending() const noexcept {
+                return mFixedStepsPending;
+            }
 
             /// <summary>
             /// Frames until quit or maxFrames, then shutdown(). Returns the process exit code; a step_frame

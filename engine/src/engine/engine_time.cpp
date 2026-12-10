@@ -33,7 +33,10 @@ void conjure::engine::begin_frame(engine_time &time, const time_settings &settin
 }
 
 void conjure::engine::advance_fixed_step(engine_time &time) noexcept {
-    time.fixedTime += static_cast<f64>(time.fixedDeltaTime) * static_cast<f64>(time.timeScale);
+    // A fixed step simulates fixedDeltaTime of scaled time. The time scale already chose how many steps run (the
+    // accumulator takes the scaled frame delta), so scaling the step again would run fixedTime at timeScale
+    // squared (code sweep F146).
+    time.fixedTime += static_cast<f64>(time.fixedDeltaTime);
     time.fixedStepIndex += 1;
 }
 

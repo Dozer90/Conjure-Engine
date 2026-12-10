@@ -110,9 +110,10 @@ namespace conjure::editor {
             return core::make_error(protocol_error_code::WRONG_PLAY_STATE, "play.stop: the editor is not playing");
         }
         mContext->engine().set_simulation_mode(engine::simulation_mode::PAUSED);
+        // A forced step overrides PAUSED: one the engine has not run yet would simulate the restored scene. Without
+        // one it still drops the fraction of a step a scaled play.step carried, which belongs to this session only.
+        mContext->engine().cancel_fixed_steps();
         if (mPendingStep.has_value()) {
-            // A forced step overrides PAUSED: one the engine has not run yet would simulate the restored scene.
-            mContext->engine().cancel_fixed_steps();
             mPendingStep->reply.fail(protocol_error_code::CANCELLED, "play stopped before the step completed");
             mPendingStep.reset();
         }
@@ -255,8 +256,6 @@ namespace conjure::editor {
         }
         pending_step pending = {};
         pending.reply = reply;
-        pending.targetFixedStepIndex = mContext->engine().time().fixedStepIndex + fixedSteps;
-        pending.requestedFrame = mContext->frame_index();
         mPendingStep = pending;
         mContext->engine().step_fixed(fixedSteps);
         return core::result<void>::success();
@@ -269,8 +268,10 @@ namespace conjure::editor {
         if (!mPendingStep.has_value()) {
             return;
         }
-        const engine::engine_time &time = mContext->engine().time();
-        if (time.fixedStepIndex < mPendingStep->targetFixedStepIndex) {
+        // The forced frame takes the request at its start and runs its fixed steps before the layers update, where
+        // this runs: once the request is taken the steps have run. Their count is not awaited, since a scaled step
+        // may run fewer than asked, none at a time scale of 0 (code sweep F146).
+        if (mContext->engine().fixed_steps_pending()) {
             return;
         }
         // The engine returns to PAUSED on its own after a forced step; the state already says so.

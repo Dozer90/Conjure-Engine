@@ -24,6 +24,7 @@
     #include "conjure/renderer/renderer.h"
 #endif
 
+#include <array>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -429,6 +430,61 @@ TEST_SUITE("editor/play_controller") {
         CHECK(editor.context().play().state() == play_state::PLAYING);
         editor.pump(1);
         CHECK(editor.context().engine().time().fixedStepIndex > paused + 4);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("regression - code sweep F146 play.step honours the time scale and answers after the forced frame") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        (void) editor.ok("play.pause");
+        engine::application &app = editor.context().engine();
+        const f64 fixedDelta = static_cast<f64>(app.time().fixedDeltaTime);
+        struct step_case {
+            f32 timeScale = 1.0f;
+            u32 requested = 0;
+            u64 ran = 0;
+        };
+        // The owner's 'scaled' ruling (2026-12-10): at 0 a step runs nothing and still answers; at 0.5 one step owes
+        // half a step, which the next one makes whole.
+        const std::array<step_case, 6> cases = {{
+            {.timeScale = 0.0f, .requested = 3, .ran = 0},
+            {.timeScale = 1.0f, .requested = 3, .ran = 3},
+            {.timeScale = 2.0f, .requested = 3, .ran = 6},
+            {.timeScale = 0.5f, .requested = 4, .ran = 2},
+            {.timeScale = 0.5f, .requested = 1, .ran = 0},
+            {.timeScale = 0.5f, .requested = 1, .ran = 1},
+        }};
+        for (usize index = 0; index < cases.size(); ++index) {
+            CAPTURE(index);
+            const step_case &stepCase = cases[index];
+            app.set_time_scale(stepCase.timeScale);
+            const u64 stepsBefore = app.time().fixedStepIndex;
+            const f64 fixedTimeBefore = app.time().fixedTime;
+            const u64 framesBefore = editor.context().play().simulation_frame();
+            const core::json::document stepped = editor.ok(
+              "play.step",
+              core::json::object({{"fixedSteps", stepCase.requested}})
+            );
+            CHECK(stepped.root()["state"].as_string() == "paused");
+            CHECK(app.time().fixedStepIndex == stepsBefore + stepCase.ran);
+            CHECK(app.time().fixedTime == doctest::Approx(fixedTimeBefore + static_cast<f64>(stepCase.ran) *
+              fixedDelta));
+            CHECK(stepped.root()["simulationFrame"].as_u64() == framesBefore + 1);
+            CHECK_FALSE(editor.context().play().has_pending_step());
+        }
+
+        // The carried fraction belongs to its session: play.stop drops it, also when the next session pauses before
+        // any running frame could.
+        app.set_time_scale(0.5f);
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 1}}));
+        (void) editor.ok("play.stop");
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.pause");
+        const u64 stepsBefore = app.time().fixedStepIndex;
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 1}}));
+        CHECK(app.time().fixedStepIndex == stepsBefore);
+        app.set_time_scale(1.0f);
         (void) editor.ok("play.stop");
     }
 

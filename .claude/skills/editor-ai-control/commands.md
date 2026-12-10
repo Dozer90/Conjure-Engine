@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `7ca90e7670d68b53`
+- schemaHash: `e1dac78ef3a4c6e4`
 - commands: 123
 
 ## `asset.create_folder`
@@ -1345,7 +1345,8 @@ Notes: play.start sets the session clocks to 0; while editing they keep the valu
 
 Flags: `requires_scene`, `playing_only`, `async`, `not_in_batch`
 
-PAUSED only: runs exactly fixedSteps fixed steps on the next frame and answers once they ran.
+PAUSED only: the next frame advances fixedSteps fixed steps of unscaled time at the time scale (at TimeScale 0.5
+four steps run two, a fraction carries to the next play.step, at 0 none run) and answers once that frame ran.
 
 Arguments:
 

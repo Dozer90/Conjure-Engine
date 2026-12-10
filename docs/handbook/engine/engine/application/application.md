@@ -55,6 +55,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">mExitCode</code></td><td><code class="signature"><a href="../exit-code.html#symbol-exit-code">exit_code</a></code></td><td><code class="signature">exit_code::OK</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFixedClock</code></td><td><code class="signature"><a href="../fixed-step-clock/fixed-step-clock.html">fixed_step_clock</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Fixed<wbr>Steps<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Forced<wbr>Step<wbr>Carry</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameLoop</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>loop</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayers</code></td><td><code class="signature"><a href="../layer-stack/layer-stack.html">layer_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -92,7 +93,7 @@ class CONJURE_API application
 
 <div class="function-declaration" id="function-cancel-fixed-steps-1"><pre><code><span class="k">void</span> cancel_fixed_steps() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Drops a <code>step_fixed</code> request the next frame has not consumed yet, so that frame runs as the simulation mode says. Editor <code>play.stop</code> calls it: a forced step overrides <code>PAUSED</code>, and a step left behind would run the simulation over the restored editing scene. A no-op without a request.</p>
+<p>Drops a <code>step_fixed</code> request the next frame has not consumed yet, so that frame runs as the simulation mode says, and the fraction of a step scaled forced steps carried. Editor <code>play.stop</code> calls it: a forced step overrides <code>PAUSED</code>, and a step left behind would run the simulation over the restored editing scene. Without a request it only drops the carried fraction.</p>
 
 #### `clock` {#function-clock}
 
@@ -127,6 +128,12 @@ class CONJURE_API application
 <div class="function-declaration" id="function-engine-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] std::filesystem::path engine_directory() <span class="k">const</span>;</code></pre></div>
 
 <p>The directory of the running executable (absolute). The engine finds what ships with it next to the executable: shaders/, managed/, engine/ and its plugins.</p>
+
+#### `fixed_steps_pending` {#function-fixed-steps-pending}
+
+<div class="function-declaration" id="function-fixed-steps-pending-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> fixed_steps_pending() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True from <code><a href="#function-step-fixed-1">step_fixed</a>()</code> until the frame that runs it has taken the request (its step 1), or until <code><a href="#function-cancel-fixed-steps-1">cancel_fixed_steps</a>()</code>. Once it is <code>false</code> after a <code><a href="#function-step-fixed-1">step_fixed</a>()</code>, the forced frame has run or is running. The editor&#x27;s <code>play.step</code> answers on it: under the scaled rule the frame may run no fixed step at all.</p>
 
 #### `initialise` {#function-initialise}
 
@@ -225,7 +232,7 @@ class CONJURE_API application
 <div class="function-declaration" id="function-step-fixed-1"><pre><code><span class="k">void</span> step_fixed(
     <a href="../../core/types.html#symbol-u32">u32</a> fixedSteps) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Editor <code>play.step</code>: the next frame runs exactly <code>fixedSteps</code> fixed steps regardless of the clock (its frame delta is <code>fixedSteps</code> * fixedDeltaTime) and leaves the mode <code>PAUSED</code> afterwards.</p>
+<p>Editor <code>play.step</code>: the next frame ignores the clock, takes <code>fixedSteps</code> * fixedDeltaTime as its unscaled delta (never clamped) and leaves the mode <code>PAUSED</code> afterwards. The step honours the time scale: the frame runs <code>floor(fixedSteps * timeScale + carry)</code> fixed steps, with no step cap, and carries the fraction of a step left over to the next forced frame, so a run of forced frames advances fixedTime by the same scaled time as time, to within one fixed step. Paused frames still advance time and not fixedTime. At a time scale of zero the frame advances nothing.</p>
 
 #### `step_frame` {#function-step-frame}
 

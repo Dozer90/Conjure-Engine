@@ -290,7 +290,9 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "play.step",
-            "PAUSED only: runs exactly fixedSteps fixed steps on the next frame and answers once they ran.",
+            "PAUSED only: the next frame advances fixedSteps fixed steps of unscaled time at the time scale (at "
+            "TimeScale 0.5 four steps run two, a fraction carries to the next play.step, at 0 none run) and answers "
+            "once that frame ran.",
             R"({"type":"object","properties":{"fixedSteps":{"type":"integer","minimum":1}}})",
             stateSchema,
             command_flags::ASYNC | command_flags::REQUIRES_SCENE | command_flags::PLAYING_ONLY,

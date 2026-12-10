@@ -28,7 +28,7 @@ kind: header
 <div class="function-declaration" id="function-advance-fixed-step-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> advance_fixed_step(
     <a href="engine-time/engine-time.html">engine_time</a> &amp;time) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Advances <code>fixedTime</code> and <code>fixedStepIndex</code> by one fixed step.</p>
+<p>Advances <code>fixedTime</code> by <code>fixedDeltaTime</code> and <code>fixedStepIndex</code> by one. The time scale is not applied again: it already decided how many fixed steps a frame runs, so <code>fixedTime</code> keeps pace with time at any scale while fixed steps run; a frame that runs none (<code>PAUSED</code>) still advances time.</p>
 
 #### `begin_frame` {#function-begin-frame}
 

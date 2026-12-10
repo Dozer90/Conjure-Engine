@@ -16,7 +16,7 @@ namespace conjure::engine {
     struct engine_time {
         f64 time = 0.0;                     // scaled seconds since the first frame
         f64 unscaledTime = 0.0;             // real seconds since the first frame (after the frame clamp)
-        f64 fixedTime = 0.0;                // scaled seconds advanced by fixed steps so far
+        f64 fixedTime = 0.0;                // scaled seconds advanced by fixed steps so far (fixedDeltaTime each)
         f32 deltaTime = 0.0f;               // scaled, clamped frame delta
         f32 unscaledDeltaTime = 0.0f;       // clamped frame delta before the time scale
         f32 fixedDeltaTime = 1.0f / 60.0f;
@@ -41,7 +41,9 @@ namespace conjure::engine {
     CONJURE_API void begin_frame(engine_time &time, const time_settings &settings, f64 rawDeltaSeconds) noexcept;
 
     /// <summary>
-    /// Advances fixedTime and fixedStepIndex by one fixed step.
+    /// Advances fixedTime by fixedDeltaTime and fixedStepIndex by one. The time scale is not applied again: it
+    /// already decided how many fixed steps a frame runs, so fixedTime keeps pace with time at any scale while
+    /// fixed steps run; a frame that runs none (PAUSED) still advances time.
     /// </summary>
     CONJURE_API void advance_fixed_step(engine_time &time) noexcept;
 

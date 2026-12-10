@@ -2688,7 +2688,7 @@
         },
         {
             "name": "play.step",
-            "summary": "PAUSED only: runs exactly fixedSteps fixed steps on the next frame and answers once they ran.",
+            "summary": "PAUSED only: the next frame advances fixedSteps fixed steps of unscaled time at the time scale (at TimeScale 0.5 four steps run two, a fraction carries to the next play.step, at 0 none run) and answers once that frame ran.",
             "flags": [
                 "requires_scene",
                 "playing_only",
@@ -4978,5 +4978,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "7ca90e7670d68b53"
+    "schemaHash": "e1dac78ef3a4c6e4"
 }

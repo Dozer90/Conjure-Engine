@@ -74,8 +74,14 @@ unknown members of the section are dropped on `save()` like those of every other
 `make_frame_info(engine_time)`; `inFixedStep` is true only inside FIXED_UPDATE / PHYSICS_STEP / FIXED_END.
 PAUSED runs UPDATE / LATE_UPDATE through `run_phase_filtered(RUNS_WHILE_PAUSED)`; STEP_ONCE and
 `step_fixed(n)` leave the mode PAUSED afterwards (R13). A `step_fixed` request runs even while PAUSED, so
-`cancel_fixed_steps()` drops one the next frame has not consumed (the editor's `play.stop`). EXTRACT runs only when
-a renderer exists.
+`cancel_fixed_steps()` drops one the next frame has not consumed (the editor's `play.stop`), and
+`fixed_steps_pending()` says whether the request still waits for its frame. A forced frame honours the time scale
+(code sweep F146): its unscaled delta is n fixed steps, it runs
+`floor(n * timeScale + carry)` fixed steps without the step cap and carries the fraction of a step to the next
+forced frame (`interpolationAlpha` shows it), so at a time scale of zero it advances nothing. A fixed step adds the
+unscaled `fixedDeltaTime` to `fixedTime`, which therefore keeps pace with `time` at any scale while RUNNING and
+across a run of forced frames; PAUSED frames still advance `time` and not `fixedTime`. EXTRACT runs only when a
+renderer exists.
 
 `renderer_subsystem::register_systems` adds `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`) before
 it looks at the renderer, so a headless run on the null device or with rendering disabled has it too (the bounds come

@@ -24,6 +24,7 @@
 #include "conjure/engine/application_desc.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
@@ -379,6 +380,108 @@ TEST_SUITE("engine/application") {
         CHECK(std::abs((app.time().fixedTime - fixedTime) - 8.0 / 60.0) < 1.0e-6);
         CHECK(std::abs(app.time().time - app.time().fixedTime) < 1.0e-6);
         CHECK(app.time().interpolationAlpha == 0.0f);
+        app.shutdown();
+    }
+
+    TEST_CASE("application - fixed_steps_pending holds from step_fixed until the forced frame takes the request") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK_FALSE(app.fixed_steps_pending());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.step_fixed(1);
+        CHECK(app.fixed_steps_pending());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.fixed_steps_pending());
+        app.step_fixed(1);
+        app.cancel_fixed_steps();
+        CHECK_FALSE(app.fixed_steps_pending());
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F146 step_fixed at a time scale of zero advances nothing and pauses") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_time_scale(0.0f);
+        const engine_time before = app.time();
+        app.step_fixed(3);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.fixed_steps_pending());
+        CHECK(app.time().frameIndex == before.frameIndex + 1);
+        CHECK(app.time().fixedStepsThisFrame == 0);
+        CHECK(app.time().fixedStepIndex == before.fixedStepIndex);
+        CHECK(app.time().deltaTime == 0.0f);
+        CHECK(app.time().time == before.time);
+        CHECK(app.time().fixedTime == before.fixedTime);
+        CHECK(app.current_simulation_mode() == simulation_mode::PAUSED);
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F146 step_fixed at a time scale of one half carries the half step") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        app.set_time_scale(0.5f);
+        const u64 steps = app.time().fixedStepIndex;
+        const f64 time = app.time().time;
+        const f64 fixedTime = app.time().fixedTime;
+
+        // Half a step is owed after the first forced step, and paid by the second.
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 0);
+        CHECK(app.time().fixedStepIndex == steps);
+        CHECK(app.time().interpolationAlpha == 0.5f);
+        CHECK(std::abs((app.time().time - time) - 0.5 / 60.0) < 1.0e-6);
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 1);
+        CHECK(app.time().fixedStepIndex == steps + 1);
+        CHECK(app.time().interpolationAlpha == 0.0f);
+        CHECK(std::abs((app.time().time - time) - 1.0 / 60.0) < 1.0e-6);
+        CHECK(std::abs((app.time().fixedTime - fixedTime) - 1.0 / 60.0) < 1.0e-6);
+
+        // Three steps owe one and a half: one runs, and the half carries into the next request.
+        app.step_fixed(3);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 1);
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 1);
+        CHECK(app.time().fixedStepIndex == steps + 3);
+        CHECK(std::abs(app.time().time - app.time().fixedTime - (time - fixedTime)) < 1.0e-6);
+
+        // cancel_fixed_steps drops the carried fraction with the request.
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 0);
+        app.cancel_fixed_steps();
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 0);
+        CHECK(app.current_simulation_mode() == simulation_mode::PAUSED);
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - code sweep F146 step_fixed at a time scale of two runs twice the steps uncapped") {
+        engine_config config = engine_test::inline_config();
+        REQUIRE(config.time.maxFixedStepsPerFrame == 8);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_time_scale(2.0f);
+        const u64 steps = app.time().fixedStepIndex;
+        const f64 time = app.time().time;
+        const f64 fixedTime = app.time().fixedTime;
+        app.step_fixed(6);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 12);
+        CHECK(app.time().fixedStepIndex == steps + 12);
+        CHECK_FALSE(app.time().droppedFixedTime);
+        CHECK(std::abs((app.time().time - time) - 12.0 / 60.0) < 1.0e-6);
+        CHECK(std::abs((app.time().fixedTime - fixedTime) - 12.0 / 60.0) < 1.0e-6);
+        CHECK(app.current_simulation_mode() == simulation_mode::PAUSED);
         app.shutdown();
     }
 

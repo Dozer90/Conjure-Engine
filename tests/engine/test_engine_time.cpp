@@ -103,6 +103,39 @@ TEST_SUITE("engine/engine_time") {
         CHECK(std::abs(time.fixedTime - 2.0 / 60.0) < 1.0e-6);
     }
 
+    TEST_CASE("regression - code sweep F146 a fixed step adds the fixed delta whatever the time scale") {
+        for (const f32 scale : {0.0f, 0.5f, 2.0f}) {
+            CAPTURE(scale);
+            engine_time time = {};
+            time_settings settings = sixty_hz();
+            settings.timeScale = scale;
+            begin_frame(time, settings, 0.0);
+            advance_fixed_step(time);
+            CHECK(std::abs(time.fixedTime - 1.0 / 60.0) < 1.0e-9);
+            CHECK(time.fixedStepIndex == 1);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F146 fixedTime tracks time at a time scale of one half") {
+        engine_config config = engine_test::inline_config();
+        config.time.forcedFrameDeltaSeconds = 1.0f / 60.0f;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        app.set_time_scale(0.5f);
+        for (u32 frame = 0; frame < 60; ++frame) {
+            CAPTURE(frame);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const engine_time &time = app.time();
+            CHECK(time.fixedTime <= time.time + 1.0e-9);
+            CHECK(time.time - time.fixedTime < static_cast<f64>(time.fixedDeltaTime));
+        }
+        // Sixty frames of half a step each: half a second of scaled time, and about thirty steps rather than the
+        // quarter second that scaling each step again gave.
+        CHECK(std::abs(app.time().time - 0.5) < 1.0e-6);
+        CHECK(app.time().fixedTime > 0.5 - 1.0 / 60.0);
+        app.shutdown();
+    }
+
     TEST_CASE("engine_time - the frame index is monotonic") {
         engine_time time = {};
         u64 previous = 0;

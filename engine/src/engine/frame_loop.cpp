@@ -23,6 +23,8 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 using namespace conjure;
@@ -30,8 +32,33 @@ using namespace conjure::engine;
 
 namespace {
 
+    // Absorbs the rounding of fixedSteps * timeScale, so that a scale such as 0.1 (not exact in binary) still
+    // completes a step after ten forced frames instead of one frame later.
+    constexpr f64 FORCED_STEP_EPSILON = 1.0e-9;
+
+    struct forced_steps {
+        u32 stepCount = 0;
+        f64 carry = 0.0;
+    };
+
     [[nodiscard]] f32 to_milliseconds(f64 seconds) noexcept {
         return static_cast<f32>(seconds * 1000.0);
+    }
+
+    // A forced step honours the time scale (code sweep F146 'scaled'): fixedSteps at
+    // scale s simulate fixedSteps * s steps' worth of time. The whole steps run now and the fraction carries to the
+    // next forced frame, so a run of forced frames at any scale advances fixedTime by the same scaled time as time,
+    // to within one step; paused frames still advance time. The count is not capped (R13: the editor asked for
+    // exactly this much simulation).
+    [[nodiscard]] forced_steps scale_forced_steps(u32 requested, f32 timeScale, f64 carry) noexcept {
+        const f64 exact = static_cast<f64>(requested) * static_cast<f64>(timeScale) + carry;
+        const f64 whole = std::floor(exact + FORCED_STEP_EPSILON);
+        forced_steps result = {};
+        result.stepCount = whole >= static_cast<f64>(std::numeric_limits<u32>::max())
+          ? std::numeric_limits<u32>::max()
+          : static_cast<u32>(whole);
+        result.carry = std::clamp(exact - whole, 0.0, 1.0 - FORCED_STEP_EPSILON);
+        return result;
     }
 }
 
@@ -70,8 +97,8 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
     time_settings timeSettings = config.time;
     timeSettings.timeScale = app.mTime.timeScale;
     if (fixedStepsForced) {
-        // The frame delta is exactly fixedSteps * fixedDeltaTime (R13): the clamp must not shorten it, or
-        // engine_time::time drifts away from fixedTime on every editor step.
+        // The unscaled frame delta is exactly fixedSteps * fixedDeltaTime (R13): the clamp must not shorten it, or
+        // engine_time::time drifts away from fixedTime on every editor step. begin_frame scales it like any delta.
         const f64 forcedDelta = static_cast<f64>(forcedSteps) * static_cast<f64>(config.time.fixedDeltaSeconds);
         rawDelta = forcedDelta;
         timeSettings.maxFrameDeltaSeconds = std::max(timeSettings.maxFrameDeltaSeconds, static_cast<f32>(forcedDelta));
@@ -116,11 +143,15 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
     if (app.mSimulationMode != simulation_mode::PAUSED || fixedStepsForced) {
         u32 steps = 0;
         if (fixedStepsForced) {
-            steps = forcedSteps;
+            const forced_steps scaled = scale_forced_steps(forcedSteps, app.mTime.timeScale, app.mForcedStepCarry);
+            steps = scaled.stepCount;
+            app.mForcedStepCarry = scaled.carry;
             app.mFixedClock.reset();
-            app.mTime.interpolationAlpha = 0.0f;
+            app.mTime.interpolationAlpha = static_cast<f32>(scaled.carry);
             app.mTime.droppedFixedTime = false;
         } else {
+            // Resuming drops the carried fraction of a forced step: the accumulator restarts from zero.
+            app.mForcedStepCarry = 0.0;
             const fixed_step_result advanced = app.mFixedClock.advance(app.mTime.deltaTime);
             steps = advanced.stepCount;
             app.mTime.interpolationAlpha = advanced.interpolationAlpha;

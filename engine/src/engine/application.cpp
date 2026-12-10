@@ -136,6 +136,7 @@ core::result<void> application::initialise() {
     mFixedClock = fixed_step_clock(mDesc.config.time.fixedDeltaSeconds, mDesc.config.time.maxFixedStepsPerFrame);
     mStats.clear();
     mSimulationMode = simulation_mode::RUNNING;
+    mForcedStepCarry = 0.0;
     mPendingFixedSteps = 0;
     mFixedStepsPending = false;
 
@@ -188,6 +189,7 @@ void application::step_fixed(u32 fixedSteps) noexcept {
 }
 
 void application::cancel_fixed_steps() noexcept {
+    mForcedStepCarry = 0.0;
     mPendingFixedSteps = 0;
     mFixedStepsPending = false;
 }

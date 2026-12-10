@@ -25,7 +25,8 @@
 // play.stop ends a script's anti-aliasing override, restores the snapshot (guids preserved), remaps the selection
 // and thaws the undo stack. A scene edit made while playing is not recorded and goes with the restore; a file edit
 // (an ON_DISK command, D21) stays on disk, so the controller keeps its inverse and play.stop pushes all of them as
-// one undo entry. play.step runs exactly n fixed steps through application::step_fixed and answers once they ran.
+// one undo entry. play.step forces one frame through application::step_fixed, which runs the fixed steps the time
+// scale makes of n (none at a time scale of 0), and answers once that frame ran.
 // The clocks play.* report belong to the play session: play.start records the engine's fixedTime and
 // fixedStepIndex, the session's time and fixed steps count from there (they stop while paused), and the ended
 // session's values stay until the next play.start.
@@ -69,8 +70,6 @@ namespace conjure::editor {
         private:
             struct pending_step {
                 async_reply reply = {};
-                u64 targetFixedStepIndex = 0;
-                u64 requestedFrame = 0;
             };
 
             editor_context *mContext = nullptr;
@@ -117,7 +116,9 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> start();
 
             /// <summary>
-            /// PLAYING or PAUSED -> EDITING: PAUSED engine; with APPLY_PINS the pinned values read (before the script
+            /// PLAYING or PAUSED -> EDITING: PAUSED engine, a forced step not run yet cancelled (its play.step
+            /// answers CANCELLED) and the fraction of a step a scaled play.step carried dropped
+            /// (application::cancel_fixed_steps); with APPLY_PINS the pinned values read (before the script
             /// runtime leaves play mode, since OnDestroy may change the scene); EDIT scripts; then, when the engine has
             /// a renderer, its anti-aliasing override (renderer::set_anti_aliasing, C# Rendering.AntiAliasing)
             /// cleared, so one set in the session or by OnDestroy does not outlive it and the project's and the
@@ -148,14 +149,18 @@ namespace conjure::editor {
             [[nodiscard]] core::result<void> resume();
 
             /// <summary>
-            /// PAUSED only: the next frame runs exactly fixedSteps fixed steps; the reply completes in tick()
-            /// once engine_time.fixedStepIndex advanced by that many. A second step while one is pending is
-            /// BUSY; zero steps are INVALID_ARGS.
+            /// PAUSED only: the next frame is forced (application::step_fixed): it takes fixedSteps fixed steps of
+            /// unscaled time and runs the fixed steps the time scale makes of them, carrying a fraction of a step to
+            /// the next play.step of the session, so at a time scale of 0 it advances nothing (code sweep F146). The
+            /// reply completes in tick() once that frame has run (application::fixed_steps_pending turned
+            /// false), however many steps it ran. A second step while one is pending is BUSY; zero steps are
+            /// INVALID_ARGS.
             /// </summary>
             [[nodiscard]] core::result<void> step(u32 fixedSteps, async_reply reply);
 
             /// <summary>
-            /// Once per frame: completes a pending step and counts simulation frames.
+            /// Once per frame, after the frame's fixed steps (the editor's layer update): completes a pending step
+            /// whose forced frame has run and counts simulation frames.
             /// </summary>
             void tick();
 
