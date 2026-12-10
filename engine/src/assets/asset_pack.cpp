@@ -480,6 +480,18 @@ core::result<void> pack_reader::parse_tables() {
           std::format("pack format version {} is not the supported {}", mHeader.formatVersion, PACK_FORMAT_VERSION)
         );
     }
+    // The content hash covers only what follows the header, so the header's unused bits are checked here: no
+    // flag is defined yet and the writer zeroes them and the padding (code sweep F185). A reader that let them
+    // through could not give them a meaning later without misreading old packs. The padding starts where the
+    // field reads above stopped, so a field added to them moves it with no second place to update.
+    if (mHeader.flags != 0) {
+        return corrupt(std::format("pack header flags {:#x} are not zero", mHeader.flags));
+    }
+    for (usize offset = in.cursor(); offset < pack_header::SIZE; ++offset) {
+        if (headerBytes.at(offset) != std::byte{0}) {
+            return corrupt(std::format("pack header padding byte {} is not zero", offset));
+        }
+    }
 
     const u64 tocEnd = mHeader.tocOffset + u64{pack_toc_entry::SIZE} * mHeader.entryCount;
     if (mHeader.tocOffset != pack_header::SIZE || tocEnd > mHeader.dependencyTableOffset ||

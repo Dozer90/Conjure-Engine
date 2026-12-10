@@ -37,6 +37,7 @@ namespace conjure::assets {
         UNBOUND,                // the operation needs a bound slot
         SHUTTING_DOWN,          // the manager refuses new work after shutdown()
         TIMEOUT,                // load_blocking exceeded its timeout
+        TYPE_VERSION_MISMATCH,  // the blob was cooked with another version of its type than the registered one
         COUNT
     };
 

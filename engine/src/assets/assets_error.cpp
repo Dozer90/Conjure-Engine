@@ -28,6 +28,7 @@ namespace {
         "UNBOUND",
         "SHUTTING_DOWN",
         "TIMEOUT",
+        "TYPE_VERSION_MISMATCH",
     };
 }
 

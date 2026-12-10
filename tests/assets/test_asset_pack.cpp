@@ -1,12 +1,16 @@
 #include "conjure/testing/doctest.h"
 #include "assets_test_support.h"
 
+#include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_pack.h"
+#include "conjure/assets/asset_source.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/vfs/memory_file_system.h"
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -20,6 +24,8 @@ namespace {
     // On-disk offsets (docs/design/05_assets.md 2.10): magic, three u32 and four u64 put contentHash
     // at 48 in the header; the first TOC entry starts at 64 with blobOffset at +32 and blobSize at +40.
     constexpr usize CONTENT_HASH_OFFSET = 48;
+    constexpr usize HEADER_FLAGS_OFFSET = 8;
+    constexpr usize HEADER_PADDING_OFFSET = CONTENT_HASH_OFFSET + 8;
     constexpr usize FIRST_BLOB_OFFSET = 64 + 32;
     constexpr usize FIRST_BLOB_SIZE = 64 + 40;
 
@@ -177,6 +183,65 @@ TEST_SUITE("assets/asset_pack") {
         CONJURE_CHECK_ERROR(fromFile.open(fileSystem, "out/bad.cpak"), assets_error::PACK_CORRUPT);
         CHECK_FALSE(fromFile.is_open());
         CONJURE_CHECK_ERROR(fromFile.open(fileSystem, "out/missing.cpak"), assets_error::NOT_FOUND);
+    }
+
+    TEST_CASE("regression - code sweep F185 non-zero header flags or padding are PACK_CORRUPT") {
+        // The content hash covers only what follows the header, so its unused bits are checked on their own.
+        pack_stats stats = {};
+        const std::vector<std::byte> good = make_writer(2).build(stats);
+        CONJURE_REQUIRE_OK(pack_reader().open_bytes(good));
+
+        std::vector<std::byte> flagged = good;
+        flagged.at(HEADER_FLAGS_OFFSET) = std::byte{1};
+        CONJURE_CHECK_ERROR(pack_reader().open_bytes(flagged), assets_error::PACK_CORRUPT);
+
+        for (usize offset = HEADER_PADDING_OFFSET; offset < pack_header::SIZE; ++offset) {
+            CAPTURE(offset);
+            std::vector<std::byte> padded = good;
+            padded.at(offset) = std::byte{0x40};
+            CONJURE_CHECK_ERROR(pack_reader().open_bytes(padded), assets_error::PACK_CORRUPT);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F185 a pack with one stale entry still loads every other entry") {
+        core::vfs::memory_file_system fileSystem = {};
+        pack_writer writer = {};
+        // Cooked before the type's version changed: the runtime registers test_asset as version 1.
+        cooked_blob stale = make_test_blob(test_id(2), "stale");
+        stale.header.typeVersion = 2;
+        CONJURE_REQUIRE_OK(writer.add(make_test_blob(test_id(1), "one"), "assets://one.ta"));
+        CONJURE_REQUIRE_OK(writer.add(std::move(stale), "assets://two.ta"));
+        CONJURE_REQUIRE_OK(writer.add(make_test_blob(test_id(3), "three"), "assets://three.ta"));
+        CONJURE_REQUIRE_OK(writer.write(fileSystem, "out/content.cpak"));
+        pack_reader reader = {};
+        CONJURE_REQUIRE_OK(reader.open(fileSystem, "out/content.cpak"));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(reader.find(test_id(2))).typeVersion == 2);
+
+        core::jobs::job_system jobs = {};
+        CONJURE_REQUIRE_OK(jobs.start(core::jobs::job_system_desc{}));
+        {
+            asset_manager_desc desc = {};
+            desc.jobs = &jobs;
+            desc.source = std::make_unique<pack_asset_source>(reader);
+            asset_manager manager(std::move(desc));
+            register_test_types(manager.types());
+
+            asset_handle one = manager.load(test_id(1));
+            asset_handle two = manager.load(test_id(2));
+            asset_handle three = manager.load(test_id(3));
+            manager.flush();
+
+            CHECK(one.state() == asset_state::LOADED);
+            CHECK(three.state() == asset_state::LOADED);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(three.get<test_asset>()).content == "three");
+            CHECK(two.state() == asset_state::FAILED);
+            const core::error &failure = CONJURE_REQUIRE_NOT_NULL(manager.last_error(test_id(2)));
+            CHECK(failure.is(assets_error::TYPE_VERSION_MISMATCH));
+            CHECK(failure.message().find("version 2") != std::string::npos);
+            CHECK(manager.stats().loaded == 2);
+            CHECK(manager.stats().failed == 1);
+        }
+        jobs.stop();
     }
 
     TEST_CASE("regression - a TOC payload range that wraps past the end of the pack is rejected at open") {

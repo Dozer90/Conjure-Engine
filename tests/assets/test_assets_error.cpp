@@ -22,6 +22,7 @@ TEST_SUITE("assets/assets_error") {
         CHECK(assets_error_name(assets_error::CACHE_MISS) == "CACHE_MISS");
         CHECK(assets_error_name(assets_error::CYCLIC_DEPENDENCY) == "CYCLIC_DEPENDENCY");
         CHECK(assets_error_name(assets_error::TIMEOUT) == "TIMEOUT");
+        CHECK(assets_error_name(assets_error::TYPE_VERSION_MISMATCH) == "TYPE_VERSION_MISMATCH");
         for (u16 code = 0; code < static_cast<u16>(assets_error::COUNT); ++code) {
             CAPTURE(code);
             CHECK_FALSE(assets_error_name(static_cast<assets_error>(code)).empty());

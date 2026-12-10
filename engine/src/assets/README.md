@@ -97,7 +97,11 @@ meta is fixed). A blob header names no importer, so an imported primary switched
 meta the scan creates over a known asset's path logs a WARN naming both uuids. Blob and pack readers validate every declared range in subtraction form, so a corrupt
 header cannot wrap a sum past the buffer and reach an allocation or a wild read; the cycle checks
 (database Tarjan pass, manager load-time DFS) are iterative, so dependency depth is not bounded by
-the stack.
+the stack. Every load compares the blob's `typeVersion` with the registered type's version
+(`load_cpu_stage`, through `find_loader_and_version`, one lookup for both): a mismatch fails that asset alone
+with `TYPE_VERSION_MISMATCH`, so a pack cooked before a type's version changed still loads its other entries
+(code sweep F185; the cache already treated such blobs as stale). The pack reader also rejects non-zero header
+flags and header padding as `PACK_CORRUPT`, because the content hash covers only what follows the header.
 
 ## Threading
 

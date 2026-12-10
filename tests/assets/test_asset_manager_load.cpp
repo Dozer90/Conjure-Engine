@@ -497,6 +497,40 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(logs.count(core::log_level::ERR) == 0);   // only NOT_FOUND is an ERROR; these WARN
     }
 
+    TEST_CASE("regression - code sweep F185 a blob cooked with another type version fails with TYPE_VERSION_MISMATCH") {
+        for (const u32 workers : {0u, 4u}) {
+            CAPTURE(workers);
+            load_fixture fixture(workers);
+            // test_asset is registered as version 1; one blob claims a newer version, one an older.
+            cooked_blob newer = make_test_blob(test_id(1), "newer");
+            newer.header.typeVersion = 2;
+            fixture.source->add(std::move(newer));
+            cooked_blob older = make_test_blob(test_id(2), "older");
+            older.header.typeVersion = 0;
+            fixture.source->add(std::move(older));
+            fixture.add(test_id(3), "current");
+
+            asset_handle newerHandle = fixture.manager().load(test_id(1));
+            asset_handle olderHandle = fixture.manager().load(test_id(2));
+            asset_handle current = fixture.manager().load(test_id(3));
+            fixture.manager().flush();
+
+            CHECK(newerHandle.state() == asset_state::FAILED);
+            CHECK(olderHandle.state() == asset_state::FAILED);
+            CHECK(
+              CONJURE_REQUIRE_NOT_NULL(fixture.manager().last_error(test_id(1))).is(assets_error::TYPE_VERSION_MISMATCH)
+            );
+            CHECK(
+              CONJURE_REQUIRE_NOT_NULL(fixture.manager().last_error(test_id(2))).is(assets_error::TYPE_VERSION_MISMATCH)
+            );
+            CHECK(current.state() == asset_state::LOADED);
+            // The loader never saw the stale payloads.
+            CHECK(controls().loadCpuCalls.load() == 1);
+
+            CONJURE_CHECK_ERROR(fixture.manager().load_blocking(test_id(1)), assets_error::TYPE_VERSION_MISMATCH);
+        }
+    }
+
     TEST_CASE("load - dependencies finalise before dependents and residency follows the root") {
         for (const u32 workers : {0u, 4u}) {
             CAPTURE(workers);
