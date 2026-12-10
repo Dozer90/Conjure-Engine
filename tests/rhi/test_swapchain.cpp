@@ -11,6 +11,8 @@
 #include "conjure/rhi/swapchain.h"
 #include "conjure/rhi/texture_format.h"
 
+#include "rhi/backends/vulkan/vulkan_swapchain_rules.h"
+
 #include "conjure/core/log.h"
 
 #include <nvrhi/nvrhi.h>
@@ -19,7 +21,9 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <initializer_list>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -38,6 +42,7 @@ using namespace conjure;
 using namespace conjure::rhi;
 using namespace conjure::testing;
 using namespace conjure::testing::rhi_support;
+using conjure::rhi::vulkan_backend::format_substitution;
 
 TEST_SUITE("rhi/swapchain") {
 
@@ -84,10 +89,11 @@ TEST_SUITE("rhi/swapchain") {
     TEST_CASE("swapchain - only presentable formats are accepted") {
         log_capture logs = {};
         const std::unique_ptr<device> created = make_null_device();
-        const std::array<texture_format, 4> accepted = {
+        const std::array<texture_format, 5> accepted = {
             texture_format::RGBA8_UNORM,
             texture_format::RGBA8_SRGB,
             texture_format::BGRA8_SRGB,
+            texture_format::BGRA8_UNORM,
             texture_format::RGBA16_FLOAT,
         };
         for (const texture_format format : accepted) {
@@ -116,6 +122,125 @@ TEST_SUITE("rhi/swapchain") {
             CONJURE_CHECK_ERROR(failed, rhi_error::INVALID_DESC);
             CHECK(failed.get_error().message().find("cannot be presented") != std::string::npos);
         }
+    }
+
+    TEST_CASE("same_class_swapchain_format - pairs each 8-bit swapchain format with its other channel order") {
+        using vulkan_backend::same_class_swapchain_format;
+        CHECK(same_class_swapchain_format(texture_format::RGBA8_SRGB) == texture_format::BGRA8_SRGB);
+        CHECK(same_class_swapchain_format(texture_format::BGRA8_SRGB) == texture_format::RGBA8_SRGB);
+        CHECK(same_class_swapchain_format(texture_format::RGBA8_UNORM) == texture_format::BGRA8_UNORM);
+        CHECK(same_class_swapchain_format(texture_format::BGRA8_UNORM) == texture_format::RGBA8_UNORM);
+        // A partner keeps the encoding: an sRGB format never stands in for a UNORM one or the other way round.
+        for (const texture_format format : {texture_format::RGBA8_SRGB, texture_format::BGRA8_UNORM}) {
+            CAPTURE(to_string(format));
+            CHECK(is_srgb(same_class_swapchain_format(format)) == is_srgb(format));
+        }
+        CHECK(same_class_swapchain_format(texture_format::RGBA16_FLOAT) == texture_format::UNKNOWN);
+        CHECK(same_class_swapchain_format(texture_format::R8_UNORM) == texture_format::UNKNOWN);
+        CHECK(same_class_swapchain_format(texture_format::UNKNOWN) == texture_format::UNKNOWN);
+        CHECK(same_class_swapchain_format(texture_format::COUNT) == texture_format::UNKNOWN);
+    }
+
+    TEST_CASE("choose_surface_format - keeps the requested format when the surface offers it") {
+        const std::array<texture_format, 4> offered = {
+            texture_format::BGRA8_SRGB,
+            texture_format::BGRA8_UNORM,
+            texture_format::RGBA8_SRGB,
+            texture_format::RGBA8_UNORM,
+        };
+        for (const texture_format wanted : offered) {
+            CAPTURE(to_string(wanted));
+            const core::result<vulkan_backend::surface_format_choice> chosen =
+              vulkan_backend::choose_surface_format(wanted, offered, format_substitution::ALLOWED);
+            CONJURE_REQUIRE_OK(chosen);
+            CHECK(chosen.value().format == wanted);
+            CHECK_FALSE(chosen.value().substituted);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F013 the Vulkan surface format chooser substitutes BGRA8 for RGBA8") {
+        // An X11 surface offers the BGRA8 pair only: the default RGBA8_SRGB and the editor's RGBA8_UNORM each get
+        // their same-class partner instead of a refused swapchain.
+        const std::array<texture_format, 2> x11 = {texture_format::BGRA8_UNORM, texture_format::BGRA8_SRGB};
+        const core::result<vulkan_backend::surface_format_choice> srgb =
+          vulkan_backend::choose_surface_format(texture_format::RGBA8_SRGB, x11, format_substitution::ALLOWED);
+        CONJURE_REQUIRE_OK(srgb);
+        CHECK(srgb.value().format == texture_format::BGRA8_SRGB);
+        CHECK(srgb.value().substituted);
+        const core::result<vulkan_backend::surface_format_choice> unorm =
+          vulkan_backend::choose_surface_format(texture_format::RGBA8_UNORM, x11, format_substitution::ALLOWED);
+        CONJURE_REQUIRE_OK(unorm);
+        CHECK(unorm.value().format == texture_format::BGRA8_UNORM);
+        CHECK(unorm.value().substituted);
+        // The other way round: a surface with the RGBA8 pair only serves a BGRA8 request.
+        const std::array<texture_format, 1> rgbaOnly = {texture_format::RGBA8_SRGB};
+        const core::result<vulkan_backend::surface_format_choice> bgra =
+          vulkan_backend::choose_surface_format(texture_format::BGRA8_SRGB, rgbaOnly, format_substitution::ALLOWED);
+        CONJURE_REQUIRE_OK(bgra);
+        CHECK(bgra.value().format == texture_format::RGBA8_SRGB);
+        CHECK(bgra.value().substituted);
+    }
+
+    TEST_CASE("choose_surface_format - refuses when the surface offers neither the format nor its partner") {
+        // Only a same-class partner may stand in: an sRGB request never gets a UNORM format.
+        const std::array<texture_format, 2> unormOnly = {texture_format::RGBA8_UNORM, texture_format::BGRA8_UNORM};
+        const core::result<vulkan_backend::surface_format_choice> refused =
+          vulkan_backend::choose_surface_format(texture_format::RGBA8_SRGB, unormOnly, format_substitution::ALLOWED);
+        CONJURE_CHECK_ERROR(refused, rhi_error::SWAPCHAIN_CREATION_FAILED);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("neither RGBA8_SRGB nor BGRA8_SRGB") != std::string::npos);
+        // A surface that offers no engine format at all.
+        CONJURE_CHECK_ERROR(
+          vulkan_backend::choose_surface_format(
+            texture_format::BGRA8_UNORM,
+            std::span<const texture_format>(),
+            format_substitution::ALLOWED
+          ),
+          rhi_error::SWAPCHAIN_CREATION_FAILED
+        );
+    }
+
+    TEST_CASE("choose_surface_format - a resize keeps the format as created or fails") {
+        // The renderer builds its pipelines once for the format as created, so a resize never substitutes: a surface
+        // that no longer offers the created format (one recreated on another output) fails instead of changing it.
+        const std::array<texture_format, 2> both = {texture_format::BGRA8_UNORM, texture_format::RGBA8_UNORM};
+        const core::result<vulkan_backend::surface_format_choice> kept =
+          vulkan_backend::choose_surface_format(texture_format::BGRA8_UNORM, both, format_substitution::FORBIDDEN);
+        CONJURE_REQUIRE_OK(kept);
+        CHECK(kept.value().format == texture_format::BGRA8_UNORM);
+        CHECK_FALSE(kept.value().substituted);
+        // The same offer would substitute at the first creation, but not on a resize.
+        const std::array<texture_format, 1> rgbaOnly = {texture_format::RGBA8_UNORM};
+        const core::result<vulkan_backend::surface_format_choice> substituted =
+          vulkan_backend::choose_surface_format(texture_format::BGRA8_UNORM, rgbaOnly, format_substitution::ALLOWED);
+        CONJURE_REQUIRE_OK(substituted);
+        CHECK(substituted.value().substituted);
+        const core::result<vulkan_backend::surface_format_choice> refused =
+          vulkan_backend::choose_surface_format(texture_format::BGRA8_UNORM, rgbaOnly, format_substitution::FORBIDDEN);
+        CONJURE_CHECK_ERROR(refused, rhi_error::SWAPCHAIN_CREATION_FAILED);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("no longer offers BGRA8_UNORM") != std::string::npos);
+        // RGBA16_FLOAT stays an invalid description on a resize too.
+        const std::array<texture_format, 1> floatOffered = {texture_format::RGBA16_FLOAT};
+        CONJURE_CHECK_ERROR(
+          vulkan_backend::choose_surface_format(
+            texture_format::RGBA16_FLOAT,
+            floatOffered,
+            format_substitution::FORBIDDEN
+          ),
+          rhi_error::INVALID_DESC
+        );
+    }
+
+    TEST_CASE("choose_surface_format - refuses RGBA16_FLOAT as a format the Vulkan backend cannot present") {
+        // Management decision D4: a float swapchain needs the extended sRGB linear colour space, which the backend
+        // does not enable, so the request is an invalid description even where the surface lists the format.
+        const std::array<texture_format, 1> offered = {texture_format::RGBA16_FLOAT};
+        const core::result<vulkan_backend::surface_format_choice> refused =
+          vulkan_backend::choose_surface_format(texture_format::RGBA16_FLOAT, offered, format_substitution::ALLOWED);
+        CONJURE_CHECK_ERROR(refused, rhi_error::INVALID_DESC);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.get_error().message().find("RGBA16_FLOAT") != std::string::npos);
     }
 
     TEST_CASE("swapchain - the description reports the created configuration") {

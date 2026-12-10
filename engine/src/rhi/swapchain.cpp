@@ -68,15 +68,18 @@ core::result<std::unique_ptr<swapchain>> swapchain::create(
     created->mImpl->owner = &device;
     CONJURE_TRY_ASSIGN(created->mImpl->backend, device.mImpl->backend->create_swapchain(window, desc));
 
+    // The line reports the chain as created: the backend may clamp the size and buffer count to what the surface
+    // allows, and the Vulkan backend may substitute a same-class format (code sweep F013).
+    const swapchain_desc &actual = created->mImpl->backend->desc();
     CONJURE_LOG_INFO(
       LOG_RHI,
       "created {} swapchain {}x{} ({} buffers, {}, vsync {}, window {})",
       to_string(device.backend()),
-      desc.width,
-      desc.height,
-      desc.bufferCount,
-      to_string(desc.format),
-      desc.vsync ? "on" : "off",
+      actual.width,
+      actual.height,
+      actual.bufferCount,
+      to_string(actual.format),
+      actual.vsync ? "on" : "off",
       to_string(window.kind)
     );
     return created;

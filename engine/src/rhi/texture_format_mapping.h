@@ -75,6 +75,9 @@ namespace conjure::rhi {
             case texture_format::BC7_SRGB: {
                 return nvrhi::Format::BC7_UNORM_SRGB;
             }
+            case texture_format::BGRA8_UNORM: {
+                return nvrhi::Format::BGRA8_UNORM;
+            }
             case texture_format::UNKNOWN:
             case texture_format::COUNT: {
                 return nvrhi::Format::UNKNOWN;
@@ -147,6 +150,9 @@ namespace conjure::rhi {
             }
             case nvrhi::Format::BC7_UNORM_SRGB: {
                 return texture_format::BC7_SRGB;
+            }
+            case nvrhi::Format::BGRA8_UNORM: {
+                return texture_format::BGRA8_UNORM;
             }
             default: {
                 return texture_format::UNKNOWN;

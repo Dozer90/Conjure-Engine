@@ -55,13 +55,17 @@ namespace {
 
 TEST_SUITE("renderer/display_encoding") {
 
-    TEST_CASE("display_encoding - only an RGBA8_UNORM target needs the shader to encode sRGB") {
+    TEST_CASE("display_encoding - only an RGBA8_UNORM or BGRA8_UNORM target needs the shader to encode sRGB") {
         for (const rhi::texture_format format : all_formats()) {
             CAPTURE(rhi::to_string(format));
-            CHECK(renderer::shader_encodes_srgb(format) == (format == rhi::texture_format::RGBA8_UNORM));
+            CHECK(
+              renderer::shader_encodes_srgb(format)
+              == (format == rhi::texture_format::RGBA8_UNORM || format == rhi::texture_format::BGRA8_UNORM)
+            );
         }
         // The formats a swapchain or a render target may use, spelled out.
         CHECK(renderer::shader_encodes_srgb(rhi::texture_format::RGBA8_UNORM));
+        CHECK(renderer::shader_encodes_srgb(rhi::texture_format::BGRA8_UNORM));
         CHECK_FALSE(renderer::shader_encodes_srgb(rhi::texture_format::RGBA8_SRGB));
         CHECK_FALSE(renderer::shader_encodes_srgb(rhi::texture_format::BGRA8_SRGB));
         CHECK_FALSE(renderer::shader_encodes_srgb(rhi::texture_format::RGBA16_FLOAT));
@@ -71,8 +75,10 @@ TEST_SUITE("renderer/display_encoding") {
     TEST_CASE("display_encoding - an ImGui draw encodes only a linear texture on a display-value target") {
         CHECK(renderer::imgui_encodes_texture(rhi::texture_format::RGBA8_UNORM, true));
         CHECK_FALSE(renderer::imgui_encodes_texture(rhi::texture_format::RGBA8_UNORM, false));
+        CHECK(renderer::imgui_encodes_texture(rhi::texture_format::BGRA8_UNORM, true));
+        CHECK_FALSE(renderer::imgui_encodes_texture(rhi::texture_format::BGRA8_UNORM, false));
         for (const rhi::texture_format format : all_formats()) {
-            if (format == rhi::texture_format::RGBA8_UNORM) {
+            if (format == rhi::texture_format::RGBA8_UNORM || format == rhi::texture_format::BGRA8_UNORM) {
                 continue;
             }
             CAPTURE(rhi::to_string(format));
@@ -115,13 +121,17 @@ TEST_SUITE("renderer/display_encoding") {
         }
     }
 
-    TEST_CASE("display_encoding - a clear colour is kept for RGBA8_UNORM and linearised for every other target") {
+    TEST_CASE("display_encoding - a clear colour is kept for RGBA8_UNORM and BGRA8_UNORM and linearised for every "
+              "other target") {
         const math::vec4 display = math::vec4(0.5f, 0.0f, 1.0f, 0.25f);
-        const math::vec4 unorm = renderer::display_clear_value(display, rhi::texture_format::RGBA8_UNORM);
-        CHECK(unorm.x == doctest::Approx(0.5f));
-        CHECK(unorm.y == doctest::Approx(0.0f));
-        CHECK(unorm.z == doctest::Approx(1.0f));
-        CHECK(unorm.w == doctest::Approx(0.25f));
+        for (const rhi::texture_format format : {rhi::texture_format::RGBA8_UNORM, rhi::texture_format::BGRA8_UNORM}) {
+            CAPTURE(rhi::to_string(format));
+            const math::vec4 unorm = renderer::display_clear_value(display, format);
+            CHECK(unorm.x == doctest::Approx(0.5f));
+            CHECK(unorm.y == doctest::Approx(0.0f));
+            CHECK(unorm.z == doctest::Approx(1.0f));
+            CHECK(unorm.w == doctest::Approx(0.25f));
+        }
 
         constexpr std::array<rhi::texture_format, 4> linearTargets = {
           rhi::texture_format::RGBA8_SRGB,

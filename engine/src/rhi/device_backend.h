@@ -110,8 +110,9 @@ namespace conjure::rhi {
     [[nodiscard]] core::result<void> validate_swapchain_desc(const swapchain_desc &desc);
 
     /// <summary>
-    /// True for the formats a swapchain may be created with (RGBA8_UNORM, RGBA8_SRGB, BGRA8_SRGB,
-    /// RGBA16_FLOAT).
+    /// True for the formats a swapchain may be requested with (RGBA8_UNORM, RGBA8_SRGB, BGRA8_UNORM,
+    /// BGRA8_SRGB, RGBA16_FLOAT). A backend may still refuse one or create a same-class substitute
+    /// (the Vulkan backend: vulkan_swapchain_rules.h).
     /// </summary>
     [[nodiscard]] bool is_presentable_format(texture_format format) noexcept;
 }

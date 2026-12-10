@@ -40,6 +40,7 @@ enum class texture_format : u8 {
     BC1_SRGB,
     BC5_UNORM,
     BC7_SRGB,
+    BGRA8_UNORM,        // appended: the UNORM partner of BGRA8_SRGB that Vulkan surfaces offer
     COUNT
 };
 ```

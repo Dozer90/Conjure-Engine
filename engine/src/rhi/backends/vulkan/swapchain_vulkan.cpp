@@ -1,6 +1,7 @@
 #include "rhi/backends/vulkan/swapchain_vulkan.h"
 
 #include "rhi/backends/vulkan/device_vulkan.h"
+#include "rhi/backends/vulkan/vulkan_swapchain_rules.h"
 #include "rhi/message_callback.h"
 #include "rhi/texture_format_mapping.h"
 
@@ -11,6 +12,7 @@
 #include "conjure/core/log.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <format>
 #include <limits>
@@ -21,6 +23,14 @@ using namespace conjure::rhi;
 using namespace conjure::rhi::vulkan_backend;
 
 namespace {
+    // The formats a Vulkan swapchain may use, in the sRGB non-linear colour space (vulkan_swapchain_rules.h).
+    constexpr std::array<texture_format, 4> SURFACE_FORMATS = {
+      texture_format::RGBA8_UNORM,
+      texture_format::RGBA8_SRGB,
+      texture_format::BGRA8_UNORM,
+      texture_format::BGRA8_SRGB,
+    };
+
     // The platform surface create-info structures, spelled out so no X11 / Wayland / Win32 header is
     // needed here: each is sType, pNext, flags and the two platform handles (VK_KHR_*_surface specs).
     struct win32_surface_create_info {
@@ -179,7 +189,7 @@ core::result<void> vulkan_swapchain::initialise(const native_window &window) {
     if (extent.width == 0 || extent.height == 0) {
         return empty_surface_error(extent);
     }
-    CONJURE_TRY(create_swapchain(VK_NULL_HANDLE, capabilities, extent));
+    CONJURE_TRY(create_swapchain(VK_NULL_HANDLE, capabilities, extent, format_substitution::ALLOWED));
 
     std::vector<VkSemaphore> acquireSemaphores = {};
     std::vector<VkSemaphore> presentSemaphores = {};
@@ -309,7 +319,10 @@ core::result<void> vulkan_swapchain::resize(u32 width, u32 height) {
     // it is destroyed exactly once, after the call, and mSwapchain never names a destroyed handle.
     const VkSwapchainKHR previous = mSwapchain;
     mSwapchain = VK_NULL_HANDLE;
-    const core::result<void> recreated = create_swapchain(previous, capabilities, extent);
+    // The format stays the one created: the renderer built its pipelines for it, so a surface that no longer
+    // offers it fails the resize instead of changing the format.
+    const core::result<void> recreated =
+      create_swapchain(previous, capabilities, extent, format_substitution::FORBIDDEN);
     if (previous != VK_NULL_HANDLE) {
         dispatch().vkDestroySwapchainKHR(mBackend.vk_device(), previous, nullptr);
     }
@@ -449,7 +462,8 @@ core::result<VkSurfaceCapabilitiesKHR> vulkan_swapchain::query_surface_capabilit
 core::result<void> vulkan_swapchain::create_swapchain(
   VkSwapchainKHR previous,
   const VkSurfaceCapabilitiesKHR &capabilities,
-  VkExtent2D extent
+  VkExtent2D extent,
+  format_substitution substitution
 ) {
     vk::detail::DispatchLoaderDynamic &vulkan = dispatch();
     const VkPhysicalDevice physical = mBackend.physical_device();
@@ -466,22 +480,33 @@ core::result<void> vulkan_swapchain::create_swapchain(
     }
     formats.resize(formatCount);
 
-    const VkFormat wanted = nvrhi::vulkan::convertFormat(to_nvrhi_format(mDesc.format));
-    bool formatSupported = false;
-    for (const VkSurfaceFormatKHR &candidate : formats) {
-        if (candidate.format == wanted && candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            formatSupported = true;
-            break;
+    // The engine formats the surface offers in the sRGB non-linear colour space; at the first creation a surface
+    // without the requested one (X11 offers BGRA8 only) gets its same-class partner and a WARN (code sweep F013).
+    // A resize asks for the format as created and never substitutes.
+    std::vector<texture_format> offered = {};
+    for (const texture_format format : SURFACE_FORMATS) {
+        const VkFormat surfaceFormat = nvrhi::vulkan::convertFormat(to_nvrhi_format(format));
+        const bool listed = std::any_of(
+          formats.begin(),
+          formats.end(),
+          [surfaceFormat](const VkSurfaceFormatKHR &candidate) {
+              return candidate.format == surfaceFormat && candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+          }
+        );
+        if (listed) {
+            offered.push_back(format);
         }
     }
-    if (!formatSupported) {
-        return core::make_error(
-          rhi_error::SWAPCHAIN_CREATION_FAILED,
-          "the surface does not support {} with the sRGB non-linear colour space",
-          to_string(mDesc.format)
+    CONJURE_TRY_ASSIGN(const surface_format_choice choice, choose_surface_format(mDesc.format, offered, substitution));
+    if (choice.substituted) {
+        CONJURE_LOG_WARN(
+          LOG_RHI,
+          "vulkan: the surface does not offer {}; the swapchain uses {}, the same values in the other channel order",
+          to_string(mDesc.format),
+          to_string(choice.format)
         );
     }
-    mFormat = wanted;
+    mFormat = nvrhi::vulkan::convertFormat(to_nvrhi_format(choice.format));
     mColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 
     u32 presentModeCount = 0;
@@ -558,8 +583,11 @@ core::result<void> vulkan_swapchain::create_swapchain(
 
     // Everything after creation can still fail; the created swapchain is only published as mSwapchain
     // once its images are wrapped, so a failure never leaves a half-initialised chain behind.
+    // desc() reports the format as created, so the wrapped back buffers and the renderer's pipelines (which read
+    // desc().format) agree on it; a later resize keeps it or fails (format_substitution::FORBIDDEN).
     mDesc.width = extent.width;
     mDesc.height = extent.height;
+    mDesc.format = choice.format;
     const core::result<void> wrapped = wrap_images(created);
     if (!wrapped.has_value()) {
         release_images();

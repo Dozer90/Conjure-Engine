@@ -54,6 +54,7 @@ bool conjure::rhi::is_presentable_format(texture_format format) noexcept {
         case texture_format::RGBA8_UNORM:
         case texture_format::RGBA8_SRGB:
         case texture_format::BGRA8_SRGB:
+        case texture_format::BGRA8_UNORM:
         case texture_format::RGBA16_FLOAT: {
             return true;
         }
@@ -84,7 +85,8 @@ core::result<void> conjure::rhi::validate_swapchain_desc(const swapchain_desc &d
     if (!is_presentable_format(desc.format)) {
         return core::make_error(
           rhi_error::INVALID_DESC,
-          "swapchain_desc: format {} cannot be presented (use RGBA8_UNORM, RGBA8_SRGB, BGRA8_SRGB or RGBA16_FLOAT)",
+          "swapchain_desc: format {} cannot be presented (use RGBA8_UNORM, RGBA8_SRGB, BGRA8_UNORM, BGRA8_SRGB or "
+          "RGBA16_FLOAT)",
           to_string(desc.format)
         );
     }

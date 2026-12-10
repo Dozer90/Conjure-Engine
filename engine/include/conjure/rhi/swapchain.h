@@ -26,7 +26,8 @@ namespace conjure::rhi {
         u32 width = 0;                                          // pixels; the window's framebuffer size
         u32 height = 0;
         u32 bufferCount = 3;                                    // 2..16
-        texture_format format = texture_format::RGBA8_SRGB;     // RGBA8_UNORM, RGBA8_SRGB, BGRA8_SRGB or RGBA16_FLOAT
+        // RGBA8_UNORM, RGBA8_SRGB, BGRA8_UNORM, BGRA8_SRGB or RGBA16_FLOAT (not on Vulkan)
+        texture_format format = texture_format::RGBA8_SRGB;
         bool vsync = true;
     };
 
@@ -50,7 +51,8 @@ namespace conjure::rhi {
             /// D3D12 creates a windowless composition swapchain). Fails with rhi_error::INVALID_DESC for a
             /// zero size, a buffer count outside 2..16 or a format the API cannot present,
             /// rhi_error::DEVICE_LOST on a lost device and rhi_error::SWAPCHAIN_CREATION_FAILED when the
-            /// API refuses.
+            /// API refuses. On Vulkan a format the surface does not offer is replaced by its same-class
+            /// partner (RGBA8 <-> BGRA8, same encoding) with a WARN; RGBA16_FLOAT is INVALID_DESC there.
             /// </summary>
             [[nodiscard]] static core::result<std::unique_ptr<swapchain>> create(
               device &device,
@@ -79,9 +81,10 @@ namespace conjure::rhi {
             /// included); an image acquired but not yet presented is discarded. The caller must first
             /// release everything it holds over a back buffer (a framebuffer, a texture handle): while a
             /// reference is left, D3D12 and the null backend refuse with SWAPCHAIN_CREATION_FAILED.
-            /// renderer::resize_swapchain does both in the right order. Fails with rhi_error::INVALID_DESC
-            /// for a zero size,
-            /// rhi_error::DEVICE_LOST, rhi_error::OUT_OF_DATE (Vulkan: the surface is currently empty,
+            /// renderer::resize_swapchain does both in the right order. On Vulkan the format stays the one
+            /// created, and a surface that no longer offers it fails with SWAPCHAIN_CREATION_FAILED. Fails with
+            /// rhi_error::INVALID_DESC for a zero size, rhi_error::DEVICE_LOST, rhi_error::OUT_OF_DATE (Vulkan:
+            /// the surface is currently empty,
             /// e.g. the window is minimised; retry later) or rhi_error::SWAPCHAIN_CREATION_FAILED. Every
             /// back_buffer() pointer is invalid afterwards; after a failure buffer_count() may be 0, and
             /// while it is, acquire() and present() fail with rhi_error::OUT_OF_DATE, until a later
@@ -115,7 +118,8 @@ namespace conjure::rhi {
             [[nodiscard]] bool back_buffer_transfer_destination() const noexcept;
 
             /// <summary>
-            /// The current description: size after resize(), format and buffer count as created.
+            /// The current description: size after resize(), format (as created, which may be the Vulkan
+            /// substitute) and buffer count as created.
             /// </summary>
             [[nodiscard]] const swapchain_desc &desc() const noexcept;
 

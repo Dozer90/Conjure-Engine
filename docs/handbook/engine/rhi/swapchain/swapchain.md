@@ -88,7 +88,7 @@ class CONJURE_API swapchain
     <span class="k">const</span> <a href="../native-window/native-window.html">native_window</a> &amp;window,
     <span class="k">const</span> <a href="swapchain-desc.html">swapchain_desc</a> &amp;desc);</code></pre></div>
 
-<p>Creates a <code><a href="swapchain.html">swapchain</a></code> presenting to <code>window</code> (ignored by the <code>null</code> device; a <code>NONE</code> handle on <code>D3D12</code> creates a windowless composition <code><a href="swapchain.html">swapchain</a></code>). Fails with <code>rhi_error::INVALID_DESC</code> for a zero size, a buffer count outside 2..16 or a format the API cannot present, <code>rhi_error::DEVICE_LOST</code> on a lost device and <code>rhi_error::SWAPCHAIN_CREATION_FAILED</code> when the API refuses.</p>
+<p>Creates a <code><a href="swapchain.html">swapchain</a></code> presenting to <code>window</code> (ignored by the <code>null</code> device; a <code>NONE</code> handle on <code>D3D12</code> creates a windowless composition <code><a href="swapchain.html">swapchain</a></code>). Fails with <code>rhi_error::INVALID_DESC</code> for a zero size, a buffer count outside 2..16 or a format the API cannot present, <code>rhi_error::DEVICE_LOST</code> on a lost device and <code>rhi_error::SWAPCHAIN_CREATION_FAILED</code> when the API refuses. On Vulkan a format the surface does not offer is replaced by its same-class partner (RGBA8 &lt;-&gt; BGRA8, same encoding) with a <code>WARN</code>; <code>RGBA16_FLOAT</code> is <code>INVALID_DESC</code> there.</p>
 
 #### `current_index` {#function-current-index}
 
@@ -100,7 +100,7 @@ class CONJURE_API swapchain
 
 <div class="function-declaration" id="function-desc-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="swapchain-desc.html">swapchain_desc</a> &amp;desc() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The current description: size after <code><a href="#function-resize-1">resize</a>()</code>, format and buffer count as created.</p>
+<p>The current description: size after <code><a href="#function-resize-1">resize</a>()</code>, format (as created, which may be the Vulkan substitute) and buffer count as created.</p>
 
 #### `owner` {#function-owner}
 
@@ -120,7 +120,7 @@ class CONJURE_API swapchain
     <a href="../../core/types.html#symbol-u32">u32</a> width,
     <a href="../../core/types.html#symbol-u32">u32</a> height);</code></pre></div>
 
-<p>Recreates the back buffers at a new size after waiting for the GPU (the last present included); an image acquired but not yet presented is discarded. The caller must first release everything it holds over a back buffer (a framebuffer, a texture handle): while a reference is left, <code>D3D12</code> and the <code>null</code> backend refuse with <code>SWAPCHAIN_CREATION_FAILED</code>. <code>renderer::resize_swapchain</code> does both in the right order. Fails with <code>rhi_error::INVALID_DESC</code> for a zero size, <code>rhi_error::DEVICE_LOST</code>, <code>rhi_error::OUT_OF_DATE</code> (Vulkan: the surface is currently empty, e.g. the window is minimised; retry later) or <code>rhi_error::SWAPCHAIN_CREATION_FAILED</code>. Every <code><a href="#function-back-buffer-1">back_buffer</a>()</code> pointer is invalid afterwards; after a failure <code><a href="#function-buffer-count-1">buffer_count</a>()</code> may be 0, and while it is, <code><a href="#function-acquire-1">acquire</a>()</code> and <code><a href="#function-present-1">present</a>()</code> fail with <code>rhi_error::OUT_OF_DATE</code>, until a later <code><a href="#function-resize-1">resize</a>()</code> succeeds.</p>
+<p>Recreates the back buffers at a new size after waiting for the GPU (the last present included); an image acquired but not yet presented is discarded. The caller must first release everything it holds over a back buffer (a framebuffer, a texture handle): while a reference is left, <code>D3D12</code> and the <code>null</code> backend refuse with <code>SWAPCHAIN_CREATION_FAILED</code>. <code>renderer::resize_swapchain</code> does both in the right order. On Vulkan the format stays the one created, and a surface that no longer offers it fails with <code>SWAPCHAIN_CREATION_FAILED</code>. Fails with <code>rhi_error::INVALID_DESC</code> for a zero size, <code>rhi_error::DEVICE_LOST</code>, <code>rhi_error::OUT_OF_DATE</code> (Vulkan: the surface is currently empty, e.g. the window is minimised; retry later) or <code>rhi_error::SWAPCHAIN_CREATION_FAILED</code>. Every <code><a href="#function-back-buffer-1">back_buffer</a>()</code> pointer is invalid afterwards; after a failure <code><a href="#function-buffer-count-1">buffer_count</a>()</code> may be 0, and while it is, <code><a href="#function-acquire-1">acquire</a>()</code> and <code><a href="#function-present-1">present</a>()</code> fail with <code>rhi_error::OUT_OF_DATE</code>, until a later <code><a href="#function-resize-1">resize</a>()</code> succeeds.</p>
 
 <!-- doc-content:notes:start -->
 

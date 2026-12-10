@@ -57,6 +57,7 @@ if(CONJURE_RHI_VULKAN)
         backends/vulkan/swapchain_vulkan.h
         backends/vulkan/vulkan_common.h
         backends/vulkan/vulkan_device_rules.h
+        backends/vulkan/vulkan_swapchain_rules.h
         backends/vulkan/vulkan_loader.cpp
         backends/vulkan/vulkan_loader.h
     )

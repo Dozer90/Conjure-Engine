@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rhi/backends/vulkan/vulkan_common.h"
+#include "rhi/backends/vulkan/vulkan_swapchain_rules.h"
 #include "rhi/device_backend.h"
 
 #include "conjure/rhi/native_window.h"
@@ -73,7 +74,8 @@ namespace conjure::rhi::vulkan_backend {
             [[nodiscard]] core::result<void> create_swapchain(
               VkSwapchainKHR previous,
               const VkSurfaceCapabilitiesKHR &capabilities,
-              VkExtent2D extent
+              VkExtent2D extent,
+              format_substitution substitution
             );
             [[nodiscard]] core::result<void> wrap_images(VkSwapchainKHR swapchain);
             [[nodiscard]] core::result<void> create_semaphores(

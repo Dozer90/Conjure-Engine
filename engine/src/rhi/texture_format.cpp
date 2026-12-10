@@ -34,6 +34,7 @@ namespace {
         "BC1_SRGB",
         "BC5_UNORM",
         "BC7_SRGB",
+        "BGRA8_UNORM",
     };
 }
 
@@ -72,6 +73,10 @@ namespace {
       "every texture_format must map to a distinct NVRHI format and back"
     );
     static_assert(to_nvrhi_format(texture_format::COUNT) == nvrhi::Format::UNKNOWN, "COUNT maps to UNKNOWN");
+    static_assert(
+      to_nvrhi_format(texture_format::BGRA8_UNORM) == nvrhi::Format::BGRA8_UNORM,
+      "BGRA8_UNORM is the plain UNORM format, the partner of BGRA8_SRGB's SBGRA8_UNORM (code sweep F013)"
+    );
     static_assert(
       from_nvrhi_format(nvrhi::Format::RGBA8_UINT) == texture_format::UNKNOWN,
       "NVRHI formats the engine does not use map to UNKNOWN"

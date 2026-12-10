@@ -9,19 +9,21 @@
 // How the renderer writes display-referred colour into a target (docs/design/04_editor.md 3.14, code sweep
 // F374 and F400 option B). A target stores either linear values (the float formats), linear values the
 // hardware encodes to sRGB on write (the *_SRGB formats) or display values the hardware leaves alone
-// (RGBA8_UNORM, the editor's swapchain). The last kind needs the shader to encode: the blit's ENCODE_SRGB
-// permutation and imgui.hlsl's per-draw flag, set for every texture whose samples are linear (an *_SRGB format,
-// decoded by the sampler, or a float format). Pure functions, so the decisions are tested without a GPU.
+// (RGBA8_UNORM or BGRA8_UNORM, the editor's swapchain). The last kind needs the shader to encode: the blit's
+// ENCODE_SRGB permutation and imgui.hlsl's per-draw flag, set for every texture whose samples are linear (an
+// *_SRGB format, decoded by the sampler, or a float format). Pure functions, so the decisions are tested without
+// a GPU.
 
 namespace conjure::renderer {
 
     /// <summary>
     /// True when a colour target of this format stores display-referred (sRGB-encoded) values that the
-    /// hardware does not encode on write: RGBA8_UNORM. A shader writing linear values into one encodes them
-    /// itself. The *_SRGB formats are encoded by the hardware and the float formats hold linear values.
+    /// hardware does not encode on write: RGBA8_UNORM, or BGRA8_UNORM (a Vulkan swapchain's substitute for it).
+    /// A shader writing linear values into one encodes them itself. The *_SRGB formats are encoded by the
+    /// hardware and the float formats hold linear values.
     /// </summary>
     [[nodiscard]] constexpr bool shader_encodes_srgb(rhi::texture_format target) noexcept {
-        return target == rhi::texture_format::RGBA8_UNORM;
+        return target == rhi::texture_format::RGBA8_UNORM || target == rhi::texture_format::BGRA8_UNORM;
     }
 
     /// <summary>

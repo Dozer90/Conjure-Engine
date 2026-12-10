@@ -21,7 +21,8 @@
 // outside frame recording:
 // - Blit pipelines: their colour format is the target's, so they are created per format at create
 //   (swapchain) and at create_render_target. A blit into a target that stores display values
-//   (shader_encodes_srgb: RGBA8_UNORM, the editor's swapchain) uses the ENCODE_SRGB=1 pixel shader.
+//   (shader_encodes_srgb: RGBA8_UNORM or BGRA8_UNORM, the editor's swapchain) uses the ENCODE_SRGB=1 pixel
+//   shader.
 // - Clear pipelines (clear.hlsl: the back-buffer clear when the back buffers are not transfer destinations):
 //   per format too; renderer::create builds the swapchain's.
 // - Multisampled pipelines: ensure_sample_count(n) creates, for one MSAA sample count, the variants that

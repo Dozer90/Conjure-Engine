@@ -18,7 +18,7 @@ accessors that `conjure_renderer` records through.
 | `log_category.h` | `LOG_RHI` |
 | `rhi_error.h` | `rhi_error` (`DEVICE_CREATION_FAILED`, `DEVICE_LOST`, `OUT_OF_DATE`, `SWAPCHAIN_CREATION_FAILED`, `INVALID_DESC`, `PRESENT_FAILED`), bound to the category `"rhi"`. Generic conditions use `core::error_code`: `UNSUPPORTED` (backend not compiled), `NOT_FOUND` / `PARSE_FAILURE` / `IO_FAILURE` (shader library) |
 | `backend.h` | `graphics_backend { NULL_DEVICE, D3D12, VULKAN }`, `device_capabilities`, `to_string`, `parse_graphics_backend`, `is_backend_compiled`, `default_graphics_backend` |
-| `texture_format.h` | `texture_format` (the 21 engine formats), constexpr `bytes_per_pixel`, `bytes_per_block`, `block_size`, `row_pitch`, `is_depth`, `is_srgb`, `is_compressed`, `to_string`, `parse_texture_format` |
+| `texture_format.h` | `texture_format` (the 22 engine formats; `BGRA8_UNORM`, the last, was appended for code sweep F013), constexpr `bytes_per_pixel`, `bytes_per_block`, `block_size`, `row_pitch`, `is_depth`, `is_srgb`, `is_compressed`, `to_string`, `parse_texture_format` |
 | `native_window.h` | `native_window_kind`, `native_window` (opaque OS handles; mirrors `platform::native_window_handle` field for field) |
 | `null_device_stats.h` | `null_device_stats`: resource creations by type, command-list lifecycle, recorded draws / dispatches / clears / writes / copies, debug marker names, swapchain acquires / presents / resizes |
 | `device.h` | `null_fault`, `device_desc`, `device` (`create`, `backend`, `desc`, `capabilities`, `is_lost`, `native_device`, `run_garbage_collection`, `wait_idle`, `null_stats`, `reset_null_stats`, `simulate_device_loss`, `inject_null_fault`) |
@@ -38,7 +38,9 @@ engine/src/rhi/
   backends/null/                   null_device, null_resources, null_command_list, null_swapchain
   backends/d3d12/                  device_d3d12, swapchain_d3d12 (DXGI + nvrhi::d3d12)
   backends/vulkan/                 device_vulkan, swapchain_vulkan, vulkan_loader (compile-only on Windows CI),
-                                   vulkan_device_rules.h (header-only device rules, tested on every platform)
+                                   vulkan_device_rules.h (header-only device rules, tested on every platform),
+                                   vulkan_swapchain_rules.h (header-only surface-format choice, tested on every
+                                   platform)
 engine/shaders/                    fullscreen_triangle.hlsl, shared/common.hlsli, CMakeLists.txt (conjure_shaders; added by
                                    engine/CMakeLists.txt when CONJURE_WITH_RENDERER, independent of this module)
 cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderIndex.cmake writes index.json at build time
@@ -161,7 +163,16 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   window) without touching the old swapchain, then hands the old `VkSwapchainKHR` to
   `vkCreateSwapchainKHR` as `oldSwapchain` and destroys it exactly once after the call; the new
   semaphore set is built before the old one is destroyed. After a failed resize `mSwapchain` is null
-  and `acquire()` / `present()` return `OUT_OF_DATE` until a resize succeeds. The swapchain images
+  and `acquire()` / `present()` return `OUT_OF_DATE` until a resize succeeds. The
+  surface format: the requested format in the sRGB non-linear colour space when the surface offers it, else its
+  same-class partner (`RGBA8_SRGB` and `BGRA8_SRGB`, `RGBA8_UNORM` and `BGRA8_UNORM`: the same values in the
+  other channel order) with a WARN, else `SWAPCHAIN_CREATION_FAILED` (code sweep F013, a management decision);
+  X11 surfaces offer only the BGRA8 pair. `RGBA16_FLOAT` is `INVALID_DESC` on Vulkan: a float swapchain needs the
+  extended sRGB linear colour space, which the backend does not enable. `desc().format` reports the format as
+  created, which the renderer reads once for its pipelines, so only the first creation substitutes: a resize asks
+  for the format as created and fails with `SWAPCHAIN_CREATION_FAILED` when the surface no longer offers it. The
+  choice is a header-only rule of `backends/vulkan/vulkan_swapchain_rules.h`, which `test_swapchain.cpp` covers on
+  every platform. The swapchain images
   request `TRANSFER_DST` only when `VkSurfaceCapabilitiesKHR::supportedUsageFlags` offers it (only
   `COLOR_ATTACHMENT` is guaranteed); without it NVRHI's `clearTextureFloat` cannot be used on a back
   buffer, `swapchain::back_buffer_transfer_destination()` reports false (`vulkan_swapchain` records the

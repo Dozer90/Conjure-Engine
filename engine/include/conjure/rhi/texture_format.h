@@ -35,6 +35,7 @@ namespace conjure::rhi {
         BC1_SRGB,
         BC5_UNORM,
         BC7_SRGB,
+        BGRA8_UNORM,        // appended (code sweep F013): the UNORM partner of BGRA8_SRGB that Vulkan surfaces offer
         COUNT
     };
 
@@ -54,6 +55,7 @@ namespace conjure::rhi {
             case texture_format::RGBA8_UNORM:
             case texture_format::RGBA8_SRGB:
             case texture_format::BGRA8_SRGB:
+            case texture_format::BGRA8_UNORM:
             case texture_format::RG16_SNORM:
             case texture_format::RG16_FLOAT:
             case texture_format::R32_FLOAT:

@@ -45,6 +45,7 @@ namespace {
         {texture_format::BC1_SRGB, "BC1_SRGB", 0, 8, 4, false, true, true},
         {texture_format::BC5_UNORM, "BC5_UNORM", 0, 16, 4, false, false, true},
         {texture_format::BC7_SRGB, "BC7_SRGB", 0, 16, 4, false, true, true},
+        {texture_format::BGRA8_UNORM, "BGRA8_UNORM", 4, 4, 1, false, false, false},
     }};
 }
 
@@ -115,6 +116,17 @@ TEST_SUITE("rhi/texture_format") {
         }
         CHECK(parse_texture_format("rgba8_srgb").value() == texture_format::RGBA8_SRGB);
         CHECK(parse_texture_format("  d32_Float ").value() == texture_format::D32_FLOAT);
+    }
+
+    TEST_CASE("regression - code sweep F013 BGRA8_UNORM is appended after every existing format") {
+        // Appended before COUNT, so every format value stored before it (texture assets keep the byte) is unchanged.
+        // Its NVRHI mapping (BGRA8_UNORM both ways) is checked at compile time in texture_format.cpp.
+        CHECK(static_cast<u32>(texture_format::BGRA8_UNORM) == static_cast<u32>(texture_format::BC7_SRGB) + 1);
+        CHECK(static_cast<u32>(texture_format::COUNT) == static_cast<u32>(texture_format::BGRA8_UNORM) + 1);
+        // The UNORM partner of BGRA8_SRGB: four bytes, no hardware sRGB encoding.
+        CHECK(bytes_per_pixel(texture_format::BGRA8_UNORM) == 4);
+        CHECK_FALSE(is_srgb(texture_format::BGRA8_UNORM));
+        CHECK(parse_texture_format("bgra8_unorm").value() == texture_format::BGRA8_UNORM);
     }
 
     TEST_CASE("texture_format - parse_texture_format rejects names that are not formats") {
