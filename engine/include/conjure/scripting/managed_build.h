@@ -15,10 +15,14 @@
 #include <vector>
 
 // Building managed projects at runtime (docs/design/03_scripting.md 3.10). managed_build_runner spawns
-// `dotnet build` through core::process on a job, parses the MSBuild diagnostics and posts the report to
+// `dotnet build` through core::process on a dedicated thread, parses the MSBuild diagnostics and posts the report to
 // the main thread with core::jobs::post_to_main_thread; the caller drains that queue (the engine does so
 // before FRAME_BEGIN) and the editor shows the diagnostics. Lives here so conjure_editor --headless can
 // rebuild too.
+
+namespace conjure::core::jobs {
+    class dedicated_thread;
+}
 
 namespace conjure::scripting {
 
@@ -83,14 +87,16 @@ namespace conjure::scripting {
 
             core::jobs::job_system *mJobs = nullptr;
             std::shared_ptr<shared_state> mState = std::make_shared<shared_state>();
-            core::jobs::job_handle mJob = {};
+            std::unique_ptr<core::jobs::dedicated_thread> mThread{};   // the running or last build; null inline
             std::string mDotnetExecutable = "dotnet";
             u32 mBuildCount = 0;
 
         public:
             /// <summary>
-            /// 'jobs' runs the build off the main thread; nullptr runs it inline inside build() (the report
-            /// is still posted to the main-thread queue so callers behave the same either way).
+            /// A running 'jobs' runs each build off the main thread, on a dedicated thread of its own and never on
+            /// a worker: a build blocks for seconds, which would hold a worker and stall any frame that helps
+            /// with it (code sweep F134). nullptr or a stopped system runs it inline inside build(); the report
+            /// is posted to the main-thread queue either way, so callers behave the same.
             /// </summary>
             // Not explicit: `managed_build_runner runner = {};` is the common form.
             managed_build_runner(core::jobs::job_system *jobs = nullptr);
@@ -101,8 +107,8 @@ namespace conjure::scripting {
 
         public:
             /// <summary>
-            /// Spawns `dotnet build <project> -c <configuration>` on a job; onComplete runs on the main thread
-            /// at the next drain_main_thread_queue(). Asserts and ignores the call while a build runs.
+            /// Spawns `dotnet build <project> -c <configuration>` off the main thread; onComplete runs on the main
+            /// thread at the next drain_main_thread_queue(). Asserts and ignores the call while a build runs.
             /// </summary>
             void build(
               const std::filesystem::path &projectPath,

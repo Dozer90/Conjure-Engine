@@ -24,8 +24,9 @@ message; every consumer of the umbrella header inherits the requirement.
 | `job_handle` | Shared reference to a 64-bit completion counter: `valid()`, `is_complete()`, `pending()`, `reset()`. Invalid handles are complete. |
 | `job_fence` | Caller-owned 64-bit completion counter for `schedule(span, fence)`: `is_complete()`, `pending()`. Not copyable or movable (queued jobs hold its address); batches accumulate on it until `wait(fence)`; reusable afterwards; destroying one with pending jobs asserts. |
 | `job_system_desc` | `workerCount` (0 = inline, at most `MAX_WORKER_COUNT` = 256), `maxQueuedJobs` (default 16384, at most `MAX_QUEUED_JOBS` = 2^20), `threadNamePrefix`. |
-| `job_system_stats` | `scheduled`, `executed`, `stolen`, `helped`, `inlineExecutions`, `queueFullFallbacks`, `maxQueueDepth`, `queuedNow`, `poolGrowths`, `poolCapacity`. `stolen` counts jobs executed by a worker other than the thread that queued them; a job a worker queues and runs itself is neither stolen nor helped, so `stolen + helped + inlineExecutions == executed` only holds without such jobs. |
-| `job_priority` | `HIGH`, `NORMAL`, `LOW`; workers always take the highest lane with work. |
+| `job_system_stats` | `scheduled`, `executed`, `stolen`, `helped`, `inlineExecutions`, `queueFullFallbacks`, `maxQueueDepth`, `queuedNow`, `poolGrowths`, `poolCapacity`, `maxHelpDepth` (most helped jobs ever nested on one thread's stack). `stolen` counts jobs executed by a worker other than the thread that queued them; a job a worker queues and runs itself is neither stolen nor helped, so `stolen + helped + inlineExecutions == executed` only holds without such jobs. |
+| `job_priority` | `HIGH`, `NORMAL`, `LOW`; workers always take the highest lane with work. LOW is for long work that must not stall a frame: a thread outside the pool never takes a LOW job while it waits (below). |
+| `JOB_HELP_DEPTH_LIMIT` | 16: past this many helped jobs on its stack, a `wait()` runs only the jobs it waits for (below). |
 | `parallel_for.h` | `default_grain`, `range_count`, `parallel_for_range`, `parallel_for_each` (any callable, no `std::function` at the call site). |
 | `main_thread.h` | `is_main_thread`, `set_main_thread`, `reset_main_thread`, `main_thread_id`, `post_to_main_thread`, `drain_main_thread_queue`, `main_thread_queue_size`. |
 | `dedicated_thread` | Named `std::jthread` wrapper with a `std::stop_token` body; destruction requests a stop and joins. |
@@ -99,8 +100,32 @@ message; every consumer of the umbrella header inherits the requirement.
   a `parallel_for` is usually microseconds away) and only then sleep, on a process-wide completion
   monitor (mutex + condition variable + blocked-waiter count). Finishing a job that drops a counter or the
   active count to zero (or the active count to the published idle-waiter depth, below), and queueing
-  new work, wakes the monitor only when somebody is blocked, so the hot path never locks it. The shared monitor also lets a handle from one system be waited on
-  through another. Waiting from a worker therefore never deadlocks, including on a single worker.
+  new work, wakes the monitor only when somebody is blocked, so the hot path never locks it. The shared monitor
+  also lets a handle from one system be waited on through another. Waiting from a worker therefore never
+  deadlocks, including on a single worker.
+- **What wait() may help with (code sweep F005, F134).** Two bounds, both in `wait()` only (and so in the caller
+  loop of `parallel_for`); `wait_idle()` and `stop()`'s drain still run every queued job, because they wait for all
+  of them.
+  - A thread outside the pool (the main thread, a dedicated thread, a worker of another system) skips the LOW jobs
+    it does not wait for, so a frame's stage fence can no longer run an unrelated long LOW job inside the frame. It
+    still runs the queued LOW jobs of the handle or fence it waits for (searched once every lane above LOW is
+    empty), and the workers still take every LOW job.
+  - A thread already `JOB_HELP_DEPTH_LIMIT` (16) helped jobs deep (`sHelpDepth`, a thread-local count across every
+    system) takes only the queued jobs of the counter it waits for, searched newest first from the lane tails and
+    removed from the middle of the ring if need be. Unrelated jobs can therefore no longer nest without bound
+    (8,000 schedule-and-wait jobs used to reach thousands of frames deep). The nesting beyond the limit is only the
+    nesting the program builds itself. `stats().maxHelpDepth` reports the deepest a thread got.
+  - Neither bound keeps a waiter from the queued jobs of its own counter, in any lane. So every queued job has a
+    thread that may run it, the one waiting for it or a free worker, and no wait depends on another thread being
+    free. Without that, one worker 16 frames deep waiting on job J and a main thread that took J and waits on J's
+    LOW child would both be barred from the child (regression case 'code sweep F005 F134 an outside thread runs
+    the LOW job it waits for while the worker is past the limit').
+  - Cost: the search for a waiter's own jobs is linear in the lane length under the queue lock, and a waiter
+    that found nothing repeats it after every push. It runs only past the limit, or on an outside thread once the
+    lanes above LOW are empty, so the lanes it scans are normally short.
+  - Because the queue can hold jobs a waiter must not take, a waiter that found nothing sleeps until
+    `mPushGeneration` (bumped by every push) changes, not until the queue is non-empty, and repeats no search
+    until a push happened, which keeps it off the queue lock.
 - **wait_idle() from inside a job.** Every thread keeps a chain of `execution_frame`s, one per
   queued job it is nested inside (through helping). Outside every job `wait_idle()` waits for the
   active count to reach zero. Inside a job the caller's own frames of that system stay active until

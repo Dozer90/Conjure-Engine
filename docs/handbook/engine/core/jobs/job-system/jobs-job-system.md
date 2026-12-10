@@ -74,7 +74,7 @@ class CONJURE_API job_system
     <a href="../../types.html#symbol-usize">usize</a> grain,
     <span class="k">const</span> std::function&lt;<span class="k">void</span>(<a href="../../types.html#symbol-usize">usize</a> begin, <a href="../../types.html#symbol-usize">usize</a> end)&gt; &amp;body);</code></pre></div>
 
-<p>Splits [0, count) into ranges of at most <code>grain</code> elements (a grain of 0 counts as 1), runs them across the workers and the caller, and returns when every range has finished. Runs the whole range inline when there are no workers or count &lt;= grain. The body is referenced, not copied, and the dispatch does not allocate once the block pool has warmed up. Nesting from inside a job or another <code>parallel_for</code> is fine.</p>
+<p>Splits [0, count) into ranges of at most <code>grain</code> elements (a grain of 0 counts as 1), runs them across the workers and the caller, and returns when every range has finished. Runs the whole range inline when there are no workers or count &lt;= grain. The body is referenced, not copied, and the dispatch does not allocate once the block pool has warmed up. Nesting from inside a job or another <code>parallel_for</code> is fine. The caller waits for the ranges under the rules of <code><a href="#function-wait-1">wait</a>(handle)</code>.</p>
 
 <div class="function-declaration" id="function-parallel-for-2"><pre><code><span class="k">void</span> parallel_for(
     <a href="../../types.html#symbol-usize">usize</a> count,
@@ -133,18 +133,18 @@ class CONJURE_API job_system
 <div class="function-declaration" id="function-wait-1"><pre><code><span class="k">void</span> wait(
     <span class="k">const</span> <a href="../job-handle/jobs-job-handle.html">job_handle</a> &amp;handle);</code></pre></div>
 
-<p>Blocks until the handle is complete. While waiting the caller executes queued jobs, so this is safe from inside a job and from a worker. Returns immediately for an invalid or complete handle.</p>
+<p>Blocks until the handle is complete. While waiting the caller executes queued jobs, so this is safe from inside a job and from a worker. A thread outside the pool skips the <code>LOW</code> jobs of other handles (<code><a href="../job-system.html#symbol-jobs-job-priority">job_priority</a></code>), and a thread already <code>JOB_HELP_DEPTH_LIMIT</code> helped jobs deep runs only this handle&#x27;s queued jobs. Neither rule skips this handle&#x27;s own queued jobs. Returns immediately for an invalid or complete handle.</p>
 
 <div class="function-declaration" id="function-wait-2"><pre><code><span class="k">void</span> wait(
     <span class="k">const</span> <a href="../job-handle/jobs-job-fence.html">job_fence</a> &amp;fence);</code></pre></div>
 
-<p>Blocks until every job scheduled on the fence has run, helping with queued jobs meanwhile like <code><a href="#function-wait-1">wait</a>(handle)</code>. Returns immediately for a complete fence.</p>
+<p>Blocks until every job scheduled on the fence has run, helping with queued jobs meanwhile under the rules of <code><a href="#function-wait-1">wait</a>(handle)</code>. Returns immediately for a complete fence.</p>
 
 #### `wait_idle` {#function-wait-idle}
 
 <div class="function-declaration" id="function-wait-idle-1"><pre><code><span class="k">void</span> wait_idle();</code></pre></div>
 
-<p>Blocks until no job is queued or running, helping with queued jobs meanwhile. From inside a job it cannot wait for the jobs the calling thread is itself executing, nor for jobs that are themselves blocked in <code><a href="#function-wait-idle-1">wait_idle</a>()</code> (two such jobs would wait for each other forever); it returns once every other job has finished. Only a call made outside every job therefore guarantees that the system is completely idle when it returns.</p>
+<p>Blocks until no job is queued or running, helping with queued jobs of every priority meanwhile (<code>LOW</code> included, on any thread, and with no depth limit: it waits for all of them). From inside a job it cannot wait for the jobs the calling thread is itself executing, nor for jobs that are themselves blocked in <code><a href="#function-wait-idle-1">wait_idle</a>()</code> (two such jobs would wait for each other forever); it returns once every other job has finished. Only a call made outside every job therefore guarantees that the system is completely idle when it returns.</p>
 
 #### `worker_count` {#function-worker-count}
 

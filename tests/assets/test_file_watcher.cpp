@@ -7,8 +7,10 @@
 #include "conjure/core/vfs/memory_file_system.h"
 
 #include <array>
+#include <atomic>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace conjure;
@@ -279,5 +281,53 @@ TEST_SUITE("assets/file_watcher") {
         const std::vector<file_change> changes = fixture.poll();
         REQUIRE(changes.size() == 1);
         CHECK(changes[0].kind == file_change_kind::REMOVED);
+    }
+
+    TEST_CASE("regression - code sweep F134 a main-thread wait leaves the stat pass to the workers") {
+        // A pass stats every file under the roots, so it is a LOW job: a frame's wait on the main thread for
+        // other work must not run it. The one worker is held in a gate, so whatever this thread's wait runs
+        // stays visible in the queue and the helped count.
+        core::vfs::memory_file_system fileSystem = {};
+        CONJURE_REQUIRE_OK(fileSystem.write_file("assets/a.ta", bytes_of("a")));
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        CONJURE_REQUIRE_OK(jobs.start(desc));
+        std::atomic<bool> open = false;
+        std::atomic<bool> entered = false;
+        const core::jobs::job_handle held = jobs.schedule([&open, &entered] {
+            entered.store(true, std::memory_order_release);
+            while (!open.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+        });
+        const bool gated = spin_until([&entered] {
+            return entered.load(std::memory_order_acquire);
+        });
+        if (!gated) {
+            open.store(true, std::memory_order_release);   // no worker took the gate: never run it here
+        }
+        REQUIRE(gated);
+
+        {
+            polling_file_watcher watcher(fileSystem, jobs, 0.0);
+            watcher.add_root("assets");
+            std::vector<file_change> changes = {};
+            watcher.poll(changes);   // queues the first pass behind the gate
+            const usize queuedByPoll = jobs.stats().queuedNow;
+
+            const core::jobs::job_handle unrelated = jobs.schedule([] {});
+            jobs.wait(unrelated);
+            const core::jobs::job_system_stats afterWait = jobs.stats();
+
+            open.store(true, std::memory_order_release);
+            jobs.wait(held);
+            jobs.wait_idle();
+
+            CHECK(queuedByPoll == 1);
+            CHECK(afterWait.helped == 1);     // the unrelated job only
+            CHECK(afterWait.queuedNow == 1);  // the pass is still queued for the worker
+        }
+        jobs.stop();
     }
 }

@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::scripting` |
+| Namespace | `conjure::core::jobs` |
 | Include File Path | `engine/include/conjure/scripting/managed_build.h` |
 | Source File Path | `engine/src/scripting/managed_build.cpp` |
 | API ↗ | [Hosting, the native API and hot reload](../../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../../api/scripting/index.md) |
@@ -28,7 +28,7 @@ class CONJURE_API managed_build_runner
 <thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">managed_build_runner(
-    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs = nullptr);</code></td><td><code>jobs</code> runs the build off the main thread; <code>nullptr</code> runs it inline inside <code>build()</code> (the report is still posted to the main-thread queue so callers behave the same either way).</td></tr>
+    <a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *jobs = nullptr);</code></td><td>A running <code>jobs</code> runs each build off the main thread, on a dedicated thread of its own and never on a worker: a build blocks for seconds, which would hold a worker and stall any frame that helps with it. <code>nullptr</code> or a stopped system runs it inline inside <code>build()</code>; the report is posted to the main-thread queue either way, so callers behave the same.</td></tr>
 </tbody>
 </table>
 
@@ -50,9 +50,9 @@ class CONJURE_API managed_build_runner
 <tbody>
 <tr><td>private</td><td><code class="signature">mBuildCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dotnet<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"dotnet"</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mJob</code></td><td><code class="signature"><a href="../../core/jobs/job-handle/jobs-job-handle.html">core::jobs::job_handle</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mJobs</code></td><td><code class="signature"><a href="../../core/jobs/job-system/jobs-job-system.html">core::jobs::job_system</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="managed-build-runner-shared-state.html">shared_<wbr>state</a>&gt;</code></td><td><code class="signature">std::<wbr>make_<wbr>shared&lt;<wbr><a href="managed-build-runner-shared-state.html">shared_<wbr>state</a>&gt;()</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mThread</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/jobs/dedicated-thread/jobs-dedicated-thread.html">core::<wbr>jobs::<wbr>dedicated_<wbr>thread</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -67,7 +67,7 @@ class CONJURE_API managed_build_runner
     std::string_view configuration,
     std::function&lt;<span class="k">void</span>(<span class="k">const</span> <a href="build-report.html">build_report</a> &amp;)&gt; onComplete);</code></pre></div>
 
-<p>Spawns <code>dotnet build &lt;project&gt; -c &lt;configuration&gt;</code> on a job; <code>onComplete</code> runs on the main thread at the next <code>drain_main_thread_queue()</code>. Asserts and ignores the call while a build runs.</p>
+<p>Spawns <code>dotnet build &lt;project&gt; -c &lt;configuration&gt;</code> off the main thread; <code>onComplete</code> runs on the main thread at the next <code>drain_main_thread_queue()</code>. Asserts and ignores the call while a build runs.</p>
 
 <div class="function-declaration" id="function-build-2"><pre><code><span class="k">void</span> build(
     <span class="k">const</span> <a href="build-request.html">build_request</a> &amp;request,

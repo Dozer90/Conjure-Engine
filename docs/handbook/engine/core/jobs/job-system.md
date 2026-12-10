@@ -24,7 +24,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`jobs::job_system`](job-system/jobs-job-system.md) | Thread pool with a shared, priority-laned job queue. Jobs are <code>std::function</code> objects; a system started with zero workers (or one that is not running) executes everything inline on the calling thread, which keeps every caller deterministic and headless-testable. <code>wait()</code> executes queued jobs on the waiting thread, so waiting from inside a job never deadlocks. Not copyable or movable: workers hold the address of the system. |
+| [`jobs::job_system`](job-system/jobs-job-system.md) | Thread pool with a shared, priority-laned job queue. Jobs are <code>std::function</code> objects; a system started with zero workers (or one that is not running) executes everything inline on the calling thread, which keeps every caller deterministic and headless-testable. <code>wait()</code> executes queued jobs on the waiting thread, so waiting from inside a job never deadlocks; it takes no <code>LOW</code> job it does not wait for on a thread outside the pool and, past <code>JOB_HELP_DEPTH_LIMIT</code> nested helped jobs, only the jobs it waits for. Not copyable or movable: workers hold the address of the system. |
 
 ## Enumerations
 
@@ -38,7 +38,7 @@ enum class job_priority : u8 {
 };
 ```
 
-Scheduling lane. Workers always take the highest priority job available.
+Scheduling lane. Workers always take the highest priority job available. <code>LOW</code> is for long or blocking work that must never stall a frame: a thread outside the pool (the main thread, a dedicated thread, a worker of another system) never runs a <code>LOW</code> job it does not wait for while it waits in <code>wait()</code> or <code>parallel_for()</code>, so it cannot be caught in an unrelated one; it still runs the queued <code>LOW</code> jobs of the handle or fence it waits for. The workers, <code>wait_idle()</code> and <code>stop()</code> run every <code>LOW</code> job, so none is starved. Work that blocks for seconds (a process, a network call) belongs on a <code><a href="dedicated-thread/jobs-dedicated-thread.html">dedicated_thread</a></code>, not on a worker.
 
 ## Type Aliases
 
@@ -62,6 +62,7 @@ class state;
 
 | Name | Type | Value | Description |
 |---|---|---|---|
+| <a id="variable-jobs::JOB_HELP_DEPTH_LIMIT"></a><code>jobs::JOB_HELP_DEPTH_LIMIT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">16</span></code> | How deep a thread nests jobs it runs while it waits before its waits stop taking unrelated work. A <code>wait()</code> entered with this many helped jobs already on the calling thread&#x27;s stack runs only the queued jobs of the handle or fence it waits for, newest first and from every lane, so helping can never nest without bound. Neither this bound nor the <code>LOW</code> rule ever keeps a waiter from the queued jobs it waits for, so every queued job has a thread that may run it: the one waiting for it, or a free worker. A helped job therefore sits at most this deep plus the nesting the program itself builds (a job waiting for a child that waits for its own child), which <code>job_system_stats::maxHelpDepth</code> reports. |
 | <a id="variable-jobs::JOB_PRIORITY_COUNT"></a><code>jobs::JOB_PRIORITY_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../types.html#symbol-usize">usize</a></code> | <code class="signature"><span class="mi">3</span></code> | Number of priority lanes. |
 | <a id="variable-jobs::MAX_QUEUED_JOBS"></a><code>jobs::MAX_QUEUED_JOBS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../types.html#symbol-usize">usize</a></code> | <code class="signature"><a href="../types.html#symbol-usize">usize</a>{<span class="mi">1</span>} &lt;&lt; <span class="mi">20</span></code> | Upper bound accepted for <code>job_system_desc::maxQueuedJobs</code>. <code>start()</code> reserves one pointer per slot in each priority lane (24 bytes per unit), so the bound keeps a stray value from exhausting memory. |
 | <a id="variable-jobs::MAX_WORKER_COUNT"></a><code>jobs::MAX_WORKER_COUNT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">256</span></code> | Upper bound accepted for <code>job_system_desc::workerCount</code>. |

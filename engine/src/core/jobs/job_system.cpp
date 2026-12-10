@@ -96,6 +96,21 @@ namespace {
 
     thread_local execution_frame *sInnermostFrame = nullptr;
 
+    // Helped jobs (run from inside wait(), wait_idle() or stop()'s drain) currently on this thread's
+    // stack, across every job system: what JOB_HELP_DEPTH_LIMIT bounds is the stack, not one system.
+    thread_local u32 sHelpDepth = 0;
+
+    // Raises 'peak' to 'value' when it is higher. The slot of the external threads is shared, so a plain
+    // load-and-store could lose a higher value another thread stored in between.
+    void raise_to(std::atomic<u64> &peak, u64 value) noexcept {
+        u64 current = peak.load(std::memory_order_relaxed);
+        while (value > current) {
+            if (peak.compare_exchange_weak(current, value, std::memory_order_relaxed)) {
+                return;
+            }
+        }
+    }
+
     // One monitor for every job system in the process: a handle produced by one system can be
     // waited on through another, and blocked waiters never reference a system that may be gone.
     // blockedWaiters lets the hot path skip the lock and notify when nobody is sleeping.
@@ -266,7 +281,7 @@ class job_system::state {
         // apart with the counters leading, so on the 64-byte-line targets no worker's counting shares
         // a line with another worker's whatever the array's own alignment; snapshot() sums the slots
         // in use. Explicit padding instead of alignas (MSVC C4324), as the audio rings do.
-        static constexpr usize THREAD_STATS_COUNTERS = 6;
+        static constexpr usize THREAD_STATS_COUNTERS = 7;
         static constexpr usize THREAD_STATS_PADDING =
           2 * CACHE_LINE_SIZE - THREAD_STATS_COUNTERS * sizeof(std::atomic<u64>);
 
@@ -277,6 +292,7 @@ class job_system::state {
             std::atomic<u64> helped = 0;
             std::atomic<u64> inlineExecutions = 0;
             std::atomic<u64> queueFullFallbacks = 0;
+            std::atomic<u64> maxHelpDepth = 0;
             [[maybe_unused]] std::array<byte, THREAD_STATS_PADDING> padding = {};
         };
         static_assert(sizeof(thread_stats) == 2 * CACHE_LINE_SIZE, "thread_stats must span exactly two cache lines");
@@ -306,6 +322,11 @@ class job_system::state {
         // Lock-free mirrors read outside the lock.
         [[maybe_unused]] std::array<byte, CACHE_LINE_SIZE> mQueuedLeadPadding = {};
         std::atomic<usize> mQueuedCount = 0;
+        // Bumped by every push (after the job is in its lane): a waiter that found nothing it may run
+        // sleeps until it changes, instead of until the queue is non-empty, because the queue can hold
+        // jobs it must not take (unrelated LOW jobs on a thread outside the pool, unrelated jobs past the
+        // depth limit).
+        std::atomic<u64> mPushGeneration = 0;
         [[maybe_unused]] std::array<byte, CACHE_LINE_SIZE> mQueuedTailPadding = {};
         std::atomic<usize> mActiveJobs = 0;        // queued + executing jobs that went through the queue
         std::atomic<usize> mIdleWaiterDepth = 0;   // active jobs owned by threads inside wait_idle()
@@ -363,8 +384,16 @@ class job_system::state {
         // Queue (mQueueLock held unless stated otherwise).
         [[nodiscard]] job_block *begin_enqueue_locked(bool fromOwnWorker);
         void commit_enqueue_locked(job_block *block, job_priority priority);
-        [[nodiscard]] bool pop_locked(job_block &out);
+        [[nodiscard]] bool pop_locked(job_block &out, bool includeLow);
+        [[nodiscard]] bool pop_awaited_locked(job_block &out, const detail::job_counter &awaited);
+        void take_locked(lane &source, usize offset, job_block &out);
         [[nodiscard]] bool try_pop(job_block &out);
+        [[nodiscard]] bool try_pop_for_wait(
+          job_block &out,
+          const detail::job_counter &awaited,
+          bool includeLow,
+          bool awaitedOnly
+        );
         void notify_pushed(usize pushed);
 
         // Execution.
@@ -379,6 +408,7 @@ class job_system::state {
         // Statistics.
         [[nodiscard]] thread_stats &my_stats() noexcept;
         [[nodiscard]] u64 sum_stats(std::atomic<u64> thread_stats::*field) const noexcept;
+        [[nodiscard]] u64 max_stat(std::atomic<u64> thread_stats::*field) const noexcept;
 
         // Workers.
         [[nodiscard]] bool next_job(job_block &out);
@@ -454,6 +484,7 @@ result<void> job_system::state::start(const job_system_desc &desc) {
             stats.helped.store(0, std::memory_order_relaxed);
             stats.inlineExecutions.store(0, std::memory_order_relaxed);
             stats.queueFullFallbacks.store(0, std::memory_order_relaxed);
+            stats.maxHelpDepth.store(0, std::memory_order_relaxed);
         }
         mMaxQueueDepth.store(0, std::memory_order_relaxed);
         mPoolGrowths.store(0, std::memory_order_relaxed);
@@ -673,21 +704,43 @@ void job_system::state::enqueue_batch(
 /*===========================================================================*/
 // state: waiting
 
+// Helping is bounded two ways (code sweep F005, F134). A thread outside the pool skips unrelated LOW jobs, so
+// the main thread waiting for a frame's stage never runs a long LOW job inside that frame unless it waits for
+// that very job. And a thread that already holds JOB_HELP_DEPTH_LIMIT helped jobs on its stack takes only the
+// jobs of the counter it waits for, newest first, so unrelated jobs can no longer nest without bound. Neither
+// bound ever keeps a waiter from the queued jobs of its own counter, from any lane: every queued job therefore
+// has a thread that may run it (the one waiting for it, or a free worker), and no wait depends on another
+// thread being free.
 void job_system::state::wait(const detail::job_counter &counter) {
+    const bool includeLow = sCurrentSystem == mOwner;
+    // sHelpDepth is back at its entry value whenever execute() returns, so it is fixed for this wait.
+    const bool awaitedOnly = sHelpDepth >= JOB_HELP_DEPTH_LIMIT;
     job_block job = {};
     spin_window spin = {};
+    bool searched = false;
+    u64 searchedGeneration = 0;
     while (counter.remaining.load(std::memory_order_seq_cst) != 0) {
-        if (try_pop(job)) {
-            execute(job, true);
-            spin.reset();
-            continue;
+        // Read before the search: a job pushed after this read changes it, and one pushed before is in its
+        // lane by the time the search takes the lock. A failed search is not repeated until a push happens,
+        // since popping never makes a job eligible, which keeps a waiter that may take none of the queued
+        // jobs off the queue lock.
+        const u64 generation = mPushGeneration.load(std::memory_order_seq_cst);
+        if (!searched || generation != searchedGeneration) {
+            if (try_pop_for_wait(job, counter, includeLow, awaitedOnly)) {
+                execute(job, true);
+                spin.reset();
+                searched = false;
+                continue;
+            }
+            searched = true;
+            searchedGeneration = generation;
         }
         if (spin.keep_spinning()) {
             continue;
         }
-        block_until([this, &counter] {
+        block_until([this, &counter, generation] {
             return counter.remaining.load(std::memory_order_seq_cst) == 0
-                || mQueuedCount.load(std::memory_order_seq_cst) > 0;
+                || mPushGeneration.load(std::memory_order_seq_cst) != generation;
         });
     }
 }
@@ -837,6 +890,7 @@ job_system_stats job_system::state::snapshot() const noexcept {
     stats.helped = sum_stats(&thread_stats::helped);
     stats.inlineExecutions = sum_stats(&thread_stats::inlineExecutions);
     stats.queueFullFallbacks = sum_stats(&thread_stats::queueFullFallbacks);
+    stats.maxHelpDepth = static_cast<u32>(max_stat(&thread_stats::maxHelpDepth));
     stats.maxQueueDepth = mMaxQueueDepth.load(std::memory_order_relaxed);
     stats.queuedNow = mQueuedCount.load(std::memory_order_relaxed);
     stats.poolGrowths = mPoolGrowths.load(std::memory_order_relaxed);
@@ -861,6 +915,15 @@ u64 job_system::state::sum_stats(std::atomic<u64> thread_stats::*field) const no
         total += (mThreadStats[slot].*field).load(std::memory_order_relaxed);
     }
     return total;
+}
+
+u64 job_system::state::max_stat(std::atomic<u64> thread_stats::*field) const noexcept {
+    const usize slotsInUse = static_cast<usize>(mWorkerCount.load(std::memory_order_relaxed)) + 1;
+    u64 peak = 0;
+    for (usize slot = 0; slot < slotsInUse; ++slot) {
+        peak = std::max(peak, (mThreadStats[slot].*field).load(std::memory_order_relaxed));
+    }
+    return peak;
 }
 
 /*===========================================================================*/
@@ -935,32 +998,88 @@ void job_system::state::commit_enqueue_locked(job_block *block, job_priority pri
     if (queued > mMaxQueueDepth.load(std::memory_order_relaxed)) {
         mMaxQueueDepth.store(queued, std::memory_order_relaxed);
     }
+    // Last, so a waiter that reads the new generation also finds the job in its lane.
+    mPushGeneration.fetch_add(1, std::memory_order_seq_cst);
 }
 
-bool job_system::state::pop_locked(job_block &out) {
-    for (lane &source : mLanes) {
-        if (source.count == 0) {
+// The oldest job of the highest priority lane that has one; the LOW lane only when 'includeLow'.
+bool job_system::state::pop_locked(job_block &out, bool includeLow) {
+    for (usize index = 0; index < JOB_PRIORITY_COUNT; ++index) {
+        lane &source = mLanes[index];
+        if (source.count == 0 || (!includeLow && index == static_cast<usize>(job_priority::LOW))) {
             continue;
         }
-        job_block *block = source.slots[source.head];
-        source.head = (source.head + 1) % source.slots.size();
-        --source.count;
-        mQueuedCount.fetch_sub(1, std::memory_order_seq_cst);
-
-        out = std::move(*block);
-        release_block_locked(block);
+        take_locked(source, 0, out);
         return true;
     }
     return false;
 }
 
-// Lock-free when the queue is empty.
+// The newest queued job of 'awaited', from the highest priority lane that has one, LOW included. Newest first
+// because a waiter normally queued its children just before it waited, so they sit at the tail and the search
+// and the removal are short. The scan is linear in the lane length under the queue lock; it runs only for a
+// waiter past the help-depth limit, or for a thread outside the pool once every lane above LOW is empty.
+bool job_system::state::pop_awaited_locked(job_block &out, const detail::job_counter &awaited) {
+    for (usize index = 0; index < JOB_PRIORITY_COUNT; ++index) {
+        lane &source = mLanes[index];
+        for (usize offset = source.count; offset > 0; --offset) {
+            const job_block *block = source.slots[(source.head + offset - 1) % source.slots.size()];
+            if (block->counter == &awaited) {
+                take_locked(source, offset - 1, out);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Removes the job 'offset' places behind the head of 'source' and moves it into 'out'. The jobs behind it
+// move up one place, so the lane keeps its order.
+void job_system::state::take_locked(lane &source, usize offset, job_block &out) {
+    const usize capacity = source.slots.size();
+    job_block *block = source.slots[(source.head + offset) % capacity];
+    if (offset == 0) {
+        source.head = (source.head + 1) % capacity;
+    } else {
+        for (usize index = offset; index + 1 < source.count; ++index) {
+            source.slots[(source.head + index) % capacity] = source.slots[(source.head + index + 1) % capacity];
+        }
+    }
+    --source.count;
+    mQueuedCount.fetch_sub(1, std::memory_order_seq_cst);
+
+    out = std::move(*block);
+    release_block_locked(block);
+}
+
+// Any job, LOW included (workers, wait_idle() and stop()'s drain). Lock-free when the queue is empty.
 bool job_system::state::try_pop(job_block &out) {
     if (mQueuedCount.load(std::memory_order_acquire) == 0) {
         return false;
     }
     const std::scoped_lock lock(mQueueLock);
-    return pop_locked(out);
+    return pop_locked(out, true);
+}
+
+// A job wait() may run (see wait()). Lock-free when the queue is empty.
+bool job_system::state::try_pop_for_wait(
+  job_block &out,
+  const detail::job_counter &awaited,
+  bool includeLow,
+  bool awaitedOnly
+) {
+    if (mQueuedCount.load(std::memory_order_seq_cst) == 0) {
+        return false;
+    }
+    const std::scoped_lock lock(mQueueLock);
+    if (awaitedOnly) {
+        return pop_awaited_locked(out, awaited);
+    }
+    if (pop_locked(out, includeLow)) {
+        return true;
+    }
+    // Every lane above LOW is empty here, so this searches only LOW, for the jobs this thread waits for.
+    return !includeLow && pop_awaited_locked(out, awaited);
 }
 
 // Called after the lock is released.
@@ -1006,6 +1125,10 @@ void job_system::state::execute(job_block &job, bool helping) {
     frame.system = this;
     frame.parent = sInnermostFrame;
     sInnermostFrame = &frame;
+    if (helping) {
+        ++sHelpDepth;
+        raise_to(my_stats().maxHelpDepth, sHelpDepth);
+    }
 
     if (job.kind == job_kind::FUNCTION) {
         job.function();
@@ -1016,6 +1139,9 @@ void job_system::state::execute(job_block &job, bool helping) {
         job.invoke(job.context, job.begin, job.end);
     }
     sInnermostFrame = frame.parent;
+    if (helping) {
+        --sHelpDepth;
+    }
 
     thread_stats &stats = my_stats();
     stats.executed.fetch_add(1, std::memory_order_relaxed);
@@ -1064,7 +1190,7 @@ bool job_system::state::next_job(job_block &out) {
 
     std::unique_lock lock(mQueueLock);
     while (true) {
-        if (pop_locked(out)) {
+        if (pop_locked(out, true)) {
             return true;
         }
         if (mStopRequested) {

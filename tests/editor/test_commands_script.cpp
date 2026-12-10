@@ -4,6 +4,7 @@
 
 #include "conjure/testing/temp_directory.h"
 
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
@@ -15,10 +16,12 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <filesystem>
 #include <format>
@@ -27,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -558,6 +562,63 @@ TEST_SUITE("editor/commands_script") {
         CHECK(response.errorMessage.find(std::string(engine::required_dotnet_sdk_version())) != std::string::npos);
         CHECK(response.errorMessage.find(engine::dotnet_sdk_download_page()) != std::string::npos);
         CHECK_FALSE(editor.context().script_compile_pending());
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("regression - code sweep F134 script.compile builds and probes the SDK with every worker busy") {
+        // The build and the SDK probe run dotnet, which blocks for seconds, so they run on dedicated threads, never
+        // on a worker. Every worker is held in a gate for the whole request: a build or probe queued as a LOW job
+        // would never run (the main thread's waits take no LOW job they do not wait for), and the request would
+        // time out instead of answering. conjure_process_child stands in for a dotnet without an SDK: its build
+        // fails with no compiler error, which starts the probe, and the probe's --version exits with 2.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Compiled"}}));
+        editor.context().set_dotnet_executable(CONJURE_EDITOR_TEST_PROCESS_CHILD);
+        core::jobs::job_system *jobs = editor.context().engine_context().jobs;
+        REQUIRE(jobs != nullptr);
+        REQUIRE(jobs->is_running());
+        editor.context().dispatcher().set_async_timeout_seconds(20.0);
+
+        struct worker_gates {
+            core::jobs::job_system *jobs = nullptr;
+            std::atomic<bool> open = false;
+            std::atomic<u32> entered = 0;
+            std::vector<core::jobs::job_handle> handles = {};
+
+            // Opened on every way out, so the editor's shutdown never waits on a held worker.
+            ~worker_gates() {
+                open.store(true, std::memory_order_release);
+                for (const core::jobs::job_handle &handle : handles) {
+                    jobs->wait(handle);
+                }
+            }
+        };
+        worker_gates gates = {};
+        gates.jobs = jobs;
+        const u32 workers = jobs->worker_count();
+        for (u32 index = 0; index < workers; ++index) {
+            gates.handles.push_back(jobs->schedule([&gates] {
+                gates.entered.fetch_add(1, std::memory_order_acq_rel);
+                while (!gates.open.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+            }));
+        }
+        // No frame runs until every worker holds a gate: a frame's wait could otherwise take a queued gate itself.
+        const bool held = editor_test::step_until([] { std::this_thread::yield(); }, [&gates, workers] {
+            return gates.entered.load(std::memory_order_acquire) == workers;
+        });
+        if (!held) {
+            gates.open.store(true, std::memory_order_release);
+        }
+        REQUIRE(held);
+
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_FALSE(response.ok);
+        CAPTURE(response.errorMessage);
+        CHECK(response.errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK(response.errorMessage.find("--version' exited with 2") != std::string::npos);
     }
 #endif
 

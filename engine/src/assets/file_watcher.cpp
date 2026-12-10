@@ -89,8 +89,10 @@ core::result<void> polling_file_watcher::snapshot() {
 void polling_file_watcher::poll(std::vector<file_change> &outChanges) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "polling_file_watcher::poll is main-thread only");
 
-    // A pass runs on a job; its stat table is applied here, on the main thread, where the
-    // snapshot and the debounce tables live.
+    // A pass runs on a LOW job; its stat table is applied here, on the main thread, where the
+    // snapshot and the debounce tables live. LOW because a pass stats every file under the roots,
+    // which can take long: a main-thread wait (a frame's stage fence) never runs a LOW job it does
+    // not wait for, so the pass cannot land inside a frame (code sweep F134).
     if (mPass.is_valid() && mPass.is_complete()) {
         mPass.reset();
     }
@@ -128,7 +130,7 @@ void polling_file_watcher::poll(std::vector<file_change> &outChanges) {
             if (recovered) {
                 CONJURE_LOG_INFO(LOG_ASSETS, "file watcher pass succeeded again");
             }
-        });
+        }, core::jobs::job_priority::LOW);
         if (mPass.is_complete()) {
             mPass.reset();   // inline job systems finish before schedule() returns
         }

@@ -6,12 +6,15 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 
 #include <algorithm>
+#include <memory>
 #include <optional>
+#include <stop_token>
 #include <utility>
 
 using namespace conjure;
@@ -193,7 +196,14 @@ void managed_build_runner::build(const build_request &request, std::function<voi
         work();
         return;
     }
-    mJob = mJobs->schedule(std::move(work), core::jobs::job_priority::LOW);
+    // A dedicated thread, not a job: dotnet runs for seconds and would hold a worker that long (code sweep F134).
+    // The previous build's thread has finished (is_building() was false), so replacing it joins at once.
+    mThread = std::make_unique<core::jobs::dedicated_thread>(
+      "dotnet-build",
+      [work = std::move(work)](std::stop_token) mutable {
+          work();
+      }
+    );
 }
 
 bool managed_build_runner::is_building() const noexcept {
@@ -201,9 +211,9 @@ bool managed_build_runner::is_building() const noexcept {
 }
 
 void managed_build_runner::wait() {
-    if (mJobs != nullptr && mJob.is_valid()) {
-        mJobs->wait(mJob);
-        mJob.reset();
+    if (mThread != nullptr) {
+        mThread->join();
+        mThread.reset();
     }
 }
 

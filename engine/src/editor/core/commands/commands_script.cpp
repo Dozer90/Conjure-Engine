@@ -4,7 +4,7 @@
 
 #include "conjure/editor/log_category.h"
 
-#include "conjure/core/jobs/job_handle.h"
+#include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/platform_detect.h"
@@ -33,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <sstream>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -536,10 +537,11 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// Owns the build runner until the report arrived on the main thread, then answers the reply. A build that
-        /// failed the way one without a usable SDK fails (suggests_missing_sdk) first asks dotnet for its SDK on a job
-        /// (find_dotnet_sdk), so the main thread never waits for dotnet. The probe runs where the build ran (the
-        /// scripts root, build_request::workingDirectory), so both read the same global.json and name the same SDK;
-        /// a probe run elsewhere could find a usable SDK the build could not use. The busy token it holds keeps
+        /// failed the way one without a usable SDK fails (suggests_missing_sdk) first asks dotnet for its SDK on a
+        /// dedicated thread (find_dotnet_sdk), so the main thread never waits for dotnet and no worker is held by it.
+        /// The probe runs where the build ran (the scripts root, build_request::workingDirectory), so both read the
+        /// same global.json and name the same SDK; a probe run elsewhere could find a usable SDK the build could not
+        /// use. The busy token it holds keeps
         /// editor_context::script_compile_pending() true for exactly its lifetime (the runner's destructor waits for
         /// the build and the task's for the probe, so neither outlives the token).
         /// </summary>
@@ -553,9 +555,9 @@ namespace conjure::editor::support {
                 std::string mConfiguration = "";
                 std::filesystem::path mWorkingDirectory = {};    // where dotnet build ran, and where the probe runs
                 async_reply mReply = {};
-                core::jobs::job_system *mJobs = nullptr;    // runs the SDK probe; nullptr runs it inline
+                core::jobs::job_system *mJobs = nullptr;    // running: the probe gets a thread; else it runs inline
                 std::shared_ptr<probe_slot> mProbe = std::make_shared<probe_slot>();
-                core::jobs::job_handle mProbeJob = {};
+                std::unique_ptr<core::jobs::dedicated_thread> mProbeThread{};
                 bool mProbeStarted = false;
                 bool mReleased = false;
 
@@ -648,8 +650,10 @@ namespace conjure::editor::support {
 
             private:
                 /// <summary>
-                /// Runs find_dotnet_sdk() on a job (inline without a running job system); its result reaches mProbe
-                /// on the main thread at the next drain of the main-thread queue, as the build report does.
+                /// Runs find_dotnet_sdk() on a dedicated thread (inline without a running job system): it runs dotnet,
+                /// which blocks for up to SDK_PROBE_TIMEOUT_SECONDS and so must not hold a worker (code sweep F134).
+                /// Its result reaches mProbe on the main thread at the next drain of the main-thread queue, as the
+                /// build report does.
                 /// </summary>
                 void start_probe() {
                     mProbeStarted = true;
@@ -667,13 +671,18 @@ namespace conjure::editor::support {
                         work();
                         return;
                     }
-                    mProbeJob = mJobs->schedule(std::move(work), core::jobs::job_priority::LOW);
+                    mProbeThread = std::make_unique<core::jobs::dedicated_thread>(
+                      "dotnet-probe",
+                      [work = std::move(work)](std::stop_token) {
+                          work();
+                      }
+                    );
                 }
 
                 void wait_for_probe() {
-                    if (mJobs != nullptr && mProbeJob.is_valid()) {
-                        mJobs->wait(mProbeJob);
-                        mProbeJob.reset();
+                    if (mProbeThread != nullptr) {
+                        mProbeThread->join();
+                        mProbeThread.reset();
                     }
                 }
 

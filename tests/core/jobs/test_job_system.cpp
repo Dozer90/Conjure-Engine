@@ -101,6 +101,7 @@ TEST_SUITE("core/job_system") {
         CHECK(stats.queuedNow == 0);
         CHECK(stats.poolGrowths == 0);
         CHECK(stats.poolCapacity == 0);
+        CHECK(stats.maxHelpDepth == 0);
     }
 
     TEST_CASE("job_system - start returns with its workers running: the first dispatch allocates nothing [parallel]") {
@@ -1006,6 +1007,267 @@ TEST_SUITE("core/job_system") {
         CHECK(ran.load() == 5);
         CHECK(handle.is_complete());
         fixture->wait(blockerHandle);
+    }
+
+    /*-----------------------------------------------------------------------*/
+    // Helping bounds: the help-depth limit (code sweep F005) and LOW jobs outside the pool (F134)
+
+    TEST_CASE("regression - code sweep F005 8000 schedule-and-wait jobs stay within the help-depth limit [parallel]") {
+        CONJURE_JOBS_WORKER_SUBCASES(workers);
+        testing::scoped_job_system fixture(workers);
+        job_system &system = fixture.system();
+        constexpr usize PARENT_COUNT = 8000;
+        std::atomic<usize> children = 0;
+
+        // Every waiting parent may help with the next parent at the queue head, which used to nest one level
+        // deeper each time with nothing to stop it.
+        for (usize index = 0; index < PARENT_COUNT; ++index) {
+            static_cast<void>(system.schedule([&system, &children] {
+                const job_handle child = system.schedule([&children] {
+                    children.fetch_add(1, std::memory_order_relaxed);
+                });
+                system.wait(child);
+            }));
+        }
+        system.wait_idle();
+
+        CHECK(children.load() == PARENT_COUNT);
+        const job_system_stats stats = system.stats();
+        CHECK(stats.executed == 2 * PARENT_COUNT);
+        // A parent at the limit runs only its own child, one level deeper.
+        CHECK(stats.maxHelpDepth <= JOB_HELP_DEPTH_LIMIT + 1);
+        if (workers == 0) {
+            CHECK(stats.maxHelpDepth == 0);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F005 a wait at the help-depth limit runs only the jobs it waits for") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle blockerHandle = system.schedule(blocker.job());
+        REQUIRE(testing::spin_until([&blocker] { return blocker.entered.load(); }));
+
+        // Each parent queues a leaf at the tail and waits for it. The worker sits in the gate, so this thread
+        // does all the helping, and the queue head is always the next parent: below the limit a parent's wait
+        // takes that unrelated parent and nests one level deeper; at the limit it has to take its own leaf.
+        constexpr usize PARENT_COUNT = 3 * JOB_HELP_DEPTH_LIMIT;
+        std::atomic<usize> leaves = 0;
+        std::vector<job_handle> parents = {};
+        parents.reserve(PARENT_COUNT);
+        for (usize index = 0; index < PARENT_COUNT; ++index) {
+            parents.push_back(system.schedule([&system, &leaves] {
+                const job_handle leaf = system.schedule([&leaves] {
+                    leaves.fetch_add(1, std::memory_order_relaxed);
+                });
+                system.wait(leaf);
+            }));
+        }
+        for (const job_handle &parent : parents) {
+            system.wait(parent);
+        }
+
+        CHECK(leaves.load() == PARENT_COUNT);
+        // JOB_HELP_DEPTH_LIMIT parents nested through unrelated work; the one at the limit added only its leaf.
+        CHECK(system.stats().maxHelpDepth == JOB_HELP_DEPTH_LIMIT + 1);
+
+        blocker.open.store(true, std::memory_order_release);
+        system.wait(blockerHandle);
+    }
+
+    TEST_CASE("regression - code sweep F005 a nested parallel_for completes within the help-depth limit [parallel]") {
+        CONJURE_JOBS_WORKER_SUBCASES(workers);
+        testing::scoped_job_system fixture(workers);
+        job_system &system = fixture.system();
+        constexpr usize OUTER_COUNT = 64;
+        constexpr usize INNER_COUNT = 64;
+        std::atomic<usize> visited = 0;
+
+        const std::function<void(usize, usize)> inner = [&visited](usize begin, usize end) {
+            visited.fetch_add(end - begin, std::memory_order_relaxed);
+        };
+        system.parallel_for(OUTER_COUNT, 1, [&system, &inner](usize begin, usize end) {
+            for (usize index = begin; index < end; ++index) {
+                system.parallel_for(INNER_COUNT, 1, inner);
+            }
+        });
+
+        CHECK(visited.load() == OUTER_COUNT * INNER_COUNT);
+        CHECK(system.stats().maxHelpDepth <= JOB_HELP_DEPTH_LIMIT + 1);
+    }
+
+    TEST_CASE("regression - code sweep F134 a wait outside the pool leaves unrelated LOW jobs to the workers") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle held = system.schedule(blocker.job());
+        REQUIRE(testing::spin_until([&blocker] { return blocker.entered.load(); }));
+
+        std::atomic<u32> lowThreadIndex = 99;
+        const job_handle low = system.schedule([&lowThreadIndex] {
+            lowThreadIndex.store(job_system::thread_index());
+        }, job_priority::LOW);
+
+        // The opener lets the worker go once this thread is about to wait. However far that wait has got by
+        // then, it may not take the LOW job, which it does not wait for, so the worker runs it after the gate.
+        // This thread then only watches the LOW job: waiting for it would let this thread run it.
+        std::atomic<bool> waiting = false;
+        dedicated_thread opener("opener", [&waiting, &blocker](std::stop_token) {
+            while (!waiting.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            for (int step = 0; step < 1000; ++step) {
+                std::this_thread::yield();
+            }
+            blocker.open.store(true, std::memory_order_release);
+        });
+        waiting.store(true, std::memory_order_release);
+        system.wait(held);
+        CHECK(testing::spin_until([&low] { return low.is_complete(); }));
+        opener.join();
+
+        CHECK(low.is_complete());
+        CHECK(lowThreadIndex.load() == 1);
+        CHECK(system.stats().helped == 0);
+    }
+
+    TEST_CASE("regression - code sweep F134 a worker waiting inside a LOW job runs its LOW child") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        std::atomic<u32> childThreadIndex = 99;
+
+        // This thread only watches the parent, so the worker takes it and helps with the child itself.
+        const job_handle parent = system.schedule([&system, &childThreadIndex] {
+            const job_handle child = system.schedule([&childThreadIndex] {
+                childThreadIndex.store(job_system::thread_index());
+            }, job_priority::LOW);
+            system.wait(child);
+        }, job_priority::LOW);
+        REQUIRE(testing::spin_until([&parent] { return parent.is_complete(); }));
+
+        CHECK(parent.is_complete());
+        CHECK(childThreadIndex.load() == 1);
+        CHECK(system.stats().helped == 1);
+    }
+
+    TEST_CASE("regression - code sweep F134 a wait outside the pool runs the LOW job it waits for") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle held = system.schedule(blocker.job());
+        REQUIRE(testing::spin_until([&blocker] { return blocker.entered.load(); }));
+
+        // The worker sits in the gate, so the LOW job finishes only if this thread runs it. Should this thread
+        // refuse it, the watchdog opens the gate after the timeout, so the case fails instead of hanging.
+        std::atomic<bool> finished = false;
+        dedicated_thread watchdog("watchdog", [&finished, &blocker](std::stop_token) {
+            static_cast<void>(testing::spin_until([&finished] { return finished.load(std::memory_order_acquire); }));
+            blocker.open.store(true, std::memory_order_release);
+        });
+        std::atomic<u32> lowThreadIndex = 99;
+        const job_handle low = system.schedule([&lowThreadIndex] {
+            lowThreadIndex.store(job_system::thread_index());
+        }, job_priority::LOW);
+        system.wait(low);
+        finished.store(true, std::memory_order_release);
+        watchdog.join();
+        system.wait(held);
+
+        CHECK(lowThreadIndex.load() == 0);
+        CHECK(system.stats().helped == 1);
+    }
+
+    TEST_CASE(
+      "regression - code sweep F005 F134 an outside thread runs the LOW job it waits for while the worker is past "
+      "the limit"
+    ) {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        std::atomic<bool> chainStarted = false;
+        std::atomic<bool> middleStarted = false;
+        std::atomic<bool> middleStartedInTime = true;
+        std::atomic<u32> lowThreadIndex = 99;
+
+        // A chain of LOW jobs, each waiting for the next, puts the worker JOB_HELP_DEPTH_LIMIT helped jobs deep;
+        // this thread may take none of them. The innermost queues a NORMAL 'middle' job and holds back until
+        // this thread has taken it, then waits for it: past the limit, it may take only the middle job. The
+        // middle job waits for a LOW child, which only this thread can now run: it waits for that child.
+        std::function<void(u32)> link = {};
+        link = [&](u32 depth) {
+            if (depth == 0) {
+                chainStarted.store(true, std::memory_order_release);
+            }
+            if (depth < JOB_HELP_DEPTH_LIMIT) {
+                const job_handle next = system.schedule([&link, depth] {
+                    link(depth + 1);
+                }, job_priority::LOW);
+                system.wait(next);
+                return;
+            }
+            const job_handle middle = system.schedule([&] {
+                middleStarted.store(true, std::memory_order_release);
+                const job_handle low = system.schedule([&lowThreadIndex] {
+                    lowThreadIndex.store(job_system::thread_index());
+                }, job_priority::LOW);
+                system.wait(low);
+            });
+            middleStartedInTime.store(testing::spin_until([&middleStarted] {
+                return middleStarted.load(std::memory_order_acquire);
+            }));
+            system.wait(middle);
+        };
+
+        // On a deadlock the watchdog drains the queue through wait_idle() (which takes LOW jobs anywhere), so
+        // the case fails instead of hanging.
+        std::atomic<bool> finished = false;
+        std::atomic<bool> deadlocked = false;
+        dedicated_thread watchdog("watchdog", [&system, &finished, &deadlocked](std::stop_token) {
+            if (!testing::spin_until([&finished] { return finished.load(std::memory_order_acquire); })) {
+                deadlocked.store(true);
+                system.wait_idle();
+            }
+        });
+
+        const job_handle root = system.schedule([&link] {
+            link(0);
+        }, job_priority::LOW);
+        REQUIRE(testing::spin_until([&chainStarted] { return chainStarted.load(std::memory_order_acquire); }));
+        system.wait(root);
+        finished.store(true, std::memory_order_release);
+        watchdog.join();
+
+        CHECK_FALSE(deadlocked.load());
+        CHECK(middleStartedInTime.load());
+        CHECK(lowThreadIndex.load() == 0);
+        // The worker's chain: JOB_HELP_DEPTH_LIMIT helped jobs below the one it took from the queue.
+        CHECK(system.stats().maxHelpDepth == JOB_HELP_DEPTH_LIMIT);
+    }
+
+    TEST_CASE("regression - code sweep F134 wait_idle runs LOW jobs on a thread outside the pool") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle held = system.schedule(blocker.job());
+        REQUIRE(testing::spin_until([&blocker] { return blocker.entered.load(); }));
+
+        constexpr usize LOW_COUNT = 8;
+        std::atomic<usize> ranHere = 0;
+        for (usize index = 0; index < LOW_COUNT; ++index) {
+            static_cast<void>(system.schedule([&ranHere] {
+                if (job_system::thread_index() == 0) {
+                    ranHere.fetch_add(1);
+                }
+            }, job_priority::LOW));
+        }
+        // The worker sits in the gate until the last LOW job opens it, so wait_idle() must drain them all here.
+        static_cast<void>(system.schedule([&blocker] {
+            blocker.open.store(true, std::memory_order_release);
+        }, job_priority::LOW));
+        system.wait_idle();
+
+        CHECK(ranHere.load() == LOW_COUNT);
+        CHECK(held.is_complete());
+        CHECK(system.stats().queuedNow == 0);
     }
 
     /*-----------------------------------------------------------------------*/

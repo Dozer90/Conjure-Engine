@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scripting/managed_build.h` |
 | API ↗ | [Hosting, the native API and hot reload](../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../api/scripting/index.md) |
 
-<p>Building managed projects at runtime. <code><a href="managed-build/managed-build-runner.html">managed_build_runner</a></code> spawns <code>dotnet build</code> through <code><a href="../core/process/process.html">core::process</a></code> on a job, parses the MSBuild diagnostics and posts the report to the main thread with <code>core::jobs::post_to_main_thread</code>; the caller drains that queue (the engine does so before <code>FRAME_BEGIN</code>) and the editor shows the diagnostics. Lives here so <code>conjure_editor</code> --headless can rebuild too.</p>
+<p>Building managed projects at runtime. <code><a href="managed-build/managed-build-runner.html">managed_build_runner</a></code> spawns <code>dotnet build</code> through <code><a href="../core/process/process.html">core::process</a></code> on a dedicated thread, parses the MSBuild diagnostics and posts the report to the main thread with <code>core::jobs::post_to_main_thread</code>; the caller drains that queue (the engine does so before <code>FRAME_BEGIN</code>) and the editor shows the diagnostics. Lives here so <code>conjure_editor</code> --headless can rebuild too.</p>
 
 ## Structs
 
@@ -27,6 +27,14 @@ kind: header
 | File | Description |
 |---|---|
 | [`managed_build_runner`](managed-build/managed-build-runner.md) |  |
+
+## Forward Declarations
+
+### `jobs::dedicated_thread` {#symbol-jobs-dedicated-thread}
+
+```cpp
+class dedicated_thread;
+```
 
 ## Functions
 

@@ -12,7 +12,13 @@
 namespace conjure::core::jobs {
 
     /// <summary>
-    /// Scheduling lane. Workers always take the highest priority job available.
+    /// Scheduling lane. Workers always take the highest priority job available. LOW is for long or
+    /// blocking work that must never stall a frame: a thread outside the pool (the main thread, a
+    /// dedicated thread, a worker of another system) never runs a LOW job it does not wait for while it
+    /// waits in wait() or parallel_for(), so it cannot be caught in an unrelated one; it still runs the
+    /// queued LOW jobs of the handle or fence it waits for. The workers, wait_idle() and stop() run every
+    /// LOW job, so none is starved. Work that blocks for seconds (a process, a network call) belongs on a
+    /// dedicated_thread, not on a worker.
     /// </summary>
     enum class job_priority : u8 {
         HIGH = 0,
@@ -36,6 +42,18 @@ namespace conjure::core::jobs {
     /// exhausting memory.
     /// </summary>
     inline constexpr usize MAX_QUEUED_JOBS = usize{1} << 20;
+
+    /// <summary>
+    /// How deep a thread nests jobs it runs while it waits before its waits stop taking unrelated work.
+    /// A wait() entered with this many helped jobs already on the calling thread's stack runs only the
+    /// queued jobs of the handle or fence it waits for, newest first and from every lane, so helping can
+    /// never nest without bound. Neither this bound nor the LOW rule ever keeps a waiter from the queued
+    /// jobs it waits for, so every queued job has a thread that may run it: the one waiting for it, or a
+    /// free worker. A helped
+    /// job therefore sits at most this deep plus the nesting the program itself builds (a job waiting
+    /// for a child that waits for its own child), which job_system_stats::maxHelpDepth reports.
+    /// </summary>
+    inline constexpr u32 JOB_HELP_DEPTH_LIMIT = 16;
 
     /// <summary>
     /// Configuration passed to job_system::start().
@@ -62,6 +80,7 @@ namespace conjure::core::jobs {
         usize queuedNow = 0;          // jobs queued at the time of the snapshot
         u32 poolGrowths = 0;          // times the job block pool had to allocate after start()
         usize poolCapacity = 0;       // job blocks owned by the pool
+        u32 maxHelpDepth = 0;         // most helped jobs ever nested on one thread's stack (JOB_HELP_DEPTH_LIMIT)
     };
 
     namespace detail {
@@ -76,8 +95,10 @@ namespace conjure::core::jobs {
     /// Thread pool with a shared, priority-laned job queue. Jobs are std::function objects; a
     /// system started with zero workers (or one that is not running) executes everything inline on
     /// the calling thread, which keeps every caller deterministic and headless-testable. wait()
-    /// executes queued jobs on the waiting thread, so waiting from inside a job never deadlocks.
-    /// Not copyable or movable: workers hold the address of the system.
+    /// executes queued jobs on the waiting thread, so waiting from inside a job never deadlocks; it
+    /// takes no LOW job it does not wait for on a thread outside the pool and, past
+    /// JOB_HELP_DEPTH_LIMIT nested helped jobs, only the jobs it waits for. Not copyable or movable:
+    /// workers hold the address of the system.
     /// </summary>
     class CONJURE_API job_system {
         private:
@@ -160,19 +181,22 @@ namespace conjure::core::jobs {
 
             /// <summary>
             /// Blocks until the handle is complete. While waiting the caller executes queued jobs,
-            /// so this is safe from inside a job and from a worker. Returns immediately for an
-            /// invalid or complete handle.
+            /// so this is safe from inside a job and from a worker. A thread outside the pool skips
+            /// the LOW jobs of other handles (job_priority), and a thread already JOB_HELP_DEPTH_LIMIT
+            /// helped jobs deep runs only this handle's queued jobs. Neither rule skips this handle's own
+            /// queued jobs. Returns immediately for an invalid or complete handle.
             /// </summary>
             void wait(const job_handle &handle);
 
             /// <summary>
             /// Blocks until every job scheduled on the fence has run, helping with queued jobs
-            /// meanwhile like wait(handle). Returns immediately for a complete fence.
+            /// meanwhile under the rules of wait(handle). Returns immediately for a complete fence.
             /// </summary>
             void wait(const job_fence &fence);
 
             /// <summary>
-            /// Blocks until no job is queued or running, helping with queued jobs meanwhile. From
+            /// Blocks until no job is queued or running, helping with queued jobs of every priority
+            /// meanwhile (LOW included, on any thread, and with no depth limit: it waits for all of them). From
             /// inside a job it cannot wait for the jobs the calling thread is itself executing, nor
             /// for jobs that are themselves blocked in wait_idle() (two such jobs would wait for each
             /// other forever); it returns once every other job has finished. Only a call made outside
@@ -186,6 +210,7 @@ namespace conjure::core::jobs {
             /// finished. Runs the whole range inline when there are no workers or count <= grain.
             /// The body is referenced, not copied, and the dispatch does not allocate once the
             /// block pool has warmed up. Nesting from inside a job or another parallel_for is fine.
+            /// The caller waits for the ranges under the rules of wait(handle).
             /// </summary>
             void parallel_for(usize count, usize grain, const std::function<void(usize begin, usize end)> &body);
 

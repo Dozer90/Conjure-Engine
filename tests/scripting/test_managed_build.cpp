@@ -403,7 +403,7 @@ TEST_SUITE("scripting/managed_build") {
         CHECK(logs.count(core::log_level::WARN) == 1);
     }
 
-    TEST_CASE("managed_build_runner - builds run on a job when a job system is given") {
+    TEST_CASE("regression - code sweep F134 builds run on a dedicated thread, not a job, when a job system is given") {
         log_capture logs = {};
         core::jobs::job_system jobs = {};
         core::jobs::job_system_desc desc = {};
@@ -420,7 +420,16 @@ TEST_SUITE("scripting/managed_build") {
             CHECK_FALSE(runner.is_building());
             CHECK(core::jobs::drain_main_thread_queue() >= 1);
             CHECK(completed);
+
+            // A second build replaces the finished thread of the first.
+            runner.build("Game.csproj", "Debug", [](const build_report &) {});
+            runner.wait();
+            CHECK(core::jobs::drain_main_thread_queue() >= 1);
+            CHECK(runner.build_count() == 2);
         }
+        // A build blocks for seconds, so it never holds a worker or runs inside a wait() of the frame.
+        CHECK(jobs.stats().scheduled == 0);
+        CHECK(jobs.stats().executed == 0);
         jobs.stop();
     }
 }

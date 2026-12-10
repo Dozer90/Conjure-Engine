@@ -119,8 +119,9 @@ Everything is main-thread only: the CLR is started and every managed call is mad
 `core::jobs::is_main_thread()` names, and every native entry but `log_write` asserts on other threads and
 fails softly (0 / `-NOT_INITIALIZED`; the SDK throws `InvalidOperationException` before reaching native, so
 only a raw function pointer captured by a `Task` gets that far). `managed_build_runner` is the one
-exception: the build process runs on a job and its report is posted with
-`core::jobs::post_to_main_thread`, so the caller drains that queue. The frame block is written by native
+exception: the build process runs on a dedicated thread named "dotnet-build", never on a job worker, joined by
+`wait()` and the destructor, and its report is posted with `core::jobs::post_to_main_thread`, so the caller drains
+that queue. The frame block is written by native
 before each phase and read by managed during it.
 
 ## Destruction order
