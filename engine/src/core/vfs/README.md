@@ -167,6 +167,15 @@ Windows: a file another program holds open without sharing deletion is not repla
   backends that store them (`route_to_storage`), because a nested table hides its backends behind
   URIs; it then decides "same backend" by identity, not by scheme, so such a rename is a real
   rename and a file renamed onto itself through two routes is never copied and removed.
+  Identity alone misses two native_file_system objects whose roots nest, as the engine mounts project:// at the
+  project and assets:// at its assets folder (A4-1: copy-and-remove there deleted the file renamed onto its other
+  name). After the escape, read-only, root and destination-name checks, `rename` places one native root under the
+  other (`root_offset_below`: lexically, then by `std::filesystem::equivalent` up the inner root's ancestors) and
+  hands such a pair to one `rename` on the outer backend, with both paths relative to its root; if that rename fails
+  with IO_FAILURE (a link onto another volume) it falls back to the copy. Native roots that do not nest but meet on
+  disk still copy, except onto the source's own directory entry (equivalent files in equivalent directories under
+  one listed name, `is_same_native_entry`): that is `UNSUPPORTED` and nothing changes. A hard link or file link of
+  the source is replaced by the copy like any other file.
 - The cross-backend `rename` keeps the base contract and checks it, against those storing
   backends, before copying and in the order of a backend's own `rename`, so one call gives one code
   whichever route it takes: an escape at either end, then a read-only backend at either end

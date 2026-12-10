@@ -7,10 +7,12 @@
 
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/core/vfs/mount_table.h"
 #include "conjure/core/vfs/native_file_system.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -19,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -597,6 +600,196 @@ TEST_SUITE("core/mount_table") {
         REQUIRE(table.rename("a://dir", "b://c://renamed"));
         CHECK_FALSE(shared->exists("dir"));
         CHECK(shared->read_text_file("renamed/inner.txt").value() == "inner");
+    }
+
+    TEST_CASE("mount_table - rename between overlapping native mounts moves the file and keeps it") {
+        // project:// at the project and assets:// at its assets folder, as the engine mounts an
+        // uncooked project: two backends, and every file of the second is a file of the first.
+        testing::temp_directory directory("core_vfs_overlap");
+        mount_table table = {};
+        REQUIRE(table.mount("project", std::make_shared<native_file_system>(directory.path())));
+        REQUIRE(table.mount("assets", std::make_shared<native_file_system>(directory.path() / "assets")));
+        REQUIRE(table.write_file("project://assets/hero.png", to_bytes("hero")));
+
+        // Both URIs name one file, so renaming one onto the other keeps it, in either direction.
+        REQUIRE(table.rename("project://assets/hero.png", "assets://hero.png"));
+        CHECK(table.read_text_file("assets://hero.png").value() == "hero");
+        REQUIRE(table.rename("assets://hero.png", "project://assets/hero.png"));
+        CHECK(table.read_text_file("project://assets/hero.png").value() == "hero");
+
+        // A move to a new name inside the assets folder, then out of it to the project root.
+        REQUIRE(table.create_directories("assets://sprites"));
+        REQUIRE(table.rename("project://assets/hero.png", "assets://sprites/hero.png"));
+        CHECK_FALSE(std::filesystem::exists(directory.path() / "assets" / "hero.png"));
+        CHECK(table.read_text_file("project://assets/sprites/hero.png").value() == "hero");
+        REQUIRE(table.rename("assets://sprites/hero.png", "project://hero.png"));
+        CHECK_FALSE(table.exists("assets://sprites/hero.png"));
+        CHECK(table.read_text_file("project://hero.png").value() == "hero");
+
+        // One storage, so a directory moves as it does within one backend, but never into itself,
+        // and the root of either mount is still refused.
+        REQUIRE(table.write_file("assets://sprites/tree.png", to_bytes("tree")));
+        REQUIRE(table.rename("assets://sprites", "project://sprites"));
+        CHECK_FALSE(table.exists("assets://sprites"));
+        CHECK(table.read_text_file("project://sprites/tree.png").value() == "tree");
+        CHECK(code_of(table.rename("project://assets", "assets://inside")) == error_code::INVALID_ARGUMENT);
+        CHECK(code_of(table.rename("assets://", "project://moved")) == error_code::INVALID_ARGUMENT);
+        CHECK(table.stat("project://assets").value().isDirectory);
+        CHECK_FALSE(table.exists("project://moved"));
+    }
+
+    TEST_CASE("mount_table - a rename onto the same file through another mount is a no-op") {
+        // Two backends over one directory, and a third over a folder inside it behind a nested table.
+        testing::temp_directory directory("core_vfs_same_file");
+        mount_table table = {};
+        REQUIRE(table.mount("a", std::make_shared<native_file_system>(directory.path())));
+        REQUIRE(table.mount("b", std::make_shared<native_file_system>(directory.path())));
+        const std::shared_ptr<mount_table> nested = std::make_shared<mount_table>();
+        REQUIRE(nested->mount("assets", std::make_shared<native_file_system>(directory.path() / "assets")));
+        REQUIRE(table.mount("n", nested));
+        REQUIRE(table.write_file("a://x.txt", to_bytes("x")));
+        REQUIRE(table.write_file("a://assets/y.txt", to_bytes("y")));
+
+        REQUIRE(table.rename("a://x.txt", "b://x.txt"));
+        REQUIRE(table.rename("b://x.txt", "a://x.txt"));
+        REQUIRE(table.rename("n://assets://y.txt", "b://assets/y.txt"));
+        REQUIRE(table.rename("a://assets/y.txt", "n://assets://y.txt"));
+
+        CHECK(table.read_text_file("b://x.txt").value() == "x");
+        CHECK(table.read_text_file("n://assets://y.txt").value() == "y");
+        std::vector<std::string> paths = enumerate_all(table, "a://", enumerate_flags::RECURSIVE).value().paths;
+        std::sort(paths.begin(), paths.end());
+        CHECK(paths == std::vector<std::string>{"a://assets", "a://assets/y.txt", "a://x.txt"});
+    }
+
+    TEST_CASE("mount_table - a respelling between overlapping native mounts leaves one file under the new name") {
+        // On a case-insensitive volume "Hero.png" and "hero.png" are one file and the rename changes
+        // only its case; on a case-sensitive one they are two names and the file moves. Either way
+        // one file is left, under the new name.
+        testing::temp_directory directory("core_vfs_respell");
+        mount_table table = {};
+        REQUIRE(table.mount("project", std::make_shared<native_file_system>(directory.path())));
+        REQUIRE(table.mount("assets", std::make_shared<native_file_system>(directory.path() / "assets")));
+        REQUIRE(table.write_file("project://assets/Hero.png", to_bytes("hero")));
+
+        REQUIRE(table.rename("project://assets/Hero.png", "assets://hero.png"));
+
+        CHECK(enumerate_all(table, "assets://", enumerate_flags::RECURSIVE).value().paths
+              == std::vector<std::string>{"assets://hero.png"});
+        CHECK(table.read_text_file("assets://hero.png").value() == "hero");
+    }
+
+    TEST_CASE("mount_table - a copy between native mounts onto a hard link of its source moves the file") {
+        // The roots do not nest, but both names lead to one file on disk. They are two entries, so
+        // the atomic write replaces the destination's entry and removing the source leaves the copy.
+        testing::temp_directory directory("core_vfs_hard_link");
+        mount_table table = {};
+        REQUIRE(table.mount("left", std::make_shared<native_file_system>(directory.path() / "left")));
+        REQUIRE(table.mount("right", std::make_shared<native_file_system>(directory.path() / "right")));
+        REQUIRE(table.write_file("left://x.txt", to_bytes("x")));
+        REQUIRE(table.create_directories("right://"));
+        std::error_code code = {};
+        const std::filesystem::path source = directory.path() / "left" / "x.txt";
+        std::filesystem::create_hard_link(source, directory.path() / "right" / "x.txt", code);
+        REQUIRE_FALSE(code);
+
+        REQUIRE(table.rename("left://x.txt", "right://x.txt"));
+        CHECK_FALSE(table.exists("left://x.txt"));
+        CHECK(table.read_text_file("right://x.txt").value() == "x");
+    }
+
+    TEST_CASE(
+      "mount_table - a copy between native mounts onto the source's own entry through a link is UNSUPPORTED"
+    ) {
+        // The roots do not nest, but a directory link inside the right one leads into the left one,
+        // so right://linked/x.txt is the entry of left://x.txt itself: a copy onto it and the removal
+        // of the source would delete the file. Nothing is copied and nothing is removed.
+        testing::temp_directory directory("core_vfs_linked_entry");
+        mount_table table = {};
+        REQUIRE(table.mount("left", std::make_shared<native_file_system>(directory.path() / "left")));
+        REQUIRE(table.mount("right", std::make_shared<native_file_system>(directory.path() / "right")));
+        REQUIRE(table.write_file("left://x.txt", to_bytes("x")));
+        REQUIRE(table.create_directories("right://"));
+        std::error_code linkError = {};
+        const std::filesystem::path link = directory.path() / "right" / "linked";
+        std::filesystem::create_directory_symlink(directory.path() / "left", link, linkError);
+        if constexpr (CONJURE_PLATFORM_WINDOWS != 0) {
+            if (linkError) {
+                // Windows creates symbolic links only for administrators or in developer mode.
+                MESSAGE("this account cannot create a symbolic link (" << linkError.message()
+                                                                         << "): the case did not run");
+                return;
+            }
+        }
+        REQUIRE_FALSE(linkError);
+
+        CHECK(code_of(table.rename("left://x.txt", "right://linked/x.txt")) == error_code::UNSUPPORTED);
+        CHECK(table.read_text_file("left://x.txt").value() == "x");
+
+        // Another name behind the link is a plain copy across the two mounts.
+        REQUIRE(table.rename("left://x.txt", "right://linked/y.txt"));
+        CHECK_FALSE(table.exists("left://x.txt"));
+        CHECK(table.read_text_file("left://y.txt").value() == "x");
+    }
+
+    TEST_CASE("mount_table - a read-only inner mount refuses a rename between overlapping native mounts") {
+        // The outer backend would store both sides and is writable, but the read-only check comes
+        // first, so neither direction moves anything.
+        testing::temp_directory directory("core_vfs_overlap_read_only");
+        const std::shared_ptr<native_file_system> project = std::make_shared<native_file_system>(directory.path());
+        REQUIRE(project->write_file("a.png", to_bytes("outside")));
+        REQUIRE(project->write_file("assets/b.png", to_bytes("inside")));
+        mount_table table = {};
+        REQUIRE(table.mount("project", project));
+        REQUIRE(table.mount("assets", std::make_shared<native_file_system>(directory.path() / "assets", true)));
+
+        CHECK(code_of(table.rename("project://a.png", "assets://a.png")) == error_code::PERMISSION_DENIED);
+        CHECK(code_of(table.rename("assets://b.png", "project://b.png")) == error_code::PERMISSION_DENIED);
+
+        CHECK(table.read_text_file("project://a.png").value() == "outside");
+        CHECK(table.read_text_file("assets://b.png").value() == "inside");
+        CHECK_FALSE(table.exists("assets://a.png"));
+        CHECK_FALSE(table.exists("project://b.png"));
+    }
+
+    TEST_CASE("mount_table - an outer native root under another spelling still holds the inner one") {
+        // The outer root is spelled differently from the inner root's own path (another case on a
+        // case-insensitive volume, a directory link), so only std::filesystem::equivalent places the
+        // inner root inside it. A self-rename across the two mounts then keeps the file.
+        testing::temp_directory directory("core_vfs_respelled_root");
+        const std::filesystem::path project = directory.path() / "project";
+        REQUIRE(std::filesystem::create_directories(project / "assets"));
+
+        std::vector<std::filesystem::path> spellings = {};
+        if (std::filesystem::exists(directory.path() / "PROJECT")) {
+            spellings.push_back(directory.path() / "PROJECT");
+        }
+        std::error_code linkError = {};
+        std::filesystem::create_directory_symlink(project, directory.path() / "link", linkError);
+        if (!linkError) {
+            spellings.push_back(directory.path() / "link");
+        } else if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+            FAIL("cannot create a directory link: " << linkError.message());
+        }
+        if (spellings.empty()) {
+            MESSAGE("a case-sensitive volume and no symbolic links (" << linkError.message()
+                                                                    << "): the case did not run");
+            return;
+        }
+
+        for (const std::filesystem::path &spelling : spellings) {
+            CAPTURE(spelling.string());
+            mount_table table = {};
+            REQUIRE(table.mount("project", std::make_shared<native_file_system>(spelling)));
+            REQUIRE(table.mount("assets", std::make_shared<native_file_system>(project / "assets")));
+            REQUIRE(table.write_file("project://assets/hero.png", to_bytes("hero")));
+
+            REQUIRE(table.rename("project://assets/hero.png", "assets://hero.png"));
+            CHECK(table.read_text_file("assets://hero.png").value() == "hero");
+            REQUIRE(table.rename("assets://hero.png", "project://assets/hero.png"));
+            CHECK(table.read_text_file("project://assets/hero.png").value() == "hero");
+            REQUIRE(table.remove("assets://hero.png"));
+        }
     }
 
     TEST_CASE(

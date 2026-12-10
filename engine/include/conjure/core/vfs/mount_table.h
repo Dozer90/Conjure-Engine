@@ -87,16 +87,28 @@ namespace conjure::core::vfs {
 
             /// <summary>
             /// When both URIs lead to the same backend, directly or through nested mount tables, it
-            /// renames (so two schemes over one backend behave like one). Across backends a file is
-            /// copied and the source removed; a directory is UNSUPPORTED. The base contract's codes
-            /// still apply there, judged by the backends that store the two files and in the order
-            /// of a backend's own rename: PERMISSION_DENIED for an escape or a read-only backend at
-            /// either end, INVALID_ARGUMENT for the root of a backend at either end and for a name
-            /// at 'to' that is not portable, and only then the lookups: NOT_FOUND for a missing
-            /// 'from', ALREADY_EXISTS for a directory at 'to', NOT_FOUND when the parent of 'to' is
-            /// missing. All of it is checked before anything is copied. The copy is written
-            /// atomically. If the source cannot be removed afterwards, a copy that created a new
-            /// file is removed again, but a file it replaced is not restored.
+            /// renames (so two schemes over one backend behave like one). So does a pair of
+            /// native_file_system backends whose roots nest (project:// at a project and assets:// at
+            /// its assets folder, as the engine mounts them): once the escape, read-only, root and
+            /// name checks below pass at both ends, the call is one rename on the outer backend, so a
+            /// file renamed onto its own other name is kept, a respelling changes only the case, and a
+            /// directory moves. That backend judges the move with both paths relative to its own root:
+            /// its errors name those paths rather than the URIs, and a folder on the way to the inner
+            /// root whose name is not portable makes every move into the inner mount INVALID_ARGUMENT.
+            /// When that rename fails with IO_FAILURE (a link takes the inner root onto another
+            /// volume), the call falls back to the copy below. Across other backends a file is copied
+            /// and the source removed; a directory is UNSUPPORTED, and so is a destination that is the
+            /// source's own entry on disk (reached through a directory link between native roots that
+            /// do not nest), which is left as it was; a hard link or a file link of the source is
+            /// replaced by the copy as any other file. The base contract's codes still apply there,
+            /// judged by the backends that store the two files and in the order of a backend's own
+            /// rename: PERMISSION_DENIED for an escape or a read-only backend at either end,
+            /// INVALID_ARGUMENT for the root of a backend at either end and for a name at 'to' that is
+            /// not portable, and only then the lookups: NOT_FOUND for a missing 'from', ALREADY_EXISTS
+            /// for a directory at 'to', NOT_FOUND when the parent of 'to' is missing. All of it is
+            /// checked before anything is copied. The copy is written atomically. If the source cannot
+            /// be removed afterwards, a copy that created a new file is removed again, but a file it
+            /// replaced is not restored.
             /// </summary>
             [[nodiscard]] result<void> rename(std::string_view from, std::string_view to) override;
             [[nodiscard]] result<void> remove(std::string_view uri) override;
