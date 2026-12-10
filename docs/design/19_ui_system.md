@@ -6056,8 +6056,8 @@ fallback chain (12.1.16), the licence rules (12.1.10) and the default font (12.8
 #### 12.1.1 Why one mode is not enough
 
 A signed distance field stores, per texel, the distance to the nearest outline edge. The shader thresholds the
-bilinearly filtered distance and antialiases over about one screen pixel using a screen-space derivative. That
-explains what the owner saw:
+bilinearly filtered distance and antialiases over about one screen pixel using the screen-space scale the CPU computes
+(13.3). That explains what the owner saw:
 
 - **Body sizes are soft.** Revision 1 baked at 48 px. At 12-16 px each screen pixel covers three to four texels of a
   minified field, thin strokes lose contrast, and nothing aligns stems or the x-height to the pixel grid. Under motion
@@ -6140,6 +6140,8 @@ assets/fonts/inter/
 | `render.hinting` | `LIGHT` or `NONE`, for the coverage modes; SDF bakes unhinted outlines and the importer refuses `LIGHT` there | `LIGHT` | U1 |
 | `render.subpixelBelowPx` | Below this effective size a coverage glyph is rasterised at four horizontal subpixel phases; at or above it, at one (a half-pixel placement error is then under 2 % of the size) | 24 | U1 |
 | `render.<mode>` | One block per mode, named in lower case (`dynamic`, `raster`, `sdf`); only the active mode's block is read; the canonical writer keeps inactive blocks, so switching back restores their settings; unknown members fail | | U1-U2 |
+| `render.sdf.bakeEmPx` | The em size, in bake pixels, that SDF glyphs are baked at; a positive integer. 13.3's coverage scales by `sizePx * scale / bakeEmPx` | 48 | U1-U2 |
+| `render.sdf.spreadPx` | The distance, in bake pixels, that maps to 128 byte steps either side of the edge (13.3); 2 to 32, the range FreeType's `sdf` module accepts. The field saturates at plus or minus `spreadPx`, so a coverage ramp (`softness`) or shadow blur wider than about `spreadPx * pxPerBakePx` target pixels is cut off (`UI_SHADOW_BLUR_CLAMPED`) | 6 | U1-U2 |
 | `glyphs.sets` | Named blocks, listed below | `["LATIN_1", "GENERAL_PUNCTUATION"]` | U1 |
 | `glyphs.ranges` | Inclusive code point pairs | `[]` | U2 |
 | `glyphs.closure` | Include the generated `<name>.glyphs.json` (12.1.13) | `true` in a project; refused in an engine document | U2 |
@@ -7760,6 +7762,7 @@ namespace conjure::ui {
 
     struct text_effect {                          // read by SDF_TEXT; coverage text expands effects at paint
         f32 softness = 1.0f;
+        f32 edgeGain = 0.0f;                      // SDF_TEXT: 13.3's coverage gain, computed at paint
         f32 outlineWidth = 0.0f;
         u32 outlineColour = 0;
         math::vec2 shadowOffset = math::vec2(0.0f);
@@ -7815,13 +7818,15 @@ namespace conjure::ui {
 ```
 
 Paint order is tree order within a presented document (painter's order); presented documents follow the four layers of
-16.4: the screen (an exiting screen below the entering one), UNDER_MODALS overlays by order, modals in stack order,
-then OVER_MODALS overlays by order; contexts draw in id order. Commands are never reordered by texture; adjacent
-commands merge when texture or glyph page, clip, material and effect match. 9-slice is expanded into nine quads on the
-CPU, so the shader needs no 9-slice mode. Rounded rectangles, ellipses, arcs, lines and paths are `shape`
-primitives, triangles built on the CPU (13.9); 9-slice art still covers textured panels. Adjacent commands merge only
-when their masks are equal too. `layer_filter_set` is a fixed array of four filters with their parameters (blur
-radius, dilation width and colour, shadow offset, colour and blur), so a `draw_layer` holds no heap memory.
+16.4: the screen (an exiting screen below the entering one), UNDER_MODALS overlays by order, modals in stack order, then
+OVER_MODALS overlays by order; contexts draw in id order. Commands are never reordered by texture; adjacent commands
+merge when texture or glyph page, clip, material and effect match. An SDF effect carries its run's `edgeGain` (13.3), so
+an effect entry belongs to one style and one scale: runs with equal effects still merge, but runs at different sizes no
+longer do. 9-slice is expanded into nine quads on the CPU, so the shader needs no 9-slice mode. Rounded rectangles,
+ellipses, arcs, lines and paths are `shape` primitives, triangles built on the CPU (13.9); 9-slice art still covers
+textured panels. Adjacent commands merge only when their masks are equal too. `layer_filter_set` is a fixed array of
+four filters with their parameters (blur radius, dilation width and colour, shadow offset, colour and blur), so a
+`draw_layer` holds no heap memory.
 
 Revision 8: within a presented document, popups paint after every other node of the document, nested widgets included,
 in tree order among themselves, a child popup after its parent (11.8). A popup's `draw_command.clip` is its own clip
@@ -7914,7 +7919,7 @@ The decision, accepted by the owner (Q2: "Runtime swapchain is correct"):
 - Pipeline: one `ui.hlsl`, the material chosen by a push constant (no permutations, in R7's spirit); premultiplied
   output with blend `ONE, ONE_MINUS_SRC_ALPHA` (the `imgui_renderer` precedent, equal on colour to `soft_raster`'s
   straight blend); a scissor per command; no depth; the texel-encode flag `imgui.hlsl` uses for textures that sample
-  as linear; `SDF_TEXT` coverage from the distance with a screen-space derivative, scaled by the effect's softness,
+  as linear; `SDF_TEXT` coverage by the formula below,
   plus outline and shadow from the effect table; `COVERAGE_TEXT` as the vertex colour times the sampled R8 coverage,
   with a bilinear clamped sampler (at D53's 1:1 placement a sample lands on a texel centre and returns the texel); one
   `writeBuffer` each for vertices and indices. The target size and material reach the shader as push constants, never
@@ -7934,6 +7939,24 @@ The decision, accepted by the owner (Q2: "Runtime swapchain is correct"):
   colours, like every UI colour, are display-referred sRGB: when HDR output lands, the UI maps them through the UI
   paper-white level, the dependency the roadmap ruling of 2026-12-08 records; nothing in 15.1 changes for it, and lists
   and formatting add no colour handling (revision 8).
+- **SDF coverage** (pinned before U0; `ui.hlsl` and `soft_raster` evaluate the same expression). A texel stores the
+  bake's signed distance as FreeType's `sdf` module writes it: byte 128 is on the edge, higher bytes are inside the
+  glyph and lower bytes are outside, and `spreadPx` maps to 128 steps. The distance in bake pixels is therefore
+  `dBake = (s - 128) * spreadPx / 128`. Here `s` is the field sampled bilinearly in bytes (0-255, not rounded), with
+  clamped edges and texel centres at +0.5. On the GPU, `s` is the R8 sample times 255, so the on-edge value is 128/255,
+  not 0.5. No derivative is used. At paint the CPU computes `pxPerBakePx = sizePx * scale / bakeEmPx`:
+  - `sizePx` is the run's font size in target pixels after the context's scale.
+  - `scale` is `sqrt(|det|)` of the 2 x 2 linear part of the composed render transform (11.1). It is exact under
+    uniform scale and rotation and averages a non-uniform scale or skew.
+
+  From that, the CPU computes `edgeGain = spreadPx * pxPerBakePx / (128 * softness)`, with `softness` the effect's ramp
+  width in target pixels (13.1; default 1, at least 1). Coverage is `saturate(0.5 + (s - 128) * edgeGain)`: a linear
+  ramp `softness` target pixels wide, centred on the edge, the same ramp as the masks of 13.10. It is not a smoothstep.
+  The output is premultiplied: `(rgb * a * coverage, a * coverage)`, with `rgb` and `a` the vertex colour as stored,
+  which is display-referred. Coverage is applied in display space, never linearised. Outline and shadow use the same
+  decode later (U4a). U0's `SDF_TEXT` draws the fill only. The encoding (the value minus 128, positive inside, the
+  spread in bake pixels) is FreeType's documented `FT_RENDER_MODE_SDF` output; FreeType is not pinned yet, so U2 adds a
+  unit test on a baked glyph to confirm it.
 - Cost: one full-screen blit per frame in exported games (estimate: well under 0.1 ms of GPU time at 1920 x 1080 on
   the desktop class, to be measured by the renderer benchmarks) and one RGBA8 LDR intermediate per view (about 8 MB at
   1920 x 1080, 33 MB at 3840 x 2160); about 0.3k lines with tests, the screenshot service's target included, plus about
@@ -7963,9 +7986,8 @@ an SDF mode under the same integer rules); its ImGui entry becomes a thin adapte
 every tree; today the rasteriser exists only where ImGui does (`tests/support/engine/CMakeLists.txt:36-42`). UI goldens
 convert `ui::draw_data` to a `raster_draw_list` directly, with no renderer. They follow the kit's golden policy
 (`docs/design/04b_editor_widget_kit.md:2252-2262`; `tests/editor/CMakeLists.txt:250-262`), not "exact on every CI
-run": layout, text layout and stb_truetype's float SDF bake are no more portable across compilers than the kit's
-pixels. The policy is in 21.4. The GPU `ui_pass` is compared nightly on WARP and lavapipe with 08 D11's tolerance,
-because derivative-based SDF coverage cannot match bit for bit.
+run": layout, text layout and FreeType's SDF bake are no more portable across compilers than the kit's
+pixels. The policy is in 21.4. The GPU `ui_pass` is compared nightly on WARP and lavapipe with 08 D11's tolerance.
 
 From U4a the `soft_raster` core evaluates the mask formulas of 13.10 and the `ALPHA_TINT` material; shapes and reveals
 are triangles, which it already draws. The formulas are written twice, in `ui.hlsl` and in `soft_raster`, and kept equal
@@ -7975,6 +7997,18 @@ the same Gaussian weights and dilation disc as `ui_filter.hlsl`), backdrops (the
 and particle quads. A `model` element draws a flat placeholder in `soft_raster` (its rectangle in the stage's background
 colour with a 1-pixel border), so CPU goldens check its layout and composition, and one nightly GPU golden renders the
 real stage (21.4).
+
+SDF text (U0): the `soft_raster` core evaluates 13.3's SDF coverage formula with no derivative. It uses the command's
+`edgeGain`, computed once in f32 at paint and shared with the GPU.
+- It keeps the bilinear sum unrounded, with 16 fraction bits, where colour sampling rounds to whole bytes. Rounding
+  here would move coverage by up to 0.05 at `pxPerBakePx` 2 with the default 6 px spread.
+- It converts `edgeGain` to fixed point with 16 fraction bits.
+- It rounds coverage to the nearest 1/255 once, then multiplies it into the vertex alpha before its straight blend,
+  which equals the GPU's premultiplied blend on colour (13.3).
+
+The CPU and GPU differ only in sub-texel filtering precision and texture-coordinate interpolation. They are expected to
+agree within 1/255 a channel where coverage is 0 or 1, and within 4/255 on edge pixels up to `pxPerBakePx` 4 (measured
+in U0, on the hand-built test font's SDF page). 08 D11's tolerance still gates.
 
 Coverage text (12.1): the `soft_raster` core samples R8 coverage times the colour. Its bilinear sampling at texel
 centres returns the texel exactly, so CPU and GPU coverage text are expected to agree within 1/255 on WARP and lavapipe
@@ -8658,7 +8692,7 @@ One form on labels, images, panels and shapes, and on any node with `retain`:
 
 | On | `shadow` | `outline` |
 |---|---|---|
-| Label (SDF) | 13.1's text effect; `blur` widens the shadow's coverage ramp in the shader, up to the font's SDF spread (`UI_SHADOW_BLUR_CLAMPED` warns beyond) (U4a) | 13.1's text effect |
+| Label (SDF) | 13.1's text effect; `blur` widens the shadow's coverage ramp in the shader, up to the font's SDF spread: the field saturates at plus or minus `spreadPx`, so a ramp wider than about `spreadPx * pxPerBakePx` target pixels is cut off, and the same holds for `softness` (13.3; `UI_SHADOW_BLUR_CLAMPED` warns beyond) (U4a) | 13.1's text effect |
 | Label (coverage: DYNAMIC, RASTER) | Hard, as today; `blur` through a layer (U7) | As today (13.1) |
 | Image | Hard: the image's quads drawn first, offset, with `ALPHA_TINT` (U4a); `blur` through a layer (U7) | A layer with a `DILATE` filter of the image's alpha, drawn under it, up to 8 px (`UI_OUTLINE_TOO_WIDE`) (U7) |
 | Panel, shape | Hard: the geometry drawn first, offset, in the shadow colour with SOLID (U4a); `blur` through a layer (U7) | Not offered: a panel's `border` (13.1) and a shape's `stroke` draw it; `outline` is an import error naming them (`UI_OUTLINE_KIND`) |
@@ -14025,8 +14059,9 @@ The painting and media forms add, at import (the asset becomes FAILED, with the 
 | `UI_SKELETON_TOO_LARGE`, `UI_SKELETON_NOT_PLANAR` | A skeleton beyond 128 bones, 8,192 vertices or 64 animations; geometry or rotations out of the XY plane | U7 |
 | `UI_MODEL_TOO_LARGE`, `UI_MODEL_STAGE_RADIUS` | More than 16 parts or 200,000 triangles; a part beyond 100 m of the stage's origin | U7 |
 
-Warnings at import, the asset still loads: `UI_SHADOW_BLUR_CLAMPED` (an SDF shadow blur beyond the font's spread),
-a skinned mesh in a `model` (drawn in its bind pose), morph targets in a skeleton source (ignored).
+Warnings at import, the asset still loads: `UI_SHADOW_BLUR_CLAMPED` (an SDF shadow blur, or a `softness`, beyond what
+the font's spread covers; 13.3), a skinned mesh in a `model` (drawn in its bind pose), morph targets in a skeleton
+source (ignored).
 
 The styles and library forms add:
 
