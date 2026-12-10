@@ -47,8 +47,10 @@ files that include `miniaudio.h`), one `.cpp` per public header.
 - **Voices.** The main thread owns a fixed table of 512 entries (twice the mixer slots, so a voice
   waiting for a stolen slot has an id of its own) with atomic generation and state, which is what
   `is_valid` / `is_playing` read from any thread; `voice()` adds a per-entry seqlock snapshot of
-  the mirror (`voice_mirror`) that the main thread republishes after `play()`, every setter that
-  changes `voice_info` and every `update()`. `play()` clamps the parameters (A15), rejects a stale
+  the mirror (`voice_mirror`), stored as relaxed atomic words (its object representation), so a reader
+  never copies a struct the main thread is writing; a read retries until the sequence check passes,
+  yielding its thread after 64 spins, and never returns an unchecked copy (code sweep F580). The main
+  thread republishes it after `play()`, every setter that changes `voice_info` and every `update()`. `play()` clamps the parameters (A15), rejects a stale
   group with `INVALID_GROUP`, takes a free mixer slot or steals the lowest-priority
   non-looping-retained voice (2 ms fade; the new voice waits in PRIMING), pushes PLAY and mirrors
   the state. One-shots are erased by `end_frame()` once acknowledged; retained voices live until

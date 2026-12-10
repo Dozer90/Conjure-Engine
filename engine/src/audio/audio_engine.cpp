@@ -13,9 +13,13 @@
 #include "conjure/core/jobs/main_thread.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <thread>
+#include <type_traits>
 #include <utility>
 
 using namespace conjure;
@@ -109,7 +113,15 @@ namespace conjure::audio::detail {
         bool hasMixerSlot = false;
     };
 
-    constexpr u32 MIRROR_READ_ATTEMPTS = 64;
+    // The seqlock payload is the mirror's object representation in relaxed atomic words: a reader that races the
+    // writer copies atomics, never a plain struct the main thread is writing (code sweep F580). Its padding
+    // bytes travel too, which is harmless for a trivially copyable type.
+    static_assert(std::is_trivially_copyable_v<voice_mirror>, "the voice mirror travels as raw words");
+    constexpr usize MIRROR_WORDS = (sizeof(voice_mirror) + sizeof(u64) - 1) / sizeof(u64);
+    using mirror_words = std::array<u64, MIRROR_WORDS>;
+
+    // Reads that find the writer mid-publish spin this many times before they start yielding the thread.
+    constexpr u32 MIRROR_SPIN_ATTEMPTS = 64;
 
     struct voice_entry {
         std::atomic<u32> generation = 0;
@@ -118,7 +130,7 @@ namespace conjure::audio::detail {
         u32 nextFree = INVALID_INDEX;
         voice_slot slot = {};
         std::atomic<u32> mirrorSequence = 0;   // seqlock of 'mirror': odd while the main thread writes it
-        voice_mirror mirror = {};
+        std::array<std::atomic<u64>, MIRROR_WORDS> mirror = {};
     };
 
     [[nodiscard]] u32 seconds_to_frames(f32 seconds, u32 sampleRate) noexcept {
@@ -308,19 +320,36 @@ struct conjure::audio::detail::audio_engine_helpers {
     // Any-thread mirror (seqlock; one writer, the main thread)
 
     /// <summary>
-    /// Copies the main-thread mirror into the snapshot voice() reads. The sequence is odd while
-    /// the copy is in progress and even once it is complete; a reader that sees a change retries.
+    /// Stores 'value' as the snapshot voice() reads. The sequence is odd while the words are being
+    /// stored and even once they are complete; a reader that sees a change retries.
     /// </summary>
-    static void publish_mirror(voice_entry &entry) noexcept {
+    static void store_mirror(voice_entry &entry, const voice_mirror &value) noexcept {
+        mirror_words words = {};
+        std::memcpy(words.data(), &value, sizeof(voice_mirror));
         const u32 sequence = entry.mirrorSequence.load(std::memory_order_relaxed);
         entry.mirrorSequence.store(sequence + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
-        entry.mirror.info = entry.slot.info;
-        entry.mirror.mixerIndex = entry.slot.mixerIndex;
-        entry.mirror.mixerGeneration = entry.slot.mixerGeneration;
-        entry.mirror.seeksSent = entry.slot.seeksSent;
-        entry.mirror.hasMixerSlot = entry.slot.hasMixerSlot;
+        for (usize word = 0; word < MIRROR_WORDS; ++word) {
+            entry.mirror[word].store(words[word], std::memory_order_relaxed);
+        }
         entry.mirrorSequence.store(sequence + 2, std::memory_order_release);
+    }
+
+    /// <summary>
+    /// Copies the main-thread state of the voice into the snapshot voice() reads.
+    /// </summary>
+    static void publish_mirror(voice_entry &entry) noexcept {
+        // Every byte is zeroed first, so the padding the words carry is determinate (memory checkers stay quiet;
+        // readers ignore those bytes either way). The void pointer tells GCC's -Wclass-memaccess the type's
+        // member initialisers are bypassed on purpose: every field is assigned below.
+        voice_mirror value;
+        std::memset(static_cast<void *>(&value), 0, sizeof(value));
+        value.info = entry.slot.info;
+        value.mixerIndex = entry.slot.mixerIndex;
+        value.mixerGeneration = entry.slot.mixerGeneration;
+        value.seeksSent = entry.slot.seeksSent;
+        value.hasMixerSlot = entry.slot.hasMixerSlot;
+        store_mirror(entry, value);
     }
 
     static void publish_mirrors(engine_state &state) noexcept {
@@ -332,23 +361,32 @@ struct conjure::audio::detail::audio_engine_helpers {
     }
 
     /// <summary>
-    /// Reads a consistent snapshot (the classic seqlock loop). The writer holds the sequence odd
-    /// for a few dozen stores at most, so the bounded retry practically always succeeds; if it
-    /// does not, the last copy is returned, which only affects the non-atomic fields of voice().
+    /// Reads a consistent snapshot (the classic seqlock loop) and only ever returns a copy that
+    /// passed the sequence check. The writer holds the sequence odd for a handful of stores, so a
+    /// read rarely retries; one that keeps meeting the writer (preempted mid-publish) yields its
+    /// thread between attempts instead of returning an unchecked copy.
     /// </summary>
     [[nodiscard]] static voice_mirror read_mirror(const voice_entry &entry) noexcept {
-        voice_mirror copy = {};
-        for (u32 attempt = 0; attempt < MIRROR_READ_ATTEMPTS; ++attempt) {
+        mirror_words words = {};
+        for (u32 attempt = 0;; ++attempt) {
             const u32 before = entry.mirrorSequence.load(std::memory_order_acquire);
-            if ((before & 1u) != 0) {
-                continue;
+            if ((before & 1u) == 0) {
+                for (usize word = 0; word < MIRROR_WORDS; ++word) {
+                    words[word] = entry.mirror[word].load(std::memory_order_relaxed);
+                }
+                std::atomic_thread_fence(std::memory_order_acquire);
+                if (entry.mirrorSequence.load(std::memory_order_relaxed) == before) {
+                    break;
+                }
             }
-            copy = entry.mirror;
-            std::atomic_thread_fence(std::memory_order_acquire);
-            if (entry.mirrorSequence.load(std::memory_order_relaxed) == before) {
-                break;
+            if (attempt >= MIRROR_SPIN_ATTEMPTS) {
+                std::this_thread::yield();
             }
         }
+        // Through void *: the mirror is trivially copyable, but its default member initialisers would make GCC's
+        // -Wclass-memaccess reject a raw copy into it.
+        voice_mirror copy = {};
+        std::memcpy(static_cast<void *>(&copy), words.data(), sizeof(voice_mirror));
         return copy;
     }
 
@@ -1121,6 +1159,9 @@ audio_engine::audio_engine(audio_settings settings) :
 
     for (u32 index = 0; index < VOICE_TABLE_CAPACITY; ++index) {
         engine.voices[index].nextFree = index + 1 < VOICE_TABLE_CAPACITY ? index + 1 : INVALID_INDEX;
+        // The words start as zeros; a voice() read before the first publish sees the default mirror instead
+        // (the slot is still default constructed, so its mirror is the default one).
+        helpers::publish_mirror(engine.voices[index]);
     }
     engine.freeHead = 0;
     engine.slotOwner.fill(INVALID_INDEX);

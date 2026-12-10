@@ -18,6 +18,7 @@
 #include "conjure/core/math.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1084,6 +1085,73 @@ TEST_SUITE("audio/audio_engine") {
         CHECK(guard.last_message().find("main-thread only") != std::string::npos);
 #endif
         testing::step_frames(engine, 1);
+    }
+
+    TEST_CASE("regression - code sweep F580 voice() read from a worker never returns a torn snapshot [parallel]") {
+        testing::log_capture logs = {};
+        audio_engine engine(testing::null_settings());
+        const core::result<voice_id> voice = engine.play(testing::make_sine_pcm(440.0, 1.0), retained(true));
+        CONJURE_REQUIRE_OK(voice);
+        testing::step_frames(engine, 1);
+        const voice_id id = voice.value();
+        // set_volume publishes the volume and the effective gain it implies in one snapshot, so a snapshot
+        // whose two fields disagree, or whose volume was never written, is a torn copy.
+        constexpr std::array<f32, 4> VOLUMES = {0.125f, 0.25f, 0.5f, 0.75f};
+        engine.set_volume(id, VOLUMES[0]);
+        const std::optional<voice_info> first = engine.voice(id);
+        REQUIRE(first.has_value());
+        REQUIRE(first->volume == VOLUMES[0]);
+        const f32 gainPerVolume = first->effectiveGain / first->volume;
+
+        std::atomic<u32> reads = 0;
+        std::atomic<u32> torn = 0;
+        std::atomic<u32> readsAfterRelease = 0;
+        std::atomic<bool> released = false;
+        bool invalidAfterRelease = false;
+        {
+            core::jobs::dedicated_thread reader("f580-voice-reader", [&](std::stop_token stop) {
+                while (!stop.stop_requested()) {
+                    const bool releasedBefore = released.load(std::memory_order_acquire);
+                    const std::optional<voice_info> info = engine.voice(id);
+                    reads.fetch_add(1, std::memory_order_release);
+                    if (!info.has_value()) {
+                        continue;
+                    }
+                    if (releasedBefore) {
+                        readsAfterRelease.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    const bool written = std::find(VOLUMES.begin(), VOLUMES.end(), info->volume) != VOLUMES.end();
+                    const bool consistent = std::abs(info->effectiveGain - info->volume * gainPerVolume) <= 1.0e-5f;
+                    if (!written || !consistent) {
+                        torn.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+            });
+            while (reads.load(std::memory_order_acquire) == 0) {
+                std::this_thread::yield();
+            }
+            for (u32 index = 0; index < 20000; ++index) {
+                engine.set_volume(id, VOLUMES[index % VOLUMES.size()]);
+                if (index % 16 == 0) {
+                    testing::step_frames(engine, 1);
+                }
+            }
+            // Released while the worker keeps reading: once the id is stale every read answers nullopt.
+            engine.release(id);
+            testing::step_frames(engine, 2);
+            invalidAfterRelease = !engine.is_valid(id);
+            released.store(true, std::memory_order_release);
+            const u32 readsAtRelease = reads.load(std::memory_order_acquire);
+            while (reads.load(std::memory_order_acquire) < readsAtRelease + 64) {
+                std::this_thread::yield();
+            }
+            reader.request_stop();
+            reader.join();
+        }
+        CHECK(invalidAfterRelease);
+        CHECK(reads.load() > 64);
+        CHECK(torn.load() == 0);
+        CHECK(readsAfterRelease.load() == 0);
     }
 
     TEST_CASE("audio_engine - 10000 set_volume calls in one frame are all applied and spill") {
