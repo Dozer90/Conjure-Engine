@@ -490,15 +490,32 @@ characters (changed character_controller or local_transform; parented ones every
     skipGroundCarry = true (P20); only the rotation differs -> SetRotation, the carrying stays;
     row.lastScale = pose.scale (no rebuild: the capsule is not scaled, the pull writes the scale into the
     render pose)
+expire_kinematic_moves(): for each row the last push's MOVE_KINEMATIC moved, still KINEMATIC:
+    the linear / angular velocity the move gave it -> 0, each unless a velocity of that kind was set since
+    (written into rigid_body and seen by the component pass above, or a set_*_velocity queued after the move in
+    that push); a row made dynamic since keeps its velocity; then the list is cleared. The commands below run
+    after it, so a velocity or a new move queued for this push wins over the zero
 for each queued body_command in order (P9): AddForce / AddImpulse / AddTorque / SetLinearVelocity / ActivateBody /
-    DeactivateBody / SetPositionAndRotation (+ interpolated reset) / MoveKinematic(pose, fixedDeltaTime) (R49) /
-    PhysicsSystem::SetGravity (R49) / character desired velocity; a command on a row
+    DeactivateBody / SetPositionAndRotation (+ interpolated reset) / MoveKinematic(pose, fixedDeltaTime) (R49;
+    records the row for the next push's expiry) / PhysicsSystem::SetGravity (R49) / character desired velocity;
+    a command on a row
     that does not exist is kept one step while the entity is pending, else dropped (droppedCommands++);
     a command the row's kind cannot take (command_applies, P18) is dropped (droppedCommands++): the call
     refused it when the body existed, so this is one queued for a pending entity or one whose target
     changed kind since the call
 mCommands.clear()
 ```
+
+A `move_kinematic` lasts one fixed step. Jolt's `MoveKinematic` sets the velocity that reaches the pose in one step
+and keeps it, so without the expiry the body would go on past the pose on every later step, and with three or more
+fixed steps a frame the error would grow each frame until Jolt's broad-phase (QuadTree) bounds assert ends the
+process. The zero runs after the component pass, so a velocity written into `rigid_body` since the move keeps its
+kind, and before the commands, so a new move sets its own velocity after the zero: a platform moved by one call
+each frame or each fixed update behaves as before at one step a frame.
+The row's mirror is left alone: the component still holds the moved velocity the last pull wrote, which must not
+read as a change to push back, and the pull after the next step writes the zero into `rigid_body`. A body made
+dynamic before that push is no longer being moved and keeps the velocity its component showed at release
+(amended 2026-12-11, code sweep L-hands-1).
 
 The call side of P18 (`physics_world::state::queue`): `WRONG_THREAD`, then `INVALID_ARGUMENT` for a non-finite
 value, then `NO_BODY` when there is neither a row nor a pending entry, then, when a row exists,
@@ -726,7 +743,7 @@ class physics_world {                // non-copyable, non-movable (Jolt listener
         [[nodiscard]] core::result<void> set_linear_velocity(ecs::entity target, const math::vec3 &velocity);
         [[nodiscard]] core::result<void> set_angular_velocity(ecs::entity target, const math::vec3 &velocity);
         [[nodiscard]] core::result<void> teleport(ecs::entity target, const math::transform &pose);   // scale ignored; resets velocities and interpolated_transform
-        [[nodiscard]] core::result<void> move_kinematic(ecs::entity target, const math::transform &pose);   // KINEMATIC without KINEMATIC_MOVES_WITH_TRANSFORM only: MoveKinematic over the next fixed step (physics_move_kinematic, R49)
+        [[nodiscard]] core::result<void> move_kinematic(ecs::entity target, const math::transform &pose);   // KINEMATIC without KINEMATIC_MOVES_WITH_TRANSFORM only: MoveKinematic over the next fixed step, where the body stops: the push after that step zeroes the move's velocity, except a velocity set after the move and that of a body made dynamic before that push (3.4; physics_move_kinematic, R49; amended 2026-12-11, code sweep L-hands-1)
         [[nodiscard]] core::result<void> set_gravity(const math::vec3 &gravity);   // queued: PhysicsSystem::SetGravity at the next push (physics_set_gravity, R49)
         [[nodiscard]] math::vec3 gravity() const noexcept;                          // value after the last applied set_gravity (or settings().gravity)
         [[nodiscard]] core::result<void> wake(ecs::entity target);                  // no-op on a static body and on a character
@@ -1009,7 +1026,7 @@ paths are testable), `spawn_box(world, position, motion, halfExtents)`, `spawn_g
 | `test_physics_debug_draw.cpp` | counting sink receives > 0 lines/triangles for `SHAPES | BOUNDING_BOXES` with two bodies and 0 with `NONE`; Distribution-style build (`JPH_DEBUG_RENDERER` undefined) compiles the call to a no-op (guarded `#if`) |
 | `test_physics_world.cpp` | construct/destroy 10 worlds, `memory_guard` clean; Jolt allocations visible: `allocation_scope` around spawning 100 bodies reports `allocation_count() > 0`; 600 empty steps allocation-free; `attach` twice -> `ALREADY_ATTACHED`; `register_systems` before attach -> `NOT_ATTACHED`; `validate()` passes after random create/destroy; `body_pose` equals Jolt truth; `stats()` counts; off-thread `add_force` and `character_move` assert + `WRONG_THREAD`; P18: every command against a body of every kind (the table of 3.4) is queued or `WRONG_BODY_KIND` at the call with nothing dropped later, the same commands on a pending entity are all accepted and the inapplicable ones are dropped and counted by the push (`character_move` is part of both tables, refused with `NOT_A_CHARACTER`), a command the body cannot take is refused as such while the queue is full and is not counted as a drop, and the kind follows the components (a static body switched to `DYNAMIC`, or colliders given a `rigid_body`, take an impulse in the same frame) |
 | `test_register.cpp` | systems registered with the right phases/flags/labels (inspect `scheduler::stages`); `scheduler::finalise()` succeeds together with scene systems; running `PHYSICS_STEP` + `FIXED_END` via `run_phase` moves a falling body |
-| `test_rigid_body.cpp` | free fall: `y(60 steps) == 10 - 0.5 g t^2` within 1 cm (semi-implicit Euler bound documented in the test); kinematic push: a `KINEMATIC_MOVES_WITH_TRANSFORM` plate driven by `local_transform` carries a dynamic box with it; velocity written into the component before a step becomes the body velocity; `teleport` resets `interpolated_transform.previous`; mass 0 derives from volume (`body_pose` unaffected, `validate` ok); `set_linear_velocity` on a pending body applies after creation; `START_ASLEEP` and `wake`; `LOCK_ROTATION` keeps rotation identity after an off-centre impulse; `move_kinematic` reaches the pose in one step on a kinematic body and is `WRONG_BODY_KIND` on a dynamic one and on one that follows its transform (P18) |
+| `test_rigid_body.cpp` | free fall: `y(60 steps) == 10 - 0.5 g t^2` within 1 cm (semi-implicit Euler bound documented in the test); kinematic push: a `KINEMATIC_MOVES_WITH_TRANSFORM` plate driven by `local_transform` carries a dynamic box with it; velocity written into the component before a step becomes the body velocity; `teleport` resets `interpolated_transform.previous`; mass 0 derives from volume (`body_pose` unaffected, `validate` ok); `set_linear_velocity` on a pending body applies after creation; `START_ASLEEP` and `wake`; `LOCK_ROTATION` keeps rotation identity after an off-centre impulse; `move_kinematic` reaches the pose in one step on a kinematic body and is `WRONG_BODY_KIND` on a dynamic one and on one that follows its transform (P18); one `move_kinematic` in a frame of 3 fixed steps ends at its target (pose, `local_transform` and rotation) with a zero pulled linear and angular velocity; a `move_kinematic` every frame of 4 fixed steps (time scale 4 at 60 Hz, a sine target for 120 frames) stays within 1 mm of its targets; a velocity set after `move_kinematic` outlives the move (linear or angular, queued or written into `rigid_body`, while the move's other kind ends); a kinematic body made dynamic after `move_kinematic` keeps the move's velocity (amended 2026-12-11, code sweep L-hands-1) |
 | `test_colliders.cpp` | each primitive rests on the ground within 1 cm of its analytic height after 120 steps; offset + rotation compound (box + sphere) centre of mass; mixed trigger flags -> WARN, non-trigger body; `mesh_collider` on a dynamic body -> WARN; collider removed -> shape rebuilt (overlap no longer hits); last collider removed from an implicit static body destroys the body; non-uniform scale on a sphere -> `INVALID_SHAPE_SCALE` WARN; the shape cache shares one Jolt shape across 100 identical boxes (`stats().shapeCacheEntries == 1`); a lone collider turned by a tenth of a degree keeps its rotation (P19) |
 | `test_layers.cpp` (topic) | `ignore [["a", "a"]]`: two layer-`a` boxes pass through each other, `a` vs `default` collide; `rigid_body.layer` change at runtime re-filters next step; unknown layer index -> WARN + layer 0 |
 | `test_fixed_step.cpp` (topic) | 600 steps at 1/60 equal 10 s of fall; `interpolated_transform` after a step: `transform::lerp(previous, current, 0.5)` is the midpoint of the two pulled poses; `collisionSteps = 2` matches `collisionSteps = 1` within 1 mm for free fall |

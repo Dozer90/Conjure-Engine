@@ -1306,10 +1306,24 @@ DYNAMIC text (12.1.15).
 | `conjure_freetype` (runtime component, shared library) | `conjure::text::detail` | No engine library, so any process can load it, test executables included; the FreeType target privately with hidden visibility | The FreeType wrapper behind a C interface (`freetype_component.h`): coverage glyphs with light hinting, `FT_Stroker` outlines, the `sdf` module's bake, per-worker faces (12.1.8) and an `FT_Memory` that allocates through the services the engine passes it; two exported C symbols, `conjure_freetype_identity` and `conjure_freetype_create` (12.1.15, D64). Not an engine module: no manifest; loaded from a compiled-in table |
 | `conjure_ui` | `conjure::ui` | `conjure_core`, `conjure_assets`, `conjure_platform`, `conjure_text`; yyjson privately | `ui_runtime`, contexts, instances, the presentation store, contracts, the `.ui.json` importer and compiler, the interpreter, elements, layout, input routing and focus, the presentation stack and profiles, transitions, styles, string tables and the language list, glyph sets, painting to `ui::draw_data`, the semantic record, the interaction log, and the provider interfaces the engine implements (anchor resolver, image metrics, and the UI-script `frontend_host`, 9.10); from U6, `conjure/ui/components.h`, the plain reflected `world_panel_component` (no ECS include; `ui_subsystem` registers it, as `renderer_subsystem` registers the renderer's, `main:engine/include/conjure/renderer/components.h:28-34`; 13.6.4). |
 
-`conjure_ui` never links `ecs`, `scene`, `scripting`, `physics`, `renderer` or `audio`. Its CMakeLists calls a new
-helper, `conjure_forbid_dependency(conjure_ui conjure_ecs conjure_scene conjure_scripting conjure_physics
-conjure_renderer conjure_audio)`, which fails the configure if any of them appears in the link interface; this is
-half of acceptance 1's probe (9.4).
+`conjure_ui` never links `ecs`, `scene`, `scripting`, `physics`, `renderer` or `audio`. Acceptance 1's link probe
+(9.4) has three parts:
+
+1. `engine/src/ui/CMakeLists.txt` calls `conjure_forbid_dependency(conjure_ui conjure_ecs conjure_scene
+   conjure_scripting conjure_physics conjure_renderer conjure_audio)` (`cmake/ConjureDependencyRules.cmake`), which
+   fails the configure if any of them appears in the link interface, linked directly or reached through another
+   library and through the generator-expression wrappers the engine uses (12.1.15), and names the path.
+2. The rule ignores a name that is no target in the build, so a deleted call or a misspelt name would pass every
+   build. `tests/ui/CMakeLists.txt` therefore calls `conjure_require_dependency_rule(conjure_ui ...)` with the same six
+   names, which fails the configure of every tree that builds tests unless the recorded rule forbids exactly those
+   libraries.
+3. The configure probes of `tests/CMakeLists.txt` prove both helpers: `build.forbid_dependency_*` (a forbidden
+   library reached through a middle library by an ALIAS inside `$<LINK_ONLY>`, a WHOLE_ARCHIVE link or a
+   configuration condition fails; the same graph with a harmless WHOLE_ARCHIVE link, a never-true `$<0:...>` link and
+   a forbidden name that is no target passes) and `build.dependency_rule_*` (a missing and a misspelt rule fail; a
+   matching one, split over two calls in another order, passes).
+
+(amended 2026-12-11)
 
 Existing modules gain the adapters:
 
@@ -1345,6 +1359,9 @@ When doc 18 is scheduled, the folder becomes the library `conjure_ui_model` with
 ```
 engine/include/conjure/text/   font_document.h  font_file.h  font_licence.h  glyph_atlas.h  glyph_pool.h
                                text_layout.h  register.h  caret.h (revision 8: the caret functions, 12.5)
+                               opentype_font.h  byte_reader.h  font_check.h (moved from the kit in U0 and public:
+                               the reader, its big-endian byte reader, and check_font_data with the characters as a
+                               parameter; amended 2026-12-11)  log_category.h
 engine/src/text/               font_importer.cpp  font_file_importer.cpp  font_licence.cpp  font_check.cpp (moved)
                                opentype_font.cpp (moved; gains kern and GPOS)  glyph_pool.cpp  raster_bake.cpp
                                sdf_bake.cpp  glyph_rasteriser.cpp (the interface and its adapter to the component)
@@ -4037,7 +4054,9 @@ an ANCHOR is resolved only natively. Three checks make this testable (acceptance
    `tests/ui/data/capabilities.approved.json`; any addition fails until the list changes in the same commit, where
    review asks for its named use.
 2. `conjure_forbid_dependency` fails the configure if `conjure_ui` links `ecs`, `scene`, `scripting`, `physics`,
-   `renderer` or `audio` (3.1).
+   `renderer` or `audio`; `conjure_require_dependency_rule` in `tests/ui/CMakeLists.txt` fails it if that rule is
+   deleted or a name in it misspelt; and the configure probes `build.forbid_dependency_*` and
+   `build.dependency_rule_*` prove both helpers fail and pass as they should (3.1's three parts; amended 2026-12-11).
 3. An adversarial corpus, `tests/ui/data/forbidden/*.ui.json` (architecture B's idea applied to assets): documents
    that name an entity, call an unknown opcode or function, reference a C# member, write an INPUT member, address
    another context or resolve an ID. Each must fail import with its diagnostic.
@@ -6674,9 +6693,17 @@ the internal C++ interface that the importers and the DYNAMIC pool use; its one 
 C table. The engine installs it when it registers the `conjure.text` asset types, so the importers and the DYNAMIC
 pool use the same object. Three checks hold the boundary. An include-rule test fails when any file under
 `engine/src/text/` (outside `engine/src/text/freetype/`) or `engine/include/conjure/text/` includes `ft2build.h`.
-`conjure_forbid_dependency(conjure_shared <FreeType target>)` (U0 adds the function, 27) fails the configure when
-`conjure_shared`'s link closure reaches FreeType, and `conjure_forbid_dependency(conjure_freetype conjure_shared
-conjure_core)` fails it when the component's reaches engine code.
+`conjure_forbid_dependency(conjure_shared <FreeType target>)` (`cmake/ConjureDependencyRules.cmake`, added in U0,
+27) fails the configure when `conjure_shared`'s link closure reaches FreeType, and
+`conjure_forbid_dependency(conjure_freetype conjure_shared conjure_core)` fails it when the component's reaches engine
+code. The function reads the link lists' generator expressions without evaluating them and follows every library
+they may name, in every configuration at once: `$<LINK_ONLY>`, `$<COMPILE_ONLY>`, `$<BUILD_INTERFACE>`,
+`$<BUILD_LOCAL_INTERFACE>`, `$<TARGET_NAME>` and `$<TARGET_NAME_IF_EXISTS>`, `$<LINK_LIBRARY:feature,...>` and
+`$<LINK_GROUP:feature,...>`, a condition unless it is the literal 0, and `$<IF:...>`. The rule on `conjure_shared`
+therefore walks its `$<LINK_LIBRARY:WHOLE_ARCHIVE,...>` links. It ignores a name that is no target in the build, so
+each of the two rules gets a `conjure_require_dependency_rule` call beside its tests, as `tests/ui/CMakeLists.txt`
+holds `conjure_ui`'s (3.1): that call fails the configure unless the recorded rule forbids exactly the names it
+gives. (amended 2026-12-11)
 
 **Why a C interface.** The component must load into every process that runs from sources, and the test executables
 are among them. They link the static engine modules by default, never `conjure_shared`
@@ -6692,7 +6719,12 @@ count no allocations (`main:cmake/ConjureTesting.cmake:15-23`).
 `{id: "freetype", library: "conjure_freetype"}`. The file name is decorated by `core::dynamic_library::decorate_name`
 (`conjure_freetype.dll`, `libconjure_freetype.so`, `libconjure_freetype.dylib`), as the export already names
 `conjure_shared` (`main:engine/src/engine/export_pipeline.cpp:1057`). Runtime components are not modules: they have
-no manifest, and the engine loads them from the table, checking each component's identity (above).
+no manifest, and the engine loads them from the table, checking each component's identity (above). The engine loads
+`conjure_freetype` by absolute path, the executable's directory joined with the decorated name, never by a bare
+name: `core::dynamic_library::load` takes a bare name as a system library and looks for it among the system's
+libraries only (on Windows the system directory, never beside the executable). As every runtime-loading site must
+(`CONVENTIONS.md` section 9), it first asks `core::runtime_loading::admit(runtime_component::FREETYPE, path)` and loads
+nothing when that refuses (amended 2026-12-11).
 
 **The cook.** 12.1.10's export inspector on `asset_type_desc` returns notices and refusals. It also returns the
 runtime components that a cooked member needs: the font type's inspector returns `freetype` for a DYNAMIC payload.
@@ -6703,15 +6735,28 @@ runtime components that a cooked member needs: the font type's inspector returns
 - Step 5 copies the library of each required component from the distribution directory. A required component missing
   there is EXPORT_FAILED, naming `copy_runtime`, the component and the file, because the game could not start without
   it. The files copied before it are kept, as step 5 keeps them today.
-- Step 6 writes `"runtime_components": ["freetype"]` into the exported `project.json`, or an empty array when no
-  component is needed.
+- Step 6 writes `runtime_components` into the exported `project.json`: an array of objects `{component, file,
+  identity}`, the export's list of every runtime-loaded component the game may load (`CONVENTIONS.md` section 9).
+  `file` is relative to the export's root, and `identity` is the file's `core::runtime_loading::file_identity`
+  (`fnv1a64:` and 16 lower-case hexadecimal digits), or `system` for a component with no file, which never loads from
+  the export. `exported_runtime_components()` (`engine/src/engine/export_pipeline.cpp`) writes a `game_module` entry
+  for each shipped module binary; `csharp_runtime` when managed code was published (`managed/` hostfxr with its
+  identity when the export carries it, `system` otherwise); `graphics_api_loader` (`system`) when the game renders
+  with the AUTO or VULKAN backend; `window_system` (`system`) always; and `audio_backend` (`system`) when audio is
+  on. U1 adds the `freetype` entry, the copied `conjure_freetype` with its file identity, to that function when a
+  component is needed, never as an array of its own. The array is never empty, so a game without FreeType is one
+  whose array has no `freetype` entry. (amended 2026-12-11)
 - `export_report` gains `notes`, info lines that are also logged. For example: "FreeType ships (`conjure_freetype`,
   <size> bytes) because the DYNAMIC family `engine://fonts/inter/inter.font.json` is the default font of node
   `ScoreLabel` of `assets://ui/hud.ui.json` (`project.json` `ui.default_font`)", where `<size>` is the copied file's
   byte count. A component reached through a fallback names the primary family that reaches it. One reached through
   `ui.engine_font_fallback` names the setting. Named use: the game maker sees what would drop FreeType from the game.
-- `project.json` gains `runtime_components` among its known keys (`main:engine/src/engine/project.cpp:34-35`). It is
-  read only when `cooked` is true. A source project that carries it gets a WARN, and the key is ignored.
+- `project.json` has `runtime_components` among its known keys (`engine/src/engine/project.cpp`), read into
+  `project_description::runtimeComponents` only when `cooked` is true. A source project that carries it gets a WARN,
+  and the key is ignored. The parser refuses with PROJECT_INVALID a value that is not an array of objects, an unknown
+  component, a file that is absolute or leaves the project's root, an identity that is neither a file identity (with
+  a file) nor `system` (without one), and a `game_module` or `freetype` entry without a file, since both ship with the
+  game. (amended 2026-12-11)
 
 **Notices.**
 
@@ -6736,11 +6781,20 @@ runtime components that a cooked member needs: the font type's inspector returns
 
 **At run time.**
 
+- The runtime-loading gate (`conjure/core/runtime_loading.h`, enforced in Distribution) holds the list. Only the
+  runtime host sets `application_desc::runtimeLoadingGate` (`conjure_runtime`'s `main.cpp`; nothing else does). With
+  it, `application::initialise` installs a cooked project's `runtime_components` as the listing (a cooked project
+  without the key lists nothing; a project from sources installs no listing) and opens the startup window before
+  startup step 1, and it closes the window after step 20 whether startup succeeded or not. Under enforcement
+  `admit` refuses a component or a file the listing does not name, a file whose bytes no longer match the listed
+  identity, and every load once the window has closed. Editor and test processes leave the flag false and keep the
+  window open. (amended 2026-12-11)
 - A cooked run loads exactly the components listed in `runtime_components`, at startup, before any asset type is
-  registered. It loads them from the executable's directory (`engine::detail::executable_directory()`,
-  `main:engine/src/engine/executable_path.h:15`). A missing or refused component stops startup with
-  `engine_error::RUNTIME_COMPONENT_FAILED`, naming the file and the reason. Distribution shows the error in its
-  message box, as `main.cpp` does for its own errors. A component file that is present but not listed is not loaded.
+  registered. It loads them by absolute path from the executable's directory
+  (`engine::detail::executable_directory()`, `main:engine/src/engine/executable_path.h:15`). A missing or refused
+  component stops startup with `engine_error::RUNTIME_COMPONENT_FAILED`, naming the file and the reason.
+  Distribution shows the error in its message box, as `main.cpp` does for its own errors. A component file that is
+  present but not listed is not loaded. (amended 2026-12-11)
 - A run from sources (the editor, a Development runtime on an uncooked project, the test executables, all in
   `<build>/bin`, `main:CMakeLists.txt:99-100`) loads every component in the table. A missing one is an ERROR naming the
   file, and the run continues. Work that needs the component fails with its own status. The test executables can
@@ -6771,12 +6825,13 @@ Distribution tree):
 - `export - a game with a DYNAMIC family ships FreeType and its credit` (U1, the U1 fixture, whose `ui.default_font`
   names Inter as `ui.create` writes it and whose label names no font):
   `conjure_freetype` is copied byte for byte; `THIRD_PARTY_NOTICES.txt` equals the base file, a blank line and
-  `THIRD_PARTY_NOTICES.freetype.txt`, byte for byte, and holds the FTL credit; `project.json` `runtime_components` is
-  `["freetype"]`; the note names Inter, the label and `ui.default_font`; the folder boots in `conjure_runtime` and draws
-  "Score 120".
+  `THIRD_PARTY_NOTICES.freetype.txt`, byte for byte, and holds the FTL credit; `project.json` `runtime_components`
+  holds one `freetype` entry, naming the copied file with that file's identity (amended 2026-12-11); the note names
+  Inter, the label and `ui.default_font`; the folder boots in `conjure_runtime` and draws "Score 120".
 - `export - a game without a DYNAMIC family ships no FreeType` (U2; one SDF family and one RASTER family, with
   `ui.default_font` naming the SDF one): no file named `conjure_freetype` is in the folder; `THIRD_PARTY_NOTICES.txt`
-  equals the base file byte for byte and contains neither "FreeType" nor "FTL"; `runtime_components` is empty;
+  equals the base file byte for byte and contains neither "FreeType" nor "FTL"; `runtime_components` has no
+  `freetype` entry (amended 2026-12-11);
   `manifest.json` lists no engine asset; the notes name no component; the folder boots and its label matches its
   golden.
 - `export - the engine font fallback ships Inter and FreeType` (U2): only SDF and RASTER families and
@@ -6791,10 +6846,11 @@ Distribution tree):
 `RUNTIME_COMPONENT_FAILED`, naming the file; a component that is present but not listed is not loaded, as the engine's
 list of loaded components reports; `tools/check_distribution_symbols.py` also checks `conjure_freetype`. Build and
 notices (U1): the include rule finds no `ft2build.h` in `conjure_text`; `conjure_forbid_dependency` keeps FreeType out
-of `conjure_shared`'s link closure and engine code out of the component's; the `notices.*` probes check that a `COMPONENT` notice is absent from
-`THIRD_PARTY_NOTICES.txt` and present in its fragment, that `COMPONENT` with `SCOPE EDITOR` or `BUILD` fails the
-configure, that the fragment is rewritten when its registration changes, and that `THIRD_PARTY_NOTICES.md` still lists
-FreeType.
+of `conjure_shared`'s link closure and engine code out of the component's, and `conjure_require_dependency_rule`
+holds both rules to their names (amended 2026-12-11); the `notices.*` probes check that a `COMPONENT` notice is
+absent from `THIRD_PARTY_NOTICES.txt` and present in its fragment, that `COMPONENT` with `SCOPE EDITOR` or `BUILD`
+fails the configure, that the fragment is rewritten when its registration changes, and that `THIRD_PARTY_NOTICES.md`
+still lists FreeType.
 
 **Cost** (estimates, lines including tests):
 
@@ -7991,9 +8047,21 @@ texture (U6).
 
 ### 13.5 Goldens without a GPU
 
-`soft_raster` gains an ImGui-free core, `draw(const raster_draw_list &)` (triangles, scissor, RGBA8 and R8 textures,
-an SDF mode under the same integer rules); its ImGui entry becomes a thin adapter over the core. The core builds in
-every tree; today the rasteriser exists only where ImGui does (`tests/support/engine/CMakeLists.txt:36-42`). UI goldens
+`soft_raster` (`tests/support/engine/include/conjure/testing/soft_raster.h`, U0) has an ImGui-free core,
+`soft_raster::draw(const raster_draw_list &)`, which builds in every tree and draws under the same integer rules as
+before. Its ImGui entry, `draw(const ImDrawData &)` (`soft_raster_imgui.cpp`), is a thin adapter that flattens
+ImGui's draw data into one list for the core with the f32 mapping the rasteriser always used,
+`(v - DisplayPos) * FramebufferScale`, so the kit's goldens keep their bytes; it is compiled and declared only where
+ImGui exists (`CONJURE_TESTING_SOFT_RASTER_IMGUI`). The list (`conjure/testing/raster_draw_list.h`) holds
+`raster_vertex` records (a position in target pixels, a texture coordinate as a fraction of the texture, a
+straight-alpha RGBA8 colour packed by `pack_raster_colour`), indices, and `raster_command` records (a `raster_clip`
+scissor, a texture id, an index range counted from `vertexOffset`, `edgeGain` and a `raster_material`: SOLID, the
+vertex colour; TEXTURE, times an RGBA8 texel; COVERAGE, its alpha times an R8 texel; SDF, its alpha times 13.3's
+coverage of an R8 distance field), with the helpers `sdf_target_pixels_per_bake_pixel` and `sdf_edge_gain` of 13.3.
+A `raster_texture` carries a `raster_texture_format` (RGBA8 or R8) and its bytes as `pixels`. A command whose indices
+leave the list or name a vertex it does not hold, and an SDF command whose edge gain is not finite, is negative or is
+2^20 or more, is not drawn and counts in `raster_stats::rejectedCommands`; a texture that is missing or not in the
+material's format samples as opaque magenta and counts in `unknownTextures`. (amended 2026-12-11) UI goldens
 convert `ui::draw_data` to a `raster_draw_list` directly, with no renderer. They follow the kit's golden policy
 (`docs/design/04b_editor_widget_kit.md:2252-2262`; `tests/editor/CMakeLists.txt:250-262`), not "exact on every CI
 run": layout, text layout and FreeType's SDF bake are no more portable across compilers than the kit's
@@ -13540,9 +13608,14 @@ lists cases join in the waves their rows name: `ui_method`, `ui_style`, `ui_draw
 `ui_show_for_input`; the library's layout, input and text cases; the date and time units and the repeat cases.
 
 **The test font.** Unit tests in every tree, the Distribution tree included, use a hand-built TrueType font: the
-kit's builder (`tests/editor/kit/text/ligature_test_font.cpp`, 783 lines, `ligature_test_font.h:11-16`; core only)
-moves into `conjure_test_support` as `conjure/testing/truetype_builder.h`, gains a few outline glyphs and a `kern`
-table, and serves `conjure_text`'s tests (about 0.3k lines, U0, estimate); revision 2 adds GPOS pairs behind an
+kit's builder moved in U0 into `conjure_test_support` as `conjure/testing/truetype_builder.h` (namespace
+`conjure::testing`) and serves `conjure_text`'s tests as well as the kit's. Its additions are opt-in, so the default
+font and every option set the kit's tests use keep their bytes (`test_truetype_builder.cpp` pins their hashes):
+`ligature_font_options::outlineGlyphs` adds two outline glyphs after the named and extra ones, 'o' as a ring of two
+contours with quadratic off-curve points whose inner contour is a hole and 'v' as a triangle (`outline_glyph`,
+`outline_glyph_id`), and `ligature_font_options::kernPairs` adds a `kern` table, version 0 with one horizontal
+format 0 subtable of the pairs sorted by left and right glyph (`kern_pair`, `build_kern`; `standard_kern_pairs` gives
+"ax" -80, "xa" -40, "va" -60 and "00" +20 font units) (amended 2026-12-11). Revision 2 adds GPOS pairs behind an
 extension lookup, a glyph with overlapping contours, `name` and `OS/2` tables and a generator for 3,000 synthetic CJK
 glyphs (inside the text pieces of 12.1 and 12.8). Today the only real fonts are downloaded in
 editor trees alone, Regular, Medium and SemiBold only (`third_party/CMakeLists.txt:389-415`), and the kit's text

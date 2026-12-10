@@ -74,7 +74,9 @@ any hot path. "Is this module in use?" is answered from archetype metadata, O(ar
 
 `load/unload/reload/apply_pending` assert `core::jobs::is_main_thread()` and run at the engine loop's
 structural sync point. The editor never mutates from a UI callback; it enqueues a request that
-`apply_pending()` executes at the next frame start. The registry is immutable between sync points.
+`apply_pending()` executes between frames: `application::run_frame` calls it before the next frame opens, since
+the manager refuses it inside a frame, and holds the component registry across it (3.6) (amended 2026-12-11, code
+sweep A14-1). The registry is immutable between sync points.
 
 ### D6. Reload = cascade unload + load with consumer-owned snapshots
 
@@ -340,13 +342,24 @@ unload(id, policy):
 ```
 A `CONJURE_VERIFY` failure between `onDeactivating` and `close` puts the record in `FAULTED`: the
 library stays resident for the process lifetime and every later operation on the id returns
-`FAULTED`. A leaked DLL beats a `dlclose` of unknown state.
+`FAULTED`. A leaked DLL beats a `dlclose` of unknown state. A consumer whose `live_use_count` is not 0 after
+`detach` (a component type or asset type the registry would not let go, 3.6 and 9) faults the module the same way,
+with an `ERROR` log (and an assert in builds that keep asserts). The binary outlives the manager too:
+`~module_manager`, after `unload_all()`, logs a `WARN` for each `FAULTED` module and gives up its handle
+(`core::dynamic_library::leak()`) instead of closing it, so code that outlives the manager (asset payloads and
+loaders of the module's types) still runs mapped. On Windows the mapped shadow copy then stays in its instance folder
+until a later start removes it (amended 2026-12-11, code sweep A14-2, A14-3).
 
 ### 3.5 Reload (editor)
 
-`request_reload(id, scope)` enqueues; `apply_pending()` at the next frame start computes the cascade
-(the module plus transitive `LOADED` dependents, reverse load order) and per module: pre-checks as
-unload, `onDeactivating`, `module_unloading_event{ reloading = true }`, `detach(id, &snapshot)`, close.
+`request_reload(id, scope)` enqueues; `apply_pending()`, which `application::run_frame` calls before the next frame
+opens (D5), computes the cascade (the module plus transitive `LOADED` dependents, reverse load order). Every member's
+`can_detach` runs first (for `MANAGED_ONLY`, that of the consumers taking part), under `REMOVE_INSTANCES` since
+instances are kept across the reload, so a veto anywhere reloads nothing; a consumer that cannot keep its users
+still vetoes: the assets consumer answers `IN_USE` while an asset of one of the module's types is loaded or in
+flight (9), the ECS consumer `UNLOAD_BLOCKED` while the component registry is busy (3.6) (amended 2026-12-11, code
+sweep A14-1, A14-2). Then per module: `onDeactivating`, `module_unloading_event{ reloading = true }`,
+`detach(id, &snapshot)`, close.
 Then forward: `load_one` (fresh shadow copy), `restore(id, snapshot)` per consumer, `onActivated`.
 `MANAGED_ONLY` skips close/open and runs only consumers with `participates_in_managed_reload()`. If a
 load in the cascade fails, that module and the rest stay `UNLOADED` with their snapshots kept in
@@ -358,6 +371,48 @@ Key: `string_id(component type name)`. Blob: `{ fieldCount, fields[]{ nameHash, 
 typeHash } }` then, per archetype containing the type, `{ archetypeKey, entityCount, entityIds[],
 rawColumn[] }`. Restore: identical field table -> one `memcpy` per chunk; otherwise field by field by
 name hash, new fields default-initialised via reflection. 10,000 entities of a 64-byte component: 640 KiB.
+
+**Component code across unload and reload.** A component type registered from a module record points into the
+binary that registered it when it is not trivially copyable or has serializer hooks. The ECS consumer notes which
+module supplies each type's code: the module that registered the type first, or one that took it over. Before a
+binary closes, `detach` strips the instances of the module's components (a reload keeps trivially copyable columns
+in place), then hands each type it supplies to another loaded module that registered the same type
+(`component_registry::rebind_ops` with that module's record) or else takes the code out (`detach_ops`). A type
+without code stays registered but unavailable: worlds refuse to make an instance of it (`UNKNOWN_COMPONENT`) and
+`read_archive_json` keeps its data as an unresolved component (`01_ecs.md` 4.7). The next attach of a binary that
+registers the type, the same module reloaded or another one, gives it that binary's code through `rebind_ops`. A
+type shared by two modules therefore keeps working when the module that supplied its code unloads. When the
+registry refuses a step, the consumer logs an `ERROR` and keeps the record, and `live_use_count` keeps counting the
+stuck types, so the manager faults the module and keeps its binary resident (3.4).
+
+`rebind_ops` and `detach_ops` run only at a quiescent point of the component registry (`01_ecs.md` 2.2). The
+consumer's `can_detach` therefore answers `UNLOAD_BLOCKED`, under both unload policies and before it counts
+instances, while the module supplies component code and the registry is not quiescent (an asset loader on a job
+thread holds a `registry_read_scope`, or a world is locked or owned by another thread): the unload or reload is
+refused up front instead of faulting the module. The engine holds the registry (`hold_for_redefinition`) across
+every module request it applies (`application::run_frame`, before the frame opens) and across `unload_all` at
+shutdown, so a reader that starts between `can_detach` and the consumers' steps waits for the hold instead of making
+those steps fail. When `run_frame` cannot take the hold, the requests stay queued for the next frame (`DEBUG` log);
+at shutdown a refusal logs a `WARN` and the unload goes ahead, the jobs being idle by then. A step inside the hold
+that needs it again reuses it (`holds_redefinition`): scripting redefines a managed component whose layout changed
+during a FULL reload. A caller that drives `module_manager` directly (tests, tools) gets only `can_detach`'s
+snapshot check.
+
+Readers that start during the hold wait for it, so module entries, lifecycle callbacks and consumers, which run
+inside it, must never wait synchronously for a job that reads the component registry. Scene and prefab asset loads
+are such jobs: their loaders open a `registry_read_scope` on the asset job thread (`13_scene.md` 5). An entry that
+calls `asset_manager::load_blocking` on a scene or prefab whose load is already in flight therefore stalls for
+`blockingTimeoutSeconds` (30 s by default) and gets `TIMEOUT`. A load that is not in flight runs inline on the
+main thread, which holds the registry, and does not wait.
+
+Known limit: an `entity_archive` decoded before a FULL reload (a loaded scene or prefab asset) keeps values the old
+binary made. Once `attach` rebinds the type, the new binary's copy and destroy run on them. The layout is the same,
+but a member that carries a code pointer into the old binary (a `std::function`, a `shared_ptr` deleter, a
+polymorphic member) then calls unmapped code. Worlds are safe, because non-trivial instances are stripped before
+the binary closes; cached archives are not, until the asset manager drops or re-decodes the archives that hold a
+reloaded module's non-trivial types. An archive decoded before a plain unload cannot be instantiated while the type
+is unavailable, and destroying it leaks those values' heap memory instead of calling the unloaded destructor
+(amended 2026-12-11, code sweep A14-3).
 
 ### 3.7 Export layout
 
@@ -584,7 +639,7 @@ struct module_manager_desc {
 class CONJURE_API module_manager {
     public:
         module_manager(const module_manager_desc &desc, core::event_bus &events);
-        ~module_manager();                                  // unload_all()
+        ~module_manager();                                  // unload_all(); FAULTED binaries stay mapped
 
     public:
         void add_consumer(module_consumer &consumer);       // asserts nothing LOADED; order = attach order
@@ -606,7 +661,7 @@ class CONJURE_API module_manager {
         void request_load(module_id id);
         void request_unload(module_id id, unload_policy policy);
         void request_reload(module_id id, reload_scope scope);
-        void apply_pending();                               // frame start; one relaxed atomic load when idle
+        void apply_pending();                               // between frames; one relaxed atomic load when idle
 
         [[nodiscard]] const module_registry &registry() const noexcept;
         [[nodiscard]] const service_table &services() const noexcept;
@@ -809,7 +864,9 @@ name its phase already holds in the scheduler, or that the module registers twic
 code sweep F259); the check sees only the systems added before the module loads, so a startup module can still
 take an engine system's name. A read or write name the registry does not know is not rejected: attach logs one
 `WARN` and the scheduler adds the access when a component of the name is registered (`01_ecs.md` D15, code sweep
-F077).
+F077). Component code follows its module (3.6): the consumer uses `component_registry::rebind_ops` and `detach_ops`
+at quiescent points, `is_available` at attach, the registry's redefinition hold around module requests, and the
+worlds' refusal of unavailable types (`01_ecs.md` 2.2 and 4.7) (amended 2026-12-11, code sweep A14-3).
 
 **Needs from `assets` (E).** `importer_extension_desc { EXTENSION_POINT{ "assets.importer" }; const char *id;
 std::unique_ptr<asset_importer> (*create)(); }` and `asset_type_extension_desc` (`"assets.type"`; name, version,
@@ -817,7 +874,20 @@ flags, loader factory) (R37; the `std::string`-bearing `assets::asset_type_desc`
 the assets consumer calls the factories, registers them, mounts `contentDirectories` as `modules://<name>/`
 (R24) on attach and unmounts on detach; a file watcher on `bin/<triplet>/` the editor turns into
 `request_reload` (editor setting, default on). Export cooks module content directories through the asset
-pipeline rather than copying them raw.
+pipeline rather than copying them raw. A type's loader and the deleters of its payloads are the module's code, so
+the assets consumer's `can_detach` answers `IN_USE` (naming the module and how many of its types are in use) while
+any of the module's types has a loaded or in-flight asset (`asset_type_registry::is_in_use`), under both unload
+policies. `REMOVE_INSTANCES` cannot help: unloading assets is the asset manager's and their holders' call, and the
+consumer cannot take them from the scenes and scripts that hold them. The reload pre-check (3.5), which uses
+`REMOVE_INSTANCES`, is vetoed the same way, because a FULL reload that went ahead would fail to unregister the type
+and fault the module for good. A reload the editor asks for therefore fails with `IN_USE` (kept in `last_error`
+and reported in the module-state event) until what uses the type is closed; a forced-unload path is future work.
+`detach` unregisters the types and importers; `unregister_type` frees the type's retired payloads first
+(`05_assets.md` D4). A type or importer the registry still refuses (an unload without the pre-check, such as
+`unload_all` at shutdown with a pinned, script-held or in-flight asset) stays in the record and `live_use_count`
+keeps counting it, so the manager faults the module and its binary stays mapped until the process exits, past
+`~module_manager` (3.4): the asset manager, destroyed later, frees those payloads and loaders in mapped code
+(amended 2026-12-11, code sweep A14-2, A9-1, L-conc-1).
 
 **Needs from `scripting` (C).** `native_binding_desc { EXTENSION_POINT{ "scripting.binding" }; const char
 *entryName; void *function; }` filling an existing null slot of the fixed native table (new slots need an
@@ -833,8 +903,16 @@ per enabled engine library (R18). Startup order (`06_engine_loop.md` 3.4 step 15
 consumers; `provide_service` for `engine::engine_context`, `engine::application`, `ecs::world`,
 `assets::asset_database`, `scene::scene_manager` (R19); `add_consumer` in the order ecs, assets, scripting,
 editor; `add_static_module` for built-ins; `discover(<engine>/plugins)` when `engine_plugins`, `discover` for
-each `search_paths` entry, `add_manifest(<project>/module.json)`; `load_all()`. `apply_pending()` at frame
-start (step 5 of 3.1) with `isInsideFrame` wired. `project.json` gains `"modules": { "search_paths":
+each `search_paths` entry, `add_manifest(<project>/module.json)`; `load_all()`. `apply_pending()` between frames,
+called by `application::run_frame` before the frame opens with the component registry held (3.6), and
+`isInsideFrame` wired (amended 2026-12-11, code sweep A14-1, A14-3). Under the runtime-loading gate, which is
+enforced in Distribution builds (`docs/CONVENTIONS.md` section 9), the modules subsystem adds only the project's own
+manifests (`<project>/module.json` and the modules under the project's search paths): it discovers no engine plugins
+beside the executable and, without a project, no configured search paths, and says so in one `INFO` line when it
+skipped something. A native module's binary then loads only while the runtime host's startup window is open and only
+when the exported `project.json` lists it in `runtime_components` with a matching identity, so a load requested after
+startup fails with `BINARY_LOAD_FAILED`. A run from sources installs no list, so every module binary is admitted
+during startup (amended 2026-12-11). `project.json` gains `"modules": { "search_paths":
 ["modules"], "engine_plugins": true, "required": [...] }` (R20). The engine's `export_pipeline` builds the
 project in Distribution, then calls `export_layout(out, DISTRIBUTION)` as step 4 of `06_engine_loop.md` 3.6 (R21).
 

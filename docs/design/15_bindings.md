@@ -895,7 +895,7 @@ which shows how a game builds one; `EventSender` sends one event on frame 5 and 
 (`EventBus.send`), and `EventReceiver` checks on the next frame that it arrived once, from the sender, with its text
 (`EventBus.receive`). The bus is plain managed code and calls no native entry.
 
-Four entries are not reached by a clean `feature_test` run, and `tests/binding_exclusions.json` lists them (authored,
+Five entries are not reached by a clean `feature_test` run, and `tests/binding_exclusions.json` lists them (authored,
 not downloaded; `08_testing.md` 7.2 agrees, R62). Each reason, abridged here, names the test that covers the entry
 instead:
 
@@ -906,7 +906,8 @@ instead:
     { "function": "script_mark_faulted",  "reason": "..." },
     { "function": "transform_set_parent", "reason": "..." },
     { "function": "asset_state_of",       "reason": "..." },
-    { "function": "asset_type_of",        "reason": "..." }
+    { "function": "asset_type_of",        "reason": "..." },
+    { "function": "query_begin",          "reason": "..." }
   ]
 }
 ```
@@ -921,10 +922,15 @@ instead:
   `tests/bindings/test_asset_bindings.cpp`, "ref_get reports state, version and type without loading".
 - `asset_type_of` (#236): managed code reads asset types through `asset_ref_get`. Covered by
   `tests/bindings/test_asset_bindings.cpp`, "type_id matches make_asset_type_id for registered types".
+- `query_begin` (a scripting core entry): no managed API reaches it. `ComponentQuery.Begin` opens every query through
+  `query_begin_access` with its write mask (native API version 4); `query_begin` stays in the table as that entry with
+  every column written. Covered by `tests/scripting/test_dod_query.cpp`, "query_begin passes the exclusion list
+  through the native table" (amended 2026-12-11, code sweep F610).
 
-A game script cannot call the last three through the table itself: `NativeBridge.Api` is a pointer, and the game
-project `Game.csproj` (the template's copy) does not set `AllowUnsafeBlocks`. Ticket #236 decides between a managed
-API for each, with tests, and removing the entry together with its exclusion.
+A game script cannot call `transform_set_parent`, `asset_state_of`, `asset_type_of` or `query_begin` through the table
+itself: `NativeBridge.Api` is a pointer, and the game project `Game.csproj` (the template's copy) does not set
+`AllowUnsafeBlocks`. Ticket #236 decides between a managed API for each of the first three, with tests, and removing
+the entry together with its exclusion.
 
 Rules: `schema` is 1; `function` names an entry of the manifest, once; `reason` is mandatory and on one line, and
 names the covering test (and the ticket, when the gap is open work). One shared helper keeps the rules:

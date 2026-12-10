@@ -263,14 +263,27 @@ the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
    is settled: the MSAA sample count is lowered to the largest the device supports and the renderer has not refused,
    and the pipelines of a count not built yet are created. Nothing of the frame is recorded yet, so a refused count
    never leaves a half-recorded frame, and a scene that changes the group renders the new count from its own frame on.
-1. `begin_frame`: `swapchain::acquire()` (if present), `device.run_garbage_collection()`,
-   `transient_pool.end_frame()`, open the frame command list, `gpu_uploader.flush()` (texture/mesh/
-   material/environment uploads and IBL bakes queued since the previous frame, bounded to 64 MB of
-   payload per frame; the remainder waits), `timer_queries.resolve_previous()`. As built, the timer ring
-   (`timer_ring`) holds `MAX_FRAMES_IN_FLIGHT` (4) frames and `begin_frame` resolves the queries of the frame four
-   frames back, the first frame by which none of that frame's command lists can still be in flight, so reading a
-   query never waits for the GPU and finds it ready; `render_stats::passTimings` and the GPU times of
-   `render_stats::views` are those of that frame (4.2). As built (code sweep F374): with
+1. `begin_frame`: `swapchain::acquire()` (if present; a refused acquire skips the frame, 6, and an `OUT_OF_DATE`
+   refusal sets `render_stats::swapchainOutOfDate`), the frames-in-flight wait (below), reset the slot's event
+   query, `timer_ring::begin_frame()`, `device.run_garbage_collection()`, open the frame command list, the
+   back-buffer clear (below), `gpu_uploader.flush()` (texture/mesh/material/environment uploads and IBL bakes queued
+   since the previous frame, bounded to 64 MB of payload per frame; the remainder waits).
+   At most `MAX_FRAMES_IN_FLIGHT` (4, `frame_resources.h`) frames are in flight, with or without a swapchain: the
+   renderer keeps one NVRHI event query per slot, set right after the slot's frame is executed (step 5), and before
+   it records a frame it waits for the frame it submitted four frames earlier. A headless renderer has no swapchain
+   to throttle it, and the volatile view constants and the timer ring hold four frames only. A frame skipped at the
+   acquire submits nothing, so it neither waits nor takes a slot. The wait goes through
+   `rhi::device::wait_for_submission` (4.1), because NVRHI's own Vulkan event-query wait throws on a lost device:
+   Vulkan waits on the graphics queue's timeline semaphore for the slot's submission, D3D12 and the null device on
+   the event query. A device lost before or during the wait makes `render()` return `DEVICE_LOST` before anything
+   is recorded (6).
+   As built, the timer ring (`timer_ring`) holds `MAX_FRAMES_IN_FLIGHT` frames and `begin_frame` resolves the
+   queries of the frame four submitted frames back. It runs only for a frame that is submitted, right after that
+   frame's wait, so a frame skipped at the acquire leaves the ring where it was and every command list of the frame
+   it reads has left the GPU. A query that is still not ready is reset before its slot begins it again (NVRHI's
+   Vulkan backend asserts that a started query is not begun) and its view loses its GPU time for that frame.
+   `render_stats::passTimings` and the GPU times of `render_stats::views` are those of the frame it resolved (4.2)
+   (amended 2026-12-11, code sweep A6-1, A6-2, L-port-1). As built (code sweep F374): with
    a colour from `renderer::set_back_buffer_clear` the acquired back buffer is cleared to it right after the
    command list opens, before every view and the ImGui pass (the editor clears to its theme's panel colour,
    04_editor.md 3.14); the colour is display-referred and converted to the swapchain's encoding; unset, nothing
@@ -289,7 +302,10 @@ the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
    `compile()`, `execute()` into the frame command list.
 4. Editor builds: `imgui_renderer::render(drawData, swapchainFramebuffer)` with the `ImDrawData *` handed over
    through `renderer::set_imgui_draw_data()` by `engine::imgui_layer`, which owns the single ImGui context (R9).
-5. `end_frame`: close and `executeCommandLists`, `swapchain::present()`, publish `render_stats`.
+5. `end_frame`: close and `executeCommandLists` (the submission id it returns is kept for the slot), set the slot's
+   event query on the graphics queue, `swapchain::present()` (an `OUT_OF_DATE` refusal also sets
+   `render_stats::swapchainOutOfDate`; the frame was executed either way), `transient_pool.end_frame()`, publish
+   `render_stats` (amended 2026-12-11, code sweep A6-2, L-port-1).
 
 ### 3.2 Visibility
 Frustum planes from `clipFromWorld`; plane-vs-AABB with centre/extent. `parallel_for` in chunks of
@@ -709,12 +725,13 @@ All headers: `#pragma once`, Conjure + standard includes only, `/// <summary>` o
 | `backend.h` | `enum class graphics_backend : std::uint8_t { NULL_DEVICE, D3D12, VULKAN }`, `struct device_capabilities` |
 | `device.h` | `struct device_desc`, `class device` |
 | `swapchain.h` | `struct swapchain_desc`, `class swapchain` |
-| `texture_format.h` | `enum class texture_format : std::uint8_t` (UNKNOWN, R8_UNORM, RG8_UNORM, RGBA8_UNORM, RGBA8_SRGB, BGRA8_SRGB, RG16_SNORM, RGBA16_SNORM, R16_FLOAT, RG16_FLOAT, RGBA16_FLOAT, R32_FLOAT, RG32_FLOAT, RGB32_FLOAT, RGBA32_FLOAT, R32_UINT, R11G11B10_FLOAT, D32_FLOAT, BC1_SRGB, BC5_UNORM, BC7_SRGB), `bytes_per_pixel()`, `is_depth()`, `is_srgb()`, `is_compressed()` |
+| `texture_format.h` | `enum class texture_format : std::uint8_t` (UNKNOWN, R8_UNORM, RG8_UNORM, RGBA8_UNORM, RGBA8_SRGB, BGRA8_SRGB, RG16_SNORM, RGBA16_SNORM, R16_FLOAT, RG16_FLOAT, RGBA16_FLOAT, R32_FLOAT, RG32_FLOAT, RGB32_FLOAT, RGBA32_FLOAT, R32_UINT, R11G11B10_FLOAT, D32_FLOAT, BC1_SRGB, BC5_UNORM, BC7_SRGB, BGRA8_UNORM), `bytes_per_pixel()`, `is_depth()`, `is_srgb()`, `is_compressed()`. `BGRA8_UNORM` is the UNORM partner of `BGRA8_SRGB` that Vulkan surfaces offer; it is appended after `BC7_SRGB`, so every earlier value keeps its number (amended 2026-12-11, code sweep F013) |
 | `shader_library.h` | `struct shader_key`, `struct shader_blob`, `enum class shader_stage : std::uint8_t { VERTEX, PIXEL, COMPUTE }`, `class shader_library` |
 
 ```cpp
 namespace nvrhi {
     class IDevice;
+    class IEventQuery;
     class ITexture;
 }
 
@@ -764,8 +781,17 @@ namespace conjure::rhi {
             /// <summary>Non-owning NVRHI device for in-engine modules. Never exposed to game code.</summary>
             [[nodiscard]] nvrhi::IDevice *native_device() const noexcept;
 
-            void run_garbage_collection();
+            void run_garbage_collection();      // does nothing once is_lost() (NVRHI's Vulkan collection throws then)
             void wait_idle();
+
+            /// <summary>
+            /// Blocks until the graphics-queue submission 'submissionId' (executeCommandLists' return value; 0 is
+            /// none) has finished on the GPU. D3D12 and the null device wait on 'query', an event query set right
+            /// after that submission; Vulkan waits on the queue's timeline semaphore, because NVRHI's Vulkan
+            /// event-query wait throws on a lost device. Fails with error::DEVICE_LOST, and marks the device lost,
+            /// when it is lost before or during the wait. The renderer's frames-in-flight bound (3.1 step 1).
+            /// </summary>
+            [[nodiscard]] core::result<void> wait_for_submission(std::uint64_t submissionId, nvrhi::IEventQuery &query);
     };
 
     struct swapchain_desc {
@@ -838,6 +864,11 @@ namespace conjure::rhi {
 }
 ```
 
+`device::wait_for_submission` is the renderer's frames-in-flight wait (3.1 step 1). `run_garbage_collection` does
+nothing once the device is lost, and a device or Vulkan swapchain whose last `waitForIdle` fails marks the device
+lost and is destroyed without garbage collection: NVRHI's Vulkan collection throws on a lost device, and engine
+code does not catch (amended 2026-12-11, code sweep A5-1, A6-2).
+
 `shader_blob { std::span<const std::byte> bytes; shader_stage stage; }` is valid until `reload()`.
 Backend selection: `D3D12` on Windows by default, `VULKAN` elsewhere; the engine falls back to the
 next compiled backend and finally `NULL_DEVICE` in headless mode.
@@ -905,11 +936,16 @@ namespace conjure::renderer {
     // std::uint64_t uploadBytes;
     // core::small_vector<const char *, MAX_VIEWS * MAX_PASSES_PER_VIEW> passNames (executed, in order);
     // core::small_vector<pass_timing, 48> passTimings (name + GPU milliseconds, Development builds).
-    // As built: passTimings are read four frames back (the timer ring holds MAX_FRAMES_IN_FLIGHT = 4 frames,
+    // As built: passTimings are read four submitted frames back, after render() has waited for that frame to leave
+    // the GPU (the timer ring holds MAX_FRAMES_IN_FLIGHT = 4 frames; a frame skipped at the acquire does not count;
     // 3.1 step 1), so they and the GPU times of views (core::small_vector<view_stats, MAX_VIEWS>: each rendered
     // view's target, draw calls and the GPU time of the passes timed into that target) describe that frame; a view
     // loses its GPU time only to a pass of its own that went untimed. bool backBufferCleared reports the
-    // set_back_buffer_clear clear (3.1 step 1).
+    // set_back_buffer_clear clear (3.1 step 1). bool swapchainOutOfDate: the swapchain refused this frame's acquire
+    // or present with rhi_error::OUT_OF_DATE ("resize and try again"); the engine's frame loop answers it with a
+    // resize to the window's framebuffer size in its next frame, after the event pump (06_engine_loop.md 6), and a
+    // host that drives render() itself calls resize_swapchain. Nothing else would resize: no window event comes when
+    // the surface changes at the same size (amended 2026-12-11, code sweep A6-1, L-port-1).
 
     class renderer {
         private:
@@ -968,12 +1004,16 @@ namespace conjure::renderer {
             /// <summary>Renders the last extracted scene: render(pair.read()). Main/render thread only.</summary>
             [[nodiscard]] core::result<void> render_frame();
 
-            /// <summary>Renders one scene. Render thread only. Fails only with rhi_error::DEVICE_LOST.</summary>
+            /// <summary>Renders one scene. Render thread only. Fails only with rhi_error::DEVICE_LOST. At most
+            /// MAX_FRAMES_IN_FLIGHT (4) frames are in flight, with or without a swapchain: before it records, a
+            /// frame waits for the frame submitted four frames earlier (3.1 step 1). A swapchain that answers
+            /// OUT_OF_DATE sets render_stats::swapchainOutOfDate.</summary>
             [[nodiscard]] core::result<void> render(const render_scene &scene);
 
             /// <summary>Resizes the swapchain: waits for the GPU, drops the framebuffers over the back buffers,
-            /// then swapchain::resize. The engine calls it for a framebuffer resize (code sweep F044: a
-            /// swapchain cannot recreate buffers that are still referenced).</summary>
+            /// then swapchain::resize. The engine calls it for a framebuffer resize and to answer
+            /// render_stats::swapchainOutOfDate (code sweep F044: a swapchain cannot recreate buffers that are
+            /// still referenced).</summary>
             [[nodiscard]] core::result<void> resize_swapchain(math::uvec2 size);
 
             /// <summary>Device loss: stops recording and drops GPU mirrors; the engine then quits (R8).</summary>
@@ -1111,7 +1151,7 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | Situation | Behaviour |
 |---|---|
 | Backend not compiled in / API refuses | `device::create` -> `error::UNSUPPORTED` / `error::DEVICE_CREATION_FAILED` with the backend message; engine tries the next backend, then `NULL_DEVICE` in headless mode. On Vulkan the API also refuses when no device offers Vulkan 1.3 with `dynamicRendering` and `synchronization2`, or the driver withholds a recording entry point (R27). |
-| Device removed (`DXGI_ERROR_DEVICE_REMOVED`, `VK_ERROR_DEVICE_LOST`, NVRHI `Fatal` message) | `device::is_lost()` becomes true; `swapchain::present` / `renderer::render` return `rhi_error::DEVICE_LOST`; the engine logs, calls `renderer::on_device_lost()` (recording stops, GPU mirrors dropped) and quits with `exit_code::DEVICE_LOST`. Device recreation and re-upload is a v2 item (R8, `06_engine_loop.md` 6). |
+| Device removed (`DXGI_ERROR_DEVICE_REMOVED` or `VK_ERROR_DEVICE_LOST` seen by an acquire, present, resize or wait; NVRHI's `Device Removed!` report, which the pinned NVRHI sends at `Error` after a failed queue submit, never at `Fatal`; a `Fatal` message from a later NVRHI; a poll: `GetDeviceRemovedReason` on D3D12, the graphics queue's timeline semaphore on Vulkan) | `device::is_lost()` becomes true; `swapchain::present` / `renderer::render` return `rhi_error::DEVICE_LOST` (`render` also from the frames-in-flight wait, 3.1 step 1); the engine logs, calls `renderer::on_device_lost()` (recording stops, GPU mirrors dropped) and quits with `exit_code::DEVICE_LOST`. `run_garbage_collection` does nothing from then on, and a teardown whose `waitForIdle` fails skips garbage collection (4.1). Device recreation and re-upload is a v2 item (R8, `06_engine_loop.md` 6). (Amended 2026-12-11, code sweep A5-1, A5-2, A6-2.) |
 | Missing shader / permutation / pipeline creation failure | `renderer::create` fails with `error::SHADER_NOT_FOUND` or `error::PIPELINE_CREATION_FAILED` naming the key. A program is looked up in `shader_asset`'s table and validated whole before one of its shaders is created (R18), so the key named is the first stage of that program the library's index lacks. Nothing is lazily created at frame time. |
 | glTF parse error, missing buffer, bad accessor, non-triangle topology | `gltf_importer::import` -> `error_code::PARSE_FAILURE` / `error_code::NOT_FOUND` / `error_code::UNSUPPORTED`; unknown extensions are `warnings`, never failures, and so is a mesh imported with `generateTangents = false` whose lit material has a normal texture (R20). |
 | Texture decode failure, zero-sized image, > `maxTextureDimension2d` | `texture_asset::load_from_file` -> `error::DECODE_FAILED` / `error::INVALID_ARGUMENT`. |
@@ -1121,13 +1161,13 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | A view names a render target the renderer does not know (destroyed, or never created by it) | The view is skipped and counted in `viewsSkipped` every frame. `WARN` per view index when it starts; a frame in which the view at that index names a known target or the swapchain arms it again (R19). The state belongs to the index: another unknown id at the same index is the same problem, and a frame whose scene has no view at the index leaves it as it was. Views beyond `MAX_VIEWS` are never looked at. |
 | A view targets the swapchain of a headless renderer | Skipped and counted in `viewsSkipped` every frame; `WARN` once per renderer, not armed again when the scene stops and later resumes doing so (not part of R19). |
 | A view's camera is one `clip_from_view` would reject | Rendered with the camera clamped; `WARN` per view index until a view drawn at that index has a valid camera again (sweep-2026-11-12 F052; the per-index latch of R19). A view skipped for its target is not drawn, so it leaves the camera warning of its index as it was. |
-| `swapchain::acquire` refuses without device loss (`OUT_OF_DATE`, `PRESENT_FAILED`) | The frame is skipped: nothing is recorded, `viewsSkipped` is the scene's view count and `render()` succeeds. `WARN` naming the frame and the error when it starts; the next acquire that succeeds arms it again (R19). A skipped frame looks at no other condition, so every other warning stays as it was. |
-| `swapchain::present` refuses without device loss | The frame was recorded and executed; `render()` succeeds. `WARN` when it starts; the next present that succeeds arms it again (R19). A frame skipped at the acquire does not present and leaves this warning as it was. |
+| `swapchain::acquire` refuses without device loss (`OUT_OF_DATE`, `PRESENT_FAILED`) | The frame is skipped: nothing is recorded or submitted (it takes no frames-in-flight slot and leaves the timer ring where it was), `viewsSkipped` is the scene's view count and `render()` succeeds. `OUT_OF_DATE` also sets `render_stats::swapchainOutOfDate`, which the engine answers with a resize in its next frame (`06_engine_loop.md` 6). `WARN` naming the frame and the error when it starts; the next acquire that succeeds arms it again (R19). A skipped frame looks at no other condition, so every other warning stays as it was. (Amended 2026-12-11, code sweep A6-1, L-port-1.) |
+| `swapchain::present` refuses without device loss | The frame was recorded and executed; `render()` succeeds. `OUT_OF_DATE` sets `render_stats::swapchainOutOfDate`, as at the acquire. `WARN` when it starts; the next present that succeeds arms it again (R19). A frame skipped at the acquire does not present and leaves this warning as it was. (Amended 2026-12-11, code sweep L-port-1.) |
 | Shadow atlas exhausted | Least important lights render unshadowed; `shadowTilesDropped` counts them. |
 | Upload budget exceeded in a frame | Remaining uploads wait for the next frame; the asset keeps its fallback until then. |
 | Graph validation (read before write, write to an unknown resource, missing depth target for a depth-tested pass) | `CONJURE_ASSERT` in Debug; in Development/Distribution the pass is skipped and `ERROR` logged once. |
 | Readback on the null device | Zero-filled `core::image` of the right size; never an error. |
-| NVRHI validation / runtime messages | `message_callback` routes `Info/Warning/Error` to `CONJURE_LOG_*(RHI, ...)`; `Fatal` also sets `is_lost()`. |
+| NVRHI validation / runtime messages | `message_callback` routes `Info/Warning/Error` to `CONJURE_LOG_*(RHI, ...)`. An `Error` whose text is exactly NVRHI's `Device Removed!` (`NVRHI_DEVICE_REMOVED_MESSAGE`) also sets `is_lost()`, and so does any `Fatal` message; an `Error` that only quotes the text does not (amended 2026-12-11, code sweep A5-2). |
 
 No frame-time path returns an error other than `render()` on device loss; everything else is
 clamped and logged, so a bad scene never aborts a frame.
@@ -1222,7 +1262,7 @@ reusable by game modules for their own compute shaders.
 13. **HDR chain**: `exposure_pass`, `bloom_pass`, full `tonemap_pass` + `tonemap.hlsli` CPU reference test.
 14. **2D + debug**: `sprite_pass` (world/screen), `debug_draw_pass`, `NO_POST_PROCESS` path.
 15. **Editor support**: `imgui_renderer` with the 1.92 texture protocol and `set_imgui_draw_data`, `mesh_asset::cpu_geometry()`, timer queries into `render_stats`.
-16. **Hardening**: device-loss recovery test on the null device (simulated `Fatal` message), upload budget, benchmarks, `README.md` for both modules.
+16. **Hardening**: device-loss recovery test on the null device (`device::simulate_device_loss()`, which sends NVRHI's own `Device Removed!` `Error` report, the path a real removal takes; amended 2026-12-11, code sweep A5-2), upload budget, benchmarks, `README.md` for both modules.
 
 ---
 
@@ -1230,7 +1270,7 @@ reusable by game modules for their own compute shaders.
 
 rhi: `test_texture_format` (bytes per pixel and `is_depth/is_srgb` for every enumerator, NVRHI mapping round trip),
 `test_null_device` (create/destroy, capabilities, 100 execute/garbage-collect cycles, every resource type creatable, `is_lost` false),
-`test_device_lost` (injected `Fatal` message sets `is_lost`), `test_null_swapchain` (acquire cycles indices, present ok, resize to 0 rejected, back buffers non-null),
+`test_device_lost` (NVRHI's `Device Removed!` `Error` sets `is_lost` and an `Error` that only quotes it does not; an injected `Fatal` message sets it too; `simulate_device_loss` sends that `Error`; garbage collection and a teardown whose last wait fails do not reach NVRHI on a lost device; `wait_for_submission` waits on the event query, fails with `DEVICE_LOST` on a loss during the wait and does not wait on a lost device; amended 2026-12-11, code sweep A5-1, A5-2, A6-2), `test_null_swapchain` (acquire cycles indices, present ok, resize to 0 rejected, back buffers non-null),
 `test_shader_library` (index parse, hit, unknown name/entry/defines -> `NOT_FOUND`, corrupt index -> `PARSE_FAILURE`, reload drops cache),
 `test_device` (also the Vulkan device rules of R27 on every platform: a headless device enables no `VK_KHR_swapchain`
 and a windowed one requires it, and the entry-point check names the first recording entry point the driver withheld),

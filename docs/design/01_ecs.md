@@ -153,6 +153,40 @@ struct dynamic_component_desc {
 The registry constructor registers `unresolved_components` (id 0, non-trivial, `EDITOR_HIDDEN`) so every
 registry can preserve unknown data.
 
+**The quiescent point.** `redefine_dynamic` (a script hot reload), `rebind_ops` and `detach_ops` (a module reload or
+unload, 4.7) overwrite a type's `component_info` in place, which `info()` and `types()` hand out lock-free. They
+therefore run only at a quiescent point: on the owner thread of every live world created on the registry, with each
+of those worlds unlocked, while no `registry_read_scope` is open and no other thread holds a
+`registry_redefinition_scope`. Anywhere else they return `REGISTRY_BUSY` and change nothing. `is_quiescent()` gives
+that answer for the calling thread; it is a snapshot, since a reader on another thread may open a scope right
+after it. The quiescent check, the instance check (`COMPONENT_IN_USE`) and the swap sit under one registry lock, so
+a reader either blocks the swap or reads the replacement. A superseded reflection description stays alive for the
+registry's lifetime, because archives, inspector caches and script mirrors may still point at it. `on_redefined`
+fires after a successful `redefine_dynamic` or `rebind_ops`, on the calling thread, once the lock is released (for
+`redefine_dynamic`, once the worlds have laid out their empty archetypes that hold the type again), with the new
+description; caches keyed by the type refresh there.
+
+A thread other than the worlds' owner that reads component descriptions holds an `ecs::registry_read_scope` (RAII,
+neither copyable nor movable) for as long as it uses any `component_info` read through the registry. The scene and
+prefab asset loaders open one first in `load_cpu_typed`, which decodes JSON on an asset job (`13_scene.md` 5). The
+registry is not quiescent while a scope is open.
+
+A change made of several steps takes `hold_for_redefinition()` first. The returned `registry_redefinition_scope`
+(movable; `release()` ends it early; a default-constructed one holds nothing) keeps the registry quiescent for the
+calling thread: a read scope opened on another thread waits until the hold ends, so a change such as scripting's
+`remove_from_all` -> `redefine_dynamic` -> `add_raw` cannot be refused after it has emptied the type. A read scope
+opened on the holding thread does not wait but still counts, so a redefinition on that thread is refused while it
+reads. The hold is `REGISTRY_BUSY`, and nothing is held, when the registry is not quiescent or a hold already exists,
+one on the same thread included. `holds_redefinition()` tells whether the calling thread holds it, so a step that
+runs inside a larger held operation reuses the hold instead of asking for a second one: scripting's
+`component_register_managed`, inside a module reload, does this.
+
+The engine holds the registry across every module request it applies between frames (`application::run_frame`) and
+across the module unload at shutdown (`07_modules.md` 3.6). When `run_frame` cannot take the hold (a reader is open,
+or a world is locked or owned by another thread), the requests stay queued for the next frame; at shutdown a refusal
+logs a `WARN` and the unload goes ahead. Readers that start during a hold wait for it, so the holder must never wait
+synchronously for a job that opens a read scope. (amended 2026-12-11, code sweep F257, A14-3)
+
 ### 2.3 Archetypes, chunks, layout
 
 Constants (`archetype.h`): `CHUNK_SIZE = 16 * 1024`, `CHUNK_ALIGNMENT = 64`, `COLUMN_ALIGNMENT = 16` (minimum
@@ -306,6 +340,19 @@ earlier stage, it is not `EXCLUSIVE`, the stage is not exclusive, and for every 
 `(writes & (s.reads | s.writes)).none() && (reads & s.writes).none()`. Otherwise a new stage opens. Stages are
 rebuilt lazily after `add_system`/`remove_system`/`set_enabled`, and after an access set grew (below).
 
+An `EXCLUSIVE` system (owner thread, world unlocked) may call back in: add, remove, enable or disable systems, call
+`finalise()` or `stages()`, or run another phase. A change to the phase that is running applies from that phase's
+next run. The scheduler counts the `run_phase` calls in progress, per phase and in total; `build_stages` leaves a
+running phase dirty with its stages and timings untouched, so the stage loop finishes over the stages it started
+with (a system disabled mid-run still runs that time, and `stages()` called from inside returns those stages).
+`remove_system` acts sooner. The id is stale and the name free at once. Every stage of the running phase that has
+not started yet skips the system; only a system already queued in the remover's own stage still runs that time.
+Its commands of that run are discarded, never flushed, and an `EXCLUSIVE` system that removes itself is no
+exception. The record keeps its description, command buffer and scratch, and stays off the free list until the
+outermost `run_phase` returns, because its run function may still be on the stack or on a worker. A scope guard
+leaves the running state on every way out of `run_phase_filtered`, a throwing system included, so the phase can be
+rebuilt and the removed records released afterwards. (amended 2026-12-11, code sweep F258)
+
 Access sets follow the registry (D15). `run_phase`, `finalise()` and `stages()` start with `refresh_access()`:
 it compares `registry.count()` with the count stored at the last pass and returns when they are equal. Otherwise
 it calls `resolveAccess(registry, reads, writes)` of every live system that has one (disabled systems included,
@@ -408,14 +455,29 @@ except where they document ownership.
 `COMPONENT_ALREADY_PRESENT`, `COMPONENT_NOT_PRESENT`, `UNKNOWN_COMPONENT`, `COMPONENT_LIMIT_REACHED`,
 `COMPONENT_IN_USE`, `COMPONENT_TOO_LARGE`, `BAD_ALIGNMENT`, `NAME_CONFLICT`, `UNSUPPORTED_FIELD`,
 `ARCHETYPE_TOO_LARGE`, `STRUCTURE_LOCKED`, `WRONG_THREAD`, `OUT_OF_MEMORY`, `ARCHIVE_CORRUPT`,
-`SERIALIZATION_FAILED`, `SYSTEM_CYCLE`, `SYSTEM_NOT_FOUND` (one per line in the header), plus
-`[[nodiscard]] core::error make_error(ecs_error code, std::string_view detail = {});`.
+`SERIALIZATION_FAILED`, `SYSTEM_CYCLE`, `SYSTEM_NOT_FOUND`, `REGISTRY_BUSY` (one per line in the header), plus
+`[[nodiscard]] core::error make_error(ecs_error code, std::string_view detail = {});`. `REGISTRY_BUSY` was appended
+last, so no earlier value moved (amended 2026-12-11, code sweep F257).
 
 ### 4.2 `component_registry.h`
 
 ```cpp
+class registry_read_scope {        // RAII for an off-thread reader (2.2); neither copyable nor movable
+    public:
+        explicit registry_read_scope(const component_registry &registry);   // waits while another thread holds
+        ~registry_read_scope();
+};
+
+class registry_redefinition_scope {   // from hold_for_redefinition(); movable; the default one holds nothing
+    public:
+        void release() noexcept;
+        [[nodiscard]] bool is_active() const noexcept;
+};
+
 // Members: serial, std::vector<component_info> (reserved to MAX_COMPONENTS, append-only), atomic count,
-// name -> id map, owned dynamic type_infos, live world list, mutex, on_registered event. Non-copyable.
+// name -> id map, owned dynamic type_infos, live world list, mutex, open read-scope count, redefinition holder
+// (with a condition variable readers wait on), unavailable-type mask and atomic count, on_registered and
+// on_redefined events. Non-copyable.
 class component_registry {
     public:
         component_registry();
@@ -426,6 +488,10 @@ class component_registry {
         [[nodiscard]] core::result<component_id> register_component(component_flags flags = {});
         [[nodiscard]] core::result<component_id> register_dynamic(const dynamic_component_desc &desc);
         [[nodiscard]] core::result<void> redefine_dynamic(component_id id, const dynamic_component_desc &desc);
+        [[nodiscard]] core::result<void> rebind_ops(component_id id, const component_type_desc &desc);   // 4.7
+        [[nodiscard]] core::result<void> detach_ops(component_id id);                                    // 4.7
+        [[nodiscard]] bool is_available(component_id id) const;
+        [[nodiscard]] component_id first_unavailable(const component_mask &mask) const;   // INVALID if none
         template <typename ComponentType> [[nodiscard]] component_id id_of() const noexcept;   // INVALID if absent
         [[nodiscard]] component_id find(core::string_id name) const noexcept;
         [[nodiscard]] const component_info &info(component_id id) const noexcept;
@@ -433,7 +499,11 @@ class component_registry {
         [[nodiscard]] std::span<const component_info> types() const noexcept;   // editor / test enumeration (R32)
         [[nodiscard]] uint32_t serial() const noexcept;
         [[nodiscard]] bool has_instances(component_id id) const;    // sums over live worlds
+        [[nodiscard]] bool is_quiescent() const;                     // 2.2; a snapshot
+        [[nodiscard]] core::result<registry_redefinition_scope> hold_for_redefinition() const;
+        [[nodiscard]] bool holds_redefinition() const;              // the calling thread holds it
         [[nodiscard]] core::event<const component_info &> &on_registered() noexcept;
+        [[nodiscard]] core::event<const component_info &> &on_redefined() noexcept;
 };
 ```
 
@@ -442,8 +512,9 @@ class component_registry {
 type's special members; `reflection = core::reflect::type_info_of<T>()`, required unless `TRANSIENT` or tag;
 `entityFieldOffsets` and the default serializer derive from reflection. `register_dynamic` builds a runtime
 `type_info`, forces `DYNAMIC | TRIVIAL`, accepts alignment in {1,2,4,8,16}. `redefine_dynamic` fails with
-`COMPONENT_IN_USE` while `has_instances(id)`; the id is kept. Limits: `COMPONENT_LIMIT_REACHED` at 1024,
-`COMPONENT_TOO_LARGE` above 4096 bytes, `BAD_ALIGNMENT` for non-power-of-two or > 64.
+`REGISTRY_BUSY` outside a quiescent point (2.2) and with `COMPONENT_IN_USE` while `has_instances(id)`; the id is
+kept (amended 2026-12-11, code sweep F257). Limits: `COMPONENT_LIMIT_REACHED` at 1024, `COMPONENT_TOO_LARGE` above
+4096 bytes, `BAD_ALIGNMENT` for non-power-of-two or > 64.
 
 ### 4.3 `world.h`
 
@@ -783,6 +854,35 @@ description, which is what lets data authored with the module survive its unload
 reflection (scripting's `script_component`, R29) must supply `writeJson` and `readJson` (`UNSUPPORTED_FIELD`
 otherwise); `register_described` copies the hooks as given.
 
+A described type that is not trivially copyable, or has serializer hooks, still points into the code of the binary
+that registered it, so the registry lets that code be replaced or taken out while the id stays (`07_modules.md` 3.6
+describes when the consumer does each):
+- `rebind_ops(id, desc)` gives the type the lifecycle ops, serializer hooks and reflection description of another
+  binary's record. The reflection is deep-copied as `register_described` copies it, and the superseded copy stays
+  alive for the registry's lifetime. The record must carry the same name, size, alignment and flags
+  (`NAME_CONFLICT` otherwise). An id that is not registered, is `unresolved_components` or is `DYNAMIC` is
+  `UNKNOWN_COMPONENT`; an unavailable type that is not trivial and has instances is `COMPONENT_IN_USE` (bytes no
+  code made); the record's own layout errors are those of `register_described`. A type `detach_ops` made
+  unavailable is available again afterwards, and `on_redefined` fires with the new description.
+- `detach_ops(id)` clears the ops and the serializer hooks, so nothing calls into an unloaded library, and marks the
+  type unavailable until `rebind_ops` supplies code again. The id, name, layout and reflection description stay.
+  `COMPONENT_IN_USE` while a live world holds an instance of a type that is not trivial (their destructor is the
+  module's, so they are stripped first); the same `UNKNOWN_COMPONENT` cases as `rebind_ops`; a type that is
+  unavailable already is a success.
+- Both write the description in place, so they run only at a quiescent point (2.2) and are `REGISTRY_BUSY`
+  elsewhere.
+- `is_available(id)` and `first_unavailable(mask)` answer lock-free while no type is unavailable (one atomic count),
+  and under the registry mutex otherwise.
+
+Worlds refuse to make an instance of an unavailable type. `archetype_for`, which every placing path resolves
+through (create, add, instantiate and flush), and `archetype_with` for an added id return `UNKNOWN_COMPONENT`
+("component 'x' is unavailable: the module that supplied its code is not loaded"), checked before the archetype
+cache and the cached edge, so an archetype made while the type was available is no way round it. No module code
+runs. A move refuses only an unavailable type it adds: an entity that keeps an unavailable trivial type (its
+columns stay in place across a reload) may still gain or lose other types. `read_archive_json` keeps an unavailable
+type's data as an unresolved component (one `INFO` log), like an unknown name, so a scene authored with the module
+keeps its data and reads it as the live type again once code is rebound. (amended 2026-12-11, code sweep A14-3)
+
 ### 4.8 `entity_archive.h` and `serialization.h`
 
 ```cpp
@@ -841,9 +941,15 @@ template <typename ComponentType> [[nodiscard]] component_serializer make_defaul
 3. `command_buffer` is single-threaded. `entity_allocator::reserve` is the module's only mutex and is hit once
    per 64 ids. Observers run synchronously on the owner thread inside structural operations and may only
    enqueue into the `deferred` buffer (`mInObserver` assert otherwise).
-4. `component_registry` methods take its mutex except `info(id)` and `count()`, which read the pre-reserved,
-   append-only vector guarded by the atomic count. Registration is expected on the owner thread but is safe
-   anywhere. A registered `component_info &` stays valid for the registry's lifetime.
+4. `component_registry` methods take its mutex except `info(id)`, `is_registered`, `count()` and `types()`, which
+   read the pre-reserved, append-only vector guarded by the atomic count (and `is_available` /
+   `first_unavailable`, while no type is unavailable). Registration is expected on the owner thread but is safe
+   anywhere. A registered `component_info &` stays valid, at the same address, for the registry's lifetime.
+   `redefine_dynamic`, `rebind_ops` and `detach_ops` are the exceptions to the lock-free reads: they change a
+   description in place, so they run only at a quiescent point, and a reader off the worlds' owner thread holds a
+   `registry_read_scope` while it uses descriptions (2.2). A `registry_read_scope` opened while another thread
+   holds a `registry_redefinition_scope` waits on the registry's condition variable until the hold ends.
+   (amended 2026-12-11, code sweep F257, A14-3)
 5. Ownership: `component_registry` outlives every `world` (worlds register/unregister themselves); `world`
    owns records, archetypes, chunks (via `chunk_pool`), observers; `archetype` owns chunks; `command_buffer`
    owns pending payloads and reserved ids; `entity_archive` owns component bytes; `scheduler` owns
@@ -868,6 +974,12 @@ template <typename ComponentType> [[nodiscard]] component_serializer make_defaul
 | 1025th component / size > 4096 / bad alignment | `COMPONENT_LIMIT_REACHED` / `COMPONENT_TOO_LARGE` / `BAD_ALIGNMENT` |
 | Unreflected field kind without custom hooks | `UNSUPPORTED_FIELD` at registration |
 | `redefine_dynamic` with live instances | `COMPONENT_IN_USE` |
+| `redefine_dynamic`, `rebind_ops` or `detach_ops` outside a quiescent point (a live world locked or owned by another thread, a `registry_read_scope` open, a redefinition held by another thread) | `REGISTRY_BUSY`; nothing changes (2.2) (amended 2026-12-11, code sweep F257, A14-3) |
+| `hold_for_redefinition` while not quiescent or while a hold exists, one on the calling thread included | `REGISTRY_BUSY`; nothing is held (amended 2026-12-11, code sweep F257) |
+| A world found locked after `redefine_dynamic` laid out its archetypes again (the caller broke the quiescent contract) | `CONJURE_ASSERT` + `ERROR` log; the redefinition stands (amended 2026-12-11, code sweep F257) |
+| `rebind_ops` with another name, size, alignment or flags | `NAME_CONFLICT`; nothing changes (amended 2026-12-11, code sweep A14-3) |
+| `detach_ops` while a non-trivial instance lives, or `rebind_ops` of an unavailable non-trivial type with instances | `COMPONENT_IN_USE`; nothing changes (amended 2026-12-11, code sweep A14-3) |
+| Placing an entity in an archetype that holds an unavailable type (create, add, instantiate, flush) | `UNKNOWN_COMPONENT` naming the type; nothing changes (4.7) (amended 2026-12-11, code sweep A14-3) |
 | Archetype capacity 0 | `ARCHETYPE_TOO_LARGE` from the structural call; nothing changes |
 | Pool exhaustion | `OUT_OF_MEMORY` from the structural call; nothing changes |
 | Command on an entity dead at flush | skipped, `DEBUG` log, counted in `flush_report::skipped` |
@@ -878,6 +990,7 @@ template <typename ComponentType> [[nodiscard]] component_serializer make_defaul
 | Undeclared write inside a system (Debug) | `CONJURE_ASSERT` naming the system and component |
 | Archive local index out of range | `ARCHIVE_CORRUPT` from `validate`/`read_archive_json`; no entities created |
 | Unknown component name on load | preserved in `unresolved_components`, `INFO` log |
+| Component on load whose type is unavailable (its module is not loaded) | preserved in `unresolved_components`, `INFO` log; read as the live type once code is rebound (4.7) (amended 2026-12-11, code sweep A14-3) |
 | Malformed component JSON | `SERIALIZATION_FAILED` with `<entity index>/<component>/<field>` path; load fails whole |
 | `command_buffer` destroyed non-empty | `WARN`, payloads destructed, reserved ids returned |
 

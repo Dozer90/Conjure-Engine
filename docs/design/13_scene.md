@@ -498,10 +498,30 @@ refuse it only after its `clear()`, so play/stop would lose the scene. `capture_
 same check.
 
 `restore(scene &, const scene_snapshot &)`: `scene.clear()` (destroys every root through 3.6, resets the
-index; `scene_manager` records are untouched because the editor restores the same loaded set), then 3.9 with
+index; the `scene_manager` records are left alone and go back separately, below), then 3.9 with
 `KEEP` guids (empty world, no collisions), restore `settings` + `name`, reorder roots and reassign
 `root_entry::owner` from `rootOwners`, bind pass. Budget: capture + restore of 10k entities < 50 ms
 (`04_editor.md` 3.7), guarded by `bench_scene_snapshot`.
+
+A script may load, unload or replace scenes during play, which changes the `scene_manager` records but not the
+snapshot, so an editor play session keeps the records too. `play.start` takes `scene_manager::capture_records()`
+right after the snapshot: a `scene_records` copy of every loaded scene's record in load order, roots left empty (the
+scene holds them), each with a copy of its asset batch, which keeps the captured scenes' assets resident during play,
+also when a scene unloads. `play.stop` calls `restore_records` after the snapshot restore, once the entities and
+their root owners are back:
+- every scene loaded now is retired without touching an entity (`on_before_unload` does not fire);
+- each copied scene is loaded again under its own id (slot and generation, which the restored roots' owners name)
+  with the copied batch, in the copied order;
+- every pending load and unload is dropped, one asked for before the capture included (the session may already have
+  applied it), so none lands on the restored scene later; a dropped load fires no `on_load_failed`.
+
+Scenes loaded during play are therefore forgotten, unloaded or replaced ones come back under their ids, and ids
+handed out since the capture stay retired. A failed snapshot restore leaves the scene empty, and `play.stop` then
+restores an empty set, which retires every record. `restore_records` does not run `asset_manager::collect`, unlike
+`unload`: that would also release assets the restored scene names through weak references but no record holds (a
+prefab an editor command loaded). What only the retired records' batches held goes at the next collect. A copy whose
+id is invalid, `SCENE_ID_AUTHORED` or a slot already restored is skipped (asserted) (amended 2026-12-11, code sweep
+F043).
 
 By-guid queries (the editor asks them while playing: did this entity exist before play, what did it hold). `capture`
 ends with `index_guids()`: one pass reading each entry's `guid` component, then a stable sort, so `find_entry` /
@@ -791,6 +811,8 @@ namespace conjure::scene {
     enum class load_mode : u8 { REPLACE, ADDITIVE };
     struct load_request_id { u32 value = 0; };
     struct loaded_scene_info { scene_id id; assets::asset_id asset; std::string name; std::string path; std::vector<ecs::entity> roots; };
+    struct captured_scene_record { loaded_scene_info info; assets::asset_load_batch batch; };   // roots left empty
+    struct scene_records { std::vector<captured_scene_record> scenes; };                        // in load order
 
     class scene_manager {          // scene_manager(ecs::world &, assets::asset_manager &); ~scene_manager()
         public:
@@ -811,6 +833,8 @@ namespace conjure::scene {
             [[nodiscard]] core::event<scene_id, std::span<const ecs::entity>> &on_before_unload() noexcept;
             [[nodiscard]] core::event<scene_id> &on_loaded() noexcept;
             [[nodiscard]] core::event<load_request_id, const core::error &> &on_load_failed() noexcept;
+            [[nodiscard]] scene_records capture_records() const;          // play sessions (3.14)
+            void restore_records(const scene_records &records);
     };
 
     [[nodiscard]] core::result<void> register_components(ecs::component_registry &registry);
@@ -830,7 +854,7 @@ four, R46): `scene.apply_pending_loads` (FRAME_BEGIN, EXCLUSIVE | RUNS_WHILE_PAU
 `scene.destroy_pending` (FRAME_END, EXCLUSIVE | RUNS_WHILE_PAUSED, `after("scripting.frame_end")`). The
 `transform_system` is owned by the `scene_manager`. `register_asset_types` registers the two asset types
 (version 1, no flags; loaders hold `const component_registry &`, run `parse_document` / `parse_prefab` on the
-worker since registry lookups are thread-safe, trivial `finalise`) and the importers `conjure.scene.scene_importer`
+worker inside a `registry_read_scope` (5), trivial `finalise`) and the importers `conjure.scene.scene_importer`
 / `conjure.scene.prefab_importer` (`.scene.json` / `.prefab.json`, version 1): parse, validate the header,
 `read_archive_json`, collect every non-null `asset_ref` uuid as a dependency (sorted, unique), re-emit canonical
 JSON as the payload with unknown components kept, warn per unresolved component name.
@@ -847,6 +871,11 @@ JSON as the payload with unknown components kept, warn per unresolved component 
    parent-before-child; stats are relaxed atomics; command buffers are per grain (scheduler-owned).
 3. Asset loaders and importers run on workers and touch only their inputs, `component_registry` lookups and
    the archive they build; payloads are immutable after publish and `instantiate` copies from the archive.
+   The scene and prefab loaders open an `ecs::registry_read_scope` as the first statement of `load_cpu_typed` and
+   hold it for the whole decode (the prefab loader's guid and id resolution included), so the component
+   descriptions they read cannot be redefined under them. A script hot reload that meets an open scope is refused
+   (`REGISTRY_BUSY`), and a scope opened while a hot reload or a module request holds the registry waits for the
+   hold to end (`01_ecs.md` 2.2, `07_modules.md` 3.6) (amended 2026-12-11, code sweep F257).
 4. Observers run synchronously inside ECS structural calls on the owner thread and only enqueue into the
    deferred buffer or push into scene-side queues.
 5. Ownership: `engine::scene_subsystem` owns `scene_manager`; `scene_manager` owns `scene`,

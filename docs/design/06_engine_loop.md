@@ -46,6 +46,12 @@ returns the write slot, `end_extract()` swaps; R8). A future render thread is a 
 
 `core::jobs::job_system::wait(counter)` executes queued jobs on the calling thread until the counter reaches zero.
 The scheduler and engine use only this wait. Worker count is `hardware_concurrency - 1` clamped to `[1, 16]`.
+Two bounds apply to what a waiter runs (`10_core.md` 2.7). The main thread is outside the pool, so it never runs a
+LOW job it does not wait for, and a frame's stage wait cannot be caught in a long LOW job such as the file
+watcher's stat pass (5); it still runs the queued jobs of what it waits for, in every lane. And a wait entered with
+`JOB_HELP_DEPTH_LIMIT` (16) helped jobs already on its thread's stack runs only the jobs it waits for. Work that
+blocks for seconds (a `dotnet` build, the editor's .NET SDK probe) runs on a `core::jobs::dedicated_thread`, not on
+a job (amended 2026-12-11, code sweep F005, F134).
 
 ### D3. Fixed-step simulation: pure accumulator, clamped substeps, render-side interpolation.
 
@@ -260,7 +266,7 @@ Written only by the main thread between phases; read from any thread during a ph
 struct engine_time {
     double time = 0.0;                  // Scaled seconds since the first frame.
     double unscaledTime = 0.0;          // Real seconds since the first frame (after frame clamp).
-    double fixedTime = 0.0;             // Scaled seconds advanced by fixed steps so far.
+    double fixedTime = 0.0;             // Scaled seconds advanced by fixed steps so far (fixedDeltaTime each).
     float deltaTime = 0.0f;             // Scaled, clamped frame delta.
     float unscaledDeltaTime = 0.0f;     // Clamped frame delta before time scale.
     float fixedDeltaTime = 1.0f / 60.0f;
@@ -276,6 +282,12 @@ struct engine_time {
 
 Frame 0 uses `unscaledDeltaTime = fixedDeltaTime` so the first frame is deterministic and runs exactly one fixed
 step. `timeScale == 0` yields no fixed steps and `deltaTime == 0`; UPDATE still runs (UI reads `unscaledDeltaTime`).
+
+The time scale is applied once, to the frame delta: it decides how many fixed steps a frame runs, and each step
+(`advance_fixed_step`) adds the unscaled `fixedDeltaTime` to `fixedTime`. So `fixedTime` keeps pace with `time`
+while the mode is RUNNING, and across a run of forced frames (`application::step_fixed`, 3.1 step 7, which honours
+the time scale too), to within one fixed step and less any time the step cap drops (D3). A PAUSED frame advances
+`time` and not `fixedTime`, so the two part by the paused time (amended 2026-12-11, code sweep F146).
 
 ### 2.2 `fixed_step_clock` (`conjure/engine/fixed_step_clock.h`)
 
@@ -541,12 +553,16 @@ class engine_subsystem {
         [[nodiscard]] virtual std::string_view name() const noexcept = 0;
         [[nodiscard]] virtual core::result<void> startup(engine_context &context) = 0;
         [[nodiscard]] virtual core::result<void> post_startup(engine_context &context);  // After all startups.
-        virtual void register_systems(ecs::scheduler &scheduler, engine_context &context);
+        [[nodiscard]] virtual core::result<void> register_systems(ecs::scheduler &scheduler, engine_context &context);
         virtual void begin_frame(engine_context &context);      // Main thread, before FRAME_BEGIN.
         virtual void end_frame(engine_context &context);        // Main thread, after FRAME_END.
         virtual void shutdown(engine_context &context) = 0;     // Must be safe after a failed startup.
 };
 ```
+
+`register_systems` (startup step 18, 3.4) returns the scheduler's error unchanged, typically through `CONJURE_TRY`
+on each `add_system`; the default adds nothing and succeeds. An error stops startup: it is never logged and
+skipped, so the engine never runs with part of its systems (amended 2026-12-11, code sweep F078).
 
 ### 2.10 Project (`conjure/engine/project.h`)
 
@@ -652,7 +668,11 @@ enum class exit_code : int { OK = 0, INIT_FAILURE = 1, RUNTIME_FAILURE = 2, BAD_
 
 ```
 step_frame():
-  1  time.begin_frame(clock | forced delta)       clamp to maxFrameDelta, apply timeScale, frameIndex++
+  0  module requests, before the frame opens      (application::run_frame) if any are queued: hold the component
+                                                  registry, module_manager.apply_pending() (load/unload/reload;
+                                                  R19); a refused hold leaves them queued for the next frame
+  1  time.begin_frame(clock | forced delta)       clamp to maxFrameDelta, apply timeScale, frameIndex++;
+                                                  a step_fixed(n) frame takes n * fixedDeltaTime, never clamped
   2  frameMemory.reset()                          safe: all scheduler jobs of frame N-1 completed at step 12
   3  window.pump_events()                         GLFW, main thread only
        for each event: if layers.dispatch_event() -> consumed, else input.apply(event)
@@ -660,31 +680,36 @@ step_frame():
                                       window.cancel_close(), the close_event goes to no layer; otherwise
                                       request_quit(exit_code::OK). A close_event is asked about before dispatch;
                                       should_close() without one, once after input.end_frame()
-       framebuffer resized (w,h>0) -> renderer.resize_swapchain(w, h)   (drops its back-buffer framebuffers,
-                                      then swapchain.resize; swapchain.resize(w, h) directly without a renderer)
+       framebuffer resized (w,h>0) -> the size is kept; the newest of the pump is applied after it (below)
        focus lost/gained           -> pacer.set_unfocused(flag)
      input.end_frame()                            publishes the immutable input snapshot for this frame
+     one resize, after the pump: the newest size the pump brought (it replaces a queued retry), else a resize an
+       earlier frame queued (a failed resize's retry, section 6; an OUT_OF_DATE answer, step 11)
+       -> renderer.resize_swapchain(w, h)   (drops its back-buffer framebuffers, then swapchain.resize;
+          swapchain.resize(w, h) directly without a renderer)
   4  mainThreadQueue.drain()                      tasks posted from workers (core::jobs::post_to_main_thread)
   5  subsystems.begin_frame(); layers.on_frame_begin()
        assets_subsystem:    asset_manager.begin_frame(frameIndex); asset_manager.update();
                             hot_reload_controller.update()  (editor/dev builds; R23)
-       modules_subsystem:   module_manager.apply_pending()  (load/unload/reload requests; R19)
        scripting_subsystem: writes conjure_frame_block (time + input snapshot)
        imgui_layer:         ImGui::NewFrame()
   6  run_phase(FRAME_BEGIN)
-  7  if simulationMode != PAUSED:
-       steps = fixedClock.advance(time.deltaTime); time.fixedStepsThisFrame = steps.stepCount
-       time.inFixedStep = true
-       repeat steps.stepCount times:
+  7  if simulationMode != PAUSED or the frame runs a step_fixed(n) request (it overrides PAUSED):
+       step_fixed(n): steps = floor(n * timeScale + carry), uncapped; carry = the fraction left over, shown
+                      as time.interpolationAlpha; fixedClock.reset(); time.droppedFixedTime = false
+       otherwise:     carry = 0; advanced = fixedClock.advance(time.deltaTime); steps = advanced.stepCount
+                      time.interpolationAlpha = advanced.interpolationAlpha
+                      time.droppedFixedTime = advanced.droppedTime   (rate-limited WARN, stats counter)
+       time.fixedStepsThisFrame = steps; time.inFixedStep = true
+       repeat steps times:
          run_phase(FIXED_UPDATE); run_phase(PHYSICS_STEP); run_phase(FIXED_END)
          time.fixedTime += fixedDeltaTime; time.fixedStepIndex++
-       time.inFixedStep = false; time.interpolationAlpha = steps.interpolationAlpha
-       time.droppedFixedTime = steps.droppedTime   (rate-limited WARN, stats counter)
+       time.inFixedStep = false
        run_phase(UPDATE); layers.on_update(); run_phase(LATE_UPDATE)
      else:
        run_phase_filtered(UPDATE, RUNS_WHILE_PAUSED); layers.on_update()
        run_phase_filtered(LATE_UPDATE, RUNS_WHILE_PAUSED)
-     if simulationMode == STEP_ONCE: simulationMode = PAUSED
+     if simulationMode == STEP_ONCE or the frame ran step_fixed: simulationMode = PAUSED
   8  run_phase(TRANSFORM)                         always: scene.apply_hierarchy_changes (EXCLUSIVE repair of raw
                                                   parent edits, 13_scene.md 3.7, R46) then scene.propagate_transforms:
                                                   world_transform + render_world_transform
@@ -699,8 +724,12 @@ step_frame():
        renderer.end_extract()                     swaps the pair; snapshot immutable from here
  11  if renderer and not window.is_minimised():
        result = renderer.render_frame()           job-parallel cull/sort/fill, one command list, execute + present
-       on error: handle_render_failure(result)    see section 6
        device.run_garbage_collection()            NVRHI requires at least once per frame
+       on error: handle_render_failure(result)    see section 6
+       on success, renderer.stats().swapchainOutOfDate:
+                                                  queue a resize to window.framebuffer_size() for the next frame's
+                                                  step 3, unless it is 0 x 0, there is no window or a resize is
+                                                  already queued
  12  run_phase(FRAME_END)                         deferred destroys, OnDestroy, final structural flush
  13  subsystems.end_frame() (assets_subsystem: asset_manager.end_frame()); layers.on_frame_end(); layers.apply_pending()
  14  pacer.end_frame(presentHappened)             sleeps only when there was no vsync present (3.3)
@@ -711,8 +740,34 @@ step_frame():
 `run_phase(p)` = `scheduler.run_phase(p, frameInfo)` (the scheduler was constructed over the world and the job
 system, `01_ecs.md` 4.7, R2); the scheduler flushes command buffers at the end of every stage and therefore of
 the phase; the engine only asks for the phase and times it. The main thread executes jobs while waiting for
-each phase's counter (D2). `frameInfo` is `ecs::frame_info` filled from `engine_time` before each phase
-(`deltaTime`, `fixedDeltaTime`, `interpolationAlpha`, `time`, `frameIndex`, `inFixedStep`).
+each phase's counter (D2), except LOW jobs it does not wait for. `frameInfo` is `ecs::frame_info` filled from
+`engine_time` before each phase (`deltaTime`, `fixedDeltaTime`, `interpolationAlpha`, `time`, `frameIndex`,
+`fixedStepIndex`, `inFixedStep`); inside a fixed phase `deltaTime` is the fixed delta and `fixedStepIndex` the
+running step's index (the steps completed before it), elsewhere the frame's delta and the frame's total after its
+steps (amended 2026-12-11, code sweep F134, F459).
+
+Step 0 runs in `application::run_frame`, outside the frame, because the module manager refuses requests inside one
+(`07_modules.md` D5). The component registry is held across them, since an unload or reload takes a module's
+component code out and gives it back at quiescent points only; readers that start meanwhile wait for the hold. So
+module entries and consumers must not wait on a job that reads the registry (amended 2026-12-11, code sweep
+A14-1, A14-3).
+
+Step 3 resizes the swapchain once per frame, after the pump: several sizes in one pump give one resize, and layers
+see the resize event in the pump, before the swapchain is resized; nothing renders in between. A resize queued in a
+frame (a failed resize's retry, an OUT_OF_DATE answer) waits for the next frame's step 3, after that frame's pump,
+so it never meets the state that just refused it (amended 2026-12-11, code sweep A13-1).
+
+A step_fixed frame (step 7, R13) honours the time scale: n steps at scale s simulate n * s steps' worth of time.
+The whole steps run in that frame, with no step cap (the editor asked for exactly this much simulation), and the
+fraction carries to the next step_fixed frame, so a run of them advances `fixedTime` by the same scaled time as
+`time` (2.1). At a scale of zero the frame runs no fixed step and the mode still ends PAUSED. A frame that runs the
+accumulator (RUNNING or STEP_ONCE), `cancel_fixed_steps()` and `initialise()` drop the carry, so the accumulator
+never owes it twice (amended 2026-12-11, code sweep F146).
+
+Step 11's OUT_OF_DATE answer exists because the swapchain asks to be resized while the window may report no new
+size: when the surface changes at the same size (a display mode or output change) no resize event comes, and
+every later acquire would fail. The resize is skipped at 0 x 0 (a minimised window), as resize events are (amended
+2026-12-11, code sweep L-port-1).
 
 `run()` is `while (!mQuitRequested) { const auto result = step_frame(); if (!result) { log; mExitCode =
 RUNTIME_FAILURE; break; } }` then `shutdown()`; returns `static_cast<int>(mExitCode)`.
@@ -748,7 +803,10 @@ disabled, minimised, or `vsync == false`) and the effective target is non-zero. 
 `pacing.targetHz` when non-zero, else `1 / fixedDeltaSeconds` when headless (servers tick at simulation rate by
 default), else unpaced. `sleepWhenUnfocused` on an unfocused window forces 30 Hz. Implementation: hybrid sleep
 (`core::clock::sleep_until(deadline - 2 ms)` then spin), accurate to 0.1 ms, never sleeps when behind. With vsync
-the present inside `render_frame` is the back-pressure.
+the present inside `render_frame` is the back-pressure. `core::steady_clock` takes the sleep through a per-OS
+backend (`10_core.md` 2.6): on Windows a high-resolution waitable timer, because a plain sleep wakes on the system
+timer tick, 15.6 ms for a process that does not raise it, so a 14 ms pacer wait would take two ticks and a 60 Hz
+target would run near 30 Hz (amended 2026-12-11, code sweep F230).
 
 ### 3.4 Startup order (`application::initialise()`)
 
@@ -771,7 +829,7 @@ the present inside `render_frame` is the back-pressure.
 | 15 | `modules_subsystem`: `module_manager` + consumers (`ecs`, `assets`, `scripting`, and `editor` when the executable registered one), services (`engine_context`, `application`, `ecs::world`, `assets::asset_database`, `scene::scene_manager`), manifest-only static modules for the built-in libraries, `discover` + `add_manifest` + `load_all` (R18/R19); a `modules.required` failure is fatal, others warn; entries reach `application::add_subsystem` through the `application` service during this step only | `MODULE_LOAD_FAILED` |
 | 16 | user-added subsystems (e.g. `bindings::scripting_bindings_subsystem` added by the executables, which fills the non-core `conjure_native_api` entries) in push order | their error |
 | 17 | every subsystem `post_startup` in order: `assets_subsystem` runs `scan()` + `import_stale()` (R33); `scripting_subsystem` calls `script_runtime::initialise` (handshake; missing runtime is an error when `scripting.required`, else `WARN` + null context pointer) then `load_game_assembly` | `SCRIPT_RUNTIME_NOT_FOUND`, `SCRIPT_ASSEMBLY_LOAD_FAILED` |
-| 18 | every subsystem `register_systems(scheduler)` in order; `scheduler.finalise()` validates access sets and labels (R2) | `SCHEDULER_CONFLICT` |
+| 18 | every subsystem `register_systems(scheduler)` in order; `scheduler.finalise()` validates access sets and labels (R2). The first `register_systems` error stops startup (2.9): the error names the subsystem and carries the scheduler's, and when the scheduler refused a name that a module loaded at startup took first (ecs `NAME_CONFLICT`), it names that module, the system and its phase instead, because a module must not take an engine system's name (`01_ecs.md` D13) (amended 2026-12-11, code sweep F078) | `SCHEDULER_CONFLICT` |
 | 19 | layers `on_attach` in stack order | `LAYER_ATTACH_FAILED` |
 | 20 | startup scene (`startupSceneOverride` or project `startupScene`) via synchronous `scene_manager::load`; fatal in runtime builds, `WARN` when `config.editor`; either way the failure is kept in `application::startup_scene_failure()` until the next `initialise()` (`04_editor.md` D22) | `STARTUP_SCENE_FAILED` |
 
@@ -881,7 +939,8 @@ namespace conjure::engine {
         private:
             // mDesc, mContext, mTime, mFixedClock, mLayers, mStats, mMainThreadQueue,
             // mSubsystems (startup order), mServices (owns every module object), mFrameLoop,
-            // mOwnedClock / mClock, mState, mSimulationMode, mExitCode, mStartedSubsystemCount, mQuitRequested.
+            // mOwnedClock / mClock, mState, mSimulationMode, mExitCode, mStartedSubsystemCount, mQuitRequested,
+            // mPendingFixedSteps / mFixedStepsPending (a step_fixed request), mForcedStepCarry (its carried fraction).
 
         public:
             explicit application(application_desc desc);
@@ -906,16 +965,26 @@ namespace conjure::engine {
             [[nodiscard]] core::result<void> step_frame(double deltaSeconds);
 
             /// <summary>
-            /// Editor play.step: the next frame runs exactly fixedSteps fixed steps regardless of the clock and
-            /// leaves the mode PAUSED afterwards (R13).
+            /// Editor play.step: the next frame ignores the clock, takes fixedSteps * fixedDeltaTime as its
+            /// unscaled delta (never clamped) and leaves the mode PAUSED afterwards (R13). The step honours the
+            /// time scale: the frame runs floor(fixedSteps * timeScale + carry) fixed steps, with no step cap, and
+            /// carries the fraction of a step left over to the next forced frame (3.1 step 7). At a time scale of
+            /// zero the frame advances nothing.
             /// </summary>
             void step_fixed(uint32_t fixedSteps) noexcept;
 
             /// <summary>
-            /// Drops a step_fixed request the next frame has not consumed (editor play.stop: a forced step
-            /// overrides PAUSED and would simulate the restored editing scene).
+            /// Drops a step_fixed request the next frame has not consumed, and the carried fraction (editor
+            /// play.stop: a forced step overrides PAUSED and would simulate the restored editing scene).
             /// </summary>
             void cancel_fixed_steps() noexcept;
+
+            /// <summary>
+            /// True from step_fixed() until the frame that runs it has taken the request (its step 1), or until
+            /// cancel_fixed_steps(). The editor's play.step answers on it: under the time scale the frame may run
+            /// no fixed step at all.
+            /// </summary>
+            [[nodiscard]] bool fixed_steps_pending() const noexcept;
 
             /// <summary>Frames until quit or maxFrames, then shutdown(). Returns the process exit code.</summary>
             [[nodiscard]] int run();
@@ -948,6 +1017,9 @@ namespace conjure::engine {
 }
 ```
 
+`step_fixed`, `cancel_fixed_steps` and `fixed_steps_pending` follow the time-scale rule of 3.1 step 7 (amended
+2026-12-11, code sweep F146).
+
 `runtime/main.cpp` is: `application_desc::from_command_line(arguments, engine_config::defaults())` (on error
 return `BAD_ARGUMENTS`; on `showHelp` print `command_line_help()`), construct `application`, `add_subsystem(
 bindings::scripting_bindings_subsystem)`, `layers().push_layer(game_layer)`, `initialise()` (on error return
@@ -963,10 +1035,10 @@ bindings::scripting_bindings_subsystem)`, `layers().push_layer(game_layer)`, `in
 
 | Thread | Owner | Responsibilities | Talks to others via |
 |---|---|---|---|
-| Main | `application` | event pump, phase orchestration, all structural world changes, scripting host calls, `MAIN_THREAD`/`EXCLUSIVE` systems, ImGui, layer callbacks, `executeCommandList` + present, swapchain resize, device resource creation | direct calls; executes jobs while waiting |
+| Main | `application` | event pump, phase orchestration, all structural world changes, scripting host calls, `MAIN_THREAD`/`EXCLUSIVE` systems, ImGui, layer callbacks, `executeCommandList` + present, swapchain resize, device resource creation | direct calls; executes jobs while waiting, except LOW jobs it does not wait for (D2; amended 2026-12-11, code sweep F134) |
 | Job workers (`workerCount`) | `core::jobs::job_system` | `PARALLEL` systems over chunks, Jolt step jobs (adapter implements `JPH::JobSystem`: `GetMaxConcurrency`, `CreateJob(s)`, `QueueJob(s)`, `FreeJob`, barriers via `JPH::JobSystemWithBarrier`), parallel NVRHI command-list recording, async asset IO/decode | `job_system` counters only |
 | Audio callback | miniaudio inside the `audio` backend | mixing | lock-free command queue owned by `audio` |
-| (no thread) File watcher | `assets` | the polling stat pass runs as a job; `hot_reload_controller::update` polls its result on main (R38) | job completion |
+| (no thread) File watcher | `assets` | the polling stat pass runs as a LOW job, so a frame's wait on the main thread never runs it (D2; amended 2026-12-11, code sweep F134); `hot_reload_controller::update` polls its result on main (R38) | job completion |
 | (no thread) AI command server | `editor` | non-blocking sockets polled on main in `protocol_server::poll`; only `--ai-stdio` owns a `core::jobs::dedicated_thread` reader (R38) | mutex-guarded line queue |
 
 Rules enforced or documented by the engine:
@@ -997,7 +1069,8 @@ Rules enforced or documented by the engine:
 | `step_frame()` before `initialise()` / after `shutdown()` | `CONJURE_ASSERT` in Debug; returns `NOT_INITIALISED` |
 | Window close | `request_quit(OK)`; the current frame completes |
 | Window minimised | simulate normally; skip submit (step 11); pacer takes over |
-| Swapchain resize failure | retry once next frame; second failure -> `request_quit(RUNTIME_FAILURE)` |
+| Swapchain resize failure | `WARN`; the same size is retried once, in the next frame after its pump (3.1 step 3); a second failure of the same size -> `ERROR` and `request_quit(RUNTIME_FAILURE)`. A newer framebuffer size replaces the queued retry and gets a retry of its own, so each size of a drag may fail once; a resize event of the retry's own size is that retry and counts. Every refusal counts, a resize refused with `OUT_OF_DATE` included, and so does the failure of a resize queued to answer the swapchain's `OUT_OF_DATE` (next row) (amended 2026-12-11, code sweep A13-1) |
+| The swapchain answers `OUT_OF_DATE` (`render_stats::swapchainOutOfDate`, `02_renderer.md` 6) | the renderer skipped or presented the frame as `02_renderer.md` 6 says; the frame loop queues a resize to the window's framebuffer size for the next frame (3.1 step 11), skipped at 0 x 0, without a window and while a resize is already queued; its failure counts toward the quit above (amended 2026-12-11, code sweep L-port-1) |
 | `render_frame` reports device lost | log `ERROR`, `renderer.on_device_lost()`, `request_quit(DEVICE_LOST)`; no recreate attempt in v1 |
 | `render_frame` other error | log once per distinct message, continue; three consecutive failures -> `request_quit(RUNTIME_FAILURE)` |
 | Spiral of death | leftover dropped, `droppedFixedTime` set, counter incremented, `WARN` at most once per second |

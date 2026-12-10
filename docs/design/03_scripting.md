@@ -540,7 +540,16 @@ reloads), making them ECS component types usable in queries and `Add/Get/SetComp
 ABI `typeId` is `component_id.value` widened to 32 bits; 0 is never handed out (it is `unresolved_components`)
 and means failure (R4). A layout change across reload with live instances runs the ECS sequence
 `remove_from_all -> redefine_dynamic -> add_raw(zero bytes)` with a WARN, which is how "reset to zero" is
-implemented; without instances `redefine_dynamic` alone suffices.
+implemented; without instances `redefine_dynamic` alone suffices. A redefinition needs a quiescent registry
+(`01_ecs.md` 2.2), so `component_register_managed` first holds it (`component_registry::hold_for_redefinition`) and
+keeps the hold until the instances are back: readers of component descriptions on other threads (the scene and
+prefab loaders on asset jobs) wait meanwhile, and none can start between the check and the swap. A hold this thread
+already has covers it (`run_frame` holds the registry while it applies module requests, a module reload's game
+assembly reload among them). When the hold is refused (`REGISTRY_BUSY`: a world locked for iteration or owned by
+another thread, a reader open, another thread's hold), the type is not redefined: one WARN says the layout changed at
+a non-quiescent point, the entry answers 0 and the SDK logs that the struct was not registered, and the old layout and
+the live instances' data stay as they were, untouched rather than half stripped (amended 2026-12-11, code sweep
+F257).
 
 ### 3.10 Building managed projects (`managed_build.h`, `cmake/ConjureManaged.cmake`)
 
@@ -571,11 +580,14 @@ implemented; without instances `redefine_dynamic` alone suffices.
   checks that run `cmake -P ""` and pass without checking anything.
 - `CONJURE_SCRIPTING_HAS_DOTNET` is defined for test targets when the SDK was built; CLR tests use
   `doctest::skip(!HAS_DOTNET)` and the CTest label `dotnet`.
-- Runtime build runner: `managed_build_runner::build(csproj, configuration)` spawns `dotnet build` through
-  `core::process` on a job thread, parses MSBuild `path(line,col): error|warning CSxxxx: message` lines into
-  `build_diagnostic`, and posts `build_report` to the main thread via `core::jobs::post_to_main_thread`. The editor
-  console shows diagnostics; success calls `hot_reload_controller::request()`. Lives in `conjure_scripting`
-  so `conjure_editor --headless` can rebuild too.
+- Runtime build runner: `managed_build_runner::build(build_request, onComplete)` spawns `dotnet build` through
+  `core::process` on a dedicated thread named "dotnet-build" (`core::jobs::dedicated_thread`), never on a job worker,
+  because dotnet runs for seconds and would hold the worker that long; without a running job system the build runs
+  inline, and `wait()` and the destructor join the thread. It parses MSBuild `path(line,col): error|warning CSxxxx:
+  message` lines into `build_diagnostic`, and posts `build_report` to the main thread via
+  `core::jobs::post_to_main_thread`. The editor console shows diagnostics; success calls
+  `hot_reload_controller::request()`. Lives in `conjure_scripting` so `conjure_editor --headless` can rebuild too
+  (amended 2026-12-11, code sweep F134).
 - Amended 2026-12-10 (doc 19 binding): the `GameUi` build (`Conjure.Ui` in U1, the rest in U3b;
   `19_ui_system.md` 9.5, 9.6, 9.8, 9.17). `Conjure.Ui` is built like `Conjure.Managed` and ships beside it (4.1); the
   verifier tool `Conjure.UiVerifier.dll` and `Conjure.UiVerifier.targets` ship with the SDK. A project's UI scripts
@@ -890,9 +902,10 @@ per frame. Vectors and quaternions are `System.Numerics`.
   `flush_pending` are main-thread only. Native asserts `core::jobs::is_main_thread()` (`CONJURE_ASSERT`)
   and returns `WRONG_THREAD` in Development; managed compares `Environment.CurrentManagedThreadId` with the
   recorded id and throws `InvalidOperationException`. The three script systems and the collision system are
-  exclusive scheduler systems. `managed_build_runner` runs `dotnet` on a job thread and marshals results via
-  `core::jobs::post_to_main_thread`. GC threads belong to the CLR. Scripts may spawn `Task`s for pure computation
-  only; the SDK logs unhandled exceptions on such threads before .NET terminates the process.
+  exclusive scheduler systems. `managed_build_runner` runs `dotnet` on its dedicated thread "dotnet-build", never a
+  job worker, and marshals results via `core::jobs::post_to_main_thread` (amended 2026-12-11, code sweep F134). GC
+  threads belong to the CLR. Scripts may spawn `Task`s for pure computation only; the SDK logs unhandled exceptions
+  on such threads before .NET terminates the process.
 - **Ownership.** `engine::application` owns one `script_runtime` (asserted single live instance per process).
   `script_runtime` owns the host, registry, store, frame block and pending queues; `attach_world` is a
   non-owning pointer and the owner must `destroy_all` before destroying the world (the engine's

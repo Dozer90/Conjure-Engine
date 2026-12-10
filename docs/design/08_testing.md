@@ -55,8 +55,11 @@ cmake/ConjureSanitizers.cmake   gains CONJURE_ENABLE_TSAN; CMakePresets.json gai
 tests/support/include/conjure/testing/
                                 core lib:   doctest.h test_environment.h approx.h log_capture.h assert_capture.h
                                             memory_guard.h allocation_scope.h temp_directory.h test_assets.h
+                                            child_process.h truetype_builder.h
+tests/support/engine/include/conjure/testing/
                                 engine lib: headless_engine.h input_script.h world_builder.h protocol_client.h
-                                            golden_image.h; stress_sample.h only where editor_core is built,
+                                            golden_image.h sample_project.h log_category.h soft_raster.h
+                                            raster_draw_list.h; stress_sample.h only where editor_core is built,
                                             and in the static library only (not test_support_engine_shared);
                                             binding_exclusions.h where the bindings are (both variants)
 tests/support/{src,tests}/      test_main.cpp, tracked_global_new.cpp, one .cpp per header; self-tests (sec. 11)
@@ -76,6 +79,16 @@ tests/benchmarks/               conjure_benchmarks, include/conjure/bench/benchm
 tools/                          test_assets.json, test_assets.lock, download_test_assets.py, check_style.py, ctest_check_skips.py,
                                 bench_compare.py;  .github/workflows/: ci.yml, nightly.yml
 ```
+
+`truetype_builder.h` builds TrueType fonts by hand from the public OpenType specification, so `conjure_text`'s and the
+widget kit's tests need no downloaded font (`19_ui_system.md` 21.1); its outline glyphs and `kern` table are opt-in, so
+the default font keeps its bytes. `soft_raster.h` is the CPU rasteriser of the widget kit's goldens (6.2) and of the
+game UI's CPU goldens (`19_ui_system.md` 13.5, `04b_editor_widget_kit.md` 3.16.10). Its core,
+`draw(const raster_draw_list &)` over the triangles, scissors, textures and materials (SOLID, TEXTURE, COVERAGE, SDF)
+of `raster_draw_list.h`, builds in every tree and includes no ImGui. Its ImGui entry, `draw(const ImDrawData &)`
+(`soft_raster_imgui.cpp`), flattens Dear ImGui's draw data into one list for the core; it is compiled and declared
+only where ImGui exists (`CONJURE_TESTING_SOFT_RASTER_IMGUI`), so a tree without ImGui refuses a call to it at compile
+time. (amended 2026-12-11)
 
 ### 2.2 Core support types (`conjure_test_support`)
 
@@ -484,6 +497,14 @@ namespace conjure::testing {
   recursively (WARN on failure); `[[nodiscard]] const std::filesystem::path &path() const noexcept`,
   `[[nodiscard]] std::filesystem::path file(std::string_view name) const`,
   `[[nodiscard]] core::result<void> write_text(std::string_view name, std::string_view text) const`.
+- `class leaked_library_directory` (also `temp_directory.h`): a unique, empty directory `p<pid>_<8 hex digits>` under
+  `<temporary root>/leaked_libraries/` (the root `temp_directory` uses) for a shared library a case leaves mapped
+  until the process exits, through `core::dynamic_library::leak()` or as a FAULTED module's binary;
+  `[[nodiscard]] const std::filesystem::path &path() const noexcept`. Windows cannot delete a mapped file, so there
+  the destructor's removal may fail and stays silent, and construction first removes what other processes left in
+  `leaked_libraries/` (a library a live process maps is locked and stays), so at most one leftover directory per test
+  program survives between runs and the cases that use it must not run in parallel copies of one test program.
+  Elsewhere the destructor removes the directory. (amended 2026-12-11, code sweep A14-2)
 - Free functions `[[nodiscard]] std::filesystem::path repo_asset(std::string_view relativePath)` and
   `downloaded_asset(std::string_view relativePath)` resolve under `tests/assets` and `tests/.downloaded`.
 
@@ -646,13 +667,24 @@ maxAllocations, threshold)`) implements 3.6. Command line:
   Loops use `CAPTURE(index)`.
 - Name tags, filterable with `-tce` when running an executable directly: `[slow]` (> 1 s),
   `[parallel]` (asserts on multi-worker behaviour), `[scripting]`, `[window]` (needs a real GLFW
-  window; guarded by `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`).
+  window; guarded by `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`), `[timing]` (measures real sleeps on the
+  steady clock). The tag-label side file of the case's directory (today only `tests/core/time/CMakeLists.txt`'s, as
+  the side files of `tests/integration` and `tests/editor` label `[slow]`) gives a `[timing]` case the CTest label
+  `timing` and `RUN_SERIAL`, so no other case runs beside it and takes the cores its wake-ups need. No preset excludes
+  the label, so the case runs in the default CI set. Its one case, the F230 regression of
+  `tests/core/time/test_clock.cpp` (`sleep_until` overshoots by under 1.5 ms at the median of 50 sleeps), catches the
+  old Windows code, which slept through `std::this_thread::sleep_for`, only while the system timer runs at its
+  default 15.6 ms tick: while another process holds the resolution raised, the old code wakes on time as well. An
+  old-versus-new comparison therefore records the system timer resolution beside its figures. (amended 2026-12-11,
+  code sweep F230)
 - `REQUIRE` only when continuing would dereference an invalid result; `CHECK` otherwise. Floats use
   `doctest::Approx` or `CONJURE_CHECK_APPROX`. Every fixture is a local in the case body
   (`TEST_CASE_FIXTURE` allowed; fixture inheritance not).
 - Forbidden in tests: `sleep_for`, wall-clock reads, `std::thread`, randomness not derived from
   `environment().seed`, file I/O outside `temp_directory`, third-party headers (test through the
-  public API), absolute paths, reading environment variables (only `test_main` does).
+  public API), absolute paths, reading environment variables (only `test_main` does). The sanctioned exception to
+  the wall-clock rule is the steady-clock cases of `test_clock.cpp`, which test that clock itself (amended
+  2026-12-11, code sweep F230).
 - `* doctest::skip()` requires a comment with the tracking issue; `[scripting]` cases carry
   `* doctest::timeout(60)`.
 - Every public type: construction/destruction, happy path, failure path (each `error_code` a
@@ -773,6 +805,29 @@ reference that is missing, unreadable or fails the comparison and never a passin
 reviewed in the PR. That review is the guard against a small missing or wrong object, which the limits accept
 (D11): up to 0.5 % wholly wrong pixels with the defaults, and about 0.52 % in the 2 % scenes, where the unchanged
 mean absolute error limit of 1.0 binds first.
+
+The editor's widget kit goldens are a separate set (`04b_editor_widget_kit.md` 3.16.10 and 3.16.12): the
+`[kit_visual]` cases of `conjure_editor_tests`, drawn headless with the bundled fonts and rasterised on the CPU by
+`soft_raster` (2.1), so they need no GPU and pull-request CI runs them on its Windows legs (label `kit_visual`, 7.3).
+Each compares a lossless JPEG XL reference, `tests/editor/data/kit_golden/<name>/<variant>.jxl` with `<variant>`
+`<theme>_<percent>`, under the kit's own limits (`kit_golden.h`), and compiles only with the renderer, whose codec
+reads and writes the references. The six golden themes are the first six built-in ones (Midnight, Autumn, Deep
+Ocean, Aurora, Synthwave, High contrast); the themes added after them get no goldens.
+
+| Name | Variants | Content |
+|---|---|---|
+| `layout` | six themes at 100 and 150 % | the default layout over the Grid Sweeper fixture (`tests/editor/kit/golden/test_kit_golden.cpp`) |
+| `gallery/<section>` | six themes at 100 and 150 % | each of the Widget gallery's twelve sections, cropped to its content |
+| `gallery_open/choices` | six themes at 100 and 150 % | the gallery's enum field with a disabled name, its list open |
+| `dialogs/unsaved_changes` | Midnight at 100 and 150 % | the workspace's unsaved-changes prompt (title "Unsaved changes"; Save, Discard, Cancel) over a scene with unsaved changes, raised by Quit and cropped to its window (`tests/editor/ui/test_editor_workspace.cpp`) |
+
+The prompt asks "The scene '<path>' has unsaved changes. Do you wish to save before <action>?", where each trigger
+supplies its own `<action>` (`editor_workspace::unsaved_prompt_action`, a switch over `pending_kind` with no default):
+"quitting" for File > Quit and closing the window; "loading the new scene" for File > Open scene and a scene opened
+from the Assets panel; "creating a new scene" for File > New scene; "opening another project" for File > Open
+project, File > Recent projects and the trust question's Trust and open; and "creating a new project" for File > New
+project. The golden renders the Quit question; one regression case per trigger in `test_editor_workspace.cpp` checks
+each full sentence. (amended 2026-12-11, code sweep F103)
 
 ### 6.3 AI protocol (`tests/editor/`, in-process via `conjure_editor_core` unless stated)
 
@@ -941,13 +996,16 @@ exact; component names follow areas A/B/E/G.
 
 Binding call counters: the `bindings` module keeps a `uint32_t` per function id, incremented in the
 native thunk when `!CONJURE_DISTRIBUTION`; `bindings::call_counters()` returns the span.
-`tests/binding_exclusions.json` (authored, not downloaded; schema in `15_bindings.md` 10, R62) lists the four native
+`tests/binding_exclusions.json` (authored, not downloaded; schema in `15_bindings.md` 10, R62) lists the five native
 entries a clean run of the sample does not reach, each with a one-line reason that names the test covering it:
 `script_mark_faulted`, reached only by a script that faults three times in a row, which logs an ERROR per fault
-(`tests/scripting/test_script_exceptions.cpp`); and `transform_set_parent`, `asset_state_of` and `asset_type_of`,
+(`tests/scripting/test_script_exceptions.cpp`); `transform_set_parent`, `asset_state_of` and `asset_type_of`,
 which no managed API calls (`Transform.SetParent` uses `transform_set_parent_ex`, and managed asset state and type
-are read through `asset_ref_get`; ticket #236), covered in `tests/bindings/`. The file's rules (schema 1, every name a
-native entry, none twice, and a reason that is neither empty nor more than one line) live in one place,
+are read through `asset_ref_get`; ticket #236), covered in `tests/bindings/`; and `query_begin`, which no managed API
+calls since native API version 4 (`ComponentQuery.Begin` opens every query through `query_begin_access` with its
+write mask), covered through the native table by `tests/scripting/test_dod_query.cpp`'s "query_begin passes the
+exclusion list through the native table" (amended 2026-12-11, code sweep F610). The file's rules (schema 1, every
+name a native entry, none twice, and a reason that is neither empty nor more than one line) live in one place,
 `testing::binding_exclusions` (2.3; its self-test is `tests/support/tests/engine/test_binding_exclusions.cpp`). One
 offline `bindings.call_counters` case applies them to the committed file on every leg that builds the bindings, and
 the scene test (6.1) applies them before its run, failing on each broken rule. The scene test also fails when an
@@ -1175,7 +1233,25 @@ to observe a fixture failing its case.
   scopes; `"CONJURE_CHECK_ASSERTS - compiles to nothing in distribution"`.
 - `test_memory_guard.cpp`: `"memory_guard - clean scope passes"`, leaked block fails check;
   `"allocation_scope - counts std::vector growth"`, zero for arena allocations, counts job threads.
-- `test_temp_directory.cpp`: unique per instance, removed on destruction, `write_text` round trip.
+- `test_temp_directory.cpp`: unique per instance, removed on destruction, `write_text` round trip;
+  `"leaked_library_directory - each one is a fresh p<pid> directory under leaked_libraries"` (empty, removed on
+  destruction when nothing maps a file in it) and construction removing another process's leftover on Windows only
+  (amended 2026-12-11, code sweep A14-2).
+- `test_truetype_builder.cpp`: the default font, every option set the kit's tests use and the GSUB and GDEF builders
+  keep the bytes they had in the kit's tests; the outline glyphs (a ring of two contours whose inner one is a hole, a
+  triangle; alternating on- and off-curve flags, bounding box, `hmtx`); the `kern` table's layout (sorted pairs,
+  `searchRange`, `entrySelector`, `rangeShift`) and its presence in the font, other tables unchanged (amended
+  2026-12-11).
+- `test_soft_raster.cpp` (engine library, with or without ImGui): the core alone, on hand-made
+  `raster_draw_list`s: coverage with each shared edge drawn once, the scissor (a NaN clip draws nothing), bilinear
+  RGBA8 sampling, the bytes pinned before the split from ImGui, SOLID, COVERAGE, and SDF coverage checked against a
+  double-precision reference (ramp width per softness, the distance kept unrounded, the alpha multiplied after the
+  coverage's one rounding); a missing or mismatched texture samples magenta and is counted; bad indices and an SDF
+  edge gain that is not finite, negative or 2^20 or more reject the command; out-of-range triangles, an empty list
+  and a moved-from target draw nothing. `test_raster_draw_list.cpp` checks the defaults and the helpers
+  `pack_raster_colour`, `sdf_edge_gain` and `sdf_target_pixels_per_bake_pixel`. `test_soft_raster_imgui.cpp` (where
+  ImGui exists) keeps the ImGui entry's cases and requires that a real ImGui frame gives the core's bytes and
+  statistics for the same triangles (amended 2026-12-11).
 - `test_approx.cpp`: vec3 inside and outside tolerance, quaternion sign equivalence, mat4;
   `"StringMaker - prints vec3 and uuid"`.
 - `test_test_environment.cpp`: seed and threads from arguments; `"require_precondition - unmet exits 77

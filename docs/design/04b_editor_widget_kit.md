@@ -636,6 +636,16 @@ of the few candidate rules. `bench_editor` gains a console scenario that holds i
   (`format4_glyph`, `format12_glyph`: stb_truetype's own format 4 binary search with the file's search fields, its
   format 12 group search), so the shaper maps every character to the glyph ImGui bakes (review fix: a separate
   binary search plus delta disagreed with stb_truetype on a `glyphIdArray` entry).
+- **The reader and the check live in `conjure_text`** (`19_ui_system.md` 3.1, 3.2), so the game UI reads and checks
+  its fonts with the same code. The OpenType reader (`conjure/text/opentype_font.h`: `opentype_font`, `format4_glyph`,
+  `format12_glyph`, `read_face_metrics`), the bounds-checked big-endian reads (`byte_reader.h`) and the font check
+  (`font_check.h`: `check_font_data(data, characters)`, the characters now a parameter) moved out of the kit's `text/`
+  into that engine module, ImGui-free and public; `conjure_editor_kit` depends on `conjure::text`. The kit keeps its
+  `GSUB` reader, code ligatures, ligature atlas, shaped-run cache and typography, and `font_loader`'s
+  `check_font_data(data)` is a thin wrapper that passes the kit's baked characters (`BAKED_CHARACTERS`). The refusal
+  messages moved unchanged, so they still speak of the editor, because the kit's tests compare them. The hand-built
+  test fonts moved with the reader, to `conjure/testing/truetype_builder.h` in the test support library (amended
+  2026-12-11).
 - **The atlas.** The private codepoints are assigned once per face, in glyph order, so MONO, MONO_SMALL and LOG share
   them. `AddCustomRectFontGlyph` refuses an empty rectangle, so an alternate without ink is added with
   `ImFont::AddGlyph` after `Build()` (then `BuildLookupTable()`). Rasterising uses ImGui's own `imstb_truetype.h`,
@@ -1398,10 +1408,16 @@ Tests live in `tests/editor/kit/test_<header>.cpp`, one per public header, with 
 **As built (phase 1, kit core).** `tests/editor/kit/test_<header>.cpp` for each public header of the kit, in
 `conjure_editor_tests`; the kit's test support is `tests/editor/kit/support/kit_test_support.h` (`kit_test_frame`,
 `kit_probe_scope`, draw probes). The CPU rasteriser is `conjure/testing/soft_raster.h` in the engine-level test
-support (`tests/support/engine`), not `draw_data_rasteriser` in the kit's support: it serves any `ImDrawData` and pairs
-with `golden_image`. It is the phase 0 prototype in the engine's types (integer pipeline, 8 sub-pixel bits, top-left
-rule, deterministic PNGs through `core::image`); no golden is committed yet. `docs/generated/kit_tokens.json` is not
-written yet. The review made it exact where it could drift:
+support (`tests/support/engine`), not `draw_data_rasteriser` in the kit's support, and it pairs with `golden_image`.
+It has a core and an adapter. The core, `draw(const raster_draw_list &)`, draws a list of vertices, indices and
+commands (`conjure/testing/raster_draw_list.h`) without ImGui, builds in every tree and also serves the game UI's CPU
+goldens (`19_ui_system.md` 13.5). The ImGui entry, `draw(const ImDrawData &)` (`soft_raster_imgui.cpp`), flattens
+any `ImDrawData` into one such list, mapping each vertex and clip rectangle through `DisplayPos` and
+`FramebufferScale` in f32 as the rasteriser did before the split, so the kit's goldens kept their bytes; it is built
+and declared only where ImGui exists (`CONJURE_TESTING_SOFT_RASTER_IMGUI`), so a tree without ImGui refuses a call
+to it at compile time (amended 2026-12-11). It is the phase 0 prototype in the engine's types (integer pipeline, 8
+sub-pixel bits, top-left rule, deterministic PNGs through `core::image`); no golden is committed yet.
+`docs/generated/kit_tokens.json` is not written yet. The review made it exact where it could drift:
 
 - **The scissor** is computed as the renderer's ImGui backend (`imgui_renderer.cpp`) computes it: the clip rectangle
   minus `DisplayPos`, times `FramebufferScale`, clamped to the target in floating point, then the minimum truncated
@@ -1418,6 +1434,12 @@ written yet. The review made it exact where it could drift:
   change on any compiler or platform shows; others check exact boundary pixels of the scissor and bilinear samples at
   texel centres, between them and past the edges.
 - **A moved-from raster** is an empty 0 x 0 target without textures that draws nothing.
+- **Materials and refusals of the core.** SOLID is the vertex colour, TEXTURE multiplies it by an RGBA8 texel,
+  COVERAGE multiplies its alpha by an R8 texel, and SDF multiplies its alpha by the coverage of `19_ui_system.md` 13.3
+  (the fill only). A command whose indices leave the list or name a vertex it does not hold, or an SDF command whose
+  edge gain is not finite, is negative or is 2^20 or more, is not drawn and is counted
+  (`raster_stats::rejectedCommands`). The pinned hash holds through both entries, and a test requires the ImGui entry
+  to give the core's bytes for the same triangles of a real ImGui frame (amended 2026-12-11).
 
 **As built (phase 1, the migrated bars).** The UI tests that draw kit surfaces without an `editor_layer` use
 `editor_test::ui_kit` (`tests/editor/ui/draw_test_support.h`: a current kit context, Midnight, the canary on,
