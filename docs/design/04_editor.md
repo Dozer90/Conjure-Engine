@@ -19,6 +19,12 @@ by the kit to the approved mockup and no stock ImGui style reaches the screen; t
 [`04b_editor_widget_kit.md`](04b_editor_widget_kit.md), for length. Designer-made widgets, the owner's future goal,
 are a concept for discussion and not scheduled: [`18_editor_ui_authoring.md`](18_editor_ui_authoring.md).
 
+Revised 2026-12-09 (editor UX round 2, #249): the mockup is no longer the visual reference. The owner's ruling: "I don't
+want a strict 1:1 pixel and colour match with the design, the 'golden' images should be based on the final, approved
+design from the actual editor." The kit's pixel goldens and structural references are now captured from the approved
+editor (3.16, 04b 3.16.10), and the shell, the Scene view, the inspector, the hierarchy and the Persist panel changed
+as 3.13 and 3.14 record. Fifteen built-in themes ship (3.15).
+
 ---
 
 ## 1. Overview and decisions
@@ -72,7 +78,7 @@ forces it OFF for Distribution). Targets: `conjure_editor_core`, `conjure_editor
 | D25 | **Two tokens: full control and inspect only, and the command's flags decide** (code sweep F187, decided with D24). Beside the full-control token the server keeps a second one that grants `access_level::INSPECT` (`NONE < INSPECT < FULL_CONTROL`). It is generated, written and removed with the first: `<project>/.conjure/ai_token_inspect`, owner-only through `core::vfs::write_private_file`, before `ai_port`. `--ai-inspect-token <t>` replaces it; like `--ai-token` it gates every transport, the token that was not given is generated, and the same text for both is refused (`INVALID_ARGS` on the command line, in `start`, `set_token` and `set_inspect_token`), because one text cannot grant two levels. `protocol_server::access_of(presented)` is still the one comparison: both tokens are always compared, each with `constant_time_equals`. **The rule.** A new command flag, `READ_ONLY`, marks the commands that change nothing clients share (not the scene, not a file, not the selection, the camera, the play state, the console or the history) and neither start a program nor load code; what belongs to the calling client alone (its event subscriptions, its pending reply) is its own. `required_access(flags)` is the whole rule: `INSPECT` with the flag, `FULL_CONTROL` without. No command is decided by its name, so a command added later, by the editor or by a module, needs full control until it is flagged. The registry refuses `READ_ONLY` with `MUTATES`; a module command that says both keeps `MUTATES`. 35 built-in commands carry the flag (4.4 names them); `tests/editor/test_command_catalogue.cpp` pins the list and holds every one of them to the promise. **Where it is applied.** `command_dispatcher::dispatch_internal`, right after the name lookup and before schema validation, preconditions and the handler, for top-level requests and batch children alike: `UNAUTHORISED` with `details {required, granted}`, and the client stays connected. The granted level is `protocol_server::access_of_client(id)`: what the client's last accepted `session.hello` granted, or `FULL_CONTROL` for an id no transport knows (the UI, `--exec`, `--export`, an `editor.exec_file` task: the editor's own code). **The hello.** `session.hello` answers `access`. The last accepted hello decides: the other token raises or lowers the same connection; a wrong token is refused and changes nothing; on a transport that asks for no token a client can still present the inspect token to restrict itself, and any other text is ignored there as before. Limits, stated where they apply: inspect-only limits what a client changes, not what it learns (the scene, the scripts under `scripts/`, the asset list, the console, every event); `editor.batch` needs full control even for a batch of reads; `view.screenshot` needs full control because it writes a file at any path; the editor cannot check a module's `READ_ONLY` promise; the AI session panel always presents the full-control token, being the user at the editor. An inspect-only client cannot read the token files: the one flagged command that returns a file's content, `script.read`, ends inside `scripts/` (links resolved). Events reach inspect-only clients too, so the two places where one client's slip would be passed on are checked with `protocol_server::contains_token`: the client name `session.hello` logs and the command name in `command.executed` (a text over 1 KiB is treated as holding a token and is not passed on); what a client sends as ordinary data (an entity name) is its own to guard. | "An authorised client is the user" (D24) leaves no way to let a program watch: a reviewer agent, a dashboard, a recording tool each needed the token that can also delete the project. A second token costs one comparison. Deciding by flag, opt-in, keeps the rule in one function and makes the safe answer the default for every command nobody thought about; deciding by `MUTATES` alone would have opened `editor.quit`, `play.start`, `script.compile` and `view.screenshot`. |
 | D26 | **Protocol commands are recorded in an audit log under `.conjure/`** (code sweep F187, decided with D24). Every request of a transport client (TCP, stdio, loopback, the AI session panel among them) that reached the dispatcher is appended to `<project>/.conjure/ai_audit.log`, one JSON object per line: `{time (UTC), clientId, transport, access, cmd, args, ok}`, plus `error` (the code) when it failed, `"async": true` when it was accepted and had not finished, and `"batch": true` for a child of `editor.batch` (children first, then the batch). Refused requests (`UNAUTHORISED` by scope, `INVALID_ARGS`, `UNKNOWN_COMMAND`) are recorded like any other. `command_dispatcher::dispatch` and `run_batch` hand the request to `protocol_server::record_command`, which adds transport and access and drops ids no transport knows; `audit_log` (`conjure/editor/protocol/audit_log.h`) formats, bounds and writes. **No token.** The value of a member named `token` is written as `"[withheld]"` at any depth of any command (so also for a hello under a mistyped command name); wherever else a text of the request (command name, key, string value) contains one of the two tokens that part is `"[token]"`, replaced before any cut; arguments whose serialised form still contains one (a number equal to an all-digit token) are withheld as a whole. The tokens are looked for with the `constant_time_` functions of D23, never with a substring search. One limit: the record's own words are not client text, so a token that is part of them (a one-letter `--ai-token`) cannot be kept out. **Bounded.** A line is at most 4 KiB (command name cut to 128 bytes, a string or key to 160, an array to 16 items, an object to 32 members with a `"...": "<n> more"` member for the rest, nesting to 6 levels, arguments over 2 KiB replaced by a note of their size); the copy stops once what it kept passes 2 KiB, so the work of a record is bounded too, whatever the width or length of the request (one line may be 16 MiB); a file at most 4 MiB; a line that would pass that makes the file `ai_audit.1.log`, replacing the one before, so the two never exceed 8 MiB; a file found larger when the log opens is removed. The log therefore covers the most recent commands, and a busy client pushes older lines out. **The file.** Created on the first record, owner-only through `write_private_file` (an ordinary file on FAT and exFAT, where an existing one is appended to as it is); an existing regular file that `is_private_file` does not accept (another account made it readable by others, or a hard link to one) is replaced by an owner-only one with a warning, its records lost; a symbolic link at the path is replaced, not written through (check and open are two steps). Flushed once per frame with the server. A write failure is one WARN and no more records until the project changes; it never fails a command. Not recorded: the editor's own requests (the UI's would be one line per dragged frame; `--exec`, `--export`; the commands inside a file run by `editor.exec_file`, whose own line names the file), a client that failed the handshake (it never reaches the dispatcher, so a stranger cannot fill the log), the outcome of an asynchronous command, undo inverses, redo replays and batch rollbacks (the `history.undo` or `editor.batch` line stands for them), and anything while no project is open, the session's first `project.open` included (a `project.open` from an open project is recorded in the project it left). Two editors on one project append to the same files and each counts only its own lines, so a file can then hold up to twice its limit. When the full file cannot be moved to `ai_audit.1.log` (a folder has that name, or a program holds a file open in a way that forbids the move) it is emptied in place: the bound is kept, its records are not. It is a record for the user, not evidence: a full-control client can delete it. | With D24 an authorised client acts as the user, and an agent does in a minute what a person does in a day; afterwards "what did it run, and what was refused" had no answer but a log at INFO that names no arguments. The project folder is where the session files already live and where the question is asked. Bounding it and keeping tokens out are what make it safe to leave on by default. |
 | D27 | **A project is opened only after somebody answered for it: project trust** (code sweep F187, decided with D24). Opening a project runs code from its folder with the rights of the user who runs the editor: the engine's startup loads the native modules its `module.json` files name and the game assembly its `project.json` names, `script.compile` and `module.build` then run `dotnet` and `cmake` over its project files, and `play.start` runs its scripts. None of it can be taken back, so the question comes before the first of it. **One gate, at the opening.** `editor_application` starts an engine over a project only when its `project_trust` (`conjure/editor/project_trust.h`) holds an answer, and asks it in the three places a project is opened: `initialise()` for `--project`; `request_open_project()` for `project.open`, which answers the new error `PROJECT_NOT_TRUSTED` with `details {path, state, prompt}` and schedules nothing; and the restart at the frame boundary, which asks again in case the answer was revoked in between (the restart is then dropped with a WARN, before anything of the running engine is touched, and the editor stays on the project it has). An untrusted project is not opened at all. There is no restricted mode that opens it without its code: the engine has no switch that keeps a project's module manifests from loading, and a gate with a known hole would be worse than none (wanted later, it starts in 06_engine_loop.md). **Answers are explicit, never implied.** *The window.* A windowed session that runs neither `--exec` nor `--export` (`editor_application::can_ask_about_trust`) starts without its untrusted `--project` and shows a modal question over the start screen, a widget-kit dialog titled "Trust this project?" that asks "Do you trust the authors of this project?", with the path (the resolved folder an answer records, `project_trust::project_key`, not the spelling that was typed: a path relative to the working directory or the name of a link is shown as the folder it names) and what trusting means: *Trust and open* sends `project.trust` and then `project.open`, the two requests a protocol client sends; *Don't open*, or Escape, closes the question and records nothing. Only a press of *Trust and open* trusts: the row is destructive, so Enter does not. Nothing acts behind the question: while it is up the workspace's global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) wait, as they do behind the workspace's other dialogs, so nothing changes the scene, saves it or starts play behind a question the user has not answered (MERGE-03 of the editor UX landing). An open or create from the start screen or the File menu that the question answers (`PROJECT_NOT_TRUSTED` while `editor_context::trust_prompt()` names the folder) is no failure: no problem line, the Open dialog closes, and *Trust and open* completes the open. A `project.open` that a protocol client sends for an untrusted project is refused like any other, and raises the same question for the person at the window. The question is context state (`editor_context::trust_prompt`), reported by `editor.state` as `trustPrompt`; it survives an engine restart and closes when anybody trusts that project or it is opened. *The command line.* `--trust-project` answers for the project of `--project`, for that run and no longer; it needs `--project` and writes nothing. Where nobody can be asked (`--headless`, `--exec`, `--export`) an untrusted `--project` ends `initialise` with `PROJECT_NOT_TRUSTED` before the engine starts, exit code 2. It is the last of the checks that need no engine (D22), so a bad flag, a missing project and an unusable `--exec` file are reported first. *The protocol.* `project.trust {path, remember?=true}` (the path must hold a project), `project.revoke_trust {path}` (the folder may be gone by then) and `project.trust_state {path?}` (`read_only`). The first two need full control and cannot run inside a batch, which could not take them back. No other command trusts, `project.open` least of all. One command records trust without having been asked to: `project.create`, for a project it wrote into a folder it made itself (one that did not exist), because everything in it then came from the editor (`result.trust`); created in a folder that was already there, even an empty one, it stays untrusted, since whoever made that folder or may write it can add a `module.json` later (the folder the editor makes gets the permissions its parent hands down). **What is remembered, and where.** A project is the resolved absolute path of its root folder (`project_trust::project_key`: links, `.` and `..` resolved by the file system, UTF-8, forward slashes). An answer for the session lives in memory. A remembered answer lives in the trust store, a JSON file `{schema_version, projects: [{path, trustedAt, origin}]}` outside every project: `trusted_projects.json` in the per-user state folder of the machine, which is `%LOCALAPPDATA%/Conjure` on Windows (the known folder that does not roam), `$XDG_STATE_HOME/conjure` or `~/.local/state/conjure` on Linux, and `~/Library/Application Support/Conjure` on macOS; `--trust-store <file>` names another file. It is not the user configuration folder of 3.15, on purpose: a list of paths of this machine must not roam to another machine, where the same path may hold other files. The folder is resolved inside the editor module (`engine/src/editor/core/user_paths_{windows,posix}.cpp`, chosen by CMake like the socket layer) until `platform` has the per-user folders 3.15 asks of it. Only `conjure_editor`'s `main` names the default file (`default_trust_store_file`); an `editor_application` given none remembers nothing, so tests and embedders never touch the user's folder by accident. The store is written through `core::vfs::write_private_file` and believed only while `core::vfs::is_private_file` holds, since an entry another account planted would open a project without the question (the check and the read are two steps on the path, not one on an open file, so a file swapped in between is believed: the store's folder must not be writable by other accounts; the default folder is not, and a folder named with `--trust-store` is the caller's choice); a store that fails that check, does not parse, has a newer schema version or exceeds 4 MiB counts as empty (one WARN per read) and is replaced by the next remembered answer. It keeps the newest 1024 answers. `origin` records who answered (`editor` for the window and the editor's own requests, the transport name for a protocol client, `created` for `project.create`), because the audit log (D26) has no project folder to write to while a session's first project is being trusted. **Limits, stated where they apply.** Trust belongs to the path, not to the files: what is later put into a trusted folder (a pull from a repository) runs without a question, and a project that was moved or copied is asked about again. Two spellings the operating system does not resolve to the same text (another letter case on a volume that ignores case and does not report the stored one) are two projects, and the second is asked about. Trusting a project trusts what its `project.json` names, wherever that lies. Revoking does not close the project that is open; it counts from the next opening, and the restart that follows a `project.open` whose engine failed to start is one: a previous project no longer trusted is not started again, and the editor goes on without a project (a WARN says so). An answer the store cannot take (no per-user folder, a volume without owner-only files, something in the way), or one the store no longer shows right after it was written (another editor rewrote it), holds for the session, with a WARN, and a revocation the store cannot take is an error. Two editors that answer at the same moment read and write the store one after the other without a lock: one answer can be lost and is then asked for again. A client that presented the full-control token is the user (D24) and may answer; an inspect-only client may only ask. A client must be connected to answer: a windowed editor that started without its untrusted project has no project folder for the token files of D23, so over TCP nobody can answer for it until the person at the window did (or `--ai-token` named a token), which is the order this decision wants. A command file is commands: one that came with a project can answer for that project, as it can do everything else, so it is read before it is run (`--exec`, `editor.exec_file`). The commands that load code from a path the caller names (`script.reload {assembly}`, `module.discover {directory}` followed by `module.load`) are D24's business, not a project being opened, and are not gated here. `conjure_runtime` runs the project it is given: running a game is the answer. | A project folder is somebody else's program. Until now `conjure_editor --project <downloaded folder>` loaded that folder's native libraries during startup, before the first frame, and nothing asked. D23 and D24 guard who drives the editor, not what it is pointed at. One gate at the opening needs no list of commands that must be kept complete and holds for every command added later; a list of gated commands is exactly what a new command slips through. Keeping the answers outside the project is what makes them answers: a store inside the folder would let the project trust itself. |
-| D28 | **The editor draws every visible element through its own widget kit, to the approved mockup; stock ImGui widgets and style never reach the screen.** A third editor library, `conjure_editor_kit` (namespace `conjure::editor::kit`, whole-archived into `conjure_shared`), draws everything visible through `ImDrawList` from theme tokens: reusable containers (panel shell, toolbar strip, property grid, tree, list, table, grid, status strip, overlay card, banner, menus, popups, modals, tooltips) and widgets, each a props struct, a pure `measure`, a `draw` and a free function. ImGui keeps behaviour only: input, ids, focus and navigation, text editing, docking with its ini layout (D17), the popup stack, scrolling and clipping. Four guards hold the line: an include rule keeps `ImGui::` out of panel code, every colour only stock widgets read is a magenta canary in tests and Debug builds, a stock-item counter catches stock items the canary cannot see, and a sweep covers every surface in all six themes. Modules use the same kit; their widgets get the kit's `widget_scope` and `painter`, never the raw ImGui context. The fonts ship as pinned downloads: Inter for the UI, and Fira Code, the default code font, whose ligatures the kit draws by replaying the font's contextual alternates; JetBrains Mono stays selectable. D1 holds: `conjure_editor_core` still builds without ImGui. Specified in 3.16 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)), where the docking path is left to a phase 0 spike and the mockup rulings are the owner's to overrule. | The owner's MVP requirements are clean, reusable widget containers and no default ImGui interface style. Recolouring ImGui (3.15 as built) cannot meet them: stock widgets pick their own sizes, paddings, states and glyphs, so the editor still reads as ImGui. An immediate kit keeps panel code and the 334 UI tests portable; measure-plus-draw widgets and a widget catalogue keep the owner's future goal open, module authors making their own widgets ([`18_editor_ui_authoring.md`](18_editor_ui_authoring.md), a concept). |
+| D28 | **The editor draws every visible element through its own widget kit, to the approved mockup; stock ImGui widgets and style never reach the screen.** A third editor library, `conjure_editor_kit` (namespace `conjure::editor::kit`, whole-archived into `conjure_shared`), draws everything visible through `ImDrawList` from theme tokens: reusable containers (panel shell, toolbar strip, property grid, tree, list, table, grid, status strip, overlay card, banner, menus, popups, modals, tooltips) and widgets, each a props struct, a pure `measure`, a `draw` and a free function. ImGui keeps behaviour only: input, ids, focus and navigation, text editing, docking with its ini layout (D17), the popup stack, scrolling and clipping. Four guards hold the line: an include rule keeps `ImGui::` out of panel code, every colour only stock widgets read is a magenta canary in tests and Debug builds, a stock-item counter catches stock items the canary cannot see, and a sweep covers every surface in all six themes. Modules use the same kit; their widgets get the kit's `widget_scope` and `painter`, never the raw ImGui context. The fonts ship as pinned downloads: Inter for the UI, and Fira Code, the default code font, whose ligatures the kit draws by replaying the font's contextual alternates; JetBrains Mono stays selectable. D1 holds: `conjure_editor_core` still builds without ImGui. Specified in 3.16 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)), where the docking path is left to a phase 0 spike and the mockup rulings are the owner's to overrule. Note of 2026-12-09 (editor UX round 2, #249): the reference is now the approved editor, not the mockup (the owner's ruling, quoted at the head of this document); the goldens and structural references are captured from it and cover the six original themes, and the no-stock sweep runs all 15 built-in themes (3.15, 3.16). | The owner's MVP requirements are clean, reusable widget containers and no default ImGui interface style. Recolouring ImGui (3.15 as built) cannot meet them: stock widgets pick their own sizes, paddings, states and glyphs, so the editor still reads as ImGui. An immediate kit keeps panel code and the 334 UI tests portable; measure-plus-draw widgets and a widget catalogue keep the owner's future goal open, module authors making their own widgets ([`18_editor_ui_authoring.md`](18_editor_ui_authoring.md), a concept). |
 
 ### 1.3 What was rejected and why
 
@@ -448,6 +454,14 @@ entities' world matrices; each frame with a non-identity delta it dispatches `co
 on `transform` (local values through the parent's inverse world matrix, multi-selection pivoting at
 the centroid) with the drag session as `coalesceKey`; on release it dispatches `editor.end_transaction`.
 
+As built (2026-12-09, editor UX round 2, #249): the `component.set_many` of a drag frame sets only the transform
+members that frame changed, `transform.position`, `transform.rotation` or `transform.scale` each on its own. A move
+sends the position alone; a rotate or scale sends each member that differs from the stored local transform by more
+than the decomposition's noise (`UNCHANGED_MEMBER_TOLERANCE`, relative to the member's size; a quaternion and its
+negation are the same rotation), and a frame that changed nothing sends no command. So rotating an entity about its
+own origin no longer marks its position and scale as changed in play, and pinning the rotation alone leaves nothing
+of the drag unpinned (3.13).
+
 ### 3.10 Screenshot
 
 `view.screenshot {path, width?, height?, camera?:"editor"|"game"|guid, format?:"png"|"jxl", waitFrames?=0}`
@@ -707,7 +721,9 @@ As built (2026-11-17; how the open points of the text above were resolved):
   only a missing last member is added, since anything below it would be built of objects) and a FIELD pin below a
   script entry whose class differs from the restored entry's (play replaced the script at that index).
 
-As built (2026-11-17), the UI of 3.13:
+As built (2026-11-17), the UI of 3.13 (history: on 2026-12-09 editor UX round 2, #249, replaced the toolbar's Persist
+button and count, the status bar's pins, the inspector's toggles, the hierarchy's dot and ring and the Persist panel's
+rows; the next list describes the UI now):
 
 - **Pins from the UI.** The inspector and the Persist panel pin through `play_controller::pin` / `unpin` as client 0,
   not through `play.persist`: those pins are not commands, so no `command.executed` and no revision change;
@@ -752,6 +768,59 @@ As built (2026-11-17), the UI of 3.13:
   `test_persist_list.cpp` covers the same stop with the drag's transaction still open. The integrator checked the
   pins and the play-mode border by hand on a real window on 2026-11-17.
 
+As built (2026-12-09, editor UX round 2, #249), the UI of 3.13 now:
+
+- **Pins from the UI.** The inspector and the Persist panel still pin through `play_controller::pin` / `unpin` as
+  client 0 (no `command.executed`, no revision change). No toolbar control pins or lists pins: the Persist pill and
+  the pinned list it opened are gone, and the status bar counts no pins. The Persist panel's table and its tab's count
+  badge, the hierarchy's marks and the inspector's marks read the same `persisted()`. Every pin that adds an entry (the
+  inspector's pins, Alt+click, the entity pin, a protocol `play.persist`) moves `play_controller::pins_added()`, and
+  the workspace then brings the Persist panel forward (`editor_workspace::bring_forward`): opened if it was closed,
+  its tab selected in its dock node, the keyboard focus left where it was. A request an existing pin covers, an unpin
+  and the clearing at `play.start` do not.
+- **Inspector** (`inspector_panel`, `property_drawer`). The entity block's first row holds the enabled checkbox, the
+  name field, while playing or paused the entity pin (an icon-only button named by its state, no pin text; its menu
+  pins with children, unpins the entity's pin or every pin of it), and always the settings button ("Inspector
+  settings", the ⋮ glyph). Its menu holds Advanced, a check item that is panel state: off at every launch, never saved,
+  not on the protocol. Advanced shows the read-only Guid row and the entity's metadata (its parent link, prefab
+  instance and prefab link, without pins); the inspector shows the entity's guid only there. The Entity section,
+  styled as a component's, sits above the components and edits Layer as a row (an enum field of the project's layer
+  names, through `component.set` or `component.add`); its header pin keeps the entity's own settings (a component pin
+  each for its name, layer, prefab instance and prefab link). Each component header ends in its "changed in play" dot
+  and its pin.
+  Each property row leads with a status column: the pin while anything in the row is pinned, else a change dot when
+  play changed the value; a value a pin keeps shows the persisted mark. An Alt + left click on a row pins the whole
+  value, or unpins it; on one component of a plain vector (a `VEC2`, `VEC3` or `VEC4` drawn with axis or channel tags,
+  or a list of two to four numbers) it pins that component alone (`transform.position.y`), whose field then shows the
+  mark by itself. A colour drawn as a swatch pins whole; a colour with an infinite or NaN channel is drawn as numbers
+  with channel tags and pins one channel the same way. The marks come from the path-aware draws as `property_marks`;
+  the field hooks of the list above are gone. Outside Advanced an asset slot shows the asset's file name at rest and
+  its guid while it is edited (`kit::asset_slot_props::display`); in Advanced it shows the guid.
+- **Hierarchy** (`hierarchy_panel`, `hierarchy_cache`). In play every row keeps two marker columns at its right edge,
+  filled or not, so they line up down the tree: the dot at the edge, the pin just left of it, the child count left of
+  both. No text names a pin. The pin shows while a pin names the entity (`PINNED`). The dot (`UNPINNED_CHANGE`) shows
+  while a change an editor command made to the entity in play is kept by no pin: each place the play edit log holds for
+  the entity is checked against its pins (`persist_covers`) and against ENTITY pins with children on its ancestors, so
+  the dot hides once every change is pinned; a change the running game made without a command marks nothing. Resting
+  on the columns explains them: "Pinned: kept when play stops", "Changed in play, not pinned" (the two joined when
+  both show) or "Changed in play, every change pinned". Rows rebuild when `marker_version()` or the edit log's
+  `places_version()` moves. The dot and ring of the list above are gone.
+- **Persist panel** (`persist_panel`, registry name `persist`, open by default, docked beside Assets). It took the job
+  of the toolbar's pill. While playing or paused a tool row says what Stop does with the pins and offers Unpin all,
+  and a table lists every pin in pin order: the entity, what the pin keeps in the inspector's names ("Transform >
+  Position", "Whole entity"), the edit (the value when play started, an arrow, the value Stop keeps) with what Stop
+  does otherwise, "Changed by" (who last changed it in play: the Inspector, a gizmo drag, the editor, an AI client or
+  the game) and an unpin. The rows are selectable: a click, a double click or Enter selects the entity
+  (`selection.set` from the UI client), brings the Inspector forward and reveals the pinned field there
+  (`inspector_panel::reveal_pin`: the section and the groups on the way open, the grid scrolls to the row and lights
+  it in the persist tone for a moment). A pin whose entity was destroyed in play goes nowhere. The rows of the primary
+  selection's entity draw selected; the unpin takes its own click. While editing the panel says how pins are made and
+  shows what the last Stop did until the next `play.start`.
+- **"Changed by" per member.** The play edit log (`play_edit_log::note`) records an `entity.set_transform` as each
+  member of the local transform it changed (`/position`, `/rotation`, `/scale`), and a gizmo drag sends only the
+  members it changed (3.9). A pin on one member therefore names who changed that member, and pinning the member a
+  drag changed leaves nothing of that drag unpinned.
+
 ### 3.14 Workspace layout
 
 On the first frame of a project with no `<project>/.conjure/editor_layout.ini`, `editor_workspace::build_default
@@ -760,17 +829,17 @@ _layout()` splits the dockspace with `ImGui::DockBuilder*`:
 ```
 +------------------------------------------------------------------------------------------+
 | title bar (OS)                                                                           |
-| menu bar: File  Edit  Assets  Entity  Play  Window  Help                                 |
-| toolbar (fixed): tools Pivot Snap+step ~ play Persist ~ Layout                           |
+| menu bar: File  Edit  Assets  Entity  Play  Window  Help   project / scene (unsaved dot) |
+| toolbar: Select Move Rotate Scale  space  Snap+step  ~  Play/Pause Stop Step  ~  Layout  |
 +-------------+------------------------------------------------------+---------------------+
 | Hierarchy   | Scene | Game   (tabs)                                | Inspector |         |
-| 262 px      | viewport, its own overlay toolbar                    | Project settings    |
+| 262 px      | Scene view, its options strip on top                 | Project settings    |
 |             |                                                      | 340 px              |
 +-------------+------------------------------------------------------+---------------------+
 | Assets | Persist | Profiler | History        | Console | AI session                     |
 | 236 px, split 59 / 41                                                                    |
 +------------------------------------------------------------------------------------------+
-| status bar (fixed): AI state  scene, unsaved  pins  ~  AI port, clients  build, GPU  fps |
+| status bar (fixed): AI port, clients (while a transport is open)  ~  build, GPU  fps     |
 +------------------------------------------------------------------------------------------+
 ```
 
@@ -781,6 +850,13 @@ pins segment ("N changes persist on Stop") shows while playing or paused. Since 
 3.16.12) the toolbar has no step count, play-state text, Undo or Redo (Step advances one update; Undo and Redo are the
 Edit menu's and Ctrl+Z / Ctrl+Y), and the status strip leads with the AI state ("Ready" while the AI port listens,
 "Connected" with an agent) and counts the agents beside the port; while neither, it has no AI segment at all.
+
+Since editor UX round 2 (2026-12-09, #249) the bars are as drawn above (the 2026-12-09 as-built list at the end of
+this section gives the detail). Pivot became the space toggle, an icon button; the All tool (the universal gizmo) left
+the toolbar; Play and Pause became one toggle; the Persist pill and its pins list are gone, since the Persist panel
+lists the pins (3.13). The status strip shows no AI state, scene or pins text: its AI port segment leads, with its
+dot, only while a transport is open, and the build and fps segments trail. The scene's unsaved changes are marked in
+the menu bar's title area alone.
 
 Sizes are at 100 % UI scale and scale with it. `io.IniFilename` points at the project's layout file (today it is
 null, code sweep 2026-11-12); Window > Reset layout deletes the file's dock state and rebuilds the default; every
@@ -832,7 +908,9 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
 - **Toolbar and status bar (deviation).** Both are fixed strips (`ImGui::BeginViewportSideBar`), not panels:
   `toolbar_panel` is no longer an `editor_panel` (4.2 listed it with the panels) and `status_bar` and `start_screen`
   are headers of their own (4.2 had them inside `editor_workspace.h`), so each can be drawn and tested alone. The
-  toolbar's Persist button pins every selected entity whole (`play.persist` from the UI client, ENTITY scope).
+  toolbar's Persist button pins every selected entity whole (`play.persist` from the UI client, ENTITY scope). That
+  button is gone since 2026-12-09 (editor UX round 2, #249): no toolbar control pins, and the Persist panel lists the
+  pins (3.13).
 - **Menus.** As drawn above, with these choices: Edit > Preferences > Themes... opens the Theme editor (3.15; also on
   the start screen, since themes belong to no project); Assets holds Import, New Folder and New Material (`asset.import`, `asset.create_folder`,
   `asset.create_material`), then, after a separator, New script... (`script.create {name, template}`) and Compile
@@ -899,7 +977,8 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
   are covered with null backends and WARP only (`test_renderer.cpp` and `test_renderer_gpu.cpp`, F374;
   `test_theme_applier.cpp`; `test_editor_workspace.cpp`, the first frame without a layout file). The integrator
   checked them by hand on a real window on 2026-11-17: the default layout, the Scene and Game pictures equal to the
-  read-back of their render targets, the six built-in themes, the play-mode border and pins.
+  read-back of their render targets, the six built-in themes of that date (15 since 2026-12-09, 3.15), the play-mode
+  border and pins.
 
 As built (2026-11-17), the Scene, Game and Project settings panels:
 
@@ -946,7 +1025,9 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
   over a gizmo handle the panel submits no input surface there: ImGuizmo starts a drag only on a frame with no
   hovered ImGui item, so before this no gizmo drag could start from the mouse. The wheel, F and right or middle drags
   still work over a handle (ImGuizmo uses the left button only): a camera drag is the panel's from its press over the
-  picture to its release, wherever the cursor goes.
+  picture to its release, wherever the cursor goes. The overlay toolbar later became the kit's options strip above the
+  picture (04b 3.16.3); since 2026-12-09 (editor UX round 2, #249) its controls are icons and Q picks Select as well
+  (the 2026-12-09 list below).
 - **Project settings.** Shows `project.json` (the project block of `project.info` and one section per settings object)
   and edits a member at a time through `project.set_settings` with a merge patch, so the engine's parser validates it,
   the file is saved and the edit is undoable. Read only: the project folder, `schema_version`, `engine_version`,
@@ -964,6 +1045,40 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
   under their rows until fixed, and each is fixed on its own while the others stay, since `project.set_settings` never
   fails worse (4.4). Text and number fields send on commit, check boxes and choices at once. The engine applies most
   settings when the project opens next; the panel says so.
+
+As built (2026-12-09, editor UX round 2, #249), the shell and the Scene view now:
+
+- **Title area** (the kit menu bar, `editor_workspace_menus.cpp`). After the menus: the project's name (muted), "/"
+  (faint) and the scene's file name (strong), then, only while that scene has unsaved changes
+  (`editor_context::scene_dirty`), a 7 px dot in the play tone with the tooltip "Unsaved changes" and no text beside
+  it (`editor_workspace::TITLE_UNSAVED_KEY`). It is the editor's one unsaved-changes indicator. Without a scene the
+  project's name stands alone; without a project the area is empty.
+- **Toolbar** (`toolbar_panel`). Left to right: the tools Select, Move, Rotate and Scale (Select draws no handles; a
+  click picks in every tool); the space toggle, one icon button that is never lit (`space.global` in global space,
+  `space.local` in local space; a click switches), where Pivot was; Snap (the magnet, lit while on) joined to its step
+  field, which edits the current tool's step and is disabled while snapping is off; a spacer; Play/Pause, Stop and
+  Step; a spacer; and the Layout dropdown, whose menu holds Reset layout. Play/Pause is one toggle: Play while editing
+  (F5), Pause while playing, lit in the play tone while paused, when a click resumes. Step pauses a running game first,
+  then steps one fixed update. The universal gizmo (`gizmo_operation::UNIVERSAL`, the former All tool) is reachable
+  from code only. There is no state text, no undo or redo button and no Persist control.
+- **Status bar** (`status_bar`). The AI port segment leads, with its dot, only while a transport is open: "AI port
+  47820" while the TCP port listens, "AI stdio" for a stdio agent without it, then ", 1 client" or ", N clients"
+  (`protocol_server::agent_count`). The build segment (configuration, backend and GPU adapter) and the fps segment
+  (fps and frame time over the last 60 frames, monospace) trail. There is no AI state ("Ready", "Connected"), no scene
+  or unsaved text and no pins.
+- **Scene view** (`viewport_panel`). The options strip is icon controls, each named in its tooltip, with no text
+  drawn: the 2D and Orthographic toggles (`view.set_mode`; `view.set_camera` for the 3D camera's projection), the
+  Shaded button with its dropdown arrow, whose menu chooses Lit or Ambient occlusion (`view.set_debug_view`) and which
+  shows `view.shading.occlusion` in the accent tone while Ambient occlusion is on (`view.shading` otherwise), then the
+  Grid, Bounds, Physics, Gizmos and Info toggles of the flags `view.debug_draw` sets and reports, and Focus
+  (`view.focus`, F). Grid and Gizmos are on by default; Bounds, Physics and Info (the stats card and the cursor chip)
+  are off. The flags are editor context state, held in memory only and never saved. One line of the card shows with
+  Info off as well: while Bounds or Physics leaves shapes out ("some bounds left out", "some colliders left out", or
+  both), that line alone, so a missing shape is never silent. The game camera's frame label is the camera's name
+  alone (its short guid when it has no name). There is no play banner: while playing or paused the play outline (the
+  `play` role, 2 px at 100 %) frames the picture, drawn last, over the picture, the marks, the gizmo and every
+  overlay; popups and tooltips stay above it. Q, W, E and R pick Select, Move, Rotate and Scale while the panel is
+  focused or hovered.
 
 ### 3.15 Themes
 
@@ -1023,6 +1138,16 @@ Built-in themes, compiled into `conjure_editor_core` as embedded JSON (as built:
 need them; see below): **Midnight** (default), **Autumn**, **Deep Ocean**, **Aurora**, **Synthwave**, **High
 contrast**. A light **Daylight** theme is owed before 1.0 for bright rooms
 and projectors.
+
+As built (2026-12-09, editor UX round 2, #249): 15 built-in themes, in the order of `builtin_themes()` (`theme.h`):
+Midnight (first, the default and the `"dark"` base) and the five other originals above, then nine simple dark
+variations of Midnight, each with its own accent: **Emerald**, **Citrine**, **Amethyst**, **Ruby**, **Tangerine**,
+**Teal**, **Rose**, **Sky** and **Graphite**. Each variation is a file in `engine/src/editor/core/themes/` with base
+`"dark"`, Midnight's fonts and metrics, its panel colours tinted towards its hue, its accent colours in that hue and
+flat chrome; each passes `validate_theme`. Emerald, Teal, Rose and Graphite carry a `controlLine` 3 lighter in each
+channel than first authored, so the disabled edge the kit derives from it stays distinct from both `controlLine` and
+`control`, as Midnight's does. The pixel goldens and the structural references cover the six originals only
+(`kit_test::GOLDEN_THEMES`); every per-theme kit and panel sweep runs all 15. Daylight is still owed.
 
 Customisation (the Theme editor, `ui/panels/theme_editor_panel`, opened from Edit > Preferences > Themes):
 duplicate any theme, edit roles with colour pickers and gradient-stop editors while the whole editor previews
@@ -1180,15 +1305,16 @@ As built, themes in `conjure_editor_ui` (2026-11-17; decisions and deviations fr
   that colour faded for bars between segments; the kit's status strip has none, 04b 3.16.11). The Scene panel fills
   `viewportBackdrop` itself under its picture, whose transparent parts show it (also when there is no picture: the scene
   then draws nothing anywhere); the Game panel keeps black. The play-mode border is the `play` role, 2 px at 100 % UI
-  scale, just inside the Scene and Game pictures while playing or paused. The console's lines lie on `sunken`; trace and
-  debug draw in `muted`, info in `text`, warnings in `warning`, errors in `error`. The viewport's corner texts take
-  `text` (90 % opaque) and `muted`. `grid` and `gridMajor` had no reader until the editor UX landing (code sweep F519).
-  Nor had `script`, `playSoft` and `playText` until phase 1 of the widget kit: they stayed roles (decision), and
-  `playText` on `playSoft` was checked all along. Since then the toolbar's Pause toggle is drawn in `playSoft` and
-  `playText` while paused, and the built-in icons `entity.script` and `component.script` paint `var(--script)` (04b
-  3.16.4 and 3.16.6). Since the landing the Scene panel's Grid draws its lines in `grid` and `gridMajor`, between the
-  backdrop and the picture (04b 3.16.12); a screenshot of the "editor" camera shows neither the backdrop nor the Grid,
-  only its own grey (3.10).
+  scale, just inside the Scene and Game pictures while playing or paused (since 2026-12-09 the Scene view draws it
+  last, over every overlay, 3.14). The console's lines lie on `sunken`; trace and debug draw in `muted`, info in
+  `text`, warnings in `warning`, errors in `error`. The viewport's corner texts take `text` (90 % opaque) and `muted`.
+  `grid` and `gridMajor` had no reader until the editor UX landing (code sweep F519). Nor had `script`, `playSoft` and
+  `playText` until phase 1 of the widget kit: they stayed roles (decision), and `playText` on `playSoft` was checked
+  all along. Since then the toolbar's Pause toggle (since 2026-12-09 the one Play/Pause toggle, 3.14) is drawn in
+  `playSoft` and `playText` while paused, and the built-in icons `entity.script` and `component.script` paint
+  `var(--script)` (04b 3.16.4 and 3.16.6). Since the landing the Scene panel's Grid draws its lines in `grid` and
+  `gridMajor`, between the backdrop and the picture (04b 3.16.12); a screenshot of the "editor" camera shows neither
+  the backdrop nor the Grid, only its own grey (3.10).
 - **The gizmo (decision).** Handles under the cursor and a rotation in progress take a highlight role: `accent` while
   editing, `play` while playing or paused, `persist` when every dragged entity has an entity pin of its own (stopping
   keeps the drag); with a field, component or ancestor pin, which keeps what it covers at Stop, the handles stay in
@@ -1259,7 +1385,8 @@ for length; its sections are numbered 3.16.1 to 3.16.15, so a reference reads th
   visible from tokens. Widgets are props, a pure `measure`, a `draw` and a free function, so panels keep the shape
   `if (kit::button(...))` and the UI tests port panel by panel.
 - **Tokens (3.16.2).** 3.15's roles plus five new optional roles (`prefabSoft`, `prefabLine`, `overlay`, `statusDim`,
-  `frame`) with the mockup's values in the built-in themes and derived values for user themes; derived hover, focus
+  `frame`) with the mockup's values in the six original built-in themes (the nine added on 2026-12-09 author their
+  own, 3.15) and derived values for user themes; derived hover, focus
   and disabled states; fixed axis colours. Ten type roles: Inter for the UI, and Fira Code as the default for `MONO`,
   `MONO_SMALL` and `LOG`, with JetBrains Mono selectable. All three fonts are pinned build-time downloads. Metrics and
   radii are the mockup's, scaled by `fonts.size / 13 × uiScale × content_scale()`.
@@ -1272,19 +1399,27 @@ for length; its sections are numbered 3.16.1 to 3.16.15, so a reference reads th
   (`widget_scope`, `painter`); RAII containers from `panel_shell` to menus and modals; icons from a strict SVG subset,
   embedded like the themes.
 - **Enforcement (3.16.7).** An include rule, a stock colour table with a magenta canary, a stock-item counter and sweep
-  tests in all six themes.
+  tests in every built-in theme (all six as specified; all 15 since 2026-12-09, 3.15).
 - **Docking (3.16.8).** 28 px tab bars decorated by the kit; whether that needs a patch to ImGui is decided by the
   phase 0 spike against stated pass criteria.
 - **Modules (3.16.9), testing (3.16.10), phases (3.16.11).** Modules share the one kit through `conjure_shared`; tests
   include a structural comparison against the mockup's geometry on every CI run and review triptychs at each owner
   checkpoint; phases 0 (spike) to 5 (proof and docs), with the integrated caption bar on a post-MVP platform track.
+  Since 2026-12-09 (editor UX round 2, #249) the reference is the approved editor (D28's note): the structural
+  comparison reads layout values captured from its frame record (`tests/editor/data/kit_layout/`, format version 2,
+  rewritten by the structural case under `--conjure-update-golden`), and the triptych is retired (the tool, its test
+  and its text mask are gone); the layout golden instead leaves an unmasked `review.png` beside each masked
+  `render.png`, the editor as it really draws, for review and approval. The goldens and structural references cover
+  the six original themes.
 - **Rulings (3.16.12).** Where the spec departs from the mockup on purpose; the owner may overrule each.
 
 The kit replaces parts of the "as built" notes above, phase by phase. Phase 1 has landed: 3.14's toolbar and status
 bar are kit strips of 40 and 24 px (41 with the toolbar's line), 3.15's ImGui style table (`theme_style_colours`) gave
 way to the kit's stock colour table (`kit::stock_colours()`), the gizmo takes the kit's fixed axis colours, and the
 fonts ship bundled; where a note above says otherwise on these points, 04b's as-built notes describe the code. The
-other notes describe the code until their phase lands.
+other notes describe the code until their phase lands. Editor UX round 2 (2026-12-09, #249) changed the toolbar, the
+status bar, the title area, the Scene view, the inspector, the hierarchy and the Persist panel again; the 2026-12-09
+notes of 3.13 and 3.14 describe them.
 
 ## 4. Public API
 
@@ -1650,7 +1785,7 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `view.screenshot` | A | `{path, width?, height?, camera?, format?:"png"\|"jxl", waitFrames?}` -> `{path, width, height, frame, format}` (a relative `path` is relative to the project root, and the answer names the absolute one, D24) |
 | `view.set_camera` / `view.get_camera` / `view.focus` | | `{position, target, fov?}` / -> same / `{entity}` |
 | `view.pick` | S | `{x?, y?}` (normalised viewport) or `{origin, direction}`, `mode?` -> `pick_result` |
-| `view.set_mode` / `view.mode` / `view.debug_draw` | | `{mode:"3d"\|"2d"}` / -> `{mode}` / `{physics?, bounds?, grid?}` |
+| `view.set_mode` / `view.mode` / `view.debug_draw` | | `{mode:"3d"\|"2d"}` -> `{mode, orthographic, zoom}` / -> `{mode, orthographic, zoom}` (`zoom` in percent in 2D, null in 3D) / `{physics?, bounds?, grid?, gizmos?, info?}` -> `{physics, bounds, grid, gizmos, info}` (the Scene view's own overlays, never in the Game view or a screenshot: `gizmos` is the transform gizmo and the game camera's frame, `info` the stats card and the cursor chip; Grid and Gizmos are on by default, the others off; editor state held in memory, not undoable; `NOT_AVAILABLE` headless without `--offscreen`) |
 | `physics.raycast` / `physics.overlap_sphere` | S | `{origin, direction, maxDistance?, layers?}` / `{center, radius}` |
 | `selection.get` / `selection.set` / `selection.clear` | | `{entities, mode?:"replace"\|"add"\|"remove"}` |
 | `reflection.components` | | -> `{components:[{name, module, fields:[{name, type, default, attributes}]}]}` |
@@ -1843,7 +1978,7 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
     `agents.skills_up_to_date`, section 8); `tools/check_distribution_symbols.py`.
 20. `persist_list` + `play.persist` / `play.unpersist` / `play.persisted`; capture and apply wired into
     `play.stop`; scene module by-guid snapshot component read; Persist panel, inspector pins and markers, toolbar
-    and status bar counts (3.13).
+    and status bar counts (3.13; the two counts were removed on 2026-12-09, when the Persist panel took their job).
 21. Default layout, back-buffer clear, Window menu, start screen, layout file per project (3.14).
 22. `theme` parse/validate, built-in theme JSON, `theme_applier`, bundled fonts and their licence notices,
     `platform::user_config_directory()`, `editor_user_settings`, theme commands, Theme editor panel, file watch
@@ -1990,7 +2125,11 @@ libraries; `tools/check_distribution_symbols.py` fails CI if the Distribution `c
   `hierarchy_rebuild_10k`, `pick_broad_phase_10k`, `dispatch_10k_component_set`.
 - Widget kit (D28): `tests/editor/kit/test_<header>.cpp` and the support in `tests/editor/kit/support/`: pure token,
   layout, icon and `GSUB` tests; headless widget, container, ligature and tab-decoration tests; the no-stock sweep in
-  six themes; allocation and frame budgets; the structural mockup comparison on every CI run (3.16.10).
+  six themes; allocation and frame budgets; the structural mockup comparison on every CI run (3.16.10). Since
+  2026-12-09 (editor UX round 2, #249): every per-theme kit and panel sweep runs all 15 built-in themes
+  (`kit_test::builtin_theme_names()`); the pixel goldens (`kit_visual`) and the structural comparison cover the six
+  original themes (`kit_test::GOLDEN_THEMES`), and the structural comparison reads the layout values captured from the
+  approved editor (`tests/editor/data/kit_layout/`, `ui/test_default_layout.cpp`) instead of the mockup's geometry.
 
 ## 11. Out of scope / future
 
