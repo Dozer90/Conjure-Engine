@@ -31,24 +31,24 @@ struct CONJURE_API scene_component_ids
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">children</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">children</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">depth</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>ecs::<wbr>component_<wbr>id,<wbr> MAX_<wbr>HIERARCHY_<wbr>DEPTH&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">disabled</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">guid</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">inactive</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">interpolated<wbr>Transform</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">layer</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">localBounds</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">local<wbr>Transform</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">parent</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">prefab<wbr>Instance</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">prefabLink</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">render<wbr>World<wbr>Transform</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">tag</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">transform<wbr>Dirty</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">transform<wbr>State</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">world<wbr>Transform</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">disabled</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">guid</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">inactive</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">interpolated<wbr>Transform</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">layer</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">localBounds</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">local<wbr>Transform</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">parent</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">prefab<wbr>Instance</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">prefabLink</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">render<wbr>World<wbr>Transform</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">tag</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">transform<wbr>Dirty</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">transform<wbr>State</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">world<wbr>Transform</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -59,14 +59,14 @@ struct CONJURE_API scene_component_ids
 #### `depth_of` {#function-depth-of}
 
 <div class="function-declaration" id="function-depth-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u8">u8</a> depth_of(
-    <span class="k">const</span> ecs::component_mask &amp;mask) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../../ecs/component/component-mask.html">ecs::component_mask</a> &amp;mask) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The depth encoded in a component mask: the D of the <code><a href="depth-tag.html">depth_tag</a></code> it carries, 0 for none.</p>
 
 #### `has_transform_companions` {#function-has-transform-companions}
 
 <div class="function-declaration" id="function-has-transform-companions-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> has_transform_companions(
-    <span class="k">const</span> ecs::component_mask &amp;mask) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../../ecs/component/component-mask.html">ecs::component_mask</a> &amp;mask) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>True when the mask holds every transform companion of <code><a href="local-transform.html">local_transform</a></code>.</p>
 

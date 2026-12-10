@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::editor` |
+| Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/property_drawer.h` |
 | Source File Path | `engine/src/editor/ui/property_drawer.cpp` |
 | API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |

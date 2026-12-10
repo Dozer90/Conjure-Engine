@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::scene` |
+| Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/panels/persist_panel.h` |
 | Source File Path | `engine/src/editor/ui/panels/persist_panel.cpp` |
 | API ↗ | [The editor](../../../../../../api/editor/index.md), [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
@@ -201,7 +201,7 @@ class CONJURE_API persist_panel final : public editor_panel
 
 <div class="function-declaration" id="function-summary-at-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string summary_at(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
-    ecs::component_id id,
+    <a href="../../../../../engine/ecs/component/component-id.html">ecs::component_id</a> id,
     <span class="k">const</span> <a href="../../../../../engine/core/json/document/json-document.html">core::json::document</a> &amp;component,
     <span class="k">const</span> <a href="../../../persist-list/persist-entry.html">persist_entry</a> &amp;entry,
     <span class="k">bool</span> classDefaults,

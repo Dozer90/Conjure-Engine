@@ -9,7 +9,7 @@ kind: struct
 
 |---|---|
 | Type | Struct |
-| Namespace | `conjure::core::json` |
+| Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/kit_panel_desc.h` |
 | Source File Path | N/A |
 | API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |

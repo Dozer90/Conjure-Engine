@@ -110,6 +110,14 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual([r.kind for r in rows if r.name == 'api::callback'], ['variables'])
         self.assertEqual([r.signature for r in rows if r.name == 'api::f'], ['int f() &', 'int f() const &'])
 
+    def test_template_arguments_never_name_a_function(self):
+        # std::function<bool(int)> is a member's type: the parenthesis inside its arguments is not a call of bool().
+        rows = docs_cpp.inventory('struct hooks { std::function<bool(int)> isInUse = {}; '
+                                  'std::function<void(std::vector<int>)> nested; '
+                                  'std::vector<std::pair<int, int>> make(int n); };')
+        self.assertEqual([(r.name, r.kind) for r in rows if r.name != 'hooks'],
+                         [('hooks::isInUse', 'variables'), ('hooks::nested', 'variables'), ('hooks::make', 'functions')])
+
     def test_macro_invocations_do_not_consume_the_following_type(self):
         source = 'CONJURE_DECLARE_ERROR_CATEGORY(sample, sample_error)\nstruct value { int member; };'
         rows = docs_cpp.inventory(source)

@@ -9,7 +9,7 @@ kind: struct
 
 |---|---|
 | Type | Struct |
-| Namespace | `conjure::core` |
+| Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/engine_context.h` |
 | Source File Path | N/A |
 | API ↗ | [Engine: the application and the frame](../../../../api/engine/index.md), [Running the engine](../../../../api/engine/running-the-engine.md) |

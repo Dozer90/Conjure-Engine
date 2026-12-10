@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::editor::kit` |
+| Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/theme_applier.h` |
 | Source File Path | `engine/src/editor/ui/theme_applier.cpp` |
 | API ↗ | [Fonts and code ligatures](../../../../../api/editor/fonts.md), [The editor](../../../../../api/editor/index.md), [Themes](../../../../../api/editor/themes.md) |

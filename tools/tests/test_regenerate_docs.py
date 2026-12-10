@@ -225,6 +225,17 @@ namespace conjure::widgets {
         self.assertIn("They live directly in the conjure namespace so every nested namespace", visible)
         self.assertNotIn("Declarations for widget.h", visible)
 
+    def test_a_forward_declaration_namespace_is_not_the_header_namespace(self):
+        header = self.root / "engine/include/conjure/widgets/widget.h"
+        # Forward declarations of other modules' types, nested namespaces included, come before the header's own.
+        header.write_text('#pragma once\n// Widgets.\nnamespace conjure::core::jobs {\n    class dedicated_thread;\n}\n'
+                          'namespace conjure::core {\n    namespace vfs {\n        class file_system;\n    }\n}\n'
+                          'namespace conjure::widgets { struct widget {}; }\n', encoding="utf-8")
+        planned, _ = self.generator.plan(self.root)
+        page = planned[self.root / "docs/handbook/engine/widgets/widget/widget.md"]
+        self.assertIn("`conjure::widgets`", page)
+        self.assertNotIn("`conjure::core", page)
+
     def test_authored_prose_is_kept_verbatim_and_its_citations_are_reported(self):
         # Regeneration never rewrites an author's sentence: a removal can leave it broken ("cannot take ( and"), and
         # nothing would report it afterwards. The citation stays, and the policy check reports the line instead.

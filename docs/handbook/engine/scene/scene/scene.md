@@ -528,7 +528,7 @@ class CONJURE_API scene
 
 <div class="function-declaration" id="function-add-companions-1"><pre><code><span class="k">void</span> add_companions(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
-    <span class="k">const</span> ecs::component_mask &amp;mask);</code></pre></div>
+    <span class="k">const</span> <a href="../../ecs/component/component-mask.html">ecs::component_mask</a> &amp;mask);</code></pre></div>
 
 #### `add_dirty` {#function-add-dirty}
 

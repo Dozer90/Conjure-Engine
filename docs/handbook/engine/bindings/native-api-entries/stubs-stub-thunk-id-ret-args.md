@@ -9,7 +9,7 @@ kind: struct
 
 |---|---|
 | Type | Struct |
-| Namespace | `conjure::core::jobs` |
+| Namespace | `conjure::bindings` |
 | Include File Path | `engine/include/conjure/bindings/native_api_entries.h` |
 | Source File Path | N/A |
 | API ↗ | [The C# API](../../../../api/bindings/csharp-api.md), [Scripting from C#: the bindings](../../../../api/bindings/index.md), [The native table](../../../../api/bindings/native-table.md) |

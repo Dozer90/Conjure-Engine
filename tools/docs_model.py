@@ -67,6 +67,31 @@ def cmake_dependencies(path):
     return result
 
 
+FORWARD_DECLARATIONS = re.compile(
+    r"(?:\s*(?:class|struct|union|enum(?:\s+class|\s+struct)?)\s+\w+(?:\s*:\s*[\w:]+)?\s*;)*\s*")
+
+NESTED_FORWARD_DECLARATIONS = re.compile(r"\bnamespace\s+[\w:]+\s*\{(?:" + FORWARD_DECLARATIONS.pattern + r")\}")
+
+
+def header_namespace(text):
+    """The header's own namespace: the first that holds more than forward declarations of other types."""
+    source = re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.DOTALL)
+    found = []
+    for match in re.finditer(r"\bnamespace\s+(conjure(?:::\w+)*)\s*\{", source):
+        depth, position = 1, match.end()
+        while position < len(source) and depth:
+            depth += (source[position] == "{") - (source[position] == "}")
+            position += 1
+        found.append(match.group(1))
+        body, previous = source[match.end():position - 1], None
+        while body != previous:  # a nested namespace of forward declarations is one too
+            previous = body
+            body = NESTED_FORWARD_DECLARATIONS.sub("", body)
+        if not FORWARD_DECLARATIONS.fullmatch(body):
+            return match.group(1)
+    return found[0] if found else None
+
+
 class SourceIndex:
     def __init__(self, root):
         self.root = Path(root).resolve()
@@ -89,8 +114,7 @@ class SourceIndex:
                 self.locations[path] = (scope, module, page, physical)
                 text = path.read_text(encoding="utf-8")
                 self.records[path] = docs_cpp.inventory(text)
-                namespaces = re.findall(r"\bnamespace\s+(conjure(?:::\w+)*)\s*\{", text)
-                namespace = namespaces[0] if namespaces else "conjure::" + module
+                namespace = header_namespace(text) or "conjure::" + module
                 self.namespaces[path] = namespace
                 destinations = {}
                 for row in self.records[path]:

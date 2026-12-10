@@ -81,20 +81,20 @@ CONJURE_ENUM_FLAGS(script_entry_flags)
 
 #### `register_script_component` {#function-register-script-component}
 
-<div class="function-declaration" id="function-register-script-component-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;ecs::component_id&gt; register_script_component(
+<div class="function-declaration" id="function-register-script-component-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="../ecs/component/component-id.html">ecs::component_id</a>&gt; register_script_component(
     <a href="../ecs/component-registry/component-registry.html">ecs::component_registry</a> &amp;registry);</code></pre></div>
 
 <p>Registers <code><a href="script-component/script-component.html">script_component</a></code> (name <code>SCRIPT_COMPONENT_NAME</code>, 4 bytes, custom copy/destruct, memcpy relocate) and returns its id. Re-registration returns the existing id.</p>
 
 #### `script_component_ops` {#function-script-component-ops}
 
-<div class="function-declaration" id="function-script-component-ops-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> ecs::component_ops script_component_ops() <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-script-component-ops-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../ecs/component/component-ops.html">ecs::component_ops</a> script_component_ops() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The lifecycle hooks the component registers: copy deep-copies the set, destruct frees it; both go through <code>script_runtime::active()</code> and do nothing when no runtime is alive.</p>
 
 #### `script_component_serializer` {#function-script-component-serializer}
 
-<div class="function-declaration" id="function-script-component-serializer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> ecs::component_serializer script_component_serializer() <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-script-component-serializer-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../ecs/component/component-serializer.html">ecs::component_serializer</a> script_component_serializer() <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The serializer hooks of the component: {&quot;scripts&quot;:[{&quot;class&quot;,&quot;hash&quot;,&quot;fields&quot;}]} (plus &quot;<code>entityFields</code>&quot; for an entry with marked entity fields) through the active runtime; remapEntities rewrites the <code>ENTITY</code> fields of every entry with the class schema and the marked fields the schema does not describe. Without a live runtime writeJson writes {&quot;scripts&quot;:[]} for a component without a set and fails with <code>INVALID_STATE</code> for one with a set (its scripts would be lost), readJson fails with <code>INVALID_STATE</code>, remapEntities does nothing.</p>
 

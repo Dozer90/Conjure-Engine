@@ -91,48 +91,48 @@ class CONJURE_API editor_layer final : public engine::layer, public editor_ui_ho
 #### `on_attach` {#function-on-attach}
 
 <div class="function-declaration" id="function-on-attach-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; on_attach(
-    engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
 <p>Creates the workspace and its default panels, points it at the project&#x27;s layout file, loads that file and applies the theme (colours, metrics and fonts) when an ImGui context exists (otherwise the first draw and the first frame end do) and registers the layer as the context&#x27;s UI host.</p>
 
 #### `on_close_request` {#function-on-close-request}
 
 <div class="function-declaration" id="function-on-close-request-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> on_close_request(
-    engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
 <p>The window was asked to close: <code>editor_workspace::request_close</code>. True (the window stays open) while the scene has unsaved changes, so the workspace asks Save / Discard / Cancel and quits after Save or Discard; <code>false</code> (the engine quits) otherwise and without a workspace.</p>
 
 #### `on_detach` {#function-on-detach}
 
 <div class="function-declaration" id="function-on-detach-1"><pre><code><span class="k">void</span> on_detach(
-    engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
 <p>Saves the layout (unless the context moved on to another project meanwhile), destroys the workspace, ends a theme preview and unregisters the UI host when it is still this layer.</p>
 
 #### `on_event` {#function-on-event}
 
 <div class="function-declaration" id="function-on-event-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> on_event(
-    engine::engine_context &amp;engineContext,
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext,
     <span class="k">const</span> <a href="../../../../engine/platform/event.html#symbol-event">platform::event</a> &amp;event) <span class="k">override</span>;</code></pre></div>
 
 #### `on_frame_end` {#function-on-frame-end}
 
 <div class="function-declaration" id="function-on-frame-end-1"><pre><code><span class="k">void</span> on_frame_end(
-    engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
 <p>Reloads the fonts when the shown theme&#x27;s fonts are not the loaded ones, or were loaded at another UI scale, framebuffer scale or texture limit (<code>theme_applier::fonts_due</code>; the ImGui frame is closed here).</p>
 
 #### `on_imgui` {#function-on-imgui}
 
 <div class="function-declaration" id="function-on-imgui-1"><pre><code><span class="k">void</span> on_imgui(
-    engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
 <p>Applies the theme&#x27;s colours and metrics when they are due (see the header comment), then draws the workspace. Nothing outside an ImGui frame.</p>
 
 #### `on_update` {#function-on-update}
 
 <div class="function-declaration" id="function-on-update-1"><pre><code><span class="k">void</span> on_update(
-    engine::engine_context &amp;engineContext) <span class="k">override</span>;</code></pre></div>
+    <a href="../../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engineContext) <span class="k">override</span>;</code></pre></div>
 
 #### `request_layout_reset` {#function-request-layout-reset}
 

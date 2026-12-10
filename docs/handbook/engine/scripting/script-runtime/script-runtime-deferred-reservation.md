@@ -31,7 +31,7 @@ struct deferred_reservation
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">held</code></td><td><code class="signature">ecs::component_mask</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">held</code></td><td><code class="signature"><a href="../../ecs/component/component-mask.html">ecs::component_mask</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">heldKnown</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">scriptSet</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">INVALID_<wbr>SET_<wbr>HANDLE</code></td><td></td></tr>
 </tbody>

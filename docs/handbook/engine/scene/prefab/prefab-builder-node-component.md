@@ -32,7 +32,7 @@ struct node_component
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
 <tr><td>public</td><td><code class="signature">bytes</code></td><td><code class="signature">std::vector&lt;std::byte&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">id</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">id</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 

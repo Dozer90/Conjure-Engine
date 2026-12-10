@@ -9,7 +9,7 @@ kind: struct
 
 |---|---|
 | Type | Struct |
-| Namespace | `conjure::core::jobs` |
+| Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/picker.h` |
 | Source File Path | `engine/src/editor/core/picker.cpp` |
 | API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |

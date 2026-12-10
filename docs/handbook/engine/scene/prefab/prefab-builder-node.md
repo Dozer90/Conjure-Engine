@@ -34,7 +34,7 @@ struct node
 <tr><td>public</td><td><code class="signature">components</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="prefab-builder-node-component.html">node_<wbr>component</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature"><a href="../../core/string-id/string-id.html">core::string_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">parentIndex</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature">NO_PARENT</code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">tags</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>ecs::<wbr>component_<wbr>id&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">tags</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../ecs/component/component-id.html">ecs::<wbr>component_<wbr>id</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">transform</code></td><td><code class="signature"><a href="../components/local-transform.html">local_transform</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>

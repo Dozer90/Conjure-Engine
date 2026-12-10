@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::core::reflect` |
+| Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/editor_context.h` |
 | Source File Path | `engine/src/editor/core/editor_context.cpp` |
 | API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |
@@ -216,9 +216,9 @@ class CONJURE_API editor_context
 
 #### `engine_context` {#function-engine-context}
 
-<div class="function-declaration" id="function-engine-context-1"><pre><code>[[<span class="na">nodiscard</span>]] engine::engine_context &amp;engine_context() <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-engine-context-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engine_context() <span class="k">noexcept</span>;</code></pre></div>
 
-<div class="function-declaration" id="function-engine-context-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> engine::engine_context &amp;engine_context() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-engine-context-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../../../engine/engine/engine-context/engine-context.html">engine::engine_context</a> &amp;engine_context() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `events` {#function-events}
 

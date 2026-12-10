@@ -140,6 +140,18 @@ def inventory(text: str) -> list[Declaration]:
             if word == "[" and index in pairs:
                 index = pairs[index] + 1
                 continue
+            # Template arguments never name the function: std::function<bool(int)> is a type, not bool().
+            if word == "<" and index > start and re.fullmatch(r"[A-Za-z_]\w*", tokens[index - 1].text):
+                depth = 1
+                index += 1
+                while index < end and depth:
+                    if tokens[index].text in {"(", "["} and index in pairs:
+                        index = pairs[index] + 1
+                        continue
+                    depth += (tokens[index].text == "<") - (tokens[index].text == ">")
+                    depth -= 2 * (tokens[index].text == ">>")
+                    index += 1
+                continue
             if word == "(" and index in pairs:
                 name = tokens[index - 1].text if index > start else ""
                 if index + 1 < end and tokens[index + 1].text in {"*", "&", "&&"}:

@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::ecs` |
+| Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/engine_subsystem.h` |
 | Source File Path | `engine/src/engine/engine_subsystem.cpp` |
 | API ↗ | [The frame, layers and time](../../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../../api/engine/index.md) |

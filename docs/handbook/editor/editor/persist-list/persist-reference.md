@@ -9,7 +9,7 @@ kind: struct
 
 |---|---|
 | Type | Struct |
-| Namespace | `conjure::scene` |
+| Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/persist_list.h` |
 | Source File Path | `engine/src/editor/core/persist_list.cpp` |
 | API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |

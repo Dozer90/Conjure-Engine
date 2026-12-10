@@ -9,7 +9,7 @@ kind: struct
 
 |---|---|
 | Type | Struct |
-| Namespace | `conjure::core::jobs` |
+| Namespace | `conjure::scripting` |
 | Include File Path | `engine/include/conjure/scripting/managed_build.h` |
 | Source File Path | `engine/src/scripting/managed_build.cpp` |
 | API ↗ | [Hosting, the native API and hot reload](../../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../../api/scripting/index.md) |

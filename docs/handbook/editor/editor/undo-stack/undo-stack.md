@@ -56,6 +56,7 @@ class CONJURE_API undo_stack
 <tr><td>private</td><td><code class="signature">mFrozen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mMaxDepth</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature">DEFAULT_<wbr>MAX_<wbr>DEPTH</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRevision</code></td><td><code class="signature"><a href="../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mSourceOf</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><a href="../undo-stack.html#symbol-undo-source">undo_<wbr>source</a>(u32)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Transactions</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>pair&lt;<wbr>u32,<wbr> <a href="undo-entry.html">undo_<wbr>entry</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -230,11 +231,11 @@ class CONJURE_API undo_stack
 <div class="function-declaration" id="function-push-entry-1"><pre><code><span class="k">void</span> push_entry(
     <a href="undo-entry.html">undo_entry</a> entry);</code></pre></div>
 
-#### `undo_source` {#function-undo-source}
-
-<div class="function-declaration" id="function-undo-source-1"><pre><code>std::function&lt;undo_source(
-    u32)&gt; mSourceOf =;</code></pre></div>
-
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
+
+<!-- doc-legacy-anchors:start -->
+<a id="function-undo-source"></a>
+<a id="function-undo-source-1"></a>
+<!-- doc-legacy-anchors:end -->

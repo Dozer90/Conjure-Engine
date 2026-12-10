@@ -90,14 +90,15 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">mReloadCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Removed<wbr>Observer</code></td><td><code class="signature"><a href="../../ecs/observer/observer-id.html">ecs::observer_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScratch</code></td><td><code class="signature"><a href="../../core/memory/frame-allocator/memory-frame-allocator.html">core::<wbr>memory::<wbr>frame_<wbr>allocator</a></code></td><td>—</td><td></td></tr>
-<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Component<wbr>Id</code></td><td><code class="signature">ecs::component_id</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Component<wbr>Id</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature"><a href="../script-host.html#symbol-script-host-status">script_host_status</a></code></td><td><code class="signature">script_<wbr>host_<wbr>status::<wbr>UNINITIALISED</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStore</code></td><td><code class="signature"><a href="../script-component/script-store.html">script_store</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Mirror<wbr>Names</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Missing<wbr>Classes</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorld</code></td><td><code class="signature"><a href="../../ecs/world/world.html">ecs::world</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Zombie<wbr>Assemblies</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
-<tr><td>public</td><td><code class="signature">noexcept</code></td><td><code class="signature">[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::<wbr>function&lt;<wbr>std::<wbr>span&lt;<wbr><span class="k">const</span> <a href="collision-event.html">collision_<wbr>event</a>&gt;()&gt; &amp;collision_<wbr>source() <span class="k">const</span></code></td><td><code class="signature">{ return m<wbr>Collision<wbr>Source; } <span class="k">void</span> set_<wbr>entity_<wbr>name_<wbr>source(<a href="entity-name-source.html">entity_<wbr>name_<wbr>source</a> *source) <span class="k">noexcept</span></code></td><td>The collision source set with <code>set_collision_source()</code>, or an empty function.</td></tr>
+<tr><td>public</td><td><code class="signature">on_<wbr>core_<wbr>entries_<wbr>filled</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::<wbr>delegate</a>&lt;<wbr><span class="k">void</span>(<a href="../native-api/conjure-native-api.html">conjure_<wbr>native_<wbr>api</a> &amp;table)&gt;</code></td><td><code class="signature">{}</code></td><td>Runs inside every <code>initialise()</code> once the core entries are filled, with the whole table: the one point where a wrap over every slot (the bindings&#x27; counting thunks and <code>query_end</code> hook) is in place before the handshake and the game assembly load call the table. <code>initialise()</code> refills the core slots each time, so the hook runs again on a runtime initialised again after <code>shutdown()</code>; a load or a hot reload refills nothing and does not run it. One target: binding another replaces it. A core slot the hook leaves <code>null</code> fails the table validation that follows (the runtime stays <code>DISABLED</code>).</td></tr>
+<tr><td>public</td><td><code class="signature">on_reloaded</code></td><td><code class="signature"><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt;</code></td><td><code class="signature">{}</code></td><td>Fires after a successful reload (editor refreshes inspectors).</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>INLINE_<wbr>CHUNKS</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">16</span></code></td><td>Chunk views a query scope holds without touching the heap: 10,000 rows of a 12-byte component are 13 chunks of 819 rows. A larger scope spills its state once per size step; finished states are reused best-fit, so the spilled one keeps serving the large scope.</td></tr>
 <tr><td>public</td><td><code class="signature">QUERY_<wbr>SCOPE_<wbr>RESERVE</code></td><td><code class="signature"><span class="k">static</span> <span class="k">constexpr</span> <a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">4</span></code></td><td>Scope states (open and reusable) reserved up front: the nesting depth scripts realistically reach.</td></tr>
 </tbody>
@@ -115,7 +116,7 @@ class CONJURE_API script_runtime
 
 #### `activity_tags` {#function-activity-tags}
 
-<div class="function-declaration" id="function-activity-tags-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> ecs::component_id&gt; activity_tags() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-activity-tags-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../ecs/component/component-id.html">ecs::component_id</a>&gt; activity_tags() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The ids <code>set_activity_tags</code> kept (the valid ones, in the order given).</p>
 
@@ -206,6 +207,12 @@ class CONJURE_API script_runtime
     <a href="../script-component/script-entry-id.html">script_entry_id</a> id);</code></pre></div>
 
 <p>The entry&#x27;s fields; for a live entry the JSON is refreshed from the instance first (unknown JSON keys preserved). <code>INSTANCE_NOT_FOUND</code>.</p>
+
+#### `collision_source` {#function-collision-source}
+
+<div class="function-declaration" id="function-collision-source-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::function&lt;std::span&lt;<span class="k">const</span> <a href="collision-event.html">collision_event</a>&gt;()&gt; &amp;collision_source() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The collision source set with <code><a href="#function-set-collision-source-1">set_collision_source</a>()</code>, or an empty function.</p>
 
 #### `current_phase` {#function-current-phase}
 
@@ -385,7 +392,7 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-note-deferred-reserved-1"><pre><code><span class="k">void</span> note_deferred_reserved(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
-    std::span&lt;<span class="k">const</span> ecs::component_id&gt; recorded = {});</code></pre></div>
+    std::span&lt;<span class="k">const</span> <a href="../../ecs/component/component-id.html">ecs::component_id</a>&gt; recorded = {});</code></pre></div>
 
 <p>Remembers an id <code>create_entity()</code> of <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> reserved, until the flush that makes it alive or releases it. <code>recorded</code> are the components the caller already added to it in the buffer. A <code>null</code> id is ignored; noting an id twice adds the components to the first note.</p>
 
@@ -428,7 +435,7 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-record-reserved-add-1"><pre><code><span class="k">bool</span> record_reserved_add(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
-    ecs::component_id id,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> id,
     std::span&lt;<span class="k">const</span> std::byte&gt; payload);</code></pre></div>
 
 <p><code>component_add</code> on a reserved id: records <code>add_raw</code> in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> and returns <code>true</code>; <code>false</code> (nothing recorded) for any other id or an unregistered component id. At the flush a second add of a component with a value overwrites the first, as a set would; an add without a payload gives the default value only when no earlier add on the id carried one, and otherwise keeps that value.</p>
@@ -437,7 +444,7 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-record-reserved-remove-1"><pre><code><span class="k">bool</span> record_reserved_remove(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
-    ecs::component_id id);</code></pre></div>
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> id);</code></pre></div>
 
 <p><code>component_remove</code> on a reserved id: records <code>remove_raw</code> in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> (cancelling the earlier adds and sets of the component on it) and returns <code>true</code> when the commands recorded so far give it the component, and always for an instantiation root. False, with nothing recorded, when there is nothing to remove, for any other id and for an unregistered component id. Removing <code><a href="../script-component/script-component.html">script_component</a></code> also drops the scripts <code>add_script</code> staged on the id.</p>
 
@@ -445,7 +452,7 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-record-reserved-set-1"><pre><code><span class="k">bool</span> record_reserved_set(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> entity,
-    ecs::component_id id,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> id,
     std::span&lt;<span class="k">const</span> std::byte&gt; payload);</code></pre></div>
 
 <p><code>component_set</code> on a reserved id: records <code>set_raw</code> in <code><a href="#function-deferred-commands-1">deferred_commands</a>()</code> and returns <code>true</code>; <code>false</code> for any other id or an unregistered component id. A set the flush finds no component for (no add of the component on the id is left at the flush: none was recorded, or a later remove took it) is skipped and counted in the flush&#x27;s <code>DEBUG</code> line. A tag has no value to write: nothing is recorded and the call still returns <code>true</code>.</p>
@@ -508,7 +515,7 @@ class CONJURE_API script_runtime
 
 #### `script_component_id` {#function-script-component-id}
 
-<div class="function-declaration" id="function-script-component-id-1"><pre><code>[[<span class="na">nodiscard</span>]] ecs::component_id script_component_id() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+<div class="function-declaration" id="function-script-component-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../ecs/component/component-id.html">ecs::component_id</a> script_component_id() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `scripts_of` {#function-scripts-of}
 
@@ -527,7 +534,7 @@ class CONJURE_API script_runtime
 #### `set_activity_tags` {#function-set-activity-tags}
 
 <div class="function-declaration" id="function-set-activity-tags-1"><pre><code><span class="k">void</span> set_activity_tags(
-    std::span&lt;<span class="k">const</span> ecs::component_id&gt; tags);</code></pre></div>
+    std::span&lt;<span class="k">const</span> <a href="../../ecs/component/component-id.html">ecs::component_id</a>&gt; tags);</code></pre></div>
 
 <p>The component ids that make an entity inactive (the engine passes <code>scene.disabled</code> and <code>scene.inactive</code>, so this module needs no scene code): an instance is active while its entity is alive and carries none of them. Invalid ids are ignored; an empty span (the default) makes every instance active. The runtime observes <code>ADDED</code> and <code>REMOVED</code> of each tag on the attached world (again after <code>attach_world</code>) and records the entity only in <code>PLAY</code> mode, with a ready host, when it carries a <code><a href="../script-component/script-component.html">script_component</a></code>: nothing is recorded in <code>EDIT</code> mode, and <code>set_mode</code> and <code>attach_world</code> forget what was recorded, because a <code>PLAY</code> session creates every instance from its entity&#x27;s current tags (<code>CREATE_FLAG_INACTIVE</code>). A recorded change takes effect where a Destroy does, at the first of: a <code>flush_pending</code> (the end of the phase that made it; for a change made outside a phase, also the flushes of <code>frame_begin</code>, <code>frame_end</code> and <code>set_mode</code>, which run no phase, so a query scope OnEnable or OnDisable opens there is refused with <code>NOT_IN_PHASE</code>), the start of the next <code>run_phase</code>, the start of <code>dispatch_collision_events</code>, and before a hot reload or a set replace (<code>deserialize_entity_scripts</code>, <code>read_set_json</code>) recreates instances. There the live instances whose state differs get one <code>conjure_managed_api::set_active</code> call for those that became inactive (OnDisable), then one for those that became active (OnEnable, then OnStart before the next <code>FIXED_UPDATE</code> or <code>UPDATE</code> when it never ran); a change undone before that point calls nothing. An inactive instance joins no phase, gets no collision records and is not marked started. Changing the tags in <code>PLAY</code> mode re-checks every entity with live scripts at the next of those points.</p>
 
@@ -545,6 +552,13 @@ class CONJURE_API script_runtime
     std::string_view name);</code></pre></div>
 
 <p>Names an entity (empty erases). Through the name source when it keeps the attached world&#x27;s names (<code>entity_name_source::assign</code>), otherwise in the runtime&#x27;s table, where the name lives until the entity is destroyed, by any path (an observer of the attached world), or the world is detached. Without a world nothing happens.</p>
+
+#### `set_entity_name_source` {#function-set-entity-name-source}
+
+<div class="function-declaration" id="function-set-entity-name-source-1"><pre><code><span class="k">void</span> set_entity_name_source(
+    <a href="entity-name-source.html">entity_name_source</a> *source) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The source the name calls below go to while its <code>keeps_names_of</code> answers <code>true</code> for the attached world (non-owning; <code>nullptr</code>, the default, uninstalls it). The caller keeps it alive while it is installed.</p>
 
 #### `set_field` {#function-set-field}
 
@@ -581,17 +595,6 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-store-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../script-component/script-store.html">script_store</a> &amp;store() <span class="k">noexcept</span>;</code></pre></div>
 
 <div class="function-declaration" id="function-store-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../script-component/script-store.html">script_store</a> &amp;store() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
-
-#### `void` {#function-void}
-
-<div class="function-declaration" id="function-void-1"><pre><code><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>()&gt; on_reloaded =;</code></pre></div>
-
-<p>Fires after a successful reload (editor refreshes inspectors).</p>
-
-<div class="function-declaration" id="function-void-2"><pre><code><a href="../../core/delegate/delegate-return-args.html">core::delegate</a>&lt;<span class="k">void</span>(
-    <a href="../native-api/conjure-native-api.html">conjure_native_api</a> &amp;table)&gt; on_core_entries_filled =;</code></pre></div>
-
-<p>Runs inside every <code><a href="#function-initialise-1">initialise</a>()</code> once the core entries are filled, with the whole table: the one point where a wrap over every slot (the bindings&#x27; counting thunks and <code>query_end</code> hook) is in place before the handshake and the game assembly load call the table. <code><a href="#function-initialise-1">initialise</a>()</code> refills the core slots each time, so the hook runs again on a runtime initialised again after <code><a href="#function-shutdown-1">shutdown</a>()</code>; a load or a hot reload refills nothing and does not run it. One target: binding another replaces it. A core slot the hook leaves <code>null</code> fails the table validation that follows (the runtime stays <code>DISABLED</code>).</p>
 
 #### `world` {#function-world}
 
@@ -774,4 +777,7 @@ class CONJURE_API script_runtime
 <!-- doc-legacy-anchors:start -->
 <a id="function-initialize"></a>
 <a id="function-initialize-1"></a>
+<a id="function-void"></a>
+<a id="function-void-1"></a>
+<a id="function-void-2"></a>
 <!-- doc-legacy-anchors:end -->

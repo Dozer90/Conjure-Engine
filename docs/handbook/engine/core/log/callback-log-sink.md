@@ -44,7 +44,14 @@ class CONJURE_API callback_log_sink final : public log_sink
 </tbody>
 </table>
 
+## Variables
 
+<table class="variable-table">
+<thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>private</td><td><code class="signature">mCallback</code></td><td><code class="signature">std::<wbr>function&lt;<wbr><span class="k">void</span>(<span class="k">const</span> <a href="log-message.html">log_<wbr>message</a> &amp;)&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+</tbody>
+</table>
 
 ## Functions
 
@@ -55,17 +62,12 @@ class CONJURE_API callback_log_sink final : public log_sink
 <div class="function-declaration" id="function-write-1"><pre><code><span class="k">void</span> write(
     <span class="k">const</span> <a href="log-message.html">log_message</a> &amp;message) <span class="k">override</span>;</code></pre></div>
 
-### Private
-
-#### `void` {#function-void}
-
-<div class="function-declaration" id="function-void-1"><pre><code>std::function&lt;<span class="k">void</span>(
-    <span class="k">const</span> <a href="log-message.html">log_message</a> &amp;)&gt; mCallback =;</code></pre></div>
-
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
 
 <!-- doc-legacy-anchors:start -->
-<a id="variables"></a>
+<a id="function-void"></a>
+<a id="function-void-1"></a>
+<a id="private"></a>
 <!-- doc-legacy-anchors:end -->

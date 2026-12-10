@@ -72,7 +72,7 @@ class CONJURE_API prefab_builder
 
 <div class="function-declaration" id="function-add-component-raw-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_component_raw(
     <a href="../../core/types.html#symbol-u32">u32</a> nodeIndex,
-    ecs::component_id component,
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> component,
     std::span&lt;<span class="k">const</span> std::byte&gt; bytes);</code></pre></div>
 
 <p>Adds a component from an object image of exactly the registered size.</p>
@@ -90,7 +90,7 @@ class CONJURE_API prefab_builder
 
 <div class="function-declaration" id="function-add-tag-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_tag(
     <a href="../../core/types.html#symbol-u32">u32</a> nodeIndex,
-    ecs::component_id component);</code></pre></div>
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> component);</code></pre></div>
 
 <p>Adds a tag component. <code>BUILDER_INVALID</code> when the id is not a tag.</p>
 
@@ -116,7 +116,7 @@ class CONJURE_API prefab_builder
 #### `is_reserved` {#function-is-reserved}
 
 <div class="function-declaration" id="function-is-reserved-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_reserved(
-    ecs::component_id id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+    <a href="../../ecs/component/component-id.html">ecs::component_id</a> id) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

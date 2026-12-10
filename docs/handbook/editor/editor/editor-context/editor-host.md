@@ -9,7 +9,7 @@ kind: class
 
 |---|---|
 | Type | Class |
-| Namespace | `conjure::core::reflect` |
+| Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/editor_context.h` |
 | Source File Path | `engine/src/editor/core/editor_context.cpp` |
 | API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |

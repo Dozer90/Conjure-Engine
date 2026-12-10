@@ -9,7 +9,7 @@ kind: struct
 
 |---|---|
 | Type | Struct |
-| Namespace | `conjure::core::jobs` |
+| Namespace | `conjure::bindings` |
 | Include File Path | `engine/include/conjure/bindings/native_api_entries.h` |
 | Source File Path | N/A |
 | API ↗ | [The C# API](../../../../api/bindings/csharp-api.md), [Scripting from C#: the bindings](../../../../api/bindings/index.md), [The native table](../../../../api/bindings/native-table.md) |
@@ -58,7 +58,7 @@ struct CONJURE_API binding_context
 #### `from` {#function-from}
 
 <div class="function-declaration" id="function-from-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="binding-context.html">binding_context</a> from(
-    <span class="k">const</span> engine::engine_context &amp;context) <span class="k">noexcept</span>;</code></pre></div>
+    <span class="k">const</span> <a href="../../engine/engine-context/engine-context.html">engine::engine_context</a> &amp;context) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>The view of an <code><a href="../../engine/engine-context/engine-context.html">engine_context</a></code> (every pointer copied). <code>debugDraw</code> is the engine&#x27;s drawer, which the renderer subsystem publishes when a renderer exists, outside Distribution builds; where it is <code>null</code> (no renderer, Distribution) every <code>diagnostics_draw_</code>* call is a silent success.</p>
 

@@ -23,7 +23,7 @@ class CONJURE_API scripting_bindings_subsystem final : public engine::engine_sub
 ## Inheritance Hierarchy
 
 
-`engine::engine_subsystem` → `scripting_bindings_subsystem`
+[`engine::engine_subsystem`](../../engine/engine-subsystem/engine-subsystem.md) → `scripting_bindings_subsystem`
 
 ## Constructors
 
@@ -68,7 +68,7 @@ class CONJURE_API scripting_bindings_subsystem final : public engine::engine_sub
 #### `begin_frame` {#function-begin-frame}
 
 <div class="function-declaration" id="function-begin-frame-1"><pre><code><span class="k">void</span> begin_frame(
-    engine::engine_context &amp;context) <span class="k">override</span>;</code></pre></div>
+    <a href="../../engine/engine-context/engine-context.html">engine::engine_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
 <p>Re-installs the counting thunks and the <code>query_end</code> hook when a core refill that bypassed <code>on_core_entries_filled</code> dropped them (<code>is_scope_hook_installed</code>), clears the last-error buffer and the per-frame rate-limit bits of the entry failure logs, and applies the scene fixups a force-closed scope left behind.</p>
 
@@ -106,14 +106,14 @@ class CONJURE_API scripting_bindings_subsystem final : public engine::engine_sub
 #### `shutdown` {#function-shutdown}
 
 <div class="function-declaration" id="function-shutdown-1"><pre><code><span class="k">void</span> shutdown(
-    engine::engine_context &amp;context) <span class="k">override</span>;</code></pre></div>
+    <a href="../../engine/engine-context/engine-context.html">engine::engine_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
 <p>Unbinds <code>script_runtime::on_core_entries_filled</code>, drops the residency and the subscription and forgets the active context. Safe after a failed or never attempted startup and when called twice.</p>
 
 #### `startup` {#function-startup}
 
 <div class="function-declaration" id="function-startup-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; startup(
-    engine::engine_context &amp;context) <span class="k">override</span>;</code></pre></div>
+    <a href="../../engine/engine-context/engine-context.html">engine::engine_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
 <p>Step 16: nothing to do without a script runtime; otherwise builds the <code><a href="../native-api-entries/binding-context.html">binding_context</a></code> from the <code><a href="../../engine/engine-context/engine-context.html">engine_context</a></code>, fills the owned slots, wraps every filled slot with counting thunks outside Distribution, verifies that no owned slot is <code>null</code> (<code>TABLE_INCOMPLETE</code> unwinds the startup), binds <code>script_runtime::on_core_entries_filled</code> to <code>wrap_with_counters</code>, so the core slots that scripting&#x27;s initialise fills at step 17 are wrapped before the game assembly loads (its <code>script_register_class</code>, <code>script_register_field</code> and <code>component_register_managed</code> calls are counted), and subscribes to <code>scene_manager::on_before_unload</code> to clear the residency once nothing outside the unloading subtrees survives (<code>unload_all</code>&#x27;s final pass, or a scene whose subtrees are every entity of the world): a hold records no scene, so an unload that leaves other entities alive (another scene&#x27;s, an unsaved scene&#x27;s authored ones, or ones scripts spawned) keeps every hold.</p>
 
