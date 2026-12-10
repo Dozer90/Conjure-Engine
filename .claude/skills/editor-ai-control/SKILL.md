@@ -281,6 +281,8 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
 - **Export** is always a Distribution export: `project.export {"directory":...}` plus
   `distributionDirectory` to copy the runtime. There is no `config` argument (and `project.create` has
   no `template`); sending one is `INVALID_ARGS`, like any unknown argument.
+- **Replacing an asset**: `asset.import` onto a file that already exists is refused unless you pass
+  `"overwrite":true`; the result then says `replaced`, and undoing the import writes the old file back.
 - **Side effects you cannot undo**: `asset.import` of a file already inside `assets://` records no undo
   entry (nothing was created, so undo never deletes a user file); a module's `mutates` command is
   recorded as `no_undo`; `module.build` always runs the `cmake` on the PATH with `config` / `target`

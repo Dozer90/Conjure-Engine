@@ -144,7 +144,7 @@
         },
         {
             "name": "asset.import",
-            "summary": "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. importer names the importer to use instead of the one chosen by extension (a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that importer's defaults. Undo removes a copied file; importing a file already inside the project records nothing.",
+            "summary": "Imports a source file (copied under assets:// when outside) and cooks it; options merge into the .meta settings. source is an asset path or a file on disk; a relative one that is no asset is looked up under the project root. importer names the importer to use instead of the one chosen by extension (a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that importer's defaults. A copy onto a file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied file, or writes back the file it replaced; importing a file already inside the project records nothing.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -162,6 +162,9 @@
                     },
                     "importer": {
                         "type": "string"
+                    },
+                    "overwrite": {
+                        "type": "boolean"
                     },
                     "options": {
                         "type": "object",
@@ -263,7 +266,7 @@
         },
         {
             "name": "asset.restore",
-            "summary": "Writes a source (and its .meta) back from base64 and imports it; the inverse of asset.delete.",
+            "summary": "Writes a source (and its .meta) back from base64 and imports it, replacing what is there; the inverse of asset.delete. An import that fails over a file that was there puts the files back as they were; onto nothing it leaves them, marked failed, to import again once the cause is fixed. Undo writes back a file it replaced, or deletes the asset.",
             "flags": [
                 "mutates",
                 "requires_project",
@@ -4978,5 +4981,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "e1dac78ef3a4c6e4"
+    "schemaHash": "7a22b561dd1b1248"
 }

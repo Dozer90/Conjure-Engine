@@ -1,0 +1,21 @@
+{
+  "files": {
+    "assets/textures/cell.png": "@tiny_png",
+    "incoming/cell.png": "@tiny_png"
+  },
+  "setup": [],
+  "request": {
+    "cmd": "asset.import",
+    "args": {
+      "source": "${project}/incoming/cell.png",
+      "destination": "textures/cell.png"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS",
+      "messageContains": "already exists"
+    }
+  }
+}

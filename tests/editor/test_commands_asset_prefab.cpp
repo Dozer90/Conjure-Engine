@@ -2258,7 +2258,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
               "the old asset") {
         // asset.import's copy-in wrote args.destination in place, over an asset already there. It now replaces it
         // in one step, so a refused replace answers IO_ERROR and the asset and its .meta keep every byte, with no
-        // temporary left beside them.
+        // temporary left beside them. Since code sweep F090 (decision D10) a copy onto an existing asset needs
+        // overwrite: true, which this case passes to reach the replace.
         editor_test::headless_editor editor = {};
         const std::filesystem::path folder = editor.project_directory() / "assets" / "textures";
         const std::filesystem::path file = editor_test::write_tiny_png(folder / "cell.png");
@@ -2276,7 +2277,11 @@ TEST_SUITE("editor/commands_asset_prefab") {
             }
             response = editor.send(
               "asset.import",
-              core::json::object({{"source", source.generic_string()}, {"destination", "textures/cell.png"}})
+              core::json::object({
+                {"source", source.generic_string()},
+                {"destination", "textures/cell.png"},
+                {"overwrite", true},
+              })
             );
         }
 
@@ -2398,6 +2403,269 @@ TEST_SUITE("editor/commands_asset_prefab") {
             CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
             CHECK(editor.context().undo().size() == entries);
         }
+    }
+
+    TEST_CASE("regression - code sweep F090 asset.import onto an existing asset is refused without overwrite") {
+        // The copy-in replaced whatever was at args.destination without a word, and its undo deleted the asset, so
+        // the file that had been there was lost twice. It is now refused before anything is read or written.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "textures";
+        (void) editor_test::write_tiny_png(folder / "cell.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "textures/cell.png"}}));
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "cell.png";
+        write_file(source, "not the asset that is there");
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response response = editor.send(
+          "asset.import",
+          core::json::object({{"source", source.generic_string()}, {"destination", "textures/cell.png"}})
+        );
+
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(response.errorMessage.find("'assets://textures/cell.png' already exists") != std::string::npos);
+        CHECK(response.errorMessage.find("overwrite: true") != std::string::npos);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+        // overwrite: false is the default spelled out.
+        CHECK(editor.fail(
+          "asset.import",
+          core::json::object({
+            {"source", source.generic_string()},
+            {"destination", "textures/cell.png"},
+            {"overwrite", false},
+          })
+        ) == protocol_error_code::INVALID_ARGS);
+    }
+
+    TEST_CASE("regression - code sweep F090 asset.import with overwrite keeps the uuid, and undo writes the old bytes "
+              "and .meta back") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "materials" / "stone.cmat";
+        write_file(file, R"({"name": "stone", "metallicFactor": 0.25})");
+        const std::string uuid = std::string(editor.ok(
+          "asset.import",
+          core::json::object({{"source", "materials/stone.cmat"}})
+        ).root()["uuid"].as_string());
+        const std::filesystem::path source = editor.project_directory() / "incoming" / "stone.cmat";
+        write_file(source, R"({"name": "stone", "metallicFactor": 0.75})");
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+
+        const core::json::document imported = editor.ok(
+          "asset.import",
+          core::json::object({
+            {"source", source.generic_string()},
+            {"destination", "materials/stone.cmat"},
+            {"overwrite", true},
+          })
+        );
+        CHECK(imported.root()["copied"].as_bool());
+        CHECK(imported.root()["replaced"].as_bool());
+        CHECK(imported.root()["uuid"].as_string() == uuid);
+        CHECK(imported.root()["status"].as_string() == "OK");
+        CHECK(editor_test::read_text_file(file).find("0.75") != std::string::npos);
+        const editor_test::editor_snapshot replaced = editor_test::capture_snapshot(editor);
+
+        // The undo writes the replaced file back, not a delete of the asset.
+        (void) editor.ok("history.undo");
+        const editor_test::editor_snapshot undone = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(undone == before, editor_test::describe_difference(before, undone));
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["path"].as_string() ==
+          "assets://materials/stone.cmat");
+        (void) editor.ok("history.redo");
+        const editor_test::editor_snapshot redone = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(redone == replaced, editor_test::describe_difference(replaced, redone));
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["status"].as_string() == "OK");
+
+        // A copy onto nothing replaces nothing, and its undo deletes the copy as before.
+        const std::filesystem::path fresh = editor.project_directory() / "incoming" / "fresh.cmat";
+        write_file(fresh, R"({"name": "fresh"})");
+        const core::json::document added = editor.ok(
+          "asset.import",
+          core::json::object({
+            {"source", fresh.generic_string()},
+            {"destination", "materials/fresh.cmat"},
+            {"overwrite", true},
+          })
+        );
+        CHECK_FALSE(added.root()["replaced"].as_bool(true));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(editor.project_directory() / "assets" / "materials" / "fresh.cmat"));
+    }
+
+    TEST_CASE("regression - code sweep F090 an asset.import whose import fails leaves the destination as it was") {
+        // The copy was written before the import read it, and an import that refused it left the copy behind: over
+        // an existing asset the old bytes were gone, and a new copy stayed as a file the database marked failed.
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "materials";
+        const std::filesystem::path broken = editor.project_directory() / "incoming" / "broken.cmat";
+        write_file(broken, R"({"name": "broken", "alphaMode": "sideways"})");
+
+        SUBCASE("over an existing asset: the old bytes and .meta stay, and the asset still imports") {
+            write_file(folder / "stone.cmat", R"({"name": "stone", "metallicFactor": 0.25})");
+            const std::string uuid = std::string(editor.ok(
+              "asset.import",
+              core::json::object({{"source", "materials/stone.cmat"}})
+            ).root()["uuid"].as_string());
+            const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+            const usize entries = editor.context().undo().size();
+            const protocol_response response = editor.send(
+              "asset.import",
+              core::json::object({
+                {"source", broken.generic_string()},
+                {"destination", "materials/stone.cmat"},
+                {"overwrite", true},
+              })
+            );
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(response.errorMessage.find("import of") != std::string::npos);
+            CHECK(response.errorMessage.find("could not") == std::string::npos);
+            const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+            CHECK(editor.context().undo().size() == entries);
+            const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", uuid}}));
+            CHECK(info.root()["status"].as_string() == "OK");
+            CHECK(info.root()["path"].as_string() == "assets://materials/stone.cmat");
+        }
+        SUBCASE("onto nothing: the copy and its .meta are removed and no record is left") {
+            const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+            const usize entries = editor.context().undo().size();
+            const protocol_response response = editor.send(
+              "asset.import",
+              core::json::object({{"source", broken.generic_string()}, {"destination", "materials/broken.cmat"}})
+            );
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK_FALSE(std::filesystem::exists(folder / "broken.cmat"));
+            CHECK_FALSE(std::filesystem::exists(folder / "broken.cmat.meta"));
+            const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+            CHECK(editor.context().undo().size() == entries);
+            CHECK(editor.fail(
+              "asset.info",
+              core::json::object({{"asset", "materials/broken.cmat"}})
+            ) == protocol_error_code::ASSET_NOT_FOUND);
+        }
+    }
+
+    TEST_CASE("regression - code sweep F090 an asset.restore whose import fails leaves the previous file") {
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::filesystem::path folder = editor.project_directory() / "assets" / "materials";
+        // {"alphaMode": "sideways"}: JSON the material importer refuses.
+        constexpr std::string_view BROKEN_BASE64 = "eyJhbHBoYU1vZGUiOiAic2lkZXdheXMifQ==";
+
+        SUBCASE("over an existing asset: the asset and its .meta keep their bytes and it still imports") {
+            write_file(folder / "stone.cmat", R"({"name": "stone", "metallicFactor": 0.25})");
+            const std::string uuid = std::string(editor.ok(
+              "asset.import",
+              core::json::object({{"source", "materials/stone.cmat"}})
+            ).root()["uuid"].as_string());
+            const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+            const usize entries = editor.context().undo().size();
+            // The content alone is refused: the .meta stays the asset's own.
+            const protocol_response refused = editor.send(
+              "asset.restore",
+              core::json::object({{"path", "assets://materials/stone.cmat"}, {"contentBase64", BROKEN_BASE64}})
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorMessage.find("alphaMode") != std::string::npos);
+            const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+            CHECK(editor.context().undo().size() == entries);
+            CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["status"].as_string() == "OK");
+            // A .meta the import cannot read ({}: no uuid, no importer) rolls back the same way.
+            CHECK(editor.fail(
+              "asset.restore",
+              core::json::object({
+                {"path", "assets://materials/stone.cmat"},
+                {"contentBase64", BROKEN_BASE64},
+                {"metaBase64", "e30="},
+              })
+            ) == protocol_error_code::INVALID_ARGS);
+            const editor_test::editor_snapshot afterMeta = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(afterMeta == before, editor_test::describe_difference(before, afterMeta));
+            CHECK(editor.context().undo().size() == entries);
+            CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["status"].as_string() == "OK");
+        }
+        SUBCASE("onto nothing: the file stays, marked failed, and nothing is recorded") {
+            // These bytes may be the asset's only copy (the undo of an asset.delete), so they are not removed.
+            const usize entries = editor.context().undo().size();
+            CHECK(editor.fail(
+              "asset.restore",
+              core::json::object({{"path", "assets://materials/gone.cmat"}, {"contentBase64", BROKEN_BASE64}})
+            ) == protocol_error_code::INVALID_ARGS);
+            CHECK(std::filesystem::is_regular_file(folder / "gone.cmat"));
+            CHECK(editor_test::read_text_file(folder / "gone.cmat").find("sideways") != std::string::npos);
+            CHECK(editor.context().undo().size() == entries);
+            const core::json::document info = editor.ok(
+              "asset.info",
+              core::json::object({{"asset", "materials/gone.cmat"}})
+            );
+            CHECK(info.root()["status"].as_string() != "OK");
+        }
+    }
+
+    TEST_CASE("regression - code sweep F090 an undone asset.delete whose import fails keeps the asset's file") {
+        // The undo of asset.delete is an asset.restore that carries the asset's only copy, and history.undo drops an
+        // entry whose undo failed. A restore onto nothing whose import failed removed what it wrote, so the asset
+        // was lost for good when its importer was missing at undo time (a module not loaded).
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::filesystem::path file = editor.project_directory() / "assets" / "materials" / "stone.cmat";
+        write_file(file, R"({"name": "stone", "metallicFactor": 0.25})");
+        const std::string uuid = std::string(editor.ok(
+          "asset.import",
+          core::json::object({{"source", "materials/stone.cmat"}})
+        ).root()["uuid"].as_string());
+        // The .meta names an importer this editor does not have, as one from a module that is no longer loaded.
+        std::filesystem::path metaFile = file;
+        metaFile += ".meta";
+        core::json::document meta = core::json::document::parse(editor_test::read_text_file(metaFile)).value();
+        meta.set("importer", "conjure.test.not_loaded");
+        write_file(metaFile, meta.to_string(true));
+        (void) editor.ok("asset.delete", core::json::object({{"asset", uuid}}));
+        REQUIRE_FALSE(std::filesystem::exists(file));
+
+        const protocol_response undone = editor.send("history.undo");
+
+        CHECK_FALSE(undone.ok);
+        CHECK(undone.errorMessage.find("conjure.test.not_loaded") != std::string::npos);
+        REQUIRE(std::filesystem::is_regular_file(file));
+        CHECK(editor_test::read_text_file(file).find("0.25") != std::string::npos);
+        CHECK(std::filesystem::is_regular_file(metaFile));
+        CHECK(editor_test::read_text_file(metaFile).find(uuid) != std::string::npos);
+    }
+
+    TEST_CASE("regression - code sweep F090 asset.restore over an existing asset is undone by writing it back") {
+        // Its inverse was asset.delete whatever was there, so undoing a restore a client sent over an asset deleted
+        // the asset.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "materials" / "stone.cmat";
+        write_file(file, R"({"name": "stone", "metallicFactor": 0.25})");
+        const std::string uuid = std::string(editor.ok(
+          "asset.import",
+          core::json::object({{"source", "materials/stone.cmat"}})
+        ).root()["uuid"].as_string());
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        // {"name": "stone", "metallicFactor": 0.5}
+        (void) editor.ok(
+          "asset.restore",
+          core::json::object({
+            {"path", "assets://materials/stone.cmat"},
+            {"contentBase64", "eyJuYW1lIjogInN0b25lIiwgIm1ldGFsbGljRmFjdG9yIjogMC41fQ=="},
+          })
+        );
+        CHECK(editor_test::read_text_file(file).find("0.5") != std::string::npos);
+        (void) editor.ok("history.undo");
+        const editor_test::editor_snapshot undone = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(undone == before, editor_test::describe_difference(before, undone));
+        CHECK(editor.ok("asset.info", core::json::object({{"asset", uuid}})).root()["status"].as_string() == "OK");
     }
 
     TEST_CASE("prefab.instantiate - a pinned root guid derives every member guid, the same on each run") {
