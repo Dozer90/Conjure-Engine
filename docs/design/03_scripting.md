@@ -42,7 +42,7 @@ Third-party facts verified against the .NET hosting docs (`native-hosting.md`, `
 | D4 | **Per-frame hot data is shared memory, not calls**: a native-owned, 64-byte-aligned `conjure_frame_block` (time, frame index, full input snapshot) is written once per frame and read directly by `Time`/`Input` in C#. | `Input.IsKeyDown` in 10k scripts would otherwise cost 10k transitions per key per frame. |
 | D5 | **One native->managed call per phase.** Native calls `run_phase(phase, dt)`; managed iterates dense per-class arrays of live instances. Creates, destroys and collision records are each one batched call per phase. | Transition count is O(phases), not O(entities). Per-class loops keep the virtual call site monomorphic and the instruction cache warm. |
 | D6 | **`script_component` is 4 bytes and trivially copyable**: a handle into `script_store` (a `core::slot_map<script_set>`) owned by `script_runtime`. A set holds up to `MAX_SCRIPTS_PER_ENTITY = 8` entries (class hash, managed slot, serialised JSON fields, flags). | Archetype moves stay `memcpy`; chunk layout is not polluted by strings; multiple scripts per entity as in Unity. |
-| D7 | **Native owns serialised state (JSON in `script_entry`); managed owns the live object.** In **edit mode** JSON is authoritative and no instances exist; in **play mode** the live instance is authoritative and JSON is a snapshot refreshed on reload and on request. A binary `field_blob` is the single wire format for `apply_fields`/`collect_fields`. | One representation for scene files, prefabs, inspector, undo and reload. The blob is allocation-free and avoids `System.Text.Json` metadata caches, which root game-assembly types and silently defeat ALC unloading. |
+| D7 | **Native owns serialised state (JSON in `script_entry`); managed owns the live object.** In **edit mode** JSON is authoritative and no instances exist; in **play mode** the live instance is authoritative and JSON is a snapshot refreshed on reload and on request. A binary `field_blob` is the single wire format for `apply_fields`/`collect_fields`. Amended 2026-12-10 (doc 19 binding): UI-script objects may exist in edit mode for PREVIEW contexts; they hold no serialised state and cannot reach the edit world (`19_ui_system.md` 9.11, D50). | One representation for scene files, prefabs, inspector, undo and reload. The blob is allocation-free and avoids `System.Text.Json` metadata caches, which root game-assembly types and silently defeat ALC unloading. |
 | D8 | **Hot reload = load new ALC first, then collect -> destroy -> unload -> recreate.** If the new assembly fails to load, nothing changes. `OnCreate` runs again, `OnStart` does not (started flag preserved), `OnDestroy` is not called. Unload is bounded (10 GC passes); a leak is logged and tolerated. | A reload must never kill a play session or hang the editor; survivors are exactly the serialised fields. |
 | D9 | **`[UnmanagedCallersOnly]` entry points exist only in `Conjure.Managed`** (default ALC). Native never stores a pointer, `GCHandle` or function pointer that targets the game assembly; it refers to instances only by integer slot. | Confines every native-visible pointer to the non-collectible SDK so unloadability is enforceable by review. |
 | D10 | **All managed execution is on the main thread** inside exclusive scheduler systems. Wrong-thread calls are rejected on both sides (`WRONG_THREAD` natively, `InvalidOperationException` in C#). No `Parallel.For` in the SDK. | User scripts are not thread-safe; the 10k budget is met by batching and the DOD span path, not by threads. |
@@ -250,6 +250,15 @@ the schema are preserved in `script_entry.fields` (so removed-then-restored fiel
   `null` for everything else (framework, default ALC). The main assembly is loaded with
   `LoadFromStream(dllBytes, pdbBytes)` so `dotnet build` can overwrite the output while the editor runs.
 - `AssemblyLoader`: `GameAssemblyLoadContext? _current`, `List<WeakReference> _zombies` for diagnostics.
+- Amended 2026-12-10 (doc 19 binding): the UI load context (U3b; `19_ui_system.md` 9.7, D48).
+  `UiAssemblyLoadContext : AssemblyLoadContext(isCollectible: true)` is a second context of its own for
+  `GameUi.dll`, the UI scripts' assembly. It does not depend on `Game.dll`, so a UI-only change reloads without a game
+  reload (3.8) and previews run when `Game.dll` does not build. `Load(name)` returns `typeof(UiScript).Assembly` for
+  `Conjure.Ui`, `null` for approved .NET assemblies and satellites, and the verified bytes of its closure
+  (`GameShared` and admitted package assemblies) by simple name; any other name throws `FileLoadException`, and
+  `LoadUnmanagedDll` refuses every native library. `GameUi.dll` loads from bytes with its `.pdb`, as the game
+  assembly does. `UiAssemblyLoader` reads and verifies each closure file once before anything loads, then works as
+  `AssemblyLoader` does: new context first, old catalogue dropped, bounded unload, zombies counted.
 - `NativeBridge`: `static NativeApi* Api`, `static FrameBlock* Frame`, `static int MainThreadId`.
 
 ---
@@ -318,13 +327,23 @@ FIXED_UPDATE    scripting.collision_dispatch (EXCLUSIVE, before scripting.fixed_
                 scripting.fixed_update (EXCLUSIVE): run_phase(FIXED_UPDATE) -> flush_pending()
 PHYSICS_STEP    physics.push_transforms, physics.step           (no managed code)
 FIXED_END       physics.pull_transforms, physics.contact_events (fills the span read in the next step)
-UPDATE          scripting.update (EXCLUSIVE): run_phase(UPDATE) -> flush_pending()
+UPDATE          scripting.ui_dispatch (EXCLUSIVE, before scripting.update; U1): one dispatch_ui_events call
+                scripting.update (EXCLUSIVE): run_phase(UPDATE) -> flush_pending()
 LATE_UPDATE     scripting.late_update (EXCLUSIVE): run_phase(LATE_UPDATE) -> flush_pending()
+SYNC            engine.ui_update (EXCLUSIVE | RUNS_WHILE_PAUSED; an engine system): runs UI scripts
 FRAME_END       scripting.frame_end (EXCLUSIVE): flush_pending (deferred OnDestroy, pending entity destroys)
 ```
 
 Phase names are `ecs::system_phase` values (R1); the six systems are registered by
 `register_script_systems(ecs::scheduler &, script_runtime &)` from the engine's `scripting_subsystem` (R27).
+
+Amended 2026-12-10 (doc 19 binding): U1 adds a seventh scripting system, `scripting.ui_dispatch`, which delivers the
+frame's UI events to Game scripts in one batched call and is needed with or without UI scripts; it does not run while
+the editor is PAUSED, so the events stay queued (`19_ui_system.md` 4.1, 4.3). The SYNC row is not a scripting system.
+The engine's `ui_subsystem` registers `engine.ui_update` (U1), which runs the UI data frontend and, from U3b, the UI
+scripts in batched calls; an idle frame makes none (`19_ui_system.md` 4.1, 4.4, 9.10). It is EXCLUSIVE, as every system
+that runs managed code is (D10), and RUNS_WHILE_PAUSED, so UI scripts also run while the editor is PAUSED;
+FIXED_UPDATE, UPDATE and LATE_UPDATE scripts still do not (`19_ui_system.md` 4.5, 9.11).
 
 Managed `RunPhase(phase, dt)`: if phase is FIXED_UPDATE or UPDATE, drain `_pendingStart` first (`OnStart`
 once each, `Started = true`, native informed through `out_slot` flags on the next `flush_pending` snapshot:
@@ -469,6 +488,19 @@ null string is saved as `""` and a null collection as an empty one, and the inst
 collection back (the Unity rule; sweep F436). Scripts initialise collections in the field initialiser and test
 `Count` / `Length`, not null. Reload in edit mode is steps 1, 4, 5 (registry only) since no instances exist.
 
+Amended 2026-12-10 (doc 19 binding): the UI reload (U3b; `19_ui_system.md` 9.12, 9.17). UI scripts live in their own
+context (2.3), so a UI-only change rebuilds `GameUi.csproj` alone, and this controller runs the UI reload in the next
+FRAME_BEGIN, in Play, under PAUSED and in edit mode:
+
+1. Verify and load the new `GameUi.dll` into a new UI context; on failure nothing changes.
+2. Drop every UI-script object and native handler registration, edit-mode preview objects included (D7).
+3. Unload the old context with the bounded loop of step 4 above; a survivor is a zombie WARN.
+4. Create new script objects, check each class's frontend hash against its document and register its handlers.
+5. Run `OnReloaded` in that frame's `engine.ui_update` (3.2).
+
+Game scripts keep their private state and their UI subscriptions, because the game context does not reload. A change
+to the helper library `GameShared` reloads both contexts in one FRAME_BEGIN, the game context first.
+
 ### 3.9 DOD escape hatch (`Conjure.Dod`)
 
 ```csharp
@@ -544,6 +576,17 @@ implemented; without instances `redefine_dynamic` alone suffices.
   `build_diagnostic`, and posts `build_report` to the main thread via `core::jobs::post_to_main_thread`. The editor
   console shows diagnostics; success calls `hot_reload_controller::request()`. Lives in `conjure_scripting`
   so `conjure_editor --headless` can rebuild too.
+- Amended 2026-12-10 (doc 19 binding): the `GameUi` build (`Conjure.Ui` in U1, the rest in U3b;
+  `19_ui_system.md` 9.5, 9.6, 9.8, 9.17). `Conjure.Ui` is built like `Conjure.Managed` and ships beside it (4.1); the
+  verifier tool `Conjure.UiVerifier.dll` and `Conjure.UiVerifier.targets` ship with the SDK. A project's UI scripts
+  build from `<project>/ui_scripts/GameUi.csproj` (written by `ui.script.create`) to
+  `ui_scripts/bin/<configuration>/GameUi.dll`, against `Conjure.Ui.dll`, the .NET libraries, the optional helper
+  library `<project>/shared/GameShared.csproj` and admitted NuGet packages; `Game.dll` and `GameUi.dll` never
+  reference each other. `GameUi.csproj` and `GameShared.csproj` import the targets, which run the IL verifier after
+  every build and print refusals in the `path(line,col): error CUIxxxx: message` form that `managed_build_runner`
+  already parses. The editor's file watcher builds whichever project's sources changed; whenever `GameShared.csproj`
+  exists, every Game, UI and Shared build goes through one queue that runs one build at a time, and a change that
+  touches several projects runs `GameUi.csproj` then `Game.csproj`.
 
 ### 3.11 Export
 
@@ -557,6 +600,16 @@ imports it (`06_engine_loop.md` 3.6 step 5). Framework-dependent exports show a 
 download URL and exit with code 3 when `get_hostfxr_path` fails. Self-contained exports are validated by the
 CI test `self_contained_publish_hosts`; a platform where it fails has `host_capabilities::self_contained ==
 false` and the export dialog greys the option out.
+
+Amended 2026-12-10 (doc 19 binding): the `GameUi` export (`19_ui_system.md` 9.5, 9.6, 9.17, 9.18). `scripting` gains
+`ui_assembly`, which the exported `project.json` sets to `managed/ui/GameUi.dll`. When the project has
+`GameUi.csproj`, the export restores it in locked mode and builds it with the Game build's artifacts path and
+settings, so `GameShared` compiles once; it verifies the exact bytes of the closure (`GameUi.dll`, `GameShared.dll`,
+admitted package assemblies), copies them into `<export>/managed/ui/` with `ui_closure.json`, and writes
+`PACKAGE_NOTICES.txt` (U3b). A refused UI assembly, helper or package fails the export, and so does a
+`managed/GameShared.dll` that differs from `managed/ui/GameShared.dll`. The prebuilt-SDK check gains `Conjure.Ui.dll`
+always (U1), and `Conjure.UiVerifier.dll` and `Conjure.UiVerifier.targets` when the project has `GameUi.csproj` or
+`GameShared.csproj`.
 
 ---
 
@@ -800,10 +853,19 @@ Conjure.Managed/                      net8.0 class library; AllowUnsafeBlocks, N
   Api/Components/*.cs                 [NativeComponent] mirrors (LocalTransform, Name, Tag, ...; bindings add more)
   Api/Dod/ComponentQuery.cs ChunkView.cs ComponentType.cs
 Conjure.Managed.Tests/                xunit; one CTest entry conjure_managed_tests (dotnet test)
+Conjure.Ui/                           the restricted SDK UI scripts build against (amended 2026-12-10, below)
 Conjure.Bootstrap/                    OutputType Exe hosting anchor; runtimeconfig.template.json
 Conjure.Templates/Game/               Game.csproj (references Conjure.Managed via $(ConjureManagedDir)), Player.cs
 Conjure.Templates/Scripts/            Behaviour.cs.template, Empty.cs.template ({NAMESPACE}, {NAME})
 ```
+
+Amended 2026-12-10 (doc 19 binding): `Conjure.Ui` (U1; `19_ui_system.md` 9.6) is a class library built like
+`Conjure.Managed` and shipped beside it. It references only the .NET libraries; `Conjure.Managed` references it, never
+the reverse. It holds the value types both sides use (`Color` and `ConjureNativeException` move here from
+`Conjure.Managed` with their full names, and `Conjure.Managed` keeps `[TypeForwardedTo]` lines so an old `Game.dll`
+still binds), the UI-script surface (`UiScript`, the element views) and the generated `UiNativeApi` mirror of the
+`ui` group; it holds no `[UnmanagedCallersOnly]` entry (D9). The `Game.csproj` template gains a reference to
+`Conjure.Ui.dll`.
 
 `Conjure.Templates` is the one source of what the editor writes into `<project>/scripts`: `script.create` and
 `script.write` write `Game/Game.csproj` when the project has none, and `script.create` writes a `Scripts/*.cs.template`

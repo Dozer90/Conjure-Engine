@@ -303,6 +303,11 @@ Facades are `readonly struct`s holding one `Entity` (03 4.1) or `static` classes
 | `Modules.Registry` (static) | `Count`, `ModuleInfo Get(int)`, `ModuleInfo? Find(string)`, `bool IsLoaded(string)`; `readonly struct ModuleInfo { string Name; Version Version; ModuleState State; ModuleKind Kind; uint FeatureFlags; }` |
 | `Entity` (partial, hierarchy half) | `Name {set;}`, `Parent`, `Root`, `GetChildren`, `Enabled {get;set;}`, `Tag {get;set;}` (`StringId` / string), `Layer {get;set;}`, `Guid`, `Duplicate()`, `static Entity FindByGuid`, `static int FindByTag(string, Span<Entity>)`, `static int FindByLayer`, `static int CreateMany(int, Span<Entity>, Entity parent = default)` |
 
+Amended 2026-12-10 (doc 19 binding): in U1 `Color` and `ConjureNativeException` (3.4) move from `Conjure.Managed` to
+`Conjure.Ui`, the restricted SDK UI scripts build against, with their full names `Conjure.Color` and
+`Conjure.Interop.ConjureNativeException`. `Conjure.Managed` keeps `[TypeForwardedTo]` lines so an old `Game.dll` still
+binds, and `Game.csproj` references `Conjure.Ui.dll` (19 9.6).
+
 ### 2.6 `[NativeComponent]` mirrors beyond `LocalTransform` (`Api/Components/*.cs`)
 
 `[NativeComponent("<registered name>")] [StructLayout(LayoutKind.Sequential)] public struct X : IComponent`.
@@ -658,7 +663,10 @@ Shared, scripting-owned and consumed here: `Interop/NativeApi.g.cs` (whole table
   check (3.2: no entry returns `NOT_IN_PHASE`). The world is unlocked there (01 4.7) except inside a DOD
   scope (B7). Counters, the last-error buffer and the per-frame log bits are plain statics because nothing else
   touches them; `module_registry` reads happen at a sync point (07 4.6); debug draw appends are mutex-guarded by
-  the renderer. No bindings code runs on a job thread; no threads are created.
+  the renderer. No bindings code runs on a job thread; no threads are created. Amended 2026-12-10 (doc 19 binding):
+  U1 adds a seventh `EXCLUSIVE` scripting system, `scripting.ui_dispatch` (UPDATE, before `scripting.update`), which
+  delivers UI events to Game scripts and is needed with or without UI scripts; the `ui` entries UI scripts call run
+  inside `engine.ui_update`, an `EXCLUSIVE` engine system in SYNC (19 4.3, 9.10, 9.11).
 - **Ownership.** `engine::application` owns the subsystem (step 16); the subsystem owns `script_residency` and one
   event subscription. `binding_context` pointers are non-owning and stable from `initialise()` to `shutdown()`
   (06 2.5). Thunk targets point into `conjure_scripting`/`conjure_bindings` code, never into managed memory (03 D9).
