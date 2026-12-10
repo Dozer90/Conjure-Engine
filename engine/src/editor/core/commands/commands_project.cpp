@@ -183,6 +183,13 @@ namespace conjure::editor::support {
                   "stop playing before opening a project"
                 );
             }
+            // At request time: the restart that replaces the scene happens at the end of the frame. A project nobody
+            // answered for is refused for that first (D27): the question is the one to answer before any other, and
+            // the window asks it before the unsaved-changes prompt.
+            const project_trust *trust = context.trust();
+            if (trust == nullptr || trust->is_trusted(root)) {
+                CONJURE_TRY(require_clean_or_discard(context, invocation.args));
+            }
             const core::result<void> requested = context.host()->request_open_project(root);
             if (!requested.has_value()) {
                 if (requested.get_error().is(protocol_error_code::PROJECT_NOT_TRUSTED)) {
@@ -763,8 +770,10 @@ namespace conjure::editor::support {
             "project.open",
             "Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's "
             "scripts and native modules, so a project nobody answered for on this machine is refused with "
-            "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first.",
-            R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
+            "PROJECT_NOT_TRUSTED (details {path, state, prompt}); send project.trust first. A scene with unsaved "
+            "changes is refused unless discard is true, which drops them.",
+            R"({"type":"object","properties":{"path":{"type":"string"},"discard":{"type":"boolean"}},)"
+            R"("required":["path"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::NOT_IN_BATCH,
             &project_open

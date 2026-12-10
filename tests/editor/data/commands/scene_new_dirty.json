@@ -1,0 +1,23 @@
+{
+  "setup": [
+    {
+      "cmd": "entity.create",
+      "args": {
+        "name": "Unsaved"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "scene.new",
+    "args": {
+      "name": "fresh"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "INVALID_ARGS",
+      "messageContains": "unsaved changes"
+    }
+  }
+}

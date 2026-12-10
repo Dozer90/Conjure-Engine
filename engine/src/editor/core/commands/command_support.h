@@ -240,6 +240,20 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<u32> prefab_override_count(const scene::scene &scene, ecs::entity root);
 
     /*-----------------------------------------------------------------------*/
+    // The open scene
+
+    /// <summary>
+    /// The guard of every command that replaces or closes the open scene (scene.new, scene.open, scene.close,
+    /// project.open; code sweep F103, the owner's 'prompt' ruling of 2026-12-10): INVALID_ARGS "the scene has unsaved
+    /// changes: save it or pass discard: true" while a scene is open with unsaved changes and args.discard is not
+    /// true. A scene with no unsaved changes passes, the fresh untitled scene of a new session among them.
+    /// </summary>
+    [[nodiscard]] core::result<void> require_clean_or_discard(
+      const editor_context &context,
+      const core::json::value &args
+    );
+
+    /*-----------------------------------------------------------------------*/
     // Component paths
 
     /// <summary>

@@ -98,6 +98,14 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    that would be refused. Both ask `editor_context::is_open_scene`, which compares files rather than spellings
    (`names_asset`: a scene opened as `Scenes/Main` on a volume that ignores case is the asset registered as
    `scenes/main`). Deleting the project's startup scene emits `warning {code: "STARTUP_SCENE_DELETED"}`.
+   Every command that replaces or closes the open scene (`scene.new`, `scene.open`, `scene.close`,
+   `project.open`) passes `support::require_clean_or_discard` first: a scene with unsaved changes is
+   `INVALID_ARGS` unless `discard: true` (code sweep F103). `editor.quit` takes `saveChanges` or `discard`
+   instead, and refuses `saveChanges` on a scene without a file. The workspace asks Save / Discard / Cancel with
+   its unsaved-changes modal ("The scene '<path>' has unsaved changes. Do you wish to save before <action>?", the
+   action the phrase of its trigger: `editor_workspace::unsaved_prompt_action`, a switch with no default) and sends
+   what follows the answer with `discard: true`; `project_flow::open_project`
+   sends it too, because its callers settled the scene first.
    `asset.import` refuses a destination that exists unless `overwrite: true` (D10); the replace keeps the uuid,
    and its undo, like that of an `asset.restore` over an existing file, writes the old bytes and `.meta` back.
    An import, restore or `asset.set` whose import fails puts the destination back as it was (F090, F507).

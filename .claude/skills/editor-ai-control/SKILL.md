@@ -426,7 +426,11 @@ Afterwards `script.compile` builds the C# project when a .NET SDK is installed; 
   when `undoLabel` is not empty too (the `Persist from play (N)` entry sits above `File changes during play`).
   Check `skipped` too: a pin listed there did not land.
 - `scene.save` before `editor.quit`, or pass `{"saveChanges":true}` to `editor.quit` (it stops a play session
-  before it saves; if the save fails the editor does not quit and stays in the editing state).
+  before it saves; if the save fails the editor does not quit and stays in the editing state), or
+  `{"discard":true}` to drop the changes. `saveChanges` is refused for a scene with no file: `scene.save_as`
+  first, or discard.
+- `scene.new`, `scene.open` and `project.open` refuse a scene with unsaved changes (`INVALID_ARGS`) unless you
+  save it first or pass `"discard":true`.
 
 ## 8. Reference files
 

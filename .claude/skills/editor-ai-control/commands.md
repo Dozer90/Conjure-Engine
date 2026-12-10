@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `5d46ef779cc6b31a`
+- schemaHash: `f33dd60fa4486841`
 - commands: 123
 
 ## `asset.create_folder`
@@ -499,7 +499,8 @@ Result:
 Flags: `not_in_batch`
 
 Stops the editor process after the current frame, saving the scene first when asked (a play session is stopped
-before the save, so the edited scene is written, not the playing one).
+before the save, so the edited scene is written, not the playing one). A scene with unsaved changes is refused
+unless saveChanges or discard is true; saveChanges on a scene without a file is refused (scene.save_as first).
 
 Arguments:
 
@@ -507,6 +508,7 @@ Arguments:
 |---|---|---|---|
 | `exitCode` | `integer` | no | minimum 0 |
 | `saveChanges` | `boolean` | no | |
+| `discard` | `boolean` | no | |
 
 Result:
 
@@ -1682,13 +1684,15 @@ Flags: `not_in_batch`
 
 Opens a project: the engine restarts over it at the next frame boundary. Opening runs the project's scripts and
 native modules, so a project nobody answered for on this machine is refused with PROJECT_NOT_TRUSTED (details {path,
-state, prompt}); send project.trust first.
+state, prompt}); send project.trust first. A scene with unsaved changes is refused unless discard is true, which
+drops them.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `path` | `string` | yes | |
+| `discard` | `boolean` | no | |
 
 Result:
 
@@ -1928,7 +1932,8 @@ Result:
 
 Flags: `mutates`, `requires_project`, `editing_only`, `not_in_batch`, `no_undo`
 
-Replaces the open scene with an empty one.
+Replaces the open scene with an empty one. A scene with unsaved changes is refused unless discard is true, which
+drops them.
 
 Arguments:
 
@@ -1936,6 +1941,7 @@ Arguments:
 |---|---|---|---|
 | `name` | `string` | yes | |
 | `path` | `string` | no | |
+| `discard` | `boolean` | no | |
 
 Result:
 
@@ -1946,13 +1952,15 @@ Result:
 
 Flags: `requires_project`, `editing_only`, `not_in_batch`
 
-Loads a scene file (asset path or path relative to assets://) in place of the open one.
+Loads a scene file (asset path or path relative to assets://) in place of the open one. A scene with unsaved changes
+is refused unless discard is true, which drops them.
 
 Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `path` | `string` | yes | |
+| `discard` | `boolean` | no | |
 
 Result:
 

@@ -140,10 +140,12 @@ namespace conjure::editor::ui::project_flow {
     }
 
     core::result<void> open_project(editor_context &context, const std::filesystem::path &folder) {
+        // discard: every caller has settled the open scene first (code sweep F103). The workspace asks through its
+        // unsaved-changes prompt before it gets here, and the start screen has no scene open.
         const core::result<core::json::document> opened = support::run_command(
           context,
           "project.open",
-          core::json::object({{"path", support::utf8_from_path(folder)}})
+          core::json::object({{"path", support::utf8_from_path(folder)}, {"discard", true}})
         );
         if (opened.has_value()) {
             return core::result<void>::success();

@@ -244,6 +244,149 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.fail("scene.save") == protocol_error_code::SCENE_NOT_OPEN);
     }
 
+    TEST_CASE("regression - code sweep F103 scene.new, scene.open and project.open refuse unsaved changes unless "
+      "discard is true") {
+        // They replaced a scene with unsaved changes without a word; only scene.close asked for discard.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "second";
+        (void) editor.ok("project.create", core::json::object({{"path", other.generic_string()}, {"name", "Second"}}));
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+        (void) editor.create_entity("Unsaved");
+        REQUIRE(editor.context().scene_dirty());
+        const std::string path = editor.context().scene_path();
+        const usize entries = editor.context().undo().size();
+
+        const std::array<std::pair<std::string_view, core::json::document>, 3> requests = {{
+            {"scene.new", core::json::object({{"name", "fresh"}})},
+            {"scene.open", core::json::object({{"path", "scenes/test"}})},
+            {"project.open", core::json::object({{"path", other.generic_string()}})},
+        }};
+        for (const auto &[command, args] : requests) {
+            CAPTURE(command);
+            core::json::document refusedArgs = core::json::document::from_value(args.root());
+            const protocol_response refused = editor.send(command, std::move(refusedArgs));
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorMessage == "the scene has unsaved changes: save it or pass discard: true");
+            core::json::document keptArgs = core::json::document::from_value(args.root());
+            keptArgs.set("discard", false);
+            CHECK(editor.fail(command, std::move(keptArgs)) == protocol_error_code::INVALID_ARGS);
+            // Nothing changed: the same scene, its change and its history, and no restart waiting.
+            CHECK(editor.context().scene_dirty());
+            CHECK(editor.context().scene_path() == path);
+            (void) editor.ok("entity.get", core::json::object({{"entity", "Unsaved"}}));
+            CHECK(editor.context().undo().size() == entries);
+            CHECK_FALSE(editor.application().has_pending_project_open());
+        }
+
+        // A request that cannot succeed anyway answers its own error first.
+        CHECK(editor.fail(
+          "scene.open",
+          core::json::object({{"path", "scenes/absent"}})
+        ) == protocol_error_code::PATH_NOT_FOUND);
+        CHECK(editor.fail(
+          "project.open",
+          core::json::object({{"path", (other / "nowhere").generic_string()}})
+        ) == protocol_error_code::PATH_NOT_FOUND);
+
+        // discard: true drops the change.
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test"}, {"discard", true}}));
+        CHECK(editor.context().scene_path() == "assets://scenes/test.scene.json");
+        CHECK_FALSE(editor.context().scene_dirty());
+        (void) editor.create_entity("Unsaved again");
+        (void) editor.ok("scene.new", core::json::object({{"name", "fresh"}, {"discard", true}}));
+        CHECK(editor.scene().world().entity_count() == 0);
+        (void) editor.create_entity("Unsaved in the new scene");
+        CHECK(editor.ok(
+          "project.open",
+          core::json::object({{"path", other.generic_string()}, {"discard", true}})
+        ).root()["pending"].as_bool());
+        editor.pump(1);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "Second");
+    }
+
+    TEST_CASE("regression - code sweep F103 a scene with no unsaved changes is replaced without discard, a fresh "
+      "untitled one included") {
+        // build_grid_sweeper.json and every command file that starts with scene.new on a fresh editor rely on it.
+        {
+            // One editor at a time: a process holds one window.
+            editor_test::headless_editor_options options = {};
+            options.withScene = false;
+            editor_test::headless_editor bare(options);
+            CHECK_FALSE(bare.context().has_scene());
+            (void) bare.ok("scene.new", core::json::object({{"name", "first"}}));
+            CHECK_FALSE(bare.context().scene_dirty());
+            // The untitled scene scene.new made, untouched, is clean too.
+            (void) bare.ok("scene.new", core::json::object({{"name", "second"}}));
+            CHECK(bare.ok("scene.info").root()["name"].as_string() == "second");
+        }
+        editor_test::headless_editor editor = {};
+        REQUIRE(editor.context().has_scene());
+        CHECK_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("scene.new", core::json::object({{"name", "fresh"}}));
+        (void) editor.create_entity("Saved");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/saved"}}));
+        CHECK_FALSE(editor.context().scene_dirty());
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/saved"}}));
+        CHECK(editor.scene().world().entity_count() == 1);
+        (void) editor.ok("scene.close");
+        CHECK_FALSE(editor.context().has_scene());
+        (void) editor.ok("scene.new", core::json::object({{"name", "after close"}}));
+    }
+
+    TEST_CASE("regression - code sweep F103 editor.quit refuses unsaved changes unless saveChanges or discard is "
+      "true") {
+        // editor.quit dropped unsaved changes without a word, and with saveChanges on a scene without a file it
+        // skipped the save and quit all the same.
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Unsaved");
+        REQUIRE(editor.context().scene_dirty());
+        const protocol_response refused = editor.send("editor.quit", core::json::object({{"exitCode", 4}}));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage.find("unsaved changes") != std::string::npos);
+        CHECK(refused.errorMessage.find("discard: true") != std::string::npos);
+        CHECK_FALSE(editor.application().is_quit_requested());
+        CHECK(editor.context().scene_dirty());
+
+        SUBCASE("saveChanges on a scene without a file is refused and the editor keeps running") {
+            (void) editor.ok("scene.new", core::json::object({{"name", "untitled"}, {"discard", true}}));
+            (void) editor.create_entity("Nowhere to go");
+            REQUIRE(editor.context().scene_path().empty());
+            const protocol_response noFile = editor.send(
+              "editor.quit",
+              core::json::object({{"saveChanges", true}, {"discard", true}})
+            );
+            CHECK_FALSE(noFile.ok);
+            CHECK(noFile.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(noFile.errorMessage.find("scene.save_as") != std::string::npos);
+            CHECK_FALSE(editor.application().is_quit_requested());
+            CHECK(editor.context().scene_dirty());
+            // Without saveChanges, discard drops the change and quits.
+            (void) editor.ok("editor.quit", core::json::object({{"discard", true}}));
+            CHECK(editor.application().is_quit_requested());
+        }
+        SUBCASE("discard drops the change and quits with the exit code") {
+            CHECK(editor.ok(
+              "editor.quit",
+              core::json::object({{"exitCode", 4}, {"discard", true}})
+            ).root()["exitCode"].as_i64() == 4);
+            CHECK(editor.application().is_quit_requested());
+            CHECK(editor.application().exit_code() == 4);
+            // Nothing was written: the scene had no file, and has none.
+            CHECK_FALSE(std::filesystem::exists(editor_test::test_scene_file(editor)));
+        }
+        SUBCASE("saveChanges saves the change and quits") {
+            (void) editor.ok("editor.quit", core::json::object({{"saveChanges", true}}));
+            CHECK(editor.application().is_quit_requested());
+            CHECK(editor_test::read_text_file(editor_test::test_scene_file(editor)).find("Unsaved") !=
+              std::string::npos);
+        }
+    }
+
     TEST_CASE("scene.info - name, path, entity count and dirty flag") {
         editor_test::headless_editor editor = {};
         (void) editor.create_entity("a");
@@ -409,9 +552,11 @@ TEST_SUITE("editor/commands_scene_project") {
         const std::filesystem::path other = editor.project_directory() / "second";
         (void) editor.ok("project.create", core::json::object({{"path", other.generic_string()}, {"name", "Second"}}));
         (void) editor.create_entity("gone after the switch");
+        // The change is dropped on purpose: since code sweep F103 (the owner's 'prompt' ruling) a dirty scene needs
+        // discard: true.
         const core::json::document opened = editor.ok(
           "project.open",
-          core::json::object({{"path", other.generic_string()}})
+          core::json::object({{"path", other.generic_string()}, {"discard", true}})
         );
         CHECK(opened.root()["pending"].as_bool());
         CHECK(editor.application().has_pending_project_open());

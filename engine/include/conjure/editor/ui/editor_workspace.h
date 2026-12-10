@@ -18,6 +18,7 @@
 #include "conjure/core/types.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -54,7 +55,9 @@
 //
 // The global shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+S, F5, Shift+F5) are handled here, so they work whichever panels are open;
 // they wait while one of the workspace's dialogs is up. Opening a project, opening a scene, New scene, Quit and
-// closing the window (request_close) ask first while the scene has unsaved changes (Save, Discard, Cancel). Every
+// closing the window (request_close) ask first while the scene has unsaved changes (Save, Discard, Cancel): "The scene
+// '<path>' has unsaved changes. Do you wish to save before <action>?", where <action> names what asked ("quitting",
+// "loading the new scene", "creating a new scene", "opening another project", "creating a new project"). Every
 // action goes through the command dispatcher as the UI client (client 0); only UI state (which panels are open, the
 // layout, the gizmo tools) is written directly. Main thread only.
 //
@@ -142,19 +145,24 @@ namespace conjure::editor::ui {
             };
 
             /// <summary>
-            /// An action that replaces the open scene or ends the session, held while the unsaved-changes prompt asks.
+            /// What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held
+            /// while the prompt asks. The prompt's question ends with the trigger's own phrase (unsaved_prompt_action,
+            /// the owner's ruling of 2026-12-10), whose switch has no default: a trigger added without a phrase does
+            /// not compile (-Wswitch, an error with warnings as errors).
             /// </summary>
             enum class pending_kind : u8 {
-                NONE = 0,
-                OPEN_PROJECT,
-                CREATE_PROJECT,
-                OPEN_SCENE,
-                NEW_SCENE,
-                QUIT
+                OPEN_PROJECT = 0,   // File > Open project, File > Recent projects, the trust question's Trust and open
+                CREATE_PROJECT,     // File > New project
+                OPEN_SCENE,         // File > Open scene, a scene opened from the Assets panel
+                NEW_SCENE,          // File > New scene
+                QUIT                // File > Quit, closing the window (request_close)
             };
 
-            struct pending_action {
-                pending_kind kind = pending_kind::NONE;
+            struct CONJURE_API pending_action {
+                explicit pending_action(pending_kind trigger);
+
+                pending_kind kind;                      // no default: an action is held only with the trigger the
+                                                        // prompt names, which the constructor takes
                 std::string path = "";                  // project folder (UTF-8) or scene path
                 std::string name = "";                  // CREATE_PROJECT: the project's name
             };
@@ -202,7 +210,7 @@ namespace conjure::editor::ui {
             toolbar_panel mToolbar = {};
             status_bar mStatusBar = {};
             start_screen mStartScreen = {};
-            pending_action mPending = {};
+            std::optional<pending_action> mPending = std::nullopt;  // what the unsaved-changes prompt holds
             std::vector<std::string> mSceneList = {};   // project.list_scenes, read when Open scene opens
             std::vector<std::string> mPanelsToHide = {};    // the Window menu's hides, done once the panels drew
             // Compile scripts' script.compile, whose answer arrives frames later; made by the first Compile scripts.
@@ -506,9 +514,10 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// File > Open project and Recent projects: checks the folder (project_flow: a project's folder or its
-            /// project.json), then sends project.open, or first asks while the scene has unsaved changes. The check's
-            /// error (INVALID_ARGUMENT, NOT_FOUND, with a sentence for the user), INVALID_STATE while playing or
-            /// paused, or the command's error.
+            /// project.json), then sends project.open, or first asks while the scene has unsaved changes. An untrusted
+            /// project is then asked about (trust_prompt), and its Trust and open goes through the unsaved-changes
+            /// prompt again (answer_trust_prompt). The check's error (INVALID_ARGUMENT, NOT_FOUND, with a sentence for
+            /// the user), INVALID_STATE while playing or paused, or the command's error.
             /// </summary>
             [[nodiscard]] core::result<void> request_open_project(editor_context &context, std::string_view folder);
 
@@ -559,7 +568,7 @@ namespace conjure::editor::ui {
             /// True while the unsaved-changes prompt holds an action.
             /// </summary>
             [[nodiscard]] bool unsaved_prompt_pending() const noexcept {
-                return mPending.kind != pending_kind::NONE;
+                return mPending.has_value();
             }
 
             /// <summary>
@@ -599,13 +608,17 @@ namespace conjure::editor::ui {
             /// and then opened through project.open, the same two requests a protocol client sends: true when
             /// both were accepted. A project.trust that fails leaves the question open and its error in
             /// trust_prompt_error(); a project.open that fails afterwards (playing, say) is logged like any
-            /// menu command, and the project stays trusted. Without 'trust' ("Don't open") the question is
-            /// closed, nothing is recorded and the editor stays as it is: true.
+            /// menu command, and the project stays trusted. While editing, the open goes through the
+            /// unsaved-changes prompt as File > Open project does (code sweep F103). With 'trust' while the
+            /// unsaved-changes prompt or Save scene as holds an action (a Quit, say), nothing is recorded, the
+            /// question stays up and trust_prompt_error() asks for that answer first: false. Without 'trust'
+            /// ("Don't open") the question is closed, nothing is recorded and the editor stays as it is: true.
             /// </summary>
             bool answer_trust_prompt(editor_context &context, bool trust);
 
             /// <summary>
-            /// The error of the last "Trust and open" whose project.trust failed ("" otherwise).
+            /// The error of the last "Trust and open" whose project.trust failed, or that was refused while the
+            /// unsaved-changes prompt or Save scene as held an action ("" otherwise).
             /// </summary>
             [[nodiscard]] const std::string &trust_prompt_error() const noexcept {
                 return mTrustPromptError;
@@ -663,6 +676,7 @@ namespace conjure::editor::ui {
             [[nodiscard]] bool draw_dialog_body(editor_context &context, dialog_kind kind);
             [[nodiscard]] core::result<void> guard_scene(editor_context &context, pending_action action);
             [[nodiscard]] core::result<void> perform(editor_context &context, const pending_action &action);
+            [[nodiscard]] static std::string_view unsaved_prompt_action(pending_kind trigger) noexcept;
 
             // editor_workspace_script_menus.cpp
             void draw_script_items(editor_context &context);

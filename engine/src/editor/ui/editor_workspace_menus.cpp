@@ -7,6 +7,7 @@
 
 #include "conjure/editor/kit/kit.h"
 #include "conjure/editor/play_controller.h"
+#include "conjure/editor/project_trust.h"
 #include "conjure/editor/protocol/protocol_server.h"
 #include "conjure/editor/selection_set.h"
 #include "conjure/editor/ui/panels/asset_browser_panel.h"
@@ -14,6 +15,7 @@
 #include "conjure/editor/undo_stack.h"
 #include "conjure/editor/user_settings.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/error.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/string_utils.h"
@@ -107,11 +109,13 @@ namespace conjure::editor::ui {
             const char *argsJson = "{}";
         };
 
-        constexpr menu_command NEW_SCENE_ITEM = {"scene.new", R"({"name":"Untitled"})"};
+        // New scene and Quit run once the unsaved-changes prompt has been answered (guard_scene, perform), so they
+        // carry discard: the user chose Discard there, or saved, and the commands refuse a dirty scene without it.
+        constexpr menu_command NEW_SCENE_ITEM = {"scene.new", R"({"name":"Untitled","discard":true})"};
         constexpr menu_command SAVE_SCENE_ITEM = {"scene.save", "{}"};
         constexpr menu_command SAVE_PROJECT_ITEM = {"project.save", "{}"};
         constexpr menu_command LIST_SCENES_ITEM = {"project.list_scenes", "{}"};
-        constexpr menu_command QUIT_ITEM = {"editor.quit", "{}"};
+        constexpr menu_command QUIT_ITEM = {"editor.quit", R"({"discard":true})"};
         constexpr menu_command UNDO_ITEM = {"history.undo", "{}"};
         constexpr menu_command REDO_ITEM = {"history.redo", "{}"};
         constexpr menu_command CREATE_ENTITY_ITEM = {"entity.create", R"({"name":"Entity"})"};
@@ -390,9 +394,9 @@ namespace conjure::editor::ui {
         mSaveAsPending = false;
         mSaveAsOpenRequested = false;
         // The unsaved-changes prompt sent the user here first: what it held follows the save.
-        if (mPending.kind != pending_kind::NONE) {
-            const pending_action action = std::exchange(mPending, pending_action{});
-            const core::result<void> done = perform(context, action);
+        if (mPending.has_value()) {
+            const std::optional<pending_action> action = std::exchange(mPending, std::nullopt);
+            const core::result<void> done = perform(context, *action);
             if (!done.has_value()) {
                 show_message(done.get_error().message());
             }
@@ -412,8 +416,14 @@ namespace conjure::editor::ui {
         if (!context.play().is_editing()) {
             return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you open another project.");
         }
-        pending_action action = {};
-        action.kind = pending_kind::OPEN_PROJECT;
+        // A project nobody answered for is asked about first (D27), where the window can ask: Trust and open then
+        // goes through the unsaved-changes prompt (answer_trust_prompt), so each question is asked once.
+        const project_trust *trust = context.trust();
+        if (context.trust_prompt_enabled() && trust != nullptr && !trust->is_trusted(resolved.value()) &&
+            context.raise_trust_prompt(resolved.value())) {
+            return core::result<void>::success();
+        }
+        pending_action action(pending_kind::OPEN_PROJECT);
         action.path = support::utf8_from_path(resolved.value());
         return guard_scene(context, std::move(action));
     }
@@ -430,8 +440,7 @@ namespace conjure::editor::ui {
         if (!context.play().is_editing()) {
             return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you make another project.");
         }
-        pending_action action = {};
-        action.kind = pending_kind::CREATE_PROJECT;
+        pending_action action(pending_kind::CREATE_PROJECT);
         action.path = support::utf8_from_path(resolved.value());
         action.name = std::string(core::str::trim(name));
         return guard_scene(context, std::move(action));
@@ -445,8 +454,7 @@ namespace conjure::editor::ui {
         if (!context.play().is_editing()) {
             return core::make_error(core::error_code::INVALID_STATE, "Stop playing before you open another scene.");
         }
-        pending_action action = {};
-        action.kind = pending_kind::OPEN_SCENE;
+        pending_action action(pending_kind::OPEN_SCENE);
         action.path = std::string(trimmed);
         return guard_scene(context, std::move(action));
     }
@@ -471,25 +479,21 @@ namespace conjure::editor::ui {
         if (!context.has_project() || !context.play().is_editing()) {
             return;
         }
-        pending_action action = {};
-        action.kind = pending_kind::NEW_SCENE;
-        const core::result<void> done = guard_scene(context, std::move(action));
+        const core::result<void> done = guard_scene(context, pending_action(pending_kind::NEW_SCENE));
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
     }
 
     void editor_workspace::request_quit(editor_context &context) {
-        pending_action action = {};
-        action.kind = pending_kind::QUIT;
-        const core::result<void> done = guard_scene(context, std::move(action));
+        const core::result<void> done = guard_scene(context, pending_action(pending_kind::QUIT));
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
     }
 
     bool editor_workspace::request_close(editor_context &context) {
-        if (mPending.kind != pending_kind::NONE || mSaveAsPending) {
+        if (mPending.has_value() || mSaveAsPending) {
             // A question is up already: the user answers it first.
             return true;
         }
@@ -501,11 +505,11 @@ namespace conjure::editor::ui {
     }
 
     core::result<void> editor_workspace::resolve_unsaved_prompt(editor_context &context, unsaved_choice choice) {
-        if (mPending.kind == pending_kind::NONE) {
+        if (!mPending.has_value()) {
             return core::make_error(core::error_code::INVALID_STATE, "no unsaved-changes prompt is waiting");
         }
         if (choice == unsaved_choice::CANCEL) {
-            mPending = {};
+            mPending.reset();
             if (mDialog == dialog_kind::UNSAVED_CHANGES) {
                 mDialog = dialog_kind::NONE;
             }
@@ -542,11 +546,11 @@ namespace conjure::editor::ui {
                 return saved;
             }
         }
-        const pending_action action = std::exchange(mPending, pending_action{});
+        const std::optional<pending_action> action = std::exchange(mPending, std::nullopt);
         if (mDialog == dialog_kind::UNSAVED_CHANGES) {
             mDialog = dialog_kind::NONE;
         }
-        const core::result<void> done = perform(context, action);
+        const core::result<void> done = perform(context, *action);
         if (!done.has_value()) {
             show_message(done.get_error().message());
         }
@@ -569,15 +573,38 @@ namespace conjure::editor::ui {
             case pending_kind::CREATE_PROJECT:
                 return project_flow::create_project(context, support::path_from_utf8(action.path), action.name);
             case pending_kind::OPEN_SCENE:
-                return support::run_status(context, "scene.open", core::json::object({{"path", action.path}}));
+                // After the unsaved-changes prompt (guard_scene): the user saved or chose Discard.
+                return support::run_status(
+                  context,
+                  "scene.open",
+                  core::json::object({{"path", action.path}, {"discard", true}})
+                );
             case pending_kind::NEW_SCENE:
                 return run_menu_item(context, NEW_SCENE_ITEM);
             case pending_kind::QUIT:
                 return run_menu_item(context, QUIT_ITEM);
-            case pending_kind::NONE:
-                break;
         }
         return core::result<void>::success();
+    }
+
+    editor_workspace::pending_action::pending_action(pending_kind trigger) : kind(trigger) {}
+
+    std::string_view editor_workspace::unsaved_prompt_action(pending_kind trigger) noexcept {
+        // The owner's ruling of 2026-12-10: the question ends with what the person asked for, a lower-case gerund
+        // phrase per trigger. No default and no fallback: a trigger added without its phrase does not compile.
+        switch (trigger) {
+            case pending_kind::OPEN_PROJECT:
+                return "opening another project";
+            case pending_kind::CREATE_PROJECT:
+                return "creating a new project";
+            case pending_kind::OPEN_SCENE:
+                return "loading the new scene";
+            case pending_kind::NEW_SCENE:
+                return "creating a new scene";
+            case pending_kind::QUIT:
+                return "quitting";
+        }
+        CONJURE_UNREACHABLE();
     }
 
     /*===========================================================================*/
@@ -633,7 +660,7 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(SAVE_AS_DIALOG.key)) {
             // Closed by ImGui itself: an action the unsaved-changes prompt held for this save goes with it.
             if (mSaveAsPending) {
-                mPending = {};
+                mPending.reset();
             }
             mSaveAsPending = false;
             return;
@@ -646,7 +673,7 @@ namespace conjure::editor::ui {
         // the unsaved-changes prompt held for this save goes with it, rather than follow some later save.
         if (!mSaveAsPending || !context.has_scene()) {
             if (mSaveAsPending) {
-                mPending = {};
+                mPending.reset();
             }
             mSaveAsPending = false;
             dialog.close();
@@ -666,7 +693,7 @@ namespace conjure::editor::ui {
             case kit::dialog_choice::CANCEL:
                 // Cancelling the save also cancels what the unsaved-changes prompt held for it.
                 mSaveAsPending = false;
-                mPending = {};
+                mPending.reset();
                 dialog.close();
                 break;
             case kit::dialog_choice::ALTERNATIVE:
@@ -1002,7 +1029,7 @@ namespace conjure::editor::ui {
         if (!kit::is_popup_open(key)) {
             // Closed by ImGui itself: whatever the prompt held is dropped with it.
             if (drawn == dialog_kind::UNSAVED_CHANGES) {
-                mPending = {};
+                mPending.reset();
             }
             mDialog = dialog_kind::NONE;
             return;
@@ -1164,13 +1191,20 @@ namespace conjure::editor::ui {
                 close = draw_create_prefab_dialog(context, dialog, appearing);
                 break;
             case dialog_kind::UNSAVED_CHANGES: {
+                if (!mPending.has_value()) {
+                    // The prompt opens with its action and goes with it: with nothing held there is nothing to ask.
+                    close = true;
+                    break;
+                }
                 std::string_view scene = without_assets_scheme(context.scene_path());
                 if (scene.empty()) {
                     scene = context.has_scene() ? context.scene().name() : std::string_view();
                 }
+                // The owner's wording (2026-12-10), ending with what the person asked for.
                 const std::string question = std::format(
-                  "The scene '{}' has unsaved changes. Save them before you go on?",
-                  scene.empty() ? std::string_view("Untitled") : scene
+                  "The scene '{}' has unsaved changes. Do you wish to save before {}?",
+                  scene.empty() ? std::string_view("Untitled") : scene,
+                  unsaved_prompt_action(mPending->kind)
                 );
                 support::paragraph(question, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
                 support::problem_line(mDialogProblem);

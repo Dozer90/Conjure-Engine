@@ -38,7 +38,9 @@ namespace conjure::editor::ui::project_flow {
     /// Success too, with nothing opened yet, when the project is refused as untrusted while the window asks about it
     /// (PROJECT_NOT_TRUSTED and editor_context::trust_prompt names the folder, D27): the trust question is the answer,
     /// and Trust and open completes the open. The command's error otherwise (WRONG_PLAY_STATE while playing,
-    /// NOT_AVAILABLE without a host, PROJECT_NOT_TRUSTED where nobody can be asked).
+    /// NOT_AVAILABLE without a host, PROJECT_NOT_TRUSTED where nobody can be asked). It sends discard: true, because
+    /// every caller settles the open scene first (the workspace's unsaved-changes prompt, or the start screen, where
+    /// no scene is open; code sweep F103).
     /// </summary>
     [[nodiscard]] core::result<void> open_project(editor_context &context, const std::filesystem::path &folder);
 

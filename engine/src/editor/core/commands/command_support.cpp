@@ -565,6 +565,17 @@ namespace conjure::editor::support {
 
     /*===========================================================================*/
     /*===========================================================================*/
+    // The open scene
+
+    core::result<void> require_clean_or_discard(const editor_context &context, const core::json::value &args) {
+        if (!context.has_scene() || !context.scene_dirty() || bool_or(args, "discard", false)) {
+            return core::result<void>::success();
+        }
+        return invalid_args("the scene has unsaved changes: save it or pass discard: true");
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
     // Assets
 
     core::result<std::string> contained_relative_path(std::string_view text, const assets::asset_path_parts &parts) {

@@ -57,16 +57,15 @@ The workspace&#x27;s modal dialogs; one is up at a time (Save scene as has its o
 
 ```cpp
 enum class pending_kind : u8 {
-    NONE = 0,
-    OPEN_PROJECT,
-    CREATE_PROJECT,
-    OPEN_SCENE,
-    NEW_SCENE,
-    QUIT
+    OPEN_PROJECT = 0,   // File > Open project, File > Recent projects, the trust question's Trust and open
+    CREATE_PROJECT,     // File > New project
+    OPEN_SCENE,         // File > Open scene, a scene opened from the Assets panel
+    NEW_SCENE,          // File > New scene
+    QUIT                // File > Quit, closing the window (request_close)
 };
 ```
 
-An action that replaces the open scene or ends the session, held while the unsaved-changes prompt asks.
+What raises the unsaved-changes prompt: an action that replaces the open scene or ends the session, held while the prompt asks. The prompt&#x27;s question ends with the trigger&#x27;s own phrase (<code>unsaved_prompt_action</code>, the owner&#x27;s ruling of 2026-12-10), whose switch has no default: a trigger added without a phrase does not compile (-Wswitch, an error with warnings as errors).
 
 ### `ui::unsaved_choice` {#symbol-ui-unsaved-choice}
 

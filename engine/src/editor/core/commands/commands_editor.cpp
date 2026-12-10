@@ -277,6 +277,20 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const u32 exitCode, u32_or(invocation.args, "exitCode", 0));
             const bool save = bool_or(invocation.args, "saveChanges", false);
+            const bool unsaved = context.has_scene() && context.scene_dirty();
+            // Unsaved changes are never dropped without being asked to (code sweep F103): saveChanges keeps them,
+            // discard drops them, and a scene with no file cannot be kept here.
+            if (unsaved && save && context.scene_path().empty()) {
+                return invalid_args(
+                  "the scene has unsaved changes and no file to save them to: scene.save_as first, or pass discard: "
+                  "true instead of saveChanges"
+                );
+            }
+            if (unsaved && !save && !bool_or(invocation.args, "discard", false)) {
+                return invalid_args(
+                  "the scene has unsaved changes: pass saveChanges: true to save them first, or discard: true"
+                );
+            }
             if (save && context.has_scene() && !context.scene_path().empty()) {
                 if (!context.play().is_editing()) {
                     // scene.save is an editing-state command (D21): the scene to keep is the edited one, which
@@ -401,9 +415,11 @@ namespace conjure::editor::support {
           make_command(
             "editor.quit",
             "Stops the editor process after the current frame, saving the scene first when asked (a play session is "
-            "stopped before the save, so the edited scene is written, not the playing one).",
+            "stopped before the save, so the edited scene is written, not the playing one). A scene with unsaved "
+            "changes is refused unless saveChanges or discard is true; saveChanges on a scene without a file is "
+            "refused (scene.save_as first).",
             R"({"type":"object","properties":{"exitCode":{"type":"integer","minimum":0},)"
-            R"("saveChanges":{"type":"boolean"}}})",
+            R"("saveChanges":{"type":"boolean"},"discard":{"type":"boolean"}}})",
             R"({"type":"object","properties":{"exitCode":{"type":"integer"}}})",
             command_flags::NOT_IN_BATCH,
             &editor_quit

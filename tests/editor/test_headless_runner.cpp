@@ -222,7 +222,8 @@ TEST_SUITE("editor/headless_runner") {
         {
             editor_test::headless_editor editor = {};
             const core::result<std::vector<protocol_request>> requests = headless_runner::parse_command_file(
-              R"([{"cmd":"entity.create","args":{"name":"a"}},{"cmd":"editor.quit","args":{"exitCode":7}},)"
+              R"([{"cmd":"entity.create","args":{"name":"a"}},)"
+              R"({"cmd":"editor.quit","args":{"exitCode":7,"discard":true}},)"
               R"({"cmd":"entity.create","args":{"name":"c"}}])"
             );
             CONJURE_REQUIRE_OK(requests);

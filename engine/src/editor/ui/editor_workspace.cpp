@@ -376,6 +376,12 @@ namespace conjure::editor::ui {
             mTrustPromptError.clear();
             return true;
         }
+        if (mPending.has_value() || mSaveAsPending) {
+            // The unsaved-changes prompt (or Save scene as) holds another action, such as a Quit: the open would
+            // take its place and drop it without a word. Nothing is recorded; the trust question stays up.
+            mTrustPromptError = "Answer the question about the open scene first, or choose Don't open.";
+            return false;
+        }
         const std::string path = support::utf8_from_path(*context.trust_prompt());
         const core::result<core::json::document> trusted = support::run_command(
           context,
@@ -389,7 +395,14 @@ namespace conjure::editor::ui {
         // project.trust closed the question. The open is a command like any other: a refusal (the editor is
         // playing) is logged, and the answer that was given stands.
         mTrustPromptError.clear();
-        return support::run_command(context, "project.open", core::json::object({{"path", path}})).has_value();
+        if (!context.play().is_editing()) {
+            return support::run_command(context, "project.open", core::json::object({{"path", path}})).has_value();
+        }
+        // While editing it goes through the unsaved-changes prompt, as File > Open project does (code sweep F103): a
+        // scene with unsaved changes is asked about first and the open follows the answer.
+        pending_action action(pending_kind::OPEN_PROJECT);
+        action.path = path;
+        return guard_scene(context, std::move(action)).has_value();
     }
 
     /*===========================================================================*/

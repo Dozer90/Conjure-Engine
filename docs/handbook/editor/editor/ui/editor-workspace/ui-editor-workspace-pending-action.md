@@ -17,12 +17,20 @@ kind: struct
 ## Syntax
 
 ```cpp
-struct pending_action
+struct CONJURE_API pending_action
 ```
 
 
 
+## Constructors
 
+<table class="member-table">
+<thead><tr><th>Access</th><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>public</td><td><code class="signature"><span class="k">explicit</span> pending_action(
+    <a href="../editor-workspace.html#symbol-ui-editor-workspace-pending-kind">pending_kind</a> trigger);</code></td><td></td></tr>
+</tbody>
+</table>
 
 
 
@@ -31,7 +39,7 @@ struct pending_action
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
-<tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-pending-kind">pending_kind</a></code></td><td><code class="signature">pending_<wbr>kind::<wbr>NONE</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">kind</code></td><td><code class="signature"><a href="../editor-workspace.html#symbol-ui-editor-workspace-pending-kind">pending_kind</a></code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">name</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">path</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 </tbody>

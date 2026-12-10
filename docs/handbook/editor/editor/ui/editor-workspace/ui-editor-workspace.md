@@ -77,7 +77,7 @@ class CONJURE_API editor_workspace
 <tr><td>private</td><td><code class="signature">m<wbr>Panels<wbr>To<wbr>Hide</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Panel<wbr>To<wbr>Front</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPanelToShow</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature"><a href="ui-editor-workspace-pending-action.html">pending_action</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPending</code></td><td><code class="signature">std::<wbr>optional&lt;<wbr><a href="ui-editor-workspace-pending-action.html">pending_<wbr>action</a>&gt;</code></td><td><code class="signature">std::nullopt</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinsAdopted</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPinsSeen</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Prefab<wbr>Message<wbr>Waiting</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
@@ -124,7 +124,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <span class="k">bool</span> trust);</code></pre></div>
 
-<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
+<p>Answers the question the context&#x27;s <code>trust_prompt()</code> asks; <code>false</code>, and nothing happens, when it asks none. With <code>trust</code> (the &quot;Trust and open&quot; button) the project is trusted through <code>project.trust</code> and then opened through <code>project.open</code>, the same two requests a protocol client sends: <code>true</code> when both were accepted. A <code>project.trust</code> that fails leaves the question open and its error in <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code>; a <code>project.open</code> that fails afterwards (playing, say) is logged like any menu command, and the project stays trusted. While editing, the open goes through the unsaved-changes prompt as File &gt; Open project does. With <code>trust</code> while the unsaved-changes prompt or Save scene as holds an action (a Quit, say), nothing is recorded, the question stays up and <code><a href="#function-trust-prompt-error-1">trust_prompt_error</a>()</code> asks for that answer first: <code>false</code>. Without <code>trust</code> (&quot;Don&#x27;t open&quot;) the question is closed, nothing is recorded and the editor stays as it is: <code>true</code>.</p>
 
 #### `bring_forward` {#function-bring-forward}
 
@@ -282,7 +282,7 @@ class CONJURE_API editor_workspace
     <a href="../../editor-context/editor-context.html">editor_context</a> &amp;context,
     std::string_view folder);</code></pre></div>
 
-<p>File &gt; Open project and Recent projects: checks the folder (<code>project_flow</code>: a project&#x27;s folder or its <code>project.json</code>), then sends <code>project.open</code>, or first asks while the scene has unsaved changes. The check&#x27;s error (<code>INVALID_ARGUMENT</code>, <code>NOT_FOUND</code>, with a sentence for the user), <code>INVALID_STATE</code> while playing or paused, or the command&#x27;s error.</p>
+<p>File &gt; Open project and Recent projects: checks the folder (<code>project_flow</code>: a project&#x27;s folder or its <code>project.json</code>), then sends <code>project.open</code>, or first asks while the scene has unsaved changes. An untrusted project is then asked about (<code>trust_prompt</code>), and its Trust and open goes through the unsaved-changes prompt again (<code>answer_trust_prompt</code>). The check&#x27;s error (<code>INVALID_ARGUMENT</code>, <code>NOT_FOUND</code>, with a sentence for the user), <code>INVALID_STATE</code> while playing or paused, or the command&#x27;s error.</p>
 
 #### `request_open_scene` {#function-request-open-scene}
 
@@ -404,7 +404,7 @@ class CONJURE_API editor_workspace
 
 <div class="function-declaration" id="function-trust-prompt-error-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::string &amp;trust_prompt_error() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The error of the last &quot;Trust and open&quot; whose <code>project.trust</code> failed (&quot;&quot; otherwise).</p>
+<p>The error of the last &quot;Trust and open&quot; whose <code>project.trust</code> failed, or that was refused while the unsaved-changes prompt or Save scene as held an action (&quot;&quot; otherwise).</p>
 
 #### `unsaved_prompt_pending` {#function-unsaved-prompt-pending}
 
@@ -690,6 +690,11 @@ class CONJURE_API editor_workspace
 #### `track_open_states` {#function-track-open-states}
 
 <div class="function-declaration" id="function-track-open-states-1"><pre><code><span class="k">void</span> track_open_states();</code></pre></div>
+
+#### `unsaved_prompt_action` {#function-unsaved-prompt-action}
+
+<div class="function-declaration" id="function-unsaved-prompt-action-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> std::string_view unsaved_prompt_action(
+    <a href="../editor-workspace.html#symbol-ui-editor-workspace-pending-kind">pending_kind</a> trigger) <span class="k">noexcept</span>;</code></pre></div>
 
 <!-- doc-content:notes:start -->
 

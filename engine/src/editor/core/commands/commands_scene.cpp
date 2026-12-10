@@ -79,6 +79,7 @@ namespace conjure::editor::support {
             if (path.empty() && !core::str::trim(pathText).empty()) {
                 return not_a_scene_path(pathText);
             }
+            CONJURE_TRY(require_clean_or_discard(context, invocation.args));
             context.scene_manager().unload_all();
             context.scene().set_name(name);
             context.undo().clear();
@@ -103,6 +104,7 @@ namespace conjure::editor::support {
                 // file system, so a scene the database has not registered yet opens too.
                 return path_not_found(std::format("no scene file at '{}'", path));
             }
+            CONJURE_TRY(require_clean_or_discard(context, invocation.args));
             const core::result<scene::scene_id> loaded =
               context.scene_manager().load_file(context.filesystem(), path, scene::load_mode::REPLACE);
             if (!loaded.has_value()) {
@@ -180,10 +182,7 @@ namespace conjure::editor::support {
             if (!context.has_scene()) {
                 return core::make_error(protocol_error_code::SCENE_NOT_OPEN, "no scene is open");
             }
-            const bool discard = bool_or(invocation.args, "discard", false);
-            if (context.scene_dirty() && !discard) {
-                return invalid_args("the scene has unsaved changes: save it or pass discard: true");
-            }
+            CONJURE_TRY(require_clean_or_discard(context, invocation.args));
             context.scene_manager().unload_all();
             context.undo().clear();
             context.selection().clear();
@@ -382,8 +381,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.new",
-            "Replaces the open scene with an empty one.",
-            R"({"type":"object","properties":{"name":{"type":"string"},"path":{"type":"string"}},"required":["name"]})",
+            "Replaces the open scene with an empty one. A scene with unsaved changes is refused unless discard is "
+            "true, which drops them.",
+            R"({"type":"object","properties":{"name":{"type":"string"},"path":{"type":"string"},)"
+            R"("discard":{"type":"boolean"}},"required":["name"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"name":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::REQUIRES_PROJECT |
               command_flags::EDITING_ONLY |
@@ -395,8 +396,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.open",
-            "Loads a scene file (asset path or path relative to assets://) in place of the open one.",
-            R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
+            "Loads a scene file (asset path or path relative to assets://) in place of the open one. A scene with "
+            "unsaved changes is refused unless discard is true, which drops them.",
+            R"({"type":"object","properties":{"path":{"type":"string"},"discard":{"type":"boolean"}},)"
+            R"("required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"},"entityCount":{"type":"integer"}}})",
             command_flags::REQUIRES_PROJECT | command_flags::EDITING_ONLY | command_flags::NOT_IN_BATCH,
             &scene_open

@@ -721,7 +721,8 @@ TEST_SUITE("editor/commands_asset_prefab") {
         bool rootRemains = true;
 
         SUBCASE("the scene was replaced") {
-            (void) editor.ok("scene.new", core::json::object({{"name", "other"}}));
+            // discard: the change is dropped on purpose (code sweep F103: a dirty scene needs it).
+            (void) editor.ok("scene.new", core::json::object({{"name", "other"}, {"discard", true}}));
             rootRemains = false;
         }
         SUBCASE("the play state changed") {
@@ -918,7 +919,11 @@ TEST_SUITE("editor/commands_asset_prefab") {
             const std::filesystem::path second = editor.project_directory() / "second";
             editor_test::write_project(second, "second");
             editor.trust_project(second);
-            (void) editor.ok("project.open", core::json::object({{"path", second.generic_string()}}));
+            // discard: the change is dropped on purpose (code sweep F103: a dirty scene needs it).
+            (void) editor.ok(
+              "project.open",
+              core::json::object({{"path", second.generic_string()}, {"discard", true}})
+            );
         }
         const std::filesystem::path file = prefab_file(editor, "prefabs/gone");
         const protocol_response answered = client.wait();

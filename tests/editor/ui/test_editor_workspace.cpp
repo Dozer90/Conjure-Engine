@@ -508,6 +508,22 @@ namespace {
     }
 
     /// <summary>
+    /// The unsaved-changes prompt holds an action, and once shown (a dialog's first frame is measured, the second
+    /// shows it) its question is a LABEL of exactly this text.
+    /// </summary>
+    void check_unsaved_question(
+      editor_test::headless_editor &editor,
+      editor_workspace &workspace,
+      imgui_frame_scope &scope,
+      std::string_view question
+    ) {
+        REQUIRE(workspace.unsaved_prompt_pending());
+        REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
+        REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
+        CHECK(find_text(kit::widget_kind::LABEL, question) != nullptr);
+    }
+
+    /// <summary>
     /// The items of the last frame with this key, in the order drawn; of one kind only when given one (a popup list's
     /// rows are LIST_ROWs keyed "row", as the panels' tree and list rows are keyed under their kinds of their own).
     /// </summary>
@@ -3625,6 +3641,242 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK_FALSE(editor.context().trust_prompt().has_value());
     }
 
+    TEST_CASE("regression - code sweep F103 Trust and open asks about unsaved changes before the project opens") {
+        // project.open now refuses a scene with unsaved changes unless discard is passed. Trust and open sent it
+        // without asking, so it would be refused, and before that it dropped the change. The trust question comes
+        // first for a project nobody answered for, then the unsaved-changes prompt, each asked once.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        editor.context().set_trust_prompt_enabled(true);
+        (void) editor.create_entity("Unsaved");
+        REQUIRE(editor.context().scene_dirty());
+
+        CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+        REQUIRE(editor.context().trust_prompt().has_value());
+        CHECK_FALSE(workspace.unsaved_prompt_pending());
+        CHECK(workspace.answer_trust_prompt(editor.context(), true));
+        CHECK(editor.application().trust().is_trusted(other));
+        CHECK_FALSE(editor.context().trust_prompt().has_value());
+        CHECK(workspace.unsaved_prompt_pending());
+        CHECK_FALSE(editor.application().has_pending_project_open());
+        CHECK(popup_open(editor, workspace, scope, "unsaved_changes"));
+
+        SUBCASE("Discard opens the project") {
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+            CHECK(editor.application().has_pending_project_open());
+            editor.pump(1);
+            CHECK(editor.context().project()->description().name == "downloaded");
+        }
+        SUBCASE("Cancel keeps the change and the project that is open; the answer about trust stands") {
+            CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+            CHECK_FALSE(editor.application().has_pending_project_open());
+            CHECK(editor.context().scene_dirty());
+            CHECK(editor.context().project()->description().name == "editor_test");
+            CHECK(editor.application().trust().is_trusted(other));
+        }
+    }
+
+    TEST_CASE("regression - code sweep F103 Trust and open does not take the place of a Quit waiting on the "
+      "unsaved-changes prompt") {
+        // The open went through the unsaved-changes prompt by replacing the action it held, so a Quit the person
+        // was being asked about was dropped without a word when a client's project.open raised the trust question.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+        editor.context().set_trust_prompt_enabled(true);
+        (void) editor.create_entity("Unsaved");
+        workspace.request_quit(editor.context());
+        REQUIRE(workspace.unsaved_prompt_pending());
+        REQUIRE(editor.context().raise_trust_prompt(other));
+
+        CHECK_FALSE(workspace.answer_trust_prompt(editor.context(), true));
+        CHECK_FALSE(workspace.trust_prompt_error().empty());
+        CHECK(editor.context().trust_prompt().has_value());
+        CHECK_FALSE(editor.application().trust().is_trusted(other));
+        CHECK_FALSE(editor.application().has_pending_project_open());
+
+        // The Quit is still the prompt's action.
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        CHECK(editor.application().is_quit_requested());
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("regression - code sweep F103 the workspace's own New scene, Open scene and Quit pass the guard after "
+      "Discard") {
+        // scene.new, scene.open and editor.quit refuse unsaved changes without discard; the prompt's Discard is that
+        // answer, so what it held is sent with discard: true and happens.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+        editor_workspace workspace = {};
+        workspace.create_default_panels(editor.context());
+
+        (void) editor.create_entity("Dropped by New scene");
+        workspace.request_new_scene(editor.context());
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        CHECK(editor.context().scene().name() == "Untitled");
+        CHECK_FALSE(editor.context().scene_dirty());
+
+        (void) editor.create_entity("Dropped by Open scene");
+        CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), "scenes/other.scene.json"));
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        CHECK(editor.context().scene_path() == "assets://scenes/other.scene.json");
+        CHECK_FALSE(editor.context().scene_dirty());
+
+        (void) editor.create_entity("Dropped by Quit");
+        workspace.request_quit(editor.context());
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::DISCARD));
+        CHECK(editor.application().is_quit_requested());
+        // The menu table carries the flag the commands' schemas accept.
+        for (const menu_request &request : editor_workspace::menu_requests()) {
+            if (request.command == "scene.new" || request.command == "editor.quit") {
+                CAPTURE(request.command);
+                CHECK(request.args.root()["discard"].as_bool());
+            }
+        }
+    }
+
+    // The unsaved-changes prompt's question names what asked (the owner's ruling of 2026-12-10, code sweep F103): "The
+    // scene '<path>' has unsaved changes. Do you wish to save before <action>?", one phrase per trigger. It read "Save
+    // them before you go on?" whatever had asked. One case per trigger, each through every path of the workspace that
+    // raises it (an Assets panel scene goes through request_open_scene, Recent projects through request_open_project).
+
+    TEST_CASE("regression - code sweep F103 the unsaved-changes prompt of Quit and of closing the window asks before "
+      "quitting") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        SUBCASE("File > Quit") {
+            workspace.request_quit(editor.context());
+        }
+        SUBCASE("closing the window") {
+            REQUIRE(workspace.request_close(editor.context()));
+        }
+        check_unsaved_question(
+          editor,
+          workspace,
+          scope,
+          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before quitting?"
+        );
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+        CHECK_FALSE(editor.application().is_quit_requested());
+    }
+
+    TEST_CASE("regression - code sweep F103 the unsaved-changes prompt of Open scene asks before loading the new "
+      "scene") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        CONJURE_REQUIRE_OK(workspace.request_open_scene(editor.context(), "scenes/other.scene.json"));
+        check_unsaved_question(
+          editor,
+          workspace,
+          scope,
+          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before loading the new scene?"
+        );
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+        CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
+    }
+
+    TEST_CASE("regression - code sweep F103 the unsaved-changes prompt of New scene asks before creating a new "
+      "scene") {
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        workspace.request_new_scene(editor.context());
+        check_unsaved_question(
+          editor,
+          workspace,
+          scope,
+          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before creating a new scene?"
+        );
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+        CHECK(editor.context().scene_path() == editor_test::TEST_SCENE);
+    }
+
+    TEST_CASE("regression - code sweep F103 the unsaved-changes prompt of Open project and of Trust and open asks "
+      "before opening another project") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path other = editor.project_directory() / "downloaded";
+        editor_test::write_project(other, "downloaded");
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        SUBCASE("File > Open project of a trusted project") {
+            editor.trust_project(other);
+            CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+        }
+        SUBCASE("Trust and open, the trust question's answer") {
+            editor.context().set_trust_prompt_enabled(true);
+            CONJURE_REQUIRE_OK(workspace.request_open_project(editor.context(), other.generic_string()));
+            REQUIRE(editor.context().trust_prompt().has_value());
+            REQUIRE(workspace.answer_trust_prompt(editor.context(), true));
+        }
+        check_unsaved_question(
+          editor,
+          workspace,
+          scope,
+          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before opening another "
+          "project?"
+        );
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+        CHECK_FALSE(editor.application().has_pending_project_open());
+    }
+
+    TEST_CASE("regression - code sweep F103 the unsaved-changes prompt of New project asks before creating a new "
+      "project") {
+        editor_test::headless_editor editor = {};
+        testing::temp_directory parent = {};
+        (void) editor.ok("scene.save");
+        (void) editor.create_entity("Unsaved");
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        CONJURE_REQUIRE_OK(workspace.request_create_project(
+          editor.context(),
+          parent.path().generic_string(),
+          "Made From UI"
+        ));
+        check_unsaved_question(
+          editor,
+          workspace,
+          scope,
+          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before creating a new "
+          "project?"
+        );
+        CONJURE_REQUIRE_OK(workspace.resolve_unsaved_prompt(editor.context(), unsaved_choice::CANCEL));
+        CHECK_FALSE(std::filesystem::exists(parent.path() / "Made From UI"));
+    }
+
     TEST_CASE("editor_workspace - New project creates the project and opens it") {
         editor_test::headless_editor editor = {};
         testing::temp_directory parent = {};
@@ -3775,7 +4027,8 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // A dialog's first frame is measured, not shown: the second shows it.
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
         REQUIRE(popup_open(editor, workspace, scope, "unsaved_changes"));
-        // The question names the scene, and the row is Save (the default), Discard, Cancel, right-aligned.
+        // The question names the scene and what asked (the owner's wording of 2026-12-10), and the row is Save (the
+        // default), Discard, Cancel, right-aligned.
         const kit::frame_record &record = kit::current()->record();
         const kit::record_item *save = record.find_id(dialog_item("unsaved_changes", "confirm"));
         const kit::record_item *discard = record.find_id(dialog_item("unsaved_changes", "alternative"));
@@ -3789,7 +4042,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         CHECK(discard->bounds.max.x < cancel->bounds.min.x);
         CHECK(find_text(
           kit::widget_kind::LABEL,
-          "The scene 'scenes/test.scene.json' has unsaved changes. Save them before you go on?"
+          "The scene 'scenes/test.scene.json' has unsaved changes. Do you wish to save before creating a new scene?"
         ) != nullptr);
         click_dialog_button(editor, workspace, scope, "unsaved_changes", "cancel");
         CHECK_FALSE(workspace.unsaved_prompt_pending());

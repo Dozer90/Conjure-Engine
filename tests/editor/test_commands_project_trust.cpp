@@ -85,7 +85,11 @@ TEST_SUITE("editor/commands_project_trust") {
         const core::json::document trusted = editor.ok("project.trust", path_args(other));
         CHECK(trusted.root()["path"].as_string() == editor_test::project_key_of(other));
         CHECK(trusted.root()["trusted"].as_bool());
-        const core::json::document opened = editor.ok("project.open", path_args(other));
+        // The entity made above left the scene with unsaved changes: drop them (code sweep F103).
+        const core::json::document opened = editor.ok(
+          "project.open",
+          core::json::object({{"path", other.generic_string()}, {"discard", true}})
+        );
         CHECK(opened.root()["pending"].as_bool());
         editor.pump(1);
         CHECK(editor.ok("project.info").root()["name"].as_string() == "downloaded");
@@ -214,8 +218,8 @@ TEST_SUITE("editor/commands_project_trust") {
         (void) editor.create_entity("still editing");
         CHECK(editor.ok("project.trust_state").root()["state"].as_string() == "untrusted");
 
-        // Away to another project and back: now it is asked about.
-        (void) editor.ok("project.open", path_args(second));
+        // Away to another project, dropping the entity made above (code sweep F103), and back: now it is asked about.
+        (void) editor.ok("project.open", core::json::object({{"path", second.generic_string()}, {"discard", true}}));
         editor.pump(1);
         REQUIRE(editor.ok("project.info").root()["name"].as_string() == "Second");
         CHECK(editor.fail("project.open", path_args(own)) == protocol_error_code::PROJECT_NOT_TRUSTED);
