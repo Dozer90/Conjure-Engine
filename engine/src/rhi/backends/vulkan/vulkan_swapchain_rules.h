@@ -11,10 +11,10 @@
 #include <span>
 
 // The swapchain rules of the Vulkan backend that need no Vulkan header: which format a surface's offer gives a
-// requested format (code sweep F013).
+// requested format (code sweep F013) and what an acquire or present result asks of the swapchain (code sweep F291).
 // Private to the rhi module and header-only, like vulkan_device_rules.h, so tests/rhi/test_swapchain.cpp covers the
 // rules on every platform although the Vulkan backend is not compiled everywhere; swapchain_vulkan.cpp feeds them
-// what the driver reports.
+// what the driver reports and checks the result codes below against vulkan_core.h at compile time.
 
 namespace conjure::rhi::vulkan_backend {
 
@@ -114,5 +114,57 @@ namespace conjure::rhi::vulkan_backend {
           to_string(wanted),
           to_string(partner)
         );
+    }
+
+    /// <summary>
+    /// The VkResult values classify_surface_result reads, as the Vulkan specification numbers them;
+    /// swapchain_vulkan.cpp checks each against vulkan_core.h at compile time.
+    /// </summary>
+    namespace vk_result_code {
+        inline constexpr i32 SUCCESS = 0;
+        inline constexpr i32 SUBOPTIMAL = 1000001003;
+        inline constexpr i32 INITIALISATION_FAILED = -3;   // VK_ERROR_INITIALIZATION_FAILED
+        inline constexpr i32 DEVICE_LOST = -4;
+        inline constexpr i32 SURFACE_LOST = -1000000000;
+        inline constexpr i32 OUT_OF_DATE = -1000001004;
+    }
+
+    /// <summary>
+    /// What a vkAcquireNextImageKHR or vkQueuePresentKHR result asks of the swapchain.
+    /// </summary>
+    enum class surface_result : u8 {
+        DONE = 0,       // VK_SUCCESS or VK_SUBOPTIMAL_KHR: the image was acquired or presented
+        OUT_OF_DATE,    // VK_ERROR_OUT_OF_DATE_KHR: resize() recreates the swapchain on the same surface
+        SURFACE_LOST,   // VK_ERROR_SURFACE_LOST_KHR: resize() recreates the surface first, then the swapchain
+        DEVICE_LOST,    // VK_ERROR_DEVICE_LOST, or VK_ERROR_INITIALIZATION_FAILED (is_device_lost_result)
+        FAILED          // any other refusal: rhi_error::PRESENT_FAILED
+    };
+
+    /// <summary>
+    /// Classifies an acquire or present result (code sweep F291). A lost surface is not out of date: resizing on
+    /// the same surface can never recover it, so the swapchain reports it as rhi_error::OUT_OF_DATE (resize and
+    /// retry, no new error code: management decision D19) and its next resize() recreates the surface. DEVICE_LOST
+    /// mirrors is_device_lost_result (vulkan_common.h), the device's rule; swapchain_vulkan.cpp asserts they agree.
+    /// </summary>
+    [[nodiscard]] constexpr surface_result classify_surface_result(i32 result) noexcept {
+        switch (result) {
+            case vk_result_code::SUCCESS:
+            case vk_result_code::SUBOPTIMAL: {
+                return surface_result::DONE;
+            }
+            case vk_result_code::OUT_OF_DATE: {
+                return surface_result::OUT_OF_DATE;
+            }
+            case vk_result_code::SURFACE_LOST: {
+                return surface_result::SURFACE_LOST;
+            }
+            case vk_result_code::DEVICE_LOST:
+            case vk_result_code::INITIALISATION_FAILED: {
+                return surface_result::DEVICE_LOST;
+            }
+            default: {
+                return surface_result::FAILED;
+            }
+        }
     }
 }

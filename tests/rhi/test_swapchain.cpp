@@ -243,6 +243,33 @@ TEST_SUITE("rhi/swapchain") {
         CHECK(refused.get_error().message().find("RGBA16_FLOAT") != std::string::npos);
     }
 
+    TEST_CASE("regression - code sweep F291 a lost Vulkan surface is classified apart from an out-of-date one") {
+        using vulkan_backend::classify_surface_result;
+        using vulkan_backend::surface_result;
+        namespace codes = vulkan_backend::vk_result_code;
+        // VK_ERROR_SURFACE_LOST_KHR used to be answered like VK_ERROR_OUT_OF_DATE_KHR, so resize() retried on the
+        // lost surface forever. This case checks only that the result now has its own class. The surface recreation
+        // that class sets off (vulkan_swapchain::resize) needs a window and a lost surface, which no test can make
+        // yet, so it is unverified at runtime.
+        CHECK(classify_surface_result(codes::SURFACE_LOST) == surface_result::SURFACE_LOST);
+        CHECK(classify_surface_result(codes::OUT_OF_DATE) == surface_result::OUT_OF_DATE);
+        CHECK(classify_surface_result(codes::SUCCESS) == surface_result::DONE);
+        CHECK(classify_surface_result(codes::SUBOPTIMAL) == surface_result::DONE);
+        CHECK(classify_surface_result(codes::DEVICE_LOST) == surface_result::DEVICE_LOST);
+        CHECK(classify_surface_result(codes::INITIALISATION_FAILED) == surface_result::DEVICE_LOST);
+        // Anything else is a failed frame: VK_ERROR_OUT_OF_HOST_MEMORY (-1), VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST
+        // (-1000255000), VK_TIMEOUT (2), VK_NOT_READY (1).
+        for (const i32 other : {-1, -1000255000, 2, 1}) {
+            CAPTURE(other);
+            CHECK(classify_surface_result(other) == surface_result::FAILED);
+        }
+        // The codes are the specification's (swapchain_vulkan.cpp checks them against vulkan_core.h where the backend
+        // is compiled): distinct, and the two errors negative.
+        CHECK(codes::SURFACE_LOST != codes::OUT_OF_DATE);
+        CHECK(codes::SURFACE_LOST < 0);
+        CHECK(codes::OUT_OF_DATE < 0);
+    }
+
     TEST_CASE("swapchain - the description reports the created configuration") {
         log_capture logs = {};
         const std::unique_ptr<device> created = make_null_device();

@@ -22,6 +22,30 @@ using namespace conjure;
 using namespace conjure::rhi;
 using namespace conjure::rhi::vulkan_backend;
 
+// vulkan_swapchain_rules.h spells the result codes it classifies without a Vulkan header; they must be the
+// specification's.
+static_assert(vk_result_code::SUCCESS == static_cast<i32>(VK_SUCCESS));
+static_assert(vk_result_code::SUBOPTIMAL == static_cast<i32>(VK_SUBOPTIMAL_KHR));
+static_assert(vk_result_code::INITIALISATION_FAILED == static_cast<i32>(VK_ERROR_INITIALIZATION_FAILED));
+static_assert(vk_result_code::DEVICE_LOST == static_cast<i32>(VK_ERROR_DEVICE_LOST));
+static_assert(vk_result_code::SURFACE_LOST == static_cast<i32>(VK_ERROR_SURFACE_LOST_KHR));
+static_assert(vk_result_code::OUT_OF_DATE == static_cast<i32>(VK_ERROR_OUT_OF_DATE_KHR));
+
+namespace {
+    // classify_surface_result's DEVICE_LOST must be is_device_lost_result (vulkan_common.h), the rule the device
+    // follows, so an acquire or a present marks the device lost exactly when the device itself would.
+    [[nodiscard]] constexpr bool same_device_lost_rule(VkResult result) noexcept {
+        return is_device_lost_result(result)
+            == (classify_surface_result(static_cast<i32>(result)) == surface_result::DEVICE_LOST);
+    }
+}
+static_assert(same_device_lost_rule(VK_ERROR_DEVICE_LOST));
+static_assert(same_device_lost_rule(VK_ERROR_INITIALIZATION_FAILED));
+static_assert(same_device_lost_rule(VK_ERROR_SURFACE_LOST_KHR));
+static_assert(same_device_lost_rule(VK_ERROR_OUT_OF_DATE_KHR));
+static_assert(same_device_lost_rule(VK_ERROR_OUT_OF_DEVICE_MEMORY));
+static_assert(same_device_lost_rule(VK_SUCCESS));
+
 namespace {
     // The formats a Vulkan swapchain may use, in the sRGB non-linear colour space (vulkan_swapchain_rules.h).
     constexpr std::array<texture_format, 4> SURFACE_FORMATS = {
@@ -165,24 +189,9 @@ core::result<void> vulkan_swapchain::initialise(const native_window &window) {
           VK_KHR_SWAPCHAIN_EXTENSION_NAME
         );
     }
+    mWindow = window;
     CONJURE_TRY(create_surface(window));
-
-    VkBool32 supported = VK_FALSE;
-    const VkResult supportResult = dispatch().vkGetPhysicalDeviceSurfaceSupportKHR(
-      mBackend.physical_device(),
-      mBackend.graphics_family(),
-      mSurface,
-      &supported
-    );
-    if (supportResult != VK_SUCCESS) {
-        return swapchain_failure("vkGetPhysicalDeviceSurfaceSupportKHR", supportResult);
-    }
-    if (supported == VK_FALSE) {
-        return core::make_error(
-          rhi_error::SWAPCHAIN_CREATION_FAILED,
-          "the graphics queue cannot present to this surface"
-        );
-    }
+    CONJURE_TRY(check_present_support());
 
     CONJURE_TRY_ASSIGN(const VkSurfaceCapabilitiesKHR capabilities, query_surface_capabilities());
     const VkExtent2D extent = resolve_extent(capabilities, mDesc.width, mDesc.height);
@@ -216,30 +225,7 @@ core::result<u32> vulkan_swapchain::acquire() {
       VK_NULL_HANDLE,
       &imageIndex
     );
-    if (is_device_lost_result(acquired)) {
-        mBackend.messages().mark_lost();
-        return core::make_error(
-          rhi_error::DEVICE_LOST,
-          "vkAcquireNextImageKHR reported {}",
-          describe_vk_result(acquired)
-        );
-    }
-    if (acquired == VK_ERROR_OUT_OF_DATE_KHR || acquired == VK_ERROR_SURFACE_LOST_KHR) {
-        return core::make_error(
-          rhi_error::OUT_OF_DATE,
-          "vkAcquireNextImageKHR reported {}; resize the swapchain",
-          describe_vk_result(acquired)
-        );
-    }
-    // SWAPCHAIN_CREATION_FAILED is reserved for create and resize (swapchain.h); any other refusal of
-    // an acquire is a failed frame, like a refused present.
-    if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
-        return core::make_error(
-          rhi_error::PRESENT_FAILED,
-          "vkAcquireNextImageKHR failed with {}",
-          describe_vk_result(acquired)
-        );
-    }
+    CONJURE_TRY(check_surface_result("vkAcquireNextImageKHR", acquired));
     mCurrentImage = imageIndex;
     mImageAcquired = true;
     // The next submission on the graphics queue waits for the image before touching it.
@@ -271,25 +257,7 @@ core::result<void> vulkan_swapchain::present() {
     const VkResult presented = dispatch().vkQueuePresentKHR(mBackend.graphics_queue(), &presentInfo);
     mImageAcquired = false;
     mFrameSlot = (mFrameSlot + 1) % static_cast<u32>(mAcquireSemaphores.size());
-    if (is_device_lost_result(presented)) {
-        mBackend.messages().mark_lost();
-        return core::make_error(rhi_error::DEVICE_LOST, "vkQueuePresentKHR reported {}", describe_vk_result(presented));
-    }
-    if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_ERROR_SURFACE_LOST_KHR) {
-        return core::make_error(
-          rhi_error::OUT_OF_DATE,
-          "vkQueuePresentKHR reported {}; resize the swapchain",
-          describe_vk_result(presented)
-        );
-    }
-    if (presented != VK_SUCCESS && presented != VK_SUBOPTIMAL_KHR) {
-        return core::make_error(
-          rhi_error::PRESENT_FAILED,
-          "vkQueuePresentKHR failed with {}",
-          describe_vk_result(presented)
-        );
-    }
-    return core::result<void>::success();
+    return check_surface_result("vkQueuePresentKHR", presented);
 }
 
 core::result<void> vulkan_swapchain::resize(u32 width, u32 height) {
@@ -302,9 +270,10 @@ core::result<void> vulkan_swapchain::resize(u32 width, u32 height) {
         return core::make_error(rhi_error::DEVICE_LOST, "waitForIdle failed before the swapchain resize");
     }
 
-    // A minimised window is the everyday failure: answer OUT_OF_DATE before touching the old swapchain
-    // so it stays presentable and is retried, not destroyed.
-    CONJURE_TRY_ASSIGN(const VkSurfaceCapabilitiesKHR capabilities, query_surface_capabilities());
+    // A lost surface is recreated first, which destroys the old swapchain (code sweep F291). A minimised
+    // window is the everyday failure: answer OUT_OF_DATE before touching the old swapchain so it stays
+    // presentable and is retried, not destroyed.
+    CONJURE_TRY_ASSIGN(const VkSurfaceCapabilitiesKHR capabilities, usable_surface_capabilities());
     const VkExtent2D extent = resolve_extent(capabilities, width, height);
     if (extent.width == 0 || extent.height == 0) {
         return empty_surface_error(extent);
@@ -320,7 +289,7 @@ core::result<void> vulkan_swapchain::resize(u32 width, u32 height) {
     const VkSwapchainKHR previous = mSwapchain;
     mSwapchain = VK_NULL_HANDLE;
     // The format stays the one created: the renderer built its pipelines for it, so a surface that no longer
-    // offers it fails the resize instead of changing the format.
+    // offers it (a recreated surface on another output) fails the resize instead of changing the format.
     const core::result<void> recreated =
       create_swapchain(previous, capabilities, extent, format_substitution::FORBIDDEN);
     if (previous != VK_NULL_HANDLE) {
@@ -446,7 +415,46 @@ core::result<void> vulkan_swapchain::create_surface(const native_window &window)
     return core::result<void>::success();
 }
 
-core::result<VkSurfaceCapabilitiesKHR> vulkan_swapchain::query_surface_capabilities() const {
+core::result<void> vulkan_swapchain::check_present_support() const {
+    VkBool32 supported = VK_FALSE;
+    const VkResult supportResult = dispatch().vkGetPhysicalDeviceSurfaceSupportKHR(
+      mBackend.physical_device(),
+      mBackend.graphics_family(),
+      mSurface,
+      &supported
+    );
+    if (supportResult != VK_SUCCESS) {
+        return swapchain_failure("vkGetPhysicalDeviceSurfaceSupportKHR", supportResult);
+    }
+    if (supported == VK_FALSE) {
+        return core::make_error(
+          rhi_error::SWAPCHAIN_CREATION_FAILED,
+          "the graphics queue cannot present to this surface"
+        );
+    }
+    return core::result<void>::success();
+}
+
+core::result<void> vulkan_swapchain::recreate_surface() {
+    // VK_KHR_swapchain: a swapchain is destroyed before its surface, and a swapchain on a new surface takes no
+    // oldSwapchain from the lost one. The back-buffer wrappers go first so NVRHI holds no image of the old chain;
+    // the semaphores stay until resize() replaces the set.
+    release_images();
+    mBackend.nvrhi_device()->runGarbageCollection();
+    destroy_swapchain();
+    if (mSurface != VK_NULL_HANDLE) {
+        dispatch().vkDestroySurfaceKHR(mBackend.instance(), mSurface, nullptr);
+        mSurface = VK_NULL_HANDLE;
+    }
+    // A failure leaves mSurfaceLost set (and mSurface null or unusable), so the next resize() tries again.
+    CONJURE_TRY(create_surface(mWindow));
+    CONJURE_TRY(check_present_support());
+    mSurfaceLost = false;
+    CONJURE_LOG_WARN(LOG_RHI, "vulkan: the window surface was lost; recreated it and its swapchain");
+    return core::result<void>::success();
+}
+
+core::result<VkSurfaceCapabilitiesKHR> vulkan_swapchain::query_surface_capabilities() {
     VkSurfaceCapabilitiesKHR capabilities = {};
     const VkResult queried = dispatch().vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
       mBackend.physical_device(),
@@ -454,9 +462,58 @@ core::result<VkSurfaceCapabilitiesKHR> vulkan_swapchain::query_surface_capabilit
       &capabilities
     );
     if (queried != VK_SUCCESS) {
+        mSurfaceLost = mSurfaceLost || queried == VK_ERROR_SURFACE_LOST_KHR;
         return swapchain_failure("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", queried);
     }
     return capabilities;
+}
+
+core::result<VkSurfaceCapabilitiesKHR> vulkan_swapchain::usable_surface_capabilities() {
+    if (!mSurfaceLost) {
+        core::result<VkSurfaceCapabilitiesKHR> queried = query_surface_capabilities();
+        // The query marks the surface lost when the platform took it away since the last frame.
+        if (!mSurfaceLost) {
+            return queried;
+        }
+    }
+    CONJURE_TRY(recreate_surface());
+    return query_surface_capabilities();
+}
+
+core::result<void> vulkan_swapchain::check_surface_result(const char *operation, VkResult result) {
+    switch (classify_surface_result(static_cast<i32>(result))) {
+        case surface_result::DONE: {
+            return core::result<void>::success();
+        }
+        case surface_result::DEVICE_LOST: {
+            mBackend.messages().mark_lost();
+            return core::make_error(rhi_error::DEVICE_LOST, "{} reported {}", operation, describe_vk_result(result));
+        }
+        case surface_result::OUT_OF_DATE: {
+            return core::make_error(
+              rhi_error::OUT_OF_DATE,
+              "{} reported {}; resize the swapchain",
+              operation,
+              describe_vk_result(result)
+            );
+        }
+        case surface_result::SURFACE_LOST: {
+            // Resizing on the lost surface could never succeed; resize() recreates it (code sweep F291).
+            mSurfaceLost = true;
+            return core::make_error(
+              rhi_error::OUT_OF_DATE,
+              "{} reported {}; resize the swapchain, which recreates the surface",
+              operation,
+              describe_vk_result(result)
+            );
+        }
+        case surface_result::FAILED: {
+            break;
+        }
+    }
+    // SWAPCHAIN_CREATION_FAILED is reserved for create and resize (swapchain.h); any other refusal of an
+    // acquire or a present is a failed frame.
+    return core::make_error(rhi_error::PRESENT_FAILED, "{} failed with {}", operation, describe_vk_result(result));
 }
 
 core::result<void> vulkan_swapchain::create_swapchain(
@@ -471,11 +528,13 @@ core::result<void> vulkan_swapchain::create_swapchain(
     u32 formatCount = 0;
     VkResult formatsResult = vulkan.vkGetPhysicalDeviceSurfaceFormatsKHR(physical, mSurface, &formatCount, nullptr);
     if (formatsResult != VK_SUCCESS) {
+        mSurfaceLost = mSurfaceLost || formatsResult == VK_ERROR_SURFACE_LOST_KHR;
         return swapchain_failure("vkGetPhysicalDeviceSurfaceFormatsKHR", formatsResult);
     }
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
     formatsResult = vulkan.vkGetPhysicalDeviceSurfaceFormatsKHR(physical, mSurface, &formatCount, formats.data());
     if (formatsResult != VK_SUCCESS) {
+        mSurfaceLost = mSurfaceLost || formatsResult == VK_ERROR_SURFACE_LOST_KHR;
         return swapchain_failure("vkGetPhysicalDeviceSurfaceFormatsKHR", formatsResult);
     }
     formats.resize(formatCount);
@@ -578,6 +637,7 @@ core::result<void> vulkan_swapchain::create_swapchain(
     VkSwapchainKHR created = VK_NULL_HANDLE;
     const VkResult createResult = vulkan.vkCreateSwapchainKHR(mBackend.vk_device(), &createInfo, nullptr, &created);
     if (createResult != VK_SUCCESS) {
+        mSurfaceLost = mSurfaceLost || createResult == VK_ERROR_SURFACE_LOST_KHR;
         return swapchain_failure("vkCreateSwapchainKHR", createResult);
     }
 

@@ -39,8 +39,8 @@ engine/src/rhi/
   backends/d3d12/                  device_d3d12, swapchain_d3d12 (DXGI + nvrhi::d3d12)
   backends/vulkan/                 device_vulkan, swapchain_vulkan, vulkan_loader (compile-only on Windows CI),
                                    vulkan_device_rules.h (header-only device rules, tested on every platform),
-                                   vulkan_swapchain_rules.h (header-only surface-format choice, tested on every
-                                   platform)
+                                   vulkan_swapchain_rules.h (header-only surface-format choice and acquire/present
+                                   result classes, tested on every platform)
 engine/shaders/                    fullscreen_triangle.hlsl, shared/common.hlsli, CMakeLists.txt (conjure_shaders; added by
                                    engine/CMakeLists.txt when CONJURE_WITH_RENDERER, independent of this module)
 cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderIndex.cmake writes index.json at build time
@@ -163,7 +163,13 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   window) without touching the old swapchain, then hands the old `VkSwapchainKHR` to
   `vkCreateSwapchainKHR` as `oldSwapchain` and destroys it exactly once after the call; the new
   semaphore set is built before the old one is destroyed. After a failed resize `mSwapchain` is null
-  and `acquire()` / `present()` return `OUT_OF_DATE` until a resize succeeds. The
+  and `acquire()` / `present()` return `OUT_OF_DATE` until a resize succeeds. A lost surface
+  (`VK_ERROR_SURFACE_LOST_KHR` from an acquire, a present or a surface query) is also reported as
+  `OUT_OF_DATE`, with no error code of its own, but resizing on it could never succeed, so the next `resize()`
+  recreates it (code sweep F291): it destroys the swapchain, then the surface (the order `VK_KHR_swapchain`
+  requires), creates a new surface from the `native_window` kept since `initialise()` (the window must outlive the
+  swapchain), checks that the graphics queue can present to it, and builds a fresh swapchain with no
+  `oldSwapchain`; a failed recreation leaves the surface marked lost and the next resize tries again. The
   surface format: the requested format in the sRGB non-linear colour space when the surface offers it, else its
   same-class partner (`RGBA8_SRGB` and `BGRA8_SRGB`, `RGBA8_UNORM` and `BGRA8_UNORM`: the same values in the
   other channel order) with a WARN, else `SWAPCHAIN_CREATION_FAILED` (code sweep F013, a management decision);
@@ -171,8 +177,10 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   extended sRGB linear colour space, which the backend does not enable. `desc().format` reports the format as
   created, which the renderer reads once for its pipelines, so only the first creation substitutes: a resize asks
   for the format as created and fails with `SWAPCHAIN_CREATION_FAILED` when the surface no longer offers it. The
-  choice is a header-only rule of `backends/vulkan/vulkan_swapchain_rules.h`, which `test_swapchain.cpp` covers on
-  every platform. The swapchain images
+  choice and the result classes are the header-only rules of `backends/vulkan/vulkan_swapchain_rules.h`, which
+  `test_swapchain.cpp` covers on every platform; `swapchain_vulkan.cpp` checks the result codes they spell against
+  `vulkan_core.h`, and that their device-lost class is `is_device_lost_result`. The surface recreation itself has
+  no test (no test can lose a surface yet): unverified at runtime. The swapchain images
   request `TRANSFER_DST` only when `VkSurfaceCapabilitiesKHR::supportedUsageFlags` offers it (only
   `COLOR_ATTACHMENT` is guaranteed); without it NVRHI's `clearTextureFloat` cannot be used on a back
   buffer, `swapchain::back_buffer_transfer_destination()` reports false (`vulkan_swapchain` records the

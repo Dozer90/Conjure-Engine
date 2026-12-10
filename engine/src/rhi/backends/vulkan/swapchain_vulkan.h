@@ -23,6 +23,12 @@
 // swapchain to vkCreateSwapchainKHR as oldSwapchain, which retires it whether or not the new one is
 // created, and destroys it exactly once after the call; acquire() and present() report OUT_OF_DATE
 // instead of touching a swapchain or semaphore set that does not exist.
+//
+// A lost surface (VK_ERROR_SURFACE_LOST_KHR from an acquire, a present or the capabilities query) is
+// reported as OUT_OF_DATE like a changed one, and the next resize() recreates it (code sweep F291): the
+// swapchain is destroyed first, as VK_KHR_swapchain requires, then the surface, and both are created
+// again from the window kept since initialise(), with no oldSwapchain across the two surfaces. The
+// window's handles must outlive the swapchain, as they already must for presenting.
 
 namespace conjure::rhi::vulkan_backend {
 
@@ -32,6 +38,7 @@ namespace conjure::rhi::vulkan_backend {
         private:
             vulkan_device_backend &mBackend;   // set by the only constructor; the backend outlives its swapchains
             swapchain_desc mDesc = {};
+            native_window mWindow = {};         // kept by initialise(); resize() recreates a lost surface from it
             VkSurfaceKHR mSurface = VK_NULL_HANDLE;
             VkSwapchainKHR mSwapchain = VK_NULL_HANDLE;
             VkFormat mFormat = VK_FORMAT_UNDEFINED;
@@ -45,6 +52,7 @@ namespace conjure::rhi::vulkan_backend {
             u32 mFrameSlot = 0;
             bool mImageAcquired = false;
             bool mTransferDestination = false;  // the images were created with TRANSFER_DST (surface allowed it)
+            bool mSurfaceLost = false;          // the surface reported VK_ERROR_SURFACE_LOST_KHR; resize() recreates it
 
         public:
             vulkan_swapchain(vulkan_device_backend &backend, const swapchain_desc &desc);
@@ -70,7 +78,11 @@ namespace conjure::rhi::vulkan_backend {
         private:
             [[nodiscard]] bool is_usable() const noexcept;
             [[nodiscard]] core::result<void> create_surface(const native_window &window);
-            [[nodiscard]] core::result<VkSurfaceCapabilitiesKHR> query_surface_capabilities() const;
+            [[nodiscard]] core::result<void> check_present_support() const;
+            [[nodiscard]] core::result<void> recreate_surface();
+            [[nodiscard]] core::result<VkSurfaceCapabilitiesKHR> query_surface_capabilities();
+            [[nodiscard]] core::result<VkSurfaceCapabilitiesKHR> usable_surface_capabilities();
+            [[nodiscard]] core::result<void> check_surface_result(const char *operation, VkResult result);
             [[nodiscard]] core::result<void> create_swapchain(
               VkSwapchainKHR previous,
               const VkSurfaceCapabilitiesKHR &capabilities,
