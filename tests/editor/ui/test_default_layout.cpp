@@ -67,8 +67,9 @@ using namespace conjure::editor;
 using namespace conjure::editor::ui;
 
 namespace {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     /// <summary>
-    /// A built-in theme and the name its reference file takes (layout_<file>.json).
+    /// A built-in theme and the name its reference file takes (layout_<file>.json). Only the scripting cases use them.
     /// </summary>
     struct theme_file {
         std::string_view name = {};
@@ -83,6 +84,7 @@ namespace {
         {"Synthwave", "synthwave"},
         {"High contrast", "high_contrast"},
     }};
+#endif
 
     // The panels migrated in phase 4a, brought in front of their nodes in turn: Game (the Scene view's node), Project
     // settings (the inspector's), Assets (the bottom left's) and AI session (the bottom right's), then History (the
