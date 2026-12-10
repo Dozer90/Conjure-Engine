@@ -186,6 +186,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   file's settings and name and keeps guids; ADDITIVE regenerates colliding guids with one WARN. `info()`
   and `loaded_scenes()` gather a record's roots from the scene on every call (a `restore()` or a reparent
   changes them), so `loaded_scene_info::roots` is never stale.
+- **`scene_manager::capture_records` / `restore_records`**: the load records an editor play session puts back
+  beside `scene_snapshot` (3.14, code sweep F043).
 - **`unload_leaves_nothing_alive(id, roots, unloading)`** is the query an `on_before_unload` handler asks:
   it clears `unloading`, returns true for `SCENE_ID_AUTHORED` (`unload_all`'s final pass, which `clear()`
   follows) and otherwise collects the subtrees of `roots` into `unloading` (`hierarchy::collect_subtree`,

@@ -25,7 +25,8 @@
 // Scene residency (docs/design/13_scene.md 3.11, 4.7, S11): the one scene over the world, the loaded
 // scene records with their asset_load_batch, synchronous and deferred loads (replace or additive),
 // unloads that cascade through the scene and release the assets, the layer names and the transform
-// system the engine registers. Main thread only.
+// system the engine registers. capture_records / restore_records put the records back beside a
+// scene_snapshot when an editor play session ends (3.14). Main thread only.
 
 namespace conjure::scene {
 
@@ -60,6 +61,23 @@ namespace conjure::scene {
         std::string name = {};
         std::string path = {};                             // file path for load_file, empty for assets
         std::vector<ecs::entity> roots = {};               // the scene's current roots, in root order
+    };
+
+    /// <summary>
+    /// One loaded scene as scene_manager::capture_records copied it: its record, with roots left empty (the scene
+    /// holds them), and a copy of its asset batch, which keeps the scene's assets resident while the copy lives.
+    /// </summary>
+    struct captured_scene_record {
+        loaded_scene_info info = {};
+        assets::asset_load_batch batch = {};
+    };
+
+    /// <summary>
+    /// The load records of a scene_manager at one moment, in load order (scene_manager::capture_records). Empty
+    /// stands for no loaded scene.
+    /// </summary>
+    struct scene_records {
+        std::vector<captured_scene_record> scenes = {};
     };
 
     /// <summary>
@@ -230,6 +248,33 @@ namespace conjure::scene {
             /// stops the pass).
             /// </summary>
             void apply_pending_loads();
+
+            /*---------------------------------------------------------------*/
+            // Play sessions
+
+            /// <summary>
+            /// Copies the records of the loaded scenes in load order, each with a copy of its asset batch
+            /// (docs/design/13_scene.md 3.14). An editor play session keeps it beside its scene_snapshot: a script
+            /// that loads or unloads scenes during play changes the records, which scene::restore does not touch
+            /// (code sweep F043). While the copy lives the captured scenes' assets stay resident, also when a scene
+            /// unloads during play, so restore_records needs no load.
+            /// </summary>
+            [[nodiscard]] scene_records capture_records() const;
+
+            /// <summary>
+            /// Puts the records back as capture_records copied them, once scene::restore has put the entities back
+            /// with their root owners. Every scene loaded now is retired without touching an entity (on_before_unload
+            /// does not fire: the restore already replaced the entities); each copied scene is loaded again under its
+            /// own id (slot and generation, which the restored roots' owners name) with the copied batch, in the
+            /// copied order. Every pending load and unload is dropped, one asked for before the capture as well, so
+            /// none lands on the restored scene later; a dropped load fires no on_load_failed. Ids handed out since
+            /// the capture stay retired: generations are not reused. An empty set retires every record (a restore
+            /// that failed and left the scene empty). Unlike unload, it does not run asset_manager::collect, which
+            /// would also release assets the restored scene names through weak references but no record holds (a
+            /// prefab an editor command loaded): what only the retired records' batches held goes at the next
+            /// collect. A copy whose id is invalid or names a slot already restored is skipped (asserted).
+            /// </summary>
+            void restore_records(const scene_records &records);
 
             /*---------------------------------------------------------------*/
             // Queries

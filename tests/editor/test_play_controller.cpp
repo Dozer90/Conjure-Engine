@@ -4,6 +4,7 @@
 
 #include "editor/core/commands/command_support.h"
 
+#include "conjure/assets/asset_manager.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/persist_list.h"
@@ -13,6 +14,7 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
@@ -219,6 +221,91 @@ TEST_SUITE("editor/play_controller") {
         }));
         CONJURE_REQUIRE_OK(editor.context().play().stop(play_stop_mode::DISCARD_PINS));
         CHECK_FALSE(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - code sweep F043 play.stop puts back the scene records of before play") {
+        editor_test::headless_editor editor = {};
+        // Two scene files: the one the editor opens (a load record) and another for the play session to load.
+        (void) editor.create_entity("Other");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+        (void) editor.ok("scene.new", core::json::object({{"name", "test_scene"}, {"path", "scenes/test.scene.json"}}));
+        (void) editor.create_entity("Kept");
+        (void) editor.ok("scene.save");
+        (void) editor.ok("scene.open", core::json::object({{"path", "scenes/test.scene.json"}}));
+        scene::scene_manager &manager = editor.context().scene_manager();
+        REQUIRE(manager.loaded_scenes().size() == 1);
+        const scene::scene_id opened = manager.loaded_scenes()[0].id;
+        const std::string otherPath = "assets://scenes/other.scene.json";
+
+        (void) editor.ok("play.start");
+        scene::scene_id duringPlay = {};
+        SUBCASE("an additive load is forgotten") {
+            const core::result<scene::scene_id> added =
+              manager.load_file(editor.context().filesystem(), otherPath, scene::load_mode::ADDITIVE);
+            CONJURE_REQUIRE_OK(added);
+            duringPlay = added.value();
+        }
+        SUBCASE("an unloaded scene comes back") {
+            CONJURE_REQUIRE_OK(manager.unload(opened));
+        }
+        SUBCASE("a replaced scene comes back under its id") {
+            const core::result<scene::scene_id> replaced =
+              manager.load_file(editor.context().filesystem(), otherPath, scene::load_mode::REPLACE);
+            CONJURE_REQUIRE_OK(replaced);
+            duringPlay = replaced.value();
+            CHECK_FALSE(manager.is_loaded(opened));
+        }
+        SUBCASE("a load still pending never completes into the edit scene") {
+            const core::json::document info = editor.ok("asset.info", core::json::object({{"asset", otherPath}}));
+            const std::optional<core::uuid> asset = core::uuid::parse(info.root()["uuid"].as_string());
+            REQUIRE(asset.has_value());
+            CHECK(manager.request_load(*asset, scene::load_mode::REPLACE).is_valid());
+            manager.request_unload(opened);
+        }
+        (void) editor.ok("play.stop");
+        editor.pump(3);
+
+        CHECK(manager.pending_count() == 0);
+        CHECK(manager.is_loaded(opened));
+        const bool duringPlayLoaded = duringPlay.is_valid() && manager.is_loaded(duringPlay);
+        CHECK_FALSE(duringPlayLoaded);
+        const std::vector<scene::loaded_scene_info> scenes = manager.loaded_scenes();
+        REQUIRE(scenes.size() == 1);
+        CHECK(scenes[0].id == opened);
+        REQUIRE(scenes[0].roots.size() == 1);
+        CHECK(editor.scene().name_of(scenes[0].roots[0]).view() == "Kept");
+        CHECK(editor.scene().world().entity_count() == 1);
+        // The restored record is a loaded scene like any other.
+        CONJURE_REQUIRE_OK(manager.unload(opened));
+        CHECK(editor.scene().world().entity_count() == 0);
+    }
+
+    TEST_CASE("regression - code sweep F043 play.stop keeps a prefab an editor command loaded") {
+        // The prefab prefab.create loads is held by no load record; the instance names it through a weak reference.
+        // A play session that loads a scene and drops it again at play.stop must not release the prefab.
+        editor_test::headless_editor editor = {};
+        (void) editor.create_entity("Other");
+        (void) editor.ok("scene.save_as", core::json::object({{"path", "scenes/other"}}));
+        (void) editor.ok("scene.new", core::json::object({{"name", "test_scene"}, {"path", "scenes/test.scene.json"}}));
+        const std::string root = editor.create_entity("Cell");
+        const core::json::document created =
+          editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        const std::optional<core::uuid> prefab = core::uuid::parse(created.root()["uuid"].as_string());
+        REQUIRE(prefab.has_value());
+        assets::asset_manager *assetManager = editor.context().assets();
+        REQUIRE(assetManager != nullptr);
+        REQUIRE(assetManager->state_of(*prefab) == assets::asset_state::LOADED);
+
+        (void) editor.ok("play.start");
+        scene::scene_manager &manager = editor.context().scene_manager();
+        const core::result<scene::scene_id> added = manager.load_file(
+          editor.context().filesystem(), "assets://scenes/other.scene.json", scene::load_mode::ADDITIVE
+        );
+        CONJURE_REQUIRE_OK(added);
+        (void) editor.ok("play.stop");
+
+        CHECK_FALSE(manager.is_loaded(added.value()));
+        CHECK(assetManager->state_of(*prefab) == assets::asset_state::LOADED);
     }
 
     TEST_CASE("play_state - names") {

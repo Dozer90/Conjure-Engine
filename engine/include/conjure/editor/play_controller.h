@@ -10,6 +10,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_snapshot.h"
 
 #include <map>
@@ -74,6 +75,7 @@ namespace conjure::editor {
 
             editor_context *mContext = nullptr;
             std::optional<scene::scene_snapshot> mSnapshot = std::nullopt;
+            scene::scene_records mSceneRecords = {};    // the load records at start(), with their asset batches
             std::vector<core::uuid> mSelectionBackup = {};
             std::optional<pending_step> mPendingStep = std::nullopt;
             undo_entry mFileEdits = {};                 // the ON_DISK commands of this session, pushed by stop()
@@ -107,9 +109,10 @@ namespace conjure::editor {
 
         public:
             /// <summary>
-            /// EDITING -> PLAYING: snapshot, the scene's dirty flag kept for stop(), freeze undo, PLAY scripts,
-            /// RUNNING engine, the session's clocks back to 0. WRONG_PLAY_STATE otherwise; a failed snapshot is
-            /// INTERNAL and nothing changes.
+            /// EDITING -> PLAYING: snapshot, with the scene manager's load records (capture_records, whose batch
+            /// copies keep the loaded scenes' assets resident until stop()), the scene's dirty flag kept for stop(),
+            /// freeze undo, PLAY scripts, RUNNING engine, the session's clocks back to 0. WRONG_PLAY_STATE otherwise;
+            /// a failed snapshot is INTERNAL and nothing changes.
             /// </summary>
             [[nodiscard]] core::result<void> start();
 
@@ -118,14 +121,16 @@ namespace conjure::editor {
             /// runtime leaves play mode, since OnDestroy may change the scene); EDIT scripts; then, when the engine has
             /// a renderer, its anti-aliasing override (renderer::set_anti_aliasing, C# Rendering.AntiAliasing)
             /// cleared, so one set in the session or by OnDestroy does not outlive it and the project's and the
-            /// scene's group render again; snapshot restored (a failed restore logs an ERROR, leaves the scene empty
-            /// and drops the read values); the scene's dirty flag put back to what it was at start(), since the
+            /// scene's group render again; snapshot restored, then the load records of start() (restore_records:
+            /// scenes loaded during play are forgotten, unloaded or replaced ones come back under their ids, and loads
+            /// and unloads still pending are dropped); a failed restore logs an ERROR, leaves the scene empty with no
+            /// record and drops the read values; the scene's dirty flag put back to what it was at start(), since the
             /// scene is again the one it was then (set after a failed restore: the scene differs from its file);
-            /// selection remapped; undo thawed; the file edits kept by keep_file_edit()
-            /// pushed as one undo entry labelled FILE_EDITS_LABEL (also after a failed restore: the files do not
-            /// depend on the scene); the read values applied as one more entry (persist_list::apply) and the
-            /// selection of before play put back once more, since the apply may destroy entities (the applied values
-            /// mark the scene dirty like any scene edit); the pins cleared.
+            /// selection remapped; undo thawed; the file edits kept by keep_file_edit() pushed as one undo entry
+            /// labelled FILE_EDITS_LABEL (also after a failed restore: the files do not depend on the scene); the read
+            /// values applied as one more entry (persist_list::apply) and the selection of before play put back once
+            /// more, since the apply may destroy entities (the applied values mark the scene dirty like any scene
+            /// edit); the pins cleared.
             /// Emits persist.applied (APPLY_PINS with pins), persist.changed (when there were pins), play.state with
             /// the ended session's clocks, which stay until the next start(), and selection.changed. The default
             /// discards the pins: only the paths that keep the scene apply them.

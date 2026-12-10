@@ -1261,12 +1261,14 @@ nav:
               - "scene_error.h": handbook/engine/scene/scene-error.md
               - "scene_manager.h":
                   - handbook/engine/scene/scene-manager.md
+                  - "captured_scene_record": handbook/engine/scene/scene-manager/captured-scene-record.md
                   - "layer_table": handbook/engine/scene/scene-manager/layer-table.md
                   - "load_request_id": handbook/engine/scene/scene-manager/load-request-id.md
                   - "loaded_scene_info": handbook/engine/scene/scene-manager/loaded-scene-info.md
                   - "scene_manager": handbook/engine/scene/scene-manager/scene-manager.md
                   - "scene_manager::loaded_record": handbook/engine/scene/scene-manager/scene-manager-loaded-record.md
                   - "scene_manager::pending_load": handbook/engine/scene/scene-manager/scene-manager-pending-load.md
+                  - "scene_records": handbook/engine/scene/scene-manager/scene-records.md
               - "scene_serializer.h":
                   - handbook/engine/scene/scene-serializer.md
                   - "prefab_document": handbook/engine/scene/scene-serializer/prefab-document.md

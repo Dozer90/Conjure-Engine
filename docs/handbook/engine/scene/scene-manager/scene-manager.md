@@ -90,6 +90,12 @@ class CONJURE_API scene_manager
 
 <p>The asset manager the scene binds through and loads scene assets from.</p>
 
+#### `capture_records` {#function-capture-records}
+
+<div class="function-declaration" id="function-capture-records-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="scene-records.html">scene_records</a> capture_records() <span class="k">const</span>;</code></pre></div>
+
+<p>Copies the records of the loaded scenes in load order, each with a copy of its asset batch. An editor play session keeps it beside its <code><a href="../scene-snapshot/scene-snapshot.html">scene_snapshot</a></code>: a script that loads or unloads scenes during play changes the records, which <code>scene::restore</code> does not touch. While the copy lives the captured scenes&#x27; assets stay resident, also when a scene unloads during play, so <code>restore_records</code> needs no load.</p>
+
 #### `find_loaded` {#function-find-loaded}
 
 <div class="function-declaration" id="function-find-loaded-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../scene/scene-id.html">scene_id</a>&gt; find_loaded(
@@ -187,6 +193,13 @@ class CONJURE_API scene_manager
     <a href="../scene/scene-id.html">scene_id</a> id);</code></pre></div>
 
 <p>Queues an unload applied at the next <code>apply_pending_loads</code>; unknown ids are ignored.</p>
+
+#### `restore_records` {#function-restore-records}
+
+<div class="function-declaration" id="function-restore-records-1"><pre><code><span class="k">void</span> restore_records(
+    <span class="k">const</span> <a href="scene-records.html">scene_records</a> &amp;records);</code></pre></div>
+
+<p>Puts the records back as <code>capture_records</code> copied them, once <code>scene::restore</code> has put the entities back with their root owners. Every scene loaded now is retired without touching an entity (<code>on_before_unload</code> does not fire: the restore already replaced the entities); each copied scene is loaded again under its own id (slot and generation, which the restored roots&#x27; owners name) with the copied batch, in the copied order. Every pending load and unload is dropped, one asked for before the capture as well, so none lands on the restored scene later; a dropped load fires no <code>on_load_failed</code>. Ids handed out since the capture stay retired: generations are not reused. An empty set retires every record (a restore that failed and left the scene empty). Unlike unload, it does not run <code>asset_manager::collect</code>, which would also release assets the restored scene names through weak references but no record holds (a prefab an editor command loaded): what only the retired records&#x27; batches held goes at the next collect. A copy whose id is invalid or names a slot already restored is skipped (asserted).</p>
 
 #### `transforms` {#function-transforms}
 

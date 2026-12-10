@@ -238,6 +238,68 @@ void scene_manager::apply_pending_loads() {
 
 /*===========================================================================*/
 /*===========================================================================*/
+// Play sessions
+
+scene_records scene_manager::capture_records() const {
+    scene_records records = {};
+    records.scenes.reserve(mLoadOrder.size());
+    for (const u32 slot : mLoadOrder) {
+        const loaded_record &record = mRecords[slot];
+        if (!record.alive) {
+            continue;
+        }
+        captured_scene_record captured = {.info = record.info, .batch = record.batch};
+        captured.info.roots.clear();
+        records.scenes.push_back(std::move(captured));
+    }
+    return records;
+}
+
+void scene_manager::restore_records(const scene_records &records) {
+    // Every pending request is dropped, one made before the capture as well: the session may have applied it
+    // already, and applied after the restore a load would replace or join the restored scene and an unload would
+    // take it away.
+    mPending.clear();
+    mPendingUnloads.clear();
+    // The batches of now are released once the copies are in place, so an asset both hold is never let go between.
+    std::vector<assets::asset_load_batch> released = {};
+    for (loaded_record &record : mRecords) {
+        if (record.alive) {
+            record.alive = false;
+            released.push_back(std::exchange(record.batch, assets::asset_load_batch()));
+        }
+    }
+    mLoadOrder.clear();
+    for (const captured_scene_record &captured : records.scenes) {
+        const scene_id id = captured.info.id;
+        if (!id.is_valid() || id == SCENE_ID_AUTHORED) {
+            CONJURE_ASSERT(false, "scene_manager::restore_records: {}:{} is no loaded scene's id", id.index,
+              id.generation);
+            continue;
+        }
+        if (id.index >= mRecords.size()) {
+            mRecords.resize(static_cast<usize>(id.index) + 1);
+        }
+        loaded_record &record = mRecords[id.index];
+        if (record.alive) {
+            CONJURE_ASSERT(false, "scene_manager::restore_records: slot {} is restored twice", id.index);
+            continue;
+        }
+        record.alive = true;
+        record.info = captured.info;
+        record.info.roots.clear();
+        record.batch = captured.batch;
+        mLoadOrder.push_back(id.index);
+    }
+    // No collect(), unlike unload: it would also release what no record holds and the restored scene still names
+    // through weak references (an asset an editor command loaded, such as a prefab its instances read). What the
+    // released batches alone held goes at the next collect.
+    released.clear();
+}
+
+
+/*===========================================================================*/
+/*===========================================================================*/
 // Queries
 
 bool scene_manager::is_loaded(scene_id id) const noexcept {

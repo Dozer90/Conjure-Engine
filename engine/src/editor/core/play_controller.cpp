@@ -65,6 +65,8 @@ namespace conjure::editor {
             );
         }
         mSnapshot.emplace(std::move(snapshot).value());
+        // A script may load, unload or replace scenes during play: the records go back with the snapshot (F043).
+        mSceneRecords = mContext->scene_manager().capture_records();
         const std::span<const core::uuid> selected = mContext->selection().guids();
         mSelectionBackup.assign(selected.begin(), selected.end());
         // Named last, the primary is the primary again when stop() hands the backup to set() (set() drops the
@@ -148,8 +150,12 @@ namespace conjure::editor {
                 );
                 mContext->scene().clear();
             }
+            // The records follow the entities: those of start() over the restored scene, none over an emptied one
+            // (code sweep F043, 13_scene.md 3.14).
+            mContext->scene_manager().restore_records(restoreFailure.empty() ? mSceneRecords : scene::scene_records{});
             mSnapshot.reset();
         }
+        mSceneRecords = {};
         // The restored scene is the one of play.start, so it is as clean or dirty as it was then; the pins applied
         // below dirty it again through their commands. An emptied scene no longer matches its file (code sweep F473).
         mContext->set_scene_dirty(restoreFailure.empty() ? mDirtyBeforePlay : true);

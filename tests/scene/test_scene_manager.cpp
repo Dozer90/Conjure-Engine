@@ -13,8 +13,10 @@
 #include "conjure/scene/scene_error.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
+#include "conjure/scene/scene_snapshot.h"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -729,6 +731,172 @@ TEST_SUITE("scene/scene_manager") {
         keep.reset();
         CHECK(fixture.base.assets.collect() == 1);
         CHECK(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::UNLOADED);
+    }
+
+    TEST_CASE("scene_manager - capture_records copies the loaded scenes in load order without their roots") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        CHECK(manager.capture_records().scenes.empty());
+        const core::result<scene::scene_id> first = manager.load(fixture.sceneB, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(first);
+        const core::result<scene::scene_id> second = manager.load(fixture.sceneA, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(second);
+        const scene::scene_records records = manager.capture_records();
+        REQUIRE(records.scenes.size() == 2);
+        CHECK(records.scenes[0].info.id == first.value());
+        CHECK(records.scenes[0].info.asset == fixture.sceneB);
+        CHECK(records.scenes[0].info.name == "beta");
+        CHECK(records.scenes[0].info.roots.empty());
+        CHECK(records.scenes[1].info.id == second.value());
+        CHECK(records.scenes[1].info.asset == fixture.sceneA);
+        // The batch copy keeps the scene asset resident after its scene unloads.
+        CONJURE_REQUIRE_OK(manager.unload(second.value()));
+        CHECK(fixture.base.assets.state_of(fixture.sceneA) == assets::asset_state::LOADED);
+    }
+
+    TEST_CASE("regression - code sweep F043 restore_records reinstalls each scene under its slot and generation") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        const core::result<scene::scene_id> loaded = manager.load(fixture.sceneA, scene::load_mode::REPLACE);
+        CONJURE_REQUIRE_OK(loaded);
+        const scene::scene_id edited = loaded.value();
+        core::result<scene::scene_snapshot> snapshot = scene::capture(fixture.scene());
+        CONJURE_REQUIRE_OK(snapshot);
+        const scene::scene_records records = manager.capture_records();
+
+        // What a play session may do: an additive load, an unload, a replace.
+        scene::scene_id added = {};
+        scene::scene_id replacing = {};
+        SUBCASE("an additive load and an unload") {
+            const core::result<scene::scene_id> additive = manager.load(fixture.sceneB, scene::load_mode::ADDITIVE);
+            CONJURE_REQUIRE_OK(additive);
+            added = additive.value();
+            CONJURE_REQUIRE_OK(manager.unload(edited));
+            // The copy still holds the unloaded scene's assets.
+            CHECK(fixture.base.assets.state_of(fixture.sceneA) == assets::asset_state::LOADED);
+        }
+        SUBCASE("a replace") {
+            const core::result<scene::scene_id> replaced = manager.load(fixture.sceneB, scene::load_mode::REPLACE);
+            CONJURE_REQUIRE_OK(replaced);
+            replacing = replaced.value();
+            CHECK_FALSE(manager.is_loaded(edited));
+        }
+
+        CONJURE_REQUIRE_OK(scene::restore(fixture.scene(), snapshot.value()));
+        manager.restore_records(records);
+        CHECK(manager.is_loaded(edited));
+        CHECK(manager.find_loaded(fixture.sceneA) == std::optional<scene::scene_id>(edited));
+        CHECK_FALSE(manager.find_loaded(fixture.sceneB).has_value());
+        const std::vector<scene::loaded_scene_info> scenes = manager.loaded_scenes();
+        REQUIRE(scenes.size() == 1);
+        CHECK(scenes[0].id == edited);
+        CHECK(scenes[0].name == "alpha");
+        CHECK(scenes[0].roots.size() == 2);
+        // Ids handed out since the capture stay retired, and a new load gets an id of its own.
+        const bool addedLoaded = added.is_valid() && manager.is_loaded(added);
+        const bool replacingLoaded = replacing.is_valid() && manager.is_loaded(replacing);
+        CHECK_FALSE(addedLoaded);
+        CHECK_FALSE(replacingLoaded);
+        const core::result<scene::scene_id> later = manager.load(fixture.sceneB, scene::load_mode::ADDITIVE);
+        CONJURE_REQUIRE_OK(later);
+        CHECK_FALSE(later.value() == edited);
+        CHECK_FALSE(later.value() == added);
+        CHECK_FALSE(later.value() == replacing);
+        // The play session's scene B went with collect(); the restored record unloads as any loaded scene does.
+        CONJURE_REQUIRE_OK(manager.unload(later.value()));
+        CHECK(fixture.base.assets.state_of(fixture.sceneB) == assets::asset_state::UNLOADED);
+        CHECK(fixture.base.world.entity_count() == 4);
+        CONJURE_REQUIRE_OK(manager.unload(edited));
+        CHECK(fixture.base.world.entity_count() == 0);
+        CHECK(manager.loaded_scenes().empty());
+        CONJURE_CHECK_OK(fixture.scene().validate());
+    }
+
+    TEST_CASE("regression - code sweep F043 restore_records drops the loads and unloads requested since the "
+              "capture") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        const core::result<scene::scene_id> loaded = manager.load(fixture.sceneA, scene::load_mode::REPLACE);
+        CONJURE_REQUIRE_OK(loaded);
+        const scene::scene_records records = manager.capture_records();
+        const scene::load_request_id request = manager.request_load(fixture.sceneB, scene::load_mode::REPLACE);
+        CHECK(request.is_valid());
+        manager.request_unload(loaded.value());
+        REQUIRE(manager.pending_count() == 1);
+
+        manager.restore_records(records);
+        CHECK(manager.pending_count() == 0);
+        CHECK_FALSE(manager.is_load_pending(fixture.sceneB));
+        fixture.base.assets.flush();
+        fixture.base.step();
+        // Neither request reached the scene: it is the one of the capture.
+        CHECK(manager.is_loaded(loaded.value()));
+        CHECK_FALSE(manager.find_loaded(fixture.sceneB).has_value());
+        CHECK(fixture.scene().name() == "alpha");
+        REQUIRE(fixture.scene().roots().size() == 2);
+        CHECK(fixture.scene().roots()[0].owner == loaded.value());
+    }
+
+    TEST_CASE("scene_manager - restore_records with an empty set retires every scene and keeps the entities") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        const core::result<scene::scene_id> loaded = manager.load(fixture.sceneA, scene::load_mode::REPLACE);
+        CONJURE_REQUIRE_OK(loaded);
+        bool unloadEvent = false;
+        const core::event_subscription subscription = manager.on_before_unload().subscribe(
+          [&unloadEvent](scene::scene_id, std::span<const ecs::entity>) {
+              unloadEvent = true;
+          }
+        );
+        manager.restore_records(scene::scene_records{});
+        CHECK_FALSE(manager.is_loaded(loaded.value()));
+        CHECK(manager.loaded_scenes().empty());
+        CHECK_FALSE(unloadEvent);
+        CHECK(fixture.base.world.entity_count() == 4);
+        // The retired record's batch is released; its assets go at the next collect, which the restore does not run.
+        CHECK(fixture.base.assets.state_of(fixture.sceneA) == assets::asset_state::LOADED);
+        (void) fixture.base.assets.collect();
+        CHECK(fixture.base.assets.state_of(fixture.sceneA) == assets::asset_state::UNLOADED);
+        CONJURE_CHECK_ERROR(manager.unload(loaded.value()), scene_error::SCENE_NOT_LOADED);
+    }
+
+    TEST_CASE("regression - code sweep F043 restore_records collects nothing, so an asset no record holds stays") {
+        // An asset no record holds (one an editor command loaded, such as a prefab its instances read through a weak
+        // reference) stays resident across a restore, also one that drops a scene loaded since the capture; the
+        // dropped scene's batch is released, so the next collect() lets its assets go.
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        const assets::asset_id loose = test_uuid(903);
+        fixture.base.add_binary_blob(loose, "loose");
+        const core::result<scene::scene_id> loaded = manager.load(fixture.sceneA, scene::load_mode::REPLACE);
+        CONJURE_REQUIRE_OK(loaded);
+        {
+            const core::result<assets::asset_handle> held = fixture.base.assets.load_blocking(loose);
+            CONJURE_REQUIRE_OK(held);
+        }
+        REQUIRE(fixture.base.assets.state_of(loose) == assets::asset_state::LOADED);
+        const scene::scene_records records = manager.capture_records();
+
+        SUBCASE("every record comes back") {
+            manager.restore_records(records);
+            CHECK(manager.is_loaded(loaded.value()));
+            CHECK(fixture.base.assets.state_of(loose) == assets::asset_state::LOADED);
+            CHECK(fixture.base.assets.state_of(fixture.sceneA) == assets::asset_state::LOADED);
+        }
+        SUBCASE("a scene loaded since the capture stays retired") {
+            const core::result<scene::scene_id> added = manager.load(fixture.sceneB, scene::load_mode::ADDITIVE);
+            CONJURE_REQUIRE_OK(added);
+            manager.restore_records(records);
+            CHECK_FALSE(manager.is_loaded(added.value()));
+            CHECK(fixture.base.assets.state_of(loose) == assets::asset_state::LOADED);
+            CHECK(fixture.base.assets.state_of(fixture.sceneB) == assets::asset_state::LOADED);
+            // The retired record no longer holds its scene: a later collect releases it with the loose asset.
+            (void) fixture.base.assets.collect();
+            CHECK(fixture.base.assets.state_of(fixture.sceneB) == assets::asset_state::UNLOADED);
+            CHECK(fixture.base.assets.state_of(loose) == assets::asset_state::UNLOADED);
+            CHECK(fixture.base.assets.state_of(fixture.sceneA) == assets::asset_state::LOADED);
+            CHECK(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::LOADED);
+        }
     }
 
     TEST_CASE("scene_manager - reparented root changes owner") {

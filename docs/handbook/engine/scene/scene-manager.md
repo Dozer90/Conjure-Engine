@@ -11,16 +11,18 @@ kind: header
 | File Path | `engine/include/conjure/scene/scene_manager.h` |
 | API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scene files, prefabs and snapshots](../../../api/scene/scene-files-and-prefabs.md) |
 
-<p>Scene residency: the one scene over the world, the loaded scene records with their <code><a href="../assets/asset-manager/asset-load-batch.html">asset_load_batch</a></code>, synchronous and deferred loads (replace or additive), unloads that cascade through the scene and release the assets, the layer names and the transform system the engine registers. Main thread only.</p>
+<p>Scene residency: the one scene over the world, the loaded scene records with their <code><a href="../assets/asset-manager/asset-load-batch.html">asset_load_batch</a></code>, synchronous and deferred loads (replace or additive), unloads that cascade through the scene and release the assets, the layer names and the transform system the engine registers. <code>capture_records</code> / <code>restore_records</code> put the records back beside a <code><a href="scene-snapshot/scene-snapshot.html">scene_snapshot</a></code> when an editor play session ends. Main thread only.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
+| [`captured_scene_record`](scene-manager/captured-scene-record.md) | One loaded scene as <code>scene_manager::capture_records</code> copied it: its record, with roots left empty (the scene holds them), and a copy of its asset batch, which keeps the scene&#x27;s assets resident while the copy lives. |
 | [`load_request_id`](scene-manager/load-request-id.md) | Handle of a deferred load request (0 is invalid). |
 | [`loaded_scene_info`](scene-manager/loaded-scene-info.md) | One loaded scene asset. |
 | [`scene_manager::loaded_record`](scene-manager/scene-manager-loaded-record.md) |  |
 | [`scene_manager::pending_load`](scene-manager/scene-manager-pending-load.md) |  |
+| [`scene_records`](scene-manager/scene-records.md) | The load records of a <code><a href="scene-manager/scene-manager.html">scene_manager</a></code> at one moment, in load order (<code>scene_manager::capture_records</code>). Empty stands for no loaded scene. |
 
 ## Classes
 
