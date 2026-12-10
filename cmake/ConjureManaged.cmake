@@ -6,6 +6,7 @@
 #
 #     Creates the target conjure_managed_<n> (part of ALL) that runs
 #       dotnet build <csproj> -c <configuration> -o <dir> --artifacts-path <build>/artifacts/<n> --nologo -clp:NoSummary
+#     (through CONJURE_DOTNET_COMMAND, below, so the .NET CLI sends no usage data)
 #     behind a stamp file that depends on the listed SOURCES, the project file, every project file it reaches through
 #     <ProjectReference> items (transitively; the project file and each of those are configure dependencies too, so
 #     editing any of them, an added or removed reference included, re-runs configure), managed/Directory.Build.props,
@@ -42,8 +43,14 @@
 #     last configuration built is the one the executables find (the same rule as the test discovery of
 #     the windows-vs presets, CMakePresets.json).
 #
-#     A call from a directory that include(ConjureManaged) does not enclose, where CONJURE_MANAGED_CMAKE_FILE or
-#     CONJURE_DOTNET_EXECUTABLE reads empty, is a configure error.
+#     A call from a directory that include(ConjureManaged) does not enclose, where CONJURE_MANAGED_CMAKE_FILE,
+#     CONJURE_DOTNET_EXECUTABLE or CONJURE_DOTNET_COMMAND reads empty, is a configure error.
+#
+# CONJURE_DOTNET_COMMAND is the command prefix of every dotnet command the build runs (#227): `cmake -E env` with
+# DOTNET_CLI_TELEMETRY_OPTOUT=1 and DOTNET_NOLOGO=1, then the dotnet program, the same quiet environment the editor
+# and the exporter give their dotnet commands (engine/src/engine/dotnet_sdk.cpp, export_commands.cpp). Building
+# Conjure from source so sends no .NET CLI usage data whatever the builder's own environment says.
+# tools/check_dotnet_telemetry.py fails on a dotnet command in the CMake files or the workflows without the opt-out.
 #
 #     Result variables: CONJURE_MANAGED_<N>_OUTPUT_DIR (the output directory) and the target properties
 #     CONJURE_MANAGED_OUTPUT_DIR and CONJURE_MANAGED_STAMP (the stamp file) on conjure_managed_<n>.
@@ -190,13 +197,17 @@ if(NOT CONJURE_DOTNET_EXECUTABLE)
         "set DOTNET_ROOT, or configure with -DCONJURE_BUILD_MANAGED=OFF"
     )
 endif()
+# Every dotnet command below and in managed/CMakeLists.txt starts with this prefix (#227, see the head of the file).
+set(CONJURE_DOTNET_COMMAND
+    "${CMAKE_COMMAND}" -E env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 "${CONJURE_DOTNET_EXECUTABLE}"
+)
 
 # The SDK the managed build runs (code sweep F778): global.json at the repository root pins the major and lets the
 # newest installed feature band of it win, and dotnet finds that file from its working directory, so the check runs
 # from the source root as every dotnet build below does. A machine without such an SDK fails here, naming the cause,
 # instead of on the first managed target; so does an SDK older than the host pack minimum (cmake/FindNetHost.cmake).
 execute_process(
-    COMMAND "${CONJURE_DOTNET_EXECUTABLE}" --version
+    COMMAND ${CONJURE_DOTNET_COMMAND} --version
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     RESULT_VARIABLE dotnetVersionResult
     OUTPUT_VARIABLE dotnetVersionOutput
@@ -253,10 +264,10 @@ function(conjure_add_managed_project)
     # while the function is visible everywhere. Called from a directory the include does not enclose, they read empty:
     # the build step would only touch its stamp and both CTest entries would run 'cmake -P ""' and pass without
     # checking anything, so the configure stops instead.
-    if(NOT CONJURE_MANAGED_CMAKE_FILE OR NOT CONJURE_DOTNET_EXECUTABLE)
-        message(FATAL_ERROR "conjure_add_managed_project(${ARG_NAME}): CONJURE_MANAGED_CMAKE_FILE or "
-            "CONJURE_DOTNET_EXECUTABLE is empty in ${CMAKE_CURRENT_SOURCE_DIR}; include(ConjureManaged) in a directory "
-            "that encloses it (the root CMakeLists.txt does)")
+    if(NOT CONJURE_MANAGED_CMAKE_FILE OR NOT CONJURE_DOTNET_EXECUTABLE OR NOT CONJURE_DOTNET_COMMAND)
+        message(FATAL_ERROR "conjure_add_managed_project(${ARG_NAME}): CONJURE_MANAGED_CMAKE_FILE, "
+            "CONJURE_DOTNET_EXECUTABLE or CONJURE_DOTNET_COMMAND is empty in ${CMAKE_CURRENT_SOURCE_DIR}; "
+            "include(ConjureManaged) in a directory that encloses it (the root CMakeLists.txt does)")
     endif()
     # dotnet build runs from the source root (global.json), so a relative OUTPUT keeps its old meaning only as an
     # absolute path below the current binary directory.
@@ -338,7 +349,7 @@ function(conjure_add_managed_project)
 
     add_custom_command(
         OUTPUT "${stamp}"
-        COMMAND "${CONJURE_DOTNET_EXECUTABLE}" build "${projectPath}"
+        COMMAND ${CONJURE_DOTNET_COMMAND} build "${projectPath}"
                 -c "${ARG_CONFIGURATION}" -o "${ARG_OUTPUT}" --artifacts-path "${artifactsDirectory}"
                 --nologo -clp:NoSummary ${propertyArguments}
         COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"

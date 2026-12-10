@@ -174,7 +174,7 @@ list(TRANSFORM managedSdkExportSources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
     OUTPUT "${managedSdkExportStamp}"
     COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}"
-    COMMAND "${CONJURE_DOTNET_EXECUTABLE}" publish
+    COMMAND ${CONJURE_DOTNET_COMMAND} publish
             "${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Bootstrap/Conjure.Bootstrap.csproj"
             -c Release -o "${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}" --self-contained false
             --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/artifacts/sdk_export"

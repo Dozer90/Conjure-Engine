@@ -34,6 +34,12 @@ env:
   # linux-clang-tsan. The distribution-export jobs fetch no downloaded assets, so their unit suites may skip
   # [downloaded] as well. The golden jobs allow no tag at all: every golden case must run.
   CONJURE_TEST_ALLOWED_SKIPS: ""
+  # No .NET CLI usage data leaves the runners (#227): every dotnet command of every step (dotnet format, the
+  # setup-dotnet action, the dotnet commands the tests start) inherits these. The CMake build sets them on its own
+  # dotnet commands too (CONJURE_DOTNET_COMMAND, cmake/ConjureManaged.cmake); tools/check_dotnet_telemetry.py
+  # fails the style-and-headers job when a workflow that runs dotnet lacks the opt-out.
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
 
 jobs:
   full-matrix-nightly:
