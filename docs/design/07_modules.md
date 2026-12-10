@@ -80,9 +80,11 @@ sweep A14-1). The registry is immutable between sync points.
 
 ### D6. Reload = cascade unload + load with consumer-owned snapshots
 
-Each consumer stores keyed binary blobs into a `reload_context` on detach and restores after attach.
-The ECS consumer snapshots whole columns per archetype with a field table so an unchanged layout
-restores with `memcpy`. A failed reload keeps the snapshot so fix-rebuild-reload is lossless.
+Each consumer stores keyed binary blobs into a `reload_context` on detach and restores after attach. The ECS consumer
+stores no column data: across a reload it leaves the columns of the module's trivially copyable components in place,
+because component ids are stable per name and `validate()` refuses a module whose component changes size or alignment
+(3.6). A failed reload leaves those columns where they are, so fix-rebuild-reload keeps them. Instances of a component
+that is not trivially copyable are stripped on detach and do not survive a reload (amended 2026-12-11).
 `reload_scope::MANAGED_ONLY` runs only opted-in consumers (scripting): the editor's "C# hot reload".
 
 ### D7. Built-in engine libraries register through the same mechanism, explicitly
@@ -365,12 +367,16 @@ Then forward: `load_one` (fresh shadow copy), `restore(id, snapshot)` per consum
 load in the cascade fails, that module and the rest stay `UNLOADED` with their snapshots kept in
 `pendingSnapshot`; the next successful `load_one` of that id restores them.
 
-### 3.6 ECS snapshot contract (owned by the ECS consumer; fixed here so reload stays fast)
+### 3.6 ECS columns across a reload (owned by the ECS consumer)
 
-Key: `string_id(component type name)`. Blob: `{ fieldCount, fields[]{ nameHash, offset, size,
-typeHash } }` then, per archetype containing the type, `{ archetypeKey, entityCount, entityIds[],
-rawColumn[] }`. Restore: identical field table -> one `memcpy` per chunk; otherwise field by field by
-name hash, new fields default-initialised via reflection. 10,000 entities of a 64-byte component: 640 KiB.
+A reload keeps the world's data without copying it. Component ids are stable per name, and `validate()` refuses
+(`REGISTRATION_CONFLICT`) a module that registers an existing component with another size or alignment, so a reloaded
+module always meets the layout its columns already have. On a reload `detach` therefore leaves the columns of the
+module's trivially copyable components where they are, and `restore` has nothing to do; the `ecs.snapshot` entry it
+stores in the `reload_context` only names the module's components. A component that is not trivially copyable has
+lifecycle code in the binary that closes, so `detach` strips its instances from every entity (`world::remove_from_all`),
+on a reload as on an unload: a reload loses them. An unload leaves the component type registered, so a module whose
+component changed layout is refused until the engine restarts (amended 2026-12-11).
 
 **Component code across unload and reload.** A component type registered from a module record points into the
 binary that registered it when it is not trivially copyable or has serializer hooks. The ECS consumer notes which

@@ -551,13 +551,13 @@ only. Binary directories are `build/<presetName>`. In-source builds are rejected
 | `linux-clang-tsan` | Linux | `clang++` | Debug | `CONJURE_ENABLE_TSAN=ON`, `CONJURE_WITH_SCRIPTING=OFF`; nightly |
 | `macos-debug` / `-dev` / `-dist` | macOS | `clang++`, deployment target 14.0 | Debug / Development / Distribution | default on macOS; `macos-dist` has no test preset (build only) |
 
-Test presets inherit `base-test`: output on failure, four parallel jobs, `noTestsAction: error`, and the
-label filter `exclude benchmark|golden|kit_visual|downloaded|slow|process`. The hidden `nightly-test` preset
-excludes only `benchmark|kit_visual` (used by `windows-msvc-debug-nightly`, `linux-gcc-debug-nightly` and
-`linux-clang-tsan`, which restricts itself to the labels `core|ecs|scene|engine|integration` and excludes only
-`benchmark`). `kit_visual` is the widget kit's goldens, which pull-request CI runs in a step of its own
-([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens)). Two workflow presets,
-`windows-msvc-debug` and `linux-gcc-debug`, chain configure, build and test for `cmake --workflow`.
+Test presets inherit `base-test`: output on failure, four parallel jobs, `noTestsAction: error`, and the label filter
+`exclude benchmark|golden|kit_visual|downloaded|slow|process`. The hidden `nightly-test` preset excludes only
+`benchmark|kit_visual` (used by `windows-msvc-debug-nightly`, `linux-gcc-debug-nightly` and `linux-clang-tsan`, which
+restricts itself to the labels `core|ecs|scene|engine|integration|audio|assets|renderer` and excludes
+`benchmark|build`). `kit_visual` is the widget kit's goldens, which pull-request CI runs in a step of its own ([Widget
+kit goldens](testing-and-benchmarks.md#widget-kit-goldens)). Two workflow presets, `windows-msvc-debug` and
+`linux-gcc-debug`, chain configure, build and test for `cmake --workflow`.
 
 <a id="4-configurations"></a>
 

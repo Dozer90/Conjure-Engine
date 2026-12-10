@@ -520,15 +520,18 @@ load through `component_lookup_type(nameHash, Unsafe.SizeOf<T>(), layoutHash)` w
 `core::reflect::type_info::layout_hash()` (`10_core.md` 2.11: FNV-1a 64 over `(name, kind, offset, size)` of every
 field in declaration order; C# derives names by lower-casing the first letter and kinds from the field type,
 `15_bindings.md` B10; fields named `Pad*` are padding and excluded; R61);
-`0` means mismatch and `Begin` throws `InvalidOperationException` (caught by D11, logged once). `query_begin`
-is rejected (`WRONG_THREAD` / `NOT_IN_PHASE`) unless called on the main thread during a script phase; it
-holds an `ecs::iteration_scope` from `world::lock_iteration()` (the ECS refuses structural calls while locked;
-while the scope is open every structural request arriving through the bindings is routed into the script
-runtime's `command_buffer` and flushed at `query_end`, R5), fills a native-owned `conjure_chunk_view[]` valid
-until `query_end`, and conservatively bumps change-detection versions of every requested type. A scope still open
-at phase end is force-closed with a WARN naming the class. Outside Distribution `query_end` overwrites the chunk
-view array (0xDD), which catches some uses after `Dispose` (a stale copy's next chunk) but not a span already
-handed out, whose column memory is untouched.
+`0` means mismatch and `Begin` throws `InvalidOperationException` (caught by D11, logged once). `query_begin` is
+rejected (`WRONG_THREAD` / `NOT_IN_PHASE`) unless called on the main thread during a script phase; it holds an
+`ecs::iteration_scope` from `world::lock_iteration()` (the ECS refuses structural calls while locked; while the scope is
+open every structural request arriving through the bindings is routed into the script runtime's `command_buffer` and
+flushed at `query_end`, R5), fills a native-owned `conjure_chunk_view[]` valid until `query_end`, and stamps as changed
+the column of every requested type it does not leave read-only. `ComponentQuery.Begin` opens every scope through
+`query_begin_access` (native API version 4), whose write mask has a bit per requested type; a `QueryReadOnly` argument
+clears the bits of the types it names, so their columns keep their change versions and `ChunkView.Get` on them throws
+(`ChunkView.GetReadOnly` reads them). `query_begin` is the same entry with every bit set (`15_bindings.md` 10; amended
+2026-12-11, code sweep F610). A scope still open at phase end is force-closed with a WARN naming the class. Outside
+Distribution `query_end` overwrites the chunk view array (0xDD), which catches some uses after `Dispose` (a stale copy's
+next chunk) but not a span already handed out, whose column memory is untouched.
 
 Mirrors of native components are `[NativeComponent("conjure.scene.local_transform")]` (the registered component
 name, R61) blittable structs
