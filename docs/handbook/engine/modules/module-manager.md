@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/modules/module_manager.h` |
 | API ↗ | [Loading and managing modules](../../../api/modules/loading-and-managing.md) |
 
-<p>The module manager: discovers manifests, resolves dependencies, loads, unloads and reloads modules in order and hands registrations to consumers. Every mutator runs on the main thread at the engine&#x27;s structural sync point (asserted); <code>request_</code>* enqueue work that <code>apply_pending()</code> performs at the next frame start.</p>
+<p>The module manager: discovers manifests, resolves dependencies, loads, unloads and reloads modules in order and hands registrations to consumers. Every mutator runs on the main thread at the engine&#x27;s structural sync point (asserted); <code>request_</code>* enqueue work that <code>apply_pending()</code> performs there, between two frames: <code>application::run_frame</code> calls it before the next frame opens, with the component registry held across it, and leaves the requests queued for a later frame while the registry is busy and cannot be held.</p>
 
 ## Structs
 

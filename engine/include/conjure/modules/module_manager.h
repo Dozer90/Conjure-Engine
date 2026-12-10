@@ -21,7 +21,9 @@
 // The module manager (docs/design/07_modules.md 3 and 4.5): discovers manifests, resolves
 // dependencies, loads, unloads and reloads modules in order and hands registrations to consumers.
 // Every mutator runs on the main thread at the engine's structural sync point (asserted); request_*
-// enqueue work that apply_pending() performs at the next frame start.
+// enqueue work that apply_pending() performs there, between two frames: application::run_frame calls it
+// before the next frame opens, with the component registry held across it, and leaves the requests queued
+// for a later frame while the registry is busy and cannot be held.
 //
 // Module roots, binaries, the shadow-copy cache and export folders may lie past Windows' MAX_PATH: from
 // 248 characters on the manager opens them in the extended-length form, which Windows accepts up to about

@@ -89,7 +89,10 @@ namespace conjure::modules {
             virtual void attach(module_id id, module_context &context, const module_registration_set &set) = 0;
 
             /// <summary>
-            /// Side-effect free veto: IN_USE under REFUSE_IF_IN_USE, UNLOAD_BLOCKED in play mode.
+            /// Side-effect free veto. The engine's consumers return IN_USE while instances of the module's
+            /// registrations are alive (ecs: only under REFUSE_IF_IN_USE; assets: under either policy) and
+            /// UNLOAD_BLOCKED when detach cannot run now (ecs: the component registry is busy; editor: the
+            /// editor is not editing, so it plays or is paused). Scripting never vetoes.
             /// </summary>
             [[nodiscard]] virtual core::result<void> can_detach(module_id id, unload_policy policy) = 0;
 

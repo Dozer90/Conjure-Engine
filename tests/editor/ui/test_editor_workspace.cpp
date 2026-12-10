@@ -6446,11 +6446,12 @@ TEST_SUITE("editor/ui/editor_workspace") {
     }
 
     // The unsaved-changes prompt's golden (code sweep F103, the owner's 'prompt' ruling of 2026-12-10): the modal that
-    // New scene, Open scene, Open project, Trust and open and Quit raise over a scene with unsaved changes, here raised
-    // by Quit (its question ends "Do you wish to save before quitting?", the owner's wording of 2026-12-10), drawn by
-    // the workspace in Midnight at 100 and 150 % with the bundled fonts, cropped to its window and compared with
-    // tests/editor/data/kit_golden/dialogs/unsaved_changes/<variant>.jxl under the kit's limits (kit_golden.h). The
-    // renderer's codec reads and writes the references. Each render also leaves review.png in the test output.
+    // New scene, Open scene, New project, Open project, Trust and open and Quit raise over a scene with unsaved
+    // changes, here raised by Quit (its question ends "Do you wish to save before quitting?", the owner's wording of
+    // 2026-12-10), drawn by the workspace in Midnight at 100 and 150 % with the bundled fonts, cropped to its window
+    // and compared with tests/editor/data/kit_golden/dialogs/unsaved_changes/<variant>.jxl under the kit's limits
+    // (kit_golden.h). The renderer's codec reads and writes the references. Each render also leaves review.png in the
+    // test output.
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     TEST_CASE("editor_workspace - the unsaved-changes prompt in Midnight at 100 and 150 % matches [kit_visual]") {
         // bundled_font_folder() starts an editor of its own: it is asked for before this case's.

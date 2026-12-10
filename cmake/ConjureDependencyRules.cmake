@@ -1,4 +1,4 @@
-# Dependency rules between engine libraries (docs/design/19_ui_system.md 3.1, 12.1.15, D25).
+# Dependency rules between engine libraries: a library may be forbidden to reach others through its links.
 #
 # conjure_forbid_dependency(<target> <forbidden>...)
 #
@@ -20,9 +20,10 @@
 #   A forbidden name that is not a target in this build (a module turned off by its CONJURE_WITH_* option) is
 #   ignored; so is a misspelt one, which is why each rule is also recorded, exactly as written, in the global property
 #   CONJURE_FORBIDDEN_DEPENDENCIES_<target> (and <target> in CONJURE_DEPENDENCY_RULES), for a configure check of its
-#   own to compare (tests/ui/CMakeLists.txt holds conjure_ui's rule to 3.1's six names). The configure probes
-#   build.forbid_dependency_fails_configure, build.forbid_dependency_whole_archive_fails_configure and
-#   build.forbid_dependency_passes (tests/CMakeLists.txt) prove both outcomes.
+#   own to compare (tests/ui/CMakeLists.txt holds conjure_ui's rule to its six names). The build.forbid_dependency_*
+#   configure probes (tests/CMakeLists.txt) prove both outcomes: a forbidden library reached through
+#   $<LINK_ONLY:...>, a WHOLE_ARCHIVE link or a configuration condition stops the configure, and the same graph with
+#   only a harmless WHOLE_ARCHIVE link, a never-true $<0:...> link and a forbidden name that is no target configures.
 
 include_guard(GLOBAL)
 
@@ -146,7 +147,7 @@ function(_conjure_check_forbidden_dependencies target)
                 if(next IN_LIST forbidden)
                     message(FATAL_ERROR
                         "conjure_forbid_dependency: ${start} must not depend on ${next}, but it reaches it through "
-                        "${_conjure_path_${next}} (docs/design/19_ui_system.md 3.1)")
+                        "${_conjure_path_${next}}")
                 endif()
                 list(APPEND visited "${next}")
                 list(APPEND queue "${next}")
@@ -171,10 +172,10 @@ endfunction()
 #
 #   Fails the configure unless the conjure_forbid_dependency calls on <target> forbid exactly <forbidden>..., as
 #   written and in any order. A rule ignores a name that is no target, so a deleted call or a misspelt name would
-#   otherwise pass every build; a test directory states its module's rule from the design here (tests/ui holds
-#   conjure_ui to docs/design/19_ui_system.md 3.1's six libraries). The configure probes
-#   build.dependency_rule_missing_fails_configure, build.dependency_rule_misspelt_fails_configure and
-#   build.dependency_rule_matches (tests/CMakeLists.txt) prove both outcomes.
+#   otherwise pass every build; a test directory states its module's rule here (tests/ui holds conjure_ui to its six
+#   libraries). The configure probes build.dependency_rule_missing_fails_configure,
+#   build.dependency_rule_misspelt_fails_configure and build.dependency_rule_matches (tests/CMakeLists.txt) prove
+#   both outcomes.
 function(conjure_require_dependency_rule target)
     get_property(recorded GLOBAL PROPERTY "CONJURE_FORBIDDEN_DEPENDENCIES_${target}")
     set(expected ${ARGN})

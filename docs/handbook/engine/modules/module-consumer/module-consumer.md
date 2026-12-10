@@ -63,7 +63,7 @@ class CONJURE_API module_consumer
     <a href="../module-types/module-id.html">module_id</a> id,
     <a href="../module-types.html#symbol-unload-policy">unload_policy</a> policy) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Side-effect free veto: <code>IN_USE</code> under <code>REFUSE_IF_IN_USE</code>, <code>UNLOAD_BLOCKED</code> in play mode.</p>
+<p>Side-effect free veto. The engine&#x27;s consumers return <code>IN_USE</code> while instances of the module&#x27;s registrations are alive (ecs: only under <code>REFUSE_IF_IN_USE</code>; assets: under either policy) and <code>UNLOAD_BLOCKED</code> when detach cannot run now (ecs: the component registry is busy; editor: the editor is not editing, so it plays or is paused). Scripting never vetoes.</p>
 
 #### `detach` {#function-detach}
 

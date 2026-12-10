@@ -86,8 +86,10 @@ namespace conjure::rhi {
             ) = 0;
 
             /// <summary>
-            /// Asks the API whether the device was removed (GetDeviceRemovedReason, VK_ERROR_DEVICE_LOST
-            /// seen by a queue operation). The null backend never is.
+            /// Asks the API whether the device was removed. D3D12 reads GetDeviceRemovedReason; Vulkan reads the
+            /// graphics queue's timeline semaphore (vkGetSemaphoreCounterValue) and counts a result that means the
+            /// device is gone (VK_ERROR_DEVICE_LOST, VK_ERROR_INITIALIZATION_FAILED) as removed. The null backend
+            /// never is.
             /// </summary>
             [[nodiscard]] virtual bool poll_device_removed() noexcept = 0;
 
