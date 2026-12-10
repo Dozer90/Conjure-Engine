@@ -14,7 +14,10 @@
 #include "conjure/scripting/script_runtime.h"
 #include "bindings/entry_support.h"
 
+#include <algorithm>
 #include <array>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -230,6 +233,83 @@ TEST_SUITE("bindings/span_scope_routing") {
         CHECK(read.position.z == 3.0f);
         fixture.base.step();
         CHECK(fixture.base.active().tree().children_of(instance).size() == 1);
+    }
+
+    TEST_CASE("regression - code sweep F164 deferred instances of one prefab carry distinct guids") {
+        log_capture logs = {};
+        routing_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        scene::scene &active = fixture.base.active();
+        const conjure_uuid prefab = uuid_of(fixture.prefab);
+        std::array<uint64_t, 2> single = {};
+        std::array<uint64_t, 3> many = {};
+        fixture.inside_scope([&](conjure_query_scope &) {
+            REQUIRE(api.prefab_instantiate(&prefab, 0, nullptr, &single[0]) == 0);
+            REQUIRE(api.prefab_instantiate(&prefab, 0, nullptr, &single[1]) == 0);
+            REQUIRE(api.prefab_instantiate_many(&prefab, 0, 3, many.data()) == 3);
+            // Every copy is announced to the scene before the flush that creates it.
+            CHECK(active.pending_adoption_count() == 5);
+        });
+        // query_end adopted every copy: no announcement left, and no copy collided in the guid index.
+        CHECK(bindings::detail::pending_fixup_count() == 0);
+        CHECK(active.pending_adoption_count() == 0);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "is not indexed"));
+        // The TRANSFORM pass links the inner entities under their roots.
+        fixture.base.step();
+
+        std::vector<ecs::entity> roots = {};
+        for (const uint64_t packed : single) {
+            roots.push_back(marshal::to_entity(packed));
+        }
+        for (const uint64_t packed : many) {
+            roots.push_back(marshal::to_entity(packed));
+        }
+        std::vector<core::uuid> seen = {};
+        std::vector<core::uuid> rootLinks = {};
+        for (const ecs::entity root : roots) {
+            CAPTURE(root);
+            REQUIRE(fixture.base.world.is_alive(root));
+            CHECK(fixture.base.world.has<scene::prefab_instance>(root));
+            const std::span<const ecs::entity> children = active.tree().children_of(root);
+            REQUIRE(children.size() == 1);
+            const std::array<ecs::entity, 2> members = {root, children[0]};
+            for (const ecs::entity member : members) {
+                CAPTURE(member);
+                const std::optional<core::uuid> identity = active.guid_of(member);
+                REQUIRE(identity.has_value());
+                CHECK(std::find(seen.begin(), seen.end(), *identity) == seen.end());
+                seen.push_back(*identity);
+                CHECK(active.find_guid(*identity) == member);
+                // Every entity links to its prefab entry, as an instance made outside a scope does.
+                const scene::prefab_link *link = fixture.base.world.get<scene::prefab_link>(member);
+                REQUIRE(link != nullptr);
+                CHECK_FALSE(link->assetGuid.is_null());
+                CHECK_FALSE(link->assetGuid == *identity);
+            }
+            rootLinks.push_back(fixture.base.world.get<scene::prefab_link>(root)->assetGuid);
+        }
+        CHECK(std::all_of(rootLinks.begin(), rootLinks.end(), [&](const core::uuid &link) {
+            return link == rootLinks[0];
+        }));
+        CONJURE_CHECK_OK(active.validate());
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("span routing - a deferred instance destroyed in its scope leaves no adoption pending") {
+        log_capture logs = {};
+        routing_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const conjure_uuid prefab = uuid_of(fixture.prefab);
+        uint64_t root = 0;
+        fixture.inside_scope([&](conjure_query_scope &) {
+            REQUIRE(api.prefab_instantiate(&prefab, 0, nullptr, &root) == 0);
+            CHECK(fixture.base.active().pending_adoption_count() == 1);
+            CHECK(api.entity_destroy(root) == 1);
+        });
+        CHECK_FALSE(fixture.base.world.is_alive(marshal::to_entity(root)));
+        CHECK(bindings::detail::pending_fixup_count() == 0);
+        CHECK(fixture.base.active().pending_adoption_count() == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("regression - code sweep OWN-P2 ids create_many and instantiate reserve take the core requests") {

@@ -274,7 +274,9 @@ reused, so a stale id can never alias another type and every world on the same r
   returns every id unused, so the world and the id space are as before. With a command buffer the ids
   are reserved immediately and the roots returned now. The optional `outEntities` vector receives every
   created id, copy-major in entry order (entries without components included), in both paths; the
-  scene's link pass relies on it.
+  scene's link pass relies on it. `command_buffer::instantiate_entities(archive)` is `instantiate` returning
+  every reserved id of the copy (entry order, root first), so a caller can name the inner entities before the
+  flush (the scene's adoption of a deferred prefab instance, F164).
 - **Serialisation.** Archives serialise as `{"entities":[{"components":{"<name>":{...}}}]}`. Entity
   fields are the integer local index, `null`, or `{"external":"<index>:<generation>"}`; the live
   `component_to_json` uses the external form. Scalars, strings, `string_id`, `uuid`, math types, enums

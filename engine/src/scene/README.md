@@ -21,7 +21,7 @@ of `docs/design/09_cross_area_resolutions.md`. Public dependencies `conjure::cor
 | `transform_system.h` | `propagation_stats`, `transform_system` (`run`, `describe`, `set_interpolation_enabled`, `last_stats`), `compute_world_transform` |
 | `scene_serializer.h` | `scene_document` / `scene_asset`, `prefab_document`, format and extension constants, `scene_serializer` (save, parse, load, `save_subtree`, `save_entity`, `instantiate_subtree`, `capture_subtree`, `capture_entity`, `bind_asset_refs`, `bind_entity`) |
 | `scene_snapshot.h` | `snapshot_guid_entry`, `scene_snapshot` (`guidIndex`, `index_guids`, `contains`, `find_entry`, `entry_guid`, `subtree_guids`, `has_component`, `component_json`), `capture`, `restore` |
-| `prefab.h` | `prefab_asset`, `entity_diff_kind`, `entity_diff`, `prefab_diff`, namespace `prefab` (`build_document`, `mark_instance`, `instantiate`, `instantiate_many`, `instance_root_of`, `diff`, `revert`, `apply`, `refresh_instances`, `unpack`), `prefab_builder` |
+| `prefab.h` | `prefab_asset`, `entity_diff_kind`, `entity_diff`, `prefab_diff`, namespace `prefab` (`build_document`, `mark_instance`, `instantiate`, `instantiate_many`, `adopt_deferred`, `instance_root_of`, `diff`, `revert`, `apply`, `refresh_instances`, `unpack`), `prefab_builder` |
 | `scene_manager.h` | `load_mode`, `load_request_id`, `loaded_scene_info`, `layer_table`, `scene_manager` |
 | `register.h` | `register_components`, `register_asset_types`, `register_systems`, the system and importer name constants |
 
@@ -63,8 +63,20 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   applied by the first pass after it, silently through the expected-repair count. Several calls for one
   child before the flush replace the entry's intent and must share the buffer (the count follows the net
   mask delta of one flush); a buffer that is dropped instead of flushed leaves its entry waiting and one
-  later raw edit unwarned. The guid observers always index (first mapping wins; a raw duplicate warns);
-  the `local_transform` observer adds missing companions.
+  later raw edit unwarned. The guid observers always index (first mapping wins; a raw duplicate warns),
+  except the entities of an archive copy announced with `expect_adoption`; the `local_transform` observer
+  adds missing companions.
+- **Deferred prefab copies (code sweep F164).** A copy recorded through `command_buffer::instantiate`
+  (the bindings' `prefab_instantiate` inside a query scope) arrives at the flush with the archive's own
+  guids, the same for every copy. The caller announces the reserved ids first
+  (`command_buffer::instantiate_entities`, then `scene::expect_adoption`), so the guid observer neither
+  indexes nor warns about them; once the buffer is flushed `prefab::adopt_deferred` gives every entity of
+  the copy that carries a guid a fresh one (indexed through `set_guid`) and a `prefab_link` naming the guid
+  it arrived with (its prefab entry's), as `instantiate` does, and ends the announcement. A copy that never
+  comes alive (its root destroyed in the same buffer, a cleared buffer) is released by `release_adoption`
+  or by `adopt_deferred` failing on the dead root; a root destroyed while announced releases its copy
+  (`on_entity_destroyed`). `pending_adoption_count()` is the number still waiting. The state is two hash
+  maps keyed by the packed entity (root to its copy, member to its root).
 - **Propagation.** A chunk is recomputed as a whole when its `local_transform` column changed since the
   previous run (`since_version`), when it carries `transform_dirty` or when it holds interpolated poses;
   otherwise only its rows marked `transform_state::pending` are recomputed, the mark a parent's visit

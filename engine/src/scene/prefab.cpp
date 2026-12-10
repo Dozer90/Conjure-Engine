@@ -203,6 +203,49 @@ core::result<void> instantiate_many(
     return core::result<void>::success();
 }
 
+core::result<void> adopt_deferred(scene &target, ecs::entity root) {
+    const std::span<const ecs::entity> announced = target.pending_adoption(root);
+    if (announced.empty()) {
+        return core::make_error(scene_error::INVALID_ENTITY, "adopt_deferred: entity {} is not an announced copy",
+          root);
+    }
+    ecs::world &world = target.world();
+    if (!world.is_alive(root)) {
+        target.release_adoption(root);
+        return core::make_error(scene_error::INVALID_ENTITY, "adopt_deferred: the copy rooted at {} was not created",
+          root);
+    }
+    const scene_component_ids &ids = target.ids();
+    // The copy is released first: the announcement keeps the guid observer away from its entities, and set_guid
+    // below indexes the fresh guids itself. The span lives in the announcement, so copy it out first.
+    const std::vector<ecs::entity> entities(announced.begin(), announced.end());
+    target.release_adoption(root);
+    ecs::command_buffer commands(world);
+    core::result<void> outcome = core::result<void>::success();
+    for (const ecs::entity entity : entities) {
+        if (!world.is_alive(entity)) {
+            continue;
+        }
+        const guid *identity = world.get<guid>(entity);
+        if (identity == nullptr) {
+            continue;
+        }
+        const core::uuid entryGuid = identity->value;
+        if (!entryGuid.is_null() && !world.has_raw(entity, ids.prefabLink)) {
+            commands.add<prefab_link>(entity, prefab_link{entryGuid});
+        }
+        // A fresh guid for every entity, a null one included (REGENERATE_ALL, as instantiate does).
+        outcome = target.set_guid(entity, core::uuid::generate());
+        if (!outcome.has_value()) {
+            break;
+        }
+    }
+    // The links recorded so far land even when a guid was refused, so no command is left behind.
+    const ecs::flush_report flushed = world.flush(commands);
+    CONJURE_UNUSED(flushed);
+    return outcome;
+}
+
 ecs::entity instance_root_of(const scene &source, ecs::entity entity) noexcept {
     const scene_component_ids &ids = source.ids();
     ecs::entity current = entity;

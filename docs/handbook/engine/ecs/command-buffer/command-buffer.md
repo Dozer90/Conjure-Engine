@@ -129,6 +129,13 @@ class CONJURE_API command_buffer
 
 <p>Records instantiating one copy of an archive at flush; ids are reserved now and the root is returned now. <code>ARCHIVE_CORRUPT</code> when the archive does not validate, <code>ENTITY_LIMIT_REACHED</code> when no ids are left.</p>
 
+#### `instantiate_entities` {#function-instantiate-entities}
+
+<div class="function-declaration" id="function-instantiate-entities-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;std::span&lt;<span class="k">const</span> <a href="../entity/entity.html">entity</a>&gt;&gt; instantiate_entities(
+    std::shared_ptr&lt;<span class="k">const</span> <a href="../entity-archive/entity-archive.html">entity_archive</a>&gt; archive);</code></pre></div>
+
+<p><code><a href="#function-instantiate-1">instantiate</a>()</code> that returns every id the copy reserved, one per archive entry in entry order (entry 0 is the root), so the caller can name the copy&#x27;s inner entities before the flush (the scene&#x27;s adoption of a deferred prefab instance). Empty for an empty archive. The span stays valid until the buffer is flushed, cleared, moved or appended to another buffer. Same errors.</p>
+
 #### `remove` {#function-remove}
 
 <div class="function-declaration" id="function-remove-1"><pre><code><span class="k">template</span> &lt;<span class="k">typename</span> ComponentType&gt; <span class="k">void</span> remove(

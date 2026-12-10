@@ -201,6 +201,16 @@ namespace conjure::ecs {
             [[nodiscard]] core::result<entity> instantiate(std::shared_ptr<const entity_archive> archive);
 
             /// <summary>
+            /// instantiate() that returns every id the copy reserved, one per archive entry in entry order
+            /// (entry 0 is the root), so the caller can name the copy's inner entities before the flush (the
+            /// scene's adoption of a deferred prefab instance). Empty for an empty archive. The span stays valid
+            /// until the buffer is flushed, cleared, moved or appended to another buffer. Same errors.
+            /// </summary>
+            [[nodiscard]] core::result<std::span<const entity>> instantiate_entities(
+              std::shared_ptr<const entity_archive> archive
+            );
+
+            /// <summary>
             /// Moves every command of 'other' behind this buffer's commands, in order. 'other' keeps its
             /// reserved ids and is empty afterwards.
             /// </summary>

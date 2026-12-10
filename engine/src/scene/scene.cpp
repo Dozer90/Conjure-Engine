@@ -206,6 +206,8 @@ void scene::clear() {
     }
     mRoots.clear();
     mGuids.clear();
+    mAdoptions.clear();
+    mAdoptionMembers.clear();
     mDestroyQueue.clear();
     mRepairQueue.clear();
     mRepairSpare.clear();

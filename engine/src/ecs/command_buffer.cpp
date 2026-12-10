@@ -166,6 +166,16 @@ void command_buffer::remove_raw(entity target, component_id id) {
 }
 
 core::result<entity> command_buffer::instantiate(std::shared_ptr<const entity_archive> archive) {
+    CONJURE_TRY_ASSIGN(const std::span<const entity> ids, instantiate_entities(std::move(archive)));
+    if (ids.empty()) {
+        return NULL_ENTITY;
+    }
+    return ids[0];
+}
+
+core::result<std::span<const entity>> command_buffer::instantiate_entities(
+  std::shared_ptr<const entity_archive> archive
+) {
     if (archive == nullptr) {
         return core::error(core::error_code::INVALID_ARGUMENT, "instantiate needs an archive");
     }
@@ -174,10 +184,9 @@ core::result<entity> command_buffer::instantiate(std::shared_ptr<const entity_ar
     }
     CONJURE_TRY(archive->validate());
     if (archive->entity_count() == 0) {
-        return NULL_ENTITY;
+        return std::span<const entity>();
     }
-    CONJURE_TRY_ASSIGN(const std::span<const entity> ids, push_instantiate(archive, 1));
-    return ids[0];
+    return push_instantiate(std::move(archive), 1);
 }
 
 void command_buffer::append(command_buffer &&other) {

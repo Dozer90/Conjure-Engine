@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -281,6 +282,124 @@ TEST_SUITE("scene/prefab") {
           core::error_code::INVALID_ARGUMENT
         );
         fixture.step();
+    }
+
+    TEST_CASE("regression - code sweep F164 adopt_deferred gives command-buffer copies fresh guids and links") {
+        testing::log_capture logs = {};
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const lamp_parts lamp = build_lamp(fixture);
+        const core::result<scene::prefab_document> document = scene::prefab::build_document(target, lamp.root, "lamp");
+        CONJURE_REQUIRE_OK(document);
+        const scene::prefab_asset asset = make_asset(document.value(), test_uuid(9));
+        const core::uuid lampGuid = target.guid_of(lamp.root).value();
+        const core::uuid bulbGuid = target.guid_of(lamp.bulb).value();
+
+        // Two copies of one archive in one buffer: both arrive with the lamp's own guids at the flush.
+        ecs::command_buffer commands(fixture.world);
+        std::vector<std::vector<ecs::entity>> copies = {};
+        for (u32 copy = 0; copy < 2; ++copy) {
+            const core::result<std::span<const ecs::entity>> reserved = commands.instantiate_entities(asset.archive);
+            CONJURE_REQUIRE_OK(reserved);
+            REQUIRE(reserved.value().size() == 2);
+            target.expect_adoption(reserved.value());
+            target.expect_adoption(reserved.value());                           // a second announcement is ignored
+            copies.emplace_back(reserved.value().begin(), reserved.value().end());
+        }
+        target.expect_adoption({});                                             // nothing to announce
+        CHECK(target.pending_adoption_count() == 2);
+        CHECK(target.pending_adoption(copies[0][0]).size() == 2);
+        CHECK(target.pending_adoption(lamp.root).empty());
+        const ecs::flush_report flushed = fixture.world.flush(commands);
+        CHECK(flushed.skipped == 0);
+        // Announced copies are neither indexed nor reported as duplicates of the lamp they were captured from.
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "is not indexed"));
+        CHECK(target.find_guid(lampGuid) == lamp.root);
+        CHECK(target.find_guid(bulbGuid) == lamp.bulb);
+
+        for (const std::vector<ecs::entity> &copy : copies) {
+            CONJURE_REQUIRE_OK(scene::prefab::adopt_deferred(target, copy[0]));
+        }
+        CHECK(target.pending_adoption_count() == 0);
+        std::vector<core::uuid> seen = {lampGuid, bulbGuid};
+        for (const std::vector<ecs::entity> &copy : copies) {
+            for (usize entry = 0; entry < copy.size(); ++entry) {
+                CAPTURE(entry);
+                const std::optional<core::uuid> fresh = target.guid_of(copy[entry]);
+                REQUIRE(fresh.has_value());
+                CHECK(std::find(seen.begin(), seen.end(), *fresh) == seen.end());
+                seen.push_back(*fresh);
+                CHECK(target.find_guid(*fresh) == copy[entry]);
+                const scene::prefab_link *link = fixture.world.get<scene::prefab_link>(copy[entry]);
+                REQUIRE(link != nullptr);
+                CHECK(link->assetGuid == (entry == 0 ? lampGuid : bulbGuid));
+            }
+        }
+        // Adopted once: the announcement is gone.
+        CONJURE_CHECK_ERROR(scene::prefab::adopt_deferred(target, copies[0][0]), scene_error::INVALID_ENTITY);
+
+        // The roots join the scene as the bindings' fixup places them; the repair pass links the bulbs.
+        for (const std::vector<ecs::entity> &copy : copies) {
+            CONJURE_REQUIRE_OK(target.set_parent(copy[0], ecs::NULL_ENTITY, scene::reparent_mode::KEEP_LOCAL));
+        }
+        fixture.step();
+        CHECK(target.tree().children_of(copies[1][0]).size() == 1);
+        CONJURE_CHECK_OK(target.validate());
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("prefab - a copy that is never created or dies before adoption leaves nothing announced") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const lamp_parts lamp = build_lamp(fixture);
+        const core::result<scene::prefab_document> document = scene::prefab::build_document(target, lamp.root, "lamp");
+        CONJURE_REQUIRE_OK(document);
+        const scene::prefab_asset asset = make_asset(document.value(), test_uuid(9));
+
+        SUBCASE("the buffer is cleared before its flush") {
+            ecs::command_buffer commands(fixture.world);
+            const core::result<std::span<const ecs::entity>> reserved = commands.instantiate_entities(asset.archive);
+            CONJURE_REQUIRE_OK(reserved);
+            const ecs::entity root = reserved.value()[0];
+            target.expect_adoption(reserved.value());
+            commands.clear();
+            CHECK(target.pending_adoption_count() == 1);
+            CONJURE_CHECK_ERROR(scene::prefab::adopt_deferred(target, root), scene_error::INVALID_ENTITY);
+            CHECK(target.pending_adoption_count() == 0);
+        }
+        SUBCASE("the scene is cleared while a copy whose buffer was never flushed is announced") {
+            ecs::command_buffer commands(fixture.world);
+            const core::result<std::span<const ecs::entity>> reserved = commands.instantiate_entities(asset.archive);
+            CONJURE_REQUIRE_OK(reserved);
+            target.expect_adoption(reserved.value());
+            commands.clear();
+            CHECK(target.pending_adoption_count() == 1);
+            target.clear();
+            CHECK(target.pending_adoption_count() == 0);
+        }
+        SUBCASE("the root is destroyed after the flush") {
+            ecs::command_buffer commands(fixture.world);
+            const core::result<std::span<const ecs::entity>> reserved = commands.instantiate_entities(asset.archive);
+            CONJURE_REQUIRE_OK(reserved);
+            const ecs::entity root = reserved.value()[0];
+            const ecs::entity bulb = reserved.value()[1];
+            target.expect_adoption(reserved.value());
+            const ecs::flush_report flushed = fixture.world.flush(commands);
+            CHECK(flushed.skipped == 0);
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(root));
+            CHECK(target.pending_adoption_count() == 0);
+            CHECK(target.pending_adoption(root).empty());
+            // The orphaned bulb is no longer announced: a guid it gains later is indexed by the observer as usual.
+            CONJURE_REQUIRE_OK(fixture.world.remove<scene::guid>(bulb));
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::guid>(bulb, scene::guid{test_uuid(77)}));
+            CHECK(target.find_guid(test_uuid(77)) == bulb);
+            // The bulb was never linked under the root (the repair pass did not run), so it outlived it.
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(bulb));
+        }
+        SUBCASE("release_adoption of a root that is not announced changes nothing") {
+            target.release_adoption(lamp.root);
+            CHECK(target.pending_adoption_count() == 0);
+        }
     }
 
     TEST_CASE("prefab - root transform and name overrides") {

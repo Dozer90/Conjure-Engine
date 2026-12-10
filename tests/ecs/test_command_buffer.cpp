@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -758,5 +759,77 @@ TEST_SUITE("ecs/command_buffer") {
         CHECK(world.get<position>(targets[0])->z == 3.0f);
         CHECK(world.has<velocity>(targets[999]));
         CHECK_FALSE(world.has<player_tag>(targets[999]));
+    }
+
+    TEST_CASE("command_buffer - instantiate_entities hands out every id of the copy, root first") {
+        // The scene names a deferred copy's inner entities before the flush (code sweep F164): one id per archive
+        // entry in entry order, entry 0 being the root instantiate() returns. A later record in the same buffer
+        // leaves an earlier span readable, since one buffer may hold several copies.
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        std::array<entity, 3> sources = {};
+        CONJURE_REQUIRE_OK(world.create_entities(fixture.mask<position>(), sources));
+        for (usize index = 0; index < sources.size(); ++index) {
+            const f32 value = static_cast<f32>(index + 1);
+            CONJURE_REQUIRE_OK(world.set(sources[index], position{value, value, value}));
+        }
+        core::result<entity_archive> captured = entity_archive::capture(world, sources);
+        CONJURE_REQUIRE_OK(captured);
+        const std::shared_ptr<const entity_archive> archive =
+          std::make_shared<const entity_archive>(std::move(captured).value());
+
+        command_buffer commands(world);
+        const core::result<std::span<const entity>> first = commands.instantiate_entities(archive);
+        CONJURE_REQUIRE_OK(first);
+        REQUIRE(first.value().size() == archive->entity_count());
+        const std::vector<entity> firstIds(first.value().begin(), first.value().end());
+        const core::result<entity> root = commands.instantiate(archive);
+        CONJURE_REQUIRE_OK(root);
+        const core::result<std::span<const entity>> second = commands.instantiate_entities(archive);
+        CONJURE_REQUIRE_OK(second);
+        REQUIRE(second.value().size() == archive->entity_count());
+        CHECK(std::vector<entity>(first.value().begin(), first.value().end()) == firstIds);
+
+        std::unordered_set<u64> unique = {root.value().to_u64()};
+        for (usize index = 0; index < firstIds.size(); ++index) {
+            CHECK(unique.insert(firstIds[index].to_u64()).second);
+            CHECK(unique.insert(second.value()[index].to_u64()).second);
+        }
+        const std::vector<entity> secondIds(second.value().begin(), second.value().end());
+
+        const flush_report report = world.flush(commands);
+        CHECK(report.skipped == 0);
+        CHECK(world.entity_count() == 3 + 3 * 3);
+        for (usize index = 0; index < sources.size(); ++index) {
+            CAPTURE(index);
+            const f32 value = static_cast<f32>(index + 1);
+            REQUIRE(world.is_alive(firstIds[index]));
+            REQUIRE(world.is_alive(secondIds[index]));
+            CHECK(*world.get<position>(firstIds[index]) == position{value, value, value});
+            CHECK(*world.get<position>(secondIds[index]) == position{value, value, value});
+        }
+        REQUIRE(world.is_alive(root.value()));
+        CHECK(*world.get<position>(root.value()) == position{1.0f, 1.0f, 1.0f});
+
+        // An empty archive reserves nothing; instantiate() answers NULL_ENTITY for it.
+        const std::shared_ptr<const entity_archive> empty = std::make_shared<const entity_archive>(fixture.registry);
+        const u32 reservedBefore = commands.reserved_count();
+        const core::result<std::span<const entity>> none = commands.instantiate_entities(empty);
+        CONJURE_REQUIRE_OK(none);
+        CHECK(none.value().empty());
+        const core::result<entity> noRoot = commands.instantiate(empty);
+        CONJURE_REQUIRE_OK(noRoot);
+        CHECK(noRoot.value() == NULL_ENTITY);
+        CHECK(commands.empty());
+        CHECK(commands.reserved_count() == reservedBefore);
+
+        // A null archive and one of another registry are refused before any id is reserved.
+        CONJURE_CHECK_ERROR(commands.instantiate_entities(nullptr), core::error_code::INVALID_ARGUMENT);
+        component_registry otherRegistry = {};
+        register_test_components(otherRegistry);
+        const std::shared_ptr<const entity_archive> foreign = std::make_shared<const entity_archive>(otherRegistry);
+        CONJURE_CHECK_ERROR(commands.instantiate_entities(foreign), ecs_error::ARCHIVE_CORRUPT);
+        CHECK(commands.empty());
+        CHECK(commands.reserved_count() == reservedBefore);
     }
 }

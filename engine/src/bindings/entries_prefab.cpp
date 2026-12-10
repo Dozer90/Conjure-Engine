@@ -92,8 +92,10 @@ namespace {
 
     /// <summary>
     /// The locked path of one instance (3.3): instantiate command, root transform and the prefab_instance
-    /// marker applied at the flush, the parent link through a scene fixup right after it. prefab_link markers
-    /// on the inner entities are the unlocked path's business; a deferred instance carries only the root marker.
+    /// marker applied at the flush, then an ADOPT_INSTANCE fixup right after it: the scene expects the copy, so
+    /// the archive guids every copy carries are neither indexed nor warned about at the flush, and
+    /// prefab::adopt_deferred gives each entity a fresh guid and its prefab_link before the root is attached
+    /// (code sweep F164).
     /// </summary>
     [[nodiscard]] int32_t instantiate_deferred(
       native_function_id id,
@@ -105,30 +107,33 @@ namespace {
     ) noexcept {
         scene::scene &active = *active_scene();
         ecs::command_buffer &commands = guard.commands();
-        const core::result<ecs::entity> root = commands.instantiate(prefab.asset->archive);
-        if (!root.has_value()) {
-            return fail_entry(id, root.get_error());
+        const core::result<std::span<const ecs::entity>> copy = commands.instantiate_entities(prefab.asset->archive);
+        if (!copy.has_value()) {
+            return fail_entry(id, copy.get_error());
         }
+        // resolve_prefab refused an empty archive, so the copy has its root.
+        const ecs::entity root = copy.value()[0];
+        active.expect_adoption(copy.value());
         // The core component_* / script_add / entity_destroy entries record their requests on the root behind the
         // instantiation (17_demo_games.md P2).
-        guard.runtime->note_deferred_instance(root.value());
+        guard.runtime->note_deferred_instance(root);
         // The root is adopted (as a child of 'parent' or as a scene root) once the flush unlocked the world;
         // the inner entities carry their archive parents and scene.apply_hierarchy_changes links them.
         scene_fixup fixup = {};
-        fixup.operation = scene_fixup::kind::ATTACH;
-        fixup.entity = root.value();
+        fixup.operation = scene_fixup::kind::ADOPT_INSTANCE;
+        fixup.entity = root;
         fixup.parent = parent;
         fixup.index = scene::APPEND_CHILD;
         queue_fixup(fixup);
         if (local != nullptr) {
             const scene::local_transform transform =
               scene::local_transform::from_transform(marshal::to_transform(*local));
-            commands.set_raw(root.value(), active.ids().localTransform, bytes_of(transform));
+            commands.set_raw(root, active.ids().localTransform, bytes_of(transform));
         }
         scene::prefab_instance marker = {};
         marker.prefab = assets::asset_ref<scene::prefab_asset>(prefab.id, prefab.slot);
-        commands.add_raw(root.value(), active.ids().prefabInstance, bytes_of(marker));
-        outRoot = root.value();
+        commands.add_raw(root, active.ids().prefabInstance, bytes_of(marker));
+        outRoot = root;
         return 0;
     }
 }

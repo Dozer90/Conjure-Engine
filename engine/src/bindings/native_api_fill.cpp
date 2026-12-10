@@ -9,6 +9,7 @@
 #include "conjure/core/log.h"
 #include "conjure/engine/engine_context.h"
 #include "conjure/modules/module_manager.h"
+#include "conjure/scene/prefab.h"
 
 #include <algorithm>
 #include <array>
@@ -492,10 +493,21 @@ u32 conjure::bindings::detail::apply_pending_fixups() noexcept {
             CONJURE_LOG_DEBUG(
               LOG_BINDINGS, "deferred scene fixup skipped: entity {} died before the flush", fixup.entity
             );
+            if (fixup.operation == scene_fixup::kind::ADOPT_INSTANCE) {
+                // The copy was never created (its root destroyed in the same buffer, or the buffer cleared).
+                active.release_adoption(fixup.entity);
+            }
             continue;
         }
         core::result<void> outcome = core::result<void>::success();
         switch (fixup.operation) {
+            case scene_fixup::kind::ADOPT_INSTANCE:
+                // Fresh guids and the prefab_link markers first, so the copy is whole even if the attach is refused.
+                outcome = scene::prefab::adopt_deferred(active, fixup.entity);
+                if (!outcome.has_value()) {
+                    break;
+                }
+                [[fallthrough]];
             case scene_fixup::kind::ATTACH: {
                 const scene::reparent_mode mode =
                   fixup.keepWorld ? scene::reparent_mode::KEEP_WORLD : scene::reparent_mode::KEEP_LOCAL;

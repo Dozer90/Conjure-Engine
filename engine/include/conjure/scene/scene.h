@@ -28,6 +28,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 // One authored scene over one ecs::world (docs/design/13_scene.md 2.2, 3, 4.3): roots in order, the
@@ -168,6 +169,10 @@ namespace conjure::scene {
             u32 mExpectedRepairs = 0;                      // deferred_set_parent calls whose observers stay silent
             u32 mRawEdits = 0;                             // raw parent edits seen since the last repair pass
             bool mInOperation = false;
+            // Archive copies a command buffer creates for a later adoption (expect_adoption), keyed by the
+            // packed root: the copy's entities, root first. mAdoptionMembers maps every one of them to its root.
+            std::unordered_map<u64, std::vector<ecs::entity>> mAdoptions = {};
+            std::unordered_map<u64, ecs::entity> mAdoptionMembers = {};
             std::array<ecs::observer_id, 6> mObservers = {};
             core::event<> mOnStructureChanged = {};
             core::event<> mOnSettingsChanged = {};
@@ -596,6 +601,40 @@ namespace conjure::scene {
             /// </summary>
             [[nodiscard]] core::result<void> validate() const;
 
+            /*---------------------------------------------------------------*/
+            // Deferred archive copies (owner thread; the bindings' locked-scope instantiate, 15_bindings.md 3.3)
+
+            /// <summary>
+            /// Announces the entities a command buffer reserved for one archive copy
+            /// (command_buffer::instantiate_entities; entities[0] is the copy's root), which the caller adopts
+            /// once the buffer has been flushed (prefab::adopt_deferred). Every copy of one archive arrives
+            /// with the archive's own guids, so until then the guid observer neither indexes them nor warns
+            /// about the collision. An empty span, a null root or a root already announced changes nothing.
+            /// </summary>
+            void expect_adoption(std::span<const ecs::entity> entities);
+
+            /// <summary>
+            /// The entities announced for the copy rooted at 'root', root first, the ones destroyed since
+            /// included; empty when the root is not announced. Valid until the next announcement or release.
+            /// </summary>
+            [[nodiscard]] std::span<const ecs::entity> pending_adoption(ecs::entity root) const noexcept;
+
+            /// <summary>
+            /// Ends the announcement of the copy rooted at 'root' (adopted, or never created because its
+            /// buffer was cleared or its root destroyed in that buffer). Guids its live entities carry stay
+            /// as they are, unindexed. A root that is not announced changes nothing.
+            /// </summary>
+            void release_adoption(ecs::entity root) noexcept;
+
+            /// <summary>
+            /// Copies announced and neither adopted nor released. A root destroyed while announced releases
+            /// its copy, and clear() releases every copy; a copy whose buffer was never flushed otherwise stays
+            /// announced until release_adoption.
+            /// </summary>
+            [[nodiscard]] u32 pending_adoption_count() const noexcept {
+                return static_cast<u32>(mAdoptions.size());
+            }
+
         private:
             /*---------------------------------------------------------------*/
             // Observers (scene_observers.cpp)
@@ -607,6 +646,7 @@ namespace conjure::scene {
             void on_guid_added(ecs::entity target);
             void on_guid_removed(ecs::entity target);
             void on_local_transform_added(ecs::entity target, ecs::command_buffer &deferred);
+            void forget_adoption_member(ecs::entity target) noexcept;
 
             /*---------------------------------------------------------------*/
             // Tree bookkeeping (scene.cpp)

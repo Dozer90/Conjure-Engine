@@ -49,6 +49,8 @@ class CONJURE_API scene
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">m<wbr>Adoption<wbr>Members</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>u64,<wbr> <a href="../../ecs/entity/entity.html">ecs::<wbr>entity</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mAdoptions</code></td><td><code class="signature">std::<wbr>unordered_<wbr>map&lt;<wbr>u64,<wbr> std::<wbr>vector&lt;<wbr><a href="../../ecs/entity/entity.html">ecs::<wbr>entity</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mAssets</code></td><td><code class="signature"><a href="../../assets/asset-manager/asset-manager.html">assets::asset_manager</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Destroy<wbr>Queue</code></td><td><code class="signature">std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Expected<wbr>Repairs</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -176,6 +178,13 @@ class CONJURE_API scene
 
 <p>The entity&#x27;s guid, generated and indexed when it has none. <code>INVALID_ENTITY</code> for a dead entity.</p>
 
+#### `expect_adoption` {#function-expect-adoption}
+
+<div class="function-declaration" id="function-expect-adoption-1"><pre><code><span class="k">void</span> expect_adoption(
+    std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; entities);</code></pre></div>
+
+<p>Announces the entities a command buffer reserved for one archive copy (<code>command_buffer::instantiate_entities</code>; entities[0] is the copy&#x27;s root), which the caller adopts once the buffer has been flushed (<code>prefab::adopt_deferred</code>). Every copy of one archive arrives with the archive&#x27;s own guids, so until then the guid observer neither indexes them nor warns about the collision. An empty span, a <code>null</code> root or a root already announced changes nothing.</p>
+
 #### `find_by_layer` {#function-find-by-layer}
 
 <div class="function-declaration" id="function-find-by-layer-1"><pre><code><span class="k">void</span> find_by_layer(
@@ -296,6 +305,19 @@ class CONJURE_API scene
 
 <p>Emitted after every structural change (main thread).</p>
 
+#### `pending_adoption` {#function-pending-adoption}
+
+<div class="function-declaration" id="function-pending-adoption-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; pending_adoption(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> root) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The entities announced for the copy rooted at <code>root</code>, root first, the ones destroyed since included; empty when the root is not announced. Valid until the next announcement or release.</p>
+
+#### `pending_adoption_count` {#function-pending-adoption-count}
+
+<div class="function-declaration" id="function-pending-adoption-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> pending_adoption_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Copies announced and neither adopted nor released. A root destroyed while announced releases its copy, and <code><a href="#function-clear-1">clear</a>()</code> releases every copy; a copy whose buffer was never flushed otherwise stays announced until <code>release_adoption</code>.</p>
+
 #### `pending_destroy_count` {#function-pending-destroy-count}
 
 <div class="function-declaration" id="function-pending-destroy-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> pending_destroy_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -307,6 +329,13 @@ class CONJURE_API scene
 <div class="function-declaration" id="function-pending-repair-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> pending_repair_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Number of hierarchy repairs waiting for <code>apply_hierarchy_changes</code>.</p>
+
+#### `release_adoption` {#function-release-adoption}
+
+<div class="function-declaration" id="function-release-adoption-1"><pre><code><span class="k">void</span> release_adoption(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> root) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Ends the announcement of the copy rooted at <code>root</code> (adopted, or never created because its buffer was cleared or its root destroyed in that buffer). Guids its live entities carry stay as they are, unindexed. A root that is not announced changes nothing.</p>
 
 #### `resolve_guid` {#function-resolve-guid}
 
@@ -536,6 +565,11 @@ class CONJURE_API scene
 #### `flush_scratch` {#function-flush-scratch}
 
 <div class="function-declaration" id="function-flush-scratch-1"><pre><code><span class="k">void</span> flush_scratch();</code></pre></div>
+
+#### `forget_adoption_member` {#function-forget-adoption-member}
+
+<div class="function-declaration" id="function-forget-adoption-member-1"><pre><code><span class="k">void</span> forget_adoption_member(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">noexcept</span>;</code></pre></div>
 
 #### `insert_root` {#function-insert-root}
 

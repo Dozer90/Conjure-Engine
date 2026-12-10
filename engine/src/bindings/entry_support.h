@@ -190,11 +190,15 @@ namespace conjure::bindings::detail {
     /// deferred_commands() flush of query_end, or at the next entry call / begin_frame after a force-close).
     /// ATTACH adopts an entity (a reserved id made alive by the flush, or a reparented one) under 'parent'
     /// (NULL_ENTITY = root) at 'index'; SET_ENABLED toggles the disabled tag and the descendants' inactive tags.
+    /// ADOPT_INSTANCE is ATTACH for the root of a prefab copy the scene was told to expect
+    /// (scene::expect_adoption): prefab::adopt_deferred first gives the copy fresh guids and its prefab_link
+    /// markers; a root that never came alive releases the announcement instead.
     /// </summary>
     struct scene_fixup {
         enum class kind : u8 {
             ATTACH,
-            SET_ENABLED
+            SET_ENABLED,
+            ADOPT_INSTANCE
         };
 
         kind operation = kind::ATTACH;

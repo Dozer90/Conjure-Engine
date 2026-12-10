@@ -120,6 +120,17 @@ namespace conjure::scene {
         );
 
         /// <summary>
+        /// Adopts a copy of a prefab that a command buffer created (the bindings' instantiate inside a query
+        /// scope): its entities were announced with scene::expect_adoption before the buffer was flushed. Every
+        /// live entity of the copy that carries a guid gets a fresh one, indexed, and every one without a
+        /// prefab_link gets one naming the guid it arrived with (its prefab entry's), as instantiate does;
+        /// the announcement ends. The root's prefab_instance and its place in the hierarchy are the caller's
+        /// (the deferred path records the marker beside the instantiation). INVALID_ENTITY when the root
+        /// is not alive (the announcement is released) or was not announced.
+        /// </summary>
+        [[nodiscard]] CONJURE_API core::result<void> adopt_deferred(scene &target, ecs::entity root);
+
+        /// <summary>
         /// The nearest ancestor (the entity included) carrying prefab_instance, or NULL_ENTITY.
         /// </summary>
         [[nodiscard]] CONJURE_API ecs::entity instance_root_of(const scene &source, ecs::entity entity) noexcept;
