@@ -146,6 +146,35 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// How far a decomposed member may stray from the stored one and still count as unchanged: the noise
+        /// math::transform::from_matrix leaves in a member the drag never touched, relative to the member's size
+        /// (at least 1). A rotate drag about an entity's own origin must not resend its position and scale, or the
+        /// play edit log counts them as changed in play and their dots stay lit after pinning the rotation alone.
+        /// </summary>
+        constexpr f32 UNCHANGED_MEMBER_TOLERANCE = 1.0e-5f;
+
+        [[nodiscard]] bool same_member(const math::vec3 &left, const math::vec3 &right) noexcept {
+            for (glm::length_t axis = 0; axis < 3; ++axis) {
+                const f32 scale = std::max(1.0f, std::abs(right[axis]));
+                if (std::abs(left[axis] - right[axis]) > UNCHANGED_MEMBER_TOLERANCE * scale) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// q and -q are the same rotation: either sign matching within the tolerance is unchanged.
+        [[nodiscard]] bool same_member(const math::quat &left, const math::quat &right) noexcept {
+            f32 same = 0.0f;
+            f32 flipped = 0.0f;
+            for (glm::length_t index = 0; index < 4; ++index) {
+                same = std::max(same, std::abs(left[index] - right[index]));
+                flipped = std::max(flipped, std::abs(left[index] + right[index]));
+            }
+            return std::min(same, flipped) <= UNCHANGED_MEMBER_TOLERANCE;
+        }
+
+        /// <summary>
         /// True when an ancestor of the entity is selected: the entity then follows that ancestor and must not
         /// receive the delta a second time.
         /// </summary>
@@ -322,17 +351,25 @@ namespace conjure::editor::ui {
             }
             const math::transform local = math::transform::from_matrix(localMatrix);
             const std::string guid = dragged.guid.to_string();
-            sets.push_back(core::json::object({
-              {"entity", guid},
-              {"path", "transform.position"},
-              {"value", vec3_json(local.position)},
-            }));
-            if (active_operation() != gizmo_operation::TRANSLATE) {
+            // Only the members the drag changed (editor UX round 2, item 22): a move sends its position alone, and a
+            // rotate or scale sends what moved, so pinning that member alone leaves nothing of the drag unpinned.
+            const std::optional<math::transform> stored = scene.local_transform_of(entity);
+            const bool moves = active_operation() == gizmo_operation::TRANSLATE;
+            if (!stored.has_value() || !same_member(local.position, stored->position)) {
+                sets.push_back(core::json::object({
+                  {"entity", guid},
+                  {"path", "transform.position"},
+                  {"value", vec3_json(local.position)},
+                }));
+            }
+            if (!moves && (!stored.has_value() || !same_member(local.rotation, stored->rotation))) {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.rotation"},
                   {"value", quat_json(local.rotation)},
                 }));
+            }
+            if (!moves && (!stored.has_value() || !same_member(local.scale, stored->scale))) {
                 sets.push_back(core::json::object({
                   {"entity", guid},
                   {"path", "transform.scale"},

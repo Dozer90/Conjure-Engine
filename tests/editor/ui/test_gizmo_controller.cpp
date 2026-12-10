@@ -13,6 +13,8 @@
 #include "conjure/editor/editor_command.h"
 #include "conjure/editor/kit/kit_context.h"
 #include "conjure/editor/kit/tokens.h"
+#include "conjure/editor/play_controller.h"
+#include "conjure/editor/play_edit_log.h"
 #include "conjure/editor/theme.h"
 #include "conjure/editor/theme_library.h"
 #include "conjure/editor/ui/gizmo_controller.h"
@@ -26,6 +28,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <vector>
 
 // gizmo_controller.h (docs/design/04_editor.md 3.9): ImGuizmo over the selection, edits through component.set_many;
 // its axes in the kit's axis tokens and, in an edit, a hovered or dragged axis handle in that axis's own hover colour
@@ -122,6 +125,58 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CONJURE_CHECK_APPROX(editor.scene().local_transform_of(childEntity)->position, math::vec3(1.0f, 0.0f, 0.0f));
         gizmo.end_drag(editor.context());
         CHECK_FALSE(gizmo.is_dragging());
+    }
+
+    TEST_CASE("regression - a rotate or scale drag in play marks only the member it changed") {
+        // Editor UX round 2, item 22: a rotate or scale drag sent position, rotation and scale together, so the play
+        // edit log held all three as changed and pinning the rotation alone left the entity's dot lit.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Spun");
+        (void) editor.ok(
+          "entity.set_transform",
+          core::json::object({{"entity", guid}, {"position", core::json::array({4.0f, -2.0f, 1.0f})}})
+        );
+        editor.pump(1);
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({guid})}}));
+        (void) editor.ok("play.start");
+        const auto transform_places = [&editor]() {
+            std::vector<std::string> pointers = {};
+            for (const play_edit &edit : editor.context().play().edits().edits()) {
+                if (edit.component == "conjure.scene.local_transform") {
+                    pointers.push_back(edit.pointer);
+                }
+            }
+            return pointers;
+        };
+        // A delta about the entity's own origin, as ImGuizmo hands over for a single selected entity.
+        const math::vec3 origin(4.0f, -2.0f, 1.0f);
+        const auto about_origin = [&origin](const math::mat4 &change) {
+            return glm::translate(math::mat4(1.0f), origin) * change * glm::translate(math::mat4(1.0f), -origin);
+        };
+        const auto drag = [&editor](gizmo_operation operation, const math::mat4 &delta) {
+            gizmo_controller gizmo = {};
+            gizmo.set_operation(operation);
+            imgui_frame_scope scope{};
+            scope.begin_frame();
+            ImGui::Begin("viewport");
+            (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+            for (int step = 0; step < 3; ++step) {
+                gizmo.apply_delta(editor.context(), delta);
+            }
+            gizmo.end_drag(editor.context());
+        };
+
+        drag(gizmo_operation::ROTATE, about_origin(glm::rotate(math::mat4(1.0f), 0.3f, math::vec3(0.2f, 1.0f, 0.4f))));
+        CHECK(transform_places() == std::vector<std::string>{"/rotation"});
+        // ImGuizmo scales along the entity's own axes: the scale in its rotated frame.
+        const ecs::entity entity = editor.scene().find_guid(*core::uuid::parse(guid));
+        const math::mat4 turn = glm::mat4_cast(editor.scene().local_transform_of(entity)->rotation);
+        const math::mat4 stretch = glm::scale(math::mat4(1.0f), math::vec3(1.5f, 1.0f, 0.5f));
+        drag(gizmo_operation::SCALE, about_origin(turn * stretch * glm::inverse(turn)));
+        CHECK(transform_places() == std::vector<std::string>{"/rotation", "/scale"});
+        CONJURE_CHECK_APPROX(editor.scene().local_transform_of(entity)->position, origin);
     }
 
     TEST_CASE("regression - a selected child of a selected parent moves once with its parent") {
