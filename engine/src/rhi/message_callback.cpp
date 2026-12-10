@@ -32,11 +32,18 @@ void message_callback::message(nvrhi::MessageSeverity severity, const char *mess
             return;
         }
         case nvrhi::MessageSeverity::Error: {
+            // NVRHI reports a removed device as this Error, not as Fatal (code sweep A5-2). On Vulkan nothing else
+            // may see the loss before the next semaphore query throws, so the device is unusable from here on.
+            if (text == NVRHI_DEVICE_REMOVED_MESSAGE) {
+                mark_lost();
+                CONJURE_LOG_ERROR(LOG_RHI, "nvrhi: {} (device lost)", text);
+                return;
+            }
             CONJURE_LOG_ERROR(LOG_RHI, "nvrhi: {}", text);
             return;
         }
         case nvrhi::MessageSeverity::Fatal: {
-            // A Fatal message is NVRHI's device-removal report; the device is unusable from here on.
+            // The pinned NVRHI sends no Fatal message; one from a later NVRHI is treated as a removal too.
             mark_lost();
             CONJURE_LOG_ERROR(LOG_RHI, "nvrhi fatal (device lost): {}", text);
             return;

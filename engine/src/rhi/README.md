@@ -33,7 +33,8 @@ engine/src/rhi/
   device_backend.h/.cpp            the private interfaces every backend implements + swapchain_desc validation
   swapchain.cpp                    public swapchain over a swapchain_backend
   shader_library.cpp               index.json parsing, lazy blob loading, reload
-  message_callback.h/.cpp          nvrhi::IMessageCallback -> LOG_RHI, Fatal -> lost flag
+  message_callback.h/.cpp          nvrhi::IMessageCallback -> LOG_RHI; NVRHI's "Device Removed!" Error or a
+                                   Fatal -> lost flag
   texture_format.cpp, texture_format_mapping.h   names, parsing and the constexpr NVRHI mapping
   backends/null/                   null_device, null_resources, null_command_list, null_swapchain
   backends/d3d12/                  device_d3d12, swapchain_d3d12 (DXGI + nvrhi::d3d12)
@@ -52,12 +53,16 @@ cmake/ConjureShaders.cmake         conjure_add_shaders(); cmake/ConjureShaderInd
   `enableGpuValidation` without `enableDebugLayer` are `INVALID_DESC`), refuses a backend that is
   not compiled with `UNSUPPORTED`, builds the backend, and wraps the NVRHI device in
   `nvrhi::validation::createValidationLayer` when `enableDebugLayer` is set (on every backend, the
-  null device included). Messages from NVRHI go to `LOG_RHI` at their severity; a `Fatal` message,
-  `DXGI_ERROR_DEVICE_REMOVED` seen by a present or resize, `GetDeviceRemovedReason() != S_OK`, or a
-  failed `waitForIdle` set `is_lost()`, after which `swapchain::create`, `acquire`, `present` and
+  null device included). Messages from NVRHI go to `LOG_RHI` at their severity; NVRHI's `Device Removed!`
+  Error (or a `Fatal` message), `DXGI_ERROR_DEVICE_REMOVED` seen by a present or resize,
+  `GetDeviceRemovedReason() != S_OK`, `VK_ERROR_DEVICE_LOST` from a timeline-semaphore poll, or a failed
+  `waitForIdle` set `is_lost()`, after which `swapchain::create`, `acquire`, `present` and
   `resize` return `rhi_error::DEVICE_LOST`. Both teardown paths (`~device`, `~swapchain` and the
-  backend destructors) ask the same polling `is_lost()` before waiting for the GPU. Recovery is the
-  engine's job (v1 quits, R8). `simulate_device_loss()` exists for those tests on every backend;
+  backend destructors) ask the same polling `is_lost()` before waiting for the GPU.
+  `run_garbage_collection()` does nothing on a lost device, and a teardown whose `waitForIdle` fails skips
+  garbage collection (NVRHI's Vulkan collection throws on a lost device). Recovery is the
+  engine's job (v1 quits, R8). `simulate_device_loss()` exists for those tests on every backend and sends
+  NVRHI's own `Device Removed!` report;
   `inject_null_fault(null_fault::WAIT_IDLE | PRESENT)` arms one failure on the null backend so the
   "failed waitForIdle marks the device lost" and "present reports DEVICE_LOST" paths run in CTest;
   `ACQUIRE_OUT_OF_DATE` and `PRESENT_FAILED` make one null acquire or present refuse with that error

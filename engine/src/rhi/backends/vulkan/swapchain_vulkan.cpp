@@ -151,12 +151,19 @@ vulkan_swapchain::vulkan_swapchain(vulkan_device_backend &backend, const swapcha
 
 vulkan_swapchain::~vulkan_swapchain() {
     nvrhi::IDevice *device = mBackend.nvrhi_device();
-    if (device != nullptr && !mBackend.messages().is_lost()) {
+    // NVRHI's garbage collection reads the queue's timeline semaphore through vulkan.hpp, which throws
+    // vk::DeviceLostError on a lost device, and a throw from this destructor ends the process (code sweep A5-1).
+    // So it runs only on a device that is not lost and that the wait drained; a failed wait is NVRHI catching a loss.
+    bool drained = false;
+    if (device != nullptr && !mBackend.is_lost()) {
         flush_pending_acquire();
-        device->waitForIdle();
+        drained = device->waitForIdle();
+        if (!drained) {
+            mBackend.messages().mark_lost();
+        }
     }
     release_images();
-    if (device != nullptr) {
+    if (drained) {
         device->runGarbageCollection();
     }
     destroy_semaphores(mAcquireSemaphores, mPresentSemaphores);

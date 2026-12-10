@@ -3,6 +3,8 @@
 #include "conjure/testing/log_capture.h"
 #include "rhi_test_support.h"
 
+#include "rhi/backends/null/null_device.h"
+
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/rhi_error.h"
 #include "conjure/rhi/swapchain.h"
@@ -13,9 +15,10 @@
 
 #include <memory>
 
-// Device loss (docs/design/02_renderer.md 6, 10 "test_device_lost"). NVRHI reports removal as a
-// Fatal message; the message callback is reached through nvrhi::IDevice::getMessageCallback(), the
-// one public route to it, which is why this file includes the NVRHI header.
+// Device loss (docs/design/02_renderer.md 6, 10 "test_device_lost"). NVRHI reports removal as an
+// Error whose text is "Device Removed!"; a Fatal message counts as removal too. The message callback is
+// reached through nvrhi::IDevice::getMessageCallback(), the one public route to it, which is why this
+// file includes the NVRHI header.
 
 using namespace conjure;
 using namespace conjure::rhi;
@@ -116,6 +119,101 @@ TEST_SUITE("rhi/device_lost") {
         created->simulate_device_loss();
         chain.value().reset();
         created.reset();
+        CHECK(logs.contains(core::log_level::INFO, "destroying null device"));
+    }
+
+    TEST_CASE("regression - code sweep A5-2 NVRHI's device-removed Error marks the device lost") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IMessageCallback *callback = created->native_device()->getMessageCallback();
+        REQUIRE(callback != nullptr);
+
+        // The exact text and severity the pinned NVRHI sends when a Vulkan submit catches vk::DeviceLostError and
+        // when D3D12's GetDeviceRemovedReason fails after executeCommandLists.
+        callback->message(nvrhi::MessageSeverity::Error, "Device Removed!");
+
+        CHECK(created->is_lost());
+        CHECK(logs.contains(core::log_level::ERR, "nvrhi: Device Removed! (device lost)"));
+    }
+
+    TEST_CASE("device_lost - an Error that only mentions removal keeps the device") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        nvrhi::IMessageCallback *callback = created->native_device()->getMessageCallback();
+        REQUIRE(callback != nullptr);
+
+        // Only NVRHI's report itself is a removal; a validation error quoting it is not.
+        callback->message(nvrhi::MessageSeverity::Error, "Device Removed! was reported earlier");
+        callback->message(nvrhi::MessageSeverity::Warning, "Device Removed!");
+
+        CHECK_FALSE(created->is_lost());
+    }
+
+    TEST_CASE("device_lost - simulate_device_loss sends NVRHI's own removal report") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        created->simulate_device_loss();
+        CHECK(created->is_lost());
+        CHECK(logs.contains(core::log_level::ERR, "nvrhi: Device Removed! (device lost)"));
+    }
+
+    TEST_CASE("regression - code sweep A5-1 garbage collection on a lost device does not reach NVRHI") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        created->simulate_device_loss();
+        created->reset_null_stats();
+
+        // On Vulkan NVRHI's collection queries a timeline semaphore and throws vk::DeviceLostError on a lost device.
+        created->run_garbage_collection();
+
+        CHECK(created->null_stats().value().garbageCollections == 0);
+    }
+
+    TEST_CASE("regression - code sweep A5-2 swapchain teardown after NVRHI's removal report skips garbage collection") {
+        log_capture logs = {};
+        logs.allow_errors();
+        const std::unique_ptr<device> created = make_null_device();
+        core::result<std::unique_ptr<swapchain>> chain = swapchain::create(
+          *created,
+          headless_window(),
+          small_swapchain_desc()
+        );
+        CONJURE_REQUIRE_OK(chain);
+        nvrhi::IMessageCallback *callback = created->native_device()->getMessageCallback();
+        REQUIRE(callback != nullptr);
+        created->reset_null_stats();
+
+        callback->message(nvrhi::MessageSeverity::Error, "Device Removed!");
+        chain.value().reset();
+
+        const null_device_stats stats = created->null_stats().value();
+        CHECK(stats.waitsForIdle == 0);
+        CHECK(stats.garbageCollections == 0);
+    }
+
+    TEST_CASE("regression - code sweep A5-1 a device whose last wait fails is destroyed without garbage collection") {
+        log_capture logs = {};
+        logs.allow_errors();
+        std::unique_ptr<device> created = make_null_device();
+        // A second reference keeps the null NVRHI device, and so its counters, alive after the wrapper is
+        // destroyed. Its statistics never touch the message callback the wrapper owned.
+        const nvrhi::DeviceHandle native = created->native_device();
+        null_backend::null_device *nullDevice = dynamic_cast<null_backend::null_device *>(native.Get());
+        REQUIRE(nullDevice != nullptr);
+        created->reset_null_stats();
+        // The null device's stand-in for NVRHI's waitForIdle answering false after catching vk::DeviceLostError.
+        created->inject_null_fault(null_fault::WAIT_IDLE);
+
+        created.reset();
+
+        const null_device_stats stats = nullDevice->stats();
+        CHECK(stats.waitsForIdle == 1);
+        CHECK(stats.garbageCollections == 0);
+        CHECK(logs.contains(core::log_level::ERR, "waitForIdle failed while destroying the null device"));
         CHECK(logs.contains(core::log_level::INFO, "destroying null device"));
     }
 }

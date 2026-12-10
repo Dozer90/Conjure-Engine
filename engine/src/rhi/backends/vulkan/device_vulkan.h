@@ -67,7 +67,18 @@ namespace conjure::rhi::vulkan_backend {
               const native_window &window,
               const swapchain_desc &desc
             ) override;
+            /// <summary>
+            /// Queries the graphics queue's timeline semaphore (the query NVRHI's garbage collection makes) with the
+            /// raw entry point, which returns VK_ERROR_DEVICE_LOST where vulkan.hpp would throw. False before
+            /// creation finished.
+            /// </summary>
             [[nodiscard]] bool poll_device_removed() noexcept override;
+
+            /// <summary>
+            /// device::is_lost() for the backend's own objects: the reported flag, else the poll, which marks the flag
+            /// when it finds the device lost. Every teardown that waits on or collects from NVRHI asks it first.
+            /// </summary>
+            [[nodiscard]] bool is_lost() noexcept;
 
             [[nodiscard]] VkInstance instance() const noexcept {
                 return mInstance;

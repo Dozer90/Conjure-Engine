@@ -90,11 +90,21 @@ device::~device() {
     }
     // Every NVRHI object the renderer created is referenced by command lists in flight; draining the
     // queue before the wrapper and the API objects go away keeps destruction order-independent. A
-    // device the API removed since the last poll must not be waited on, so this is the polling is_lost().
+    // device the API removed since the last poll must not be waited on, so this is the polling is_lost(). A wait
+    // that fails is NVRHI catching a loss; garbage collection would then throw from this destructor on Vulkan
+    // (code sweep A5-1), so it is skipped.
     if (!is_lost()) {
-        mImpl->nvrhiDevice->waitForIdle();
-        mImpl->backend->flush_queues();
-        mImpl->nvrhiDevice->runGarbageCollection();
+        if (mImpl->nvrhiDevice->waitForIdle()) {
+            mImpl->backend->flush_queues();
+            mImpl->nvrhiDevice->runGarbageCollection();
+        } else {
+            CONJURE_LOG_ERROR(
+              LOG_RHI,
+              "waitForIdle failed while destroying the {} device; skipping garbage collection",
+              to_string(mImpl->desc.backend)
+            );
+            mImpl->messages->mark_lost();
+        }
     }
     CONJURE_LOG_INFO(LOG_RHI, "destroying {} device", to_string(mImpl->desc.backend));
 }
@@ -193,6 +203,12 @@ nvrhi::IDevice *device::native_device() const noexcept {
 }
 
 void device::run_garbage_collection() {
+    // NVRHI's Vulkan collection reads each queue's timeline semaphore through vulkan.hpp, which throws
+    // vk::DeviceLostError on a lost device; nothing in the engine catches it (code sweep A5-1). A lost device has
+    // nothing left to collect, so the polling is_lost() is asked first.
+    if (is_lost()) {
+        return;
+    }
     mImpl->nvrhiDevice->runGarbageCollection();
 }
 
@@ -222,7 +238,9 @@ void device::reset_null_stats() {
 }
 
 void device::simulate_device_loss() {
-    mImpl->messages->message(nvrhi::MessageSeverity::Fatal, "device loss simulated by device::simulate_device_loss()");
+    // NVRHI's own removal report, so the tests take the path a real removal takes (code sweep A5-2).
+    CONJURE_LOG_INFO(LOG_RHI, "simulating device loss on the {} device", to_string(backend()));
+    mImpl->messages->message(nvrhi::MessageSeverity::Error, NVRHI_DEVICE_REMOVED_MESSAGE.data());
 }
 
 void device::inject_null_fault(null_fault fault, u32 matchingCallsToSkip) {

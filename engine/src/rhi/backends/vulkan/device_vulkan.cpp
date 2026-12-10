@@ -143,11 +143,15 @@ vulkan_device_backend::vulkan_device_backend(message_callback &messages) :
 }
 
 vulkan_device_backend::~vulkan_device_backend() {
-    // The same test device::is_lost() applies: the reported flag plus the backend poll (which Vulkan
-    // cannot answer, see poll_device_removed), so both teardown paths agree.
-    if (mNvrhiDevice != nullptr && !mMessages.is_lost() && !poll_device_removed()) {
-        mNvrhiDevice->waitForIdle();
-        mNvrhiDevice->runGarbageCollection();
+    // The same test device::is_lost() applies: the reported flag plus the semaphore poll, so both teardown paths
+    // agree. NVRHI's waitForIdle answers false for a loss it caught, and its garbage collection would then throw
+    // vk::DeviceLostError out of this destructor (code sweep A5-1), so a failed wait skips it.
+    if (mNvrhiDevice != nullptr && !is_lost()) {
+        if (mNvrhiDevice->waitForIdle()) {
+            mNvrhiDevice->runGarbageCollection();
+        } else {
+            mMessages.mark_lost();
+        }
     }
     mNvrhiDevice = nullptr;
     if (mDevice != VK_NULL_HANDLE) {
@@ -218,8 +222,26 @@ core::result<std::unique_ptr<swapchain_backend>> vulkan_device_backend::create_s
 }
 
 bool vulkan_device_backend::poll_device_removed() noexcept {
-    // Vulkan has no device-removed query; loss is observed by the queue operations (present,
-    // waitForIdle), which mark the device through message_callback.
+    // Vulkan has no device-removed query, and NVRHI reports a loss only from the submit that saw it (code sweep
+    // A5-2). A timeline semaphore query is the cheapest call that answers VK_ERROR_DEVICE_LOST, and it is the one
+    // NVRHI's garbage collection makes through vulkan.hpp, so a loss that would throw there is seen here first.
+    if (mDevice == VK_NULL_HANDLE || mNvrhiDevice == nullptr || dispatch().vkGetSemaphoreCounterValue == nullptr) {
+        return false;
+    }
+    const VkSemaphore tracking = mNvrhiDevice->getQueueSemaphore(nvrhi::CommandQueue::Graphics);
+    u64 completed = 0;
+    const VkResult result = dispatch().vkGetSemaphoreCounterValue(mDevice, tracking, &completed);
+    return is_device_lost_result(result);
+}
+
+bool vulkan_device_backend::is_lost() noexcept {
+    if (mMessages.is_lost()) {
+        return true;
+    }
+    if (poll_device_removed()) {
+        mMessages.mark_lost();
+        return true;
+    }
     return false;
 }
 

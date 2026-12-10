@@ -93,7 +93,7 @@ class CONJURE_API device
 
 <div class="function-declaration" id="function-is-lost-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_lost() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True once the API reported <code><a href="device.html">device</a></code> removal or NVRHI raised a Fatal message. Every later present fails with <code>rhi_error::DEVICE_LOST</code>; the owner must recreate everything.</p>
+<p>True once the <code><a href="device.html">device</a></code> was removed: NVRHI reported it (its &quot;Device Removed!&quot; error after a queue submit), a present, acquire or wait saw it, or the API answers it to a poll (GetDeviceRemovedReason on <code>D3D12</code>, a timeline semaphore query on Vulkan). Every later present fails with <code>rhi_error::DEVICE_LOST</code>; the owner must recreate everything.</p>
 
 #### `native_device` {#function-native-device}
 
@@ -117,13 +117,13 @@ class CONJURE_API device
 
 <div class="function-declaration" id="function-run-garbage-collection-1"><pre><code><span class="k">void</span> run_garbage_collection();</code></pre></div>
 
-<p>Releases the resources of command lists that finished executing. Call once per frame.</p>
+<p>Releases the resources of command lists that finished executing. Call once per frame. Does nothing once the <code><a href="device.html">device</a></code> is lost (<code><a href="#function-is-lost-1">is_lost</a>()</code>).</p>
 
 #### `simulate_device_loss` {#function-simulate-device-loss}
 
 <div class="function-declaration" id="function-simulate-device-loss-1"><pre><code><span class="k">void</span> simulate_device_loss();</code></pre></div>
 
-<p>Behaves as if the API reported <code><a href="device.html">device</a></code> removal: routes a Fatal message through the message callback so <code><a href="#function-is-lost-1">is_lost</a>()</code> becomes <code>true</code>. Exists for the engine&#x27;s <code><a href="device.html">device</a></code>-loss tests on every backend.</p>
+<p>Behaves as if the API reported <code><a href="device.html">device</a></code> removal: routes NVRHI&#x27;s own &quot;Device Removed!&quot; error through the message callback so <code><a href="#function-is-lost-1">is_lost</a>()</code> becomes <code>true</code>. Exists for the engine&#x27;s <code><a href="device.html">device</a></code>-loss tests on every backend.</p>
 
 #### `wait_idle` {#function-wait-idle}
 

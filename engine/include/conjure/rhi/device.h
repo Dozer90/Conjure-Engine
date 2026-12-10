@@ -111,8 +111,10 @@ namespace conjure::rhi {
             [[nodiscard]] const device_capabilities &capabilities() const noexcept;
 
             /// <summary>
-            /// True once the API reported device removal or NVRHI raised a Fatal message. Every later
-            /// present fails with rhi_error::DEVICE_LOST; the owner must recreate everything.
+            /// True once the device was removed: NVRHI reported it (its "Device Removed!" error after a queue
+            /// submit), a present, acquire or wait saw it, or the API answers it to a poll (GetDeviceRemovedReason
+            /// on D3D12, a timeline semaphore query on Vulkan). Every later present fails with
+            /// rhi_error::DEVICE_LOST; the owner must recreate everything.
             /// </summary>
             [[nodiscard]] bool is_lost() const noexcept;
 
@@ -122,7 +124,8 @@ namespace conjure::rhi {
             [[nodiscard]] nvrhi::IDevice *native_device() const noexcept;
 
             /// <summary>
-            /// Releases the resources of command lists that finished executing. Call once per frame.
+            /// Releases the resources of command lists that finished executing. Call once per frame. Does
+            /// nothing once the device is lost (is_lost()).
             /// </summary>
             void run_garbage_collection();
 
@@ -142,9 +145,9 @@ namespace conjure::rhi {
             void reset_null_stats();
 
             /// <summary>
-            /// Behaves as if the API reported device removal: routes a Fatal message through the
-            /// message callback so is_lost() becomes true. Exists for the engine's device-loss tests
-            /// on every backend.
+            /// Behaves as if the API reported device removal: routes NVRHI's own "Device Removed!" error
+            /// through the message callback so is_lost() becomes true. Exists for the engine's device-loss
+            /// tests on every backend.
             /// </summary>
             void simulate_device_loss();
 
