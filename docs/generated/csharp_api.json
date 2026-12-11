@@ -9125,7 +9125,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "Serialised but not shown by the inspector."
+        "summary": "Marks a field to hide from the Inspector. The field is still serialised. The mark is saved with the script's\nfields, but the Inspector does not use it yet and still shows the field."
       },
       "members": [
         {
@@ -14841,7 +14841,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "Inspector slider range of a numeric field."
+        "summary": "A range for a numeric field. The range is saved with the script's fields, but the Inspector does not use it yet:\nit shows no slider and does not limit the value."
       },
       "members": [
         {
@@ -16725,7 +16725,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "Inspector tooltip of a field."
+        "summary": "A tooltip for a field. The text is saved with the script's fields, but the Inspector does not show it yet."
       },
       "members": [
         {

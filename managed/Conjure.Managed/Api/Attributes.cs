@@ -11,7 +11,8 @@ public sealed class SerializeFieldAttribute : Attribute
 }
 
 /// <summary>
-/// Inspector slider range of a numeric field.
+/// A range for a numeric field. The range is saved with the script's fields, but the Inspector does not use it yet:
+/// it shows no slider and does not limit the value.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
 public sealed class RangeAttribute : Attribute
@@ -28,7 +29,7 @@ public sealed class RangeAttribute : Attribute
 }
 
 /// <summary>
-/// Inspector tooltip of a field.
+/// A tooltip for a field. The text is saved with the script's fields, but the Inspector does not show it yet.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
 public sealed class TooltipAttribute : Attribute
@@ -42,7 +43,8 @@ public sealed class TooltipAttribute : Attribute
 }
 
 /// <summary>
-/// Serialised but not shown by the inspector.
+/// Marks a field to hide from the Inspector. The field is still serialised. The mark is saved with the script's
+/// fields, but the Inspector does not use it yet and still shows the field.
 /// </summary>
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
 public sealed class HideInInspectorAttribute : Attribute

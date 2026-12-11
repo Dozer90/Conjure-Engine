@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Inheritance | [`Attribute`](https://learn.microsoft.com/dotnet/api/system.attribute) → `TooltipAttribute` |
 
-<p>Inspector tooltip of a field.</p>
+<p>A tooltip for a field. The text is saved with the script's fields, but the Inspector does not show it yet.</p>
 
 ## Syntax
 

@@ -24,7 +24,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Diagnostics`](Diagnostics.md) | Scripted diagnostics through the <code>diagnostics_*</code> entries: checks that land in the engine's check registry (the feature tests read them), debug drawing (a silent no-op without a drawer), frame statistics and the native call counters. |
 | [`Diagnostics.Draw`](Diagnostics.Draw.md) | Debug drawing in world space through the engine's debug lines; <code>seconds</code> of 0 means this frame only, a positive value keeps the shape for that long. |
 | [`EcsComponentAttribute`](EcsComponentAttribute.md) | Marks an unmanaged struct as a user-defined ECS component registered at assembly load. |
-| [`HideInInspectorAttribute`](HideInInspectorAttribute.md) | Serialised but not shown by the inspector. |
+| [`HideInInspectorAttribute`](HideInInspectorAttribute.md) | Marks a field to hide from the Inspector. |
 | [`Input`](Input.md) | The input snapshot of the frame, read straight from the shared frame block: no native call per query. |
 | [`Input.Inject`](Input.Inject.md) | Synthetic input (tests, replays, accessibility tools): each call feeds the platform input accumulator like a window event, so it is visible from the next frame on. |
 | [`Log`](Log.md) | The engine log (category "scripting"). |
@@ -33,7 +33,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`NativeComponentAttribute`](NativeComponentAttribute.md) | Marks a blittable struct as the C# form of an engine component, named by its registered name (for example "<code>conjure.scene.local_transform</code>"). |
 | [`NativeStructAttribute`](NativeStructAttribute.md) | Marks a blittable struct as the C# form of an engine struct nested inside a component, named by its registered name (for example "<code>conjure.renderer.camera_data</code>"). |
 | [`Physics`](Physics.md) | Scene queries, gravity and the layer table through the <code>physics_*</code> entries. |
-| [`RangeAttribute`](RangeAttribute.md) | Inspector slider range of a numeric field. |
+| [`RangeAttribute`](RangeAttribute.md) | A range for a numeric field. |
 | [`Rendering`](Rendering.md) | The renderer's run-time settings: one value for every view, which a game's options menu sets above the project's and the scene's. |
 | [`RenderSettings`](RenderSettings.md) | The rendering settings the renderer applies, resolved now through <code>render_resolve_settings</code>: the project defaults, then per group the scene's winning <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code> (the highest Priority among the enabled ones that override the group, a tie going to the lowest scene guid), then for Resolve(camera) the camera's <code><a href="../Conjure.Components/PostProcessData.html">PostProcessData</a></code> groups and its <code><a href="../Conjure.Components/CameraSettings.html#field-postprocess">CameraSettings.PostProcess</a></code> switch. |
 | [`Scene`](Scene.md) | Scene loading and the loaded set through the <code>scene_*</code> entries. |
@@ -41,7 +41,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`ScriptBehaviour`](ScriptBehaviour.md) | Base class of every script. |
 | [`SerializeFieldAttribute`](SerializeFieldAttribute.md) | Serialises a private field of a <code><a href="ScriptBehaviour.html">ScriptBehaviour</a></code> (public fields are serialised by default). |
 | [`Time`](Time.md) | Frame timing, read from the shared frame block. |
-| [`TooltipAttribute`](TooltipAttribute.md) | Inspector tooltip of a field. |
+| [`TooltipAttribute`](TooltipAttribute.md) | A tooltip for a field. |
 
 ## Structs
 
