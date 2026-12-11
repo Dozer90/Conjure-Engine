@@ -3,8 +3,12 @@ using Conjure.Interop;
 
 namespace Conjure;
 
+// Mirrors modules::module_state.
 /// <summary>
-/// modules::module_state.
+/// Where a module is in its life. Discovered: its manifest was accepted. Skipped: the manifest excludes this
+/// platform, so it never loads (not an error). Resolved: in the load order, about to load. Loaded: running.
+/// Failed: the last load attempt failed; it may be tried again. Unloaded: it was loaded and may load again.
+/// Faulted: an unload went wrong half-way; the module stays in memory and nothing else works.
 /// </summary>
 public enum ModuleState : byte
 {
@@ -17,8 +21,10 @@ public enum ModuleState : byte
     Faulted,
 }
 
+// Mirrors modules::module_kind.
 /// <summary>
-/// modules::module_kind.
+/// What a module is: Engine, a built-in engine library; Plugin, any other module that is not the game; Game, the
+/// project's own module, always loaded last.
 /// </summary>
 public enum ModuleKind : byte
 {
@@ -49,8 +55,9 @@ public readonly struct ModuleInfo
 
     public ModuleKind Kind { get; }
 
+    // The bits of modules::module_feature_flags.
     /// <summary>
-    /// The manifest's required feature flags (modules::module_feature_flags bits).
+    /// The manifest's required feature flags.
     /// </summary>
     public uint FeatureFlags { get; }
 

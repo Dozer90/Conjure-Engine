@@ -11,8 +11,9 @@ namespace Conjure.Components;
 // .Default carries zeros the renderer clamps (a white point of 0 becomes 1). In a build without the renderer the two
 // components are not registered and resolve to id 0.
 
+// Mirrors renderer::exposure_mode.
 /// <summary>
-/// renderer::exposure_mode: metered (automatic) or fixed (manual) exposure.
+/// Metered (automatic) or fixed (manual) exposure.
 /// </summary>
 public enum ExposureMode : byte
 {
@@ -27,8 +28,9 @@ public enum ExposureMode : byte
     Manual,
 }
 
+// Mirrors renderer::tonemap_operator.
 /// <summary>
-/// renderer::tonemap_operator: the curve that maps HDR to the display.
+/// The curve that maps HDR to the display.
 /// </summary>
 public enum TonemapOperator : byte
 {
@@ -42,8 +44,9 @@ public enum TonemapOperator : byte
     None,
 }
 
+// Mirrors renderer::agx_look.
 /// <summary>
-/// renderer::agx_look: the look of the AgX operator (TonemapOperator.AgX only).
+/// The look of the AgX operator (TonemapOperator.AgX only).
 /// </summary>
 public enum AgxLook : byte
 {
@@ -52,11 +55,12 @@ public enum AgxLook : byte
     Punchy,
 }
 
+// Mirrors renderer::post_process_settings.
 /// <summary>
-/// Mirror of renderer::post_process_settings (conjure.renderer.post_process_settings, 36 bytes): exposure, bloom
-/// and the tonemap operator. The EV100 values (exposure value at ISO 100) lie in -16..24 with MaxEv100 at least
-/// MinEv100; ExposureCompensation is EV in -10..10 and applies in both modes; the adaptation speeds are per second
-/// in 0..100; BloomIntensity is 0..1; ReinhardWhitePoint is linear luminance in 1..100.
+/// Exposure, bloom and the tonemap operator (the conjure.renderer.post_process_settings struct, 36 bytes). The EV100
+/// values (exposure value at ISO 100) lie in -16..24 with MaxEv100 at least MinEv100; ExposureCompensation is EV in
+/// -10..10 and applies in both modes; the adaptation speeds are per second in 0..100; BloomIntensity is 0..1;
+/// ReinhardWhitePoint is linear luminance in 1..100.
 /// </summary>
 [NativeStruct("conjure.renderer.post_process_settings")]
 [StructLayout(LayoutKind.Sequential)]
@@ -96,12 +100,13 @@ public struct PostProcessSettings
     };
 }
 
+// Mirrors renderer::shadow_settings.
 /// <summary>
-/// Mirror of renderer::shadow_settings (conjure.renderer.shadow_settings, 28 bytes), shared by every light and every
-/// view. Distance is the metres the cascades cover (1..10000); SplitLambda blends uniform (0) and logarithmic (1)
-/// splits; CasterPadding is metres toward the light (0..1000); the PCF radius and the normal offset are texels
-/// (0..8); CascadeCount is 1..4. DefaultFilter is the filter of lights whose filter is Default; Default itself is
-/// clamped to Pcf. Pad0 and Pad1 are native padding: leave them 0.
+/// The shadow settings every light and every view share (the conjure.renderer.shadow_settings struct, 28 bytes).
+/// Distance is the metres the cascades cover (1..10000); SplitLambda blends uniform (0) and logarithmic (1) splits;
+/// CasterPadding is metres toward the light (0..1000); the PCF radius and the normal offset are texels (0..8);
+/// CascadeCount is 1..4. DefaultFilter is the filter of lights whose filter is Default; Default itself is clamped to
+/// Pcf. Pad0 and Pad1 are native padding: leave them 0.
 /// </summary>
 [NativeStruct("conjure.renderer.shadow_settings")]
 [StructLayout(LayoutKind.Sequential)]
@@ -135,8 +140,9 @@ public struct ShadowSettings
     };
 }
 
+// Mirrors renderer::ssao_settings.
 /// <summary>
-/// Mirror of renderer::ssao_settings (conjure.renderer.ssao_settings, 16 bytes): ground-truth ambient occlusion.
+/// Ground-truth ambient occlusion (the conjure.renderer.ssao_settings struct, 16 bytes).
 /// Radius is metres (0.05..10); Intensity is the exponent on visibility (0..8); Thickness is the horizon search's
 /// thickness heuristic (0..1). Pad0 to Pad2 are native padding: leave them 0.
 /// </summary>
@@ -164,9 +170,10 @@ public struct SsaoSettings
     };
 }
 
+// Mirrors renderer::render_settings_component.
 /// <summary>
-/// Mirror of renderer::render_settings_component (conjure.renderer.render_settings, 100 bytes): the scene layer of
-/// the rendering settings, on any entity. Each set override flag makes the component a candidate for that whole
+/// The scene layer of the rendering settings, on any entity (the conjure.renderer.render_settings component,
+/// 100 bytes). Each set override flag makes the component a candidate for that whole
 /// group (OverrideAntiAliasing for all three anti-aliasing fields together); per group the highest Priority among
 /// the enabled candidates wins, a tie going to the lowest scene guid. A component with no flag set changes nothing.
 /// Conjure.RenderSettings.Resolve reports the result. The anti-aliasing group's winner renders every view unless a
@@ -203,9 +210,10 @@ public struct RenderSettingsData : IComponent
     };
 }
 
+// Mirrors renderer::post_process_component.
 /// <summary>
-/// Mirror of renderer::post_process_component (conjure.renderer.post_process, 56 bytes): the camera layer of the
-/// rendering settings, read only on an entity that carries CameraSettings. Each set override flag replaces that
+/// The camera layer of the rendering settings (the conjure.renderer.post_process component, 56 bytes), read only
+/// on an entity that carries CameraSettings. Each set override flag replaces that
 /// whole group for the camera's view. Shadows are shared by every view and cannot be overridden here. Pad0 and Pad1
 /// are native padding: leave them 0.
 /// </summary>

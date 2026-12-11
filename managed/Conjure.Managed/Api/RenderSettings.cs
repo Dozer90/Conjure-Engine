@@ -5,8 +5,9 @@ using Conjure.Runtime;
 
 namespace Conjure;
 
+// Mirrors renderer::render_settings_source.
 /// <summary>
-/// The layer a resolved settings group came from (renderer::render_settings_source).
+/// The layer a resolved settings group came from.
 /// </summary>
 public enum RenderSettingsSource : byte
 {

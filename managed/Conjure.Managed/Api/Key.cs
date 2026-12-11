@@ -1,7 +1,8 @@
 namespace Conjure;
 
+// Identical to platform::key (Delete is key::DEL natively).
 /// <summary>
-/// Key codes: GLFW numbering, identical to platform::key (Delete is key::DEL natively).
+/// Key codes, in GLFW numbering.
 /// </summary>
 public enum Key : ushort
 {

@@ -4,8 +4,9 @@ using Conjure.Runtime;
 
 namespace Conjure.Components;
 
+// Mirrors core::string_id (the STRING_ID reflection kind).
 /// <summary>
-/// Mirror of core::string_id (the STRING_ID reflection kind): the FNV-1a 64 hash of the name, 8 bytes. The
+/// A name as the engine stores it: the FNV-1a 64 hash of the name, 8 bytes. The
 /// interned text lives on the native side; managed code compares hashes and builds ids from strings with Of.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]

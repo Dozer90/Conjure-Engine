@@ -7,8 +7,8 @@
 namespace Conjure.Interop;
 
 /// <summary>
-/// conjure::bindings::bindings_error: the code behind a negative status of a bindings entry (the status
-/// is -(int)code). Append-only; not part of the ABI layout hash.
+/// Why an engine call failed: a failing call returns the negative of its code. New codes are only added at the
+/// end, so a code keeps its meaning across versions.
 /// </summary>
 public enum BindingStatus : ushort
 {

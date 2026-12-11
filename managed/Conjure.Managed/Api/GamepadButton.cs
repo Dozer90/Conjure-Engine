@@ -1,7 +1,8 @@
 namespace Conjure;
 
+// Mirrors platform::gamepad_button.
 /// <summary>
-/// Gamepad buttons: bit index of the frame block's gamepad masks (platform::gamepad_button).
+/// Gamepad buttons: bit index of the frame block's gamepad masks.
 /// </summary>
 public enum GamepadButton : byte
 {
@@ -22,8 +23,9 @@ public enum GamepadButton : byte
     DpadLeft,
 }
 
+// Mirrors platform::gamepad_axis.
 /// <summary>
-/// Gamepad axes (platform::gamepad_axis); triggers are reported in [0, 1].
+/// Gamepad axes; triggers are reported in [0, 1].
 /// </summary>
 public enum GamepadAxis : byte
 {

@@ -7,8 +7,10 @@ namespace Conjure.Components;
 // The physics component mirrors (docs/design/15_bindings.md 2.6, 14_physics.md 2.3, R48). Fields named Pad*
 // only make the managed layout agree with the C++ one and take no part in the layout hash (R61).
 
+// Mirrors physics::motion_type.
 /// <summary>
-/// physics::motion_type.
+/// How a rigid body moves: Static never moves, Kinematic follows its transform or velocity and pushes dynamic
+/// bodies aside, Dynamic is simulated (forces, gravity and collisions move it).
 /// </summary>
 public enum MotionType : byte
 {
@@ -17,8 +19,10 @@ public enum MotionType : byte
     Dynamic,
 }
 
+// Mirrors physics::rigid_body_flags.
 /// <summary>
-/// physics::rigid_body_flags.
+/// Switches of a rigid body: continuous collision for fast bodies, a kinematic body that follows its transform
+/// instead of its velocity, sleeping, starting asleep, rotation and translation locks, and gyroscopic force.
 /// </summary>
 [Flags]
 public enum RigidBodyFlags : ushort
@@ -38,8 +42,10 @@ public enum RigidBodyFlags : ushort
     UseGyroscopicForce = 1 << 11,
 }
 
+// Mirrors physics::ground_state.
 /// <summary>
-/// physics::ground_state.
+/// Where a character stands: on walkable ground, on ground too steep to walk, touching something that does not
+/// hold it up, or in the air.
 /// </summary>
 public enum GroundState : byte
 {
@@ -49,8 +55,10 @@ public enum GroundState : byte
     InAir,
 }
 
+// Mirrors physics::character_flags.
 /// <summary>
-/// physics::character_flags.
+/// Switches of a character: stick to the floor when stepping down, walk up stairs, and apply gravity while not
+/// on the ground.
 /// </summary>
 [Flags]
 public enum CharacterFlags : byte

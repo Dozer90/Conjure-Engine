@@ -4,8 +4,9 @@ using Conjure.Interop;
 
 namespace Conjure;
 
+// Mirrors engine::frame_sample as the diagnostics_frame_stats entry reports it.
 /// <summary>
-/// One frame's timing sample (engine::frame_sample as diagnostics_frame_stats reports it).
+/// One frame's timing sample.
 /// </summary>
 public readonly unsafe struct FrameStats
 {
@@ -70,8 +71,8 @@ public readonly unsafe struct FrameStats
 }
 
 /// <summary>
-/// The engine's system phases in execution order (ecs::system_phase, engine/include/conjure/ecs/system_phase.h);
-/// the index of FrameStats.PhaseMs.
+/// The phases the engine runs every frame, in the order it runs them; FrameStats.PhaseMs reports the milliseconds
+/// spent in each.
 /// </summary>
 public enum EnginePhase : byte
 {
@@ -216,8 +217,9 @@ public static unsafe class Diagnostics
             }
         }
 
+        // The packing marshal::rgba_to_color reads.
         /// <summary>
-        /// RGBA8 with red in the top byte (marshal::rgba_to_color).
+        /// RGBA8 with red in the top byte.
         /// </summary>
         public static uint Pack(Color color)
         {

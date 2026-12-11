@@ -15,7 +15,7 @@ public class ConjureNativeException : Exception
     }
 
     /// <summary>
-    /// The conjure::bindings::bindings_error behind the failure.
+    /// The engine's code for the failure.
     /// </summary>
     public BindingStatus Status { get; }
 }

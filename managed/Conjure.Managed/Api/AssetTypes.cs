@@ -3,9 +3,10 @@ using Conjure.Interop;
 
 namespace Conjure;
 
+// TypeName is the name assets::asset_type_traits registers.
 /// <summary>
-/// Tag of an asset type for AssetRef&lt;T&gt;: an empty struct whose TypeName is the registered asset type name
-/// (assets::asset_type_traits). A type parameter that does not implement it (a plain class) makes the reference
+/// Tag of an asset type for AssetRef&lt;T&gt;: an empty struct whose TypeName is the registered asset type name.
+/// A type parameter that does not implement it (a plain class) makes the reference
 /// untyped: native skips the type check.
 /// </summary>
 public interface IAssetType

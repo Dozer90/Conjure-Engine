@@ -98,8 +98,7 @@ public readonly partial struct Entity
     /// the state the renderer's extraction and Camera.Main honour. False for a dead entity and for one
     /// reserved in the current ComponentQuery scope until the scope closes. A change made inside a query scope
     /// shows once the scope closes, when the scene applies it. In a world without scenes, where the two tags are
-    /// not registered, no entity can carry them and every live entity is active (engine::find_main_camera reads
-    /// the world the same way).
+    /// not registered, no entity can carry them and every live entity is active.
     /// </summary>
     public bool IsActiveInHierarchy => IsAlive && !CarriesRegistered<Disabled>() && !CarriesRegistered<Inactive>();
 

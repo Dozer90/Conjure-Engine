@@ -120,8 +120,9 @@ public static unsafe partial class Input
     }
 }
 
+// Mirrors platform::cursor_mode.
 /// <summary>
-/// The cursor mode of the main window (Input.CursorMode, platform::cursor_mode): Normal shows the cursor,
+/// The cursor mode of the main window (Input.CursorMode): Normal shows the cursor,
 /// Hidden hides it over the window, Disabled hides and locks it for mouse look, Captured keeps it visible but
 /// confined to the window.
 /// </summary>
@@ -133,8 +134,9 @@ public enum CursorMode : byte
     Captured,
 }
 
+// Mirrors platform::button_action.
 /// <summary>
-/// The action of an injected key, mouse or gamepad button event (Input.Inject, platform::button_action).
+/// The action of an injected key, mouse or gamepad button event (Input.Inject).
 /// </summary>
 public enum ButtonAction : byte
 {

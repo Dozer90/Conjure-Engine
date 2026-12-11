@@ -9,8 +9,9 @@ namespace Conjure.Components;
 // directional light and candela for point and spot lights. The engine registers the native types even without
 // rendering; in a build without the renderer they resolve to id 0.
 
+// Mirrors renderer::sprite_space.
 /// <summary>
-/// renderer::sprite_space: where a sprite is drawn.
+/// Where a sprite is drawn.
 /// </summary>
 public enum SpriteSpace : byte
 {
@@ -25,8 +26,10 @@ public enum SpriteSpace : byte
     Screen,
 }
 
+// Mirrors renderer::projection_type.
 /// <summary>
-/// renderer::projection_type.
+/// How a camera projects the scene: Perspective, where things shrink with distance, or Orthographic, where they
+/// keep their size.
 /// </summary>
 public enum ProjectionType : byte
 {
@@ -34,8 +37,10 @@ public enum ProjectionType : byte
     Orthographic,
 }
 
+// Mirrors renderer::light_type.
 /// <summary>
-/// renderer::light_type.
+/// The kind of a light: Directional (parallel rays from far away, like the sun), Point (every direction from one
+/// point) or Spot (a cone from one point).
 /// </summary>
 public enum LightType : byte
 {
@@ -44,9 +49,10 @@ public enum LightType : byte
     Spot,
 }
 
+// Mirrors renderer::shadow_filter: the one definition of the enum in Conjure.Managed, which every mirror holding
+// a filter uses.
 /// <summary>
-/// renderer::shadow_filter, the per-light shadow filter. Default resolves to the project's default filter at
-/// render time. The one definition of the enum in Conjure.Managed: every mirror holding a filter uses it.
+/// The per-light shadow filter. Default resolves to the project's default filter at render time.
 /// </summary>
 public enum ShadowFilter : byte
 {
@@ -85,8 +91,9 @@ public struct Sprite : IComponent
     };
 }
 
+// Mirrors the renderer::camera nested in renderer.camera.
 /// <summary>
-/// Mirror of the nested renderer::camera (conjure.renderer.camera_data, 20 bytes): the projection. The vertical
+/// A camera's projection (the conjure.renderer.camera_data struct, 20 bytes). The vertical
 /// field of view (radians) applies to a perspective camera, OrthographicHeight (metres visible vertically) to an
 /// orthographic one; the planes are metres along the forward axis.
 /// </summary>
@@ -142,8 +149,9 @@ public struct CameraSettings : IComponent
     };
 }
 
+// Mirrors the renderer::light nested in renderer.light.
 /// <summary>
-/// Mirror of the nested renderer::light (conjure.renderer.light_data, 68 bytes). Position is ignored: the
+/// A light's settings (the conjure.renderer.light_data struct, 68 bytes). Position is ignored: the
 /// extraction places the light at its entity's world position. Direction is in the entity's local space; the
 /// extraction rotates it by the entity's world transform. Intensity is lux for Directional and candela for Point
 /// and Spot; Range is metres; the cone angles are radians; SourceRadius (metres, an angular radius for

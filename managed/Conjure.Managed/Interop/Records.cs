@@ -28,7 +28,8 @@ public enum ScriptFieldKind : byte
 }
 
 /// <summary>
-/// The phases run_phase takes (conjure::scripting::script_phase).
+/// The script phases the engine runs each frame, in order; Time.CurrentPhase names the one running (Count outside
+/// them).
 /// </summary>
 public enum ScriptPhase : byte
 {
@@ -85,8 +86,10 @@ public enum CastShape : byte
     Capsule,
 }
 
+// The native record conjure_uuid: the two halves of a core::uuid.
 /// <summary>
-/// conjure_uuid (16 bytes): the two halves of a core::uuid, most significant first.
+/// A 128-bit id as the engine passes it (16 bytes): its two halves, most significant first. Asset, scene and entity
+/// ids travel in it; AssetId converts to and from it.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct UuidData : System.IEquatable<UuidData>

@@ -12,11 +12,12 @@ public interface IAssetRef
     UuidData Id { get; }
 }
 
+// The ASSET_REF mirror of assets::asset_ref.
 /// <summary>
-/// A reference to an asset of type T by id: the ASSET field kind of scripts and the 24-byte ASSET_REF mirror of
-/// assets::asset_ref (the id followed by the bound slot pointer, which native fills when a component carrying the
-/// reference lands). T is an IAssetType tag; any other T leaves the reference untyped. Residency goes through the
-/// asset_* entries: Load holds the asset for the scripts until Release or the next scene unload.
+/// A reference to an asset of type T by id: the ASSET field kind of scripts, 24 bytes (the id followed by the bound
+/// slot pointer, which the engine fills when a component carrying the reference lands). T is an IAssetType tag; any
+/// other T leaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the
+/// scripts until Release or the next scene unload.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
@@ -225,8 +226,9 @@ internal static class AssetRefFactory
     }
 }
 
+// Mirrors assets::asset_load_priority.
 /// <summary>
-/// The queue position of an asynchronous AssetRef.Load or Prefab.Load (assets::asset_load_priority).
+/// The queue position of an asynchronous AssetRef.Load or Prefab.Load.
 /// </summary>
 public enum AssetLoadPriority : byte
 {

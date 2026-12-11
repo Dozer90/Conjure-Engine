@@ -6,8 +6,10 @@ namespace Conjure.Components;
 // audio_subsystem registers the native types; the AudioSource facade drives playback through the hidden
 // PlaybackRequest field (B8).
 
+// Mirrors audio::attenuation_model.
 /// <summary>
-/// audio::attenuation_model.
+/// How a spatial sound gets quieter with distance from the listener: not at all (None), or along an inverse,
+/// linear or exponential curve.
 /// </summary>
 public enum AttenuationModel : byte
 {
@@ -17,8 +19,10 @@ public enum AttenuationModel : byte
     Exponential,
 }
 
+// Mirrors audio::audio_playback_request.
 /// <summary>
-/// audio::audio_playback_request: the command engine.audio_sync consumes.
+/// A playback command a script gives an audio source: Play, Stop, Pause or Resume. The engine.audio_sync system
+/// carries it out and resets it to None.
 /// </summary>
 public enum AudioPlaybackRequest : byte
 {
@@ -29,8 +33,10 @@ public enum AudioPlaybackRequest : byte
     Resume,
 }
 
+// Mirrors core::slot_key.
 /// <summary>
-/// core::slot_key (8 bytes).
+/// A key into one of the engine's slot tables: the slot's index and the generation the slot had when the key was
+/// issued, so a key to a reused slot is told apart (8 bytes). The all-zero key is null.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct SlotKey
@@ -39,8 +45,10 @@ public struct SlotKey
     public uint Generation;
 }
 
+// Mirrors audio::voice_id.
 /// <summary>
-/// audio::voice_id (8 bytes).
+/// The id of a voice, one sound the engine is playing: its key in the engine's voice table (8 bytes). The engine
+/// rejects a stale id.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct VoiceId
@@ -48,8 +56,9 @@ public struct VoiceId
     public SlotKey Key;
 }
 
+// Mirrors audio::source_handle.
 /// <summary>
-/// audio::source_handle (16 bytes): the link between a source and its voice, owned by the engine.
+/// The link between an audio source and its voice, owned by the engine (16 bytes).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct SourceHandle

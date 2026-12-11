@@ -4,9 +4,10 @@ using Conjure.Interop;
 
 namespace Conjure;
 
+// Mirrors core::uuid (the UUID reflection kind).
 /// <summary>
-/// The 128-bit id of an asset (core::uuid, the UUID reflection kind; 16 bytes, two ulongs most significant
-/// first). Converts implicitly to and from the ABI's UuidData.
+/// The 128-bit id of an asset (16 bytes, two ulongs, most significant first). Converts implicitly to and from
+/// UuidData.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct AssetId : IEquatable<AssetId>

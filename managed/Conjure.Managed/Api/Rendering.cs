@@ -4,8 +4,9 @@ using Conjure.Interop;
 
 namespace Conjure;
 
+// Mirrors renderer::post_anti_aliasing.
 /// <summary>
-/// The filter run on the tonemapped image of every view that post-processes (renderer::post_anti_aliasing).
+/// The filter run on the tonemapped image of every view that post-processes.
 /// </summary>
 public enum PostAntiAliasing : byte
 {
@@ -20,12 +21,13 @@ public enum PostAntiAliasing : byte
     Fxaa = 1,
 }
 
+// Mirrors renderer::anti_aliasing_settings and the native record conjure_anti_aliasing, which shares its layout.
 /// <summary>
-/// Mirror of renderer::anti_aliasing_settings (conjure.renderer.anti_aliasing_settings, 12 bytes) and of the native
-/// record conjure_anti_aliasing, which shares its layout: the anti-aliasing of every view the renderer draws,
-/// Rendering.AntiAliasing's value and the anti-aliasing group of RenderSettingsData. MSAA and the post filter are
-/// independent: either, both or neither can be on. Pad0 to Pad2 are native padding: leave them 0. A value built
-/// without .Default has a sample count of 0, which Rendering.AntiAliasing refuses; start from Default.
+/// The anti-aliasing settings (the conjure.renderer.anti_aliasing_settings struct, 12 bytes): the anti-aliasing of
+/// every view the renderer draws, Rendering.AntiAliasing's value and the anti-aliasing group of RenderSettingsData.
+/// MSAA and the post filter are independent: either, both or neither can be on. Pad0 to Pad2 are native padding: leave
+/// them 0. A value built without .Default has a sample count of 0, which Rendering.AntiAliasing refuses; start from
+/// Default.
 /// </summary>
 [NativeStruct("conjure.renderer.anti_aliasing_settings")]
 [StructLayout(LayoutKind.Sequential)]

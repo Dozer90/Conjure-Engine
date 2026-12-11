@@ -3,8 +3,9 @@ using System.Runtime.InteropServices;
 
 namespace Conjure.Components;
 
+// Mirrors ecs::entity.
 /// <summary>
-/// An entity inside a component mirror: ecs::entity as native lays it out, two u32 (index, generation) at
+/// An entity inside a component mirror, as the engine lays it out: two u32 (index, generation) at
 /// 4-byte alignment. Entity itself packs the same bits into one ulong, whose 8-byte alignment would move
 /// the fields that follow it in scene.parent and physics.character_controller; mirrors use this handle and
 /// convert at the boundary.

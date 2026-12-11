@@ -49,9 +49,10 @@ public sealed class HideInInspectorAttribute : Attribute
 {
 }
 
+// The native side of the layout hash is type_info::layout_hash().
 /// <summary>
 /// Marks a blittable struct as the mirror of a registered native component (by its registered name, e.g.
-/// "conjure.scene.local_transform"). Its layout hash must match type_info::layout_hash().
+/// "conjure.scene.local_transform"). Its layout hash must match the native component's.
 /// </summary>
 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = false)]
 public sealed class NativeComponentAttribute : Attribute
@@ -64,11 +65,12 @@ public sealed class NativeComponentAttribute : Attribute
     public string RegisteredName { get; }
 }
 
+// The native side of the layout hash is type_info::layout_hash().
 /// <summary>
 /// Marks a blittable struct as the mirror of a reflected native struct nested inside a component (the
 /// registered name, e.g. "conjure.renderer.camera_data"). Like a [NativeComponent] mirror its Pad&lt;digits&gt;
-/// fields are padding and its layout hash (LayoutHash.ComputeFor) must equal type_info::layout_hash() of the
-/// registered struct. The runtime does not check it: a component lookup hashes only the component's top-level
+/// fields are padding and its layout hash (LayoutHash.ComputeFor) must equal the registered struct's native
+/// layout hash. The runtime does not check it: a component lookup hashes only the component's top-level
 /// fields, so a same-size reorder inside a nested struct is caught by the [dotnet] hash test of the shipped
 /// mirrors, not at run time.
 /// </summary>

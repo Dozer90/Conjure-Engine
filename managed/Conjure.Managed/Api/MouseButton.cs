@@ -1,7 +1,8 @@
 namespace Conjure;
 
+// Mirrors platform::mouse_button.
 /// <summary>
-/// Mouse buttons: bit index of the frame block's mouse button masks (platform::mouse_button).
+/// Mouse buttons: bit index of the frame block's mouse button masks.
 /// </summary>
 public enum MouseButton : byte
 {

@@ -1,7 +1,8 @@
 namespace Conjure;
 
+// Mirrors assets::asset_state, which the asset_state_of entry reports.
 /// <summary>
-/// Lifecycle state of an asset slot (assets::asset_state): what asset_state_of and AssetRef&lt;T&gt;.State report.
+/// Lifecycle state of an asset slot: what AssetRef&lt;T&gt;.State reports.
 /// </summary>
 public enum AssetState : byte
 {
