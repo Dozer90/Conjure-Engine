@@ -193,19 +193,19 @@ namespace {
     };
 
     [[nodiscard]] msvc_library_kind msvc_library_kind_of(const std::filesystem::path &fileName) {
-        using native_char = std::filesystem::path::value_type;
-        const std::basic_string_view<native_char> name = fileName.native();
-        const auto marksDebug = [](native_char found) {
+        using export_pipeline_native_char = std::filesystem::path::value_type;
+        const std::basic_string_view<export_pipeline_native_char> name = fileName.native();
+        const auto marksDebug = [](export_pipeline_native_char found) {
             const char upperMark = static_cast<char>(MSVC_DEBUG_RUNTIME_MARK - ('a' - 'A'));
-            return found == static_cast<native_char>(MSVC_DEBUG_RUNTIME_MARK)
-              || found == static_cast<native_char>(upperMark);
+            return found == static_cast<export_pipeline_native_char>(MSVC_DEBUG_RUNTIME_MARK)
+              || found == static_cast<export_pipeline_native_char>(upperMark);
         };
         for (const std::string_view prefix : MSVC_RUNTIME_PREFIXES) {
             if (!has_affixes_ignoring_case(name, prefix, MSVC_RUNTIME_EXTENSION)) {
                 continue;
             }
             // What stands between the prefix and the extension: "" and "_1" ship, "d" and "_1d" do not.
-            const std::basic_string_view<native_char> variant =
+            const std::basic_string_view<export_pipeline_native_char> variant =
               name.substr(prefix.size(), name.size() - prefix.size() - MSVC_RUNTIME_EXTENSION.size());
             const bool debug = !variant.empty() && (marksDebug(variant.front()) || marksDebug(variant.back()));
             return debug ? msvc_library_kind::DEBUG_RUNTIME : msvc_library_kind::REDISTRIBUTABLE;

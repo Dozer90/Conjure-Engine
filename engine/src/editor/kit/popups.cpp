@@ -27,7 +27,7 @@ namespace conjure::editor::kit {
 
     namespace {
         constexpr std::string_view MENU_BAR_KEY = "menu_bar";
-        constexpr std::string_view ROW_KEY = "row";
+        constexpr std::string_view POPUPS_ROW_KEY = "row";
         constexpr std::string_view WINDOW_CONTEXT_KEY = "window_context";
         constexpr std::string_view SUBMENU_ICON = "chevron.down";
         constexpr std::string_view CHECK_ICON = "check.tick";
@@ -1545,7 +1545,7 @@ namespace conjure::editor::kit {
             // The list is as wide as popup_list_size makes it: a row keeps the width it spans.
             const rect bounds = row_rect(0.0f, tokens.px(metric::ROW));
             const disabled_scope off(!row.enabled);
-            row_scope item(ROW_KEY, bounds, bounds.width(), behaviour);
+            row_scope item(POPUPS_ROW_KEY, bounds, bounds.width(), behaviour);
             if (takesFocus && row.enabled) {
                 // The keyboard starts here as the list appears, not on its first row. SetItemDefaultFocus also scrolls
                 // the row into view, centred as ImGui centres on a window that appears.

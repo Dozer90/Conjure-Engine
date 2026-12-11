@@ -20,7 +20,7 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::string_view STRIP_KEY = "tools";
+        constexpr std::string_view HISTORY_PANEL_STRIP_KEY = "tools";
 
         /// <summary>
         /// 'prefix', the number and 'suffix' written into 'buffer'; the part written (cut at the buffer's end).
@@ -106,7 +106,7 @@ namespace conjure::editor::ui {
         const kit::stock_canary_scope canary;
         const undo_stack &stack = context.undo();
         {
-            kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::TOOL);
+            kit::toolbar_strip strip(HISTORY_PANEL_STRIP_KEY, kit::strip_size::TOOL);
             (void) strip.spacer();
             // Nothing to forget, or a stack play freezes: history.clear would be refused then, as undo and redo are.
             const bool clearable = stack.size() > 0 && !stack.frozen();

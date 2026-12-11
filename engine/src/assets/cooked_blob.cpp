@@ -14,7 +14,7 @@ using namespace conjure;
 using namespace conjure::assets;
 
 namespace {
-    core::error corrupt(std::string message) {
+    core::error cooked_blob_corrupt(std::string message) {
         return core::make_error(assets_error::CACHE_CORRUPT, std::move(message));
     }
 
@@ -75,7 +75,7 @@ std::vector<std::byte> conjure::assets::write_cooked_blob(const cooked_blob &blo
 
 core::result<cooked_blob_header> conjure::assets::parse_cooked_blob_header(std::span<const std::byte> bytes) {
     if (bytes.size() < cooked_blob_header::SIZE) {
-        return corrupt(
+        return cooked_blob_corrupt(
           std::format("blob is {} bytes, shorter than the {} byte header", bytes.size(), cooked_blob_header::SIZE)
         );
     }
@@ -83,7 +83,7 @@ core::result<cooked_blob_header> conjure::assets::parse_cooked_blob_header(std::
     detail::byte_reader in(bytes);
     std::array<char, 4> magic = {};
     if (!in.chars(magic) || magic != cooked_blob_header::MAGIC) {
-        return corrupt("blob magic is not CJAB");
+        return cooked_blob_corrupt("blob magic is not CJAB");
     }
 
     cooked_blob_header header = {};
@@ -100,12 +100,12 @@ core::result<cooked_blob_header> conjure::assets::parse_cooked_blob_header(std::
     ok = ok && in.u32_value(header.flags);
     ok = ok && in.uuid_value(header.id);
     if (!ok) {
-        return corrupt("blob header is truncated");
+        return cooked_blob_corrupt("blob header is truncated");
     }
     header.type = static_cast<asset_type_id>(type);
 
     if (header.formatVersion != COOKED_BLOB_FORMAT_VERSION) {
-        return corrupt(std::format(
+        return cooked_blob_corrupt(std::format(
           "blob format version {} is not the supported version {}",
           header.formatVersion,
           COOKED_BLOB_FORMAT_VERSION
@@ -132,7 +132,7 @@ namespace {
         // past the buffer size and reach an allocation (the design promises CACHE_CORRUPT).
         const usize available = bytes.size() - cooked_blob_header::SIZE;
         if (blob.header.dependencyCount > available / 16) {
-            return corrupt(std::format(
+            return cooked_blob_corrupt(std::format(
               "blob declares {} dependencies but only {} bytes follow the header",
               blob.header.dependencyCount,
               available
@@ -140,7 +140,7 @@ namespace {
         }
         const u64 payloadOffset = blob.header.payload_offset();
         if (payloadOffset > bytes.size() || blob.header.payloadSize != bytes.size() - payloadOffset) {
-            return corrupt(std::format(
+            return cooked_blob_corrupt(std::format(
               "blob declares a {} byte payload at offset {} but the file holds {} bytes",
               blob.header.payloadSize,
               payloadOffset,
@@ -153,7 +153,7 @@ namespace {
         for (u32 index = 0; index < blob.header.dependencyCount; ++index) {
             asset_id dependency = {};
             if (!in.uuid_value(dependency)) {
-                return corrupt("blob dependency list is truncated");
+                return cooked_blob_corrupt("blob dependency list is truncated");
             }
             blob.dependencies.push_back(dependency);
         }
@@ -164,7 +164,7 @@ namespace {
         );
         const u64 actualHash = hash_bytes(payload);
         if (actualHash != blob.header.payloadHash) {
-            return corrupt(std::format(
+            return cooked_blob_corrupt(std::format(
               "blob payload hash {:#x} does not match the recorded {:#x}",
               actualHash,
               blob.header.payloadHash

@@ -26,7 +26,7 @@ namespace conjure::editor::ui {
         constexpr f32 FRAME_PLOT_MINIMUM_TOP = 33.3f;
         constexpr f32 FRAME_PLOT_HEADROOM = 1.5f;
 
-        constexpr std::string_view STRIP_KEY = "tools";
+        constexpr std::string_view PROFILER_PANEL_STRIP_KEY = "tools";
         constexpr std::string_view GRID_KEY = "stats";
 
         // The sections and their rows' keys (the frame record finds them by these).
@@ -89,7 +89,7 @@ namespace conjure::editor::ui {
         /// The width of the widest row label (BODY), in pixels at 100 % as kit::property_grid_props::labelWidth takes
         /// it, half a pixel more so the slot the kit rounds at its scale holds it.
         /// </summary>
-        [[nodiscard]] f32 widest_label(const kit::kit_context &kit) {
+        [[nodiscard]] f32 profiler_panel_widest_label(const kit::kit_context &kit) {
             f32 widest = 0.0f;
             const auto measure = [&](std::string_view label) {
                 widest = std::max(widest, kit.metrics().measure(kit::type_role::BODY, label).x);
@@ -136,7 +136,7 @@ namespace conjure::editor::ui {
         const kit::stock_canary_scope canary;
         const engine::frame_stats &stats = context.engine().stats();
         {
-            kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::TOOL);
+            kit::toolbar_strip strip(PROFILER_PANEL_STRIP_KEY, kit::strip_size::TOOL);
             if (kit::checkbox(PAUSE_KEY, {.label = "Pause", .checked = mPaused})) {
                 mPaused = !mPaused;
             }
@@ -162,7 +162,7 @@ namespace conjure::editor::ui {
         // The tool row's line is the first section's rule: one line between them, not two (the v11 images).
         const kit::property_grid_props props = {
           .pinColumn = false,
-          .labelWidth = std::min(widest_label(kit), room),
+          .labelWidth = std::min(profiler_panel_widest_label(kit), room),
           .firstRule = false,
         };
         kit::property_grid grid(GRID_KEY, props);

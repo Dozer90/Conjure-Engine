@@ -33,7 +33,7 @@ namespace conjure::editor::kit {
         constexpr std::string_view DRAG_LOW_STATE = "drag.low";
         constexpr std::string_view DRAG_HIGH_STATE = "drag.high";
 
-        [[nodiscard]] f32 px(f32 base, const token_set &tokens) noexcept {
+        [[nodiscard]] f32 grid_view_px(f32 base, const token_set &tokens) noexcept {
             return std::round(base * tokens.scale);
         }
 
@@ -84,7 +84,7 @@ namespace conjure::editor::kit {
     // Pure layout
 
     math::vec2 grid_tile_size(const text_metrics &metrics, const token_set &tokens) {
-        const f32 padding = px(GRID_TILE_PADDING, tokens);
+        const f32 padding = grid_view_px(GRID_TILE_PADDING, tokens);
         const f32 caption = metrics.measure(type_role::CAPTION, "Ag").y;
         return math::vec2(
           tokens.px(metric::CAPTION_WIDTH) + padding * 2.0f,
@@ -95,7 +95,7 @@ namespace conjure::editor::kit {
     grid_tile_parts arrange_grid_tile(const rect &tile, const text_metrics &metrics, const token_set &tokens) {
         grid_tile_parts parts = {};
         parts.fill = tile;
-        const f32 padding = px(GRID_TILE_PADDING, tokens);
+        const f32 padding = grid_view_px(GRID_TILE_PADDING, tokens);
         const f32 thumbnail = tokens.px(metric::THUMBNAIL);
         const f32 left = tile.min.x + std::floor((tile.width() - thumbnail) * 0.5f);
         parts.thumbnail = rect::at(math::vec2(left, tile.min.y + padding), math::vec2(thumbnail, thumbnail));
@@ -304,7 +304,7 @@ namespace conjure::editor::kit {
         if (tile.thumbnail != 0) {
             paint.image(tile.thumbnail, parts.thumbnail.inset(1.0f), tile.uvMin, tile.uvMax);
         } else if (!tile.icon.empty()) {
-            const f32 size = px(GRID_ICON, tokens);
+            const f32 size = grid_view_px(GRID_ICON, tokens);
             const math::vec2 corner(
               centre_in(parts.thumbnail.min.x, parts.thumbnail.width(), size),
               centre_in(parts.thumbnail.min.y, parts.thumbnail.height(), size)

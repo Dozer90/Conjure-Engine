@@ -20,7 +20,7 @@ using namespace conjure;
 using namespace conjure::assets;
 
 namespace {
-    constexpr std::string_view TEMPORARY_SUFFIX = ".tmp";
+    constexpr std::string_view ASSET_PACK_TEMPORARY_SUFFIX = ".tmp";
 
     core::error corrupt(std::string message) {
         return core::make_error(assets_error::PACK_CORRUPT, std::move(message));
@@ -35,14 +35,14 @@ namespace {
         return offset <= size && length <= size - offset;
     }
 
-    core::error io_error(std::string_view what, std::string_view path, const core::error &cause) {
+    core::error asset_pack_io_error(std::string_view what, std::string_view path, const core::error &cause) {
         return core::make_error(
           assets_error::IO_ERROR,
           std::format("cannot {} '{}': {}", what, path, cause.message())
         );
     }
 
-    std::vector<std::byte> to_bytes(std::string_view text) {
+    std::vector<std::byte> asset_pack_to_bytes(std::string_view text) {
         std::vector<std::byte> bytes(text.size());
         for (usize index = 0; index < text.size(); ++index) {
             bytes[index] = static_cast<std::byte>(text[index]);
@@ -55,15 +55,15 @@ namespace {
       std::string_view path,
       std::span<const std::byte> bytes
     ) {
-        const std::string temporary = std::string(path) + std::string(TEMPORARY_SUFFIX);
+        const std::string temporary = std::string(path) + std::string(ASSET_PACK_TEMPORARY_SUFFIX);
         core::result<void> written = fileSystem.write_file(temporary, bytes);
         if (!written.has_value()) {
-            return io_error("write", temporary, written.get_error());
+            return asset_pack_io_error("write", temporary, written.get_error());
         }
         core::result<void> renamed = fileSystem.rename(temporary, path);
         if (!renamed.has_value()) {
             static_cast<void>(fileSystem.remove(temporary));
-            return io_error("rename", path, renamed.get_error());
+            return asset_pack_io_error("rename", path, renamed.get_error());
         }
         return core::status::success();
     }
@@ -300,7 +300,7 @@ core::result<void> pack_writer::write_manifest(
   core::vfs::file_system &fileSystem,
   std::string_view manifestPath
 ) const {
-    return write_atomically(fileSystem, manifestPath, to_bytes(build_manifest()));
+    return write_atomically(fileSystem, manifestPath, asset_pack_to_bytes(build_manifest()));
 }
 
 /*===========================================================================*/
@@ -317,7 +317,7 @@ core::result<void> pack_reader::open(core::vfs::file_system &fileSystem, std::st
         if (opened.get_error().generic_code() == core::error_code::NOT_FOUND) {
             return core::make_error(assets_error::NOT_FOUND, std::format("no pack at '{}'", packPath));
         }
-        return io_error("open pack", packPath, opened.get_error());
+        return asset_pack_io_error("open pack", packPath, opened.get_error());
     }
     mFile = std::move(opened).value();
     mBuffer.clear();
@@ -436,7 +436,7 @@ core::result<void> pack_reader::read_range(u64 offset, std::span<std::byte> out)
     }
     core::result<usize> read = mFile->read_at(offset, out);
     if (!read.has_value()) {
-        return io_error("read pack", "", read.get_error());
+        return asset_pack_io_error("read pack", "", read.get_error());
     }
     if (read.value() != out.size()) {
         return corrupt("pack is truncated");

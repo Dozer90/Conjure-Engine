@@ -21,7 +21,7 @@ namespace conjure::editor::kit {
 
     namespace {
 
-        [[nodiscard]] bool has(item_state_flags look, item_state_flags flag) noexcept {
+        [[nodiscard]] bool controls_has(item_state_flags look, item_state_flags flag) noexcept {
             return (look & flag) == flag;
         }
 
@@ -124,7 +124,8 @@ namespace conjure::editor::kit {
             // and a tone's soft fill would take it under its class (Midnight's hovered 2.57:1, High contrast's
             // accentSoft 1.33:1), so there it takes the detail's colour, which every one of them keeps at 4.5:1
             // (3.16.12, the content guarantee).
-            const bool stepped = has(look, item_state_flags::HOVERED) || has(look, item_state_flags::HELD);
+            const bool stepped =
+              controls_has(look, item_state_flags::HOVERED) || controls_has(look, item_state_flags::HELD);
             colours.shortcut = props.emphasis == tone::NONE && !stepped ? colour_token::FAINT : colours.detail;
             switch (props.look) {
                 case button_look::GHOST:
@@ -165,7 +166,7 @@ namespace conjure::editor::kit {
             }
             colours.fill = fills.pick(look);
             if (open) {
-                if (!has(look, item_state_flags::HELD)) {
+                if (!controls_has(look, item_state_flags::HELD)) {
                     colours.fill = fills.hovered;
                 }
                 if (props.emphasis == tone::NONE) {
@@ -552,7 +553,8 @@ namespace conjure::editor::kit {
             line = fill;
         } else {
             fill = detail::SUNKEN_FILLS.pick(look);
-            const bool pointed = has(look, item_state_flags::HOVERED) || has(look, item_state_flags::HELD);
+            const bool pointed =
+              controls_has(look, item_state_flags::HOVERED) || controls_has(look, item_state_flags::HELD);
             line = pointed ? colour_token::FAINT : colour_token::CONTROL_LINE;
         }
         if (!disabled && invalid) {
@@ -630,7 +632,8 @@ namespace conjure::editor::kit {
             icon = colour_token::DISABLED_TEXT;
         } else if (!filled && !props.partial) {
             // A faint hint at rest, muted under the pointer and over a highlight band, where faint does not read.
-            const bool pointed = has(look, item_state_flags::HOVERED) || has(look, item_state_flags::HELD);
+            const bool pointed =
+              controls_has(look, item_state_flags::HOVERED) || controls_has(look, item_state_flags::HELD);
             icon = pointed || props.highlighted ? colour_token::MUTED : colour_token::FAINT;
         }
         std::string_view name = on ? std::string_view("persist.pin") : std::string_view("persist.pin.outline");

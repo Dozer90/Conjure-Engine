@@ -39,7 +39,7 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::string_view STRIP_KEY = "tools";
+        constexpr std::string_view PERSIST_PANEL_STRIP_KEY = "tools";
 
         // What the panel says. Stop reads the pinned values as they are then; play.start clears the pins.
         constexpr std::string_view PLAYING_INFO =
@@ -586,7 +586,7 @@ namespace conjure::editor::ui {
         bool unpinAll = false;
         {
             // The tool row (3.16.3): what Stop does with the pins, and Unpin all at the end.
-            kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::TOOL);
+            kit::toolbar_strip strip(PERSIST_PANEL_STRIP_KEY, kit::strip_size::TOOL);
             const kit::rect info = strip.spacer();
             kit::label({.text = PLAYING_INFO, .colour = kit::colour_token::MUTED}, info);
             const kit::disabled_scope none(count == 0);

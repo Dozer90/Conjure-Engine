@@ -94,11 +94,11 @@ struct memory_file_system::node {
 namespace {
     using byte_buffer = std::vector<std::byte>;
 
-    error not_found(std::string_view path) {
+    error memory_file_system_not_found(std::string_view path) {
         return make_error(error_code::NOT_FOUND, std::format("'{}' does not exist", path));
     }
 
-    error is_a_directory(std::string_view path) {
+    error memory_file_system_is_a_directory(std::string_view path) {
         return make_error(error_code::INVALID_ARGUMENT, std::format("'{}' is a directory", path));
     }
 
@@ -173,10 +173,10 @@ result<std::vector<std::byte>> memory_file_system::read_file(std::string_view pa
     const std::scoped_lock lock(mMutex);
     const node *found = mRoot->find(normalized);
     if (found == nullptr) {
-        return not_found(path);
+        return memory_file_system_not_found(path);
     }
     if (found->isDirectory) {
-        return is_a_directory(path);
+        return memory_file_system_is_a_directory(path);
     }
     return std::vector<std::byte>(*found->data);
 }
@@ -185,7 +185,7 @@ result<void> memory_file_system::write_file(std::string_view path, std::span<con
     CONJURE_TRY_ASSIGN(const std::string normalized, internal::resolve_backend_path(path));
     CONJURE_TRY(check_writable());
     if (normalized.empty()) {
-        return is_a_directory(path);
+        return memory_file_system_is_a_directory(path);
     }
     CONJURE_TRY(internal::validate_new_path(normalized, path));
 
@@ -195,7 +195,7 @@ result<void> memory_file_system::write_file(std::string_view path, std::span<con
     const std::string_view name = path_utils::filename(normalized);
     const auto existing = parent->children.find(name);
     if (existing != parent->children.end() && existing->second->isDirectory) {
-        return is_a_directory(path);
+        return memory_file_system_is_a_directory(path);
     }
 
     const u64 time = ++mWriteCounter;
@@ -221,7 +221,7 @@ result<file_stat> memory_file_system::stat(std::string_view path) {
     const std::scoped_lock lock(mMutex);
     const node *found = mRoot->find(normalized);
     if (found == nullptr) {
-        return not_found(path);
+        return memory_file_system_not_found(path);
     }
     return found->to_stat();
 }
@@ -240,7 +240,7 @@ result<void> memory_file_system::enumerate(
         const std::scoped_lock lock(mMutex);
         const node *found = mRoot->find(normalized);
         if (found == nullptr) {
-            return not_found(directory);
+            return memory_file_system_not_found(directory);
         }
         if (!found->isDirectory) {
             return make_error(error_code::INVALID_ARGUMENT, std::format("'{}' is not a directory", directory));
@@ -270,11 +270,11 @@ result<void> memory_file_system::rename(std::string_view from, std::string_view 
     const std::scoped_lock lock(mMutex);
     node *sourceParent = mRoot->find(path_utils::parent(source));
     if (sourceParent == nullptr || !sourceParent->isDirectory) {
-        return not_found(from);
+        return memory_file_system_not_found(from);
     }
     const auto sourceEntry = sourceParent->children.find(path_utils::filename(source));
     if (sourceEntry == sourceParent->children.end()) {
-        return not_found(from);
+        return memory_file_system_not_found(from);
     }
     if (source == destination) {
         return result<void>::success();
@@ -337,10 +337,10 @@ result<std::unique_ptr<file>> memory_file_system::open_read(std::string_view pat
     const std::scoped_lock lock(mMutex);
     const node *found = mRoot->find(normalized);
     if (found == nullptr) {
-        return not_found(path);
+        return memory_file_system_not_found(path);
     }
     if (found->isDirectory) {
-        return is_a_directory(path);
+        return memory_file_system_is_a_directory(path);
     }
     std::unique_ptr<file> opened = std::make_unique<memory_file>(found->data, std::string(path));
     return opened;
@@ -396,11 +396,11 @@ result<void> memory_file_system::remove_locked(std::string_view path, bool recur
     const std::scoped_lock lock(mMutex);
     node *parent = mRoot->find(path_utils::parent(normalized));
     if (parent == nullptr || !parent->isDirectory) {
-        return not_found(path);
+        return memory_file_system_not_found(path);
     }
     const auto entry = parent->children.find(path_utils::filename(normalized));
     if (entry == parent->children.end()) {
-        return not_found(path);
+        return memory_file_system_not_found(path);
     }
     if (!recursive && entry->second->isDirectory && !entry->second->children.empty()) {
         return make_error(error_code::INVALID_STATE, std::format("directory '{}' is not empty", path));

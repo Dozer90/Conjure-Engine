@@ -36,7 +36,7 @@ namespace {
         return core::make_error(assets_error::META_INVALID, std::move(message));
     }
 
-    std::vector<std::byte> to_bytes(std::string_view text) {
+    std::vector<std::byte> asset_meta_to_bytes(std::string_view text) {
         std::vector<std::byte> bytes(text.size());
         for (usize index = 0; index < text.size(); ++index) {
             bytes[index] = static_cast<std::byte>(text[index]);
@@ -206,7 +206,7 @@ core::result<void> conjure::assets::write_asset_meta(
   std::string_view metaPath,
   const asset_meta &meta
 ) {
-    const std::vector<std::byte> bytes = to_bytes(serialize_asset_meta(meta));
+    const std::vector<std::byte> bytes = asset_meta_to_bytes(serialize_asset_meta(meta));
     core::result<void> written = fileSystem.write_file_atomic(metaPath, bytes);
     if (!written.has_value()) {
         return core::make_error(

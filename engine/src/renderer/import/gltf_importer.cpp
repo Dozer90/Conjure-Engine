@@ -66,23 +66,23 @@ namespace {
     /// else (CONVENTIONS.md 3: no malloc outside core::memory). tracked_free needs the size back, so
     /// every block carries it in a 16-byte header.
     /// </summary>
-    constexpr usize ALLOCATION_HEADER = core::memory::DEFAULT_ALIGNMENT;
+    constexpr usize GLTF_IMPORTER_ALLOCATION_HEADER = core::memory::DEFAULT_ALIGNMENT;
 
     void *gltf_alloc(void *, cgltf_size size) {
-        const usize total = static_cast<usize>(size) + ALLOCATION_HEADER;
+        const usize total = static_cast<usize>(size) + GLTF_IMPORTER_ALLOCATION_HEADER;
         void *block = core::memory::tracked_allocate(total, core::memory::DEFAULT_ALIGNMENT);
         if (block == nullptr) {
             return nullptr;
         }
         std::memcpy(block, &total, sizeof(total));
-        return static_cast<std::byte *>(block) + ALLOCATION_HEADER;
+        return static_cast<std::byte *>(block) + GLTF_IMPORTER_ALLOCATION_HEADER;
     }
 
     void gltf_free(void *, void *pointer) {
         if (pointer == nullptr) {
             return;
         }
-        std::byte *block = static_cast<std::byte *>(pointer) - ALLOCATION_HEADER;
+        std::byte *block = static_cast<std::byte *>(pointer) - GLTF_IMPORTER_ALLOCATION_HEADER;
         usize total = 0;
         std::memcpy(&total, block, sizeof(total));
         core::memory::tracked_free(block, total);

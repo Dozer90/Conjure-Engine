@@ -244,9 +244,10 @@ namespace conjure::editor::ui {
         static_assert(TOOLBAR_TOOLS <= TOOL_ICONS.size());
 
         // The widest text the toolbar specimen's snap step usually shows, so the field keeps one width (the editor's).
-        constexpr std::string_view SNAP_STEP_SAMPLE = "00.00";
+        constexpr std::string_view WIDGET_GALLERY_PANEL_SNAP_STEP_SAMPLE = "00.00";
 
-        constexpr f64 MIN_SNAP_STEP = 0.001;    // the editor's least step: ImGuizmo silently skips steps near zero
+        // The editor's least step: ImGuizmo silently skips steps near zero.
+        constexpr f64 WIDGET_GALLERY_PANEL_MIN_SNAP_STEP = 0.001;
 
         constexpr std::string_view THEME_MENU = "theme_menu";   // the theme row's menu of built-in themes
 
@@ -1166,7 +1167,7 @@ namespace conjure::editor::ui {
         const std::string_view stepText = kit::format_number(static_cast<f64>(mSnapStep), -1, true, buffer);
         const f32 pad = tokens.px(kit::metric::PAD_FIELD) * 2.0f;
         const f32 field = std::max(
-          kit.metrics().measure(kit::type_role::MONO, SNAP_STEP_SAMPLE).x,
+          kit.metrics().measure(kit::type_role::MONO, WIDGET_GALLERY_PANEL_SNAP_STEP_SAMPLE).x,
           kit.metrics().measure(kit::type_role::MONO, stepText).x
         ) + pad;
         const f32 line = tokens.px(kit::metric::LINE_WIDTH);
@@ -1179,7 +1180,7 @@ namespace conjure::editor::ui {
         }
         const kit::disabled_scope off(!snap);
         const kit::number_field_props props = {
-          .minimum = MIN_SNAP_STEP,
+          .minimum = WIDGET_GALLERY_PANEL_MIN_SNAP_STEP,
           .height = kit::field_height::REGULAR,
           .corners = kit::corner_flags::RIGHT,
           .joinedLeft = true,

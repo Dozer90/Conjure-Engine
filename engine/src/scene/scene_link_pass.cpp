@@ -23,7 +23,7 @@ using detail::NO_ENTRY;
 
 namespace {
 
-    [[nodiscard]] std::span<const std::byte> bytes_of(const parent &value) noexcept {
+    [[nodiscard]] std::span<const std::byte> scene_link_pass_bytes_of(const parent &value) noexcept {
         return std::span<const std::byte>(reinterpret_cast<const std::byte *>(&value), sizeof(parent));
     }
 
@@ -224,9 +224,9 @@ void scene::link_instantiated(
                       std::min<u32>(rootInsertPosition, static_cast<u32>(mTree.children_of(options.parent).size()));
                     const parent fixed{options.parent, position};
                     if (link.has_value()) {
-                        mScratch.set_raw(created, mIds.parent, bytes_of(fixed));
+                        mScratch.set_raw(created, mIds.parent, scene_link_pass_bytes_of(fixed));
                     } else {
-                        mScratch.add_raw(created, mIds.parent, bytes_of(fixed));
+                        mScratch.add_raw(created, mIds.parent, scene_link_pass_bytes_of(fixed));
                     }
                     link_child(created, options.parent, position);
                     if (rootInsertPosition != APPEND_CHILD) {
@@ -238,7 +238,7 @@ void scene::link_instantiated(
                     const u32 position =
                       std::min<u32>(link->siblingIndex, static_cast<u32>(mTree.children_of(external).size()));
                     const parent fixed{external, position};
-                    mScratch.set_raw(created, mIds.parent, bytes_of(fixed));
+                    mScratch.set_raw(created, mIds.parent, scene_link_pass_bytes_of(fixed));
                     link_child(created, external, position);
                     depth = static_cast<u8>(mTree.depth_of(external) + 1);
                     ancestorInactive = parent_chain_inactive(external);

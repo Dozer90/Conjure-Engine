@@ -173,8 +173,8 @@ namespace conjure::editor::kit {
             return std::isfinite(value) && value > 0.0f;
         }
 
-        [[nodiscard]] usize index_of(colour_token token) noexcept {
-            return static_cast<usize>(token);
+        [[nodiscard]] usize index_of(colour_token colourToken) noexcept {
+            return static_cast<usize>(colourToken);
         }
 
         /*-------------------------------------------------------------------*/

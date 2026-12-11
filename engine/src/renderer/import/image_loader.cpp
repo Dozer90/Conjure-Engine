@@ -34,7 +34,7 @@ namespace {
         }
     };
 
-    [[nodiscard]] core::error decode_failure() {
+    [[nodiscard]] core::error image_loader_decode_failure() {
         const char *reason = stbi_failure_reason();
         return core::make_error(
           renderer_error::DECODE_FAILED,
@@ -421,7 +421,7 @@ core::result<detail::decoded_image> conjure::renderer::detail::decode_rgba8(
       4
     ));
     if (pixels == nullptr || width <= 0 || height <= 0) {
-        return decode_failure();
+        return image_loader_decode_failure();
     }
     // The header check above covers every format stb can describe; this one stays as the backstop.
     if (exceeds_texel_limit(width, height)) {
@@ -472,7 +472,7 @@ core::result<detail::decoded_hdr_image> conjure::renderer::detail::decode_hdr_rg
       3
     ));
     if (pixels == nullptr || width <= 0 || height <= 0) {
-        return decode_failure();
+        return image_loader_decode_failure();
     }
     // The header check above covers every format stb can describe; this one stays as the backstop.
     if (exceeds_texel_limit(width, height)) {

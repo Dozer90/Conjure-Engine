@@ -17,7 +17,7 @@ namespace conjure::editor::kit {
         // Constants
 
         // Two points of a ring closer than this in pixels are one point.
-        constexpr f64 SAME_POINT = 1.0e-6;
+        constexpr f64 ICON_FILL_SAME_POINT = 1.0e-6;
 
         // A vertex whose turn has a sine below this lies on the line through its neighbours.
         constexpr f64 COLLINEAR_SINE = 1.0e-6;
@@ -30,7 +30,7 @@ namespace conjure::editor::kit {
         constexpr f64 TEST_POINT_INSET = 1.0e-3;
 
         // No ring, node or point.
-        constexpr u32 NONE = std::numeric_limits<u32>::max();
+        constexpr u32 ICON_FILL_NONE = std::numeric_limits<u32>::max();
 
         /*-------------------------------------------------------------------*/
         // Types
@@ -101,7 +101,7 @@ namespace conjure::editor::kit {
             const f64 outY = c.y - b.y;
             const f64 inLength = std::hypot(inX, inY);
             const f64 outLength = std::hypot(outX, outY);
-            if (inLength <= SAME_POINT || outLength <= SAME_POINT) {
+            if (inLength <= ICON_FILL_SAME_POINT || outLength <= ICON_FILL_SAME_POINT) {
                 return true;
             }
             return std::abs(inX * outY - inY * outX) <= COLLINEAR_SINE * inLength * outLength;
@@ -200,7 +200,7 @@ namespace conjure::editor::kit {
         // Step 2: the crossing check
 
         enum class crossing : u8 {
-            CLEAR = 0,              // no two edges cross (not NONE, which names the file's "no index")
+            CLEAR = 0,              // no two edges cross (not ICON_FILL_NONE, which names the file's "no index")
             FOUND,
             OVER_BUDGET
         };
@@ -342,7 +342,7 @@ namespace conjure::editor::kit {
                 /// </summary>
                 [[nodiscard]] step bridge(u32 hole, u32 start) {
                     const u32 target = find_bridge(hole, start);
-                    if (target == NONE) {
+                    if (target == ICON_FILL_NONE) {
                         return step::FAILED;
                     }
                     // target -> hole -> around the hole -> a copy of hole -> a copy of target -> on as before.
@@ -459,16 +459,16 @@ namespace conjure::editor::kit {
                 /// The vertex a hole's rightmost vertex is bridged to (earcut's rule, looking right): where a ray to
                 /// the right first meets the polygon, the end of that edge further right, unless a vertex inside the
                 /// triangle of the hole's vertex, the meeting point and that end sees the hole's vertex at a smaller
-                /// angle to the ray. NONE past the budget or when the ray meets nothing.
+                /// angle to the ray. ICON_FILL_NONE past the budget or when the ray meets nothing.
                 /// </summary>
                 [[nodiscard]] u32 find_bridge(u32 hole, u32 start) {
                     const point origin = at(hole);
                     f64 nearestX = std::numeric_limits<f64>::infinity();
-                    u32 candidate = NONE;
+                    u32 candidate = ICON_FILL_NONE;
                     u32 node = start;
                     do {
                         if (!mBudget.spend()) {
-                            return NONE;
+                            return ICON_FILL_NONE;
                         }
                         const u32 next = mNodes[node].next;
                         const point &from = at(node);
@@ -489,8 +489,8 @@ namespace conjure::editor::kit {
                         }
                         node = next;
                     } while (node != start);
-                    if (candidate == NONE) {
-                        return NONE;
+                    if (candidate == ICON_FILL_NONE) {
+                        return ICON_FILL_NONE;
                     }
 
                     const point end = at(candidate);
@@ -500,7 +500,7 @@ namespace conjure::editor::kit {
                     node = start;
                     do {
                         if (!mBudget.spend()) {
-                            return NONE;
+                            return ICON_FILL_NONE;
                         }
                         const point &vertex = at(node);
                         if (vertex.x > origin.x && vertex.x <= end.x && in_triangle(origin, meeting, end, vertex) &&
@@ -632,7 +632,7 @@ namespace conjure::editor::kit {
             const f64 rightArea = std::abs(rings[right].area);
             return leftArea > rightArea || (leftArea == rightArea && left < right);
         });
-        std::vector<u32> parent(count, NONE);
+        std::vector<u32> parent(count, ICON_FILL_NONE);
         for (usize position = 1; position < count; ++position) {
             const u32 child = order[position];
             const point inside = test_point(rings[child]);
@@ -658,13 +658,13 @@ namespace conjure::editor::kit {
         }
         std::vector<i32> windingInside(count, 0);
         std::vector<bool> boundary(count, false);
-        std::vector<u32> boundaryAncestor(count, NONE);
+        std::vector<u32> boundaryAncestor(count, ICON_FILL_NONE);
         for (const u32 index : order) {
             const u32 up = parent[index];
-            const i32 outside = up == NONE ? 0 : windingInside[up];
+            const i32 outside = up == ICON_FILL_NONE ? 0 : windingInside[up];
             windingInside[index] = outside + (rings[index].area > 0.0 ? 1 : -1);
             boundary[index] = filled(windingInside[index], rule) != filled(outside, rule);
-            if (up != NONE) {
+            if (up != ICON_FILL_NONE) {
                 boundaryAncestor[index] = boundary[up] ? up : boundaryAncestor[up];
             }
         }
@@ -677,7 +677,7 @@ namespace conjure::editor::kit {
                 continue;
             }
             const u32 outer = boundaryAncestor[index];
-            if (outer == NONE || !filled(windingInside[outer], rule)) {
+            if (outer == ICON_FILL_NONE || !filled(windingInside[outer], rule)) {
                 continue;
             }
             holes[outer].push_back(index);

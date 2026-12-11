@@ -21,11 +21,11 @@
 namespace conjure::editor::kit {
 
     namespace {
-        constexpr std::string_view ROW_KEY = "row";
+        constexpr std::string_view TABLE_VIEW_ROW_KEY = "row";
         constexpr std::string_view HEADER_KEY = "header";
         constexpr std::string_view RESIZE_KEY = "resize";
         constexpr std::string_view HINT_KEY = "hint";
-        constexpr std::string_view CHEVRON_ICON = "chevron.down";
+        constexpr std::string_view TABLE_VIEW_CHEVRON_ICON = "chevron.down";
 
         // The table's state in the window it is drawn in, under the view's id: the order, whether the last frame's
         // header changed it, and each column's dragged width (pixels at 100 %) and the width a drag started from.
@@ -63,7 +63,7 @@ namespace conjure::editor::kit {
                 return;
             }
             const int first = list->VtxBuffer.Size;
-            paint.icon(CHEVRON_ICON, corner, size, colour);
+            paint.icon(TABLE_VIEW_CHEVRON_ICON, corner, size, colour);
             const f32 centreX = std::round(corner.x) + size * 0.5f;
             const f32 centreY = std::round(corner.y) + size * 0.5f;
             for (int index = first; index < list->VtxBuffer.Size; ++index) {
@@ -75,7 +75,7 @@ namespace conjure::editor::kit {
         /// <summary>
         /// True in the frame Enter (or the keypad's) went down.
         /// </summary>
-        [[nodiscard]] bool enter_pressed() {
+        [[nodiscard]] bool table_view_enter_pressed() {
             return ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
         }
 
@@ -96,8 +96,8 @@ namespace conjure::editor::kit {
                 return true;
             }
             const bool textInput = context.ActiveId != 0 && context.InputTextState.ID == context.ActiveId;
-            return enter_pressed() && context.NavActivatePressedId == 0 && context.NavId == item.id() && !textInput &&
-              ImGui::IsWindowFocused();
+            return table_view_enter_pressed() && context.NavActivatePressedId == 0 && context.NavId == item.id() &&
+              !textInput && ImGui::IsWindowFocused();
         }
 
         /// <summary>
@@ -289,7 +289,7 @@ namespace conjure::editor::kit {
                         }
                         const math::vec2 corner(at, centre_in(cell.min.y, cell.height(), chevron));
                         if (mSort.direction == sort_direction::DESCENDING) {
-                            paint.icon(CHEVRON_ICON, corner, chevron, text);
+                            paint.icon(TABLE_VIEW_CHEVRON_ICON, corner, chevron, text);
                         } else {
                             paint_chevron_up(paint, corner, chevron, text);
                         }
@@ -364,7 +364,7 @@ namespace conjure::editor::kit {
         options.hoverable = table.mProps.selectable;
         options.focusable = table.mProps.selectable;
         options.allowOverlap = true;
-        widget_scope item(ROW_KEY, mBounds, options);
+        widget_scope item(TABLE_VIEW_ROW_KEY, mBounds, options);
         mAfter = save_layout_state();
         mLook = item.look();
         mDisabled = item.disabled();

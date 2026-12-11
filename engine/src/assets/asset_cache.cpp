@@ -18,7 +18,7 @@ namespace {
     constexpr std::string_view BLOB_EXTENSION = ".cab";
     constexpr std::string_view TEMPORARY_SUFFIX = ".tmp";
 
-    core::error io_error(std::string_view what, std::string_view path, const core::error &cause) {
+    core::error asset_cache_io_error(std::string_view what, std::string_view path, const core::error &cause) {
         return core::make_error(
           assets_error::IO_ERROR,
           std::format("cannot {} '{}': {}", what, path, cause.message())
@@ -64,13 +64,13 @@ core::result<cooked_blob_header> asset_cache::read_header(const asset_id &id) co
         if (opened.get_error().generic_code() == core::error_code::NOT_FOUND) {
             return core::make_error(assets_error::CACHE_MISS, std::format("no blob for {}", id));
         }
-        return io_error("open blob", path, opened.get_error());
+        return asset_cache_io_error("open blob", path, opened.get_error());
     }
 
     std::vector<std::byte> bytes(cooked_blob_header::SIZE);
     core::result<usize> read = opened.value()->read_at(0, bytes);
     if (!read.has_value()) {
-        return io_error("read blob", path, read.get_error());
+        return asset_cache_io_error("read blob", path, read.get_error());
     }
     bytes.resize(read.value());
 
@@ -94,7 +94,7 @@ core::result<cooked_blob> asset_cache::read(const asset_id &id) const {
         if (bytes.get_error().generic_code() == core::error_code::NOT_FOUND) {
             return core::make_error(assets_error::CACHE_MISS, std::format("no blob for {}", id));
         }
-        return io_error("read blob", path, bytes.get_error());
+        return asset_cache_io_error("read blob", path, bytes.get_error());
     }
 
     core::result<cooked_blob> blob = parse_cooked_blob(std::move(bytes).value());
@@ -117,12 +117,12 @@ core::result<void> asset_cache::write(const cooked_blob &blob) const {
 
     core::result<void> written = mFileSystem->write_file(temporary, bytes);
     if (!written.has_value()) {
-        return io_error("write blob", temporary, written.get_error());
+        return asset_cache_io_error("write blob", temporary, written.get_error());
     }
     core::result<void> renamed = mFileSystem->rename(temporary, path);
     if (!renamed.has_value()) {
         static_cast<void>(mFileSystem->remove(temporary));
-        return io_error("rename blob", path, renamed.get_error());
+        return asset_cache_io_error("rename blob", path, renamed.get_error());
     }
     return core::status::success();
 }
@@ -137,7 +137,7 @@ core::result<void> asset_cache::remove(const asset_id &id) const {
     const std::string path = blob_path(id);
     core::result<void> removed = mFileSystem->remove(path);
     if (!removed.has_value() && removed.get_error().generic_code() != core::error_code::NOT_FOUND) {
-        return io_error("remove blob", path, removed.get_error());
+        return asset_cache_io_error("remove blob", path, removed.get_error());
     }
     return core::status::success();
 }
@@ -158,7 +158,7 @@ core::result<u32> asset_cache::remove_temporaries() const {
       }
     );
     if (!enumerated.has_value()) {
-        return io_error("enumerate", mBlobRoot, enumerated.get_error());
+        return asset_cache_io_error("enumerate", mBlobRoot, enumerated.get_error());
     }
 
     u32 removed = 0;
@@ -179,7 +179,7 @@ core::result<void> asset_cache::clear() const {
     }
     core::result<void> removed = mFileSystem->remove_all(mBlobRoot);
     if (!removed.has_value()) {
-        return io_error("clear", mBlobRoot, removed.get_error());
+        return asset_cache_io_error("clear", mBlobRoot, removed.get_error());
     }
     return core::status::success();
 }

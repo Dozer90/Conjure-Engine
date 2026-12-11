@@ -32,7 +32,7 @@ namespace conjure::editor::ui {
         // they are hashed and never interned (no allocation); finding their ids takes the registry's lock, so a frame
         // finds them once for all its rows (icon_components_of).
         constexpr core::string_id CAMERA_COMPONENT("conjure.renderer.camera");
-        constexpr core::string_id SCRIPT_COMPONENT("conjure.scripting.script_component");
+        constexpr core::string_id HIERARCHY_PANEL_SCRIPT_COMPONENT("conjure.scripting.script_component");
 
         constexpr std::string_view STRIP_KEY = "filter_strip";
         constexpr std::string_view UNTITLED = "Untitled";
@@ -245,7 +245,7 @@ namespace conjure::editor::ui {
             return ids;
         }
         ids.camera = context.components().find(CAMERA_COMPONENT);
-        ids.script = context.components().find(SCRIPT_COMPONENT);
+        ids.script = context.components().find(HIERARCHY_PANEL_SCRIPT_COMPONENT);
         return ids;
     }
 

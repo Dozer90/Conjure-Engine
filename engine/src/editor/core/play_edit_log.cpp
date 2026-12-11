@@ -36,7 +36,7 @@ namespace conjure::editor {
         /// <summary>
         /// True when 'pointer' is 'prefix' or lies below it ("/position/0" below "/position"; everything below "").
         /// </summary>
-        [[nodiscard]] bool pointer_within(std::string_view pointer, std::string_view prefix) noexcept {
+        [[nodiscard]] bool play_edit_log_pointer_within(std::string_view pointer, std::string_view prefix) noexcept {
             if (!pointer.starts_with(prefix)) {
                 return false;
             }
@@ -48,7 +48,7 @@ namespace conjure::editor {
         /// value around it.
         /// </summary>
         [[nodiscard]] bool overlaps(std::string_view left, std::string_view right) noexcept {
-            return pointer_within(left, right) || pointer_within(right, left);
+            return play_edit_log_pointer_within(left, right) || play_edit_log_pointer_within(right, left);
         }
 
         [[nodiscard]] std::optional<core::uuid> guid_in(const core::json::value &value) noexcept {

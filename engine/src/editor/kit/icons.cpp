@@ -133,7 +133,7 @@ namespace conjure::editor::kit {
             return IM_COL32(255, 255, 255, static_cast<u32>(std::lround(alpha)));
         }
 
-        [[nodiscard]] ImU32 to_imcolour(const theme_colour &colour) noexcept {
+        [[nodiscard]] ImU32 icons_to_imcolour(const theme_colour &colour) noexcept {
             return IM_COL32(colour.r, colour.g, colour.b, colour.a);
         }
 
@@ -837,7 +837,7 @@ namespace conjure::editor::kit {
         /// </summary>
         u32 draw_crossed_box(ImDrawList &drawList, const ImVec2 &origin, f32 pixelSize, const token_set &tokens) {
             const int before = drawList.VtxBuffer.Size;
-            const ImU32 error = to_imcolour(tokens.colour(colour_token::ERR));
+            const ImU32 error = icons_to_imcolour(tokens.colour(colour_token::ERR));
             const ImVec2 corner = origin + ImVec2(pixelSize, pixelSize);
             drawList.AddRect(origin + ImVec2(0.5f, 0.5f), corner - ImVec2(0.5f, 0.5f), error);
             drawList.AddLine(origin + ImVec2(0.5f, 0.5f), corner - ImVec2(0.5f, 0.5f), error);

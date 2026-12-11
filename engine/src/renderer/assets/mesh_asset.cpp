@@ -29,7 +29,7 @@ namespace {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
     }
 
-    [[nodiscard]] bool all_finite(std::span<const math::vec3> values) noexcept {
+    [[nodiscard]] bool mesh_asset_all_finite(std::span<const math::vec3> values) noexcept {
         return std::all_of(values.begin(), values.end(), [](const math::vec3 &value) { return is_finite(value); });
     }
 
@@ -232,7 +232,7 @@ core::result<mesh_asset> mesh_asset::from_geometry(
     CONJURE_TRY(checkAttribute(geometry.uv0.size(), "uv0"));
     CONJURE_TRY(checkAttribute(geometry.uv1.size(), "uv1"));
     CONJURE_TRY(checkAttribute(geometry.colours.size(), "colour"));
-    if (!all_finite(geometry.positions)) {
+    if (!mesh_asset_all_finite(geometry.positions)) {
         return invalid_geometry("non-finite position");
     }
     for (const u32 index : geometry.indices) {
@@ -436,7 +436,7 @@ core::result<mesh_asset> mesh_asset::parse_blob(std::span<const std::byte> bytes
     mesh_asset result = {};
     CONJURE_TRY_ASSIGN(result.mName, reader.read_string(detail::MAX_BLOB_NAME_LENGTH));
     CONJURE_TRY_ASSIGN(result.mStreams.positions, reader.read_array<math::vec3>(vertexCount, "positions"));
-    if (!all_finite(result.mStreams.positions)) {
+    if (!mesh_asset_all_finite(result.mStreams.positions)) {
         return reader.invalid("non-finite position");
     }
     CONJURE_TRY_ASSIGN(

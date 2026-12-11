@@ -19,14 +19,15 @@ using namespace conjure::engine;
 
 namespace {
 
-    [[nodiscard]] std::string_view module_name(const modules::module_registry &registry, modules::module_id id) {
+    [[nodiscard]] std::string_view
+    assets_module_consumer_module_name(const modules::module_registry &registry, modules::module_id id) {
         if (!registry.is_valid(id)) {
             return "<unknown>";
         }
         return registry.manifest(id).name;
     }
 
-    [[nodiscard]] core::error conflict(std::string_view module, std::string_view detail) {
+    [[nodiscard]] core::error assets_module_consumer_conflict(std::string_view module, std::string_view detail) {
         return core::make_error(
           modules::module_error::REGISTRATION_CONFLICT,
           "assets: module '{}': {}",
@@ -70,22 +71,28 @@ core::result<void> assets_module_consumer::validate(
   const modules::module_registration_set &set,
   const modules::module_registry &registry
 ) {
-    const std::string_view module = module_name(registry, id);
+    const std::string_view module = assets_module_consumer_module_name(registry, id);
     for (const assets::importer_extension_desc *record : modules::extensions_of<assets::importer_extension_desc>(set)) {
         if (record->id == nullptr || std::string_view(record->id).empty() || record->create == nullptr) {
-            return conflict(module, "an importer record lacks its id or factory");
+            return assets_module_consumer_conflict(module, "an importer record lacks its id or factory");
         }
         if (mImporters->find(record->id) != nullptr) {
-            return conflict(module, std::format("importer '{}' is already registered", record->id));
+            return assets_module_consumer_conflict(
+              module,
+              std::format("importer '{}' is already registered", record->id)
+            );
         }
     }
     using type_desc = assets::asset_type_extension_desc;
     for (const type_desc *record : modules::extensions_of<type_desc>(set)) {
         if (record->name == nullptr || std::string_view(record->name).empty() || record->createLoader == nullptr) {
-            return conflict(module, "an asset type record lacks its name or loader factory");
+            return assets_module_consumer_conflict(module, "an asset type record lacks its name or loader factory");
         }
         if (mTypes->find(std::string_view(record->name)) != nullptr) {
-            return conflict(module, std::format("asset type '{}' is already registered", record->name));
+            return assets_module_consumer_conflict(
+              module,
+              std::format("asset type '{}' is already registered", record->name)
+            );
         }
     }
     return core::result<void>::success();

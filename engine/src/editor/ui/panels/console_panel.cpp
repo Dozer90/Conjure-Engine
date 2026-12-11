@@ -17,7 +17,7 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::string_view STRIP_KEY = "tools";
+        constexpr std::string_view CONSOLE_PANEL_STRIP_KEY = "tools";
 
         // The least level a line needs to be listed, in the order the dropdown's list shows them: every line, then
         // each level and those above it.
@@ -53,7 +53,7 @@ namespace conjure::editor::ui {
         /// <summary>
         /// A field of 'height' across 'area', centred in it.
         /// </summary>
-        [[nodiscard]] kit::rect centred_field(const kit::rect &area, f32 height) noexcept {
+        [[nodiscard]] kit::rect console_panel_centred_field(const kit::rect &area, f32 height) noexcept {
             return kit::rect::at(
               math::vec2(area.min.x, kit::centre_in(area.min.y, area.height(), height)),
               math::vec2(std::max(0.0f, area.width()), height)
@@ -122,7 +122,7 @@ namespace conjure::editor::ui {
     }
 
     void console_panel::draw_strip(editor_context &context) {
-        kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::TOOL);
+        kit::toolbar_strip strip(CONSOLE_PANEL_STRIP_KEY, kit::strip_size::TOOL);
         const kit::token_set &tokens = kit::require_kit().tokens();
 
         // The least level shown: a dropdown whose list opens on the current one.
@@ -149,7 +149,12 @@ namespace conjure::editor::ui {
           .height = kit::field_height::SMALL,
           .live = true,
         };
-        (void) kit::text_field(CATEGORY_KEY, mCategoryFilter, field, centred_field(room, tokens.px(kit::metric::ROW)));
+        (void) kit::text_field(
+          CATEGORY_KEY,
+          mCategoryFilter,
+          field,
+          console_panel_centred_field(room, tokens.px(kit::metric::ROW))
+        );
 
         if (kit::checkbox(FOLLOW_KEY, {.label = "Auto-scroll", .checked = mAutoScroll})) {
             mAutoScroll = !mAutoScroll;

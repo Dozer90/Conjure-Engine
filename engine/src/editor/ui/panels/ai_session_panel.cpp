@@ -20,7 +20,7 @@
 namespace conjure::editor::ui {
 
     namespace {
-        constexpr std::string_view STRIP_KEY = "tools";
+        constexpr std::string_view AI_SESSION_PANEL_STRIP_KEY = "tools";
         constexpr std::string_view REQUEST_PLACEHOLDER = "{\"id\":1,\"cmd\":\"editor.state\"} or cmd args-json";
 
         // The wire names of the two events whose level the transcript reads (event_broadcaster.h).
@@ -30,7 +30,7 @@ namespace conjure::editor::ui {
         /// <summary>
         /// A field of 'height' across 'area', centred in it.
         /// </summary>
-        [[nodiscard]] kit::rect centred_field(const kit::rect &area, f32 height) noexcept {
+        [[nodiscard]] kit::rect ai_session_panel_centred_field(const kit::rect &area, f32 height) noexcept {
             return kit::rect::at(
               math::vec2(area.min.x, kit::centre_in(area.min.y, area.height(), height)),
               math::vec2(std::max(0.0f, area.width()), height)
@@ -106,7 +106,7 @@ namespace conjure::editor::ui {
         protocol_server *server = context.server();
         {
             const kit::token_set &tokens = kit::require_kit().tokens();
-            kit::toolbar_strip strip(STRIP_KEY, kit::strip_size::TOOL);
+            kit::toolbar_strip strip(AI_SESSION_PANEL_STRIP_KEY, kit::strip_size::TOOL);
             const kit::disabled_scope noServer(server == nullptr);
             // The request takes the room Send leaves; Enter sends it, as Send does, and keeps the keyboard in the
             // field for the next one (takeFocus in the frame after). A request of any length is typed or pasted whole,
@@ -123,7 +123,7 @@ namespace conjure::editor::ui {
               REQUEST_KEY,
               mInput,
               field,
-              centred_field(room, tokens.px(kit::metric::ROW))
+              ai_session_panel_centred_field(room, tokens.px(kit::metric::ROW))
             );
             const bool clicked = kit::button(SEND_KEY, {.label = "Send", .height = kit::control_height::TINY});
             (void) kit::tooltip("Sends the request through the panel's own in-process connection");

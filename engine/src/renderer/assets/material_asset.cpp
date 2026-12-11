@@ -120,7 +120,7 @@ namespace {
     }
 
     template <glm::length_t Length>
-    [[nodiscard]] bool all_finite(const glm::vec<Length, f32> &value) noexcept {
+    [[nodiscard]] bool material_asset_all_finite(const glm::vec<Length, f32> &value) noexcept {
         for (glm::length_t component = 0; component < Length; ++component) {
             if (!std::isfinite(value[component])) {
                 return false;
@@ -236,14 +236,14 @@ core::result<material_asset> material_asset::parse_json(std::string_view text) {
     }
     if (const core::json::value factor = root["baseColourFactor"]; factor.is_valid()) {
         core::result<math::vec4> value = factor.to<math::vec4>();
-        if (!value.has_value() || !all_finite(value.value())) {
+        if (!value.has_value() || !material_asset_all_finite(value.value())) {
             return invalid_material("baseColourFactor must be four finite numbers");
         }
         desc.baseColourFactor = value.value();
     }
     if (const core::json::value factor = root["emissiveFactor"]; factor.is_valid()) {
         core::result<math::vec3> value = factor.to<math::vec3>();
-        if (!value.has_value() || !all_finite(value.value())) {
+        if (!value.has_value() || !material_asset_all_finite(value.value())) {
             return invalid_material("emissiveFactor must be three finite numbers");
         }
         desc.emissiveFactor = value.value();

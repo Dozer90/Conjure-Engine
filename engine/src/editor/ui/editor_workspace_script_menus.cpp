@@ -59,7 +59,7 @@ namespace conjure::editor::ui {
 
         // The kit keys of the New script dialog's field, its template dropdown and that dropdown's list, and of the
         // Script errors dialog's list.
-        constexpr std::string_view NAME_FIELD = "name";
+        constexpr std::string_view EDITOR_WORKSPACE_SCRIPT_MENUS_NAME_FIELD = "name";
         constexpr std::string_view TEMPLATE_KEY = "template";
         constexpr std::string_view TEMPLATE_LIST_KEY = "templates";
         constexpr std::string_view ERRORS_LIST_KEY = "errors";
@@ -67,7 +67,7 @@ namespace conjure::editor::ui {
         // The kit keys of Attach script's class dropdown and of its list, and of Create prefab's path field.
         constexpr std::string_view SCRIPT_KEY = "script";
         constexpr std::string_view SCRIPT_LIST_KEY = "scripts";
-        constexpr std::string_view PATH_FIELD = "path";
+        constexpr std::string_view EDITOR_WORKSPACE_SCRIPT_MENUS_PATH_FIELD = "path";
 
         // What Attach script and Create prefab say when the entity they act on was destroyed while they were up.
         constexpr std::string_view ENTITY_GONE = "The entity is gone: select another one.";
@@ -437,7 +437,14 @@ namespace conjure::editor::ui {
       kit::modal_dialog &dialog,
       bool appearing
     ) {
-        (void) support::labelled_field(NAME_FIELD, "Name", mDialogField, "Mover", kit::type_role::BODY, appearing);
+        (void) support::labelled_field(
+          EDITOR_WORKSPACE_SCRIPT_MENUS_NAME_FIELD,
+          "Name",
+          mDialogField,
+          "Mover",
+          kit::type_role::BODY,
+          appearing
+        );
         mScriptTemplate = std::min(mScriptTemplate, SCRIPT_TEMPLATES.size() - 1);
         kit::label({.text = "Template", .role = kit::type_role::BODY, .colour = kit::colour_token::MUTED});
         const kit::dropdown_props props = {
@@ -584,7 +591,14 @@ namespace conjure::editor::ui {
       bool appearing
     ) {
         support::hint_line("A path under assets://, saved as a .prefab.json file.");
-        (void) support::labelled_field(PATH_FIELD, "Path", mDialogField, {}, kit::type_role::MONO, appearing);
+        (void) support::labelled_field(
+          EDITOR_WORKSPACE_SCRIPT_MENUS_PATH_FIELD,
+          "Path",
+          mDialogField,
+          {},
+          kit::type_role::MONO,
+          appearing
+        );
         support::problem_line(mDialogProblem);
         // While the request waits for its prefab to load, Create waits too; Cancel only closes the dialog (the request
         // still completes, and its success is an ordinary undoable edit).

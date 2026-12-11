@@ -27,10 +27,10 @@ namespace conjure::editor::kit {
         // the drag began, the pointer's offset from the stop's place at the press, whether it moved yet), and a handle
         // the keyboard goes to in the next frame (a stop Insert added).
         constexpr std::string_view SELECTED_STATE = "selected";
-        constexpr std::string_view DRAG_STATE = "drag";
+        constexpr std::string_view GRADIENT_STOPS_DRAG_STATE = "drag";
         constexpr std::string_view DRAG_HELD_STATE = "drag.held";
         constexpr std::string_view DRAG_INDEX_STATE = "drag.index";
-        constexpr std::string_view DRAG_START_STATE = "drag.start";
+        constexpr std::string_view GRADIENT_STOPS_DRAG_START_STATE = "drag.start";
         constexpr std::string_view DRAG_GRAB_STATE = "drag.grab";
         constexpr std::string_view DRAG_MOVED_STATE = "drag.moved";
         constexpr std::string_view FOCUS_STATE = "focus";
@@ -42,11 +42,11 @@ namespace conjure::editor::kit {
         constexpr i32 POSITION_DECIMALS = 2;
         constexpr f64 POSITION_SPEED = 0.005;
 
-        [[nodiscard]] f32 px(f32 base, const token_set &tokens) noexcept {
+        [[nodiscard]] f32 gradient_stops_px(f32 base, const token_set &tokens) noexcept {
             return std::round(base * tokens.scale);
         }
 
-        [[nodiscard]] f32 unit(f32 value) noexcept {
+        [[nodiscard]] f32 gradient_stops_unit(f32 value) noexcept {
             return std::isnan(value) ? 0.0f : std::clamp(value, 0.0f, 1.0f);
         }
 
@@ -65,7 +65,7 @@ namespace conjure::editor::kit {
         /// The x of a position (0 to 1) along the bar.
         /// </summary>
         [[nodiscard]] f32 x_of(const rect &bar, f32 position) noexcept {
-            return bar.min.x + bar.width() * unit(position);
+            return bar.min.x + bar.width() * gradient_stops_unit(position);
         }
 
         /// <summary>
@@ -74,7 +74,7 @@ namespace conjure::editor::kit {
         [[nodiscard]] math::vec2 range_of(std::span<const theme_gradient_stop> stops, usize index) noexcept {
             const f32 low = index > 0 ? stops[index - 1].position : 0.0f;
             const f32 high = index + 1 < stops.size() ? stops[index + 1].position : 1.0f;
-            return math::vec2(unit(low), std::max(unit(low), unit(high)));
+            return math::vec2(gradient_stops_unit(low), std::max(gradient_stops_unit(low), gradient_stops_unit(high)));
         }
 
         /// <summary>
@@ -101,12 +101,12 @@ namespace conjure::editor::kit {
         /// its previous one for the last stop (a lone stop goes halfway to the far end).
         /// </summary>
         [[nodiscard]] f32 inserted_position(std::span<const theme_gradient_stop> stops, usize index) noexcept {
-            const f32 at = unit(stops[index].position);
+            const f32 at = gradient_stops_unit(stops[index].position);
             if (index + 1 < stops.size()) {
-                return (at + unit(stops[index + 1].position)) * 0.5f;
+                return (at + gradient_stops_unit(stops[index + 1].position)) * 0.5f;
             }
             if (index > 0) {
-                return (unit(stops[index - 1].position) + at) * 0.5f;
+                return (gradient_stops_unit(stops[index - 1].position) + at) * 0.5f;
             }
             return at < 0.5f ? (at + 1.0f) * 0.5f : at * 0.5f;
         }
@@ -254,17 +254,17 @@ namespace conjure::editor::kit {
         const f32 row = tokens.px(metric::CONTROL_TINY);
         const f32 line = tokens.px(metric::LINE_WIDTH);
         const f32 gap = tokens.px(metric::GAP_ROW);
-        const f32 handle = px(GRADIENT_HANDLE_HEIGHT, tokens);
+        const f32 handle = gradient_stops_px(GRADIENT_HANDLE_HEIGHT, tokens);
         const f32 width = std::max(0.0f, bounds.width());
         // The handles centre on the bar's ends too: the bar is inset half a handle on each side.
-        const f32 inset = std::min(std::round(px(GRADIENT_HANDLE_WIDTH, tokens) * 0.5f), width * 0.5f);
+        const f32 inset = std::min(std::round(gradient_stops_px(GRADIENT_HANDLE_WIDTH, tokens) * 0.5f), width * 0.5f);
         f32 y = bounds.min.y;
         parts.bar = rect{math::vec2(bounds.min.x + inset, y), math::vec2(bounds.min.x + width - inset, y + row)};
         y += row + line;
         parts.handles = rect{math::vec2(bounds.min.x, y), math::vec2(bounds.min.x + width, y + handle)};
         y += handle + gap;
         const f32 remove = tokens.px(metric::HEADER_ACTION);
-        const f32 position = px(COLOUR_CHANNEL_WIDTH, tokens);
+        const f32 position = gradient_stops_px(COLOUR_CHANNEL_WIDTH, tokens);
         const f32 right = bounds.min.x + width;
         parts.remove = rect{math::vec2(std::max(bounds.min.x, right - remove), y), math::vec2(right, y + row)};
         const f32 positionEnd = std::max(bounds.min.x, parts.remove.min.x - gap);
@@ -280,7 +280,7 @@ namespace conjure::editor::kit {
     }
 
     rect gradient_handle(const rect &bar, const rect &handles, f32 position, const token_set &tokens) noexcept {
-        const f32 width = px(GRADIENT_HANDLE_WIDTH, tokens);
+        const f32 width = gradient_stops_px(GRADIENT_HANDLE_WIDTH, tokens);
         const f32 centre = x_of(bar, position);
         const f32 left = std::round(centre - width * 0.5f);
         return rect{math::vec2(left, handles.min.y), math::vec2(left + width, handles.max.y)};
@@ -290,7 +290,7 @@ namespace conjure::editor::kit {
         if (stops.empty()) {
             return theme_colour{0, 0, 0, 0};
         }
-        const f32 at = unit(position);
+        const f32 at = gradient_stops_unit(position);
         if (at <= stops.front().position) {
             return stops.front().colour;
         }
@@ -361,7 +361,7 @@ namespace conjure::editor::kit {
                 bar.describe(colour_token::CLEAR, edge, colour_token::CLEAR, type_role::BODY);
                 if (bar.pressed() && !bar.disabled() && count < props.maxStops) {
                     const f32 share = (ImGui::GetIO().MousePos.x - parts.bar.min.x) / std::max(1.0f, parts.bar.width());
-                    added = unit(share);
+                    added = gradient_stops_unit(share);
                 }
                 if (frame.visible()) {
                     paint_bar(paint, parts.bar, stops, edge);
@@ -376,11 +376,11 @@ namespace conjure::editor::kit {
             // nudges, removes and adds. The drag's state is the editor's (read and written here, outside the handles'
             // own id scopes).
             std::optional<usize> removed = std::nullopt;
-            const bool dragging = stored_bool(DRAG_STATE, false);
+            const bool dragging = stored_bool(GRADIENT_STOPS_DRAG_STATE, false);
             const std::optional<usize> heldBefore = stored_index(DRAG_HELD_STATE);
             std::optional<usize> dragIndex = stored_index(DRAG_INDEX_STATE);
             bool moved = stored_bool(DRAG_MOVED_STATE, false);
-            f32 dragStart = stored_f32(DRAG_START_STATE, 0.0f);
+            f32 dragStart = stored_f32(GRADIENT_STOPS_DRAG_START_STATE, 0.0f);
             f32 grab = stored_f32(DRAG_GRAB_STATE, 0.0f);
             const std::optional<usize> focus = stored_index(FOCUS_STATE);
             store_f32(FOCUS_STATE, NO_STOP);
@@ -472,7 +472,8 @@ namespace conjure::editor::kit {
                 }
                 theme_gradient_stop &stop = stops[*dragIndex];
                 const math::vec2 range = range_of(stops, *dragIndex);
-                const f32 along = unit((pointer - grab - parts.bar.min.x) / std::max(1.0f, parts.bar.width()));
+                const f32 along =
+                  gradient_stops_unit((pointer - grab - parts.bar.min.x) / std::max(1.0f, parts.bar.width()));
                 const f32 position = std::clamp(along, range.x, range.y);
                 selected = *dragIndex;
                 if (position != stop.position) {
@@ -483,15 +484,15 @@ namespace conjure::editor::kit {
                 }
             }
             if (held.has_value()) {
-                store_bool(DRAG_STATE, true);
+                store_bool(GRADIENT_STOPS_DRAG_STATE, true);
                 store_f32(DRAG_HELD_STATE, static_cast<f32>(*held));
                 store_f32(DRAG_INDEX_STATE, dragIndex.has_value() ? static_cast<f32>(*dragIndex) : NO_STOP);
-                store_f32(DRAG_START_STATE, dragStart);
+                store_f32(GRADIENT_STOPS_DRAG_START_STATE, dragStart);
                 store_f32(DRAG_GRAB_STATE, grab);
                 store_bool(DRAG_MOVED_STATE, moved);
             } else if (dragging) {
                 // The drag ended: released, or Escape let go of the handle and puts its position back.
-                store_bool(DRAG_STATE, false);
+                store_bool(GRADIENT_STOPS_DRAG_STATE, false);
                 store_bool(DRAG_MOVED_STATE, false);
                 store_f32(DRAG_HELD_STATE, NO_STOP);
                 store_f32(DRAG_INDEX_STATE, NO_STOP);
