@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/physics_error.h` |
-| API ↗ | [Physics](../../../api/physics/index.md) |
+| C++ guides | [Physics](guides/index.md) |
 
 <p>Failure conditions reported by the physics module.</p>
 

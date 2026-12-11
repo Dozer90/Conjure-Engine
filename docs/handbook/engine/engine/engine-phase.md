@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/engine_phase.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>Helpers over the frame phases. The list itself lives in conjure/ecs/system_phase.h; the engine owns its order and the fixed-step grouping.</p>
 

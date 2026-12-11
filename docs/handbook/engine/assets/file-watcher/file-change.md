@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::assets` |
 | Include File Path | `engine/include/conjure/assets/file_watcher.h` |
 | Source File Path | `engine/src/assets/file_watcher.cpp` |
-| API ↗ | [Database, importers and hot reload](../../../../api/assets/database-and-import.md) |
+| C++ guides | [Database, importers and hot reload](../guides/database-and-import.md) |
 
 ## Syntax
 

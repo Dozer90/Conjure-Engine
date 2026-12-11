@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/game_screen.h` |
-| API ↗ | [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [Engine: the application and the frame](guides/index.md) |
 
 <p>The screen a game draws to, as <code>game_screen_of</code> reports it.</p>
 

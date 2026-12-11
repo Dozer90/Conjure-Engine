@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/bindings/native_api_entries.h` |
-| API ↗ | [The C# API](../../../api/bindings/csharp-api.md), [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
+| C++ guides | [The C# API](guides/csharp-api.md), [Scripting from C#: the bindings](guides/index.md), [The native table](guides/native-table.md) |
 
 <p>The bindings-owned entries of the native table.</p>
 

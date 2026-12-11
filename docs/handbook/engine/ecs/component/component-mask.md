@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/component.h` |
 | Source File Path | N/A |
-| API ↗ | [Entities and components](../../../../api/ecs/entities-and-components.md) |
+| C++ guides | [Entities and components](../guides/entities-and-components.md) |
 
 ## Syntax
 

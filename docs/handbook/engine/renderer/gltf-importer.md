@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/gltf_importer.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Renderer assets](../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](guides/index.md), [Renderer assets](guides/renderer-assets.md) |
 
 <p>glTF 2.0 import: .gltf / .glb -&gt; CPU meshes, materials, textures and a model node tree. cgltf does the parsing in engine/src; this header carries only engine types. Unsupported features (skins, animations, <code>KHR_texture_transform</code>, unknown extensions) are warnings, and so is a normal-mapped mesh imported with <code>generateTangents</code> off; parse errors, missing buffers, non-triangle topology and unsupported accessor layouts are failures.</p>
 

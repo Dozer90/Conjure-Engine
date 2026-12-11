@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/protocol/loopback_transport.h` |
-| API ↗ | [The AI control protocol](../../../../api/editor/ai-protocol.md), [The editor](../../../../api/editor/index.md) |
+| C++ guides | [The AI control protocol](../guides/ai-protocol.md), [The editor](../guides/index.md) |
 
 <p>The in-process transport: tests and the AI session panel connect a <code><a href="loopback-transport/loopback-client.html">loopback_client</a></code>, write lines into it and read the responses and events back, all on the main thread (a mutex still guards the queues so a test may drive a client from a job).</p>
 

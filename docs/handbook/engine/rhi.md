@@ -69,13 +69,13 @@ backend that is off never reaches the compiler, and `device::create` answers `UN
 
 | Header (`conjure/rhi/`) | Contents | Wiki page |
 |---|---|---|
-| `backend.h` | `graphics_backend`, `device_capabilities`, `to_string`, `parse_graphics_backend`, `is_backend_compiled`, `default_graphics_backend` | [Devices and swapchains](../../api/rhi/devices-and-swapchains.md) |
+| `backend.h` | `graphics_backend`, `device_capabilities`, `to_string`, `parse_graphics_backend`, `is_backend_compiled`, `default_graphics_backend` | [Devices and swapchains](rhi/guides/devices-and-swapchains.md) |
 | `device.h` | `null_fault`, `device_desc`, `device` | same |
 | `swapchain.h` | `swapchain_desc`, `swapchain` | same |
 | `native_window.h` | `native_window_kind`, `native_window` | same |
 | `texture_format.h` | `texture_format` and its `constexpr` helpers | same |
 | `null_device_stats.h` | `null_device_stats` | same |
-| `shader_library.h` | `shader_stage`, `shader_key`, `shader_blob`, `shader_library` | [Shaders](../../api/rhi/shaders.md) |
+| `shader_library.h` | `shader_stage`, `shader_key`, `shader_blob`, `shader_library` | [Shaders](rhi/guides/shaders.md) |
 | `rhi_error.h` | `rhi_error`, category `"rhi"` | errors are met through `result<T>` |
 | `log_category.h` | `LOG_RHI` | - |
 
@@ -302,7 +302,7 @@ would be split before evaluation.
 
 The glslang build needs three things from the shader sources, so that the DXIL and SPIR-V blobs read their
 resources alike. The first two live in `engine/shaders/shared/common.hlsli`, and the
-[Shaders](../../api/rhi/shaders.md#writing-hlsl-that-compiles-on-every-backend) page shows how a shader uses them:
+[Shaders](rhi/guides/shaders.md#writing-hlsl-that-compiles-on-every-backend) page shows how a shader uses them:
 
 - **Matrix layout.** glslang has no counterpart of dxc's `-Zpr`, and would read every buffer matrix with HLSL's
   column-major default, the transpose of what D3D12 sees. `common.hlsli` declares
@@ -391,7 +391,7 @@ Programmer errors (a null pointer, use after `reload()`) assert; nothing throws.
 
 - module README: `engine/src/rhi/README.md`
 - handbook: [Building and Configuration](../development/building-and-configuration.md) (options, third-party pinning), [Testing and Benchmarks](../development/testing-and-benchmarks.md) (preconditions and skipping), Architecture (module map)
-- 📘 API: [Graphics device layer](../../api/rhi/index.md), [Devices and swapchains](../../api/rhi/devices-and-swapchains.md), [Shaders](../../api/rhi/shaders.md)
+- C++ guide: [Graphics device layer](rhi/guides/index.md), [Devices and swapchains](rhi/guides/devices-and-swapchains.md), [Shaders](rhi/guides/shaders.md)
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model

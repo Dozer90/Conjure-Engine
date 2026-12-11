@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/system_phase.h` |
-| API ↗ | [Queries, views and systems](../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Queries, views and systems](guides/queries-views-and-systems.md) |
 
 <p>The phases of one engine frame, in execution order. The fixed-step phases run zero or more times per frame.</p>
 

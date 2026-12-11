@@ -74,89 +74,6 @@ nav:
   - Home: index.md
   - Create with Conjure:
       - api/index.md
-      - Core:
-          - Data types: api/core/data-types.md
-          - Errors and results: api/core/errors-and-results.md
-          - Logging and assertions: api/core/logging-and-assertions.md
-          - Math: api/core/math.md
-          - Containers: api/core/containers.md
-          - Strings and identifiers: api/core/strings-and-identifiers.md
-          - Memory: api/core/memory.md
-          - Time, events and random: api/core/time-and-events.md
-          - Jobs and threading: api/core/jobs.md
-          - JSON: api/core/json.md
-          - Files and the virtual file system: api/core/files.md
-          - Processes, libraries and images: api/core/system.md
-          - Reflection: api/core/reflection.md
-      - ECS:
-          - api/ecs/index.md
-          - Entities and components: api/ecs/entities-and-components.md
-          - Queries, views and systems: api/ecs/queries-views-and-systems.md
-          - Command buffers and observers: api/ecs/command-buffers-and-observers.md
-          - Archives and serialisation: api/ecs/archives-and-serialization.md
-      - Platform:
-          - api/platform/index.md
-          - Windows and events: api/platform/windows-and-events.md
-          - Input: api/platform/input.md
-      - RHI:
-          - api/rhi/index.md
-          - Devices and swapchains: api/rhi/devices-and-swapchains.md
-          - Shaders: api/rhi/shaders.md
-      - Assets:
-          - api/assets/index.md
-          - Referencing and loading: api/assets/referencing-and-loading.md
-          - Database, importers and hot reload: api/assets/database-and-import.md
-          - Cooking, caches and packs: api/assets/cooking-and-packs.md
-      - Text:
-          - api/text/index.md
-      - UI:
-          - api/ui/index.md
-      - Audio:
-          - api/audio/index.md
-          - Playing sounds: api/audio/playing-sounds.md
-          - Clips and decoding: api/audio/clips-and-decoding.md
-      - Modules:
-          - api/modules/index.md
-          - Writing a module: api/modules/writing-a-module.md
-          - Loading and managing modules: api/modules/loading-and-managing.md
-      - Scene:
-          - api/scene/index.md
-          - Scenes and the hierarchy: api/scene/scenes-and-hierarchy.md
-          - Scene files, prefabs and snapshots: api/scene/scene-files-and-prefabs.md
-      - Renderer:
-          - api/renderer/index.md
-          - Rendering a frame: api/renderer/rendering-a-frame.md
-          - Renderer assets: api/renderer/renderer-assets.md
-          - JPEG XL images: api/renderer/jpeg-xl.md
-      - Physics:
-          - api/physics/index.md
-          - Bodies, colliders and characters: api/physics/bodies-and-colliders.md
-          - The physics world and queries: api/physics/physics-world-and-queries.md
-      - Scripting:
-          - api/scripting/index.md
-          - Scripts, components and the runtime: api/scripting/scripts-and-components.md
-          - Hosting, the native API and hot reload: api/scripting/hosting-and-hot-reload.md
-      - Engine:
-          - api/engine/index.md
-          - Running the engine: api/engine/running-the-engine.md
-          - The frame, layers and time: api/engine/frame-layers-and-time.md
-          - Export and diagnostics: api/engine/export-and-diagnostics.md
-      - Bindings (C#):
-          - api/bindings/index.md
-          - The C# API: api/bindings/csharp-api.md
-          - The native table: api/bindings/native-table.md
-      - Editor:
-          - api/editor/index.md
-          - The AI control protocol: api/editor/ai-protocol.md
-          - Access tokens and the audit log: api/editor/access-and-audit.md
-          - Headless mode and the command model: api/editor/headless-and-commands.md
-          - The workspace UI: api/editor/workspace-ui.md
-          - The toolbar and the status bar: api/editor/toolbar-and-status-bar.md
-          - Themes: api/editor/themes.md
-          - Fonts and code ligatures: api/editor/fonts.md
-          - The widget kit: api/editor/widget-kit.md
-      - Runtime: api/runtime/index.md
-      - Glossary: api/glossary.md
   - Learn the Source:
       - Learn the Source:
           - handbook/index.md
@@ -189,11 +106,17 @@ nav:
                   - handbook/project-reference/third-party-dependencies/index.md
                   - JPEG XL: handbook/project-reference/third-party-dependencies/jpeg-xl.md
               - Branding and Application Icons: handbook/project-reference/branding-and-application-icons.md
+              - Glossary: handbook/project-reference/glossary.md
       - Engine:
           - handbook/engine.md
           - Assets:
               - handbook/engine/assets.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/assets/guides/index.md
+                  - "Cooking, caches and packs": handbook/engine/assets/guides/cooking-and-packs.md
+                  - "Database, importers and hot reload": handbook/engine/assets/guides/database-and-import.md
+                  - "Referencing and loading assets": handbook/engine/assets/guides/referencing-and-loading.md
               - "asset_cache.h":
                   - handbook/engine/assets/asset-cache.md
                   - "asset_cache": handbook/engine/assets/asset-cache/asset-cache.md
@@ -302,6 +225,10 @@ nav:
           - Audio:
               - handbook/engine/audio.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/audio/guides/index.md
+                  - "Clips and decoding": handbook/engine/audio/guides/clips-and-decoding.md
+                  - "Playing sounds": handbook/engine/audio/guides/playing-sounds.md
               - "audio.h": handbook/engine/audio/audio.md
               - "audio_backend.h":
                   - handbook/engine/audio/audio-backend.md
@@ -366,6 +293,10 @@ nav:
           - Bindings:
               - handbook/engine/bindings.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/bindings/guides/index.md
+                  - "The C# API": handbook/engine/bindings/guides/csharp-api.md
+                  - "The native table": handbook/engine/bindings/guides/native-table.md
               - "bindings.h": handbook/engine/bindings/bindings.md
               - "bindings_error.h": handbook/engine/bindings/bindings-error.md
               - "bindings_subsystem.h":
@@ -388,6 +319,20 @@ nav:
           - Core:
               - handbook/engine/core.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - "Containers": handbook/engine/core/guides/containers.md
+                  - "Data types": handbook/engine/core/guides/data-types.md
+                  - "Errors and results": handbook/engine/core/guides/errors-and-results.md
+                  - "Files and the virtual file system": handbook/engine/core/guides/files.md
+                  - "Jobs and threading": handbook/engine/core/guides/jobs.md
+                  - "JSON": handbook/engine/core/guides/json.md
+                  - "Logging and assertions": handbook/engine/core/guides/logging-and-assertions.md
+                  - "Math": handbook/engine/core/guides/math.md
+                  - "Memory": handbook/engine/core/guides/memory.md
+                  - "Processes, libraries and images": handbook/engine/core/guides/system.md
+                  - "Reflection": handbook/engine/core/guides/reflection.md
+                  - "Strings and identifiers": handbook/engine/core/guides/strings-and-identifiers.md
+                  - "Time, events and random": handbook/engine/core/guides/time-and-events.md
               - "aabb.h":
                   - handbook/engine/core/math/aabb.md
                   - "aabb": handbook/engine/core/math/aabb/aabb.md
@@ -687,6 +632,12 @@ nav:
           - ECS:
               - handbook/engine/ecs.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/ecs/guides/index.md
+                  - "Archives and serialisation": handbook/engine/ecs/guides/archives-and-serialization.md
+                  - "Command buffers and observers": handbook/engine/ecs/guides/command-buffers-and-observers.md
+                  - "Entities and components": handbook/engine/ecs/guides/entities-and-components.md
+                  - "Queries, views and systems": handbook/engine/ecs/guides/queries-views-and-systems.md
               - "archetype.h":
                   - handbook/engine/ecs/archetype.md
                   - "archetype": handbook/engine/ecs/archetype/archetype.md
@@ -792,6 +743,11 @@ nav:
           - Engine:
               - handbook/engine/engine.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/engine/guides/index.md
+                  - "Export and diagnostics": handbook/engine/engine/guides/export-and-diagnostics.md
+                  - "Running the engine": handbook/engine/engine/guides/running-the-engine.md
+                  - "The frame, layers and time": handbook/engine/engine/guides/frame-layers-and-time.md
               - "application.h":
                   - handbook/engine/engine/application.md
                   - "application": handbook/engine/engine/application/application.md
@@ -880,6 +836,10 @@ nav:
           - Modules:
               - handbook/engine/modules.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/modules/guides/index.md
+                  - "Loading and managing modules": handbook/engine/modules/guides/loading-and-managing.md
+                  - "Writing a module": handbook/engine/modules/guides/writing-a-module.md
               - "module_abi.h":
                   - handbook/engine/modules/module-abi.md
                   - "conjure_module_abi_signature": handbook/engine/modules/module-abi/conjure-module-abi-signature.md
@@ -948,6 +908,10 @@ nav:
           - Physics:
               - handbook/engine/physics.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/physics/guides/index.md
+                  - "Bodies, colliders and characters": handbook/engine/physics/guides/bodies-and-colliders.md
+                  - "The physics world and queries": handbook/engine/physics/guides/physics-world-and-queries.md
               - "character_controller.h":
                   - handbook/engine/physics/character-controller.md
                   - "character_capsule": handbook/engine/physics/character-controller/character-capsule.md
@@ -1000,6 +964,10 @@ nav:
           - Platform:
               - handbook/engine/platform.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/platform/guides/index.md
+                  - "Input": handbook/engine/platform/guides/input.md
+                  - "Windows and events": handbook/engine/platform/guides/windows-and-events.md
               - "backend.h": handbook/engine/platform/backend.md
               - "button_action.h": handbook/engine/platform/button-action.md
               - "event.h":
@@ -1054,6 +1022,11 @@ nav:
           - Renderer:
               - handbook/engine/renderer.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/renderer/guides/index.md
+                  - "JPEG XL images": handbook/engine/renderer/guides/jpeg-xl.md
+                  - "Renderer assets": handbook/engine/renderer/guides/renderer-assets.md
+                  - "Rendering a frame": handbook/engine/renderer/guides/rendering-a-frame.md
               - "camera.h":
                   - handbook/engine/renderer/camera.md
                   - "camera": handbook/engine/renderer/camera/camera.md
@@ -1187,6 +1160,10 @@ nav:
           - RHI:
               - handbook/engine/rhi.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/rhi/guides/index.md
+                  - "Devices and swapchains": handbook/engine/rhi/guides/devices-and-swapchains.md
+                  - "Shaders": handbook/engine/rhi/guides/shaders.md
               - "backend.h":
                   - handbook/engine/rhi/backend.md
                   - "device_capabilities": handbook/engine/rhi/backend/device-capabilities.md
@@ -1216,10 +1193,19 @@ nav:
                   - "swapchain_desc": handbook/engine/rhi/swapchain/swapchain-desc.md
               - "texture_format.h": handbook/engine/rhi/texture-format.md
               # END GENERATED HEADER NAV
-          - Runtime: handbook/engine/runtime.md
+          - Runtime:
+              - handbook/engine/runtime.md
+              # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/runtime/guides/index.md
+              # END GENERATED HEADER NAV
           - Scene:
               - handbook/engine/scene.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/scene/guides/index.md
+                  - "Scene files, prefabs and snapshots": handbook/engine/scene/guides/scene-files-and-prefabs.md
+                  - "Scenes and the hierarchy": handbook/engine/scene/guides/scenes-and-hierarchy.md
               - "components.h":
                   - handbook/engine/scene/components.md
                   - "children": handbook/engine/scene/components/children.md
@@ -1299,6 +1285,10 @@ nav:
           - Scripting:
               - handbook/engine/scripting.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/scripting/guides/index.md
+                  - "Hosting, the native API and hot reload": handbook/engine/scripting/guides/hosting-and-hot-reload.md
+                  - "Scripts, components and the runtime": handbook/engine/scripting/guides/scripts-and-components.md
               - "dotnet_script_host.h":
                   - handbook/engine/scripting/dotnet-script-host.md
                   - "dotnet_script_host": handbook/engine/scripting/dotnet-script-host/dotnet-script-host.md
@@ -1401,6 +1391,8 @@ nav:
           - Text:
               - handbook/engine/text.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/text/guides/index.md
               - "byte_reader.h": handbook/engine/text/byte-reader.md
               - "font_check.h":
                   - handbook/engine/text/font-check.md
@@ -1415,6 +1407,8 @@ nav:
           - UI:
               - handbook/engine/ui.md
               # BEGIN GENERATED HEADER NAV
+              - "C++ guides":
+                  - handbook/engine/ui/guides/index.md
               - "log_category.h": handbook/engine/ui/log-category.md
               # END GENERATED HEADER NAV
       - Editor:
@@ -1480,6 +1474,16 @@ nav:
                   - "recent_project": handbook/editor/editor/user-settings/recent-project.md
                   - "user_settings_load": handbook/editor/editor/user-settings/user-settings-load.md
           - Architecture: handbook/editor/editor.md
+          - "C++ guides":
+              - handbook/editor/editor/guides/index.md
+              - "Access tokens and the audit log": handbook/editor/editor/guides/access-and-audit.md
+              - "Fonts and code ligatures": handbook/editor/editor/guides/fonts.md
+              - "Headless mode and the command model": handbook/editor/editor/guides/headless-and-commands.md
+              - "The AI control protocol": handbook/editor/editor/guides/ai-protocol.md
+              - "The toolbar and the status bar": handbook/editor/editor/guides/toolbar-and-status-bar.md
+              - "The widget kit": handbook/editor/editor/guides/widget-kit.md
+              - "The workspace UI": handbook/editor/editor/guides/workspace-ui.md
+              - "Themes": handbook/editor/editor/guides/themes.md
           - Commands and Undo:
               - handbook/editor/commands-and-undo.md
               - "builtin_commands.h": handbook/editor/editor/builtin-commands.md

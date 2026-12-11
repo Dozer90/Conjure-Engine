@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/memory/allocation_counters.h` |
-| API ↗ | [Memory](../../../../api/core/memory.md) |
+| C++ guides | [Memory](../guides/memory.md) |
 
 <p>Process-wide allocation counters.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_service.h` |
-| API ↗ | [Writing a module](../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](guides/writing-a-module.md) |
 
 <p>Host services modules may ask for.</p>
 

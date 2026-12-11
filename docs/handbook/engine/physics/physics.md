@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/physics.h` |
-| API ↗ | [Physics](../../../api/physics/index.md) |
+| C++ guides | [Physics](guides/index.md) |
 
 <p>Umbrella header of the physics module.</p>
 

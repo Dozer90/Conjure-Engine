@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/bit_vector.h` |
-| API ↗ | [Strings and identifiers](../../../api/core/strings-and-identifiers.md) |
+| C++ guides | [Strings and identifiers](guides/strings-and-identifiers.md) |
 
 <p>A dynamically sized set of bits packed into 64-bit words. Used for component masks, free-slot tracking and dirty flags. Bits past <code>size()</code> are always zero, so whole-word operations (count, any, equality, bitwise ops) need no masking at the call site. A moved-from <code><a href="bit-vector/bit-vector.html">bit_vector</a></code> is empty (size 0, no words) and fully reusable. Not thread-safe.</p>
 

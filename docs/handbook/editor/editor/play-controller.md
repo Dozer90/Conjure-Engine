@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/play_controller.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Play mode in the editing world. <code>EDITING</code> keeps the engine <code>PAUSED</code> and the script runtime in <code>EDIT</code> mode; <code>play.start</code> captures a scene snapshot, freezes the undo stack and runs the engine; <code>play.stop</code> ends a script&#x27;s anti-aliasing override, restores the snapshot (guids preserved), remaps the selection and thaws the undo stack. A scene edit made while playing is not recorded and goes with the restore; a file edit (an <code>ON_DISK</code> command) stays on disk, so the controller keeps its inverse and <code>play.stop</code> pushes all of them as one undo entry. <code>play.step</code> forces one frame through <code>application::step_fixed</code>, which runs the fixed steps the time scale makes of n (none at a time scale of 0), and answers once that frame ran. The clocks play.* report belong to the play session: <code>play.start</code> records the engine&#x27;s fixedTime and fixedStepIndex, the session&#x27;s time and fixed steps count from there (they stop while paused), and the ended session&#x27;s values stay until the next <code>play.start</code>.</p>
 

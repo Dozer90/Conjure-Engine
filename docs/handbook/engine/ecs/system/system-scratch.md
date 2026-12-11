@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/system.h` |
 | Source File Path | `engine/src/ecs/system.cpp` |
-| API ↗ | [Command buffers and observers](../../../../api/ecs/command-buffers-and-observers.md), [Queries, views and systems](../../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Command buffers and observers](../guides/command-buffers-and-observers.md), [Queries, views and systems](../guides/queries-views-and-systems.md) |
 
 ## Syntax
 

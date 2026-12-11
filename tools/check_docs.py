@@ -27,7 +27,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 API_DOCS = DOCS / "api"
 HANDBOOK_DOCS = DOCS / "handbook"
-INCLUDE_ROOT = ROOT / "engine" / "include" / "conjure"
 MODULE_SRC_ROOT = ROOT / "engine" / "src"
 
 LINK_PATTERN = re.compile(r"\]\((<?[^)\s]+>?)(?:\s+\"[^\"]*\")?\)")
@@ -37,6 +36,18 @@ FENCE_OPENING = re.compile(r"^[ \t]*(`{3,}(?!.*`)|~{3,})")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\n))+?)(?<!`)\1(?!`)")
 CODE_LINK = re.compile(r"\[([^\]\n]+)\]\(([^\s)]+)\)")
 ALERT_KINDS = {"NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"}
+# What a Create with Conjure page must not hold (create_findings). A path counts only where it starts, so a link
+# into Learn the Source (../handbook/engine/...) is not an engine path.
+CREATE_FORBIDDEN = (
+    (re.compile(r"^[ \t]*(?:`{3,}|~{3,})[ \t]*\{?\.?(?:c|cc|cpp|cxx|c\+\+|h|hh|hpp)(?=[\s}]|$)", re.IGNORECASE),
+     "a C++ code block"),
+    (re.compile(r"\bconjure::"), "the C++ namespace conjure::"),
+    (re.compile(r"#\s*include\b"), "an #include"),
+    (re.compile(r"\bCONJURE_[A-Z0-9_]+"), "a C++ macro (CONJURE_...)"),
+    (re.compile(r"\b[\w-]+\.(?:h|hh|hpp|inl|cc|cpp|cxx)\b(?![\w-])"), "a C++ header or source file name"),
+    (re.compile(r"(?<![\w./-])(?:engine|editor|runtime|managed|tests|tools|cmake|third_party)/[\w.-]+/"),
+     "an engine source path"),
+)
 # The file endings MkDocs treats as pages (mkdocs.utils.markdown_extensions; matched case-sensitively, as it does).
 MARKDOWN_SUFFIXES = (".markdown", ".mdown", ".mkdn", ".mkd", ".md")
 # What MkDocs leaves out of every site before the exclude_docs patterns: dot files and folders, and templates/.
@@ -335,6 +346,10 @@ def check_page(page: pathlib.Path, problems: list[str]) -> None:
                     problems.append(f"{relative}: redirects must point directly to a Markdown page: {target}")
                 elif fragment and fragment not in heading_anchors(destination.read_text(encoding="utf-8")):
                     problems.append(f"{relative}: redirect anchor does not exist: {target}")
+    if is_within(page.resolve(), API_DOCS.resolve()) and not redirect:
+        for line, what in create_findings(text):
+            problems.append(f"{relative}:{line}: {what} on a Create with Conjure page; C++ and engine internals "
+                            "belong in Learn the Source")
     for line, _ in docs_policy.findings(text):
         problems.append(f"{relative}:{line}: internal planning metadata is not allowed in published documentation")
     for line, _ in docs_policy.broken_prose(text):
@@ -364,25 +379,16 @@ def check_page(page: pathlib.Path, problems: list[str]) -> None:
                 problems.append(f"{relative}: link anchor does not exist: {target}")
 
 
-def public_headers_by_module() -> dict[str, list[pathlib.Path]]:
-    result: dict[str, list[pathlib.Path]] = {}
-    if INCLUDE_ROOT.exists():
-        for module_dir in sorted(INCLUDE_ROOT.iterdir()):
-            if module_dir.is_dir():
-                result[module_dir.name] = sorted(module_dir.rglob("*.h"))
-    return result
-
-
-def check_header_coverage(problems: list[str]) -> None:
-    for module, headers in public_headers_by_module().items():
-        spans: set[str] = set()
-        for page in iter_pages(API_DOCS / module):
-            text = strip_fences(page.read_text(encoding="utf-8"))
-            spans.update(match.group(2).strip() for match in CODE_SPAN.finditer(text))
-        for header in headers:
-            include_path = header.relative_to(INCLUDE_ROOT.parent).as_posix()
-            if include_path not in spans:
-                problems.append(f"docs/api/{module}: no wiki code span references `{include_path}`")
+def create_findings(text: str) -> list[tuple[int, str]]:
+    """The engine internals a Create with Conjure page must not hold, as (line, what): C++ code blocks, the C++
+    namespace, includes, header and source file names, and engine source paths (docs/design/16_documentation.md
+    D1). Learn the Source is the only home for C++; a Create page may still link to it."""
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        for pattern, what in CREATE_FORBIDDEN:
+            if pattern.search(line):
+                found.append((number, what))
+    return found
 
 
 def check_module_handbook_pages(problems: list[str]) -> None:
@@ -417,7 +423,6 @@ def collect_problems() -> list[str]:
         pages = []
     for page in pages:
         check_page(page, problems)
-    check_header_coverage(problems)
     check_module_handbook_pages(problems)
     return problems
 

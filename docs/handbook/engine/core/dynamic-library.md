@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/dynamic_library.h` |
-| API ↗ | [Processes, libraries and images](../../../api/core/system.md) |
+| C++ guides | [Processes, libraries and images](guides/system.md) |
 
 <p>RAII handle to a loaded shared library. Move-only; the library is unloaded when the last owner is destroyed. Symbols looked up through it are invalid after that.</p>
 

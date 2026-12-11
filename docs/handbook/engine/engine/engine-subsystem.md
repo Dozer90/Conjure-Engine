@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/engine_subsystem.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>Subsystem adapters: the one interface the engine uses to start, register, step and stop every module object, so the startup unwind is uniform. The built-in adapters (platform, rhi, assets, ecs, scene, audio, physics, renderer, scripting, modules) live in engine/src/engine/subsystems; executables and plugins add their own through <code>application::add_subsystem</code> before <code>initialise()</code> (the bindings subsystem is the first user).</p>
 

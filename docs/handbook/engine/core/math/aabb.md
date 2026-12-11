@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/aabb.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>Axis-aligned bounding box. The default box is inverted (min = +<code>FLT_MAX</code>, max = -FLT_MAX) so that expanding it with the first point makes it valid; <code>is_valid()</code> is <code>false</code> until then. Containment and intersection tests are inclusive: touching counts.</p>
 

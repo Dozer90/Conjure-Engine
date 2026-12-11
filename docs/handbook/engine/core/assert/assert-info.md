@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/assert.h` |
 | Source File Path | `engine/src/core/foundation/assert.cpp` |
-| API ↗ | [Logging and assertions](../../../../api/core/logging-and-assertions.md), [Processes, libraries and images](../../../../api/core/system.md) |
+| C++ guides | [Logging and assertions](../guides/logging-and-assertions.md), [Processes, libraries and images](../guides/system.md) |
 
 ## Syntax
 

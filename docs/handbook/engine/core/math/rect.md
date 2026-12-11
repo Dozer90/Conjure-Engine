@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/rect.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>A float rectangle given by its min and max corners (y may point either way; the struct only assumes min &lt;= max). The default rectangle is empty at the origin. Containment and intersection are inclusive: touching counts.</p>
 

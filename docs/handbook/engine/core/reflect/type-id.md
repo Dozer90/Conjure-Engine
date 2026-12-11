@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/reflect/type_id.h` |
-| API ↗ | [Reflection](../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../guides/reflection.md) |
 
 <p>Type identifiers.</p>
 

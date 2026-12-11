@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/kit_panel_desc.h` |
 | Source File Path | N/A |
-| API ↗ | [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [Headless mode and the command model](../guides/headless-and-commands.md), [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 ## Syntax
 

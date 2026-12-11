@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::scripting` |
 | Include File Path | `engine/include/conjure/scripting/script_host.h` |
 | Source File Path | `engine/src/scripting/script_host.cpp` |
-| API ↗ | [Hosting, the native API and hot reload](../../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../../api/scripting/index.md) |
+| C++ guides | [Hosting, the native API and hot reload](../guides/hosting-and-hot-reload.md), [Scripting](../guides/index.md) |
 
 ## Syntax
 

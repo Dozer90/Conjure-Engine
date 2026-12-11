@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_slot.h` |
-| API ↗ | [Referencing and loading assets](../../../api/assets/referencing-and-loading.md) |
+| C++ guides | [Referencing and loading assets](guides/referencing-and-loading.md) |
 
 <p>Lock-free view of one asset&#x27;s residency. Read-only outside the assets module.</p>
 

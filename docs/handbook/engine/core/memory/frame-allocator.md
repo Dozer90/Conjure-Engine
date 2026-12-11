@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/memory/frame_allocator.h` |
-| API ↗ | [Memory](../../../../api/core/memory.md) |
+| C++ guides | [Memory](../guides/memory.md) |
 
 <p>Declarations for <code><a href="frame-allocator/memory-frame-allocator.html">frame_allocator</a>.h</code>.</p>
 

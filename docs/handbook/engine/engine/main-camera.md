@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/main_camera.h` |
-| API ↗ | [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [Engine: the application and the frame](guides/index.md) |
 
 <p>The main-camera rule: which camera the game view shows. The renderer&#x27;s extraction keeps its own loop because it needs every camera, not only the first; the two agree on which camera comes first. The C# <code>camera_main</code> entry and the editor&#x27;s game camera (editor/core/scene_view.h <code>game_camera</code>: the Game panel, the Scene panel&#x27;s camera frame and <code>view.screenshot</code> camera &quot;game&quot;) choose through it.</p>
 

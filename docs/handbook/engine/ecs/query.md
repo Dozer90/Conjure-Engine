@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/query.h` |
-| API ↗ | [Queries, views and systems](../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Queries, views and systems](guides/queries-views-and-systems.md) |
 
 <p>Queries. A <code><a href="query/query.html">query</a></code> is a value type that caches the archetypes matching its description and refreshes incrementally (new archetypes only). Iteration locks the world for its duration, so structural calls made from a callback fail with <code>STRUCTURE_LOCKED</code> and the callback must use a <code><a href="command-buffer/command-buffer.html">command_buffer</a></code> instead.</p>
 

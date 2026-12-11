@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::platform` |
 | Include File Path | `engine/include/conjure/platform/input_state.h` |
 | Source File Path | `engine/src/platform/input_state.cpp` |
-| API ↗ | [Input](../../../../api/platform/input.md) |
+| C++ guides | [Input](../guides/input.md) |
 
 ## Syntax
 

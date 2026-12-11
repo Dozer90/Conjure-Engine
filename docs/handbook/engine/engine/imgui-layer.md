@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/imgui_layer.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>The Dear ImGui context owner: compiled only in editor builds (<code>CONJURE_BUILD_EDITOR</code>, never in Distribution); the header is empty otherwise so it still compiles alone. The layer creates the single ImGui context, feeds it the platform events, opens the frame in <code>on_frame_begin</code> (<code>ImGui::NewFrame</code>) and ends it in <code>on_imgui_end</code> (<code>ImGui::Render</code> + <code>renderer::set_imgui_draw_data</code>). <code><a href="../renderer/imgui-renderer/imgui-renderer.html">renderer::imgui_renderer</a></code> only draws; no module calls SetCurrentContext.</p>
 

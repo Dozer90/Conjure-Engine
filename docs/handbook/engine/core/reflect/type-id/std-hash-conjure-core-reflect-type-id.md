@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/core/reflect/type_id.h` |
 | Source File Path | N/A |
-| API ↗ | [Reflection](../../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../../guides/reflection.md) |
 
 ## Syntax
 

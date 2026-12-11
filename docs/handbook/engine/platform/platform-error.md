@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/platform_error.h` |
-| API ↗ | [Platform: windows, input and events](../../../api/platform/index.md), [Windows and events](../../../api/platform/windows-and-events.md) |
+| C++ guides | [Platform: windows, input and events](guides/index.md), [Windows and events](guides/windows-and-events.md) |
 
 <p>Error codes of the platform module. Errors are built with <code>core::make_error(platform_error::X, &quot;...&quot;)</code> and tested with <code>error::is(platform_error::X)</code>. Generic conditions (a bad gamepad index, an unknown key name) use <code><a href="../core/error.html#symbol-error-code">core::error_code</a></code> instead.</p>
 

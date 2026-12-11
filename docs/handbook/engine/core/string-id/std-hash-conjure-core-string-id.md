@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/core/string_id.h` |
 | Source File Path | `engine/src/core/strings/string_id.cpp` |
-| API ↗ | [Containers](../../../../api/core/containers.md), [Strings and identifiers](../../../../api/core/strings-and-identifiers.md) |
+| C++ guides | [Containers](../guides/containers.md), [Strings and identifiers](../guides/strings-and-identifiers.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_error.h` |
-| API ↗ | [Modules and plugins](../../../api/modules/index.md) |
+| C++ guides | [Modules and plugins](guides/index.md) |
 
 <p>Failure codes of the module system. Every code is returned as a <code><a href="../core/error/error.html">core::error</a></code> built with the generic <code>core::make_error(module_error::X, ...)</code>, whose message names the module and, where relevant, the expected and actual values, so the editor can show it verbatim.</p>
 

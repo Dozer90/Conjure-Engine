@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/math.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>Umbrella header of the math area: glm aliases and formatters, scalar utilities, transform, aabb, plane, frustum, ray, rect and the projection helpers below. Include this (or conjure/core/math.h) rather than the individual headers unless compile time matters.</p>
 

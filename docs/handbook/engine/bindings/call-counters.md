@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/bindings/call_counters.h` |
-| API ↗ | [The C# API](../../../api/bindings/csharp-api.md), [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
+| C++ guides | [The C# API](guides/csharp-api.md), [Scripting from C#: the bindings](guides/index.md), [The native table](guides/native-table.md) |
 
 <p>Call counters of the native table. Every entry of <code>native_api.inl</code>, core and bindings alike, has an index (<code><a href="call-counters.html#symbol-native-function-id">native_function_id</a></code>, its .inl line order, the same value as the C# NativeFunction enum and the manifest&#x27;s &quot;index&quot;) and a descriptor. When !<code>CONJURE_DISTRIBUTION</code> the subsystem replaces every filled slot with <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a>&lt;Id, Fn&gt;</code>::invoke, a forwarding function that increments sCounters[Id] and calls the original; in Distribution the raw pointers stay and <code>call_counters()</code> is empty. Counters are plain <code><a href="../core/types.html#symbol-u32">u32</a></code> because every entry is main-thread.</p>
 

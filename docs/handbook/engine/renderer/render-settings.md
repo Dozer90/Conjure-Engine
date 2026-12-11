@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/render_settings.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>What the project and scene layers resolve, one member per <code><a href="render-settings.html#symbol-render-settings-group">render_settings_group</a></code> (92 bytes). Not <code><a href="../engine/engine-config/engine-config.html">engine_config</a>.h</code>&#x27;s <code><a href="../engine/engine-config/rendering-settings.html">rendering_settings</a></code>, which holds the backend and validation choices.</p>
 

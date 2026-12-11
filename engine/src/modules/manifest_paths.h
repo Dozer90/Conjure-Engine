@@ -4,7 +4,7 @@
 
 #include <string_view>
 
-// The path rules of a module manifest (docs/api/modules/writing-a-module.md, "The manifest"). Both
+// The path rules of a module manifest (docs/handbook/engine/modules/guides/writing-a-module.md, "The manifest"). Both
 // checks are textual and treat '/' and '\' alike, so a path is accepted or refused the same way on
 // every platform. module_manifest.cpp applies them to "binary", "managed" and "content";
 // module_registrar.cpp applies stays_inside_root() to the assemblies an entry registers, because

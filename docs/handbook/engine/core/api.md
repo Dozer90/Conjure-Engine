@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/api.h` |
-| API ↗ | [Data types](../../../api/core/data-types.md) |
+| C++ guides | [Data types](guides/data-types.md) |
 
 <p>Symbol visibility for the engine&#x27;s public API.</p>
 

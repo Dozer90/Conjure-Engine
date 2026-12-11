@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_registry.h` |
-| API ↗ | [Loading and managing modules](../../../api/modules/loading-and-managing.md) |
+| C++ guides | [Loading and managing modules](guides/loading-and-managing.md) |
 
 <p>Read-only view of every registered module. Mutated only by the owning <code><a href="module-manager/module-manager.html">module_manager</a></code> at the structural sync point; between sync points it is immutable and may be read from job threads. Getters taking an id assert on an invalid or stale id and return an empty value, so a stale handle never dereferences another module&#x27;s record.</p>
 

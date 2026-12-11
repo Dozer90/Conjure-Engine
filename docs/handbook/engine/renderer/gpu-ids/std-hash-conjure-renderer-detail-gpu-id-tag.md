@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/renderer/gpu_ids.h` |
 | Source File Path | N/A |
-| API ↗ | [Rendering](../../../../api/renderer/index.md), [Rendering a frame](../../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](../guides/index.md), [Rendering a frame](../guides/rendering-a-frame.md) |
 
 ## Syntax
 

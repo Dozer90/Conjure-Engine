@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/scripting_error.h` |
-| API ↗ | [Scripting](../../../api/scripting/index.md) |
+| C++ guides | [Scripting](guides/index.md) |
 
 <p>Error codes of the scripting module. Built with the generic <code>core::make_error(scripting_error::X, detail)</code> and bound to the &quot;scripting&quot; category below. The codes start at 1 so the negated value the native table entries return (-code, <code>native_api.inl</code>) is never 0.</p>
 

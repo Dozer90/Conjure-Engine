@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/jobs/main_thread.h` |
-| API ↗ | [Jobs and threading](../../../../api/core/jobs.md) |
+| C++ guides | [Jobs and threading](../guides/jobs.md) |
 
 <p>The main thread and its task queue. Worker threads and dedicated threads post work that must run on the main thread (window, GPU submission, editor state); the engine drains the queue once per frame before <code>FRAME_BEGIN</code>.</p>
 

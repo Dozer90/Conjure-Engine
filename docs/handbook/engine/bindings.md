@@ -65,10 +65,10 @@ conjure::assets conjure::scene conjure::scripting conjure::engine PRIVATE_DEPS c
 [physics] [audio] [renderer])`, guarded by `CONJURE_WITH_SCRIPTING`; `entries_physics.cpp` and `entries_audio.cpp`
 compile only with their modules, the stubs cover a compiled-out group.
 
-| Header | Main types | 📘 Wiki page |
+| Header | Main types | C++ guide |
 |---|---|---|
-| `bindings.h` | umbrella | [Scripting from C#](../../api/bindings/index.md) |
-| `bindings_subsystem.h` | `scripting_bindings_subsystem`, `script_residency` | [The native table](../../api/bindings/native-table.md) |
+| `bindings.h` | umbrella | [Scripting from C#](bindings/guides/index.md) |
+| `bindings_subsystem.h` | `scripting_bindings_subsystem`, `script_residency` | [The native table](bindings/guides/native-table.md) |
 | `native_api_entries.h` | `binding_context`, `fill_native_table`, `wrap_with_counters`, `group_available`, `group_compiled`, `entries::*`, `stubs::stub_thunk` | same |
 | `call_counters.h` | `native_function_id`, `native_entry_descriptor`, `call_counters`, `counting_thunk` | same |
 | `marshal.h` | the ABI record conversions, `structural_guard` | same |
@@ -208,7 +208,7 @@ scope answers `STRUCTURE_LOCKED` because `entity_archive::capture` refuses a loc
 ### Related
 
 - README: `engine/src/bindings/README.md`
-- 📘 API: [Scripting from C#: the bindings](../../api/bindings/index.md)
+- C++ guide: [Scripting from C#: the bindings](bindings/guides/index.md)
 - 🛠 Handbook: [Scripting module](scripting.md), [Engine module](engine.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md)
 <!-- doc-content:breakdown:end -->
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/flat_map.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p><code><a href="flat-map/flat-map.html">flat_map</a></code>: a sorted vector of key/value pairs with binary search.</p>
 

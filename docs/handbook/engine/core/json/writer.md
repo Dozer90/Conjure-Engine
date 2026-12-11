@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/json/writer.h` |
-| API ↗ | [JSON](../../../../api/core/json.md) |
+| C++ guides | [JSON](../guides/json.md) |
 
 <p>Streaming JSON writer.</p>
 

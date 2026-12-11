@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::assets` |
 | Include File Path | `engine/include/conjure/assets/asset_source.h` |
 | Source File Path | `engine/src/assets/asset_source.cpp` |
-| API ↗ | [Cooking, caches and packs](../../../../api/assets/cooking-and-packs.md), [Database, importers and hot reload](../../../../api/assets/database-and-import.md), [Assets](../../../../api/assets/index.md) |
+| C++ guides | [Cooking, caches and packs](../guides/cooking-and-packs.md), [Database, importers and hot reload](../guides/database-and-import.md), [Assets](../guides/index.md) |
 
 ## Syntax
 

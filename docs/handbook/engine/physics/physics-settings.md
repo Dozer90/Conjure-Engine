@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/physics_settings.h` |
-| API ↗ | [Physics](../../../api/physics/index.md), [The physics world and queries](../../../api/physics/physics-world-and-queries.md) |
+| C++ guides | [Physics](guides/index.md), [The physics world and queries](guides/physics-world-and-queries.md) |
 
 <p>World construction parameters. Everything a <code><a href="physics-world/physics-world.html">physics_world</a></code> sizes at construction lives here; the engine&#x27;s <code>physics_subsystem</code> fills it with <code>from_json()</code> from the raw <code>project.json</code> &quot;physics&quot; section (<code>snake_case</code> keys) and &quot;<code>extensions.physics_layers</code>&quot;.</p>
 

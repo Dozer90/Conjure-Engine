@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/contact_events.h` |
-| API ↗ | [Physics](../../../api/physics/index.md), [The physics world and queries](../../../api/physics/physics-world-and-queries.md) |
+| C++ guides | [Physics](guides/index.md), [The physics world and queries](guides/physics-world-and-queries.md) |
 
 <p>Contact events. <code>physics_world::contact_events()</code> returns the events of the last step sorted by ascending (bodyIdA, bodyIdB), then kind: per pair per step at most one <code>ENTER</code> / <code>STAY</code> (or <code>TRIGGER_ENTER</code>) and at most one <code>EXIT</code> (or <code>TRIGGER_EXIT</code>), the exit after the enter. Consumers reporting to b flip the normal. Destroying a body in contact synthesises its <code>EXIT</code> / <code>TRIGGER_EXIT</code>, reported by the next step and naming the body&#x27;s entity. When the body went because that entity was destroyed, the entity is no longer alive: check <code>world::is_alive</code> before touching a participant. The entity&#x27;s generation keeps the dead id from matching a reused slot, so no later event references it.</p>
 

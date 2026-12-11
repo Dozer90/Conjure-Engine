@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::math` |
 | Include File Path | `engine/include/conjure/core/math/rect.h` |
 | Source File Path | N/A |
-| API ↗ | [Math](../../../../../api/core/math.md) |
+| C++ guides | [Math](../../guides/math.md) |
 
 ## Syntax
 

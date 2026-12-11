@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::renderer` |
 | Include File Path | `engine/include/conjure/renderer/material_asset.h` |
 | Source File Path | `engine/src/renderer/assets/material_asset.cpp` |
-| API ↗ | [Rendering](../../../../api/renderer/index.md), [Renderer assets](../../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](../guides/index.md), [Renderer assets](../guides/renderer-assets.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/screenshot_service.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Screenshots: <code>view.screenshot</code> parks its request, the service waits the asked number of frames, captures an RGBA8 image through its backend on the main thread, then hands the image to a <code>core::jobs</code> job that encodes the file (<code>PNG</code>, or lossless JPEG XL through the renderer&#x27;s encoder) and writes it (a 16384 x 16384 capture must not stall the frame); the job posts the completion back to the main thread, which answers {path, width, height, frame, format}. Without a job system the encode runs inline. The renderer backend draws the scene through the requested camera (&quot;editor&quot;, &quot;game&quot; or a camera entity), in the requested shading (<code>debugView</code>), into a render target of the requested size and captures it through <code>renderer::read_back</code> once a frame has been rendered into it; on the <code>null</code> RHI (every headless run) there is no backend and the request fails with <code>NOT_AVAILABLE</code>. Tests install a memory backend that paints a solid colour.</p>
 

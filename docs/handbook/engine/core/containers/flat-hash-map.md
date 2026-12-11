@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/flat_hash_map.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p>Open-addressing hash map storing <code>std::pair&lt;const K, V&gt;</code> in place. Iteration order is the slot order (preserved by copies) and changes on rehash. Not thread-safe; concurrent const access is fine. Rehashing happens only when an insertion would push <code>size()</code> above <code>capacity()</code> * <code>MAX_LOAD_FACTOR</code>, so after <code>reserve(n)</code> the next n insertions move nothing. Pointers and references to elements are otherwise invalidated only by erasing an element of the same probe run (backward shift). Re-fetch <code>end()</code> after inserting: an insertion can move the slot the iteration order starts at. Arguments passed to an inserting call must not refer to elements of the same map.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/inspector_panel.h` |
-| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
+| C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
 <p>The inspector, drawn with the widget kit alone: one <code>component.get</code> document per component of the primary selection per frame, drawn through the property drawers in a <code><a href="../../kit/containers/kit-property-grid.html">kit::property_grid</a></code>; edits go back through <code>component.set</code> with a coalesce key per component, so a drag is one undo entry. It shows the entity block, the Entity section, a section per component and Add component.</p>
 

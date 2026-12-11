@@ -174,18 +174,17 @@ def free_functions(model, page, descriptions):
     return "## Functions\n\n" + docs_render.function_sections(SimpleNamespace(name=""), page, view, descriptions)
 
 
-def api_folders(root, originals):
-    """Group the wiki pages by the entry directly under docs/api that holds them, in the order of originals.
+def guide_folders(root, originals):
+    """Group the C++ guides (create_doc.is_guide) by the guides folder that holds them, in the order of originals.
 
-    A key is that entry's path (docs/api/<module> for a module's pages), so a lookup with root / "docs/api" / module
-    follows the path flavour's case rule exactly as Path.is_relative_to does. Handing the generator one folder's group
-    instead of every page keeps the header and type pages from testing every page once each (code sweep FT8).
+    A key is the folder create_doc.guides_dir names for the module. Handing the generator one folder's group instead
+    of every page keeps the header and type pages from testing every page once each (code sweep FT8).
     """
-    api = root / "docs/api"
+    docs = root / "docs"
     folders = {}
     for page, text in originals.items():
-        if page != api and page.is_relative_to(api):
-            folders.setdefault(api / page.relative_to(api).parts[0], {})[page] = text
+        if create_doc.is_guide(docs, page):
+            folders.setdefault(page.parent, {})[page] = text
     return folders
 
 
@@ -209,7 +208,7 @@ def derived_types(index, model):
 def plan(root, originals, index, legacy):
     docs = root / "docs"
     result = {}
-    folders = api_folders(root, originals)
+    folders = guide_folders(root, originals)
     models = {path: index.model(path) for path in index.records}
     derived = derived_types(index, next(iter(models.values()))) if models else {}
     modules = {page: text for page, text in originals.items()
@@ -339,9 +338,9 @@ def plan(root, originals, index, legacy):
         purpose = "<p>" + docs_render.prose(purpose, page, model) + "</p>"
         if notes.get("purpose") and notes["purpose"].strip() != purpose.strip():
             purpose += "\n\n" + authored("purpose", notes["purpose"], legacy)
-        wiki = folders.get(docs / "api" / model.module, {})
+        wiki = folders.get(create_doc.guides_dir(docs, model.module), {})
         apis = legacy.api_references(docs / page, header, root, wiki)
-        api = ", ".join(apis) or legacy.link(docs / page, root / "docs/api/index.md", "Public API")
+        api = ", ".join(apis) or "N/A"
         indexes = {"struct": [], "class": []}
         for entity in model.types:
             description = purposes.get(entity.name, docs_model.clean(entity.summary))
@@ -376,8 +375,7 @@ def plan(root, originals, index, legacy):
                 "namespace": "std" if entity.name.startswith("std::") else model.namespace,
                 "include_path": header.relative_to(root).as_posix(),
                 "source_path": source_path(model), "api": ", ".join(legacy.api_references(
-                    docs / target, header, root, wiki)) or legacy.link(docs / target,
-                    root / "docs/api/index.md", "Public API"), "syntax": entity.signature,
+                    docs / target, header, root, wiki)) or "N/A", "syntax": entity.signature,
                 "inheritance": docs_render.inheritance(entity, target, hierarchy),
                 "constructors": docs_render.constructor_section(regular, target, model, entity.name, descriptions,
                     [row for row in model.members(entity, "functions") if "= delete" in row.signature]),
@@ -393,6 +391,28 @@ def plan(root, originals, index, legacy):
             body += ("\n## Implementation Notes\n\n" if any(type_notes.values()) else "\n") + "\n\n".join(
                 authored(name, value, legacy) for name, value in type_notes.items()) + "\n"
             result[docs / target] = create_doc.prune_empty_sections(body)
+    return result
+
+
+def guide_navigation(root, module, indent):
+    """The sidebar group of a module's C++ guides (create_doc.guides_dir): its index first, then the guides by title.
+
+    Read from the folder, so a new guide needs no navigation edit; a redirect page is left out.
+    """
+    import docs_redirects
+    guides = create_doc.guides_dir(root / "docs", module)
+    pages = [page for page in sorted(guides.glob("*.md"))
+             if not docs_redirects.metadata(page.read_text(encoding="utf-8"))] if guides.is_dir() else []
+    if not pages:
+        return ""
+    index = guides / "index.md"
+    titled = sorted(((create_doc.page_title(page, page.stem), page) for page in pages if page != index),
+                    key=lambda item: item[0].casefold())
+    result = indent + "- " + json.dumps(create_doc.GUIDES_TITLE) + ":\n"
+    if index in pages:
+        result += indent + "    - " + index.relative_to(root / "docs").as_posix() + "\n"
+    for title, page in titled:
+        result += indent + "    - " + json.dumps(title) + ": " + page.relative_to(root / "docs").as_posix() + "\n"
     return result
 
 
@@ -428,6 +448,7 @@ def editor_navigation(text, index):
     end = match.end() + following.start() if following else len(text)
     replacement = ("      - Editor:\n          - handbook/editor.md\n"
                    "          - Architecture: handbook/editor/editor.md\n")
+    replacement += guide_navigation(index.root, "editor", "          ")
     for component, entries in sorted(groups.items(), key=lambda item: item[0].title.casefold()):
         replacement += "          - " + component.title + ":\n              - " + component.page.as_posix() + "\n"
         replacement += header_navigation(entries, index, "              ")
@@ -463,6 +484,9 @@ def navigation(text, root, index):
     groups = {}
     for header, (scope, module, page, _) in index.locations.items():
         groups.setdefault((scope, module), []).append((header, page))
+    # A module with guides and no public header (runtime) still gets its guides group.
+    for guides in sorted((root / "docs/handbook/engine").glob("*/" + create_doc.GUIDES_FOLDER)):
+        groups.setdefault(("engine", guides.parent.name), [])
     for (scope, module), entries in sorted(groups.items()):
         if scope == "editor" and module == "editor":
             continue
@@ -478,6 +502,7 @@ def navigation(text, root, index):
             replacement = indent + "- " + relative + "\n"
             child = indent
         replacement += child + "# BEGIN GENERATED HEADER NAV\n"
+        replacement += guide_navigation(root, module, child)
         replacement += header_navigation(entries, index, child)
         replacement += child + "# END GENERATED HEADER NAV\n"
         text = text[:match.start()] + replacement + text[match.end():].lstrip("\n")
@@ -496,6 +521,8 @@ def navigation(text, root, index):
         overview = [part for part in parts if re.match(r"          - handbook/", part)]
         entries = [part for part in parts if part.startswith("          - ") and part not in overview]
         prefix = "".join(part for part in parts if not part.startswith("          - "))
-        ordered = prefix + "".join(overview) + "".join(sorted(entries, key=str.casefold))
+        # Sorted by title: the quotes around a title such as "C++ guides" do not count.
+        titled = sorted(entries, key=lambda entry: entry.replace('"', "").casefold())
+        ordered = prefix + "".join(overview) + "".join(titled)
         text = text[:match.end()] + ordered + text[end:]
     return text.rstrip() + "\n"

@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/core/error.h` |
 | Source File Path | `engine/src/core/foundation/error.cpp` |
-| API ↗ | [Errors and results](../../../../api/core/errors-and-results.md) |
+| C++ guides | [Errors and results](../guides/errors-and-results.md) |
 
 ## Syntax
 

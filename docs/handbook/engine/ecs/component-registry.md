@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/component_registry.h` |
-| API ↗ | [Entities and components](../../../api/ecs/entities-and-components.md), [Entities, components and systems](../../../api/ecs/index.md) |
+| C++ guides | [Entities and components](guides/entities-and-components.md), [Entities, components and systems](guides/index.md) |
 
 <p>Owns the <code><a href="component/component-info.html">component_info</a></code> of every registered type. Thread-safe: every method takes the registry mutex except <code>info()</code>, <code>is_registered()</code>, <code>count()</code> and <code>types()</code>, which read the pre-reserved, append-only vector guarded by the atomic count. <code>redefine_dynamic</code>, <code>rebind_ops</code> and <code>detach_ops</code> are the exceptions to that lock-free read: they change a description in place, so they run only at a quiescent point (see <code>is_quiescent()</code>). Non-copyable and non-movable (worlds and caches hold its address).</p>
 

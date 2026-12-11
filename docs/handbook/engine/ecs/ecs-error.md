@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/ecs_error.h` |
-| API ↗ | [Entities, components and systems](../../../api/ecs/index.md) |
+| C++ guides | [Entities, components and systems](guides/index.md) |
 
 <p>Failure conditions reported by the ecs module. Contract violations (a structural call while the world is locked, a call from the wrong thread) assert in Debug and Development and still return their code so Distribution builds stay defined.</p>
 

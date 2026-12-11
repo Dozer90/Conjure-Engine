@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/guid_index.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scenes and the hierarchy](../../../api/scene/scenes-and-hierarchy.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md), [Scenes and the hierarchy](guides/scenes-and-hierarchy.md) |
 
 <p>The guid -&gt; entity index of a scene. Main thread only; maintained by the scene&#x27;s guid observers and link pass. A collision keeps the first mapping, so duplicates are prevented at instantiation (validated against the index) rather than repaired here.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/runtime_loading.h` |
-| API ↗ | [Processes, libraries and images](../../../api/core/system.md) |
+| C++ guides | [Processes, libraries and images](guides/system.md) |
 
 <p>The runtime-loading gate. A Distribution build loads code at run time only from the allowlist of runtime-loaded components in tools/portability/runtime_components.json, which links, and each listed component only</p>
 

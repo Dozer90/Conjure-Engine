@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/editor_command.h` |
-| API ↗ | [Access tokens and the audit log](../../../api/editor/access-and-audit.md), [The AI control protocol](../../../api/editor/ai-protocol.md), [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Access tokens and the audit log](guides/access-and-audit.md), [The AI control protocol](guides/ai-protocol.md), [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Commands are data. Every mutation of the editor, whether it comes from a panel, a protocol client, an --exec file or the undo stack, is a <code><a href="editor-command/command-request.html">command_request</a></code> handed to the <code><a href="command-dispatcher/command-dispatcher.html">command_dispatcher</a></code>. A mutating handler returns the inverse request that undoes it and, when the forward request is not deterministic (assigned guids), a normalised replay request for redo.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/hot_reload.h` |
-| API ↗ | [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md) |
+| C++ guides | [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md) |
 
 <p>Hot reload: watcher changes -&gt; dirty sources -&gt; re-import -&gt; reload dependents through the normal pipeline in dependency-depth order.</p>
 

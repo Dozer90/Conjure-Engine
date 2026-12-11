@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/native_handle.h` |
-| API ↗ | [Windows and events](../../../api/platform/windows-and-events.md) |
+| C++ guides | [Windows and events](guides/windows-and-events.md) |
 
 <p>Opaque per-OS window handles for the rhi: the <code>D3D12</code> swapchain needs the HWND, MoltenVK the NSWindow. No OS header is involved; the pointers are what the backend got from <code>GLFW</code>&#x27;s native access functions. kind == <code>NONE</code> on the <code>null</code> backend.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/reflect/json_conversion.h` |
-| API ↗ | [Reflection](../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../guides/reflection.md) |
 
 <p>JSON conversion driven by <code><a href="type-info/reflect-type-info.html">type_info</a></code>.</p>
 

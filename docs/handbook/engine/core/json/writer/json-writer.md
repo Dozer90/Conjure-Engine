@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core::json` |
 | Include File Path | `engine/include/conjure/core/json/writer.h` |
 | Source File Path | `engine/src/core/json/writer.cpp` |
-| API ↗ | [JSON](../../../../../api/core/json.md) |
+| C++ guides | [JSON](../../guides/json.md) |
 
 ## Syntax
 

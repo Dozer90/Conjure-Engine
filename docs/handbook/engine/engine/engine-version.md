@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/engine_version.h` |
-| API ↗ | [Engine: the application and the frame](../../../api/engine/index.md), [Running the engine](../../../api/engine/running-the-engine.md) |
+| C++ guides | [Engine: the application and the frame](guides/index.md), [Running the engine](guides/running-the-engine.md) |
 
 <p>The engine version, taken from the generated conjure/core/build_info.h so <code>project.json</code>&#x27;s &quot;<code>engine_version</code>&quot; and the module manifests agree with the build.</p>
 

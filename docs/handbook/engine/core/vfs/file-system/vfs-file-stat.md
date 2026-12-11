@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::core::vfs` |
 | Include File Path | `engine/include/conjure/core/vfs/file_system.h` |
 | Source File Path | `engine/src/core/vfs/file_system.cpp` |
-| API ↗ | [Files and the virtual file system](../../../../../api/core/files.md) |
+| C++ guides | [Files and the virtual file system](../../guides/files.md) |
 
 ## Syntax
 

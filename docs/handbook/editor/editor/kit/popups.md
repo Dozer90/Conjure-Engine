@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/popups.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The kit&#x27;s popups: the main menu bar, menus with hover-open submenus, menu items, separators, context menus, a widget&#x27;s popup menu, the popup list of rows, modal dialogs and the tooltip. They live on ImGui&#x27;s popup stack and keep ImGui&#x27;s behaviour: keyboard navigation, moving between the menu bar&#x27;s menus with the pointer, hover-open submenus with ImGui&#x27;s aim triangle, a click outside closing them, Escape closing the top one and giving the focus back to the window that had it. The kit alone draws them, from tokens: ImGui draws no fill, edge, text, check mark, arrow or close button of its own.</p>
 

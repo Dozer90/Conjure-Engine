@@ -6,7 +6,7 @@ Examples (run from the repository root):
     python tools/docs.py new module docs/handbook/engine/core.md --module core --title "Core"
     python tools/docs.py new component docs/handbook/editor/protocol.md --scope editor --component protocol
     python tools/docs.py new header docs/handbook/engine/core/result.md --module core --header result.h
-    python tools/docs.py new wiki docs/api/core/result.md --module core --header result.h
+    python tools/docs.py new guide docs/handbook/engine/core/guides/result.md --module core --header result.h
 
 No existing file is overwritten. Register the page in nav and the set's index,
 write its content with the headers/tests open, then run docs.py check and build.
@@ -28,7 +28,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEMPLATES = pathlib.Path(__file__).resolve().parent / "docs_templates"
-KINDS = {"wiki": "wiki.md", "scope": "handbook-scope.md",
+KINDS = {"guide": "guide.md", "scope": "handbook-scope.md",
          "module": "handbook-module.md", "component": "handbook-module.md",
          "header": "handbook-header.md", "type": "handbook-type.md"}
 
@@ -37,6 +37,26 @@ API_SET_TITLE = "Create with Conjure"
 HANDBOOK_SET_TITLE = "Learn the Source"
 # The title of the editor's handbook overview, docs/handbook/editor/editor.md.
 EDITOR_OVERVIEW_TITLE = "Editor Architecture"
+# A module's C++ guides live beside its header pages in Learn the Source, never in Create with Conjure
+# (docs/design/16_documentation.md D1).
+GUIDES_FOLDER = "guides"
+GUIDES_TITLE = "C++ guides"
+
+
+def guides_dir(docs: pathlib.Path, module: str) -> pathlib.Path:
+    """The folder of a module's C++ guides: docs/handbook/<scope>/<module>/guides."""
+    # The flavour's own comparison, so a Windows path matches "Editor" as it matches any other folder name.
+    editor = type(docs)(module) == type(docs)("editor")
+    return docs / "handbook" / ("editor" if editor else "engine") / module / GUIDES_FOLDER
+
+
+def is_guide(docs: pathlib.Path, page: pathlib.Path) -> bool:
+    """True for a page directly inside a module's guides folder (guides_dir)."""
+    handbook = docs / "handbook"
+    if not page.is_relative_to(handbook):
+        return False
+    parts = page.relative_to(handbook).parts
+    return len(parts) == 4 and page.parent == guides_dir(docs, parts[1])
 
 
 def page_title(page: pathlib.Path, fallback: str) -> str:
@@ -110,13 +130,13 @@ def render_template(kind: str, values: dict[str, str]) -> str:
         "destructors": "",
         "operators": "",
     }
-    if kind != "wiki":
+    if kind != "guide":
         defaults.update(variables="", functions="")
     defaults.update(values)
     area = defaults["area"]
     defaults["area_row"] = "| Area | " + area + " |\n" if area and area != "Module" else ""
     text = string.Template((TEMPLATES / KINDS[kind]).read_text(encoding="utf-8")).substitute(defaults)
-    return prune_empty_sections(text) if kind != "wiki" else text
+    return prune_empty_sections(text) if kind != "guide" else text
 
 
 def relative_link(page: pathlib.Path, target: pathlib.Path, label: str) -> str:
@@ -163,19 +183,24 @@ def create_page(args) -> pathlib.Path:
     if args.kind == "module" and args.scope == "editor" and args.module == "editor":
         raise ValueError("use an Editor component page; the editor application is not an engine module")
     if args.kind != "scope" and not args.module:
-        raise ValueError("--module is required for wiki, module, and header pages")
+        raise ValueError("--module is required for guide, module, and header pages")
     if args.module and not re.fullmatch(r"[a-z][a-z0-9_]*", args.module):
         raise ValueError("--module must be a module directory name")
     handbook = docs / "handbook"
+    if args.kind == "guide":
+        # A guide's scope follows its module, as its folder does (guides_dir).
+        args.scope = "editor" if args.module == "editor" else "engine"
     module_page = handbook / args.scope / f"{args.module}.md"
     expected = {"scope": handbook / f"{args.scope}.md", "module": module_page}
     if args.kind in expected and page != expected[args.kind]:
         raise ValueError(f"use {expected[args.kind].relative_to(ROOT).as_posix()} for this page type")
-    base = docs / "api" / args.module if args.kind == "wiki" else handbook / args.scope / args.module
-    if args.kind in {"wiki", "header", "type"} and base not in page.parents:
+    base = guides_dir(docs, args.module) if args.kind == "guide" else handbook / args.scope / args.module
+    if args.kind == "guide" and page.parent != base:
+        raise ValueError(f"this page must be directly under {base.relative_to(ROOT).as_posix()}/")
+    if args.kind in {"header", "type"} and base not in page.parents:
         raise ValueError(f"this page must be under {base.relative_to(ROOT).as_posix()}/")
-    if args.kind in {"wiki", "header", "type"} and not args.header:
-        raise ValueError("--header is required for wiki and header pages")
+    if args.kind in {"guide", "header", "type"} and not args.header:
+        raise ValueError("--header is required for guide and header pages")
 
     source_scope = "engine" if args.scope == "editor" and args.module == "editor" else args.scope
     include_root = ROOT / source_scope / "include" / "conjure" / args.module
@@ -190,27 +215,30 @@ def create_page(args) -> pathlib.Path:
         if len(sources) == 1:
             source_text = f"`{sources[0].relative_to(ROOT).as_posix()}`"
 
-    api_pages = sorted((docs / "api" / args.module).rglob("*.md")) if args.module else []
+    api_pages = sorted(guides_dir(docs, args.module).glob("*.md")) if args.module else []
     preferred = [candidate for candidate in api_pages if candidate.stem == page.stem]
     api_page = next(iter(preferred or api_pages), None)
-    api_link = relative_link(page, api_page, "Relevant API reference") if api_page else "<!-- Add the API link. -->"
-    siblings = [handbook / args.scope / args.module / page.name, module_page]
+    api_link = relative_link(page, api_page, "Relevant C++ guide") if api_page else "N/A"
+    siblings = ([module_page] if args.kind == "guide"
+                else [handbook / args.scope / args.module / page.name, module_page])
     sibling = next((candidate for candidate in siblings if candidate.is_file()), None)
     handbook_link = (relative_link(page, sibling, page_title(sibling, module_title(args.module))) if sibling
                      else "<!-- Add the corresponding handbook link when that page exists. -->")
     title = args.title or page.stem.replace("-", " ").capitalize()
     scope_title = args.scope.capitalize()
-    if args.kind == "wiki":
-        breadcrumbs = relative_link(page, docs / "api" / "index.md", API_SET_TITLE)
-    else:
-        breadcrumbs = relative_link(page, handbook / f"{args.scope}.md", scope_title)
-        if args.kind == "header":
-            if args.scope == "editor" and args.module == "editor":
-                import docs_components
-                component = docs_components.editor_component(pathlib.Path(args.header))
-                breadcrumbs += " → " + relative_link(page, docs / component.page, component.title)
-            else:
-                breadcrumbs += " → " + relative_link(page, module_page, module_title(args.module))
+    breadcrumbs = relative_link(page, handbook / f"{args.scope}.md", scope_title)
+    if args.kind == "guide":
+        breadcrumbs += " → " + relative_link(page, module_page, page_title(module_page, module_title(args.module)))
+        index = base / "index.md"
+        if index.is_file() and page != index:
+            breadcrumbs += " → " + relative_link(page, index, page_title(index, GUIDES_TITLE))
+    elif args.kind == "header":
+        if args.scope == "editor" and args.module == "editor":
+            import docs_components
+            component = docs_components.editor_component(pathlib.Path(args.header))
+            breadcrumbs += " → " + relative_link(page, docs / component.page, component.title)
+        else:
+            breadcrumbs += " → " + relative_link(page, module_page, module_title(args.module))
     if args.kind == "type":
         symbol = getattr(args, "symbol", None)
         if not symbol:
@@ -241,7 +269,7 @@ def create_page(args) -> pathlib.Path:
         "scope_title": scope_title, "name": include.stem,
         "namespace": "conjure::" + args.module if args.module else "conjure",
         "include_path": (include.relative_to(ROOT / source_scope / "include").as_posix()
-                         if args.kind == "wiki" else include.relative_to(ROOT).as_posix()),
+                         if args.kind == "guide" else include.relative_to(ROOT).as_posix()),
         "source_path": source_text if args.kind == "header" else source_root.relative_to(ROOT).as_posix(),
         "readme_path": (source_root / "README.md").relative_to(ROOT).as_posix(),
         "api_link": api_link, "handbook_link": handbook_link,

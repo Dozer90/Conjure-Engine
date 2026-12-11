@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/memory/pool_allocator.h` |
-| API ↗ | [Memory](../../../../api/core/memory.md) |
+| C++ guides | [Memory](../guides/memory.md) |
 
 <p>Declarations for <code><a href="pool-allocator/memory-pool-allocator.html">pool_allocator</a>.h</code>.</p>
 

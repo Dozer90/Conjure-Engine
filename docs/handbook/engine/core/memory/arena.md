@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/memory/arena.h` |
-| API ↗ | [Memory](../../../../api/core/memory.md) |
+| C++ guides | [Memory](../guides/memory.md) |
 
 <p>Declarations for <code>arena.h</code>.</p>
 

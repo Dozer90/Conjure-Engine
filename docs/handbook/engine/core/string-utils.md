@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/string_utils.h` |
-| API ↗ | [Strings and identifiers](../../../api/core/strings-and-identifiers.md) |
+| C++ guides | [Strings and identifiers](guides/strings-and-identifiers.md) |
 
 <p>ASCII-oriented string helpers used throughout the engine for identifiers, paths, config values and log output. Case conversion and classification are ASCII only on purpose: engine identifiers are ASCII, and locale-aware behaviour would make builds non-deterministic. UTF-8 is treated as opaque bytes everywhere except the explicit UTF-8 &lt;-&gt; UTF-16/UTF-32 conversions.</p>
 

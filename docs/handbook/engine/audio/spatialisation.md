@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/spatialisation.h` |
-| API ↗ | [Playing sounds](../../../api/audio/playing-sounds.md) |
+| C++ guides | [Playing sounds](guides/playing-sounds.md) |
 
 <p>Listener and spatial maths. Pure functions, callable from any thread; the engine runs them on the main thread once per spatial voice per frame and sends the results to the mixer as commands.</p>
 

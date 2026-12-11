@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/assert.h` |
-| API ↗ | [Logging and assertions](../../../api/core/logging-and-assertions.md), [Processes, libraries and images](../../../api/core/system.md) |
+| C++ guides | [Logging and assertions](guides/logging-and-assertions.md), [Processes, libraries and images](guides/system.md) |
 
 <p>Assertions.</p>
 

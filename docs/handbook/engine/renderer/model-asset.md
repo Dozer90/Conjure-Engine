@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/model_asset.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Renderer assets](../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](guides/index.md), [Renderer assets](guides/renderer-assets.md) |
 
 <p>The glTF node tree: what the scene module turns into a prefab. Nodes reference meshes and materials by index into the asset id lists, so the model is self-describing once its dependencies are loaded. Cooked as JSON (.cmodel).</p>
 

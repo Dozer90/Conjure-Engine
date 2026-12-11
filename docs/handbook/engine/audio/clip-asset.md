@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/clip_asset.h` |
-| API ↗ | [Clips and decoding](../../../api/audio/clips-and-decoding.md) |
+| C++ guides | [Clips and decoding](guides/clips-and-decoding.md) |
 
 <p>The <code>conjure.audio.clip</code> cooked blob, import settings, importer and loader. The pure functions <code>cook_clip</code> and <code>load_clip_blob</code> hold the whole import and load logic; <code><a href="clip-asset/audio-clip-importer.html">audio_clip_importer</a></code> and <code><a href="clip-asset/audio-clip-loader.html">audio_clip_loader</a></code> are the thin assets-module adapters over them. The loader needs no <code><a href="audio-engine/audio-engine.html">audio_engine</a></code>: the clip is a self-contained CPU payload.</p>
 

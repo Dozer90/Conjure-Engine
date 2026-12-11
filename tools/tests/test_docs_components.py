@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.append(str(pathlib.Path(__file__).resolve().parent))
 import create_doc
 import docs_components
+import docs_engineering
 import docs_model
 import regenerate_docs
 from nav_outline import nav_tree
@@ -91,22 +92,51 @@ class EditorComponentTests(unittest.TestCase):
             self.write(path.relative_to(self.root).as_posix(), text)
         self.assertEqual(planned, regenerate_docs.plan(self.root)[0])
 
-    def test_editor_wiki_pages_link_the_component_that_owns_their_headers(self):
-        self.write("docs/api/editor/shell-topic.md", "# Shell topic\n\nUses `conjure/editor/ui/editor_workspace.h`.\n")
-        self.write("docs/api/editor/kit-topic.md", "# Kit topic\n\nUses `conjure/editor/kit/widget.h` and "
+    def test_editor_guides_link_the_component_that_owns_their_headers(self):
+        guides = "docs/handbook/editor/editor/guides/"
+        self.write(guides + "shell-topic.md", "# Shell topic\n\nUses `conjure/editor/ui/editor_workspace.h`.\n")
+        self.write(guides + "kit-topic.md", "# Kit topic\n\nUses `conjure/editor/kit/widget.h` and "
                    "`conjure/editor/ui/editor_workspace.h`.\n")
         planned, _ = regenerate_docs.plan(self.root)
-        shell = planned[self.root / "docs/api/editor/shell-topic.md"]
-        self.assertIn("| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |", shell)
+        shell = planned[self.root / (guides + "shell-topic.md")]
+        self.assertIn("| Overview | [User Interface](../../user-interface.md) |", shell)
         # One header each: the tie goes to the component listed first, User Interface before Widget Kit.
-        kit = planned[self.root / "docs/api/editor/kit-topic.md"]
-        self.assertIn("| Handbook ↗ | [User Interface](../../handbook/editor/user-interface.md) |", kit)
+        kit = planned[self.root / (guides + "kit-topic.md")]
+        self.assertIn("| Overview | [User Interface](../../user-interface.md) |", kit)
         self.write("engine/include/conjure/editor/kit/layout.h", "namespace conjure::editor::kit { struct rect {}; }\n")
-        self.write("docs/api/editor/kit-topic.md", "# Kit topic\n\nUses `conjure/editor/kit/widget.h`, "
+        self.write(guides + "kit-topic.md", "# Kit topic\n\nUses `conjure/editor/kit/widget.h`, "
                    "`conjure/editor/kit/layout.h`, and `conjure/editor/ui/editor_workspace.h`.\n")
         planned, _ = regenerate_docs.plan(self.root)
-        kit = planned[self.root / "docs/api/editor/kit-topic.md"]
-        self.assertIn("| Handbook ↗ | [Widget Kit](../../handbook/editor/widget-kit.md) |", kit)
+        kit = planned[self.root / (guides + "kit-topic.md")]
+        self.assertIn("| Overview | [Widget Kit](../../widget-kit.md) |", kit)
+
+    def test_editor_guides_have_their_group_in_the_editor_section(self):
+        guides = "docs/handbook/editor/editor/guides/"
+        self.write(guides + "index.md", "# Editor guides\n\nPurpose.\n")
+        self.write(guides + "shell-topic.md", "# Shell topic\n\nUses `conjure/editor/ui/editor_workspace.h`.\n")
+        self.write(guides + "moved.md", "---\nredirect_to: shell-topic.md\n---\n\n# Moved\n")
+        group = {"C++ guides": ["handbook/editor/editor/guides/index.md",
+                                {"Shell topic": "handbook/editor/editor/guides/shell-topic.md"}]}
+        # The editor's section gets the group right after its Architecture page, not inside a component.
+        section = docs_engineering.editor_navigation((self.root / "mkdocs.yml").read_text(encoding="utf-8"),
+                                                     docs_model.SourceIndex(self.root))
+        editor = nav_tree(section)[2]["Learn the Source"][3]["Editor"]
+        self.assertEqual(editor[:3], ["handbook/editor.md", {"Architecture": "handbook/editor/editor.md"}, group])
+        planned, _ = regenerate_docs.plan(self.root)
+        editor = nav_tree(planned[self.root / "mkdocs.yml"])[2]["Learn the Source"][2]["Editor"]
+        self.assertEqual(editor[0], "handbook/editor.md")
+        self.assertEqual([item for item in editor if isinstance(item, dict) and "C++ guides" in item], [group])
+        self.assertEqual(str(editor).count("C++ guides"), 1)
+        shell = planned[self.root / (guides + "shell-topic.md")]
+        self.assertTrue(shell.startswith("[Editor](../../../editor.md) → [Editor Architecture](../../editor.md) → "
+                                         "[Editor guides](index.md)\n\n# Shell topic\n<!-- doc-template:guide -->\n"),
+                        shell[:200])
+        index = planned[self.root / (guides + "index.md")]
+        self.assertTrue(index.startswith("[Editor](../../../editor.md) → [Editor Architecture](../../editor.md)\n\n"
+                                         "# Editor guides\n<!-- doc-template:guide-index -->\n"), index[:200])
+        for path, text in planned.items():
+            self.write(path.relative_to(self.root).as_posix(), text)
+        self.assertEqual(planned, regenerate_docs.plan(self.root)[0])
 
     def test_new_editor_headers_require_deliberate_component_ownership(self):
         path = self.write("engine/include/conjure/editor/new_service.h", "struct service {};\n")

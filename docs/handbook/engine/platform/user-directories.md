@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/user_directories.h` |
-| API ↗ | [Platform: windows, input and events](../../../api/platform/index.md) |
+| C++ guides | [Platform: windows, input and events](guides/index.md) |
 
 <p>Per-user folders of the operating system. The editor keeps its per-user preferences there: the active theme, the user themes and the recent projects.</p>
 

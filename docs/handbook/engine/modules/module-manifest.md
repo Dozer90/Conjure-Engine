@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_manifest.h` |
-| API ↗ | [Writing a module](../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](guides/writing-a-module.md) |
 
 <p>The parsed manifest. Paths are relative to the module root (the manifest&#x27;s directory).</p>
 

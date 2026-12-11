@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/entity_archive.h` |
-| API ↗ | [Archives and serialisation](../../../api/ecs/archives-and-serialization.md) |
+| C++ guides | [Archives and serialisation](guides/archives-and-serialization.md) |
 
 <p>A typed copy of a set of entities, bound to the registry whose ids it uses. Move-only; the destructor destroys non-trivial component payloads.</p>
 

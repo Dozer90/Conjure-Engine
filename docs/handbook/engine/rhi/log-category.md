@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/rhi/log_category.h` |
-| API ↗ | [Graphics device layer (RHI)](../../../api/rhi/index.md) |
+| C++ guides | [Graphics device layer (RHI)](guides/index.md) |
 
 <p>Log category of the rhi module. Every NVRHI message routed through <code>message_callback</code> and every device, swapchain and shader library event is written here:</p>
 

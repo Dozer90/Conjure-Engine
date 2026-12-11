@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/hierarchy.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scenes and the hierarchy](../../../api/scene/scenes-and-hierarchy.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md), [Scenes and the hierarchy](guides/scenes-and-hierarchy.md) |
 
 <p>Read-only tree queries over a world&#x27;s parent / children / <code><a href="components/depth-tag.html">depth_tag</a></code> components. Non-owning; a scene owns one and exposes it through <code>scene::tree()</code>. Every traversal is iterative (explicit stack), never recursive, and every query answers NULL / empty / 0 for a dead entity.</p>
 

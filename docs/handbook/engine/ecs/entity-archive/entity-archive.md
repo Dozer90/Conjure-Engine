@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/entity_archive.h` |
 | Source File Path | `engine/src/ecs/entity_archive.cpp` |
-| API ↗ | [Archives and serialisation](../../../../api/ecs/archives-and-serialization.md) |
+| C++ guides | [Archives and serialisation](../guides/archives-and-serialization.md) |
 
 ## Syntax
 

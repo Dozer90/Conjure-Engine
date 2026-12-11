@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/editor_options.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>The <code>conjure_editor</code> command line: the editor&#x27;s own flags are parsed here, everything else (--rhi, --log-level, --frames, ...) is passed on to the engine&#x27;s parser through <code>engineArguments</code>. A bad editor flag is <code>INVALID_ARGS</code>; an option the engine does not know either, or a bad engine flag value, is refused by <code>editor_application::make_engine_desc</code> with <code>BAD_ARGUMENTS</code>. <code>main()</code> exits with 3 for both.</p>
 

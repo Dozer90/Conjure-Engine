@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/render_target.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>Off-screen targets: the editor viewport and the AI agent&#x27;s screenshots render into one and read it back synchronously through <code>renderer::read_back</code>. Created, resized and destroyed through the renderer; this class exposes only what the editor needs.</p>
 

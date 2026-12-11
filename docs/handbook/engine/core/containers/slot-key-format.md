@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/slot_key_format.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p>Text form of <code><a href="slot-map/slot-key.html">slot_key</a></code>: <code>to_string</code>, <code>parse_slot_key</code> and the <code><a href="slot-key-format/std-formatter-conjure-core-slot-key.html">std::formatter</a></code> specialisation. Kept apart from <code><a href="slot-map/slot-map.html">slot_map</a>.h</code> so code that only stores and looks up handles does not pay for &lt;format&gt; and the string headers.</p>
 

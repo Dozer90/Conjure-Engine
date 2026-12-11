@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_version.h` |
-| API ↗ | [Writing a module](../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](guides/writing-a-module.md) |
 
 <p>Semantic versions and version ranges of the module system.</p>
 

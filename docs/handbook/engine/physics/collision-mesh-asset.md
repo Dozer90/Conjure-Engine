@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/collision_mesh_asset.h` |
-| API ↗ | [Bodies, colliders and characters](../../../api/physics/bodies-and-colliders.md), [Physics](../../../api/physics/index.md) |
+| C++ guides | [Bodies, colliders and characters](guides/bodies-and-colliders.md), [Physics](guides/index.md) |
 
 <p>Triangle geometry for mesh and convex colliders. Values are validated on construction: every index is in range, the index count is a multiple of three and degenerate triangles are dropped.</p>
 

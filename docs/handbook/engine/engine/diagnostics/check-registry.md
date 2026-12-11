@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/diagnostics/check_registry.h` |
-| API ↗ | [Export and diagnostics](../../../../api/engine/export-and-diagnostics.md), [Engine: the application and the frame](../../../../api/engine/index.md) |
+| C++ guides | [Export and diagnostics](../guides/export-and-diagnostics.md), [Engine: the application and the frame](../guides/index.md) |
 
 <p>Self-verifying samples: scripts report named checks through the <code>Conjure.Diagnostics.Check</code> binding and the test harness asserts <code>all_passed()</code> after the run. Thread-safe: <code>report()</code> may be called from any thread.</p>
 

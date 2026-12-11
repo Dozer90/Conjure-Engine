@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/native_api.h` |
-| API ↗ | [Hosting, the native API and hot reload](../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../api/scripting/index.md) |
+| C++ guides | [Hosting, the native API and hot reload](guides/hosting-and-hot-reload.md), [Scripting](guides/index.md) |
 
 <p>The C ABI shared with <code>Conjure.Managed</code>.</p>
 

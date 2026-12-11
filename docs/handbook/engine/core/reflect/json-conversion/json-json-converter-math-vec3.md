@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::core::json` |
 | Include File Path | `engine/include/conjure/core/reflect/json_conversion.h` |
 | Source File Path | `engine/src/core/reflect/json_conversion.cpp` |
-| API ↗ | [Reflection](../../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../../guides/reflection.md) |
 
 ## Syntax
 

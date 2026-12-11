@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::renderer` |
 | Include File Path | `engine/include/conjure/renderer/renderer.h` |
 | Source File Path | `engine/src/renderer/renderer.cpp` |
-| API ↗ | [Rendering](../../../../api/renderer/index.md), [Renderer assets](../../../../api/renderer/renderer-assets.md), [Rendering a frame](../../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](../guides/index.md), [Renderer assets](../guides/renderer-assets.md), [Rendering a frame](../guides/rendering-a-frame.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/radix_sort.h` |
-| API ↗ | [Strings and identifiers](../../../api/core/strings-and-identifiers.md) |
+| C++ guides | [Strings and identifiers](guides/strings-and-identifiers.md) |
 
 <p>Stable least-significant-digit radix sort for unsigned keys with optional 32-bit payloads.</p>
 

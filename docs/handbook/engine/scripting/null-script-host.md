@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/null_script_host.h` |
-| API ↗ | [Hosting, the native API and hot reload](../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../api/scripting/index.md) |
+| C++ guides | [Hosting, the native API and hot reload](guides/hosting-and-hot-reload.md), [Scripting](guides/index.md) |
 
 <p>The C++ fake of the managed side. It implements <code><a href="native-api/conjure-managed-api.html">conjure_managed_api</a></code> with recording functions: slots come from a LIFO free list, <code>apply_fields</code> stores the blob per slot and <code>collect_fields</code> echoes it, <code>run_phase</code>, <code>dispatch_collisions</code> and <code>set_active</code> are logged, <code>sample_memory</code> reports the figures <code>set_managed_memory</code> gave it, <code>load_game_assembly</code> registers fake classes (<code>add_fake_class</code> and an optional &lt;assembly&gt;.<code>classes.json</code> fixture) through the native table so the registry, blob and reload paths all run without .NET. Every scripting, scene, engine and editor test uses it; one <code>null</code> host is active (initialised) at a time.</p>
 

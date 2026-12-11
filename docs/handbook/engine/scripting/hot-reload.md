@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/hot_reload.h` |
-| API ↗ | [Hosting, the native API and hot reload](../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../api/scripting/index.md) |
+| C++ guides | [Hosting, the native API and hot reload](guides/hosting-and-hot-reload.md), [Scripting](guides/index.md) |
 
 <p>Hot reload driver. Requests (editor build success, the <code>script.reload</code> command, or the controller&#x27;s own watch on the output assembly) are debounced and executed by <code>tick()</code> at the frame boundary, before the first script phase.</p>
 

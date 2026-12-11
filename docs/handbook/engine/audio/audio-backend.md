@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/audio_backend.h` |
-| API ↗ | [Clips and decoding](../../../api/audio/clips-and-decoding.md) |
+| C++ guides | [Clips and decoding](guides/clips-and-decoding.md) |
 
 <p>The backend interface: the piece that owns a device (or a virtual clock) and drives the mix callback. Implementations: miniaudio (real devices, device thread) and <code>null</code> (headless, main thread). Every method is main-thread only except <code>state()</code>.</p>
 

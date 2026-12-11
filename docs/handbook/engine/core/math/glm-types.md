@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/glm_types.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>The engine&#x27;s vector, quaternion and matrix types are glm&#x27;s. This is the single public header through which glm reaches the rest of the engine; glm is configured by the build with <code>GLM_FORCE_RADIANS</code>, <code>GLM_FORCE_DEPTH_ZERO_TO_ONE</code>, <code>GLM_ENABLE_EXPERIMENTAL</code> and <code>GLM_FORCE_EXPLICIT_CTOR</code>, so write <code>vec3(0.0f)</code>, never vec3 value = 0.0f.</p>
 

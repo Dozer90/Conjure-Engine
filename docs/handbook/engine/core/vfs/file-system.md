@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/vfs/file_system.h` |
-| API ↗ | [Files and the virtual file system](../../../../api/core/files.md) |
+| C++ guides | [Files and the virtual file system](../guides/files.md) |
 
 <p>The virtual file system interface.</p>
 

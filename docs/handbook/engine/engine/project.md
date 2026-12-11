@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/project.h` |
-| API ↗ | [Engine: the application and the frame](../../../api/engine/index.md), [Running the engine](../../../api/engine/running-the-engine.md) |
+| C++ guides | [Engine: the application and the frame](guides/index.md), [Running the engine](guides/running-the-engine.md) |
 
 <p><code><a href="project/project.html">project</a>.json</code>: schema version 1, <code>snake_case</code> keys. Unknown top-level keys log one <code>WARN</code> each and are preserved in <code>extensions</code> on save, unless <code>extensions</code> already has a member of that name, which wins; relative paths resolve against the <code><a href="project/project.html">project</a></code> root; &quot;<code>fixed_hz</code>&quot; is stored for readability and converted to fixedDeltaSeconds. The export pipeline writes the same file with &quot;cooked&quot;: <code>true</code> and &quot;<code>runtime_components</code>&quot;, the components the exported game may load at run time (conjure/core/runtime_loading.h).</p>
 

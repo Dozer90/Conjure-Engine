@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::physics` |
 | Include File Path | `engine/include/conjure/physics/collision_mesh_asset.h` |
 | Source File Path | `engine/src/physics/collision_mesh_asset.cpp` |
-| API ↗ | [Bodies, colliders and characters](../../../../api/physics/bodies-and-colliders.md), [Physics](../../../../api/physics/index.md) |
+| C++ guides | [Bodies, colliders and characters](../guides/bodies-and-colliders.md), [Physics](../guides/index.md) |
 
 ## Syntax
 

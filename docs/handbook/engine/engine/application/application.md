@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/application.h` |
 | Source File Path | `engine/src/engine/application.cpp` |
-| API ↗ | [The frame, layers and time](../../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../../api/engine/index.md), [Running the engine](../../../../api/engine/running-the-engine.md) |
+| C++ guides | [The frame, layers and time](../guides/frame-layers-and-time.md), [Engine: the application and the frame](../guides/index.md), [Running the engine](../guides/running-the-engine.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_types.h` |
-| API ↗ | [Referencing and loading assets](../../../api/assets/referencing-and-loading.md) |
+| C++ guides | [Referencing and loading assets](guides/referencing-and-loading.md) |
 
 <p>Identity, states and constants shared by every asset header.</p>
 

@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::modules` |
 | Include File Path | `engine/include/conjure/modules/module_context.h` |
 | Source File Path | `engine/src/modules/module_context.cpp` |
-| API ↗ | [Writing a module](../../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](../guides/writing-a-module.md) |
 
 ## Syntax
 

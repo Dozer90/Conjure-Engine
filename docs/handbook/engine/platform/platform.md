@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/platform.h` |
-| API ↗ | [Platform: windows, input and events](../../../api/platform/index.md) |
+| C++ guides | [Platform: windows, input and events](guides/index.md) |
 
 <p>Umbrella header of the platform module: window, events, input, the backend queries and the per-user folders. Include this rather than the individual headers unless compile time matters.</p>
 

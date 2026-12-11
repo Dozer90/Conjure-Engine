@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/mouse_button.h` |
-| API ↗ | [Input](../../../api/platform/input.md) |
+| C++ guides | [Input](guides/input.md) |
 
 <p>Mouse buttons: <code>GLFW_MOUSE_BUTTON_</code>* numbering, eight buttons.</p>
 

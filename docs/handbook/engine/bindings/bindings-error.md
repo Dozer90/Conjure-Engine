@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/bindings/bindings_error.h` |
-| API ↗ | [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
+| C++ guides | [Scripting from C#: the bindings](guides/index.md), [The native table](guides/native-table.md) |
 
 <p>The status codes (<code><a href="bindings-error.html#symbol-bindings-error">bindings_error</a>.inl</code>, append-only).</p>
 

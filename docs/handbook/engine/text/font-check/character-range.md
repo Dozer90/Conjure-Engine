@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::text` |
 | Include File Path | `engine/include/conjure/text/font_check.h` |
 | Source File Path | `engine/src/text/font_check.cpp` |
-| API ↗ | [Text](../../../../api/text/index.md) |
+| C++ guides | [Text](../guides/index.md) |
 
 ## Syntax
 

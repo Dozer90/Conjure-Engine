@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/scene_snapshot.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scene files, prefabs and snapshots](../../../api/scene/scene-files-and-prefabs.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md), [Scene files, prefabs and snapshots](guides/scene-files-and-prefabs.md) |
 
 <p>Everything needed to put a scene back the way it was. Move-only; owns its bytes.</p>
 

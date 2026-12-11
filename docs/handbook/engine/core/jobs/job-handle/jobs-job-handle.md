@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core::jobs` |
 | Include File Path | `engine/include/conjure/core/jobs/job_handle.h` |
 | Source File Path | `engine/src/core/jobs/job_handle.cpp` |
-| API ↗ | [Jobs and threading](../../../../../api/core/jobs.md) |
+| C++ guides | [Jobs and threading](../../guides/jobs.md) |
 
 ## Syntax
 

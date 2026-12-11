@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/detail.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p>Helpers shared by the container headers. Nothing in here is part of the public API; engine code includes the container it needs (<code><a href="small-vector/small-vector.html">small_vector</a>.h</code>, <code><a href="flat-hash-map/flat-hash-map.html">flat_hash_map</a>.h</code>, ...) and never this file.</p>
 

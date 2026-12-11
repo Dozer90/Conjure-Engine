@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_payload.h` |
-| API ↗ | [Database, importers and hot reload](../../../api/assets/database-and-import.md) |
+| C++ guides | [Database, importers and hot reload](guides/database-and-import.md) |
 
 <p>Type erasure for published payloads. This is the only erasure in the module: asset types need no base class, no <code>shared_ptr</code> and no virtual call on the hot path.</p>
 

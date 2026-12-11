@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/limits.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>Fixed budgets of the renderer. Those #defined in engine/shaders/shared/gpu_types.hlsli as <code>CONJURE_&lt;name&gt;</code> are compared with these by tests/renderer/test_gpu_types.cpp; the others (<code>MAX_PASSES_PER_VIEW</code>, the transient eviction windows and the upload budget among them) are CPU-only.</p>
 

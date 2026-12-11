@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/input.h` |
-| API ↗ | [Input](../../../api/platform/input.md) |
+| C++ guides | [Input](guides/input.md) |
 
 <p>The backend-independent <code><a href="input/input.html">input</a></code> accumulator. <code>apply()</code> (engine frame step 3) and <code>inject()</code> (editor, tests) run the same state machine; <code>end_frame()</code> publishes the snapshot by copy and clears the edges. Main thread only, except <code>snapshot()</code>, which any thread may read between two <code>end_frame()</code> calls.</p>
 

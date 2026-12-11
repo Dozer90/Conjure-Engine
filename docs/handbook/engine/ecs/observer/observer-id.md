@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/observer.h` |
 | Source File Path | N/A |
-| API ↗ | [Command buffers and observers](../../../../api/ecs/command-buffers-and-observers.md) |
+| C++ guides | [Command buffers and observers](../guides/command-buffers-and-observers.md) |
 
 ## Syntax
 

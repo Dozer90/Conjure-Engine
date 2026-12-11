@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/mix_groups.h` |
-| API ↗ | [Playing sounds](../../../api/audio/playing-sounds.md) |
+| C++ guides | [Playing sounds](guides/playing-sounds.md) |
 
 <p>Mix groups: a gain tree rooted at <code>MASTER_GROUP</code>. The main thread owns the tree and sends each group&#x27;s effective gain (the product up the chain) and effective paused flag (its own flag or any ancestor&#x27;s) to the mixer.</p>
 

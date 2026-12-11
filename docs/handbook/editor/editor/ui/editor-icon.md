@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/editor_icon.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
+| C++ guides | [The editor](../guides/index.md), [The workspace UI](../guides/workspace-ui.md) |
 
 <p>The editor&#x27;s window icon (docs/handbook/brand.md): the official Conjure logo in the Midnight accent, compiled into <code>editor_ui</code> as one <code>PNG</code> per size by tools/generate_brand_icons.py. On Windows the executable also carries the icon as its <code>GLFW_ICON</code> resource, so Explorer, the taskbar and the first frame show it before the layer attaches.</p>
 

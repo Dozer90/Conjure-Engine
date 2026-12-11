@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/archetype.h` |
-| API ↗ | [Archives and serialisation](../../../api/ecs/archives-and-serialization.md) |
+| C++ guides | [Archives and serialisation](guides/archives-and-serialization.md) |
 
 <p>One component set and the chunks holding its entities. Read-only outside the world; pointers to archetypes stay valid for the world&#x27;s lifetime (the world&#x27;s list is append-only).</p>
 

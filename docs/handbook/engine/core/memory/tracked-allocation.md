@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/memory/tracked_allocation.h` |
-| API ↗ | [Memory](../../../../api/core/memory.md) |
+| C++ guides | [Memory](../guides/memory.md) |
 
 <p>Counted, aligned heap allocation.</p>
 

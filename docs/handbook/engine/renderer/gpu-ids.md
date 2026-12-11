@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/gpu_ids.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>Handles to GPU mirrors of assets and to render targets. Each id is a distinct <code><a href="../core/containers/slot-map/slot-map.html">core::slot_map</a></code> key type with the compact 32-bit index + 16-bit generation layout, so a slot retires after 65535 reuses. A stale id resolves to the fallback object (unit cube, white texture, magenta material, grey environment) and logs a <code>WARN</code> once.</p>
 

@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/hierarchy_cache.h` |
 | Source File Path | `engine/src/editor/ui/hierarchy_cache.cpp` |
-| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
+| C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_source.h` |
-| API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md), [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md) |
+| C++ guides | [Cooking, caches and packs](guides/cooking-and-packs.md), [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md) |
 
 <p>A provider of validated cooked blobs. <code>read()</code> may be called from any thread.</p>
 

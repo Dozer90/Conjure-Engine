@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::platform` |
 | Include File Path | `engine/include/conjure/platform/native_handle.h` |
 | Source File Path | N/A |
-| API ↗ | [Windows and events](../../../../api/platform/windows-and-events.md) |
+| C++ guides | [Windows and events](../guides/windows-and-events.md) |
 
 ## Syntax
 

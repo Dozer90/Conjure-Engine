@@ -22,7 +22,7 @@ Platform provides window creation, event delivery, and frame-based input state. 
 
 Window and input ownership remain with the caller. The module supplies the operating-system boundary;
 rendering and application behaviour consume its interfaces. For application setup, see
-[Windows and events](../../api/platform/windows-and-events.md) and [Input](../../api/platform/input.md).
+[Windows and events](platform/guides/windows-and-events.md) and [Input](platform/guides/input.md).
 <!-- doc-content:purpose:end -->
 
 ## Dependency Graph

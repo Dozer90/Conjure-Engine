@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/frame_memory.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>Per-frame scratch memory: one <code><a href="../core/memory/frame-allocator/memory-frame-allocator.html">core::memory::frame_allocator</a></code> with per-thread blocks, reset by the main thread at <code>FRAME_BEGIN</code> with no scheduler job in flight (every job of frame N-1 completed at <code>FRAME_END</code>, so the reset is safe by construction). Anything allocated here is dead at the next <code>FRAME_BEGIN</code>; an arena overflow falls back to the heap, is counted and warned about once per <code>OVERFLOW_WARNING_INTERVAL</code> frames with the high-water mark.</p>
 

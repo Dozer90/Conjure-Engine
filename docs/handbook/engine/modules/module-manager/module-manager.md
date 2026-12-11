@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::modules` |
 | Include File Path | `engine/include/conjure/modules/module_manager.h` |
 | Source File Path | `engine/src/modules/module_manager.cpp` |
-| API ↗ | [Loading and managing modules](../../../../api/modules/loading-and-managing.md) |
+| C++ guides | [Loading and managing modules](../guides/loading-and-managing.md) |
 
 ## Syntax
 

@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core::vfs` |
 | Include File Path | `engine/include/conjure/core/vfs/mount_table.h` |
 | Source File Path | `engine/src/core/vfs/mount_table.cpp` |
-| API ↗ | [Files and the virtual file system](../../../../../api/core/files.md) |
+| C++ guides | [Files and the virtual file system](../../guides/files.md) |
 
 ## Syntax
 

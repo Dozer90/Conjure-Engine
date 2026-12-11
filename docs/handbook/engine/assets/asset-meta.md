@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_meta.h` |
-| API ↗ | [Database, importers and hot reload](../../../api/assets/database-and-import.md) |
+| C++ guides | [Database, importers and hot reload](guides/database-and-import.md) |
 
 <p>The parsed sidecar. settings is opaque to the module; unknown top-level keys survive a read/write round trip in <code>unknown</code>.</p>
 

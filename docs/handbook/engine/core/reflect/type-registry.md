@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/reflect/type_registry.h` |
-| API ↗ | [Reflection](../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../guides/reflection.md) |
 
 <p>The type registry.</p>
 

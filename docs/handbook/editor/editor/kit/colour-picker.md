@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/colour_picker.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The kit&#x27;s colour editors: the colour picker a colour swatch opens (<code>fields.h</code>), and the gradient stop editor of the Theme editor&#x27;s chrome fills.</p>
 

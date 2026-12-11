@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/frame_stats.h` |
 | Source File Path | `engine/src/engine/frame_stats.cpp` |
-| API ↗ | [The frame, layers and time](../../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](../guides/frame-layers-and-time.md), [Engine: the application and the frame](../guides/index.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/headless_runner.h` |
-| API ↗ | [The AI control protocol](../../../api/editor/ai-protocol.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [The AI control protocol](guides/ai-protocol.md), [The editor](guides/index.md) |
 
 <p><code>conjure_editor --headless --exec commands.json</code>: a JSON array of requests or NDJSON, one request per line; a missing id becomes the zero-based index. The file is read and parsed before the engine starts (<code>editor_application::initialise</code> calls <code>load_command_file</code>), so a missing or malformed file costs no engine boot. Every request is dispatched, frames are pumped until an asynchronous response exists, responses and events are written as NDJSON to the output; the run stops at the first failure unless --keep-going. When the engine could not load the project&#x27;s startup scene, the output opens with <code>warning {code: &quot;STARTUP_SCENE_FAILED&quot;, message}</code> and the run carries on over the empty world: the exit code does not change, so a command file that repairs the scene still runs. <code>editor.quit</code> ends the run after its reply, and its non-zero <code>exitCode</code> becomes the run&#x27;s exit code. Exit codes: 0 all ok, 1 a command failed, 2 startup or project failure (also a <code>project.open</code> in the file whose restart failed for both projects) or responses that could not be written, 3 bad arguments (a missing or unparseable file).</p>
 

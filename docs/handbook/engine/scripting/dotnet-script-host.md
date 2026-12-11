@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/dotnet_script_host.h` |
-| API ↗ | [Hosting, the native API and hot reload](../../../api/scripting/hosting-and-hot-reload.md), [Scripting](../../../api/scripting/index.md) |
+| C++ guides | [Hosting, the native API and hot reload](guides/hosting-and-hot-reload.md), [Scripting](guides/index.md) |
 
 <p>The real host: one CLR per process, started on first use by the private <code>hostfxr_runtime</code> singleton; every <code>dotnet_script_host::initialise</code> re-runs the handshake (managed Initialize is idempotent), so hosts may be created and destroyed freely.</p>
 

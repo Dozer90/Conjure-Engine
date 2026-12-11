@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/editor_module_consumer.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>The editor&#x27;s module consumer: turns <code>editor.command</code> records into <code>command_descriptors</code> owned by the module, and keeps the module&#x27;s editor UI records for the UI (panels, kit icons and kit drawers); detach removes them all. Each UI record is copied at attach, its texts into strings of its own, so nothing reads the module&#x27;s text after its entry returned; the callbacks and their user data stay the module&#x27;s, valid until it detaches, and the UI calls them only while it draws that module&#x27;s panel or row. A module whose panels use the legacy <code>editor.panel</code> record (the raw ImGui context) is told once at each attach, in an <code>INFO</code>, that they draw in <code>COMPAT</code> and the record is deprecated. It vetoes an unload with <code>UNLOAD_BLOCKED</code> while the editor plays, because scripts and systems of the module may be live.</p>
 

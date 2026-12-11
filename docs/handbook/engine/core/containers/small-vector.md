@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/small_vector.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p><code><a href="small-vector/small-vector.html">small_vector</a></code>: a <code>std::vector</code> with inline storage for the first N elements.</p>
 

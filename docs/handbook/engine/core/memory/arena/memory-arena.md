@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core::memory` |
 | Include File Path | `engine/include/conjure/core/memory/arena.h` |
 | Source File Path | `engine/src/core/memory/arena.cpp` |
-| API ↗ | [Memory](../../../../../api/core/memory.md) |
+| C++ guides | [Memory](../../guides/memory.md) |
 
 ## Syntax
 

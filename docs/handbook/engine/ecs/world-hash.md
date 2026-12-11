@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/world_hash.h` |
-| API ↗ | [Command buffers and observers](../../../api/ecs/command-buffers-and-observers.md) |
+| C++ guides | [Command buffers and observers](guides/command-buffers-and-observers.md) |
 
 <p>Deterministic state hash.</p>
 

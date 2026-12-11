@@ -78,20 +78,20 @@ nothing else; registered with `conjure_register_static_library()` so it is whole
 ([Module system](../extensions/module-system.md) 1.1). Log category `LOG_ECS`, error category `"ecs"`
 (`ecs_error`, `make_error`).
 
-| Header | Main types | 📘 Wiki page |
+| Header | Main types | C++ guide |
 |---|---|---|
-| `entity.h` | `entity`, `NULL_ENTITY`, `ARCHIVE_LOCAL_GENERATION`, `entity_remap`, `std::hash` / `std::formatter` / `reflect_kind_override` specialisations | [Entities and components](../../api/ecs/entities-and-components.md) |
+| `entity.h` | `entity`, `NULL_ENTITY`, `ARCHIVE_LOCAL_GENERATION`, `entity_remap`, `std::hash` / `std::formatter` / `reflect_kind_override` specialisations | [Entities and components](ecs/guides/entities-and-components.md) |
 | `component.h` | `component_id`, `component_flags`, `component_ops`, `component_serializer`, `component_info`, `component_mask`, `component_name<T>` / `CONJURE_COMPONENT`, `component_type_cache<T>`, `make_component_ops<T>`, `derive_component_flags<T>`, `default_component_bytes<T>`, the limits | same |
 | `component_registry.h` | `component_registry`, `dynamic_component_desc`, `dynamic_field_desc` | same |
 | `world.h` | `world`, `world_desc`, `world_stats`, `iteration_scope` | same |
 | `entity_handle.h` | `entity_handle`, `component_ref<T>` | same |
 | `component_type_desc.h` | `component_type_desc`, `system_extension_desc`, `describe_component<T>()` | same |
-| `archetype.h` | `archetype` (read-only), `chunk_layout`, `CHUNK_SIZE`, `CHUNK_ALIGNMENT`, `COLUMN_ALIGNMENT`, `SMALL_CAPACITY_WARNING` | [Archives and serialisation](../../api/ecs/archives-and-serialization.md) |
-| `chunk_view.h`, `query.h`, `view.h` | `chunk_view`; `query_desc`, `query`; `view<Ts...>`, `maybe<T>`, `view_access` | [Queries, views and systems](../../api/ecs/queries-views-and-systems.md) |
+| `archetype.h` | `archetype` (read-only), `chunk_layout`, `CHUNK_SIZE`, `CHUNK_ALIGNMENT`, `COLUMN_ALIGNMENT`, `SMALL_CAPACITY_WARNING` | [Archives and serialisation](ecs/guides/archives-and-serialization.md) |
+| `chunk_view.h`, `query.h`, `view.h` | `chunk_view`; `query_desc`, `query`; `view<Ts...>`, `maybe<T>`, `view_access` | [Queries, views and systems](ecs/guides/queries-views-and-systems.md) |
 | `system_phase.h`, `system.h`, `scheduler.h` | `system_phase`, `frame_info`; `system_flags`, `system_desc`, `system_scratch`, `system_context`, `make_system<Ts...>`; `scheduler`, `scheduler_desc`, `system_id`, `stage_info`, `system_timing` | same |
-| `command_buffer.h`, `observer.h` | `command_buffer`, `flush_report`; `component_event`, `component_observer_fn`, `entity_observer_fn`, `observer_id` | [Command buffers and observers](../../api/ecs/command-buffers-and-observers.md) |
+| `command_buffer.h`, `observer.h` | `command_buffer`, `flush_report`; `component_event`, `component_observer_fn`, `entity_observer_fn`, `observer_id` | [Command buffers and observers](ecs/guides/command-buffers-and-observers.md) |
 | `world_hash.h` | `world_hash(const world &)` | same |
-| `entity_archive.h`, `serialization.h` | `entity_archive`, `archive_entry`, `archive_component`, `archive_options`; `unresolved_components`, `make_default_serializer<T>`, `write_/read_component_json`, `write_/read_archive_json`, `component_to_json` / `component_from_json` | [Archives and serialisation](../../api/ecs/archives-and-serialization.md) |
+| `entity_archive.h`, `serialization.h` | `entity_archive`, `archive_entry`, `archive_component`, `archive_options`; `unresolved_components`, `make_default_serializer<T>`, `write_/read_component_json`, `write_/read_archive_json`, `component_to_json` / `component_from_json` | [Archives and serialisation](ecs/guides/archives-and-serialization.md) |
 | `ecs.h`, `ecs_error.h`, `log_category.h` | umbrella include, error codes, `LOG_ECS` | not user-facing |
 
 Private files: `entity_allocator.{h,cpp}` (id reservation, the module's only mutex), `chunk.{h,cpp}` (one block
@@ -384,7 +384,7 @@ queries; deterministic entity id values from parallel spawning (needs a per-grai
 - module README: `engine/src/ecs/README.md`
 - handbook: [Data-oriented design](../architecture-and-design/data-oriented-design.md), [Module system](../extensions/module-system.md),
   [Core module](core.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md)
-- 📘 API: [Entities, components and systems](../../api/ecs/index.md) and its four topic pages
+- C++ guide: [Entities, components and systems](ecs/guides/index.md) and its four topic pages
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/register.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scenes and the hierarchy](../../../api/scene/scenes-and-hierarchy.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md), [Scenes and the hierarchy](guides/scenes-and-hierarchy.md) |
 
 <p>Registration entry points the engine&#x27;s <code>scene_subsystem</code> calls: the component types (startup step 10), the two asset types with their importers, and the four systems.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/event.h` |
-| API ↗ | [Time, events and random](../../../api/core/time-and-events.md) |
+| C++ guides | [Time, events and random](guides/time-and-events.md) |
 
 <p>A multicast callback list. Handlers run synchronously on the emitting thread in subscription order. Movable (subscriptions follow the moved state), not copyable, and not thread-safe.</p>
 

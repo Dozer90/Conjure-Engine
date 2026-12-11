@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/json/document.h` |
-| API ↗ | [JSON](../../../../api/core/json.md) |
+| C++ guides | [JSON](../guides/json.md) |
 
 <p>JSON documents.</p>
 

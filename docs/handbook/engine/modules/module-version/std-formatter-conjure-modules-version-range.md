@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/modules/module_version.h` |
 | Source File Path | `engine/src/modules/module_version.cpp` |
-| API ↗ | [Writing a module](../../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](../guides/writing-a-module.md) |
 
 ## Syntax
 

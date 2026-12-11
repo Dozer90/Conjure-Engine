@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/font_check.h` |
-| API ↗ | [Text](../../../api/text/index.md) |
+| C++ guides | [Text](guides/index.md) |
 
 <p>The check a font file passes before a rasteriser reads it (moved from the editor kit&#x27;s font loader). ImGui&#x27;s rasteriser (<code>stb_truetype</code>) asserts on data it cannot read and reads unchecked offsets, so a file is refused, with a sentence saying why, when it is not a font, is truncated, is a collection, has CFF outlines (<code>stb_truetype</code> walks CFF data without bounds, so only TrueType outlines are read), or has no Unicode character map of format 4 or 12.</p>
 

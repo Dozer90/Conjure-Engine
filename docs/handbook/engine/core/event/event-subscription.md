@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/event.h` |
 | Source File Path | `engine/src/core/time/event.cpp` |
-| API ↗ | [Time, events and random](../../../../api/core/time-and-events.md) |
+| C++ guides | [Time, events and random](../guides/time-and-events.md) |
 
 ## Syntax
 

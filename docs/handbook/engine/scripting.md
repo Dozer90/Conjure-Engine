@@ -74,10 +74,10 @@ and `conjure::assets`; never `scene`. `managed/CMakeLists.txt` builds the C# pro
 `conjure_add_managed_project` (`cmake/ConjureManaged.cmake`) behind stamp files and makes `conjure_scripting`
 depend on the SDK.
 
-| Header | Main types | 📘 Wiki page |
+| Header | Main types | C++ guide |
 |---|---|---|
-| `script_runtime.h`, `script_component.h`, `script_class_registry.h`, `script_fields.h`, `script_system.h` | `script_runtime`, `script_component` / `script_store`, `script_class_registry`, the field blob, `register_script_systems` | [Scripts, components and the runtime](../../api/scripting/scripts-and-components.md) |
-| `script_host.h`, `dotnet_script_host.h`, `null_script_host.h`, `native_api.h`, `native_api_hash.h`, `hot_reload.h`, `managed_build.h` | the hosts, the ABI records and tables, the generated hash, `hot_reload_controller`, `managed_build_runner` | [Hosting, the native API and hot reload](../../api/scripting/hosting-and-hot-reload.md) |
+| `script_runtime.h`, `script_component.h`, `script_class_registry.h`, `script_fields.h`, `script_system.h` | `script_runtime`, `script_component` / `script_store`, `script_class_registry`, the field blob, `register_script_systems` | [Scripts, components and the runtime](scripting/guides/scripts-and-components.md) |
+| `script_host.h`, `dotnet_script_host.h`, `null_script_host.h`, `native_api.h`, `native_api_hash.h`, `hot_reload.h`, `managed_build.h` | the hosts, the ABI records and tables, the generated hash, `hot_reload_controller`, `managed_build_runner` | [Hosting, the native API and hot reload](scripting/guides/hosting-and-hot-reload.md) |
 | `scripting.h`, `scripting_error.h`, `log_category.h`, `native_api.inl` | umbrella, `script_error` and `status_of`, `LOG_SCRIPTING`, the X-macro table (an input of `native_api.h`, not a header that compiles alone) | not user-facing |
 
 Private: `hostfxr_api.h` (the only file that includes `nethost.h`, `hostfxr.h` and `coreclr_delegates.h`),
@@ -192,11 +192,11 @@ other platforms link `libnethost.a` statically through `conjure::thirdparty::net
 - describes `libnethost` as linked statically everywhere; on MSVC the import library
   is linked instead (section 7).
 - `tests/benchmarks/bench_scripts_update_phase.cpp` (`scripting.update_10k`, `scripting.update_10k_dod`) holds
-  the 2 ms scenario; the C# wiki pages are [The C# API](../../api/bindings/csharp-api.md).
+  the 2 ms scenario; the C# wiki pages are [The C# API](bindings/guides/csharp-api.md).
 
 ### Related
 
-- 📘 API: [Scripting](../../api/scripting/index.md)
+- C++ guide: [Scripting](scripting/guides/index.md)
 - 🛠 Handbook: [ECS module](ecs.md), [Building and Configuration](../development/building-and-configuration.md)
 <!-- doc-content:breakdown:end -->
 

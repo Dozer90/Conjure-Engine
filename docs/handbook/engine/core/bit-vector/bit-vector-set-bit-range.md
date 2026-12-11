@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/bit_vector.h` |
 | Source File Path | `engine/src/core/strings/bit_vector.cpp` |
-| API ↗ | [Strings and identifiers](../../../../api/core/strings-and-identifiers.md) |
+| C++ guides | [Strings and identifiers](../guides/strings-and-identifiers.md) |
 
 ## Syntax
 

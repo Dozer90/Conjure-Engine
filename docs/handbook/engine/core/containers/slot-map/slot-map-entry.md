@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/containers/slot_map.h` |
 | Source File Path | N/A |
-| API ↗ | [Containers](../../../../../api/core/containers.md) |
+| C++ guides | [Containers](../../guides/containers.md) |
 
 ## Syntax
 

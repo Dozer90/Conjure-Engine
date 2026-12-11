@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/input.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The pointer and the keyboard as the current ImGui frame sees them, for the surfaces that read more than a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> reports: a picture that orbits, pans and zooms a camera under a drag or the wheel, picks with a modifier held, and takes single-key tools while the pointer is over it (the Scene view). A <code><a href="widget/kit-widget-scope.html">widget_scope</a></code> still decides who has the pointer (hovered, held, pressed); these say what the pointer and the keys did. Read-only but for <code>leave_input_to_engine()</code>, which gives the next frame&#x27;s events to the engine: nothing here claims a key, an item or a route (<code>kit::shortcut</code> does that).</p>
 

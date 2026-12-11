@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/entity_ref.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Entity addressing: a protocol argument names an entity by guid (a uuid string) or by hierarchy path (&quot;Root/Child/Leaf&quot;); <code><a href="../../engine/ecs/entity/entity.html">ecs::entity</a></code> ids never cross the protocol. Responses always carry guids.</p>
 

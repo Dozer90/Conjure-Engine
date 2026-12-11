@@ -60,18 +60,18 @@ Two file pairs are platform-specific, both chosen by CMake: `core/net/socket_win
 icons (`kit/icons/*.svg`) are embedded at build time into generated sources in the build tree, so the files are the
 one copy of their values.
 
-| Area | Files | 📘 Wiki page |
+| Area | Files | C++ guide |
 |---|---|---|
-| process object | `editor_application`, `editor_options`, `headless_runner`, `project_trust`; private `user_paths` | [Headless mode and the command model](../../api/editor/headless-and-commands.md), [The AI control protocol](../../api/editor/ai-protocol.md) |
-| user configuration | `user_settings` (`editor_settings.json`), `editor_ui_host` (the hook the UI registers) | [Headless mode and the command model](../../api/editor/headless-and-commands.md) |
-| play-mode persist | `persist_list`, `play_edit_log` (with `play_controller`) | [The AI control protocol](../../api/editor/ai-protocol.md) |
-| themes | `theme`, `theme_library`, private `core/theme_colour_math` and `core/builtin_theme_data.h`, `core/themes/`, `core/commands/commands_theme.cpp`; in the UI `ui/theme_applier`, `ui/panels/theme_editor_panel` | [Themes](../../api/editor/themes.md), [Fonts and code ligatures](../../api/editor/fonts.md) |
-| services | `editor_context`, `undo_stack`, `selection_set`, `play_controller`, `picker`, `screenshot_service`, `editor_camera`, `console_buffer`, `event_broadcaster` | [Headless mode and the command model](../../api/editor/headless-and-commands.md) |
+| process object | `editor_application`, `editor_options`, `headless_runner`, `project_trust`; private `user_paths` | [Headless mode and the command model](editor/guides/headless-and-commands.md), [The AI control protocol](editor/guides/ai-protocol.md) |
+| user configuration | `user_settings` (`editor_settings.json`), `editor_ui_host` (the hook the UI registers) | [Headless mode and the command model](editor/guides/headless-and-commands.md) |
+| play-mode persist | `persist_list`, `play_edit_log` (with `play_controller`) | [The AI control protocol](editor/guides/ai-protocol.md) |
+| themes | `theme`, `theme_library`, private `core/theme_colour_math` and `core/builtin_theme_data.h`, `core/themes/`, `core/commands/commands_theme.cpp`; in the UI `ui/theme_applier`, `ui/panels/theme_editor_panel` | [Themes](editor/guides/themes.md), [Fonts and code ligatures](editor/guides/fonts.md) |
+| services | `editor_context`, `undo_stack`, `selection_set`, `play_controller`, `picker`, `screenshot_service`, `editor_camera`, `console_buffer`, `event_broadcaster` | [Headless mode and the command model](editor/guides/headless-and-commands.md) |
 | command model | `command_dispatcher`, `command_registry`, `editor_command`, `builtin_commands`, `schema_validator`, `entity_ref`, `reflection_path`, `core/commands/*` (one file per group), `core/component_access.{h,cpp}` | same |
 | module records | `command_desc`, `panel_desc`, `kit_panel_desc` (with `kit_icon_desc` and `kit_drawer_desc`), `editor_module_consumer` | same |
-| protocol | `protocol/protocol_message`, `protocol_server`, `protocol_transport`, `loopback_transport`, `line_splitter`, `access_token`, `audit_log`; private `stdio_transport`, `tcp_transport`, `net/socket` | [The AI control protocol](../../api/editor/ai-protocol.md), [Access tokens and the audit log](../../api/editor/access-and-audit.md) |
-| widget kit | `kit/` (`conjure_editor_kit`), the hooks archive `conjure_editor_kit_hooks`; in the UI the Widget gallery `ui/panels/widget_gallery_panel` | [The widget kit](../../api/editor/widget-kit.md) |
-| workspace | `ui/editor_layer`, `editor_workspace` (with `editor_workspace_layout.cpp`, `editor_workspace_menus.cpp`, and `editor_workspace_script_menus.cpp`), `editor_panel`, `property_drawer`, `gizmo_controller`, `hierarchy_cache`, `imgui_frame_scope`, `ui/start_screen`, `ui/status_bar`, `ui/panels/*`; private `ui_common`, `ui_forms`, `project_flow`, `scene_picture`, `scene_overlays`, `module_compat`, `display_text.h` | [The workspace UI](../../api/editor/workspace-ui.md), [The toolbar and the status bar](../../api/editor/toolbar-and-status-bar.md) |
+| protocol | `protocol/protocol_message`, `protocol_server`, `protocol_transport`, `loopback_transport`, `line_splitter`, `access_token`, `audit_log`; private `stdio_transport`, `tcp_transport`, `net/socket` | [The AI control protocol](editor/guides/ai-protocol.md), [Access tokens and the audit log](editor/guides/access-and-audit.md) |
+| widget kit | `kit/` (`conjure_editor_kit`), the hooks archive `conjure_editor_kit_hooks`; in the UI the Widget gallery `ui/panels/widget_gallery_panel` | [The widget kit](editor/guides/widget-kit.md) |
+| workspace | `ui/editor_layer`, `editor_workspace` (with `editor_workspace_layout.cpp`, `editor_workspace_menus.cpp`, and `editor_workspace_script_menus.cpp`), `editor_panel`, `property_drawer`, `gizmo_controller`, `hierarchy_cache`, `imgui_frame_scope`, `ui/start_screen`, `ui/status_bar`, `ui/panels/*`; private `ui_common`, `ui_forms`, `project_flow`, `scene_picture`, `scene_overlays`, `module_compat`, `display_text.h` | [The workspace UI](editor/guides/workspace-ui.md), [The toolbar and the status bar](editor/guides/toolbar-and-status-bar.md) |
 | `editor_error.h`, `log_category.h` | `protocol_error_code` (23 codes besides `NONE`), `LOG_EDITOR` | not user-facing |
 
 ### How a command runs
@@ -413,8 +413,8 @@ simplify `entity.restore` and the restore comparisons.
 ### Related
 
 - README: `engine/src/editor/README.md`
-- 📘 API: [The editor](../../api/editor/index.md), [The widget kit](../../api/editor/widget-kit.md),
-  [Themes](../../api/editor/themes.md)
+- C++ guide: [The editor](editor/guides/index.md), [The widget kit](editor/guides/widget-kit.md),
+  [Themes](editor/guides/themes.md)
 - 🛠 Handbook: [Applications](applications.md), [User Interface](user-interface.md), [Widget Kit](widget-kit.md),
   [Engine module](../engine/engine.md), [Modules module](../engine/modules.md),
   [Testing and Benchmarks](../development/testing-and-benchmarks.md)

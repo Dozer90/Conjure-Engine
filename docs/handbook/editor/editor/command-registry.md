@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/command_registry.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>The command catalogue: descriptors by name with their compiled argument schemas, the self-description <code>editor.schema</code> returns and the hash <code>session.hello</code> reports. Main thread only; <code>module.load</code> adds commands at runtime and <code>module.unload</code> removes them by owner.</p>
 

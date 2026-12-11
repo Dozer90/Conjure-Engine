@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/bindings/log_category.h` |
-| API ↗ | [Scripting from C#: the bindings](../../../api/bindings/index.md) |
+| C++ guides | [Scripting from C#: the bindings](guides/index.md) |
 
 <p>The bindings module&#x27;s log category (&quot;bindings&quot;): table filling, slot overrides, rate-limited entry failures and residency bookkeeping.</p>
 

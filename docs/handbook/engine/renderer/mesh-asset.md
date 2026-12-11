@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/mesh_asset.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Renderer assets](../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](guides/index.md), [Renderer assets](guides/renderer-assets.md) |
 
 <p>The CPU mesh asset. Geometry is stored in the two GPU streams: stream 0 holds positions (<code>RGB32_FLOAT</code>), stream 1 the packed attributes (32 bytes: normal and tangent as <code>RGBA16_SNORM</code> with the tangent sign in the normal&#x27;s w, uv0 as <code>RG32_FLOAT</code>, uv1 as <code>RG16_FLOAT</code>, colour as <code>RGBA8_UNORM</code>). Indices are <code>R32_UINT</code>. Shadow and depth passes bind stream 0 only. Positions and indices stay resident for the editor&#x27;s CPU picking (<code>cpu_geometry</code>).</p>
 

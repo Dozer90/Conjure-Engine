@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/layer_stack.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>The layer stack: owns the layers below <code>mOverlayBegin</code> and the overlays above it. While the stack is attached (after <code>attach_all</code>) or iterating, pushes and pops are deferred to <code>apply_pending()</code>, which the application calls at frame step 13; before <code>attach_all</code> they take effect at once so executables build the stack before <code>initialise()</code>.</p>
 

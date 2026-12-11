@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/platform_detect.h` |
-| API ↗ | [Data types](../../../api/core/data-types.md) |
+| C++ guides | [Data types](guides/data-types.md) |
 
 <p>Compile-time platform, compiler and build-configuration detection. This is the only header allowed to inspect compiler-defined macros such as <code>_WIN32</code> or <code>__clang__</code>; everything else uses the <code>CONJURE_</code>* macros defined here.</p>
 

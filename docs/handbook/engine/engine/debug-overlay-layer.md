@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/debug_overlay_layer.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>The frame statistics overlay: compiled in Debug and Development only; the header is empty in Distribution so it still compiles alone. Every frame it formats the frame time, the latest <code><a href="frame-stats/frame-sample.html">frame_sample</a></code> (cpu, submit and sleep times, jobs, the managed allocation, heap and collections, phase times), fixed steps, frame memory, checks and dropped time into <code>text()</code>, reusing the buffer of the last frame; in editor builds with an ImGui frame open it also draws that text in a small window, and it logs the text at <code>INFO</code> every <code>log_interval_frames()</code> frames (0 disables) so a headless run still shows its timing.</p>
 

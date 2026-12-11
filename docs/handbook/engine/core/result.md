@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/result.h` |
-| API ↗ | [Errors and results](../../../api/core/errors-and-results.md) |
+| C++ guides | [Errors and results](guides/errors-and-results.md) |
 
 <p>Either a value or an error. The engine&#x27;s replacement for exceptions. Check with <code>has_value()</code> (or operator bool) before calling <code>value()</code>.</p>
 

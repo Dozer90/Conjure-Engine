@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/jpeg_xl.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [JPEG XL images](../../../api/renderer/jpeg-xl.md) |
+| C++ guides | [Rendering](guides/index.md), [JPEG XL images](guides/jpeg-xl.md) |
 
 <p>JPEG XL (ISO/IEC 18181) in the renderer: the signature check the image decoder routes by and an RGBA8 encoder for screenshots and tools. Decoding needs no call of its own: <code>texture_asset::decode</code>, the texture importer (.jxl), glTF images and <code>equirect_image::decode_hdr</code> recognise a JPEG XL file by its signature. libjxl does the work in engine/src; this header carries only engine types.</p>
 

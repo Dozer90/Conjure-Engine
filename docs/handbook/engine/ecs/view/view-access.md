@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/view.h` |
 | Source File Path | N/A |
-| API ↗ | [Queries, views and systems](../../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Queries, views and systems](../guides/queries-views-and-systems.md) |
 
 ## Syntax
 

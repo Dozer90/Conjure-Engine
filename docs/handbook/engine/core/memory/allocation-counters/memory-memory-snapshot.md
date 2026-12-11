@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::core::memory` |
 | Include File Path | `engine/include/conjure/core/memory/allocation_counters.h` |
 | Source File Path | `engine/src/core/memory/allocation_counters.cpp` |
-| API ↗ | [Memory](../../../../../api/core/memory.md) |
+| C++ guides | [Memory](../../guides/memory.md) |
 
 ## Syntax
 

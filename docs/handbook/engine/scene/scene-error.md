@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/scene_error.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md) |
 
 <p>Failure conditions reported by the scene module.</p>
 

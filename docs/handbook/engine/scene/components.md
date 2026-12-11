@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/components.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scenes and the hierarchy](../../../api/scene/scenes-and-hierarchy.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md), [Scenes and the hierarchy](guides/scenes-and-hierarchy.md) |
 
 <p>The scene components. Plain structs with camelCase fields, named &quot;<code>conjure.scene</code>.&lt;<code><a href="components/name.html">name</a></code>&gt;&quot; and registered in a fixed order by <code>register_components()</code> (<code>register.h</code>) so the ids agree in every world of a process. The hierarchy is <code><a href="components/parent.html">parent</a></code> (the single serialised truth) plus the <code>TRANSIENT</code> <code><a href="components/children.html">children</a></code> cache; depth is encoded as one <code><a href="components/depth-tag.html">depth_tag</a>&lt;D&gt;</code> per level so the transform pass can run one level at a time over chunks. <code><a href="components/interpolated-transform.html">interpolated_transform</a></code> is defined here but added, written and removed by physics.</p>
 

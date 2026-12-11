@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::audio` |
 | Include File Path | `engine/include/conjure/audio/null_backend.h` |
 | Source File Path | `engine/src/audio/null_backend.cpp` |
-| API ↗ | [Clips and decoding](../../../../api/audio/clips-and-decoding.md) |
+| C++ guides | [Clips and decoding](../guides/clips-and-decoding.md) |
 
 ## Syntax
 

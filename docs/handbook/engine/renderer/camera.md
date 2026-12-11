@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/camera.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>Cameras and projection helpers. Every projection is reverse-Z: the near plane maps to depth 1 and the far plane to depth 0, for perspective and orthographic cameras alike, so a single GreaterOrEqual depth test serves every pass.</p>
 

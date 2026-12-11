@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/fields.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The kit&#x27;s fields: text, search, number, vector and angle fields, the enum and reference fields, the colour swatch and the asset slot, with the field marks (<code>widget.h</code>).</p>
 

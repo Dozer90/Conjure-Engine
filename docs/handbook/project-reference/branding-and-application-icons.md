@@ -128,7 +128,7 @@ failure never fails the attach:
 | macOS, Wayland | `FEATURE_UNAVAILABLE`, one INFO line: windows there take their icon from the application bundle or the desktop file |
 
 `window::set_icon` is the platform call underneath; its contract (validation by `validate_window_icon`, an empty
-span restoring the default icon) is on the wiki page 📘 API: [Windows and events](../../api/platform/windows-and-events.md).
+span restoring the default icon) is on the wiki page C++ guide: [Windows and events](../engine/platform/guides/windows-and-events.md).
 The editor ships no macOS application bundle or Linux desktop file yet, so those platforms show the system
 default until it does. `conjure_runtime` sets no icon: a game's icon is the game's.
 
@@ -157,8 +157,8 @@ entries and the C++ text byte for byte.
 
 ## Related
 
-- 📘 API: [Windows and events](../../api/platform/windows-and-events.md) (`window::set_icon`)
-- 📘 API: [The workspace UI](../../api/editor/workspace-ui.md) (`conjure/editor/ui/editor_icon.h`)
+- C++ guide: [Windows and events](../engine/platform/guides/windows-and-events.md) (`window::set_icon`)
+- C++ guide: [The workspace UI](../editor/editor/guides/workspace-ui.md) (`conjure/editor/ui/editor_icon.h`)
 - [Modules: platform](../engine/platform.md), [Modules: editor](../editor/editor.md)
 - `tools/generate_brand_icons.py` and `tools/tests/test_generate_brand_icons.py`
 

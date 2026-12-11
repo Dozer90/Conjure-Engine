@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_consumer.h` |
-| API ↗ | [Loading and managing modules](../../../api/modules/loading-and-managing.md) |
+| C++ guides | [Loading and managing modules](guides/loading-and-managing.md) |
 
 <p>One area&#x27;s view of module registrations. Every call runs on the main thread with no jobs in flight.</p>
 

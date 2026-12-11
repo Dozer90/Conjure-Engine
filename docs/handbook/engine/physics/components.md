@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/components.h` |
-| API ↗ | [Bodies, colliders and characters](../../../api/physics/bodies-and-colliders.md), [Physics](../../../api/physics/index.md) |
+| C++ guides | [Bodies, colliders and characters](guides/bodies-and-colliders.md), [Physics](guides/index.md) |
 
 <p>The body components. Plain reflected structs with camelCase fields named &quot;<code>conjure.physics</code>.&lt;struct name&gt;&quot;; registered by <code>physics::register_components</code> (<code>register.h</code>). Jolt ids live only inside <code><a href="physics-world/physics-world.html">physics_world</a></code>, so components copy into prefabs, archives and <code>world_hash</code> without Jolt knowledge. Fields marked [runtime] are read-only in the inspector but serialised (a saved scene reopens with its velocities); the C# mirrors of restate these field lists <code><a href="../core/types.html#symbol-byte">byte</a></code> for <code><a href="../core/types.html#symbol-byte">byte</a></code>.</p>
 

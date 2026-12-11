@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/world.h` |
-| API ↗ | [Archives and serialisation](../../../api/ecs/archives-and-serialization.md), [Command buffers and observers](../../../api/ecs/command-buffers-and-observers.md), [Entities and components](../../../api/ecs/entities-and-components.md), [Entities, components and systems](../../../api/ecs/index.md), [Queries, views and systems](../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Archives and serialisation](guides/archives-and-serialization.md), [Command buffers and observers](guides/command-buffers-and-observers.md), [Entities and components](guides/entities-and-components.md), [Entities, components and systems](guides/index.md), [Queries, views and systems](guides/queries-views-and-systems.md) |
 
 <p>The <code><a href="world/world.html">world</a></code>.</p>
 

@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::renderer` |
 | Include File Path | `engine/include/conjure/renderer/gltf_importer.h` |
 | Source File Path | `engine/src/renderer/import/gltf_importer.cpp` |
-| API ↗ | [Rendering](../../../../api/renderer/index.md), [Renderer assets](../../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](../guides/index.md), [Renderer assets](../guides/renderer-assets.md) |
 
 ## Syntax
 

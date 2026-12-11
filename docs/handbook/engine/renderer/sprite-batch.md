@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/sprite_batch.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>The 2D <code><a href="sprite-batch/sprite.html">sprite</a></code> batcher: pure CPU, public so tests build batches by hand. <code>WORLD</code> sprites become world-space quads drawn into the HDR target after blended meshes; <code>SCREEN</code> sprites become pixel-space quads (origin top-left, y down) drawn after tonemapping.</p>
 

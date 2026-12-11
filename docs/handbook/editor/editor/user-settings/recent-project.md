@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/user_settings.h` |
 | Source File Path | `engine/src/editor/core/user_settings.cpp` |
-| API ↗ | [Fonts and code ligatures](../../../../api/editor/fonts.md), [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md), [Themes](../../../../api/editor/themes.md) |
+| C++ guides | [Fonts and code ligatures](../guides/fonts.md), [Headless mode and the command model](../guides/headless-and-commands.md), [The editor](../guides/index.md), [Themes](../guides/themes.md) |
 
 ## Syntax
 

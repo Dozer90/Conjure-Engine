@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/renderer.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Renderer assets](../../../api/renderer/renderer-assets.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Renderer assets](guides/renderer-assets.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>The <code><a href="renderer/renderer.html">renderer</a></code>: a render graph over the rhi that turns a <code><a href="render-scene/render-scene.html">render_scene</a></code> into one command list per frame. Owns the <code><a href="render-scene/render-scene-pair.html">render_scene_pair</a></code>, every GPU mirror of the <code><a href="renderer/renderer.html">renderer</a></code> asset types, the render targets and the ImGui backend.</p>
 

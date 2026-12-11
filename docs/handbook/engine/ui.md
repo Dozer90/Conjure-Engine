@@ -79,7 +79,7 @@ change to the rule changes both lists.
 ### Related
 
 - README: `engine/src/ui/README.md`
-- 📘 API: [UI](../../api/ui/index.md)
+- C++ guide: [UI](ui/guides/index.md)
 - 🛠 Handbook: [Text module](text.md), [Building and Configuration](../development/building-and-configuration.md)
 <!-- doc-content:breakdown:end -->
 

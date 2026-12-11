@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/dynamic_library.h` |
 | Source File Path | `engine/src/core/system/dynamic_library.cpp` |
-| API ↗ | [Processes, libraries and images](../../../../api/core/system.md) |
+| C++ guides | [Processes, libraries and images](../guides/system.md) |
 
 ## Syntax
 

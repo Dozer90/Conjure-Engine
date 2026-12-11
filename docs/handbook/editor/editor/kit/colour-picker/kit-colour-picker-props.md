@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::editor::kit` |
 | Include File Path | `engine/include/conjure/editor/kit/colour_picker.h` |
 | Source File Path | `engine/src/editor/kit/colour_picker.cpp` |
-| API ↗ | [The editor](../../../../../api/editor/index.md), [The widget kit](../../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../../guides/index.md), [The widget kit](../../guides/widget-kit.md) |
 
 ## Syntax
 

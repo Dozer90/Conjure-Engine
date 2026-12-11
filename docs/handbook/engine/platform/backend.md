@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/backend.h` |
-| API ↗ | [Windows and events](../../../api/platform/windows-and-events.md) |
+| C++ guides | [Windows and events](guides/windows-and-events.md) |
 
 <p>Which implementation sits behind a <code><a href="window/window.html">platform::window</a></code>: the real <code>GLFW</code> 3.4 window or the virtual <code>null</code> window used by every headless test and server build.</p>
 

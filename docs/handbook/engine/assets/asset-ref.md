@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_ref.h` |
-| API ↗ | [Assets](../../../api/assets/index.md), [Referencing and loading assets](../../../api/assets/referencing-and-loading.md) |
+| C++ guides | [Assets](guides/index.md), [Referencing and loading assets](guides/referencing-and-loading.md) |
 
 <p>Non-owning reference to an asset: the uuid plus the bound slot. Components store these by value in ECS chunks; copying is a memcpy. <code>get()</code> is one atomic load.</p>
 

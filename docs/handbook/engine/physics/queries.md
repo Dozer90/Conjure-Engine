@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/queries.h` |
-| API ↗ | [Physics](../../../api/physics/index.md), [The physics world and queries](../../../api/physics/physics-world-and-queries.md) |
+| C++ guides | [Physics](guides/index.md), [The physics world and queries](guides/physics-world-and-queries.md) |
 
 <p>Query inputs and outputs. Queries return entities, never Jolt ids, and write into caller memory.</p>
 

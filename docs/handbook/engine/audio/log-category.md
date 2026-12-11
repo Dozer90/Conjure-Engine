@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/log_category.h` |
-| API ↗ | [Audio](../../../api/audio/index.md) |
+| C++ guides | [Audio](guides/index.md) |
 
 <p>The audio module&#x27;s log category (&quot;audio&quot;); defined in engine/src/audio/log_category.cpp.</p>
 

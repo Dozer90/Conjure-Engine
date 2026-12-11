@@ -29,9 +29,10 @@ class RegenerationTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = pathlib.Path(self.temporary.name)
         self.generator = load_generator()
-        self.write("docs/api/index.md", "# API\n\n[Widgets](widgets/index.md)\n")
-        self.write("docs/api/widgets/index.md", "# Widgets\n\nWidget topics.\n\n[Widget](widget.md)\n")
-        self.write("docs/api/widgets/widget.md", '''# Widget
+        self.write("docs/api/index.md", "# API\n\nMake games with Conjure.\n")
+        self.write("docs/handbook/engine/widgets/guides/index.md", "# Widget guides\n\nWidget topics.\n\n"
+                   "[Widget](widget.md)\n")
+        self.write("docs/handbook/engine/widgets/guides/widget.md", '''# Widget
 
 Keep this exact purpose and `conjure/widgets/widget.h` include.
 
@@ -97,19 +98,33 @@ namespace conjure::widgets {
         for path, text in plan.items():
             self.write(path.relative_to(self.root).as_posix(), text)
 
+    def write_core_guide(self, name, text):
+        """A guide of a module with no public header: its module overview must be in the navigation."""
+        self.write("docs/handbook/engine/core.md", "# Core\n\nCore services.\n")
+        self.write("mkdocs.yml", "site_name: Test\nnav:\n  - API: api/index.md\n  - Handbook:\n"
+                   "      - Core: handbook/engine/core.md\n      - Widgets: handbook/engine/widgets.md\n")
+        return self.write("docs/handbook/engine/core/guides/" + name, text)
+
     def test_all_page_types_source_metadata_and_authored_content(self):
         planned, counts = self.generator.plan(self.root)
         self.assertEqual(counts["header_pages"], 1)
-        wiki = planned[self.root / "docs/api/widgets/widget.md"]
+        guide = planned[self.root / "docs/handbook/engine/widgets/guides/widget.md"]
         for sentence in ("Keep this exact purpose", "Keep this exact example", "Keep this exact lifetime warning"):
-            self.assertIn(sentence, wiki)
+            self.assertIn(sentence, guide)
         for section in ("## Syntax", "## At a glance", "## Variables and Properties", "## Functions"):
-            self.assertIn(section, wiki)
-        self.assertIn('id="quick-example"', wiki)
-        self.assertIn('id="api-summary"', wiki)
+            self.assertIn(section, guide)
+        self.assertIn("\n# Widget\n<!-- doc-template:guide -->\n", guide)
+        self.assertIn('id="quick-example"', guide)
+        self.assertIn('id="api-summary"', guide)
+        self.assertIn("| `#include` | `conjure/widgets/widget.h` |", guide)
+        index = planned[self.root / "docs/handbook/engine/widgets/guides/index.md"]
+        self.assertIn("\n# Widget guides\n<!-- doc-template:guide-index -->\n", index)
         header = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
         self.assertIn("A widget with a stable identity.", html.unescape(re.sub(r"<[^>]*>", "", header)))
+        # The header page links the guide that names its include path.
+        self.assertIn("| C++ guides | [Widget](guides/widget.md) |", header)
         detail = planned[self.root / "docs/handbook/engine/widgets/widget/widget.md"]
+        self.assertIn("| C++ guides | [Widget](../guides/widget.md) |", detail)
         self.assertIn("`engine/src/widgets/widget.cpp`", detail)
         self.assertIn("#### `valid` {#function-valid}", detail)
         self.assertIn("nodiscard", detail)
@@ -127,18 +142,44 @@ namespace conjure::widgets {
         self.assertIn("python tools/build.py --test -L widgets", module)
 
     def test_trails_open_each_page_and_name_only_the_pages_above_it(self):
+        self.write("docs/api/glossary.md", "# Glossary\n\nTerms.\n")
+        self.write("docs/api/scripting/index.md", "# Scripting\n\nScripts.\n")
+        self.write("docs/api/scripting/players.md", "# Players\n\nPlayers.\n")
         planned, _ = self.generator.plan(self.root)
         # A set's home page has no trail: its trail would only name the page itself.
         for home in ("docs/api/index.md", "docs/handbook/index.md"):
             self.assertTrue(planned[self.root / home].startswith("# "), home)
-        wiki = planned[self.root / "docs/api/widgets/widget.md"]
-        self.assertTrue(wiki.startswith("[Create with Conjure](../index.md) → [Widgets](index.md)\n\n# Widget\n"),
-                        wiki[:120])
-        index = planned[self.root / "docs/api/widgets/index.md"]
-        self.assertTrue(index.startswith("[Create with Conjure](../index.md)\n\n# Widgets\n"), index[:80])
-        # The facts table precedes the purpose, and its handbook row is named after the page it opens.
-        handbook_row = "| Handbook ↗ | [Widgets](../../handbook/engine/widgets.md) |"
-        self.assertLess(wiki.index(handbook_row), wiki.index("Keep this exact purpose"))
+        guide = planned[self.root / "docs/handbook/engine/widgets/guides/widget.md"]
+        self.assertTrue(guide.startswith("[Engine](../../../engine.md) → [Widgets](../../widgets.md) → "
+                                         "[Widget guides](index.md)\n\n# Widget\n"), guide[:160])
+        index = planned[self.root / "docs/handbook/engine/widgets/guides/index.md"]
+        self.assertTrue(index.startswith("[Engine](../../../engine.md) → [Widgets](../../widgets.md)\n\n"
+                                         "# Widget guides\n"), index[:120])
+        # Create with Conjure pages are chapters with a trail from the set's home page.
+        for name, trail in (("glossary.md", "[Create with Conjure](index.md)\n\n# Glossary\n"),
+                            ("scripting/index.md", "[Create with Conjure](../index.md)\n\n# Scripting\n"),
+                            ("scripting/players.md", "[Create with Conjure](../index.md) → [Scripting](index.md)"
+                                                     "\n\n# Players\n")):
+            with self.subTest(page=name):
+                page = planned[self.root / "docs/api" / name]
+                self.assertTrue(page.startswith(trail + "<!-- doc-template:chapter -->\n"), page[:120])
+        # The facts table precedes the purpose, and its overview row is named after the page it opens.
+        overview_row = "| Overview | [Widgets](../../widgets.md) |"
+        self.assertLess(guide.index(overview_row), guide.index("Keep this exact purpose"))
+
+    def test_header_and_type_pages_link_only_guides_that_name_their_header(self):
+        guide = self.root / "docs/handbook/engine/widgets/guides/widget.md"
+        guide.write_text(guide.read_text(encoding="utf-8").replace("`conjure/widgets/widget.h`", "the header"),
+                         encoding="utf-8")
+        # Another module's guide names the header, which does not make it a guide of the header's module.
+        self.write_core_guide("elsewhere.md", "# Elsewhere\n\n`conjure/widgets/widget.h`\n")
+        planned, _ = self.generator.plan(self.root)
+        for name in ("widget.md", "widget/widget.md"):
+            with self.subTest(page=name):
+                page = planned[self.root / "docs/handbook/engine/widgets" / name]
+                self.assertIn("| C++ guides | N/A |", page)
+                self.assertNotIn("Public API", page)
+                self.assertNotIn("elsewhere.md", page)
 
     def test_regeneration_is_byte_for_byte_repeatable(self):
         first, _ = self.generator.plan(self.root)
@@ -240,7 +281,7 @@ namespace conjure::widgets {
         # Regeneration never rewrites an author's sentence: a removal can leave it broken ("cannot take ( and"), and
         # nothing would report it afterwards. The citation stays, and the policy check reports the line instead.
         sentence = "The subsystem (wave 4) owns components (09_cross_area_resolutions.md R7).  \nNext line."
-        topic = self.root / "docs/api/widgets/widget.md"
+        topic = self.root / "docs/handbook/engine/widgets/guides/widget.md"
         topic.write_text(topic.read_text(encoding="utf-8") + "\n" + sentence + "\n", encoding="utf-8")
         planned, _ = self.generator.plan(self.root)
         page = planned[topic]
@@ -262,49 +303,52 @@ namespace conjure::widgets {
         with patch.object(docs_engineering, "plan", side_effect=record):
             yield received
 
-    def test_api_references_and_metadata_answer_the_same_from_the_module_folder(self):
-        self.write("docs/api/widgets/usage.md", "# Widget usage\n\nInclude `conjure/widgets/widget.h`.\n")
-        self.write("docs/api/widgets/other.md", "# Other\n\nNo include here.\n")
-        self.write("docs/api/core/elsewhere.md", "# Elsewhere\n\n`conjure/widgets/widget.h`\n")
+    def test_api_references_and_metadata_answer_the_same_from_the_guides_folder(self):
+        self.write("docs/handbook/engine/widgets/guides/usage.md",
+                   "# Widget usage\n\nInclude `conjure/widgets/widget.h`.\n")
+        self.write("docs/handbook/engine/widgets/guides/other.md", "# Other\n\nNo include here.\n")
+        self.write_core_guide("elsewhere.md", "# Elsewhere\n\n`conjure/widgets/widget.h`\n")
+        self.write("docs/api/widgets/old.md", "# Old\n\n`conjure/widgets/widget.h`\n")
         import docs_engineering  # importable once load_generator has put tools/ on the path
 
         with self.received_originals() as originals:
             self.generator.plan(self.root)
-        folders = docs_engineering.api_folders(self.root, originals)
-        widgets = folders[self.root / "docs/api/widgets"]
+        guides = self.generator.create_doc.guides_dir(self.root / "docs", "widgets")
+        folders = docs_engineering.guide_folders(self.root, originals)
+        widgets = folders[guides]
         self.assertEqual(len(widgets), 4)
         header = self.root / "engine/include/conjure/widgets/widget.h"
         page = self.root / "docs/handbook/engine/widgets/widget.md"
         references = self.generator.api_references(page, header, self.root, originals)
-        self.assertEqual(references, ["[Widget usage](../../../api/widgets/usage.md)",
-                                      "[Widget](../../../api/widgets/widget.md)"])
+        self.assertEqual(references, ["[Widget usage](guides/usage.md)", "[Widget](guides/widget.md)"])
         self.assertEqual(self.generator.api_references(page, header, self.root, widgets), references)
         self.assertEqual(self.generator.api_references(page, header, self.root, {}), [])
-        wiki = self.root / "docs/api/widgets/widget.md"
-        values = self.generator.metadata(self.root, wiki, "Widget", "widgets", originals)
-        self.assertEqual(values["api_link"], "[Relevant API reference](index.md)")
-        self.assertEqual(self.generator.metadata(self.root, wiki, "Widget", "widgets", widgets), values)
+        guide = guides / "widget.md"
+        values = self.generator.metadata(self.root, guide, "Widget", "widgets", originals)
+        self.assertEqual(values["api_link"], "[Relevant C++ guide](index.md)")
+        self.assertEqual(self.generator.metadata(self.root, guide, "Widget", "widgets", widgets), values)
 
-    def test_regression_code_sweep_ft8_wiki_pages_read_only_their_api_folder(self):
-        self.write("docs/api/core/elsewhere.md", "# Elsewhere\n\nCore topic.\n")
-        self.write("docs/api/notes.md", "# Notes\n\nTop-level topic.\n")
+    def test_regression_code_sweep_ft8_guides_read_only_their_own_folder(self):
+        self.write_core_guide("elsewhere.md", "# Elsewhere\n\nCore guide.\n")
+        self.write("docs/handbook/engine/widgets/guides/deep/nested.md", "# Nested\n\nNot a guide.\n")
+        self.write("docs/api/notes.md", "# Notes\n\nA Create with Conjure page.\n")
         rendered = []
-        render = self.generator.render_wiki
+        render = self.generator.render_guide
 
         def record(root, page, text, originals):
             result = render(root, page, text, originals)
             rendered.append((page, text, sorted(originals), result))
             return result
 
-        with patch.object(self.generator, "render_wiki", side_effect=record), self.received_originals() as everything:
+        with patch.object(self.generator, "render_guide", side_effect=record), self.received_originals() as everything:
             self.generator.plan(self.root)
-        api = self.root / "docs/api"
-        self.assertEqual(sorted(page for page, _, _, _ in rendered), sorted(page for page in everything
-                                                                             if page.is_relative_to(api)))
+        handbook = self.root / "docs/handbook"
+        self.assertEqual(sorted(page for page, _, _, _ in rendered),
+                         [handbook / "engine/core/guides/elsewhere.md", handbook / "engine/widgets/guides/index.md",
+                          handbook / "engine/widgets/guides/widget.md"])
         for page, text, pages, result in rendered:
-            with self.subTest(page=page.relative_to(api).as_posix()):
-                folder = api / page.relative_to(api).parts[0]
-                self.assertEqual(pages, sorted(path for path in everything if path.is_relative_to(folder)))
+            with self.subTest(page=page.relative_to(handbook).as_posix()):
+                self.assertEqual(pages, sorted(path for path in everything if path.parent == page.parent))
                 self.assertEqual(result, render(self.root, page, text, everything))
 
     def test_check_mode_does_not_write_and_becomes_clean(self):
@@ -315,7 +359,7 @@ namespace conjure::widgets {
             self.assertEqual(self.generator.main(["--check"]), 0)
 
     def test_frontmatter_and_literal_headings_are_preserved(self):
-        path = self.root / "docs/api/widgets/widget.md"
+        path = self.root / "docs/handbook/engine/widgets/guides/widget.md"
         text = path.read_text(encoding="utf-8")
         text = "---\ntitle: Custom\n---\n" + text + "\n```markdown\n## Literal heading\n```\n"
         path.write_text(text, encoding="utf-8")

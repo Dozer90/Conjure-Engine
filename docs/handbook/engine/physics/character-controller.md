@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/character_controller.h` |
-| API ↗ | [Bodies, colliders and characters](../../../api/physics/bodies-and-colliders.md), [Physics](../../../api/physics/index.md) |
+| C++ guides | [Bodies, colliders and characters](guides/bodies-and-colliders.md), [Physics](guides/index.md) |
 
 <p>&quot;<code>conjure.physics.<a href="character-controller/character-controller.html">character_controller</a></code>&quot;: a capsule of the given radius and total height whose feet sit at the entity origin. 68 bytes (entity fields are 4-aligned, reflection rule).</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/vfs/mount_table.h` |
-| API ↗ | [Files and the virtual file system](../../../../api/core/files.md) |
+| C++ guides | [Files and the virtual file system](../guides/files.md) |
 
 <p>Declarations for <code><a href="mount-table/vfs-mount-table.html">mount_table</a>.h</code>.</p>
 

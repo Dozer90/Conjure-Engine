@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/bindings/bindings.h` |
-| API ↗ | [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
+| C++ guides | [Scripting from C#: the bindings](guides/index.md), [The native table](guides/native-table.md) |
 
 <p>Umbrella header of the bindings module.</p>
 

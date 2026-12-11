@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_database.h` |
-| API ↗ | [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md) |
+| C++ guides | [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md) |
 
 <p>The project&#x27;s sources, their identities and their cooked state.</p>
 

@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::platform` |
 | Include File Path | `engine/include/conjure/platform/null_backend.h` |
 | Source File Path | `engine/src/platform/null_backend.cpp` |
-| API ↗ | [Input](../../../../api/platform/input.md), [Windows and events](../../../../api/platform/windows-and-events.md) |
+| C++ guides | [Input](../guides/input.md), [Windows and events](../guides/windows-and-events.md) |
 
 ## Syntax
 

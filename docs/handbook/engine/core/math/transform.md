@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/transform.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>Position, rotation and scale (TRS). Right-handed, Y up, -Z forward. Trivially copyable and exactly 10 floats (position xyz, rotation xyzw, scale xyz) so the C# side mirrors it. A TRS cannot represent shear, so composing or inverting transforms with non-uniform scale under rotation is an approximation; the documented behaviours below say exactly which identities hold.</p>
 

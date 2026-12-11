@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_extension_desc.h` |
-| API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md) |
+| C++ guides | [Cooking, caches and packs](guides/cooking-and-packs.md) |
 
 <p>Trivially copyable extension records a plugin module registers. The engine&#x27;s <code>assets_module_consumer</code> calls the factories and forwards the results to <code>register_importer</code> / <code>register_type</code> on attach.</p>
 

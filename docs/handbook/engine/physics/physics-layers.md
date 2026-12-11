@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/physics_layers.h` |
-| API ↗ | [Bodies, colliders and characters](../../../api/physics/bodies-and-colliders.md), [Physics](../../../api/physics/index.md) |
+| C++ guides | [Bodies, colliders and characters](guides/bodies-and-colliders.md), [Physics](guides/index.md) |
 
 <p>Physics layers: up to 32 named layers with a symmetric collision matrix, authored in <code>project.json</code> under <code>extensions.physics_layers</code>. Layer indices are positions in the &quot;names&quot; array; a <code><a href="physics-layers/physics-layer-mask.html">physics_layer_mask</a></code> is a <code><a href="../core/types.html#symbol-u32">u32</a></code> bit set over those indices (bit i = layer i).</p>
 

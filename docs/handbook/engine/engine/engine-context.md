@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/engine_context.h` |
-| API ↗ | [Engine: the application and the frame](../../../api/engine/index.md), [Running the engine](../../../api/engine/running-the-engine.md) |
+| C++ guides | [Engine: the application and the frame](guides/index.md), [Running the engine](guides/running-the-engine.md) |
 
 <p>The non-owning service table: what layers, subsystems, plugins and bindings reach the engine through. A <code>null</code> pointer means &quot;compiled out or disabled by configuration&quot; and every consumer must early-out on it. Pointers are stable from <code>application::initialise()</code> to <code>shutdown()</code>. Every engine and module type is forward-declared; the members whose type lives in a namespace of the same name are spelled with the conjure:: prefix because the member name would otherwise change the meaning of the namespace name inside the struct. The struct is a module service (<code><a href="engine-context.html#symbol-engine-context-conjure-module-service">CONJURE_MODULE_SERVICE</a></code>): a module entry reaches it with <code>context.require_service&lt;<a href="engine-context/engine-context.html">engine::engine_context</a>&gt;()</code>. That macro is the one include this header pays for (conjure/modules/module_service.h, which brings core/containers/flat_map.h and core/hash.h) and the reason <code>conjure::modules</code> is a public dependency; the remaining engine and module types use forward declarations only.</p>
 

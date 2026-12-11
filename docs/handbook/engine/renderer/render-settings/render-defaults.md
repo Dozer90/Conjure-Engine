@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::renderer` |
 | Include File Path | `engine/include/conjure/renderer/render_settings.h` |
 | Source File Path | `engine/src/renderer/render_settings.cpp` |
-| API ↗ | [Rendering](../../../../api/renderer/index.md), [Rendering a frame](../../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](../guides/index.md), [Rendering a frame](../guides/rendering-a-frame.md) |
 
 ## Syntax
 

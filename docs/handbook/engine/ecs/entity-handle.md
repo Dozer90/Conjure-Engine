@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/entity_handle.h` |
-| API ↗ | [Entities and components](../../../api/ecs/entities-and-components.md) |
+| C++ guides | [Entities and components](guides/entities-and-components.md) |
 
 <p>An entity plus its world. Every call re-validates the entity.</p>
 

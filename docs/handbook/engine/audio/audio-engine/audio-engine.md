@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::audio` |
 | Include File Path | `engine/include/conjure/audio/audio_engine.h` |
 | Source File Path | `engine/src/audio/audio_engine.cpp` |
-| API ↗ | [Clips and decoding](../../../../api/audio/clips-and-decoding.md), [Audio](../../../../api/audio/index.md), [Playing sounds](../../../../api/audio/playing-sounds.md) |
+| C++ guides | [Clips and decoding](../guides/clips-and-decoding.md), [Audio](../guides/index.md), [Playing sounds](../guides/playing-sounds.md) |
 
 ## Syntax
 

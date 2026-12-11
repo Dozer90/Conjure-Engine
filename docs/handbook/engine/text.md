@@ -166,7 +166,7 @@ conjure::core::result<conjure::text::opentype_font> read_checked_font(std::vecto
 ### Related
 
 - README: `engine/src/text/README.md`
-- 📘 API: [Text](../../api/text/index.md)
+- C++ guide: [Text](text/guides/index.md)
 - 🛠 Handbook: [UI module](ui.md), [Editor Architecture](../editor/editor.md)
 <!-- doc-content:breakdown:end -->
 

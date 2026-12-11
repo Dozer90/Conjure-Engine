@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/engine_config.h` |
-| API ↗ | [Engine: the application and the frame](../../../api/engine/index.md), [Running the engine](../../../api/engine/running-the-engine.md) |
+| C++ guides | [Engine: the application and the frame](guides/index.md), [Running the engine](guides/running-the-engine.md) |
 
 <p>The engine configuration: plain section structs with camelCase fields merged from <code>defaults()</code>, <code>project.json</code> and the command line by <code>application_desc::from_command_line</code> and validated once. <code>headless_defaults()</code> is what every test and server starts from: <code>null</code> platform / rhi / audio backends, rendering off, a forced frame delta.</p>
 
@@ -173,7 +173,7 @@ size. The device's own limit is checked later: `renderer_subsystem` compares eac
 `rhi::device_capabilities::maxTextureDimension2d` before it creates the target, and a larger side fails startup with
 `RENDERER_INIT_FAILED`. `preferSoftwareAdapter` and the three off-screen fields have no `project.json` key;
 `preferSoftwareAdapter` also comes from `--software-adapter`. The user-facing walkthrough is
-[Rendering without a window](../../../api/engine/running-the-engine.md#rendering-without-a-window).
+[Rendering without a window](guides/running-the-engine.md#rendering-without-a-window).
 <!-- doc-content:notes:end -->
 
 <!-- doc-content:threading:start -->

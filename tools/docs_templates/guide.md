@@ -6,7 +6,7 @@ $breadcrumbs
 | Name | $name |
 | Module | $module |
 | `#include` | `$include_path` |
-| Handbook ↗ | $handbook_link |
+| Overview | $handbook_link |
 
 $purpose
 

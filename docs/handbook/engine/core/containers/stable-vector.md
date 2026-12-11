@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/stable_vector.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p><code><a href="stable-vector/stable-vector.html">stable_vector</a></code>: a growable sequence whose elements never move.</p>
 

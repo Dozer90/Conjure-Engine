@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/log_category.h` |
-| API ↗ | [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [Engine: the application and the frame](guides/index.md) |
 
 <p>The engine module&#x27;s log category (&quot;engine&quot;), defined in engine/src/engine/log_category.cpp. Startup and shutdown steps, frame-loop warnings (dropped fixed time, frame arena overflow, render failures) and the export pipeline log through it.</p>
 

@@ -471,7 +471,7 @@ acquire or present without losing the device (`test_renderer_failures.cpp`).
 
 ### Related
 
-- 📘 API: [Rendering](../../api/renderer/index.md)
+- C++ guide: [Rendering](renderer/guides/index.md)
 - 🛠 Handbook: [RHI module](rhi.md), [Assets module](assets.md), [Building and Configuration](../development/building-and-configuration.md)
 <!-- doc-content:breakdown:end -->
 

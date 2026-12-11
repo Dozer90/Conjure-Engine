@@ -19,4 +19,4 @@
 // the kit. Widgets and panels are drawn through the kit's tokens, painter and widget_scope, never with ImGui's stock
 // widgets, so every panel looks like the approved editor in every theme.
 //
-// The public API page is docs/api/editor/widget-kit.md.
+// The C++ guide is docs/handbook/editor/editor/guides/widget-kit.md.

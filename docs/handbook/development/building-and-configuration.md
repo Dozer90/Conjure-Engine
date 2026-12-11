@@ -260,7 +260,7 @@ engine looks by default); the list holds the RHI fullscreen-triangle pair and ev
 `test_shader_asset` fails when they disagree, see [Renderer module](../engine/renderer.md#1-shape-of-the-module)), and
 `conjure_renderer` and the test executables that render (rhi, renderer, engine, editor, integration, benchmarks) depend
 on it. Compiler lookup, depfiles and the index format are in [RHI module](../engine/rhi.md#5-shader-pipeline); the
-user-facing side is 📘 API: [Shaders](../../api/rhi/shaders.md).
+user-facing side is C++ guide: [Shaders](../engine/rhi/guides/shaders.md).
 
 <a id="5-warnings-as-errors"></a>
 

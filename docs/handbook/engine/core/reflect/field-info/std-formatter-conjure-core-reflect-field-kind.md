@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/core/reflect/field_info.h` |
 | Source File Path | `engine/src/core/reflect/field_info.cpp` |
-| API ↗ | [Reflection](../../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../../guides/reflection.md) |
 
 ## Syntax
 

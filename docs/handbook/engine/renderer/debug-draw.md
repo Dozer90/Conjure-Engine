@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/debug_draw.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Rendering a frame](../../../api/renderer/rendering-a-frame.md) |
+| C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
 <p>The engine-owned facade: immediate shapes and text (drawn for one frame) and timed shapes and text (kept for <code>durationSeconds</code>). Thread-safe; <code>append_to()</code> and <code>tick()</code> run on the main thread each frame. Immediate shapes are written straight into the frame list under the mutex; only timed shapes build a buffer of their own (outside the lock). Text is kept as text in two <code><a href="../core/types.html#symbol-byte">byte</a></code> arenas (this frame&#x27;s and the timed one) that keep their capacity, so a steady frame allocates nothing once they have grown, and <code>append_to</code> expands it into lines against the view it is given.</p>
 

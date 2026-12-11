@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/clock.h` |
-| API ↗ | [Time, events and random](../../../api/core/time-and-events.md) |
+| C++ guides | [Time, events and random](guides/time-and-events.md) |
 
 <p>A monotonic time source measured in seconds. The epoch is implementation defined: only differences between two readings of the same <code><a href="clock/clock.html">clock</a></code> are meaningful.</p>
 

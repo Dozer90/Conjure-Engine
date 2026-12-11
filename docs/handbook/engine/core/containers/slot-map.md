@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/slot_map.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p>Dense storage addressed by generational keys. Insertion returns a key that stays valid until that element is erased; afterwards <code>find()</code> returns <code>nullptr</code> for it, even when the slot has been reused. Not thread-safe; concurrent const access is fine. T must be move-constructible and move-assignable (swap-remove). Pointers returned by <code>find()</code> and references and iterators obtained during iteration are invalidated by insert, emplace, erase, clear and reserve. A moved-from map is empty (no slots) and reusable.</p>
 

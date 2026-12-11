@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::renderer` |
 | Include File Path | `engine/include/conjure/renderer/texture_asset.h` |
 | Source File Path | `engine/src/renderer/assets/texture_asset.cpp` |
-| API ↗ | [Rendering](../../../../api/renderer/index.md), [JPEG XL images](../../../../api/renderer/jpeg-xl.md), [Renderer assets](../../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](../guides/index.md), [JPEG XL images](../guides/jpeg-xl.md), [Renderer assets](../guides/renderer-assets.md) |
 
 ## Syntax
 

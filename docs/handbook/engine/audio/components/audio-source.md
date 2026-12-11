@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::audio` |
 | Include File Path | `engine/include/conjure/audio/components.h` |
 | Source File Path | `engine/src/audio/components.cpp` |
-| API ↗ | [Audio](../../../../api/audio/index.md) |
+| C++ guides | [Audio](../guides/index.md) |
 
 ## Syntax
 

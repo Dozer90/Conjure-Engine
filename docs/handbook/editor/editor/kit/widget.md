@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/widget.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The widget authoring API, used by the kit&#x27;s own widgets and by modules alike. Every widget has four parts: a props struct, a pure measure, a draw through a <code><a href="widget/kit-widget-scope.html">widget_scope</a></code>, and a free function that ties them together.</p>
 

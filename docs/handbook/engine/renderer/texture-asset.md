@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/texture_asset.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [JPEG XL images](../../../api/renderer/jpeg-xl.md), [Renderer assets](../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](guides/index.md), [JPEG XL images](guides/jpeg-xl.md), [Renderer assets](guides/renderer-assets.md) |
 
 <p>The CPU texture asset. Mips are generated on the CPU at import (box filter, sRGB-aware) and stored in the .ctex blob, so the GPU path is upload-only. Decoding goes through libjxl (JPEG XL) or <code>stb_image</code> (<code>PNG</code>, JPEG, TGA, BMP) in engine/src, chosen by the file&#x27;s signature; the public API only sees bytes.</p>
 

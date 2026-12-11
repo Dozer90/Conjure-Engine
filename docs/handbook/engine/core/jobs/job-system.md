@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/jobs/job_system.h` |
-| API ↗ | [Jobs and threading](../../../../api/core/jobs.md) |
+| C++ guides | [Jobs and threading](../guides/jobs.md) |
 
 <p>Declarations for <code><a href="job-system/jobs-job-system.html">job_system</a>.h</code>.</p>
 

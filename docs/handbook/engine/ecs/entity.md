@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/entity.h` |
-| API ↗ | [Entities and components](../../../api/ecs/entities-and-components.md) |
+| C++ guides | [Entities and components](guides/entities-and-components.md) |
 
 <p>Handle of one <code><a href="entity/entity.html">entity</a></code>: record index plus generation. Trivially copyable, 8 bytes, mirrored by the C# Entity struct through <code>to_u64()</code>/from_u64(). Alignment is 4 ({<code><a href="../core/types.html#symbol-u32">u32</a></code>, <code><a href="../core/types.html#symbol-u32">u32</a></code>}); <code>core::reflect</code> caps a handle field&#x27;s expected alignment at the owning type&#x27;s alignment, so a reflected component may place <code><a href="entity/entity.html">entity</a></code> fields at any 4-byte aligned offset without <code>alignas(8)</code>.</p>
 

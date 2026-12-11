@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/editor_error.h` |
-| API ↗ | [The AI control protocol](../../../api/editor/ai-protocol.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [The AI control protocol](guides/ai-protocol.md), [The editor](guides/index.md) |
 
 <p>The editor error category. The protocol&#x27;s stable error strings and the editor&#x27;s own <code><a href="../../engine/core/error/error.html">core::error</a></code> codes are one enumeration: a handler returns <code>core::make_error(code, message)</code> and the dispatcher writes <code>to_string(code)</code> into the response. Errors of other modules (ecs, scene, assets, core) that reach a response are mapped through <code>classify_error()</code>.</p>
 

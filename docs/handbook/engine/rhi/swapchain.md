@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/rhi/swapchain.h` |
-| API ↗ | [Devices and swapchains](../../../api/rhi/devices-and-swapchains.md) |
+| C++ guides | [Devices and swapchains](guides/devices-and-swapchains.md) |
 
 <p>The <code><a href="swapchain/swapchain.html">swapchain</a></code>. Back buffers are NVRHI textures wrapped around the API&#x27;s buffers (createHandleForNativeTexture), in the Present state with keepInitialState, so the renderer&#x27;s framebuffer cache and automatic barriers treat them like any other target.</p>
 

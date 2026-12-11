@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/log_category.h` |
-| API ↗ | [Text](../../../api/text/index.md) |
+| C++ guides | [Text](guides/index.md) |
 
 <p>Declarations for <code><a href="../core/log/log-category.html">log_category</a>.h</code>.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/kit_context.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The kit context: what every kit widget draws with. It owns the tokens of the shown theme, the typography of the ten type roles, the icon registry with its mesh cache, the one edit session text fields share and the frame record. <code><a href="../ui/editor-layer/ui-editor-layer.html">editor_layer</a></code> owns one and makes it current while it draws (<code>set_current</code>, <code><a href="kit-context/kit-current-kit-scope.html">current_kit_scope</a></code>); modules reach the same one through the shared library.</p>
 

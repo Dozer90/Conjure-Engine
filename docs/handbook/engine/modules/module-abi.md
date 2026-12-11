@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_abi.h` |
-| API ↗ | [Loading and managing modules](../../../api/modules/loading-and-managing.md) |
+| C++ guides | [Loading and managing modules](guides/loading-and-managing.md) |
 
 <p>The C front door of a shared module.</p>
 

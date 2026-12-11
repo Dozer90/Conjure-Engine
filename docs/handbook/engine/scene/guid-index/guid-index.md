@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::scene` |
 | Include File Path | `engine/include/conjure/scene/guid_index.h` |
 | Source File Path | `engine/src/scene/guid_index.cpp` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../../api/scene/index.md), [Scenes and the hierarchy](../../../../api/scene/scenes-and-hierarchy.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](../guides/index.md), [Scenes and the hierarchy](../guides/scenes-and-hierarchy.md) |
 
 ## Syntax
 

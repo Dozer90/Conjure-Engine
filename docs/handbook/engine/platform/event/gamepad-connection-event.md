@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::platform` |
 | Include File Path | `engine/include/conjure/platform/event.h` |
 | Source File Path | `engine/src/platform/event.cpp` |
-| API ↗ | [Windows and events](../../../../api/platform/windows-and-events.md) |
+| C++ guides | [Windows and events](../guides/windows-and-events.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/rhi/null_device_stats.h` |
-| API ↗ | [Devices and swapchains](../../../api/rhi/devices-and-swapchains.md) |
+| C++ guides | [Devices and swapchains](guides/devices-and-swapchains.md) |
 
 <p>What the <code>null</code> backend recorded. Resources are counted when they are created, command-list work when it is recorded, submissions when executeCommandLists runs, and debug markers keep their names in recording order so renderer tests can assert on the pass stream. Read a snapshot with <code>device::null_stats()</code>.</p>
 

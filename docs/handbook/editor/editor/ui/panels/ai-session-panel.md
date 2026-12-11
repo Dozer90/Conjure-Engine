@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/panels/ai_session_panel.h` |
-| API ↗ | [The editor](../../../../../api/editor/index.md), [The workspace UI](../../../../../api/editor/workspace-ui.md) |
+| C++ guides | [The editor](../../guides/index.md), [The workspace UI](../../guides/workspace-ui.md) |
 
 <p>The AI session panel, drawn with the widget kit alone: an in-process agent session through the protocol server&#x27;s loopback transport, for trying the protocol from inside the editor.</p>
 

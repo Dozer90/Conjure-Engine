@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/event.h` |
-| API ↗ | [Windows and events](../../../api/platform/windows-and-events.md) |
+| C++ guides | [Windows and events](guides/windows-and-events.md) |
 
 <p>The event stream a window produces once per frame. Every alternative is a trivially copyable struct; the one payload with external data (<code><a href="event/drop-files-event.html">drop_files_event</a></code>) points into a window-owned buffer that stays valid until the next <code>pump_events()</code>. <code><a href="event.html#symbol-input-event">input_event</a></code> lists the alternatives <code>input::apply</code> consumes; event adds the window-level ones. Both list the input alternatives first and in the same order, so the conversions below are index remaps.</p>
 

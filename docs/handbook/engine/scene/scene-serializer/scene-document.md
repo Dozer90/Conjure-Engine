@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::scene` |
 | Include File Path | `engine/include/conjure/scene/scene_serializer.h` |
 | Source File Path | `engine/src/scene/scene_serializer.cpp` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../../api/scene/index.md), [Scene files, prefabs and snapshots](../../../../api/scene/scene-files-and-prefabs.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](../guides/index.md), [Scene files, prefabs and snapshots](../guides/scene-files-and-prefabs.md) |
 
 ## Syntax
 

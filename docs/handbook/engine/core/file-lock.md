@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/file_lock.h` |
-| API ↗ | [Processes, libraries and images](../../../api/core/system.md) |
+| C++ guides | [Processes, libraries and images](guides/system.md) |
 
 <p>An exclusive cross-process lock on one file. Move-only; destroying a held lock releases it. Threading: one object belongs to one thread at a time; distinct objects may be used from any thread.</p>
 

@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/game_screen.h` |
 | Source File Path | N/A |
-| API ↗ | [Engine: the application and the frame](../../../../api/engine/index.md) |
+| C++ guides | [Engine: the application and the frame](../guides/index.md) |
 
 ## Syntax
 

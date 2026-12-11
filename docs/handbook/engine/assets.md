@@ -392,9 +392,9 @@ scenario yet).
 ### Related
 
 - README: `engine/src/assets/README.md`
-- 📘 API: [Assets](../../api/assets/index.md), [Referencing and loading](../../api/assets/referencing-and-loading.md),
-  [Database, importers and hot reload](../../api/assets/database-and-import.md),
-  [Cooking, caches and packs](../../api/assets/cooking-and-packs.md)
+- C++ guide: [Assets](assets/guides/index.md), [Referencing and loading](assets/guides/referencing-and-loading.md),
+  [Database, importers and hot reload](assets/guides/database-and-import.md),
+  [Cooking, caches and packs](assets/guides/cooking-and-packs.md)
 - handbook: [Core module](core.md) (`stable_vector`, `flat_hash_map`, jobs, vfs, reflect),
   [Module system](../extensions/module-system.md) (extension records), Architecture,
   [Testing and Benchmarks](../development/testing-and-benchmarks.md)
@@ -431,7 +431,7 @@ here; everything goes through `core::jobs::job_system` (0 workers = inline, whic
 <!-- doc-content:extensions:start -->
 | Point | How |
 |---|---|
-| New asset type | `CONJURE_DECLARE_ASSET_TYPE` + a `typed_asset_loader` + `register_type(make_asset_type_desc<T>(...))`; see 📘 API: [Database, importers and hot reload](../../api/assets/database-and-import.md) |
+| New asset type | `CONJURE_DECLARE_ASSET_TYPE` + a `typed_asset_loader` + `register_type(make_asset_type_desc<T>(...))`; see C++ guide: [Database, importers and hot reload](assets/guides/database-and-import.md) |
 | New source format | an `asset_importer`; declare dependencies through `find_asset_by_path` / `sub_asset_id`, side files through `read_side_file` |
 | New blob provider | derive `asset_source` (`contains`, `type_of`, `find_by_path`, `read`; `read` must be thread-safe) and pass it to `swap_source` / `add_source` |
 | Native file watching | derive `file_watcher` (`add_root`, `snapshot`, `poll`); the controller only needs debounced changes |

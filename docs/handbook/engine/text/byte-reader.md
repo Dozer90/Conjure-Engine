@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/byte_reader.h` |
-| API ↗ | [Text](../../../api/text/index.md) |
+| C++ guides | [Text](guides/index.md) |
 
 <p>Big-endian reads from font data (moved from the editor kit&#x27;s text code). OpenType stores every number big-endian, and every offset in a font file is data a damaged or hostile file controls, so a read that would leave the bytes gives 0 instead of reading past them; <code>in_range()</code> tells a caller that must know whether a structure fits. Header-only; the OpenType reader, the font check and the kit&#x27;s GSUB reader share it.</p>
 

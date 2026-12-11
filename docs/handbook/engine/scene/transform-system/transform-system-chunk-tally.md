@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::scene` |
 | Include File Path | `engine/include/conjure/scene/transform_system.h` |
 | Source File Path | `engine/src/scene/transform_system.cpp` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../../api/scene/index.md), [Scenes and the hierarchy](../../../../api/scene/scenes-and-hierarchy.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](../guides/index.md), [Scenes and the hierarchy](../guides/scenes-and-hierarchy.md) |
 
 ## Syntax
 

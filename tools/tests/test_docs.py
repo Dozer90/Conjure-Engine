@@ -38,7 +38,6 @@ class DocumentationTests(unittest.TestCase):
         self.checker.DOCS = self.root / "docs"
         self.checker.API_DOCS = self.root / "docs/api"
         self.checker.HANDBOOK_DOCS = self.root / "docs/handbook"
-        self.checker.INCLUDE_ROOT = self.root / "engine/include/conjure"
         self.checker.MODULE_SRC_ROOT = self.root / "engine/src"
         self.write("docs/api/index.md", "# API\n")
         self.write("docs/handbook/index.md", "# Handbook\n")
@@ -62,7 +61,8 @@ class DocumentationTests(unittest.TestCase):
         pages.append(self.creator.create_page(self.args("module", "docs/handbook/engine/widgets.md")))
         pages.append(self.creator.create_page(self.args("header", "docs/handbook/engine/widgets/widget.md",
                                                         header="widget.h")))
-        pages.append(self.creator.create_page(self.args("wiki", "docs/api/widgets/widget.md", header="widget.h")))
+        pages.append(self.creator.create_page(self.args("guide", "docs/handbook/engine/widgets/guides/widget.md",
+                                                        header="widget.h")))
         self.assertEqual(self.checker.collect_problems(), [])
         for page in pages:
             text = page.read_text(encoding="utf-8")
@@ -71,11 +71,14 @@ class DocumentationTests(unittest.TestCase):
             self.assertNotIn("**Engineering handbook**", text)
         text = pages[-1].read_text(encoding="utf-8")
         self.assertIn("`conjure/widgets/widget.h`", text)
-        self.assertIn("../../handbook/engine/widgets/widget.md", text)
+        self.assertTrue(text.startswith("[Engine](../../../engine.md) → [Widget](../../widgets.md)\n\n# Widget\n"))
+        self.assertIn("| Overview | [Widget](../../widgets.md) |", text)
         text = pages[2].read_text(encoding="utf-8")
         self.assertIn("../../engine.md", text)
         self.assertIn("../widgets.md", text)
         self.assertIn("| File Path | `engine/include/conjure/widgets/widget.h` |", text)
+        # The header page was drafted before any guide, so it names none.
+        self.assertIn("| C++ guides | N/A |", text)
 
     def test_editor_scope_and_nested_header(self):
         self.write("editor/include/conjure/tools/area/handle.h", "#pragma once\n")
@@ -99,7 +102,61 @@ class DocumentationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.creator.create_page(self.args("module", path))
         with self.assertRaises(ValueError):
-            self.creator.create_page(self.args("wiki", "docs/api/widgets/unknown.md", header="missing.h"))
+            self.creator.create_page(self.args("guide", "docs/handbook/engine/widgets/guides/unknown.md",
+                                               header="missing.h"))
+        self.assertFalse((self.root / "docs/handbook/engine/widgets/guides/unknown.md").exists())
+
+    def test_guides_are_drafted_only_directly_in_their_modules_guides_folder(self):
+        for module, path in (("widgets", "docs/api/widgets/widget.md"),
+                             ("widgets", "docs/api/widget.md"),
+                             ("widgets", "docs/handbook/engine/widgets/widget-guide.md"),
+                             ("widgets", "docs/handbook/engine/widgets/guides/deep/widget.md"),
+                             ("widgets", "docs/handbook/engine/core/guides/widget.md"),
+                             ("widgets", "docs/handbook/editor/widgets/guides/widget.md"),
+                             ("widgets", "docs/handbook/engine/guides/widget.md"),
+                             ("editor", "docs/handbook/engine/editor/guides/widget.md")):
+            folder = "docs/handbook/" + ("editor/editor" if module == "editor" else "engine/widgets") + "/guides/"
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "directly under " + folder):
+                self.creator.create_page(self.args("guide", path, module=module, header="widget.h"))
+            self.assertFalse((self.root / path).exists())
+        with self.assertRaisesRegex(ValueError, "--header is required"):
+            self.creator.create_page(self.args("guide", "docs/handbook/engine/widgets/guides/widget.md"))
+
+    def test_guide_drafts_follow_their_module_and_link_its_guide_index(self):
+        self.write("docs/handbook/engine.md", "# Engine\n")
+        self.write("docs/handbook/engine/widgets.md", "# Widgets\n")
+        self.write("docs/handbook/engine/widgets/guides/index.md", "# Widget guides\n")
+        # A guide's scope follows its module, whatever --scope says.
+        guide = self.creator.create_page(self.args("guide", "docs/handbook/engine/widgets/guides/widget.md",
+                                                   scope="editor", header="widget.h"))
+        text = guide.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("[Engine](../../../engine.md) → [Widgets](../../widgets.md) → "
+                                        "[Widget guides](index.md)\n\n# Widget\n"), text[:160])
+        self.assertIn("| Overview | [Widgets](../../widgets.md) |", text)
+        # A header page drafted after the guide links it, preferring the guide named like the page.
+        header = self.creator.create_page(self.args("header", "docs/handbook/engine/widgets/widget.md",
+                                                    header="widget.h"))
+        self.assertIn("| C++ guides | [Relevant C++ guide](guides/widget.md) |", header.read_text(encoding="utf-8"))
+        problems = []
+        for page in (guide, header):
+            self.checker.check_page(page, problems)
+        self.assertEqual(problems, [])
+
+    def test_is_guide_names_only_pages_directly_in_a_modules_guides_folder(self):
+        docs = self.root / "docs"
+        self.assertEqual(self.creator.guides_dir(docs, "widgets"), docs / "handbook/engine/widgets/guides")
+        self.assertEqual(self.creator.guides_dir(docs, "editor"), docs / "handbook/editor/editor/guides")
+        for name in ("handbook/engine/widgets/guides/widget.md", "handbook/engine/widgets/guides/index.md",
+                     "handbook/editor/editor/guides/protocol.md"):
+            with self.subTest(name=name):
+                self.assertTrue(self.creator.is_guide(docs, docs / name))
+        for name in ("handbook/editor/widgets/guides/widget.md", "handbook/engine/editor/guides/protocol.md",
+                     "handbook/engine/widgets/guides/deep/widget.md", "handbook/engine/widgets/guides.md",
+                     "handbook/engine/widgets/widget.md", "handbook/engine/widgets/guide/widget.md",
+                     "handbook/engine/guides/widget.md", "handbook/guides/engine/widgets/widget.md",
+                     "api/widgets/guides/widget.md", "api/widgets/widget.md", "guides/engine/widgets/a.md"):
+            with self.subTest(name=name):
+                self.assertFalse(self.creator.is_guide(docs, docs / name))
 
     def test_command_dispatch_and_exit_codes(self):
         for action, suffix in (("check", ["-I", str(self.driver.ROOT / "tools/check_docs.py")]),

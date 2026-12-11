@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/editor_application.h` |
 | Source File Path | `engine/src/editor/core/editor_application.cpp` |
-| API ↗ | [The AI control protocol](../../../../api/editor/ai-protocol.md), [Headless mode and the command model](../../../../api/editor/headless-and-commands.md), [The editor](../../../../api/editor/index.md) |
+| C++ guides | [The AI control protocol](../guides/ai-protocol.md), [Headless mode and the command model](../guides/headless-and-commands.md), [The editor](../guides/index.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/script_class_registry.h` |
-| API ↗ | [Scripting](../../../api/scripting/index.md), [Scripts, components and the runtime](../../../api/scripting/scripts-and-components.md) |
+| C++ guides | [Scripting](guides/index.md), [Scripts, components and the runtime](guides/scripts-and-components.md) |
 
 <p>The native copy of the script class schema. Managed reports every ScriptBehaviour subclass and its serialised fields through <code>script_register_class</code>/field into the staging half while an assembly loads; <code>commit_staging()</code> swaps it in once the load succeeded, so a failed load never disturbs the active schema the inspector and the blob codecs read.</p>
 

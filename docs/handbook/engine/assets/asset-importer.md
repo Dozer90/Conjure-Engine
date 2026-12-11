@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_importer.h` |
-| API ↗ | [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md) |
+| C++ guides | [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md) |
 
 <p>Converts source bytes into cooked payloads. Called on worker threads; must be deterministic (no clocks, no hash-map iteration order in the output) and touch no state beyond the context.</p>
 

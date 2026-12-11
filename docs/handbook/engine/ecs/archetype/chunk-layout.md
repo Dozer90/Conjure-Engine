@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/archetype.h` |
 | Source File Path | `engine/src/ecs/archetype.cpp` |
-| API ↗ | [Archives and serialisation](../../../../api/ecs/archives-and-serialization.md) |
+| C++ guides | [Archives and serialisation](../guides/archives-and-serialization.md) |
 
 ## Syntax
 

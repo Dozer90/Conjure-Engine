@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/audio_error.h` |
-| API ↗ | [Audio](../../../api/audio/index.md) |
+| C++ guides | [Audio](guides/index.md) |
 
 <p>Error codes of the audio module. Built with the generic <code>core::make_error(audio_error::X, detail)</code> and bound to the category &quot;audio&quot; below.</p>
 

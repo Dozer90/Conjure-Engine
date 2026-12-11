@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/rhi/rhi_error.h` |
-| API ↗ | [Devices and swapchains](../../../api/rhi/devices-and-swapchains.md), [Graphics device layer (RHI)](../../../api/rhi/index.md) |
+| C++ guides | [Devices and swapchains](guides/devices-and-swapchains.md), [Graphics device layer (RHI)](guides/index.md) |
 
 <p>Errors of the rhi module.</p>
 

@@ -72,12 +72,12 @@ conjure::scene conjure::assets PRIVATE_DEPS conjure::thirdparty::jolt conjure::t
 `CONJURE_WITH_PHYSICS` and the presence of the three engine targets. No Jolt or cgltf symbol reaches a public
 header.
 
-| Header | Main types | 📘 Wiki page |
+| Header | Main types | C++ guide |
 |---|---|---|
-| `components.h`, `character_controller.h` | `rigid_body`, the five colliders, `physics_material`, `character_controller`, the enumerations | [Bodies, colliders and characters](../../api/physics/bodies-and-colliders.md) |
+| `components.h`, `character_controller.h` | `rigid_body`, the five colliders, `physics_material`, `character_controller`, the enumerations | [Bodies, colliders and characters](physics/guides/bodies-and-colliders.md) |
 | `physics_layers.h` | `physics_layer_mask`, `physics_layer_table` | same |
 | `collision_mesh_asset.h`, `register.h` | `collision_mesh_asset`; `register_components`, `register_systems`, `register_asset_types` | same |
-| `physics_world.h`, `physics_settings.h` | `physics_world`, `physics_stats`; `physics_settings` | [The physics world and queries](../../api/physics/physics-world-and-queries.md) |
+| `physics_world.h`, `physics_settings.h` | `physics_world`, `physics_stats`; `physics_settings` | [The physics world and queries](physics/guides/physics-world-and-queries.md) |
 | `queries.h`, `contact_events.h`, `physics_debug_draw.h` | `query_filter`, the hit records, the shape descriptions; `contact_event`; `physics_debug_draw` | same |
 | `physics.h`, `physics_error.h`, `log_category.h` | umbrella, `physics_error` (22 codes), `LOG_PHYSICS` | not user-facing |
 
@@ -266,7 +266,7 @@ Distribution neither; `Jolt/Core/Core.h` checks them at `RegisterTypes` through 
 
 ### Related
 
-- 📘 API: [Physics](../../api/physics/index.md)
+- C++ guide: [Physics](physics/guides/index.md)
 - 🛠 Handbook: [ECS module](ecs.md), [Scene module](scene.md), [Assets module](assets.md)
 <!-- doc-content:breakdown:end -->
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_registrar.h` |
-| API ↗ | [Writing a module](../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](guides/writing-a-module.md) |
 
 <p>The object a module entry registers through.</p>
 

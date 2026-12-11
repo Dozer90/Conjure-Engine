@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/cooked_blob.h` |
-| API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md) |
+| C++ guides | [Cooking, caches and packs](guides/cooking-and-packs.md) |
 
 <p>A blob with its bytes. Owns everything it holds.</p>
 

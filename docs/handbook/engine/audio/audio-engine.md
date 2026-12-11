@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/audio_engine.h` |
-| API ↗ | [Clips and decoding](../../../api/audio/clips-and-decoding.md), [Audio](../../../api/audio/index.md), [Playing sounds](../../../api/audio/playing-sounds.md) |
+| C++ guides | [Clips and decoding](guides/clips-and-decoding.md), [Audio](guides/index.md), [Playing sounds](guides/playing-sounds.md) |
 
 <p>This header brings together construction settings, batched voice transforms, diagnostic counters, and the audio engine facade. Include it when constructing an audio engine directly, driving audio in a tool or test, or extending the application&#x27;s audio integration. The engine owns its backend, mixer, voice table, groups, and listener; the small structures describe its inputs and observations.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/assets_error.h` |
-| API ↗ | [Assets](../../../api/assets/index.md) |
+| C++ guides | [Assets](guides/index.md) |
 
 <p>Failure conditions of the asset pipeline.</p>
 

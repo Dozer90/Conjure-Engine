@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/random.h` |
-| API ↗ | [Time, events and random](../../../api/core/time-and-events.md) |
+| C++ guides | [Time, events and random](guides/time-and-events.md) |
 
 <p>Pseudo-random numbers.</p>
 

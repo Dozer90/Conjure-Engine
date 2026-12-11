@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::assets` |
 | Include File Path | `engine/include/conjure/assets/asset_cache.h` |
 | Source File Path | `engine/src/assets/asset_cache.cpp` |
-| API ↗ | [Cooking, caches and packs](../../../../api/assets/cooking-and-packs.md) |
+| C++ guides | [Cooking, caches and packs](../guides/cooking-and-packs.md) |
 
 ## Syntax
 

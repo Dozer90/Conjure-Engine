@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::assets` |
 | Include File Path | `engine/include/conjure/assets/asset_importer.h` |
 | Source File Path | `engine/src/assets/asset_importer.cpp` |
-| API ↗ | [Database, importers and hot reload](../../../../api/assets/database-and-import.md), [Assets](../../../../api/assets/index.md) |
+| C++ guides | [Database, importers and hot reload](../guides/database-and-import.md), [Assets](../guides/index.md) |
 
 ## Syntax
 

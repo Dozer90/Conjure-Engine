@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor::ui` |
 | Include File Path | `engine/include/conjure/editor/ui/panels/toolbar_panel.h` |
 | Source File Path | `engine/src/editor/ui/panels/toolbar_panel.cpp` |
-| API ↗ | [The editor](../../../../../../api/editor/index.md), [The toolbar and the status bar](../../../../../../api/editor/toolbar-and-status-bar.md), [The workspace UI](../../../../../../api/editor/workspace-ui.md) |
+| C++ guides | [The editor](../../../guides/index.md), [The toolbar and the status bar](../../../guides/toolbar-and-status-bar.md), [The workspace UI](../../../guides/workspace-ui.md) |
 
 ## Syntax
 

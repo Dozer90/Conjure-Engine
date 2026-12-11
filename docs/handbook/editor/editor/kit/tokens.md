@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/tokens.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The widget kit&#x27;s tokens: the names widgets draw with instead of values. A colour token is a colour role of the theme, one of the derived states (never authored: a hovered fill moves towards the side its content lies on and a held fill away from it, each as far as everything drawn on it stays readable and visibly apart from the others, the disabled content and edge are dimmed towards the panel, and the accent fill is accent darkened or lightened until <code>accentText</code> reads on it, hovered included) or a fixed constant (the axis colours, which no theme changes). A metric is one of the mockup&#x27;s sizes in pixels at 100 % (bar heights, control sizes, paddings, gaps and the radii, which scale with the theme&#x27;s <code>metrics.rounding</code>), a type role one of the ten text styles and a fill token one of the chrome fills. <code>make_token_set()</code> resolves all of them for one theme at one scale; nothing here includes ImGui.</p>
 

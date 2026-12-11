@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/scripting.h` |
-| API ↗ | [Scripting](../../../api/scripting/index.md) |
+| C++ guides | [Scripting](guides/index.md) |
 
 <p>Umbrella header of the scripting module.</p>
 

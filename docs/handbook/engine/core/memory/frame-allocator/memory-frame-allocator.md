@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core::memory` |
 | Include File Path | `engine/include/conjure/core/memory/frame_allocator.h` |
 | Source File Path | `engine/src/core/memory/frame_allocator.cpp` |
-| API ↗ | [Memory](../../../../../api/core/memory.md) |
+| C++ guides | [Memory](../../guides/memory.md) |
 
 ## Syntax
 

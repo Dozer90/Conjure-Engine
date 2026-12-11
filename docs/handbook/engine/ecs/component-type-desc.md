@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/component_type_desc.h` |
-| API ↗ | [Entities and components](../../../api/ecs/entities-and-components.md) |
+| C++ guides | [Entities and components](guides/entities-and-components.md) |
 
 <p>A component type exported by a module.</p>
 

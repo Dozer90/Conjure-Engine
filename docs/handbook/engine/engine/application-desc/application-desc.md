@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/application_desc.h` |
 | Source File Path | `engine/src/engine/application_desc.cpp` |
-| API ↗ | [Engine: the application and the frame](../../../../api/engine/index.md), [Running the engine](../../../../api/engine/running-the-engine.md) |
+| C++ guides | [Engine: the application and the frame](../guides/index.md), [Running the engine](../guides/running-the-engine.md) |
 
 ## Syntax
 

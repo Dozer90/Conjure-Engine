@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_resolver.h` |
-| API ↗ | [Loading and managing modules](../../../api/modules/loading-and-managing.md) |
+| C++ guides | [Loading and managing modules](guides/loading-and-managing.md) |
 
 <p>Dependency resolution: a pure function from registered modules to a deterministic load order plus per-module failures.</p>
 

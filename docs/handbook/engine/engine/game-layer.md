@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/game_layer.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>The game bootstrap layer: pushed by <code>conjure_runtime</code>. Scene loading is startup step 20, so <code>on_attach</code> does nothing; the one job is to quit on the window&#x27;s close event.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/user_settings.h` |
-| API ↗ | [Fonts and code ligatures](../../../api/editor/fonts.md), [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md), [Themes](../../../api/editor/themes.md) |
+| C++ guides | [Fonts and code ligatures](guides/fonts.md), [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md), [Themes](guides/themes.md) |
 
 <p>Per-user editor preferences: the active theme, the recent projects, the UI scale and the code ligatures switch, kept in &lt;user config&gt;/editor_settings.json, never in a project. The file is UTF-8 JSON:</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/frame_stats.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>Frame statistics: one <code><a href="frame-stats/frame-sample.html">frame_sample</a></code> per frame committed at step 15 into a ring of <code>HISTORY_SIZE</code> samples. The editor profiler panel and <code>diagnostics_frame_stats</code> read it through <code>engine_context::stats</code>; written only by the main thread between phases.</p>
 

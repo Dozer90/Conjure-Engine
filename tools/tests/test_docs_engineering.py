@@ -126,7 +126,6 @@ class EngineeringTests(unittest.TestCase):
         self.write("engine/src/widgets/CMakeLists.txt", "conjure_add_module(widgets\n PUBLIC_DEPS conjure::core\n)\n")
         self.write("engine/src/core/CMakeLists.txt", "conjure_add_module(core\n)\n")
         self.write("docs/api/index.md", "# API\n")
-        self.write("docs/api/widgets/example.md", "# Widgets\n\n`conjure/widgets/widget.h` `conjure/widgets/base.h`\n")
         self.write("docs/handbook/index.md", "# Handbook\n")
         self.write("docs/handbook/engine.md", "# Engine\n\nEngine services.\n\n## Modules\n")
         self.write("docs/handbook/engine/widgets.md", "# Widgets\n\nWidget services.\n")
@@ -221,29 +220,48 @@ class EngineeringTests(unittest.TestCase):
         self.assertIn("## Inheritance Hierarchy", output)
         self.assertNotIn("## Derived Classes", output)
 
-    def test_api_folders_group_wiki_pages_by_their_entry_under_docs_api(self):
+    def test_guide_folders_group_guides_by_their_guides_folder(self):
         root = Path("/repo")
-        pages = ["docs/api/widgets/z.md", "docs/api/index.md", "docs/handbook/engine/widgets.md",
-                 "docs/api/core/c.md", "docs/api/widgets/deep/b.md", "docs/api/widgets/a.md", "docs/apis/x.md"]
+        pages = ["docs/handbook/engine/widgets/guides/z.md", "docs/api/index.md", "docs/handbook/engine/widgets.md",
+                 "docs/handbook/engine/core/guides/c.md", "docs/handbook/engine/widgets/guides/deep/b.md",
+                 "docs/handbook/engine/widgets/guides/a.md", "docs/handbook/editor/editor/guides/e.md",
+                 "docs/handbook/editor/widgets/guides/x.md", "docs/handbook/engine/editor/guides/y.md",
+                 "docs/api/widgets/old.md", "docs/handbook/engine/widgets/guide/q.md"]
         originals = {root / page: page for page in pages}
-        folders = docs_engineering.api_folders(root, originals)
-        self.assertEqual(list(folders), [root / "docs/api/widgets", root / "docs/api/index.md",
-                                         root / "docs/api/core"])
-        self.assertEqual(list(folders[root / "docs/api/widgets"].values()),
-                         ["docs/api/widgets/z.md", "docs/api/widgets/deep/b.md", "docs/api/widgets/a.md"])
-        self.assertEqual(folders[root / "docs/api/core"], {root / "docs/api/core/c.md": "docs/api/core/c.md"})
-        self.assertEqual(docs_engineering.api_folders(root, {}), {})
-        self.assertEqual(docs_engineering.api_folders(root, {root / "docs/handbook/index.md": ""}), {})
+        folders = docs_engineering.guide_folders(root, originals)
+        docs = root / "docs"
+        widgets, core, editor = (create_doc.guides_dir(docs, module) for module in ("widgets", "core", "editor"))
+        self.assertEqual(list(folders), [widgets, core, editor])
+        self.assertEqual(list(folders[widgets].values()),
+                         ["docs/handbook/engine/widgets/guides/z.md", "docs/handbook/engine/widgets/guides/a.md"])
+        self.assertEqual(folders[core], {root / pages[3]: pages[3]})
+        self.assertEqual(folders[editor], {root / pages[6]: pages[6]})
+        self.assertEqual(docs_engineering.guide_folders(root, {}), {})
+        self.assertEqual(docs_engineering.guide_folders(root, {root / "docs/handbook/index.md": ""}), {})
 
-    def test_api_folders_follow_the_path_flavour_case_rule_of_is_relative_to(self):
+    def test_guide_folders_follow_the_path_flavour_case_rule(self):
         for flavour, folds_case in ((PureWindowsPath, True), (PurePosixPath, False)):
             with self.subTest(flavour=flavour.__name__):
                 root = flavour("/repo")
-                page = root / "docs/API/Widgets/a.md"
-                folders = docs_engineering.api_folders(root, {page: "text"})
-                folder = root / "docs/api/widgets"
-                self.assertEqual(page.is_relative_to(folder), folds_case)
+                page = root / "docs/Handbook/Engine/Widgets/guides/a.md"
+                folders = docs_engineering.guide_folders(root, {page: "text"})
+                folder = create_doc.guides_dir(root / "docs", "widgets")
+                self.assertEqual(page.parent == folder, folds_case)
                 self.assertEqual(folders, {folder: {page: "text"}} if folds_case else {})
+
+    def test_guide_folders_fold_the_case_of_the_guides_folder_and_the_editor_module(self):
+        # Known tool bug: create_doc.is_guide compares the folder name with "guides", and guides_dir picks the
+        # editor scope from the module name, case-sensitively. Under the Windows path flavour these pages sit in
+        # guides_dir (regenerate_docs.api_references matches them by parent), yet guide_folders leaves them out,
+        # so a header page would link them from every page but not from its folder's group (code sweep FT8).
+        # Remove this decorator once the tool is fixed.
+        root = PureWindowsPath("/repo")
+        for page, module in ((root / "docs/handbook/engine/widgets/Guides/a.md", "widgets"),
+                             (root / "docs/handbook/editor/Editor/guides/a.md", "editor")):
+            with self.subTest(page=page.as_posix()):
+                folder = create_doc.guides_dir(root / "docs", module)
+                self.assertEqual(page.parent, folder)
+                self.assertEqual(docs_engineering.guide_folders(root, {page: "text"}), {folder: {page: "text"}})
 
     def test_derived_types_match_the_model_scan_for_every_type(self):
         self.write("engine/include/conjure/widgets/extra.h", '''namespace conjure::widgets {
@@ -269,8 +287,12 @@ class EngineeringTests(unittest.TestCase):
                     self.assertEqual(derived.get(entity.name, []), model.derived(entity))
         self.assertEqual(docs_engineering.derived_types(SimpleNamespace(records={}), models[0]), {})
 
-    def test_regression_code_sweep_ft8_header_and_type_pages_search_only_their_wiki_folder(self):
-        self.write("docs/api/core/other.md", "# Core\n\n`conjure/widgets/widget.h`\n")
+    def test_regression_code_sweep_ft8_header_and_type_pages_search_only_their_guides_folder(self):
+        guide = self.write("docs/handbook/engine/widgets/guides/example.md",
+                           "# Widgets\n\n`conjure/widgets/widget.h` `conjure/widgets/base.h`\n")
+        # Another module's guides and the former wiki folder name the header too; neither is searched.
+        self.write("docs/handbook/engine/core/guides/other.md", "# Core\n\n`conjure/widgets/widget.h`\n")
+        self.write("docs/api/widgets/example.md", "# Old widgets\n\n`conjure/widgets/widget.h`\n")
         searched = []
         original = regenerate_docs.api_references
 
@@ -280,14 +302,16 @@ class EngineeringTests(unittest.TestCase):
 
         with patch.object(regenerate_docs, "api_references", side_effect=record):
             planned, _ = regenerate_docs.plan(self.root)
-        widgets = [self.root / "docs/api/widgets/example.md"]
         self.assertEqual(len(searched), 5)
         for page, pages in searched:
             with self.subTest(page=page):
-                self.assertEqual(pages, widgets)
+                self.assertEqual(pages, [guide])
         header_page = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
-        self.assertIn("[Widgets](../../../api/widgets/example.md)", header_page)
-        self.assertNotIn("api/core/other.md", header_page)
+        self.assertIn("| C++ guides | [Widgets](guides/example.md) |", header_page)
+        self.assertNotIn("core/guides/other.md", header_page)
+        self.assertNotIn("api/widgets/example.md", header_page)
+        type_page = planned[self.root / "docs/handbook/engine/widgets/widget/device.md"]
+        self.assertIn("| C++ guides | [Widgets](../guides/example.md) |", type_page)
 
     def test_regression_code_sweep_ft8_type_pages_never_rescan_every_header_for_derived_classes(self):
         scan = docs_model.SourceModel.derived
@@ -507,6 +531,43 @@ class EngineeringTests(unittest.TestCase):
                 {"device": "handbook/engine/widgets/widget/device.md"},
                 {"options": "handbook/engine/widgets/widget/options.md"}]}])
         self.assertNotIn("- Headers:", result)
+        self.assertEqual(result, docs_engineering.navigation(result, self.root, self.index))
+
+    def test_guide_navigation_lists_the_index_then_guides_by_title_without_redirects(self):
+        guides = "docs/handbook/engine/widgets/guides/"
+        self.assertEqual(docs_engineering.guide_navigation(self.root, "widgets", "    "), "")
+        self.write(guides + "moved.md", "---\nredirect_to: alpha.md\n---\n\n# Moved\n")
+        self.write(guides + "deep/nested.md", "# Nested\n")
+        self.assertEqual(docs_engineering.guide_navigation(self.root, "widgets", "    "), "")
+        self.write(guides + "alpha.md", "# Zebra topic\n")
+        self.write(guides + "beta.md", "# lower topic\n")
+        self.write(guides + "zebra.md", "# Alpha topic\n")
+        listed = ('        - "Alpha topic": handbook/engine/widgets/guides/zebra.md\n'
+                  '        - "lower topic": handbook/engine/widgets/guides/beta.md\n'
+                  '        - "Zebra topic": handbook/engine/widgets/guides/alpha.md\n')
+        self.assertEqual(docs_engineering.guide_navigation(self.root, "widgets", "    "),
+                         '    - "C++ guides":\n' + listed)
+        self.write(guides + "index.md", "# Widget guides\n")
+        self.assertEqual(docs_engineering.guide_navigation(self.root, "widgets", "    "),
+                         '    - "C++ guides":\n        - handbook/engine/widgets/guides/index.md\n' + listed)
+        self.assertEqual(docs_engineering.guide_navigation(self.root, "core", "    "), "")
+
+    def test_navigation_gives_every_module_with_guides_its_group(self):
+        self.write("docs/handbook/engine/core/guides/math.md", "# Math\n")
+        self.write("docs/handbook/engine/widgets/guides/index.md", "# Widget guides\n")
+        original = (self.root / "mkdocs.yml").read_text(encoding="utf-8")
+        result = docs_engineering.navigation(original, self.root, self.index)
+        tree = nav_tree(result)[1]["Engine"]
+        # Core has no public header, yet its guides get a group.
+        core = next(item["Core"] for item in tree if "Core" in item)
+        self.assertEqual(core, ["handbook/engine/core.md",
+                                {"C++ guides": [{"Math": "handbook/engine/core/guides/math.md"}]}])
+        # A module's guides come before its headers, inside its generated block.
+        widgets = next(item["Widgets"] for item in tree if "Widgets" in item)
+        self.assertEqual(widgets[:3], ["handbook/engine/widgets.md",
+                                       {"C++ guides": ["handbook/engine/widgets/guides/index.md"]},
+                                       {"base.h": ["handbook/engine/widgets/base.md",
+                                                   {"base": "handbook/engine/widgets/base/base.md"}]}])
         self.assertEqual(result, docs_engineering.navigation(result, self.root, self.index))
 
     def test_legacy_module_chapters_require_review_instead_of_embedding_old_indexes(self):

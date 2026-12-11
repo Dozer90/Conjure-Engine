@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::physics` |
 | Include File Path | `engine/include/conjure/physics/queries.h` |
 | Source File Path | N/A |
-| API ↗ | [Physics](../../../../api/physics/index.md), [The physics world and queries](../../../../api/physics/physics-world-and-queries.md) |
+| C++ guides | [Physics](../guides/index.md), [The physics world and queries](../guides/physics-world-and-queries.md) |
 
 ## Syntax
 

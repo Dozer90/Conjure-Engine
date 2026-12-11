@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::engine::diagnostics` |
 | Include File Path | `engine/include/conjure/engine/diagnostics/check_registry.h` |
 | Source File Path | `engine/src/engine/check_registry.cpp` |
-| API ↗ | [Export and diagnostics](../../../../../api/engine/export-and-diagnostics.md), [Engine: the application and the frame](../../../../../api/engine/index.md) |
+| C++ guides | [Export and diagnostics](../../guides/export-and-diagnostics.md), [Engine: the application and the frame](../../guides/index.md) |
 
 ## Syntax
 

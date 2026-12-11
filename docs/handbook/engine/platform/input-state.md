@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/input_state.h` |
-| API ↗ | [Input](../../../api/platform/input.md) |
+| C++ guides | [Input](guides/input.md) |
 
 <p>Everything a frame may ask about input. Published by <code>input::end_frame()</code>; readers never see a partially updated snapshot.</p>
 

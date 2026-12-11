@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::physics` |
 | Include File Path | `engine/include/conjure/physics/character_controller.h` |
 | Source File Path | N/A |
-| API ↗ | [Bodies, colliders and characters](../../../../api/physics/bodies-and-colliders.md), [Physics](../../../../api/physics/index.md) |
+| C++ guides | [Bodies, colliders and characters](../guides/bodies-and-colliders.md), [Physics](../guides/index.md) |
 
 ## Syntax
 

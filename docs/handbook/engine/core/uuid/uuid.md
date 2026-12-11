@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/uuid.h` |
 | Source File Path | `engine/src/core/foundation/uuid.cpp` |
-| API ↗ | [Data types](../../../../api/core/data-types.md) |
+| C++ guides | [Data types](../guides/data-types.md) |
 
 ## Syntax
 

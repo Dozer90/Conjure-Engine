@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/chunk_view.h` |
 | Source File Path | `engine/src/ecs/chunk_view.cpp` |
-| API ↗ | [Queries, views and systems](../../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Queries, views and systems](../guides/queries-views-and-systems.md) |
 
 ## Syntax
 

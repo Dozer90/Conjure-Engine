@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/ecs/entity.h` |
 | Source File Path | N/A |
-| API ↗ | [Entities and components](../../../../api/ecs/entities-and-components.md) |
+| C++ guides | [Entities and components](../guides/entities-and-components.md) |
 
 ## Syntax
 

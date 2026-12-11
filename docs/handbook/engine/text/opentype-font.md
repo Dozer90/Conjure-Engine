@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/opentype_font.h` |
-| API ↗ | [Text](../../../api/text/index.md) |
+| C++ guides | [Text](guides/index.md) |
 
 <p>A parsed font that owns its bytes. Movable, not copyable.</p>
 

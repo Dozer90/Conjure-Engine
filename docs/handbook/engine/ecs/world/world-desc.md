@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/world.h` |
 | Source File Path | `engine/src/ecs/world.cpp` |
-| API ↗ | [Archives and serialisation](../../../../api/ecs/archives-and-serialization.md), [Command buffers and observers](../../../../api/ecs/command-buffers-and-observers.md), [Entities and components](../../../../api/ecs/entities-and-components.md), [Entities, components and systems](../../../../api/ecs/index.md), [Queries, views and systems](../../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Archives and serialisation](../guides/archives-and-serialization.md), [Command buffers and observers](../guides/command-buffers-and-observers.md), [Entities and components](../guides/entities-and-components.md), [Entities, components and systems](../guides/index.md), [Queries, views and systems](../guides/queries-views-and-systems.md) |
 
 ## Syntax
 

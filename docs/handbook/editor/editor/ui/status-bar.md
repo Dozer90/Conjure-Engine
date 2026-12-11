@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/ui/status_bar.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The toolbar and the status bar](../../../../api/editor/toolbar-and-status-bar.md), [The workspace UI](../../../../api/editor/workspace-ui.md) |
+| C++ guides | [The editor](../guides/index.md), [The toolbar and the status bar](../guides/toolbar-and-status-bar.md), [The workspace UI](../guides/workspace-ui.md) |
 
 <p>The status bar (drawn with the widget kit): a fixed bar along the bottom of the editor window, not a dock node. It is the mockup&#x27;s status strip (24 px on the theme&#x27;s status fill, no separators): the leading segment from the left, the trailing ones from the right, 16 px apart.</p>
 

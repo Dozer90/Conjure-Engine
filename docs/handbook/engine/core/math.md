@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math.h` |
-| API ↗ | [Math](../../../api/core/math.md), [Time, events and random](../../../api/core/time-and-events.md) |
+| C++ guides | [Math](guides/math.md), [Time, events and random](guides/time-and-events.md) |
 
 <p>Convenience include for the whole math area (<code>conjure::math</code>): glm aliases, transform, aabb, plane, frustum, ray, rect, scalar utilities and projection helpers.</p>
 

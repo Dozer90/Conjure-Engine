@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/script_fields.h` |
-| API ↗ | [Scripting](../../../api/scripting/index.md), [Scripts, components and the runtime](../../../api/scripting/scripts-and-components.md) |
+| C++ guides | [Scripting](guides/index.md), [Scripts, components and the runtime](guides/scripts-and-components.md) |
 
 <p>The field blob: the single wire format of <code>apply_fields</code> and <code>collect_fields</code>.</p>
 

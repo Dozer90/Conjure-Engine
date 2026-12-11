@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit_panel_desc.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md), [The widget kit](../../../api/editor/widget-kit.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md), [The widget kit](guides/widget-kit.md) |
 
 <p>A panel drawn with the widget kit. The editor registers it as &quot;&lt;module&gt;.&lt;name&gt;&quot;, the identity of its window and its key in the saved layout, so a new title keeps its place; the Window menu lists it by its title.</p>
 

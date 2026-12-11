@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/rhi/shader_library.h` |
-| API ↗ | [Shaders](../../../api/rhi/shaders.md) |
+| C++ guides | [Shaders](guides/shaders.md) |
 
 <p>Compiled shader blobs. <code>conjure_add_shaders()</code> writes &lt;output&gt;/index.json listing every permutation as { name, entry, stage, defines, dxil, spirv, sourceHash }; <code><a href="shader-library/shader-library.html">shader_library</a></code> opens that index, selects the blob column for the device&#x27;s backend (DXIL on <code>D3D12</code>, SPIR-V on Vulkan, whichever exists on the <code>null</code> device) and loads blobs lazily.</p>
 

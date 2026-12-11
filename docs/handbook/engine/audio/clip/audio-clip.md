@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::audio` |
 | Include File Path | `engine/include/conjure/audio/clip.h` |
 | Source File Path | `engine/src/audio/clip.cpp` |
-| API ↗ | [Clips and decoding](../../../../api/audio/clips-and-decoding.md) |
+| C++ guides | [Clips and decoding](../guides/clips-and-decoding.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_context.h` |
-| API ↗ | [Writing a module](../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](guides/writing-a-module.md) |
 
 <p>What a module sees of the host. One context exists per <code>LOADED</code> module; it is valid during the entry and in both lifecycle callbacks and is destroyed before the binary is unmapped, taking every retained subscription with it.</p>
 

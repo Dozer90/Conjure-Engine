@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_cooker.h` |
-| API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md), [Assets](../../../api/assets/index.md) |
+| C++ guides | [Cooking, caches and packs](guides/cooking-and-packs.md), [Assets](guides/index.md) |
 
 <p>Produces the export pack from the database and the cache. Main thread.</p>
 

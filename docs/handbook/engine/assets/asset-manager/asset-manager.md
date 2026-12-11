@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::assets` |
 | Include File Path | `engine/include/conjure/assets/asset_manager.h` |
 | Source File Path | `engine/src/assets/asset_manager.cpp` |
-| API ↗ | [Cooking, caches and packs](../../../../api/assets/cooking-and-packs.md), [Database, importers and hot reload](../../../../api/assets/database-and-import.md), [Assets](../../../../api/assets/index.md), [Referencing and loading assets](../../../../api/assets/referencing-and-loading.md) |
+| C++ guides | [Cooking, caches and packs](../guides/cooking-and-packs.md), [Database, importers and hot reload](../guides/database-and-import.md), [Assets](../guides/index.md), [Referencing and loading assets](../guides/referencing-and-loading.md) |
 
 ## Syntax
 

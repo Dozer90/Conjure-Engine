@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/system.h` |
-| API ↗ | [Command buffers and observers](../../../api/ecs/command-buffers-and-observers.md), [Queries, views and systems](../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Command buffers and observers](guides/command-buffers-and-observers.md), [Queries, views and systems](guides/queries-views-and-systems.md) |
 
 <p>Systems.</p>
 

@@ -8,7 +8,7 @@ $breadcrumbs
 
 |---|---|
 | File Path | `$include_path` |
-| API ↗ | $api |
+| C++ guides | $api |
 
 $purpose
 

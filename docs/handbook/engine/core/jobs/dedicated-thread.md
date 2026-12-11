@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/jobs/dedicated_thread.h` |
-| API ↗ | [Jobs and threading](../../../../api/core/jobs.md) |
+| C++ guides | [Jobs and threading](../guides/jobs.md) |
 
 <p>Declarations for <code><a href="dedicated-thread/jobs-dedicated-thread.html">dedicated_thread</a>.h</code>.</p>
 

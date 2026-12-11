@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/reflect/reflect.h` |
-| API ↗ | [Reflection](../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../guides/reflection.md) |
 
 <p>Umbrella header of the reflect area plus the description macros.</p>
 

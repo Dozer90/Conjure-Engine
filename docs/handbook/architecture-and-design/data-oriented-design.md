@@ -11,7 +11,7 @@ spread over the job system, how per-frame memory is handed out without locks, wh
 handles are `slot_map` keys, and what to avoid. The `core` pieces are `conjure::core::jobs`,
 `conjure::core::memory` and the containers; the ECS pieces are `conjure_ecs` (headers under `conjure/ecs/`),
 whose internals the [ECS module](../engine/ecs.md) page describes section by section and whose user-facing side is
-📘 API: [Entities, components and systems](../../api/ecs/index.md). The sections below explain the *why*; the
+C++ guide: [Entities, components and systems](../engine/ecs/guides/index.md). The sections below explain the *why*; the
 module page and the headers are the source of truth for layout numbers, names and signatures.
 <!-- doc-content:purpose:end -->
 
@@ -36,8 +36,8 @@ pay for the abstraction twice and power users can drop to `chunk_view` / `Span<T
 > [!NOTE]
 > Implemented in `conjure/ecs/archetype.h`, `conjure/ecs/chunk_view.h` and `conjure/ecs/world.h`
 > ([ECS module](../engine/ecs.md) 2.3 describes the chunk layout).
-> User view: 📘 API: [Archives and serialisation](../../api/ecs/archives-and-serialization.md) and
-> [Queries, views and systems](../../api/ecs/queries-views-and-systems.md).
+> User view: C++ guide: [Archives and serialisation](../engine/ecs/guides/archives-and-serialization.md) and
+> [Queries, views and systems](../engine/ecs/guides/queries-views-and-systems.md).
 
 Every live entity belongs to exactly one **archetype**, the set of component types it carries, encoded as a
 `component_mask` of 16 x `u64` (1024 dense component ids). An archetype stores its entities in fixed
@@ -76,7 +76,7 @@ and keep components under `MAX_COMPONENT_SIZE = 4096` bytes; bulk data belongs b
 ## Change detection
 
 > [!NOTE]
-> Implemented in `conjure/ecs/query.h` and `conjure/ecs/view.h` ([ECS module](../engine/ecs.md) 3.2). User view: 📘 API: [Queries, views and systems](../../api/ecs/queries-views-and-systems.md).
+> Implemented in `conjure/ecs/query.h` and `conjure/ecs/view.h` ([ECS module](../engine/ecs.md) 3.2). User view: C++ guide: [Queries, views and systems](../engine/ecs/guides/queries-views-and-systems.md).
 
 Detection is chunk-granular. The world keeps a monotonic `u64` version that is bumped at the start of every
 system run, every flush and every direct structural call. Acquiring a non-const column (`chunk_view::get<T>()`,
@@ -92,8 +92,8 @@ chunk per frame instead of a dirty bit per entity.
 ## Command buffers
 
 > [!NOTE]
-> Implemented in `conjure/ecs/command_buffer.h` ([ECS module](../engine/ecs.md) 3.3; the `STRUCTURE_LOCKED` code is `conjure/ecs/ecs_error.h`). User view: 📘 API:
-> [Command buffers and observers](../../api/ecs/command-buffers-and-observers.md).
+> Implemented in `conjure/ecs/command_buffer.h` ([ECS module](../engine/ecs.md) 3.3; the `STRUCTURE_LOCKED` code is `conjure/ecs/ecs_error.h`). User view: C++ guide:
+> [Command buffers and observers](../engine/ecs/guides/command-buffers-and-observers.md).
 
 Structural changes (create, destroy, add, remove) are refused while the world is locked for iteration: the call
 asserts and returns `STRUCTURE_LOCKED`. Systems and observers record into a `command_buffer` instead. Records
@@ -339,7 +339,7 @@ pair, asset slots live in a `stable_vector` so their addresses never move while 
 
 - handbook: -6, [Core module](../engine/core.md) sections 3, 5 and 7,
   [ECS module](../engine/ecs.md) sections 2-5, [Coding standards](../development/coding-standards.md)
-- 📘 API: [Entities, components and systems](../../api/ecs/index.md)
+- C++ guide: [Entities, components and systems](../engine/ecs/guides/index.md)
 
 <a id="contents"></a>
 <!-- doc-content:body:end -->

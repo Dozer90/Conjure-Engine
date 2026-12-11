@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/command_buffer.h` |
 | Source File Path | `engine/src/ecs/command_buffer.cpp` |
-| API ↗ | [Command buffers and observers](../../../../api/ecs/command-buffers-and-observers.md) |
+| C++ guides | [Command buffers and observers](../guides/command-buffers-and-observers.md) |
 
 ## Syntax
 

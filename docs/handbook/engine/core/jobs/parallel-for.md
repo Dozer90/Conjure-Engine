@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/jobs/parallel_for.h` |
-| API ↗ | [Jobs and threading](../../../../api/core/jobs.md) |
+| C++ guides | [Jobs and threading](../guides/jobs.md) |
 
 <p>Convenience wrappers around <code>job_system::parallel_for</code> that accept any callable instead of a <code>std::function</code>. The wrapper <code>std::function</code> is built once per call and holds only references, so it stays within the small-object buffer and the dispatch remains allocation-free.</p>
 

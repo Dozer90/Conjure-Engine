@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/environment_asset.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Renderer assets](../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](guides/index.md), [Renderer assets](guides/renderer-assets.md) |
 
 <p>Image-based lighting environments. The bake runs on the CPU inside the importer: equirect .hdr -&gt; sky cubemap with a box-filtered mip chain -&gt; SH9 irradiance -&gt; GGX prefiltered specular cubemap. It is deterministic (fixed Hammersley sequence, fixed evaluation order, bit-identical whether faces are baked inline or on jobs) because the importer output is a cache key. The cooked .cenv holds both cubemaps as RGBA16F plus the SH9.</p>
 

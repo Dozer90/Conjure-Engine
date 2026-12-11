@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/export.h` |
 | Source File Path | N/A |
-| API ↗ | [Export and diagnostics](../../../../api/engine/export-and-diagnostics.md), [Engine: the application and the frame](../../../../api/engine/index.md) |
+| C++ guides | [Export and diagnostics](../guides/export-and-diagnostics.md), [Engine: the application and the frame](../guides/index.md) |
 
 ## Syntax
 

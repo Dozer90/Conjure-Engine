@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/audio_types.h` |
-| API ↗ | [Playing sounds](../../../api/audio/playing-sounds.md) |
+| C++ guides | [Playing sounds](guides/playing-sounds.md) |
 
 <p>Formats, identifiers and constants shared by every audio header. The mixer renders interleaved <code><a href="../core/types.html#symbol-f32">f32</a></code> stereo at <code>audio_settings::sampleRate</code>; every other format is converted by the backend (miniaudio) or at import (decoder).</p>
 

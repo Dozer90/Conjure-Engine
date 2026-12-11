@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/enum_flags.h` |
-| API ↗ | [Data types](../../../api/core/data-types.md) |
+| C++ guides | [Data types](guides/data-types.md) |
 
 <p>Bitwise operators and helpers for enumerations used as flag sets.</p>
 

@@ -23,8 +23,8 @@ in `engine/src/editor/kit/`, and modules include the umbrella header `conjure/ed
 
 The kit wraps Dear ImGui for the rest of the editor. ImGui keeps input, ids, keyboard focus, text editing, docking
 and the popup stack; the kit alone draws, from tokens, so every surface looks the same in every theme. The public
-API is described in [The widget kit](../../api/editor/widget-kit.md), themes in [Themes](../../api/editor/themes.md)
-and the bundled fonts in [Fonts and code ligatures](../../api/editor/fonts.md). The panels and the shell drawn with
+API is described in [The widget kit](editor/guides/widget-kit.md), themes in [Themes](editor/guides/themes.md)
+and the bundled fonts in [Fonts and code ligatures](editor/guides/fonts.md). The panels and the shell drawn with
 the kit are on [User Interface](user-interface.md).
 <!-- doc-content:purpose:end -->
 

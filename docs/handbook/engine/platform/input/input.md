@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::platform` |
 | Include File Path | `engine/include/conjure/platform/input.h` |
 | Source File Path | `engine/src/platform/input.cpp` |
-| API ↗ | [Input](../../../../api/platform/input.md) |
+| C++ guides | [Input](../guides/input.md) |
 
 ## Syntax
 

@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/image.h` |
 | Source File Path | `engine/src/core/system/image.cpp` |
-| API ↗ | [Processes, libraries and images](../../../../api/core/system.md) |
+| C++ guides | [Processes, libraries and images](../guides/system.md) |
 
 ## Syntax
 

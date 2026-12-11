@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/schema_validator.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>The hand-written JSON Schema subset: type (one name or an array of names), properties, required, additionalProperties (default <code>false</code> at the top level of a command&#x27;s args, <code>true</code> below), items, enum, minimum, maximum, minItems, maxItems, oneOf (shallow), plus the documentation keywords description, title and default. Any other keyword fails compilation, so a typo in a descriptor is caught at registration rather than silently accepted.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/undo_stack.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Undo as inverse commands. An entry holds the inverses (applied in reverse by <code>history.undo</code>) and the replays (applied forwards by <code>history.redo</code>); the dispatcher records one entry per mutating command, or appends to the client&#x27;s open transaction / the running batch. Depth 1024, 256 MiB of serialised arguments (oldest evicted first), coalescing of drag-style edits, frozen during play.</p>
 

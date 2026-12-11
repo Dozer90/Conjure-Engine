@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/audio.h` |
-| API ↗ | [Audio](../../../api/audio/index.md) |
+| C++ guides | [Audio](guides/index.md) |
 
 <p>Umbrella header of the audio module.</p>
 

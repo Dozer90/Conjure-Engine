@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/module_events.h` |
-| API ↗ | [Writing a module](../../../api/modules/writing-a-module.md) |
+| C++ guides | [Writing a module](guides/writing-a-module.md) |
 
 <p>Events the module manager publishes on the engine&#x27;s <code><a href="../core/event-bus/event-bus.html">core::event_bus</a></code>. All are published synchronously on the main thread from inside the manager&#x27;s mutators.</p>
 

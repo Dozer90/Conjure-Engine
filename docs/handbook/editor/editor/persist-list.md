@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/persist_list.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Play-mode persist. While playing or paused a user or a protocol client pins a field, a whole component or a whole entity; <code>play.stop</code> reads the pinned values before the snapshot restore and applies them after it as one undo entry, &quot;Persist from play (N)&quot;. Pins are UI state like the selection: not undoable, cleared at <code>play.start</code> and after <code>play.stop</code>, never saved. The <code><a href="play-controller/play-controller.html">play_controller</a></code> owns the list (main thread only) and announces every change with the <code>persist.changed</code> event.</p>
 

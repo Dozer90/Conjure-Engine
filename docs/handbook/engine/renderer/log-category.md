@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/log_category.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md) |
+| C++ guides | [Rendering](guides/index.md) |
 
 <p>Log category of the renderer module: uploads, fallbacks, graph validation, device loss.</p>
 

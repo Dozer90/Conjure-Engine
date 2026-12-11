@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/observer.h` |
-| API ↗ | [Command buffers and observers](../../../api/ecs/command-buffers-and-observers.md) |
+| C++ guides | [Command buffers and observers](guides/command-buffers-and-observers.md) |
 
 <p>Observers. Observers run synchronously on the owner thread inside the structural operation that triggered them and may only enqueue follow-up work into the deferred command buffer they receive; the world drains that buffer once the operation has finished.</p>
 

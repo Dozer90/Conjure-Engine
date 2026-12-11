@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/containers/containers.h` |
-| API ↗ | [Containers](../../../../api/core/containers.md) |
+| C++ guides | [Containers](../guides/containers.md) |
 
 <p>Umbrella header for the core containers area. Include the individual headers in engine code that only needs one container; this one is for convenience in tests and tools.</p>
 

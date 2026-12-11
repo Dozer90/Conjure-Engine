@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/project_trust.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Project trust. Opening a project runs code from its folder with the rights of the user who runs the editor: the engine loads its native modules and its game assembly while it starts, and <code>script.compile</code>, <code>module.build</code> and <code>play.start</code> run more of it afterwards. The editor therefore opens a project only once somebody answered for it, and <code><a href="project-trust/project-trust.html">project_trust</a></code> is where the answers are kept:</p>
 

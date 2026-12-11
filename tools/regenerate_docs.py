@@ -121,16 +121,17 @@ def link(page: pathlib.Path, target: pathlib.Path, label: str, fragment: str = "
 
 def api_references(page: pathlib.Path, header: pathlib.Path, root: pathlib.Path,
                    originals: dict[pathlib.Path, str]) -> list[str]:
-    """Link every wiki page under docs/api/<the header's module> that names the header's include path.
+    """Link every C++ guide of the header's module (create_doc.guides_dir) that names the header's include path.
 
-    originals may be every page or only the header's wiki folder (docs_engineering.api_folders); the answer is the same
-    as long as it holds every page of that folder.
+    originals may be every page or only the module's guides folder (docs_engineering.guide_folders); the answer is
+    the same as long as it holds every page of that folder.
     """
     include = header.relative_to(root / "engine/include").as_posix()
     module = header.relative_to(root / "engine/include/conjure").parts[0]
+    guides = create_doc.guides_dir(root / "docs", module)
     matches = []
     for candidate, text in originals.items():
-        if candidate.is_relative_to(root / "docs/api" / module) and include in text:
+        if candidate.parent == guides and include in text:
             _, title, _ = document_parts(text)
             matches.append(link(page, candidate, title))
     return matches
@@ -138,9 +139,9 @@ def api_references(page: pathlib.Path, header: pathlib.Path, root: pathlib.Path,
 
 def metadata(root: pathlib.Path, page: pathlib.Path, title: str, module: str,
              originals: dict[pathlib.Path, str]) -> dict[str, str]:
-    """Template values a wiki page of the module takes from the source tree and the module's wiki folder.
+    """Template values a C++ guide of the module takes from the source tree and the module's guides folder.
 
-    originals may be every page or only docs/api/<module>'s group (docs_engineering.api_folders); only that folder's
+    originals may be every page or only the module's guides (docs_engineering.guide_folders); only that folder's
     pages are read.
     """
     scope = "editor" if module == "editor" else "engine"
@@ -152,16 +153,17 @@ def metadata(root: pathlib.Path, page: pathlib.Path, title: str, module: str,
     readme = source / "README.md"
     if not readme.exists() and (physical / "README.md").exists():
         readme = physical / "README.md"
-    apis = sorted(path for path in originals if path.is_relative_to(root / "docs/api" / module))
-    index = root / "docs/api" / module / "index.md"
-    api = index if index in originals else next(iter(apis), root / "docs/api/index.md")
+    guides = create_doc.guides_dir(root / "docs", module)
+    apis = sorted(path for path in originals if path.parent == guides)
+    index = guides / "index.md"
+    api = index if index in originals else next(iter(apis), module_page(root, module))
     return {
         "title": title, "module": create_doc.module_title(module), "scope_title": scope.capitalize(), "name": title,
         "breadcrumbs": link(page, root / "docs/handbook" / (scope + ".md"), scope.capitalize()),
         "include_path": include.relative_to(root).as_posix() if include.exists() else "No public include directory",
         "source_path": source.relative_to(root).as_posix(),
         "readme_path": readme.relative_to(root).as_posix() if readme.exists() else "See the module overview",
-        "api_link": link(page, api, "Relevant API reference"),
+        "api_link": link(page, api, "Relevant C++ guide"),
         "handbook_link": link(page, module_page(root, module), module_page_title(module)),
     }
 
@@ -182,23 +184,25 @@ def editor_component_of(includes: list[str]):
     return max(counts, key=lambda component: (counts[component], -order.index(component)))
 
 
-def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
-                originals: dict[pathlib.Path, str]) -> str:
-    """Render a wiki page in the wiki template, keeping its authored regions.
+def render_guide(root: pathlib.Path, page: pathlib.Path, text: str,
+                 originals: dict[pathlib.Path, str]) -> str:
+    """Render a C++ guide (create_doc.is_guide) in the guide template, keeping its authored regions.
 
-    originals may be every page or only the group of the page's entry under docs/api (docs_engineering.api_folders);
-    only that folder's pages are read.
+    originals may be every page or only the page's guides folder (docs_engineering.guide_folders); only that
+    folder's pages are read.
     """
     front, title, raw = document_parts(text)
-    module = page.relative_to(root / "docs/api").parts[0] if page.parent != root / "docs/api" else ""
-    # A trail names only the pages above this one; the set's home page has none.
-    breadcrumbs = (link(page, root / "docs/api/index.md", create_doc.API_SET_TITLE)
-                   if page.name != "index.md" or module else "")
-    if module and page.name != "index.md" and (root / "docs/api" / module / "index.md") in originals:
-        breadcrumbs += " → " + link(page, root / "docs/api" / module / "index.md", create_doc.module_title(module))
-    # Navigation and terminology pages retain their specialised reference structure.
-    if page.name == "index.md" or not module:
-        return render_chapter(root, page, text, breadcrumbs, "wiki-index")
+    guides = page.parent
+    module, scope = guides.parent.name, guides.parent.parent.name
+    # A trail names only the pages above this one: the scope, the module and the module's guide index.
+    breadcrumbs = (link(page, root / "docs/handbook" / (scope + ".md"), scope.capitalize()) + " → "
+                   + link(page, module_page(root, module), module_page_title(module)))
+    index = guides / "index.md"
+    if page != index and index in originals:
+        breadcrumbs += " → " + link(page, index, document_parts(originals[index])[1])
+    # A module's guide index keeps the chapter structure: a purpose and a free body.
+    if page == index:
+        return render_chapter(root, page, text, breadcrumbs, "guide-index")
     values = metadata(root, page, title, module, originals)
     values["breadcrumbs"] = breadcrumbs
     if MARKER in text:
@@ -235,7 +239,7 @@ def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
         selected.setdefault("variables", "Types, fields, and state are described in the reference sections below.")
         selected.setdefault("functions", "Operations and their constraints are described in " + reference_links + "."
                             if reference_links else "See the linked topic pages for available operations.")
-        selected.setdefault("related", "- " + link(page, root / "docs/api/index.md", create_doc.API_SET_TITLE))
+        selected.setdefault("related", "- " + link(page, module_page(root, module), module_page_title(module)))
         body = "\n\n".join("## " + heading + "\n\n" + body for heading, body in others)
         values.update({name: content_region(name, value) for name, value in selected.items()})
         values["purpose"] = content_region("purpose", intro)
@@ -248,9 +252,9 @@ def render_wiki(root: pathlib.Path, page: pathlib.Path, text: str,
         component = editor_component_of(includes)
         if component is not None:
             values["handbook_link"] = link(page, root / "docs" / component.page, component.title)
-    result = create_doc.render_template("wiki", values)
+    result = create_doc.render_template("guide", values)
     # The template opens with the trail above the title, as the handbook pages do; the marker follows the title.
-    return front + re.sub(r"(?m)^# .+$", lambda match: match.group(0) + "\n<!-- doc-template:wiki -->", result,
+    return front + re.sub(r"(?m)^# .+$", lambda match: match.group(0) + "\n<!-- doc-template:guide -->", result,
                           count=1)
 
 
@@ -278,7 +282,7 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
                               document_parts=document_parts, sections=sections, api_references=api_references,
                               link=link)
     planned = docs_engineering.plan(root, originals, index, helpers)
-    folders = docs_engineering.api_folders(root, originals)
+    folders = docs_engineering.guide_folders(root, originals)
     orphans = []
     for page, text in originals.items():
         if page in planned:
@@ -289,13 +293,15 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
         if generated_kind(text) in ORPHAN_KINDS:
             orphans.append(page.relative_to(root).as_posix())
             continue
-        if page.is_relative_to(root / "docs/api"):
-            folder = root / "docs/api" / page.relative_to(root / "docs/api").parts[0]
-            result = render_wiki(root, page, text, folders[folder])
+        if create_doc.is_guide(root / "docs", page):
+            result = render_guide(root, page, text, folders[page.parent])
         else:
-            home = root / "docs/handbook/index.md"
-            breadcrumbs = link(page, home, create_doc.HANDBOOK_SET_TITLE) if page != home else ""
-            handbook = root / "docs/handbook"
+            # Create with Conjure pages and Learn the Source chapters: a trail from the set's home page.
+            create = page.is_relative_to(root / "docs/api")
+            home = root / ("docs/api/index.md" if create else "docs/handbook/index.md")
+            title = create_doc.API_SET_TITLE if create else create_doc.HANDBOOK_SET_TITLE
+            breadcrumbs = link(page, home, title) if page != home else ""
+            handbook = home.parent
             if page.is_relative_to(handbook):
                 folder = handbook
                 for part in page.relative_to(handbook).parts[:-1]:

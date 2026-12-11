@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::renderer` |
 | Include File Path | `engine/include/conjure/renderer/jpeg_xl.h` |
 | Source File Path | N/A |
-| API ↗ | [Rendering](../../../../api/renderer/index.md), [JPEG XL images](../../../../api/renderer/jpeg-xl.md) |
+| C++ guides | [Rendering](../guides/index.md), [JPEG XL images](../guides/jpeg-xl.md) |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/rhi/backend.h` |
-| API ↗ | [Devices and swapchains](../../../api/rhi/devices-and-swapchains.md) |
+| C++ guides | [Devices and swapchains](guides/devices-and-swapchains.md) |
 
 <p>Graphics backends of the rhi module.</p>
 

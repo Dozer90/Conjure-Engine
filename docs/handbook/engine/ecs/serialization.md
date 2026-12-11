@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/serialization.h` |
-| API ↗ | [Archives and serialisation](../../../api/ecs/archives-and-serialization.md) |
+| C++ guides | [Archives and serialisation](guides/archives-and-serialization.md) |
 
 <p>Serialisation.</p>
 

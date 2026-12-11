@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/plane.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>An infinite <code><a href="plane/plane.html">plane</a></code> in the form <code>dot(normal, point)</code> + distance = 0. The positive half-space is the side the normal points to. Normalise before trusting signed distances as metric distances; frustum extraction and the factories below already do.</p>
 

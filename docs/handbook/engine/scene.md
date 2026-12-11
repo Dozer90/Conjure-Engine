@@ -56,14 +56,14 @@ conjure::ecs conjure::assets)`, guarded by the presence of the two targets. Ther
 and no include of the renderer, physics or scripting anywhere in the module: those modules read the
 scene's `parent` and transform columns, and scripts travel through `script_component`'s own hooks.
 
-| Header | Main types | 📘 Wiki page |
+| Header | Main types | C++ guide |
 |---|---|---|
-| `components.h` | the scene components and `scene_component_ids` | [Scenes and the hierarchy](../../api/scene/scenes-and-hierarchy.md) |
+| `components.h` | the scene components and `scene_component_ids` | [Scenes and the hierarchy](scene/guides/scenes-and-hierarchy.md) |
 | `scene.h` | `scene`, `scene_id`, `root_entry`, `guid_policy`, `instantiate_options`, `instantiate_report` | same |
 | `hierarchy.h`, `guid_index.h` | `hierarchy` (read-only tree queries), `guid_index` | same |
 | `transform_system.h` | `transform_system`, `propagation_stats`, `compute_world_transform()` | same |
 | `register.h` | `register_components`, `register_asset_types`, `register_systems`, the system and importer names | same |
-| `scene_serializer.h` | `scene_document`, `prefab_document`, `scene_serializer` (`save_entity` / `capture_entity`: one entity without its children) | [Scene files, prefabs and snapshots](../../api/scene/scene-files-and-prefabs.md) |
+| `scene_serializer.h` | `scene_document`, `prefab_document`, `scene_serializer` (`save_entity` / `capture_entity`: one entity without its children) | [Scene files, prefabs and snapshots](scene/guides/scene-files-and-prefabs.md) |
 | `prefab.h` | `prefab_asset`, `prefab_diff`, `prefab::*`, `prefab_builder` | same |
 | `scene_snapshot.h` | `scene_snapshot` (the guid index and its by-guid queries), `snapshot_guid_entry`, `capture`, `restore` | same |
 | `scene_manager.h` | `scene_manager`, `load_mode`, `loaded_scene_info`, `layer_table` | same |
@@ -256,7 +256,7 @@ same query, since a hold records no scene.
 
 ### Related
 
-- 📘 API: [Scenes, hierarchy and prefabs](../../api/scene/index.md)
+- C++ guide: [Scenes, hierarchy and prefabs](scene/guides/index.md)
 - 🛠 Handbook: [ECS module](ecs.md), [Assets module](assets.md)
 <!-- doc-content:breakdown:end -->
 

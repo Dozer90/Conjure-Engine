@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/frustum.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>Six inward-facing, normalised planes describing a view volume. Points with a non-negative signed distance to every plane are inside. Built from a view-projection matrix with forward 0..1 depth (near plane at depth 0).</p>
 

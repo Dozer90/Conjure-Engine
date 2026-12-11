@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/bindings/marshal.h` |
-| API ↗ | [Scripting from C#: the bindings](../../../api/bindings/index.md), [The native table](../../../api/bindings/native-table.md) |
+| C++ guides | [Scripting from C#: the bindings](guides/index.md), [The native table](guides/native-table.md) |
 
 <p>Marshalling rules of the C ABI: everything crosses blittable or as (pointer, length). Math records are memcpy-compatible with the core types (the <code>static_asserts</code> below pin that, including the x, y, z, w storage of <code><a href="../core/math/glm-types.html#symbol-quat">math::quat</a></code>); entities travel as the packed <code><a href="../core/types.html#symbol-u64">u64</a></code> of <code><a href="../ecs/entity/entity.html">ecs::entity</a></code>; uuids as two <code><a href="../core/types.html#symbol-u64">u64</a></code> halves; strings in as UTF-8 pointer + <code><a href="../core/types.html#symbol-byte">byte</a></code> length (never terminated); strings and arrays out follow the needed-length / count protocol.</p>
 

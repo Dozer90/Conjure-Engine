@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/protocol/protocol_message.h` |
-| API ↗ | [The AI control protocol](../../../../api/editor/ai-protocol.md), [The editor](../../../../api/editor/index.md) |
+| C++ guides | [The AI control protocol](../guides/ai-protocol.md), [The editor](../guides/index.md) |
 
 <p>The wire messages: newline-delimited JSON, UTF-8, at most <code>MAX_MESSAGE_BYTES</code> per line. Requests carry a caller id (integer, string or <code>null</code>, echoed verbatim), a command name and an object of arguments; responses echo the id and carry either a result or an error; events carry the monotonic sequence number and the frame they were emitted in.</p>
 

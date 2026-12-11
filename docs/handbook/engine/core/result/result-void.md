@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/result.h` |
 | Source File Path | N/A |
-| API ↗ | [Errors and results](../../../../api/core/errors-and-results.md) |
+| C++ guides | [Errors and results](../guides/errors-and-results.md) |
 
 ## Syntax
 

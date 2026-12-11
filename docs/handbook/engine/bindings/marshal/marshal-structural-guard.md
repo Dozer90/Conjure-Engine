@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::bindings::marshal` |
 | Include File Path | `engine/include/conjure/bindings/marshal.h` |
 | Source File Path | `engine/src/bindings/marshal.cpp` |
-| API ↗ | [Scripting from C#: the bindings](../../../../api/bindings/index.md), [The native table](../../../../api/bindings/native-table.md) |
+| C++ guides | [Scripting from C#: the bindings](../guides/index.md), [The native table](../guides/native-table.md) |
 
 ## Syntax
 

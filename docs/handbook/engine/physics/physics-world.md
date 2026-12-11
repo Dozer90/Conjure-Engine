@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/physics/physics_world.h` |
-| API ↗ | [Physics](../../../api/physics/index.md), [The physics world and queries](../../../api/physics/physics-world-and-queries.md) |
+| C++ guides | [Physics](guides/index.md), [The physics world and queries](guides/physics-world-and-queries.md) |
 
 <p>One Jolt world bound to one <code><a href="../ecs/world/world.html">ecs::world</a></code>. Non-copyable and non-movable: the Jolt listeners hold its address. Owner-thread calls (the thread that constructed the world) are attach, detach, the step pipeline and the queued body API; queries run from any thread while no step runs.</p>
 

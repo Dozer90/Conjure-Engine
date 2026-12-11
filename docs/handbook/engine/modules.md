@@ -300,7 +300,7 @@ for the author's view.
 
 Every failure is a `module_error` returned as `core::error` in category `"modules"`, with a message naming the
 module and, where relevant, expected and actual values, so the editor can show it verbatim; the full list by stage
-is on the 📘 API page [Loading and managing modules](../../api/modules/loading-and-managing.md#failure-modes).
+is on the C++ guide page [Loading and managing modules](modules/guides/loading-and-managing.md#failure-modes).
 Rules: every failure before the entry is side-effect free except a closed handle; a failed entry or validation
 closes the binary and applies nothing; unload pre-checks are side-effect free; `FAULTED` is the only non-recoverable
 state and it is contained to one record. Crashes inside module code are not caught (the engine never catches):
@@ -324,8 +324,8 @@ platform, or `FAULTED` (with its error).
 - handbook: [Module system](../extensions/module-system.md), [Creating a module](../extensions/creating-a-module.md),
   [Importing and distributing modules](../extensions/importing-and-distributing-modules.md),
   [Building and Configuration](../development/building-and-configuration.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md), [Core module](core.md)
-- 📘 API: [Modules and plugins](../../api/modules/index.md), [Writing a module](../../api/modules/writing-a-module.md),
-  [Loading and managing modules](../../api/modules/loading-and-managing.md)
+- C++ guide: [Modules and plugins](modules/guides/index.md), [Writing a module](modules/guides/writing-a-module.md),
+  [Loading and managing modules](modules/guides/loading-and-managing.md)
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model

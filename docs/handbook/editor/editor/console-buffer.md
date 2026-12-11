@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/console_buffer.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>The console ring: 65,536 entries and 16 MiB of text fed by a log sink that may be called from any thread, read on the main thread by the console panel, the <code>log</code> event and the <code>console.read</code> command. The mutex is never held across an allocation: the text ring is preallocated.</p>
 

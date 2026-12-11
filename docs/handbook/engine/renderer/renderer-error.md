@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/renderer_error.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md) |
+| C++ guides | [Rendering](guides/index.md) |
 
 <p>Errors of the renderer module. Device loss is reported with <code>rhi::rhi_error::DEVICE_LOST</code>; parse and lookup failures of importers use the generic core codes (<code>PARSE_FAILURE</code>, <code>NOT_FOUND</code>, <code>UNSUPPORTED</code>, <code>INVALID_ARGUMENT</code>). The codes below are the conditions only this module produces.</p>
 

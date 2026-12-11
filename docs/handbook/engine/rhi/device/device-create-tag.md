@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::rhi` |
 | Include File Path | `engine/include/conjure/rhi/device.h` |
 | Source File Path | `engine/src/rhi/device.cpp` |
-| API ↗ | [Devices and swapchains](../../../../api/rhi/devices-and-swapchains.md), [Shaders](../../../../api/rhi/shaders.md) |
+| C++ guides | [Devices and swapchains](../guides/devices-and-swapchains.md), [Shaders](../guides/shaders.md) |
 
 ## Syntax
 

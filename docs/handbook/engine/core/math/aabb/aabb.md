@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::math` |
 | Include File Path | `engine/include/conjure/core/math/aabb.h` |
 | Source File Path | `engine/src/core/math/aabb.cpp` |
-| API ↗ | [Math](../../../../../api/core/math.md) |
+| C++ guides | [Math](../../guides/math.md) |
 
 ## Syntax
 

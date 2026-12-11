@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/ecs.h` |
-| API ↗ | [Entities, components and systems](../../../api/ecs/index.md) |
+| C++ guides | [Entities, components and systems](guides/index.md) |
 
 <p>Umbrella header of the ecs module. Include the individual headers in engine code; this one is for tests, tools and samples.</p>
 

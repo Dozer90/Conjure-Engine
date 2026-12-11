@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/vfs/path_utils.h` |
-| API ↗ | [Files and the virtual file system](../../../../api/core/files.md) |
+| C++ guides | [Files and the virtual file system](../guides/files.md) |
 
 <p>Lexical helpers for the &#x27;/&#x27;-separated UTF-8 paths used by the virtual file system. None of these touch the disk. Backslashes are accepted as separators on input and always written as forward slashes on output.</p>
 

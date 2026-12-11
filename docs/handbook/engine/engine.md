@@ -69,14 +69,14 @@ conjure::platform conjure::assets conjure::scene conjure::modules PRIVATE_DEPS c
 only with `CONJURE_BUILD_EDITOR`, `debug_overlay_layer.cpp` outside Distribution. `modules` is a public dependency
 because `engine_context` and `application` carry `CONJURE_MODULE_SERVICE`.
 
-| Header | Main types | 📘 Wiki page |
+| Header | Main types | C++ guide |
 |---|---|---|
-| `application.h`, `application_desc.h` | `application`, `application_state`, `simulation_mode`, `application_desc` | [Running the engine](../../api/engine/running-the-engine.md) |
+| `application.h`, `application_desc.h` | `application`, `application_state`, `simulation_mode`, `application_desc` | [Running the engine](engine/guides/running-the-engine.md) |
 | `engine_config.h`, `command_line.h`, `project.h` | `engine_config` and the settings structs, `command_line_options`, `project`, `project_description` | same |
 | `engine_context.h`, `exit_code.h`, `engine_error.h`, `engine_version.h` | `engine_context`, `exit_code`, `engine_error`, the version constants | same |
-| `engine_subsystem.h`, `layer.h`, `layer_stack.h`, `game_layer.h`, `imgui_layer.h`, `debug_overlay_layer.h` | the adapter interface and the layers | [The frame, layers and time](../../api/engine/frame-layers-and-time.md) |
+| `engine_subsystem.h`, `layer.h`, `layer_stack.h`, `game_layer.h`, `imgui_layer.h`, `debug_overlay_layer.h` | the adapter interface and the layers | [The frame, layers and time](engine/guides/frame-layers-and-time.md) |
 | `engine_time.h`, `fixed_step_clock.h`, `engine_phase.h`, `frame_stats.h`, `frame_memory.h` | the clock, the fixed-step accumulator, the phase helpers, statistics, scratch memory | same |
-| `export.h` | `export_pipeline`, `export_settings`, `export_report` | [Export and diagnostics](../../api/engine/export-and-diagnostics.md) |
+| `export.h` | `export_pipeline`, `export_settings`, `export_report` | [Export and diagnostics](engine/guides/export-and-diagnostics.md) |
 | `diagnostics/check_registry.h` | `check_registry`, `check_record` | same |
 | `log_category.h` | `LOG_ENGINE` | not user-facing |
 
@@ -331,7 +331,7 @@ check is not implemented; and there is no empty-frame benchmark yet.
 ### Related
 
 - README: `engine/src/engine/README.md`
-- 📘 API: [Engine: the application and the frame](../../api/engine/index.md)
+- C++ guide: [Engine: the application and the frame](engine/guides/index.md)
 - 🛠 Handbook: [Architecture](../architecture-and-design/architecture.md), [Bindings module](bindings.md), [Editor Architecture](../editor/editor.md), [Runtime](runtime.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md)
 <!-- doc-content:breakdown:end -->
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/audio_device.h` |
-| API ↗ | [Playing sounds](../../../api/audio/playing-sounds.md) |
+| C++ guides | [Playing sounds](guides/playing-sounds.md) |
 
 <p>Device descriptions shared by every backend.</p>
 

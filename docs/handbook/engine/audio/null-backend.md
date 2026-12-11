@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/null_backend.h` |
-| API ↗ | [Clips and decoding](../../../api/audio/clips-and-decoding.md) |
+| C++ guides | [Clips and decoding](guides/clips-and-decoding.md) |
 
 <p>The headless backend: no device, no thread, no OS calls. Its <code>update(dt)</code> advances a virtual clock and calls the real mixer for <code>round(dt * sampleRate)</code> frames on the main thread (carrying the fractional remainder), so cursors, loops, ramps and group gains behave exactly as on hardware. The engine writes a snapshot of its voices, groups and listener into <code>stats()</code> every update, which is what headless tests assert on.</p>
 

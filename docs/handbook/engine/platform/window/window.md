@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::platform` |
 | Include File Path | `engine/include/conjure/platform/window.h` |
 | Source File Path | N/A |
-| API ↗ | [Input](../../../../api/platform/input.md), [Windows and events](../../../../api/platform/windows-and-events.md) |
+| C++ guides | [Input](../guides/input.md), [Windows and events](../guides/windows-and-events.md) |
 
 ## Syntax
 

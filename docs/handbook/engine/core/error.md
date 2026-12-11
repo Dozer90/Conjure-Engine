@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/error.h` |
-| API ↗ | [Errors and results](../../../api/core/errors-and-results.md) |
+| C++ guides | [Errors and results](guides/errors-and-results.md) |
 
 <p>A recoverable failure: category, code and a human readable message. Engine code returns these through <code>result&lt;T&gt;</code> instead of throwing. A default-constructed <code><a href="error/error.html">error</a></code> means &quot;no <code><a href="error/error.html">error</a></code>&quot;.</p>
 

@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::rhi` |
 | Include File Path | `engine/include/conjure/rhi/shader_library.h` |
 | Source File Path | `engine/src/rhi/shader_library.cpp` |
-| API ↗ | [Shaders](../../../../api/rhi/shaders.md) |
+| C++ guides | [Shaders](../guides/shaders.md) |
 
 ## Syntax
 

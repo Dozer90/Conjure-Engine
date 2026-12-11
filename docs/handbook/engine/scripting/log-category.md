@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scripting/log_category.h` |
-| API ↗ | [Scripting](../../../api/scripting/index.md) |
+| C++ guides | [Scripting](guides/index.md) |
 
 <p>The scripting module&#x27;s log category (&quot;scripting&quot;): hosting, handshake, reload and managed faults.</p>
 

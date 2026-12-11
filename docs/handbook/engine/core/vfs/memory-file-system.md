@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/vfs/memory_file_system.h` |
-| API ↗ | [Files and the virtual file system](../../../../api/core/files.md) |
+| C++ guides | [Files and the virtual file system](../guides/files.md) |
 
 <p>Declarations for <code><a href="memory-file-system/vfs-memory-file-system.html">memory_file_system</a>.h</code>.</p>
 

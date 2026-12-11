@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/delegate.h` |
 | Source File Path | N/A |
-| API ↗ | [Time, events and random](../../../../api/core/time-and-events.md) |
+| C++ guides | [Time, events and random](../guides/time-and-events.md) |
 
 ## Syntax
 

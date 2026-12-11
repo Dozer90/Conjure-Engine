@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/layer.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>Layers: hooks for executables (editor workspace, ImGui bracket, debug overlay, game bootstrap). Game logic lives in ECS systems and scripts, never in layers. Events travel from the top (overlays) downwards and stop at the first <code><a href="layer/layer.html">layer</a></code> returning <code>true</code>; the frame hooks travel bottom-up.</p>
 

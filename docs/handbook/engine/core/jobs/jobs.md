@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/jobs/jobs.h` |
-| API ↗ | [Jobs and threading](../../../../api/core/jobs.md) |
+| C++ guides | [Jobs and threading](../guides/jobs.md) |
 
 <p>Umbrella header for the jobs area: job system, handles, <code>parallel_for</code> helpers, the main-thread queue and dedicated threads.</p>
 

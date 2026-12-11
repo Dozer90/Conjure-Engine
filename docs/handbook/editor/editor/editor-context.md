@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/editor_context.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>The editor&#x27;s service table: owns the command registry, dispatcher, undo stack, selection, play controller, events, camera, console and screenshot service, and holds non-owning references into the running <code><a href="../../engine/engine/application/application.html">engine::application</a></code> (taken from <code><a href="../../engine/engine/engine-context/engine-context.html">engine_context</a></code>, rebound when the editor opens another project). Handlers reach everything through it. Main thread only.</p>
 

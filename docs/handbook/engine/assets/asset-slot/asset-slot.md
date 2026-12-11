@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::assets` |
 | Include File Path | `engine/include/conjure/assets/asset_slot.h` |
 | Source File Path | N/A |
-| API ↗ | [Referencing and loading assets](../../../../api/assets/referencing-and-loading.md) |
+| C++ guides | [Referencing and loading assets](../guides/referencing-and-loading.md) |
 
 ## Syntax
 

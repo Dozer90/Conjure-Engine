@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/log_category.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md) |
 
 <p>Declarations for <code><a href="../core/log/log-category.html">log_category</a>.h</code>.</p>
 

@@ -295,7 +295,7 @@ started](index.md#11-licence-and-third-party-notices)).
 environment importers, glTF images and `texture_asset::decode`, and encode for `encode_jpeg_xl`
 (`conjure/renderer/jpeg_xl.h`), which the editor's screenshots call (lossless, effort 2) without linking libjxl
 themselves; `core::image` stays PNG-only. The behaviour every caller sees is in
-📘 API: [JPEG XL images](../../../api/renderer/jpeg-xl.md); this section explains how it
+C++ guide: [JPEG XL images](../../engine/renderer/guides/jpeg-xl.md); this section explains how it
 sits on libjxl.
 
 | Piece | How |

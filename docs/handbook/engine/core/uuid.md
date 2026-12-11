@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/uuid.h` |
-| API ↗ | [Data types](../../../api/core/data-types.md) |
+| C++ guides | [Data types](guides/data-types.md) |
 
 <p>128-bit universally unique identifier (RFC 4122 version 4 when generated). Used for assets, prefabs and anything that must stay stable across sessions and machines.</p>
 

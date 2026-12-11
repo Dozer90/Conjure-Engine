@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/panel_desc.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Module-provided panels: a trivially copyable extension record. The editor&#x27;s panel registry wraps the draw function into an <code><a href="ui/editor-panel/ui-editor-panel.html">editor_panel</a></code> drawn inside the workspace with the one ImGui context the engine exports; the runtime ignores the record.</p>
 

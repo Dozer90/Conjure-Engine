@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/engine_time.h` |
-| API ↗ | [The frame, layers and time](../../../api/engine/frame-layers-and-time.md), [Engine: the application and the frame](../../../api/engine/index.md) |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>Frame time. Written only by the main thread between phases and read from any thread during a phase. Frame 0 uses <code>unscaledDeltaTime</code> = <code>fixedDeltaTime</code> so the first frame is deterministic and runs exactly one fixed step; a time scale of zero yields no fixed steps and a <code>deltaTime</code> of zero while <code>UPDATE</code> still runs.</p>
 

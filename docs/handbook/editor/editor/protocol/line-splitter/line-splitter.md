@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/protocol/line_splitter.h` |
 | Source File Path | `engine/src/editor/core/protocol/line_splitter.cpp` |
-| API ↗ | [The AI control protocol](../../../../../api/editor/ai-protocol.md), [The editor](../../../../../api/editor/index.md) |
+| C++ guides | [The AI control protocol](../../guides/ai-protocol.md), [The editor](../../guides/index.md) |
 
 ## Syntax
 

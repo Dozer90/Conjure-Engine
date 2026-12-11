@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/json/json.h` |
-| API ↗ | [JSON](../../../../api/core/json.md) |
+| C++ guides | [JSON](../guides/json.md) |
 
 <p>Umbrella header for the json area. Include this unless you need only one of the pieces.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/modules/modules.h` |
-| API ↗ | [Modules and plugins](../../../api/modules/index.md), [Writing a module](../../../api/modules/writing-a-module.md) |
+| C++ guides | [Modules and plugins](guides/index.md), [Writing a module](guides/writing-a-module.md) |
 
 <p>Umbrella header for module authors: everything an entry function needs.</p>
 

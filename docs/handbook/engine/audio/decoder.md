@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/audio/decoder.h` |
-| API ↗ | [Clips and decoding](../../../api/audio/clips-and-decoding.md) |
+| C++ guides | [Clips and decoding](guides/clips-and-decoding.md) |
 
 <p>Decoding. Everything here goes through miniaudio&#x27;s decoders (<code>WAV</code>, <code>MP3</code>, <code>FLAC</code> built in, Ogg Vorbis through <code>stb_vorbis</code> compiled into the miniaudio translation unit) and is backend independent: the <code>null</code> backend decodes exactly like the real one. Safe to call from any thread; a <code><a href="decoder/streaming-decoder.html">streaming_decoder</a></code> instance is used by one thread at a time.</p>
 

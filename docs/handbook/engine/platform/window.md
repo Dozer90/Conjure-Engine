@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/window.h` |
-| API ↗ | [Input](../../../api/platform/input.md), [Windows and events](../../../api/platform/windows-and-events.md) |
+| C++ guides | [Input](guides/input.md), [Windows and events](guides/windows-and-events.md) |
 
 <p>The abstract <code><a href="window/window.html">window</a></code>. One live <code><a href="window/window.html">window</a></code> per process in v1; created through <code>create_window()</code> for the backend named in <code><a href="window/window-desc.html">window_desc</a></code>. Every call is main thread only (asserted in Debug and Development); no call at frame time can fail.</p>
 

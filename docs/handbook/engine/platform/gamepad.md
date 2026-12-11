@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/platform/gamepad.h` |
-| API ↗ | [Input](../../../api/platform/input.md) |
+| C++ guides | [Input](guides/input.md) |
 
 <p>Gamepad buttons and axes: the SDL game controller layout <code>GLFW</code> exposes as <code>GLFW_GAMEPAD_BUTTON_</code>* / <code>GLFW_GAMEPAD_AXIS_</code>*. Up to four gamepads are tracked; joysticks without a gamepad mapping are ignored.</p>
 

@@ -23,11 +23,10 @@ class CheckerTests(unittest.TestCase):
         self.checker.DOCS = self.root / "docs"
         self.checker.API_DOCS = self.root / "docs/api"
         self.checker.HANDBOOK_DOCS = self.root / "docs/handbook"
-        self.checker.INCLUDE_ROOT = self.root / "engine/include/conjure"
         self.checker.MODULE_SRC_ROOT = self.root / "engine/src"
         self.write("docs/api/index.md", "# API\n")
         self.write("docs/handbook/index.md", "# Handbook\n")
-        self.write("docs/api/widgets/index.md", "# Widgets\n\n`conjure/widgets/widget.h`\n")
+        self.write("docs/api/widgets/index.md", "# Widgets\n\nMake widgets for your game.\n")
         self.write("engine/include/conjure/widgets/widget.h", "#pragma once\n")
         self.write("engine/src/widgets/CMakeLists.txt", "")
         self.write("docs/handbook/engine/widgets.md", "# Widget module\n")
@@ -117,21 +116,67 @@ class CheckerTests(unittest.TestCase):
         self.assertIn("GitHub alert syntax", self.page_problems("# Page\n\n!!! note\n    Context\n"))
         self.assertEqual(self.page_problems("# Page\n\n`> [!DANGER]`\n\n```\n!!! note\n```\n"), "")
 
-    def test_every_header_requires_an_exact_code_span(self):
-        names = ("widgets.h", "widgets_error.h", "log_category.h", "api.h", "platform_detect.h",
-                 "build_info.h", "detail/impl.h", "internal/helper.h", "generated/table.h", "math/math.h")
-        for name in names:
-            self.write("engine/include/conjure/widgets/" + name, "#pragma once\n")
-        problems = []
-        self.checker.check_header_coverage(problems)
-        self.assertEqual(len(problems), len(names))
-        for name in names:
-            self.assertTrue(any("conjure/widgets/" + name in problem for problem in problems))
-        page = "# Widgets\n\n" + "\n".join(f"`conjure/widgets/{name}`" for name in (*names, "widget.h"))
-        self.write("docs/api/widgets/index.md", page)
-        problems = []
-        self.checker.check_header_coverage(problems)
-        self.assertEqual(problems, [])
+    def test_create_findings_name_each_kind_of_engine_internal(self):
+        cases = {
+            "a C++ code block": ("```cpp", "```c++", "```C", "```h", "```hpp", "~~~cxx", "``` {.cpp}",
+                                 "  ```cc title=\"widget\""),
+            "the C++ namespace conjure::": ("Call `conjure::widgets::make()`.", "using namespace conjure::core;"),
+            "an #include": ("#include <vector>", "Add `#  include <vector>` at the top."),
+            "a C++ header or source file name": ("Open foo.h first.", "See widget.hpp, then", "detail.inl",
+                                                 "a-b.hh", "the widget.cpp file", "x.cc", "y.cxx"),
+            "an engine source path": tuple(root + "/src/widget" for root in (
+                "engine", "editor", "runtime", "managed", "tests", "tools", "cmake", "third_party")),
+        }
+        for what, lines in cases.items():
+            for line in lines:
+                with self.subTest(line=line):
+                    self.assertEqual(self.checker.create_findings("Intro.\n" + line + "\n"), [(2, what)])
+        text = "# Page\n\n```cpp\n#include <vector>\n```\n\nRead foo.h in engine/src/widgets.\n"
+        self.assertEqual(self.checker.create_findings(text), [
+            (3, "a C++ code block"), (4, "an #include"), (7, "a C++ header or source file name"),
+            (7, "an engine source path")])
+
+    def test_create_findings_allow_learn_the_source_links_and_csharp(self):
+        for text in ("[Math](../handbook/engine/core/guides/math.md)",
+                     "See [the editor guides](../handbook/editor/editor/guides/index.md#commands).",
+                     "[Widget internals](../../handbook/engine/widgets/widget.md)",
+                     "```csharp\nusing Conjure;\nvar player = world.Spawn<Player>();\n```",
+                     "```cs\nnamespace Conjure.Game { public class Player : Script { } }\n```",
+                     "Attach Player.cs to the entity; Scripts/Enemy.cs works the same way.",
+                     "Conjure.Core.Log writes to the console."):
+            with self.subTest(text=text):
+                self.assertEqual(self.checker.create_findings(text), [])
+
+    def test_create_findings_allow_a_csharp_fence_spelled_c_sharp(self):
+        # Known tool bug: CREATE_FORBIDDEN's fence pattern ends the language name at a word boundary, so "c#",
+        # the Pygments alias of C#, reads as the C++ language "c". Remove this decorator once the tool is fixed.
+        self.assertEqual(self.checker.create_findings("```c#\nvar player = world.Spawn<Player>();\n```\n"), [])
+
+    def test_create_pages_hold_no_cpp_or_engine_internals(self):
+        text = ("# Page\n\n```cpp\nwidget value;\n```\n\nUse `conjure::widgets`, #include it from\n"
+                "widget.h, or read engine/src/widgets/.\n")
+        suffix = " on a Create with Conjure page; C++ and engine internals belong in Learn the Source"
+        for name in ("docs/api/widgets/probe.md", "docs/api/probe.md"):
+            with self.subTest(name=name):
+                problems = self.page_problems(text, name).splitlines()
+                self.assertEqual(problems, [name + line + suffix for line in (
+                    ":3: a C++ code block", ":7: the C++ namespace conjure::", ":7: an #include",
+                    ":8: a C++ header or source file name", ":8: an engine source path")])
+        # Learn the Source is the home of C++: its pages, guides included, are not held to the rule.
+        for name in ("docs/handbook/engine/widgets.md", "docs/handbook/engine/widgets/guides/probe.md",
+                     "docs/index.md"):
+            with self.subTest(name=name):
+                self.assertNotIn("Create with Conjure", self.page_problems(text, name))
+
+    def test_a_redirect_stub_under_create_is_not_held_to_the_create_rule(self):
+        self.write("docs/handbook/engine/widgets/guides/widget.md", "# Widget\n")
+        body = ("# `conjure/widgets/widget.h`\n\n"
+                "[conjure::widgets::widget](../../handbook/engine/widgets/guides/widget.md)\n")
+        stub = ("---\nredirect_to: ../../handbook/engine/widgets/guides/widget.md\nsearch: {exclude: true}\n---\n\n"
+                + body)
+        self.assertEqual(self.page_problems(stub, "docs/api/widgets/widget.md"), "")
+        # The same page without its redirect is a Create page, and the rule applies.
+        self.assertIn("on a Create with Conjure page", self.page_problems(body, "docs/api/widgets/widget.md"))
 
     def test_editor_headers_require_their_component_overview(self):
         self.write("engine/include/conjure/editor/protocol/access_token.h", "enum class access_level {};\n")
@@ -142,12 +187,6 @@ class CheckerTests(unittest.TestCase):
         problems = []
         self.checker.check_module_handbook_pages(problems)
         self.assertEqual(problems, [])
-        for mention in ("conjure/widgets/widget.h", "```cpp\nconjure/widgets/widget.h\n```",
-                        "`conjure/widgets/widget.h.extra`"):
-            self.write("docs/api/widgets/index.md", "# Widgets\n\n" + mention)
-            problems = []
-            self.checker.check_header_coverage(problems)
-            self.assertTrue(any("`conjure/widgets/widget.h`" in problem for problem in problems))
 
     def test_scope_module_paths_replace_legacy_paths(self):
         (self.root / "docs/handbook/engine/widgets.md").unlink()
@@ -173,7 +212,7 @@ class CheckerTests(unittest.TestCase):
                      "docs/templates/page.md", "docs/assets/upper.MD", "docs/drafts/next.md"):
             self.write(name, planning)
         problems = "\n".join(self.checker.collect_problems())
-        # Pages outside the API wiki and the handbook are published too, so they are checked.
+        # Pages outside Create with Conjure and Learn the Source are published too, so they are checked.
         self.assertIn("docs/assets/mockup/README.md:3: internal planning metadata", problems)
         self.assertIn("docs/assets/notes.markdown:3: internal planning metadata", problems)
         # exclude_docs patterns match at any depth unless anchored; drafts are not built; dot folders and

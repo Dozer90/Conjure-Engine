@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/chunk_view.h` |
-| API ↗ | [Queries, views and systems](../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Queries, views and systems](guides/queries-views-and-systems.md) |
 
 <p>Untyped per-chunk access. A <code><a href="chunk-view/chunk-view.html">chunk_view</a></code> is what queries hand to callbacks and what the C# <code>Span&lt;T&gt;</code> is built on. Acquiring a non-const span stamps the column with the world version the view was created with (chunk-granular change detection); const spans never stamp. Inside a system (a view created through <code><a href="system/system-context.html">system_context</a></code>) a non-const span of a component the system did not declare as written asserts in Debug and Development.</p>
 

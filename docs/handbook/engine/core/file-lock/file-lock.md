@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core` |
 | Include File Path | `engine/include/conjure/core/file_lock.h` |
 | Source File Path | `engine/src/core/system/file_lock.cpp` |
-| API ↗ | [Processes, libraries and images](../../../../api/core/system.md) |
+| C++ guides | [Processes, libraries and images](../guides/system.md) |
 
 ## Syntax
 

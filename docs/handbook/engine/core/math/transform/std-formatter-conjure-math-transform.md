@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/core/math/transform.h` |
 | Source File Path | `engine/src/core/math/transform.cpp` |
-| API ↗ | [Math](../../../../../api/core/math.md) |
+| C++ guides | [Math](../../guides/math.md) |
 
 ## Syntax
 

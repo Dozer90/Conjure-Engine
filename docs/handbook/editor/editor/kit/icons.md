@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/kit/icons.h` |
-| API ↗ | [The editor](../../../../api/editor/index.md), [The widget kit](../../../../api/editor/widget-kit.md) |
+| C++ guides | [The editor](../guides/index.md), [The widget kit](../guides/widget-kit.md) |
 
 <p>The kit&#x27;s icons: vector icons in a strict SVG subset, parsed once, flattened once per pixel size into a mesh and copied into a draw list with an offset and a colour.</p>
 

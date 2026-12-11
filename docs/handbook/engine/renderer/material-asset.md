@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/renderer/material_asset.h` |
-| API ↗ | [Rendering](../../../api/renderer/index.md), [Renderer assets](../../../api/renderer/renderer-assets.md) |
+| C++ guides | [Rendering](guides/index.md), [Renderer assets](guides/renderer-assets.md) |
 
 <p>The one PBR material model: glTF metallic-roughness with glTF defaults. Texture presence, double-sidedness, unlit and the UV set are uniform-driven; the alpha mode is pipeline state. The cooked form (.cmat) is JSON with texture uuids.</p>
 

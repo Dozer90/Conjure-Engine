@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_cache.h` |
-| API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md) |
+| C++ guides | [Cooking, caches and packs](guides/cooking-and-packs.md) |
 
 <p>Blob storage for one platform. Safe to call from any thread: the file system does the synchronisation, and every write is atomic.</p>
 

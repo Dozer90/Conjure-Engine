@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ecs/view.h` |
-| API ↗ | [Queries, views and systems](../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Queries, views and systems](guides/queries-views-and-systems.md) |
 
 <p>Typed views.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/math/ray.h` |
-| API ↗ | [Math](../../../../api/core/math.md) |
+| C++ guides | [Math](../guides/math.md) |
 
 <p>A half-line origin + t * direction for t &gt;= 0. Callers keep direction normalised (the factories do) so that t is a distance. Every intersection returns the smallest t &gt;= 0 at which the <code><a href="ray/ray.html">ray</a></code> is on or inside the shape, or nullopt when it misses; a <code><a href="ray/ray.html">ray</a></code> starting inside a closed volume therefore hits at t = 0.</p>
 

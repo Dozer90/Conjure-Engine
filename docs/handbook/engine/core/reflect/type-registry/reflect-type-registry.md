@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::core::reflect` |
 | Include File Path | `engine/include/conjure/core/reflect/type_registry.h` |
 | Source File Path | `engine/src/core/reflect/type_registry.cpp` |
-| API ↗ | [Reflection](../../../../../api/core/reflection.md) |
+| C++ guides | [Reflection](../../guides/reflection.md) |
 
 ## Syntax
 

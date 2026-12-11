@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::bindings` |
 | Include File Path | `engine/include/conjure/bindings/bindings_subsystem.h` |
 | Source File Path | `engine/src/bindings/bindings_subsystem.cpp` |
-| API ↗ | [Scripting from C#: the bindings](../../../../api/bindings/index.md), [The native table](../../../../api/bindings/native-table.md) |
+| C++ guides | [Scripting from C#: the bindings](../guides/index.md), [The native table](../guides/native-table.md) |
 
 ## Syntax
 

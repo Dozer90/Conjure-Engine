@@ -176,7 +176,7 @@ python tools/check_distribution_symbols.py --build-dir build/windows-msvc-dist
 ### Related
 
 - README: `runtime/README.md`
-- 📘 API: [The runtime](../../api/runtime/index.md), [Export and diagnostics](../../api/engine/export-and-diagnostics.md)
+- C++ guide: [The runtime](runtime/guides/index.md), [Export and diagnostics](engine/guides/export-and-diagnostics.md)
 - 🛠 Handbook: [Engine module](engine.md), [Building and Configuration](../development/building-and-configuration.md), [Continuous Integration](../development/continuous-integration.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md)
 <!-- doc-content:breakdown:end -->
 

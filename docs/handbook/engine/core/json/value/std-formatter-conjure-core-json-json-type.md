@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `std` |
 | Include File Path | `engine/include/conjure/core/json/value.h` |
 | Source File Path | `engine/src/core/json/value.cpp` |
-| API ↗ | [JSON](../../../../../api/core/json.md) |
+| C++ guides | [JSON](../../guides/json.md) |
 
 ## Syntax
 

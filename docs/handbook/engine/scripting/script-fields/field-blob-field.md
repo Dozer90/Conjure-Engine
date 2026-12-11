@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::scripting` |
 | Include File Path | `engine/include/conjure/scripting/script_fields.h` |
 | Source File Path | `engine/src/scripting/script_fields.cpp` |
-| API ↗ | [Scripting](../../../../api/scripting/index.md), [Scripts, components and the runtime](../../../../api/scripting/scripts-and-components.md) |
+| C++ guides | [Scripting](../guides/index.md), [Scripts, components and the runtime](../guides/scripts-and-components.md) |
 
 ## Syntax
 

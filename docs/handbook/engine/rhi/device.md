@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/rhi/device.h` |
-| API ↗ | [Devices and swapchains](../../../api/rhi/devices-and-swapchains.md), [Shaders](../../../api/rhi/shaders.md) |
+| C++ guides | [Devices and swapchains](guides/devices-and-swapchains.md), [Shaders](guides/shaders.md) |
 
 <p>The graphics <code><a href="device/device.html">device</a></code>. A <code><a href="device/device.html">device</a></code> owns one <code>nvrhi::IDevice</code> created over the requested backend; <code>conjure_renderer</code> records into it through <code>native_device()</code>. NVRHI itself stays in engine/src: this header forward-declares <code>nvrhi::IDevice</code> only.</p>
 

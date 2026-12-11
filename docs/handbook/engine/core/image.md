@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/image.h` |
-| API ↗ | [Processes, libraries and images](../../../api/core/system.md) |
+| C++ guides | [Processes, libraries and images](guides/system.md) |
 
 <p>A row-major RGBA8 <code><a href="image/image.html">image</a></code>, 4 bytes per pixel, rows top to bottom and no row padding. Value type: copies are deep.</p>
 

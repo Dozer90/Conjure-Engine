@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_manager.h` |
-| API ↗ | [Cooking, caches and packs](../../../api/assets/cooking-and-packs.md), [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md), [Referencing and loading assets](../../../api/assets/referencing-and-loading.md) |
+| C++ guides | [Cooking, caches and packs](guides/cooking-and-packs.md), [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md), [Referencing and loading assets](guides/referencing-and-loading.md) |
 
 <p>Owns every slot, payload and the load pipeline. Outlives every handle. An untyped bind (<code>bind_slot</code>, <code>make_handle</code>), load or pin of a uuid that no source can type asks the sources again on each call, until one can.</p>
 

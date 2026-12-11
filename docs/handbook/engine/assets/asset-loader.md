@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_loader.h` |
-| API ↗ | [Database, importers and hot reload](../../../api/assets/database-and-import.md), [Assets](../../../api/assets/index.md) |
+| C++ guides | [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md) |
 
 <p>Type-erased loader interface. One instance per registered type, owned by the registry, stateless with respect to individual loads.</p>
 

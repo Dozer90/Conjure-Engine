@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/core/string_id.h` |
-| API ↗ | [Containers](../../../api/core/containers.md), [Strings and identifiers](../../../api/core/strings-and-identifiers.md) |
+| C++ guides | [Containers](guides/containers.md), [Strings and identifiers](guides/strings-and-identifiers.md) |
 
 <p>A string reduced to its 64-bit FNV-1a hash. Trivially copyable and comparable by hash; the original spelling is available through <code>view()</code>/c_str() once the id has been interned. Meant for bounded vocabularies: an interned name is never freed, so unique per-spawn names grow memory for the life of the process (see the header comment).</p>
 

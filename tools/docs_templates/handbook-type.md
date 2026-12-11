@@ -11,7 +11,7 @@ $breadcrumbs
 | Namespace | `$namespace` |
 | Include File Path | `$include_path` |
 | Source File Path | $source_path |
-| API ↗ | $api |
+| C++ guides | $api |
 
 ## Syntax
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/scene_manager.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scene files, prefabs and snapshots](../../../api/scene/scene-files-and-prefabs.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md), [Scene files, prefabs and snapshots](guides/scene-files-and-prefabs.md) |
 
 <p>Scene residency: the one scene over the world, the loaded scene records with their <code><a href="../assets/asset-manager/asset-load-batch.html">asset_load_batch</a></code>, synchronous and deferred loads (replace or additive), unloads that cascade through the scene and release the assets, the layer names and the transform system the engine registers. <code>capture_records</code> / <code>restore_records</code> put the records back beside a <code><a href="scene-snapshot/scene-snapshot.html">scene_snapshot</a></code> when an editor play session ends. Main thread only.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/picker.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>CPU picking: a slab test over every candidate&#x27;s world bounds sorted by entry distance, then, for mode <code>MESH</code>, the triangles of the mesh asset&#x27;s CPU geometry (sprites test their quad) until a hit is closer than the next candidate&#x27;s entry distance. Ties between bounds-only hits go to the smaller volume so a child inside its parent stays selectable. Mode <code>PHYSICS</code> delegates to Jolt.</p>
 

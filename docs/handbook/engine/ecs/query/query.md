@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::ecs` |
 | Include File Path | `engine/include/conjure/ecs/query.h` |
 | Source File Path | `engine/src/ecs/query.cpp` |
-| API ↗ | [Queries, views and systems](../../../../api/ecs/queries-views-and-systems.md) |
+| C++ guides | [Queries, views and systems](../guides/queries-views-and-systems.md) |
 
 ## Syntax
 

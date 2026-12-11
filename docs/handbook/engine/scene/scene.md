@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/scene/scene.h` |
-| API ↗ | [Scenes, hierarchy and prefabs](../../../api/scene/index.md), [Scenes and the hierarchy](../../../api/scene/scenes-and-hierarchy.md) |
+| C++ guides | [Scenes, hierarchy and prefabs](guides/index.md), [Scenes and the hierarchy](guides/scenes-and-hierarchy.md) |
 
 <p>One authored <code><a href="scene/scene.html">scene</a></code> over one <code><a href="../ecs/world/world.html">ecs::world</a></code>: roots in order, the hierarchy and transform operations, names, tags, layers, guids, enabled state, the destroy queue and the archive instantiation shared by <code><a href="scene/scene.html">scene</a></code> files, prefabs, duplication and snapshots. Every method is owner-thread only (the world&#x27;s rules apply); observers registered in the constructor keep the children cache, the guid index and the transform companions consistent when scripts reach the raw ECS.</p>
 

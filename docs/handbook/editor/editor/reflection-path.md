@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/editor/reflection_path.h` |
-| API ↗ | [Headless mode and the command model](../../../api/editor/headless-and-commands.md), [The editor](../../../api/editor/index.md) |
+| C++ guides | [Headless mode and the command model](guides/headless-and-commands.md), [The editor](guides/index.md) |
 
 <p>Property paths: &quot;<code>transform.position.x</code>&quot;, &quot;materials[1]&quot;, &quot;<code>script.fields.speed</code>&quot;. The first segment names the component type (resolved by the command through the component registry), the rest walks the component&#x27;s reflection description down to one value. Values move through JSON only: the component is serialised with <code>ecs::component_to_json</code>, patched at the JSON pointer the path resolves to, and written back with <code>ecs::component_from_json</code>.</p>
 

@@ -14,4 +14,5 @@ Maintain third-party dependencies, licences, branding, and icons.
 |---|
 | [Third-Party Dependencies](third-party-dependencies/index.md) |
 | [Branding and Application Icons](branding-and-application-icons.md) |
+| [Glossary](glossary.md) |
 <!-- doc-content:body:end -->
