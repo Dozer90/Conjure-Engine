@@ -63,6 +63,12 @@ every AI agent (and human) working in the repository. Read it fully before touch
     backend implementation files. Everything must build on Windows, Linux and macOS.
 11. **Never change a test's conditions, workload or environment to make it pass.** Fixing broken setup or a
     harness bug is allowed; say so plainly in the commit and the report.
+12. **Absolutely no code goes into the engine that is not for game creation.** The engine is `engine/`: the
+    runtime, the editor and its protocol commands and settings, and any C++ tool that links their libraries.
+    Screenshot creation is not game creation, and neither is anything else that exists only for the docs or for
+    tooling: docs, screenshot and other tooling lives outside the engine sources and links nothing from them.
+    Tests and CI are not engine code, but they drive the engine only through what a game maker already has.
+    Before adding engine or editor code, name the game maker's use for it; if there is none, it does not go in.
 
 ## 3. Repository layout
 

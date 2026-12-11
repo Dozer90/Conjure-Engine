@@ -57,6 +57,10 @@ touching. Every item must hold. Fix, do not waive.
 
 ## Conventions (docs/CONVENTIONS.md)
 
+- [ ] Absolutely no code goes into the engine that is not for game creation (`AGENTS.md` rule 12): nothing new in
+      `engine/` (the runtime, the editor, its commands and settings), and no C++ tool linking its libraries,
+      exists only for docs, screenshots or other tooling. Docs, screenshot and other tooling lives outside the
+      engine sources and links nothing from them.
 - [ ] `#pragma once`; include order own -> conjure -> third-party -> std.
 - [ ] No third-party headers in `engine/include/` (glm via `conjure/core/math.h` excepted).
 - [ ] No `#ifdef _WIN32` etc. outside `platform_detect.h` and backend files.
