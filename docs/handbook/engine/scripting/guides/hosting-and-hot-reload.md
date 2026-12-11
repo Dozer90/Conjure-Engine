@@ -142,14 +142,24 @@ A failed load leaves the running game untouched; a context that survives unloadi
 
 ## Building managed code
 
-`managed_build_runner(jobs)` runs `dotnet build <project> -c <configuration>` on a job (or inline without a job
-system) and posts the `build_report` to the main-thread queue: `succeeded`, `timedOut`, `exitCode`, `diagnostics`
-(`build_diagnostic {file, line, column, isError, code, message}` parsed from MSBuild's output), `output`,
-`elapsedSeconds` and `launch` (the failure when `dotnet` could not be started). `build_request` adds an output
-directory, `-p:Name=Value` properties and a timeout; `is_building()`, `wait()` and `set_dotnet_executable` round
-it out, and `run_blocking(request, dotnet)` is the synchronous form tools use. Paths reach `dotnet` (and the game
-assembly path reaches the managed side) as UTF-8 on every platform, so a project under a non-ASCII directory
-builds and loads.
+`managed_build_runner(jobs)` runs `dotnet build <project> -c <configuration>` and posts the `build_report` to the
+main-thread queue. The report holds `succeeded`, `timedOut`, `exitCode`, `diagnostics` (`build_diagnostic {file,
+line, column, isError, code, message}` parsed from MSBuild's output), `output`, `elapsedSeconds` and `launch` (the
+failure when `dotnet` could not be started). `build_request` adds an output directory, `-p:Name=Value` properties
+and a timeout; `is_building()` and `set_dotnet_executable` round it out, and `run_blocking(request, dotnet)` is the
+synchronous form tools use. Paths reach `dotnet` (and the game assembly path reaches the managed side) as UTF-8 on
+every platform, so a project under a non-ASCII directory builds and loads.
+
+Where the build runs depends on the `jobs` the runner was given:
+
+- With a running job system, on a [dedicated thread](../../core/guides/jobs.md#dedicated-threads) of its own named
+  `dotnet-build`, never on a worker. `dotnet` blocks for seconds, which would hold a worker that long and stall any
+  frame that helps with the pool's jobs meanwhile.
+- With no job system, or one that is not running, inline: `build()` returns once the build ended.
+
+The report reaches the queue either way, so the callback runs on the main thread at the next drain. `wait()` joins
+the build thread, and the destructor waits too. One build runs at a time: `build()` while `is_building()` asserts
+and is ignored.
 <!-- doc-content:body:end -->
 
 ## Functions

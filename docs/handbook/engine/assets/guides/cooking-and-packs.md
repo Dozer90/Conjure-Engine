@@ -194,7 +194,7 @@ needs `manifest.json`; it is a JSON array of `{uuid, type, name, size, hash, dep
 | `pack_writer::add(blob, assetPath)` | re-verifies the payload hash; `ALREADY_EXISTS` for a repeated uuid |
 | `vector<byte> build(pack_stats &)` / `result<pack_stats> write(fs, packPath)` | serialise (sort, dedup); write atomically |
 | `string build_manifest()` / `result<void> write_manifest(fs, path)` | the manifest |
-| `pack_reader::open(fs, packPath)` / `open_bytes(bytes)` / `is_open()` | validates magic, version, table bounds, TOC order and the content hash; `PACK_CORRUPT` on any failure |
+| `pack_reader::open(fs, packPath)` / `open_bytes(bytes)` / `is_open()` | validates magic, version, zero header flags and padding (the content hash does not cover the header), table bounds, TOC order and the content hash; `PACK_CORRUPT` on any failure |
 | `const pack_toc_entry *find(id)` / `find_by_name(assetPath)` | binary search over the TOC; by recorded path |
 | `result<cooked_blob> read(entry)` | positional read of one payload, hash checked |
 | `toc()` / `dependencies_of(entry)` / `name_of(entry)` / `content_hash()` / `header()` | inspection |
@@ -203,6 +203,13 @@ needs `manifest.json`; it is a JSON array of `{uuid, type, name, size, hash, dep
 > A pack that fails validation at `open()` is refused as a whole (`PACK_CORRUPT`); the runtime does not start
 > on a partially written or modified pack. Always let `pack_writer::write()` or the cooker produce the file; both
 > write to a temporary and rename.
+
+A type's version is not part of that validation. Each TOC entry records the `typeVersion` its blob was cooked
+with, and the load pipeline compares it with the version the type is registered with. A pack cooked before a
+type's `version` was bumped therefore opens, and only its entries of that type fail: each ends `FAILED` with
+`TYPE_VERSION_MISMATCH` when it is loaded, and every other entry loads as usual (C++ guide:
+[Referencing and loading](referencing-and-loading.md#fallbacks-errors-and-queries)). Cook the pack again after
+bumping a version; the cache counts the old blobs as stale, so the cook re-imports them.
 
 ## Extension records for plugin modules
 

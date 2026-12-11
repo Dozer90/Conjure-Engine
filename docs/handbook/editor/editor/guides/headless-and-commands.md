@@ -247,10 +247,24 @@ which `scene.new`, `scene.open` and `scene.save_as` refuse with `INVALID_ARGS`. 
 asset is the file behind the open scene and `names_asset(path, id)` whether an asset path names an asset's source file;
 both compare files, not spellings, so a scene opened as `Scenes/Main` on a volume that ignores case is the asset
 registered as `scenes/main`. `viewport_aspect()` is the width / height the viewport panel last reported (16:9 until
-then, and headless): `view.pick` builds its ray with it when the request names no `aspect`. `script_compile_pending()`
-is true while a `script.compile` runs (a second one answers `BUSY`), and `last_script_configuration()` names the
-configuration of the last successful compile, whose `scripts/bin/<configuration>/Game.dll` `script.reload` loads by
-default. Main thread only.
+then, and headless): `view.pick` builds its ray with it when the request names no `aspect`. Main thread only.
+
+`script_compile_pending()` is true while a `script.compile` runs (a second one answers `BUSY`).
+`set_last_script_configuration(configuration)`, which the compile calls when it succeeds, records the build:
+`last_script_configuration()` names its configuration ("Debug" until a build succeeded) and `script_build_succeeded()`
+turns true. A `project.open` (`rebind`) resets both. They choose what `script.reload` without an `assembly` loads:
+
+| State | `script.reload {}` loads |
+|---|---|
+| `script_build_succeeded()` | `scripts/bin/<last_script_configuration()>/Game.dll`, the last build that succeeded |
+| no build yet, an assembly loaded | the loaded assembly again (at first the one `project.json`'s `scripting.assembly` named) |
+| no build yet, nothing loaded | `scripts/bin/Debug/Game.dll` |
+
+A build writes `scripts/bin/<configuration>/Game.dll`, never the file `scripting.assembly` names, and nothing copies
+it there: that file belongs to the project. So when a reload loads the build while `scripting.assembly` names
+another file, the editor logs a WARN (category `LOG_EDITOR`) naming both paths, on every such reload: the next
+start, and its hot-reload watch, load the configured file, not this build. The answer has no field for it; its
+`assembly` names the file that was loaded. A project without `scripting.assembly` gets no WARN.
 
 ## The command model
 
@@ -260,24 +274,26 @@ A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a 
 `ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`), `owner` and the `command_handler`. The handler receives a `command_invocation`
 (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`: `result`, the
 `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened), an optional
-normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (120);
+normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (123);
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).
 
 `command_dispatcher::dispatch(request)` runs the pipeline: unknown name, the scope of the client's token (`UNAUTHORISED`
 when `required_access(flags)` is above what the client was granted), schema validation, preconditions, handler, undo
-recording, revision, events, and the audit record of a transport client's request. `execute(command_request)` is the
-in-process form that returns the result document; `run_batch` runs children atomically (the rollback works while playing
-and when the batch is itself an undo or redo step, too); `resolve_completed` delivers finished asynchronous replies once
-per frame; `cancel_client` / `cancel_all` answer pending requests with `CANCELLED`; `set_async_timeout_seconds`,
-`set_max_pending_per_client` and `set_clock` tune the queue. `dispatch_inverses` / `dispatch_replays` apply an undo or
-redo step without recording, bumping the revision or emitting `scene.changed`: `history.undo` / `redo` do that once per
-step. `replaying()` is true meanwhile (and during a batch rollback), so a handler can accept a value an earlier state
-held that a client may not send, such as a legacy entity name. `run_step(request, entry)` runs one request like a batch
-child and appends its undo pair to an `undo_entry` the caller assembles, leaving the stack and any open transaction
-alone; `rollback_steps(entry, first)` takes the steps from `first` on back, newest first. [Play-mode
-persist](#play-mode-persist) builds its `Persist from play (N)` entry that way.
+recording, the scene's dirty flag (a `MUTATES` command that is neither `NO_UNDO` nor `ON_DISK` sets it; the whole rule
+is in [Unsaved changes](ai-protocol.md#unsaved-changes)), revision, events, and the audit record of a transport
+client's request. `execute(command_request)` is the in-process form that returns the result document; `run_batch` runs
+children atomically (the rollback works while playing and when the batch is itself an undo or redo step, too);
+`resolve_completed` delivers finished asynchronous replies once per frame; `cancel_client` / `cancel_all` answer
+pending requests with `CANCELLED`; `set_async_timeout_seconds`, `set_max_pending_per_client` and `set_clock` tune
+the queue. `dispatch_inverses` / `dispatch_replays` apply an undo or redo step without recording, bumping the revision
+or emitting `scene.changed`: `history.undo` / `redo` do that once per step. `replaying()` is true meanwhile (and
+during a batch rollback), so a handler can accept a value an earlier state held that a client may not send, such as a
+legacy entity name. `run_step(request, entry)` runs one request like a batch child and appends its undo pair to an
+`undo_entry` the caller assembles, leaving the stack and any open transaction alone; `rollback_steps(entry, first)`
+takes the steps from `first` on back, newest first. [Play-mode persist](#play-mode-persist) builds its
+`Persist from play (N)` entry that way.
 
 An `ASYNC` command parks its request and answers through its `async_reply`, frames later; an asynchronous command
 that changes the scene is recorded, bumps the revision and emits `scene.changed` when it completes, not when it is

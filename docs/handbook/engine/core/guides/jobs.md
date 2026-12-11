@@ -75,7 +75,8 @@ its own so it is complete on its own.
 | Run a batch of jobs and wait for all of them at once | `schedule(std::span<const std::function<void()>>)` |
 | Do something that must happen on the main thread (window, GPU, editor state) from a job | `post_to_main_thread(task)` (`conjure/core/jobs/main_thread.h`) |
 | Check whether you are on the main thread or a worker | `is_main_thread()`, `job_system::thread_index()` |
-| Run a long-lived blocking loop (file watcher, pipe reader, audio streaming) | `dedicated_thread` (`conjure/core/jobs/dedicated_thread.h`) |
+| Run a long-lived blocking loop (file watcher, pipe reader, audio streaming) or work that blocks for seconds (a child process, a network call) | `dedicated_thread` (`conjure/core/jobs/dedicated_thread.h`) |
+| Run long work that must never stall a frame | `schedule(job, job_priority::LOW)` |
 | Poll whether earlier work has finished without blocking | `job_handle::is_complete()` (`conjure/core/jobs/job_handle.h`) |
 | Make a test or tool deterministic | Start the system with `workerCount = 0`: every job runs inline |
 <!-- doc-content:at_a_glance:end -->
@@ -94,8 +95,10 @@ Types, fields, and state are described in the reference sections below.
 | The same operation on many elements | `parallel_for_each` / `parallel_for_range` | One dispatch, no allocation after warm-up, the caller participates, finishes before it returns. |
 | A few independent tasks whose results you need this frame | `schedule()` + `wait()` | Fire and collect; `wait` executes queued jobs meanwhile. |
 | Work that may finish any time (streaming, compression) | `schedule()` + `is_complete()` polled later | Never block the frame on it. |
+| Long work that must never stall a frame (a level load, a pass over every file on disk) | `schedule(job, job_priority::LOW)` | Workers take it once nothing more urgent is queued, and a frame waiting for its own jobs never runs it ([What a wait helps with](#what-a-wait-helps-with)). |
 | A result that must be applied on the main thread | `post_to_main_thread()` from the job | The engine drains the queue once per frame, before the first update phase. |
 | A loop that blocks in an OS call or sleeps | `dedicated_thread` | Blocking a worker would starve the pool. |
+| Work that blocks for seconds (a child process such as a build, a network call) | `dedicated_thread` | On a worker it would hold that worker for its whole length; on a thread of its own it holds nobody up. |
 | Many tiny tasks | `schedule(span)` batch, or `parallel_for` | One handle for all; per-job scheduling overhead dominates sub-microsecond work. |
 
 > [!TIP]
@@ -105,7 +108,10 @@ Types, fields, and state are described in the reference sections below.
 ## The job system
 
 `job_system` is a pool of worker threads sharing one queue with three priority lanes (`job_priority::HIGH`,
-`NORMAL`, `LOW`; workers always take the highest lane with work). Configure it with `job_system_desc`:
+`NORMAL`, `LOW`; workers always take the highest lane with work). `LOW` is the lane for long work that must never
+stall a frame: the workers run it, but a thread outside the pool that is waiting does not pick it up unless it waits
+for that very job ([What a wait helps with](#what-a-wait-helps-with)). The asset file watcher's pass over every
+watched file runs there. Configure the system with `job_system_desc`:
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -128,7 +134,8 @@ everything queued, joins them and is safe to call twice; the destructor calls it
 `schedule(job, priority)` queues one `std::function<void()>` and returns a `job_handle`. `schedule(span, priority)`
 queues a batch under a single handle that completes when every job in it has run. `wait(handle)` blocks until the
 handle completes, **executing queued jobs on the calling thread while it waits**, so waiting from inside a job or
-on a single worker never deadlocks. `wait_idle()` waits until no job is queued or running.
+on a single worker never deadlocks; two bounds limit which queued jobs it takes
+([What a wait helps with](#what-a-wait-helps-with)). `wait_idle()` waits until no job is queued or running.
 
 ```cpp
 void load_textures();        // your own code
@@ -146,7 +153,7 @@ void load_level(job_system &system) {
     while (!loading.is_complete()) {
         draw_loading_screen();   // keep rendering; the workers finish the batch meanwhile
     }
-    // Alternatively block here: system.wait(loading) makes this thread help with the queued jobs.
+    // Alternatively block here: system.wait(loading) makes this thread help, this LOW batch included.
 }
 ```
 
@@ -171,6 +178,28 @@ a lane is full (timing dependent). In every case the handle is already complete 
 > from inside a job returns once every *other* job has finished; only a call made outside every job guarantees a
 > completely idle system.
 
+### What a wait helps with
+
+A waiting thread runs queued jobs, but not every queued job. Two bounds apply to `wait(handle)`, `wait(fence)` and
+the caller of `parallel_for`, which waits for its ranges the same way:
+
+- **A thread outside the pool skips unrelated LOW jobs.** The main thread, a `dedicated_thread` and a worker of
+  another `job_system` are outside this system's pool. While one of them waits, it takes no `LOW` job of another
+  handle or fence, so the main thread waiting for a frame's systems is never caught in an unrelated long job. It
+  still runs the queued `LOW` jobs of the handle or fence it waits for, once the lanes above `LOW` are empty, and
+  the system's own workers take every `LOW` job.
+- **Helping stops nesting at `JOB_HELP_DEPTH_LIMIT` (16).** Every job a thread runs inside a wait sits on its
+  stack, and that job may wait and help in turn. A wait entered with 16 helped jobs already on the calling thread's
+  stack, counted across every job system, runs only the queued jobs of the handle or fence it waits for, newest
+  first and from every lane. Unrelated jobs therefore cannot nest without bound; anything deeper is nesting the
+  program builds itself (a job waiting for a child that waits for its own child). `stats().maxHelpDepth` reports
+  the deepest any thread has got.
+
+Neither bound keeps a waiter from the queued jobs it waits for, in any lane, so every queued job has a thread that
+may run it: the one waiting for it, or a free worker. `wait_idle()` is not bounded: it waits for every job, so it
+runs any queued job, `LOW` included, on whatever thread calls it and at any depth. `stop()` likewise finishes every
+queued job before it returns.
+
 ### Handles
 
 `job_handle` is a cheap, copyable reference to a completion counter. `valid()` is false for a default-constructed
@@ -183,7 +212,7 @@ the jobs still run.
 `job_system::thread_index()` is 0 on the main thread and on any thread that is not a worker, and `1..N` on the
 workers. `job_system::current()` returns the system a worker belongs to, or `nullptr` elsewhere. Use the index to
 pick a per-thread scratch buffer without locking (`workerCount + 1` slots). `stats()` returns counters since
-`start()` (scheduled, executed, queue depth,...) for profiling and tests; `job_system_stats` in
+`start()` (scheduled, executed, queue depth, `maxHelpDepth`,...) for profiling and tests; `job_system_stats` in
 `conjure/core/jobs/job_system.h` documents each field and 🛠 Handbook: [Core module](../../core.md)
 explains how the scheduler uses them.
 
@@ -290,7 +319,12 @@ void run_with_asset_watcher() {
 `request_stop()` signals without waiting, `join()` waits without signalling, `joinable()`, `name()` and `get_id()`
 describe the thread. It is move-only. A dedicated thread is neither a worker (`thread_index()` is 0) nor the main
 thread, so it uses `post_to_main_thread` or `event_bus::enqueue` to report back and may schedule jobs and wait on
-them like any other thread.
+them like any other thread. Its waits follow the rule for threads outside the pool: they skip the `LOW` jobs they do
+not wait for ([What a wait helps with](#what-a-wait-helps-with)).
+
+Use a dedicated thread as well for one piece of work that blocks for seconds, such as a child process or a network
+call. The engine's managed build starts a `dedicated_thread` per `dotnet build` for that reason: a job would hold a
+worker for the whole build.
 
 > [!WARNING]
 > The body must check `stop_requested()` regularly and return when it is set; otherwise the destructor blocks
@@ -322,7 +356,7 @@ synchronised at all (one thread at a time, your choice which): `arena`, `pool_al
 | `bool is_running() const`, `u32 worker_count() const` | State |
 | `job_handle schedule(std::function<void()> job, job_priority = NORMAL)` | One job |
 | `job_handle schedule(std::span<const std::function<void()>>, job_priority = NORMAL)` | A batch under one handle |
-| `void wait(const job_handle &)`, `void wait_idle()` | Block and help |
+| `void wait(const job_handle &)`, `void wait_idle()` | Block and help ([within two bounds](#what-a-wait-helps-with) for `wait`) |
 | `void parallel_for(usize count, usize grain, const std::function<void(usize, usize)> &)` | Range split |
 | `void parallel_for(usize count, const std::function<void(usize)> &)` | Per index, default grain |
 | `static u32 thread_index()`, `static job_system *current()` | Where am I |
@@ -336,7 +370,7 @@ synchronised at all (one thread at a time, your choice which): `arena`, `pool_al
 | `dedicated_thread(std::string name, std::function<void(std::stop_token)> body)` | Start a named thread |
 | `void request_stop()`, `bool stop_requested() const`, `bool joinable() const`, `void join()` | Control |
 | `const std::string &name() const`, `std::thread::id get_id() const` | Identity |
-| `MAX_WORKER_COUNT`, `MAX_QUEUED_JOBS`, `JOB_PRIORITY_COUNT` | Limits |
+| `MAX_WORKER_COUNT`, `MAX_QUEUED_JOBS`, `JOB_PRIORITY_COUNT`, `JOB_HELP_DEPTH_LIMIT` | Limits |
 <!-- doc-content:functions:end -->
 
 ------------------------------------------

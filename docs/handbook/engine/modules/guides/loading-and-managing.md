@@ -66,7 +66,7 @@ module_manager manager(desc, events);`. Destroying it unloads everything in reve
 | Load one module and what it depends on | `manager.load(id)` |
 | Unload, refusing while in use / stripping instances | `manager.unload(id)`, `manager.unload(id, unload_policy::REMOVE_INSTANCES)` |
 | Reload a rebuilt module keeping state | `manager.reload(id, reload_scope::FULL)` |
-| Change modules from inside a frame | `request_load()` / `request_unload()` / `request_reload()`, then `apply_pending()` at frame start |
+| Change modules from inside a frame | `request_load()` / `request_unload()` / `request_reload()`; the engine calls `apply_pending()` before the next frame opens |
 | Look a module up, read its state or error | `manager.registry().find(name)`, `state(id)`, `last_error(id)` |
 | Apply module registrations in an engine system | derive from `module_consumer`, `manager.add_consumer(consumer)` |
 | Offer host objects to modules | `manager.provide_service(object)` |
@@ -162,9 +162,17 @@ fix-rebuild-reload loses nothing.
 > Every mutator (`load`, `unload`, `reload`, `apply_pending`, `add_consumer`,...) runs on the main thread outside a
 > frame and asserts both. From a system, an editor command or any job, use the request functions instead:
 > `request_load(id)`, `request_unload(id, policy)` and `request_reload(id, scope)` enqueue (main thread only),
-> `apply_pending()` performs the queue at the next frame start and `pending_count()` tells how much is waiting.
+> `apply_pending()` performs the queue in order and `pending_count()` tells how much is waiting.
 > Requests for stale ids are dropped with a warning; a refused request leaves its error in `last_error(id)`, except
 > on a `FAULTED` module, which keeps the fault that put it there.
+
+In an engine application `application::step_frame()` calls `apply_pending()` for you: between frames, before the
+next frame opens, whenever requests are waiting. It holds the component registry for redefinition across the call,
+because an unload or reload takes a module's component code out and gives it back only while nothing reads the
+registry; readers on other threads that start meanwhile wait for the hold to end. When the registry cannot be held
+at that moment (for example, a reader on another thread has it open), the requests stay queued and the engine tries
+again before the next frame. A module entry or consumer must therefore not wait on a job that reads the component
+registry. A host of your own calls `apply_pending()` on the main thread, outside its frame.
 
 ## Reading the registry
 

@@ -126,13 +126,27 @@ indices. `parse_json` / `to_json` are the `.cmat` text form, `parse_blob` / `wri
 `.cmat` key for a glTF spelling when that key exists at the same level (a top-level `baseColorFactor` is reported
 as "did you mean 'baseColourFactor'?", a `baseColor` inside `textures` as "did you mean 'baseColour'?").
 
+Every factor in a `.cmat` must be a finite number within the `f32` range. `parse_json` refuses anything else with
+`INVALID_ARGUMENT` naming the factor: `null`, `"inf"` and a number such as `1e39`, also as a component of
+`baseColourFactor` or `emissiveFactor`. A missing factor keeps its default. A `material_desc` built in code can still
+hold an infinity or a NaN, which JSON has no number for: `to_json` writes such a scalar factor as `null` and a vector
+component as `"inf"`, `"-inf"` or `null`. `parse_json` refuses both, so the material fails to load with an error
+instead of reaching the shaders.
+
 ### Models
 
 `model_asset` is a flat, parent-first list of `model_node {name, parent, localTransform, mesh, materials[],
 hasLight, lightData, hasCamera, cameraData}` plus the mesh and material asset ids the nodes index. `add_node`,
 `add_mesh`, `add_material` build one; `root_nodes()`, `children_of(node)` and `world_transform(node)` walk it. The
-JSON form (`parse_json`, `to_json`) is what the importer cooks; `-1` is the written form of "no index", and an
-index of 4294967295 or more fails with `INVALID_ARGUMENT` instead of wrapping.
+JSON form (`parse_json`, `to_json`) is what the importer cooks (`.cmodel`); `-1` is the written form of "no index",
+and an index of 4294967295 or more fails with `INVALID_ARGUMENT` instead of wrapping.
+
+`parse_json` also refuses, with `INVALID_ARGUMENT` naming the value, a node transform or a light colour that is not
+finite, and a light or camera scalar that is not a finite number within the `f32` range (`null`, `"inf"` and `1e39`
+included). The scalars are the light's `intensity`, `range`, `innerConeRadians`, `outerConeRadians` and
+`sourceRadius` and the camera's `verticalFovRadians`, `orthographicHeight`, `nearPlane` and `farPlane`; a missing one
+keeps its default. A model built in code can hold an infinity or a NaN: `to_json` writes such a scalar as `null` and a
+transform or colour component as `"inf"`, `"-inf"` or `null`, and `parse_json` refuses both.
 
 ### Environments
 
@@ -167,6 +181,24 @@ holds `meshes`, `materials` (plus `materialTextures`, the texture indices per ma
 malformed files are `PARSE_FAILURE` (the document is validated first: an accessor or buffer view that reaches past
 its buffer, a `byteStride` above 252, a node cycle or a `COLOR_0` that is not `VEC3` or `VEC4` is malformed),
 missing buffers `NOT_FOUND`, points and lines `UNSUPPORTED`. Node trees of any depth import.
+
+The importer also refuses what would make a broken or oversized asset:
+
+- **Values that are not finite**: `PARSE_FAILURE` naming the material, light, camera or node and the glTF field. A
+  number past the `f32` range in the file, such as `1e39` or `1e999`, reads as an infinity and a bare `nan` as NaN.
+  Checked are every material factor (`baseColorFactor`, `metallicFactor`, `roughnessFactor`, `normalTexture.scale`,
+  `occlusionTexture.strength`, `emissiveFactor`, `emissiveStrength`, `alphaCutoff`), an imported light's `color`,
+  `intensity`, `range` and spot cone angles, an imported camera's `yfov`, `ymag`, `znear` and `zfar`, and every node's
+  translation, rotation and scale. A camera is checked after the importer has corrected its planes and a node after
+  the import `scale`, because either step can overflow finite input.
+- **Oversized meshes**: a mesh past 2^28 vertices or 2^30 indices (the limits of `mesh_asset`) is `PARSE_FAILURE`,
+  checked before any accessor is unpacked; a triangle strip or fan counts the three indices of each of its triangles.
+  A `POSITION` accessor without a buffer view is all zeros except its sparse elements, so no byte of the file backs
+  the rest: one whose sparse elements leave more than 2^20 vertices unset is `PARSE_FAILURE` too. Without these
+  checks a file of a few hundred bytes could ask for gigabytes.
+- **Sparse index accessors**: `UNSUPPORTED`.
+- **Repeated roots**: glTF requires a scene's root nodes to be unique, but the parser does not check it. A root the
+  scene lists more than once is imported once, with one warning that counts the repeats.
 
 A glTF point or spot light without a `range` (infinite in glTF) gets the distance at which its light,
 `intensity / d^2`, falls to `GLTF_LIGHT_RANGE_CUTOFF` (0.01 lux): `sqrt(intensity / GLTF_LIGHT_RANGE_CUTOFF)`,

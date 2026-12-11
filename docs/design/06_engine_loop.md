@@ -285,10 +285,12 @@ Frame 0 uses `unscaledDeltaTime = fixedDeltaTime` so the first frame is determin
 step. `timeScale == 0` yields no fixed steps and `deltaTime == 0`; UPDATE still runs (UI reads `unscaledDeltaTime`).
 
 The time scale is applied once, to the frame delta: it decides how many fixed steps a frame runs, and each step
-(`advance_fixed_step`) adds the unscaled `fixedDeltaTime` to `fixedTime`. So `fixedTime` keeps pace with `time`
-while the mode is RUNNING, and across a run of forced frames (`application::step_fixed`, 3.1 step 7, which honours
-the time scale too), to within one fixed step and less any time the step cap drops (D3). A PAUSED frame advances
-`time` and not `fixedTime`, so the two part by the paused time (amended 2026-12-11, code sweep F146).
+(`advance_fixed_step`) adds the unscaled `fixedDeltaTime` to `fixedTime`. So `fixedTime` keeps pace with `time` while
+the mode is RUNNING, and across a run of forced frames (`application::step_fixed`, 3.1 step 7, which honours the time
+scale too), to within one fixed step and less any time the step cap drops (D3). Each switch between ordinary and forced
+frames drops one leftover fraction (a forced frame resets the accumulator and a running frame drops the forced carry),
+so every switch can widen the gap by up to one more fixed step. A PAUSED frame advances `time` and not `fixedTime`, so
+the two part by the paused time (amended 2026-12-11, code sweep F146).
 
 ### 2.2 `fixed_step_clock` (`conjure/engine/fixed_step_clock.h`)
 

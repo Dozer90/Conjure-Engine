@@ -60,6 +60,7 @@ core::result<void> stamp_crates(scene::scene_manager &scenes, const scene::prefa
 | Stop treating entities as an instance | `prefab::unpack(scene, root, recursive)` |
 | Build a prefab without naming component types (model import) | `prefab_builder` |
 | Snapshot for play, restore on stop | `capture(scene)` then `restore(scene, snapshot)` |
+| Put the loaded-scene records back with the snapshot | `scene_manager.capture_records()` on play, `restore_records(records)` on stop |
 | Ask a snapshot about one entity (did it exist, what did it hold) | `snapshot.contains(guid)`, `has_component(guid, id)`, `component_json(guid, id, scene)` |
 | Save one entity without its children | `scene_serializer::save_entity(scene, entity, writer)` |
 | Register the scene asset types and importers | `register_asset_types(types, importers, registry)` |
@@ -92,6 +93,13 @@ registry does not know survive untouched in `unresolved_components` and are writ
 save refuses a scene whose
 entity carries a `layer` index of 32 or more (`BAD_FORMAT` naming the entity, nothing written), because loading
 would refuse the file.
+
+JSON has no number for an infinity or a NaN, so a component's float field is written as reflection spells it:
+`"inf"` for +infinity, `"-inf"` for -infinity and `null` for NaN, in an `f32` or `f64` field and in each component of
+a vector, quaternion, matrix or transform. A load reads each back as it was written, so a "no limit" value survives a
+save and a load, and a `null` float reads as NaN. Any other string in a float field fails the load with
+`SERIALIZATION_FAILED`. The fields of a script component are spelled the same way, but a script field that holds any
+other string keeps its class default, with a warning naming the field.
 
 Errors: `BAD_FORMAT` (wrong format name, missing archive, malformed roots or settings, or a `layer` index of 32 or
 more, naming the entry), `UNSUPPORTED_VERSION`, `DUPLICATE_GUID` with `guid_policy::KEEP`, `HIERARCHY_CYCLE`,
@@ -221,6 +229,49 @@ restore cannot give the scene back, `capture` refuses what `restore` would refus
 32 or more fails the capture with `BAD_FORMAT` naming the entity, so play never starts on a scene that stop would
 lose.
 
+### The scene manager's records
+
+A script may load, unload or replace scenes during play. That changes the `scene_manager`'s records of the loaded
+scenes, which a snapshot does not hold and `restore` does not touch, so a play session keeps them beside the snapshot.
+The editor does this on play and stop.
+
+- `scene_manager::capture_records()` returns a `scene_records`: a `captured_scene_record {info, batch}` for every
+  loaded scene, in load order. `info` is the record with its roots left empty (the scene holds them), and `batch` is a
+  copy of its asset batch, which keeps the scene's assets resident while the copy lives, also when the scene unloads
+  during play.
+- `restore_records(records)`, called once `restore` has put the entities back, retires every scene loaded now without
+  touching an entity (`on_before_unload` does not fire), then loads each copied scene again under its own id, with
+  the copied batch, in the copied order. The restored roots' owners name those ids.
+- Every pending load and unload is dropped, one requested before the capture included, so none lands on the restored
+  scene later; a dropped load fires no `on_load_failed`.
+
+Scenes loaded during play are therefore forgotten, and unloaded or replaced ones come back under their ids. Ids
+handed out since the capture stay retired, so a later load gets a new one. An empty `scene_records` retires every
+record: that is what follows a failed `restore`, which leaves the scene empty. Unlike `unload`, `restore_records` does
+not run `asset_manager::collect()`, which would also release assets that the restored scene reaches only through a
+weak reference (a prefab an editor command loaded); what only the retired records' batches held goes at the next
+collect.
+
+```cpp
+#include "conjure/scene/scene_manager.h"
+#include "conjure/scene/scene_snapshot.h"
+
+using namespace conjure;
+
+// A play session in miniature: the scene a script loads during play is forgotten at stop.
+core::result<void> play_and_stop(scene::scene_manager &scenes, const assets::asset_id &level) {
+    CONJURE_TRY_ASSIGN(const scene::scene_snapshot snapshot, scene::capture(scenes.active()));
+    const scene::scene_records records = scenes.capture_records();    // keeps the loaded scenes' assets resident
+
+    CONJURE_TRY(scenes.load(level, scene::load_mode::ADDITIVE));      // what a script may do during play
+
+    const core::result<void> restored = scene::restore(scenes.active(), snapshot);
+    // The records follow the entities: a failed restore left the scene empty, so no record stays.
+    scenes.restore_records(restored.has_value() ? records : scene::scene_records{});
+    return restored;
+}
+```
+
 ### Asking a snapshot about one entity
 
 A snapshot also answers questions about single entities, by guid: did this entity exist before play, and what
@@ -306,6 +357,7 @@ bool unchanged_since_play(
 | `load_request_id scene_manager::request_load(const asset_id &, load_mode = ADDITIVE)`, `void request_unload(scene_id)`, `void apply_pending_loads()` | deferred |
 | `result<void> scene_manager::unload(scene_id)`, `void unload_all()` | unloads |
 | `bool scene_manager::unload_leaves_nothing_alive(scene_id, span<const entity> roots, vector<entity> &unloading) const` | whether an unload leaves no entity alive |
+| `scene_records scene_manager::capture_records() const`, `void restore_records(const scene_records &)` | the loaded-scene records of a play session, with their asset batches |
 | `core::event<scene_id, span<const entity>> &on_before_unload()`, `event<scene_id> &on_loaded()`, `event<load_request_id, const error &> &on_load_failed()` | events |
 | `result<prefab_document> prefab::build_document(const scene &, entity root, string_view name)` | capture |
 | `result<entity> prefab::instantiate(scene &, const prefab_asset &, const instantiate_options & = {})` | one instance |

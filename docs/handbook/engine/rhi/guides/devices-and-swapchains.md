@@ -70,6 +70,7 @@ core::status present_frames(u32 frameCount, void (*record)(device &gpu, nvrhi::I
 | Show frames | `swapchain::create`, then `acquire()` / `present()` each frame | `conjure/rhi/swapchain.h` |
 | React to a window resize | `swapchain.resize(width, height)` | `conjure/rhi/swapchain.h` |
 | Detect a lost GPU | `device.is_lost()`, `rhi_error::DEVICE_LOST` | `conjure/rhi/device.h` |
+| Wait until the GPU has finished one submission | `device.wait_for_submission(submissionId, query)` | `conjure/rhi/device.h` |
 | Size a texture or a row of pixels | `bytes_per_pixel(format)`, `row_pitch(format, width)` | `conjure/rhi/texture_format.h` |
 | Assert on what a test drew | `device.null_stats()` | `conjure/rhi/null_device_stats.h` |
 <!-- doc-content:at_a_glance:end -->
@@ -130,9 +131,11 @@ adapter index past the last adapter.
 > swapchain support, and `swapchain::create` on it fails with `SWAPCHAIN_CREATION_FAILED`.
 
 Once you have a device: `run_garbage_collection()` once per frame releases what finished command lists no
-longer need, `wait_idle()` blocks until the GPU is idle, the last present included (and marks the device lost
-when the wait fails), and
-`native_device()` returns the non-owning NVRHI device that engine modules record through.
+longer need, and does nothing once the device is lost (on Vulkan, NVRHI's collection would throw on a lost device),
+so a teardown after a loss is safe. `wait_idle()` blocks until the GPU is idle, the last present included (and marks
+the device lost when the wait fails), `wait_for_submission()` waits for one submitted frame (see
+[Waiting for a submission](#waiting-for-a-submission)), and `native_device()` returns the non-owning NVRHI device that
+engine modules record through.
 
 > [!TIP]
 > Turn `enableDebugLayer` on in Debug builds while developing GPU code. NVRHI's validation layer catches
@@ -140,9 +143,9 @@ when the wait fails), and
 > arrive in your log under `LOG_RHI` at the matching level.
 
 > [!WARNING]
-> `device::create`, destruction, `run_garbage_collection()`, `wait_idle()` and everything on a swapchain
-> belong to the render thread (the main thread today). Only `is_lost()` may be read from any thread. Destroy
-> every swapchain and every NVRHI object before the device; the device waits for the GPU in its destructor,
+> `device::create`, destruction, `run_garbage_collection()`, `wait_idle()`, `wait_for_submission()` and everything
+> on a swapchain belong to the render thread (the main thread today). Only `is_lost()` may be read from any thread.
+> Destroy every swapchain and every NVRHI object before the device; the device waits for the GPU in its destructor,
 > so order is the only thing you have to get right.
 
 ## Windows and headless mode
@@ -169,13 +172,20 @@ device, the window and a `swapchain_desc`:
 |---|---|---|
 | `width`, `height` | `0` | the window's framebuffer size in pixels; zero is `INVALID_DESC` |
 | `bufferCount` | `3` | 2 to 16 |
-| `format` | `RGBA8_SRGB` | `RGBA8_UNORM`, `RGBA8_SRGB`, `BGRA8_SRGB` or `RGBA16_FLOAT`; anything else "cannot be presented" |
+| `format` | `RGBA8_SRGB` | `RGBA8_UNORM`, `RGBA8_SRGB`, `BGRA8_UNORM`, `BGRA8_SRGB` or `RGBA16_FLOAT` (not on Vulkan); anything else "cannot be presented" |
 | `vsync` | `true` | `false` lets the backend tear when the display allows it |
 
 Each frame, `acquire()` returns the index of the back buffer to draw into and `present()` shows it.
 `back_buffer(index)` is the non-owning NVRHI texture behind that index (nullptr for `index >= buffer_count()`),
 `current_index()` repeats the last `acquire()` result and `desc()` reports the current configuration: the size
 follows `resize()`, the format and buffer count are as created. `owner()` is the device.
+
+On Vulkan a surface may not offer the format you ask for (an X11 surface offers only BGRA). `create()` then takes its
+same-class partner, the other channel order with the same encoding (`RGBA8_UNORM` and `BGRA8_UNORM`, `RGBA8_SRGB` and
+`BGRA8_SRGB`), logs a WARN naming both, and `desc().format` reports the substitute. A partner holds the same values
+in another byte order, so shaders, clears and the sRGB encoding treat both alike; only a CPU read of the raw bytes
+sees red and blue swapped. A surface that offers neither fails with `SWAPCHAIN_CREATION_FAILED`, and `RGBA16_FLOAT` is
+`INVALID_DESC` on Vulkan. A resize keeps the format the swapchain was created with.
 
 `back_buffer_transfer_destination()` tells you whether the back buffers accept transfer commands: a
 `clearTextureFloat`, a copy or a texture write into them.
@@ -200,6 +210,23 @@ call `renderer::resize_swapchain(size)` instead, which drops the renderer's own 
 and try again later. A resize the API refuses (`SWAPCHAIN_CREATION_FAILED`) can leave the swapchain without back
 buffers; on every backend `acquire()` and `present()` then return `OUT_OF_DATE` until a later resize succeeds.
 
+On Vulkan the platform can also take the window's surface away (`VK_ERROR_SURFACE_LOST_KHR`). An acquire, a present
+or a surface query that finds the surface lost answers `OUT_OF_DATE`, like any other change of the surface; there is
+no error code of its own. Resizing on the lost surface could never succeed, so the next `resize()` recreates it before
+it builds the swapchain:
+
+1. It destroys the swapchain and then the lost surface, the order Vulkan requires.
+2. It creates a new surface from the `native_window` the swapchain was created with, and checks that the graphics
+   queue can present to it.
+3. It builds a fresh swapchain on the new surface, in the format the swapchain was created with, and logs a WARN.
+
+A recreation that fails leaves the surface marked lost, so the next `resize()` tries again. A new surface that no
+longer offers the swapchain's format fails with `SWAPCHAIN_CREATION_FAILED`, as any resize does.
+
+> [!IMPORTANT]
+> A Vulkan swapchain keeps the `native_window` it was created with, to recreate a lost surface from it: the window
+> must outlive the swapchain.
+
 > [!WARNING]
 > Every `back_buffer()` pointer is invalid after `resize()`; fetch it again after each `acquire()` rather
 > than caching it. After a failed resize `buffer_count()` may be 0 until a later resize succeeds, and
@@ -207,8 +234,8 @@ buffers; on every backend `acquire()` and `present()` then return `OUT_OF_DATE` 
 
 > [!TIP]
 > Treat `OUT_OF_DATE` from `acquire()` or `present()` as "resize and draw again", not as an error to report:
-> it is the normal signal that the window changed under you (Vulkan) or that the last resize did not
-> complete (every backend). `PRESENT_FAILED` is the real failure (the API refused the acquire or present for
+> it is the normal signal that the window or its surface changed under you (Vulkan) or that the last resize did
+> not complete (every backend). `PRESENT_FAILED` is the real failure (the API refused the acquire or present for
 > another reason) and is worth logging.
 
 ## Device loss
@@ -217,6 +244,22 @@ A GPU can be removed, reset by the driver or hit a fatal error. From then on `de
 every `swapchain::create`, `acquire()`, `present()` and `resize()` returns `rhi_error::DEVICE_LOST`; the
 back buffers stay readable so you can tear down without dereferencing null, and destroying the swapchain and
 device is safe. Recovery (recreating everything) is the engine's job; today it logs and quits.
+
+The device learns of a loss in three ways, and `is_lost()` stays true after the first:
+
+- **NVRHI reports it.** NVRHI sends an `Error` message reading "Device Removed!" when a queue submit finds the device
+  lost (on D3D12, when `GetDeviceRemovedReason` fails after a submit). The device treats that message, and any
+  `Fatal` message, as the loss; it reaches your log under `LOG_RHI` as an ERROR that says "(device lost)".
+- **A call sees it.** A present, a resize, a Vulkan acquire, a failed `wait_idle()` or a `wait_for_submission()`
+  that meets `DXGI_ERROR_DEVICE_REMOVED` or `VK_ERROR_DEVICE_LOST` marks the device lost.
+- **`is_lost()` asks the API.** When nothing has reported a loss yet, `is_lost()` polls: `GetDeviceRemovedReason` on
+  D3D12, and on Vulkan, which has no device-removed query, a read of the graphics queue's timeline semaphore, which
+  answers `VK_ERROR_DEVICE_LOST` on a lost device.
+
+So `is_lost()` can turn true between frames, before any call of yours has failed. Ask it before you call into NVRHI
+directly: some of NVRHI's Vulkan calls, such as its garbage collection and its event-query wait, throw
+`vk::DeviceLostError` on a lost device. The device's own calls already ask: once the device is lost,
+`run_garbage_collection()` does nothing and `wait_for_submission()` fails without waiting.
 
 ```cpp
 #include "conjure/rhi/device.h"
@@ -248,13 +291,47 @@ core::status present_or_resize(device &gpu, swapchain &chain, u32 width, u32 hei
 can be tested on the null device: after the call `is_lost()` is true and the next present fails with
 `DEVICE_LOST`.
 
+## Waiting for a submission
+
+`wait_for_submission(submissionId, query)` blocks until one submission to the graphics queue has finished on the GPU.
+`submissionId` is the value NVRHI's `executeCommandLists` returned (0 means none, and nothing is waited for), and
+`query` is an event query set on the graphics queue right after that submission. The renderer waits this way for the
+frame it submitted four frames earlier, so at most four frames are in flight
+([Rendering a frame](../../renderer/guides/rendering-a-frame.md#frames-in-flight-and-window-resizes)).
+
+D3D12 and the null device wait on the event query. Vulkan waits on the graphics queue's timeline semaphore instead,
+because NVRHI's Vulkan event-query wait throws `vk::DeviceLostError` when the GPU is lost while the CPU waits, which is
+when a hung GPU becomes a lost one. The call fails with `rhi_error::DEVICE_LOST`, and marks the device lost, when the
+device is lost before or during the wait; on a device already lost it fails at once, without waiting.
+
+```cpp
+#include "conjure/rhi/device.h"
+
+#include <nvrhi/nvrhi.h>
+
+using namespace conjure;
+
+// Engine modules only. Submits a closed command list and blocks until the GPU has finished it. 'done' was created
+// once with native_device()->createEventQuery() and serves every submission.
+core::result<void> submit_and_wait(rhi::device &gpu, nvrhi::ICommandList &commands, nvrhi::IEventQuery &done) {
+    nvrhi::IDevice &native = *gpu.native_device();
+    native.resetEventQuery(&done);
+    nvrhi::ICommandList *list = &commands;
+    const u64 submission = native.executeCommandLists(&list, 1);
+    native.setEventQuery(&done, nvrhi::CommandQueue::Graphics);
+    return gpu.wait_for_submission(submission, done);      // DEVICE_LOST when the GPU went away
+}
+```
+
 ## Texture formats
 
 `texture_format` is the short list of formats the engine uses for render targets, vertex streams and asset
 payloads: `R8_UNORM`, `RG8_UNORM`, `RGBA8_UNORM`, `RGBA8_SRGB`, `BGRA8_SRGB`, `RG16_SNORM`, `RGBA16_SNORM`,
 `R16_FLOAT`, `RG16_FLOAT`, `RGBA16_FLOAT`, `R32_FLOAT`, `RG32_FLOAT`, `RGB32_FLOAT`, `RGBA32_FLOAT`,
-`R32_UINT`, `R11G11B10_FLOAT`, `D32_FLOAT` and the reserved block-compressed `BC1_SRGB`, `BC5_UNORM`,
-`BC7_SRGB`. The helpers are `constexpr`, so they work in `static_assert` and array sizes:
+`R32_UINT`, `R11G11B10_FLOAT`, `D32_FLOAT`, the reserved block-compressed `BC1_SRGB`, `BC5_UNORM`, `BC7_SRGB`,
+and `BGRA8_UNORM`, the UNORM partner of `BGRA8_SRGB` that Vulkan surfaces offer. `BGRA8_UNORM` comes last because it
+was appended: every earlier format keeps its number, so stored bytes keep their meaning. The helpers are
+`constexpr`, so they work in `static_assert` and array sizes:
 
 | Helper | Returns |
 |---|---|
@@ -286,6 +363,7 @@ Vulkan) and `reset_null_stats()` clears them. The most useful fields:
 | `lastTextureClearColour`, `lastPushConstants` / `lastPushConstantBytes` | recorded values: the colour (r, g, b, a) of the last `clearTextureFloat`, and the bytes of the last `setPushConstants` (its first `lastPushConstantBytes`, at most 128, NVRHI's limit); zero until one is recorded |
 | `markersBegun`, `markerNames`, `markerNamesDropped` | debug markers: `markersBegun` counts every `beginMarker`; `markerNames` holds the names in recording order (your pass names), stored only after your first `reset_null_stats()` and at most `MAX_RECORDED_MARKER_NAMES` (4096) per reset, the rest counted in `markerNamesDropped` |
 | `garbageCollections`, `waitsForIdle`, `acquires`, `presents`, `resizes` | device and swapchain calls |
+| `eventQueriesCreated`, `eventQueriesSet`, `eventQueryWaits` | event queries: created, set (`setEventQuery`) and waited on after they were set (a wait for submitted work, as `wait_for_submission` does) |
 
 ```cpp
 #include "conjure/testing/doctest.h"
@@ -360,13 +438,27 @@ TEST_CASE("my clear - records the colour it was given") {
 }
 ```
 
-`inject_null_fault(null_fault::WAIT_IDLE)` makes the next `wait_idle()` fail and mark the device lost;
-`inject_null_fault(null_fault::PRESENT)` makes the next null present report `DEVICE_LOST`.
-`null_fault::ACQUIRE_OUT_OF_DATE` makes the next `acquire()` fail with `OUT_OF_DATE` and
-`null_fault::PRESENT_FAILED` the next `present()` with `PRESENT_FAILED`; those two leave the device healthy and the
-back-buffer index where it was, as a real swapchain refuses without device loss. Each fault fires once,
-`null_fault::NONE` disarms, and the calls do nothing on a real backend. That is how the engine's own error paths
-run in CTest.
+`inject_null_fault(fault, matchingCallsToSkip)` arms one failure on the null device: the first
+`matchingCallsToSkip` calls that match it (0 by default) succeed, the next one reports it and disarms. Arming replaces
+a fault still armed, `null_fault::NONE` disarms, and the call does nothing on a real backend. That is how the engine's
+own error paths run in CTest.
+
+| `null_fault` | What the next matching call does |
+|---|---|
+| `WAIT_IDLE` | `wait_idle()` fails and marks the device lost |
+| `PRESENT` | `present()` reports `DEVICE_LOST` |
+| `ACQUIRE_OUT_OF_DATE` | `acquire()` fails with `OUT_OF_DATE` |
+| `PRESENT_FAILED` | `present()` fails with `PRESENT_FAILED` |
+| `PRESENT_OUT_OF_DATE` | `present()` fails with `OUT_OF_DATE` |
+| `SUBMISSION_WAIT` | `wait_for_submission()` sees the device lost during the wait, as a GPU that hangs while the CPU waits for it is removed: it fails with `DEVICE_LOST` and the device is lost |
+| `EVENT_QUERY` | NVRHI's `createEventQuery()` returns null and reports an error, without losing the device |
+| `GRAPHICS_PIPELINE` | `createGraphicsPipeline()` returns null and reports an error, as a driver refuses a pipeline, without losing the device |
+| `TEXTURE` | `createTexture()` returns null and reports an error, as a device out of memory refuses a texture, without losing the device |
+
+The three swapchain refusals without loss (`ACQUIRE_OUT_OF_DATE`, `PRESENT_FAILED`, `PRESENT_OUT_OF_DATE`) leave the
+device healthy and the back-buffer index where it was, as a real swapchain refuses without device loss. Some calls
+never match: for `GRAPHICS_PIPELINE`, one the null device refuses anyway for a missing vertex shader; for `TEXTURE`,
+one it refuses anyway for a zero size or an unknown format, a staging texture and a handle for a native texture.
 
 > [!WARNING]
 > `null_stats()` is a copy taken under a lock, so it is safe to read from any thread and never changes after
@@ -391,9 +483,10 @@ run in CTest.
 | `static result<std::unique_ptr<device>> device::create(const device_desc &)` | create |
 | `graphics_backend backend()` / `const device_desc &desc()` / `const device_capabilities &capabilities()` | inspect |
 | `bool is_lost()` / `nvrhi::IDevice *native_device()` | state and the NVRHI device |
-| `void run_garbage_collection()` / `void wait_idle()` | per-frame and shutdown |
+| `void run_garbage_collection()` / `void wait_idle()` | per-frame and shutdown; the collection does nothing on a lost device |
+| `result<void> wait_for_submission(u64 submissionId, nvrhi::IEventQuery &query)` | wait for one graphics-queue submission; `DEVICE_LOST` marks the device lost |
 | `std::optional<null_device_stats> null_stats()` / `void reset_null_stats()` | null device counters |
-| `void simulate_device_loss()` / `void inject_null_fault(null_fault)` | test hooks |
+| `void simulate_device_loss()` / `void inject_null_fault(null_fault, u32 matchingCallsToSkip = 0)` | test hooks |
 | `enum class native_window_kind : u8 { NONE, WINDOWS, COCOA, X11, WAYLAND }` | window handle kinds |
 | `struct native_window { kind, window, display, x11Window; bool is_headless() }` | the opaque window |
 | `struct swapchain_desc { width, height, bufferCount = 3, format = RGBA8_SRGB, vsync = true }` | how to create the swapchain |
@@ -401,7 +494,7 @@ run in CTest.
 | `result<u32> acquire()` / `status present()` / `status resize(u32, u32)` | the frame |
 | `nvrhi::ITexture *back_buffer(u32)` / `u32 buffer_count()` / `u32 current_index()` / `const swapchain_desc &desc()` / `device &owner()` | inspect |
 | `bool back_buffer_transfer_destination()` | whether clears, copies and texture writes into the back buffers are allowed |
-| `enum class texture_format : u8` (21 formats) | the engine's formats |
+| `enum class texture_format : u8` (22 formats) | the engine's formats |
 | `constexpr u32 bytes_per_pixel(f)` / `block_size(f)` / `bytes_per_block(f)` / `constexpr u64 row_pitch(f, width)` | sizes |
 | `constexpr bool is_depth(f)` / `is_srgb(f)` / `is_compressed(f)` | classification |
 | `std::string_view to_string(texture_format)` / `result<texture_format> parse_texture_format(std::string_view)` | names |

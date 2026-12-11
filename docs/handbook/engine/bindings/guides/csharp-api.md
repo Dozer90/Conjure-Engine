@@ -154,7 +154,12 @@ take throws `ArgumentException`: `AddForce`, `AddForceAtPosition` and `AddTorque
 velocity setter on a static body, `MoveKinematic` on anything but a kinematic body without
 `KINEMATIC_MOVES_WITH_TRANSFORM`, and all of these on an entity that also has a character controller. `Teleport` works
 on every kind and `WakeUp` does nothing on a static body. A body created since the last fixed step accepts every request
-and drops, with a count, what it cannot take. `CharacterController`: `Move(velocity)`, `IsGrounded`, `Velocity`. Both
+and drops, with a count, what it cannot take. `MoveKinematic` moves the body to the target over the next fixed step and
+stops it there: the physics push of the step after that zeroes the velocity the move gave it, unless a
+`LinearVelocity` or `AngularVelocity` was set after the move, so a script that follows a path calls it from every
+`OnFixedUpdate` ([motion types and
+kinematics](../../physics/guides/bodies-and-colliders.md#motion-types-and-kinematics)).
+`CharacterController`: `Move(velocity)`, `IsGrounded`, `Velocity`. Both
 velocities are the character's own: the step adds the horizontal velocity of the ground that carries a grounded
 character, so on a moving platform `Move(Vector3.Zero)` stands still on the platform, `Velocity` reads zero there, and a
 jump keeps the platform's speed until the character touches ground again. Only the horizontal part is carried; on a lift

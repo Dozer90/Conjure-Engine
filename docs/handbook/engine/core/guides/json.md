@@ -257,8 +257,8 @@ more on a slow drive, so do not call it every frame. Missing parent directories 
 path is resolved against the working directory. Errors: `INVALID_STATE` when the document cannot be turned
 into text (nothing is written), `INVALID_ARGUMENT` for an empty path, a path ending in a separator or a folder
 at the path, and `IO_FAILURE` for anything else. Because the file is replaced rather than written into, its
-permissions and links do not carry over, and on Windows a read-only file is refused (see C++ guide: [Files and the
-virtual file system](files.md#reading-and-writing)).
+permissions and links do not carry over, and a read-only file is refused on every platform (see C++ guide:
+[Files and the virtual file system](files.md#reading-and-writing)).
 
 To read JSON from the virtual file system, use `file_system::read_text_file()` and `json::parse()` (see C++ guide:
 [Files and the virtual file system](files.md)). Both file routes skip a leading UTF-8 byte order mark.

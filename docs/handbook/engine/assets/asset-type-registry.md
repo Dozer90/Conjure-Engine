@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/assets/asset_type_registry.h` |
-| C++ guides | [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md) |
+| C++ guides | [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md), [Referencing and loading assets](guides/referencing-and-loading.md) |
 
 <p>The set of registered asset types. Registration and removal happen on the main thread (at startup or at module attach/detach); <code>find()</code>, <code>find_loader()</code>, <code>find_loader_and_version()</code> and <code>size()</code> are safe from any thread at any time, also while the main thread registers or removes a type (load jobs call them on workers): the tables are guarded by a shared mutex, taken shared by the lookups and exclusively by the changes. Every description lives in its own heap block, so a pointer returned by <code>find()</code> stays valid until that type is unregistered; unregistering one type never moves another description, and a type with loads in flight cannot be unregistered.</p>
 

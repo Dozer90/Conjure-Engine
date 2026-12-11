@@ -117,10 +117,19 @@ writes the body's pose back as a local transform relative to its parent.
 `motion_type::STATIC` bodies never move (a changed `local_transform` is a teleport). `KINEMATIC` bodies push
 dynamic ones and are driven either by your edits of `local_transform` (`KINEMATIC_MOVES_WITH_TRANSFORM`, the
 world turns the edit into a smooth `MoveKinematic` over the step and interpolates the rendered pose between your
-last two transforms) or by velocities you set
-(`physics_world::set_linear_velocity` or `move_kinematic(entity, pose)`). `DYNAMIC` bodies are simulated; write
-their pose only through `physics_world::teleport` (an edited `local_transform` of a dynamic body is treated as a
-teleport too).
+last two transforms) or by the world's commands (`physics_world::set_linear_velocity`, `set_angular_velocity` or
+`move_kinematic(entity, pose)`). `DYNAMIC` bodies are simulated; write their pose only through
+`physics_world::teleport` (an edited `local_transform` of a dynamic body is treated as a teleport too).
+
+A velocity you set keeps the kinematic body moving until you change it. `move_kinematic` instead moves the body to
+`pose` over one fixed step and stops it there. The next push (in `PHYSICS_STEP`) applies the move: it gives the
+body the linear and angular velocity that reach `pose` in that step, and the pull after the step writes them into
+`rigid_body`. The push of the following step zeroes them, so a single call leaves the body at rest at `pose`,
+however many fixed steps the frame runs. The zero spares what you set yourself: a velocity queued with
+`set_linear_velocity` or `set_angular_velocity` after the move, or written into `rigid_body` after the move's step,
+is kept (linear and angular are judged apart). A body made `DYNAMIC` before the push that would zero it keeps the
+move's velocity and goes on with it. A new move in that push sets its own velocity, so to follow a path, call
+`move_kinematic` once per fixed step from a `FIXED_UPDATE` system.
 
 An edit of `local_transform` counts as a teleport once it moves the body by more than 0.1 mm along an axis or
 turns it by more than about 0.02 degrees (4e-4 rad); a turn below about 0.01 degrees never counts, and in between

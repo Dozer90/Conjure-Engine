@@ -87,8 +87,17 @@ clock mean anything; the epoch is unspecified. Two implementations ship:
 | `manual_clock` | Moves only through `advance(seconds)`, `set(seconds)` or `sleep_until(seconds)`. Starts at 0 (or the value you pass). Tests and deterministic tools use it. |
 
 `default_clock()` returns the process-wide `steady_clock`; use it when nobody injected a clock. Both clocks implement
-`sleep_until(seconds)`: the steady clock really sleeps (then spins for the last 2 ms so it wakes on time), the
-manual clock simply jumps forward and never moves backwards through it.
+`sleep_until(seconds)`: the steady clock really sleeps (then spins for the last 2 ms,
+`steady_clock::SPIN_WINDOW_SECONDS`, so it wakes on time), the manual clock simply jumps forward and never moves
+backwards through it.
+
+How the steady clock sleeps depends on the operating system. On Windows, `Sleep` and `std::this_thread::sleep_for`
+wake on the system timer tick, 15.6 ms unless something raises the timer resolution, so a 14 ms frame wait could
+take two ticks and a 60 Hz loop would run near 30 Hz. The steady clock waits on a high-resolution waitable timer
+instead, which wakes within about half a millisecond and leaves the system-wide resolution alone. Where Windows
+refuses that timer (before Windows 10 version 1803), it raises the resolution to 1 ms around a plain `Sleep` for
+the length of each wait. On Linux and macOS it sleeps with `std::this_thread::sleep_for`, which already wakes within
+a fraction of a millisecond.
 
 `stopwatch` measures elapsed time on a clock. It starts at construction, `start()` resets the origin,
 `elapsed_seconds()` reads without resetting, and `restart()` returns the interval and reopens it in one reading so

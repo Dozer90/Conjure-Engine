@@ -218,7 +218,8 @@ without one, a `project.json` without a `scripting` section included, gets `scri
 
 `project::load(directory)` reads `<directory>/project.json` (schema version 1, snake_case keys): `name`,
 `version`, `assets_root`, `cooked_root`, `startup_scene`, the `window`, `time`, `physics`, `rendering`, `audio`,
-`assets` (`hot_reload`), `scripting` and `modules` sections, `layers` (the 32 scene layer names) and `cooked`.
+`assets` (`hot_reload`), `scripting` and `modules` sections, `layers` (the 32 scene layer names), `cooked` and
+`runtime_components` (below).
 Unknown top-level keys are kept in `extensions` and written back by `save()`; when `extensions` already has a member of
 the same name, that member is kept and the top-level key is dropped with a warning. Schema 1 reserves `"assets"`, so a
 file that used that key for its own data is parsed as the section and its unknown members are dropped on `save()` like
@@ -235,6 +236,15 @@ desc.config.projectPath = loaded->root_directory();
 loaded->apply_to(desc.config);
 desc.project = std::move(loaded).value();
 ```
+
+`runtime_components` belongs to an exported project: the export writes it beside `"cooked": true`. It lists the
+components the shipped game may load at run time, each with its `component` name, its `file` relative to the
+exported folder (empty for a system component) and its `identity` (`"fnv1a64:"` and 16 hexadecimal digits for a
+file, `"system"` for a system component). `project::parse` reads the key only when `cooked` is true, and a malformed
+entry fails with `PROJECT_INVALID`. In a source project the key is ignored with a warning and `save()` does not
+write it back. The runtime (`conjure_runtime`) installs the list at startup; in a Distribution build it then loads
+no other code, so an exported project without the key loads no runtime component at all
+([runtime_loading.h](../../core/runtime-loading.md)).
 
 `rendering.defaults` holds the project's rendering settings. Its `anti_aliasing` group sets the renderer's
 [anti-aliasing](../../renderer/guides/rendering-a-frame.md#anti-aliasing):

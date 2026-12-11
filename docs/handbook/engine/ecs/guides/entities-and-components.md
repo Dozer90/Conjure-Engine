@@ -126,7 +126,9 @@ non-movable, thread-safe, and must be destroyed after every world created on it.
 | Everything known about an id | `info(id)` returns `const component_info &` (name, size, alignment, flags, reflection) |
 | Enumerate (editor, tools) | `types()`, `count()`, `is_registered(id)` |
 | Know when a type appears | `on_registered()` is an `event<const component_info &>` |
+| Know when a type's description is replaced | `on_redefined()`, the same kind of event |
 | Ask whether any world still uses a type | `has_instances(id)` |
+| Change a registered type, or read descriptions off the owner thread | [Redefining a type](#redefining-a-type) |
 
 Errors: `NAME_CONFLICT` (same name, different layout or flags; for a runtime-described type also different
 fields), `COMPONENT_LIMIT_REACHED`, `COMPONENT_TOO_LARGE`, `BAD_ALIGNMENT`, `UNSUPPORTED_FIELD`, and
@@ -255,8 +257,71 @@ alignment 1 to 16, a field list of primitive, math or `entity` kinds, optional d
 `DYNAMIC | TRIVIAL`, accessed with the raw functions above. Registering a known name again returns the same id
 only when the fields match too: other fields (order, names, types or offsets) at the same size are
 `NAME_CONFLICT`. `redefine_dynamic(id, desc)` changes the layout and fields while keeping the id, and refuses with
-`COMPONENT_IN_USE` while a world still holds an instance. The hot-reload sequence
-is on the 🛠 Handbook: [ECS module](../../ecs.md) page.
+`COMPONENT_IN_USE` while a world still holds an instance and with `REGISTRY_BUSY` away from a quiescent point
+([Redefining a type](#redefining-a-type)). The hot-reload sequence is on the 🛠 Handbook: [ECS module](../../ecs.md)
+page.
+
+## Redefining a type
+
+`info()` and `types()` hand out each type's `component_info` without a lock. Three calls overwrite one in place:
+`redefine_dynamic` (a script type's new layout), `rebind_ops` and `detach_ops` (a module's code, below). So they run
+only at a **quiescent point**: on the owner thread of every world created on the registry, with each of those
+worlds unlocked (no `iteration_scope`), no `registry_read_scope` open and no other thread holding a redefinition.
+Anywhere else they fail with `REGISTRY_BUSY` and change nothing. `is_quiescent()` answers the question for the
+calling thread, but only as a snapshot: a reader may open a scope right after it.
+
+Two scope types keep that answer stable:
+
+| Type | Taken by | While it lives |
+|---|---|---|
+| `registry_read_scope` | `const registry_read_scope reading(registry);` on a thread that reads descriptions off the owner thread, such as an asset job decoding scene or prefab JSON | the registry is not quiescent, so a redefinition is refused instead of replacing a description under the reader; non-copyable, non-movable |
+| `registry_redefinition_scope` | `registry.hold_for_redefinition()`, which returns `result<registry_redefinition_scope>` | new read scopes on other threads wait in their constructor, and `is_quiescent()` is false on every other thread; movable, `release()` ends it early, `is_active()` tells |
+
+`hold_for_redefinition()` fails with `REGISTRY_BUSY`, holding nothing, when the registry is not quiescent or a hold
+already exists, even on the same thread. `holds_redefinition()` is true on the holding thread only: a step that may
+run inside a larger held operation checks it instead of asking for a second hold. The engine holds the registry
+across a module reload, and a script component redefined inside that reload uses the outer hold. A read scope
+opened on the holding thread does not wait, but it still counts, so the holder cannot redefine while it reads.
+
+```cpp
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/world.h"
+
+using namespace conjure;
+using namespace conjure::ecs;
+
+// Main thread, between frames: give a script component a new layout. Holding the registry first means no
+// loader can open a read scope after the type was emptied, so the redefinition cannot be refused halfway.
+core::result<void> reset_layout(
+  component_registry &registry,
+  world &game,
+  component_id id,
+  const dynamic_component_desc &layout
+) {
+    core::result<registry_redefinition_scope> held = registry.holds_redefinition()
+      ? core::result<registry_redefinition_scope>(registry_redefinition_scope{})   // the outer hold covers us
+      : registry.hold_for_redefinition();
+    CONJURE_TRY(held);                        // REGISTRY_BUSY: a world is locked or not ours, or a reader is open
+    CONJURE_TRY(game.remove_from_all(id));    // drops this world's instances and their data
+    return registry.redefine_dynamic(id, layout);
+}   // the hold ends here; waiting readers then see the new description
+```
+
+The instance check runs under the registry lock together with the quiescent check, right before the swap. After a
+successful `redefine_dynamic` the worlds re-lay out their empty archetypes that contain the type, and then
+`on_redefined()` fires on the calling thread, after the lock is released, with the new description; caches keyed
+by the type (inspectors, bindings) refresh there. The superseded reflection description stays alive for the
+registry's lifetime, because archives, inspector caches and script mirrors may still point at it.
+
+A type registered from a module record follows its module's binary. `detach_ops(id)` clears the type's lifecycle
+ops and serialiser hooks before the binary closes, so nothing calls into the unloaded library: the type keeps its
+id, name, layout and reflection but becomes **unavailable**, a world refuses to place an entity in an archetype
+that holds it (`UNKNOWN_COMPONENT`), and `read_archive_json` keeps its data as an unresolved component.
+`rebind_ops(id, desc)` gives the type the code of the binary loaded again, keeping its id, makes it available
+again and fires `on_redefined()`. `is_available(id)` and `first_unavailable(mask)` ask about it; both are lock-free
+while no type is unavailable. The engine detaches a module's types when it unloads the module and rebinds them when
+it loads the module again; the error codes of both calls are on the 🛠 Handbook:
+[component_registry](../component-registry/component-registry.md) page.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -274,6 +339,9 @@ is on the 🛠 Handbook: [ECS module](../../ecs.md) page.
 | `component_id id_of<T>()` / `find(string_id)` / `const component_info &info(id)` / `types()` | lookups |
 | `result<component_id> register_dynamic(const dynamic_component_desc &)` / `result<void> redefine_dynamic(id, desc)` | script-defined types |
 | `result<component_id> register_described(const component_type_desc &)` | module extension records |
+| `bool is_quiescent()` / `result<registry_redefinition_scope> hold_for_redefinition()` / `bool holds_redefinition()`; `registry_read_scope(const component_registry &)` | redefinition at a quiescent point |
+| `result<void> rebind_ops(id, const component_type_desc &)` / `result<void> detach_ops(id)` / `bool is_available(id)` / `component_id first_unavailable(const component_mask &)` | a module's code on its types |
+| `event<const component_info &> &on_redefined()` | a description was replaced |
 | `world(const component_registry &, world_desc = {})` | a world; registry must outlive it |
 | `result<entity> create_entity(const component_mask & = {})` / `result<void> create_entities(mask, span<entity>)` / `result<void> destroy_entity(entity)` | lifecycle |
 | `bool is_alive(entity)` / `u32 entity_count()` / `component_mask mask_of(entity)` | queries |

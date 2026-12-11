@@ -54,7 +54,7 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 | Step by hand (tools, tests) | `push_transforms(dt)`, `step(dt)`, `pull_transforms()`, `collect_contact_events()` |
 | Push a body | `add_force`, `add_force_at`, `add_impulse`, `add_impulse_at`, `add_torque`, `add_angular_impulse` |
 | Set a velocity | `set_linear_velocity`, `set_angular_velocity` |
-| Move a body instantly / smoothly | `teleport(entity, pose)` / `move_kinematic(entity, pose)` (kinematic bodies that do not follow their transform) |
+| Move a body instantly / smoothly | `teleport(entity, pose)` / `move_kinematic(entity, pose)` (over one fixed step, after which the body stops; kinematic bodies that do not follow their transform) |
 | Sleep and wake | `wake`, `sleep`, `is_sleeping` |
 | Change gravity | `set_gravity(vec3)`, `gravity()` |
 | Move a character | `character_move(entity, velocity)`, `character_ground(entity)` |
@@ -131,7 +131,9 @@ Which kind of body takes which command:
 | `character_move` | `NOT_A_CHARACTER` | `NOT_A_CHARACTER` | `NOT_A_CHARACTER` | `NOT_A_CHARACTER` | yes |
 
 A kinematic body that follows its transform is moved back to its `local_transform` by every push, so a velocity
-set on it lasts one step; move it by writing `local_transform`.
+set on it lasts one step; move it by writing `local_transform`. A `move_kinematic` lasts one step as well: the push
+after the move's step zeroes the velocity the move gave the body, unless a velocity was set since
+([Motion types and kinematics](bodies-and-colliders.md#motion-types-and-kinematics)).
 
 The kind is read from the entity's components at the call (`character_controller`, else `rigid_body::motionType`
 and its flags, else colliders alone), not from the body the last push left. The next push applies those

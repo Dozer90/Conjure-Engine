@@ -163,7 +163,9 @@ child itself), so a lost status never reads as success. Timeouts above
 ## Shared libraries
 
 `dynamic_library` is an RAII handle over `LoadLibrary` / `dlopen`. `load()` takes a path or a bare file
-name (resolved through the operating system's library search path) and fails with `INVALID_ARGUMENT` for
+name, which names a system library: Windows looks for it in the system directory only (never beside the
+executable, in the current directory or on `PATH`), Linux and macOS through the dynamic linker's search path
+(never the current directory). Load your own plugins by absolute path. It fails with `INVALID_ARGUMENT` for
 an empty path, `NOT_FOUND` when the file does not exist and `BACKEND_FAILURE` (with the loader's message)
 when it exists but cannot be loaded, for example because one of its own dependencies is missing.
 
@@ -194,6 +196,13 @@ result<std::string> read_plugin_name(const std::filesystem::path &pluginDirector
 > Every pointer obtained through `symbol()` or `symbol_as<Fn>()` becomes dangling when the library is
 > unloaded (`unload()`, destruction, or move-assigning another library over it). Calling it afterwards is
 > undefined behaviour. Keep the `dynamic_library` alive for as long as any symbol from it is in use.
+
+When code from a library may still run after its owner is gone, `leak()` gives up the handle without unloading:
+the library stays mapped until the process exits, and the `dynamic_library` is left empty (`is_loaded()` false,
+`path()` empty), so its destructor unloads nothing. It is safe to call when nothing is loaded. The module manager
+uses it for a `FAULTED` module, one that a consumer still reported in use after detaching it: objects whose code
+lives in that binary (an asset type's loader and payloads, for example) may outlive the manager, so the manager's
+destructor leaks the binary instead of closing it and logs a warning naming it.
 
 `symbol_as<Fn>()` requires `Fn` to be a plain pointer type (a function pointer or `T *`) and returns
 `nullptr` for an unknown name.
@@ -276,7 +285,7 @@ and identical bytes. `pixels()` exposes the raw bytes; pixel `(x, y)` starts at 
 | `u32 process::process_id() const` | operating-system id, 0 when not started |
 | `process::KILLED_EXIT_CODE` / `process::MAX_TIMEOUT_SECONDS` | -1 / 1e9 |
 | `static result<dynamic_library> dynamic_library::load(const path &)` | load a library |
-| `void dynamic_library::unload()` / `bool is_loaded() const` / `const path &path() const` | lifetime and identity |
+| `void dynamic_library::unload()` / `void leak()` / `bool is_loaded() const` / `const path &path() const` | lifetime and identity |
 | `void *dynamic_library::symbol(const char *) const` / `Fn symbol_as<Fn>(const char *) const` | exported symbols |
 | `static std::string dynamic_library::decorate_name(string_view)` / `extension()` / `prefix()` | platform file names |
 | `image()` / `image(u32 width, u32 height)` | empty / zero-filled image |

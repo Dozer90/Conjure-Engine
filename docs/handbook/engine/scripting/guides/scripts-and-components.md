@@ -147,6 +147,29 @@ and `blob_to_json(class, blob)` the conversions, `is_value_compatible` the type 
 (`INVALID_ARGUMENT` on a mismatch). `remap_entity_fields_json` rewrites `ENTITY` fields (and lists of them)
 through a map, which is how archives and prefabs keep script references pointing at the copied entities.
 
+JSON has no number for an infinity or NaN, so a `FLOAT`, a `DOUBLE`, each component of a `VEC2`, `VEC3`, `VEC4`,
+`QUAT` or `COLOR`, and each element of a list of them use the spellings of
+[Reflection](../../core/guides/reflection.md#json-in-and-out), both ways:
+
+| Value | In the fields' JSON |
+|---|---|
+| +infinity | `"inf"` |
+| -infinity | `"-inf"` |
+| NaN | `null` |
+
+- `blob_to_json` writes these, so collecting a script that holds an infinity (for the inspector, a save or a hot
+  reload) never hands one to the JSON writer.
+- `json_to_blob` and `is_value_compatible` take a number or one of the three, exactly as spelled. A `null` float is
+  NaN, not the field's default.
+- Any other string (`"Infinity"`, `"nan"`, `"inf "`) does not fit: `set_field` refuses it with `INVALID_ARGUMENT`,
+  and `json_to_blob` writes the field's default instead, with a WARN naming the field. A vector with one such
+  component falls back as a whole.
+- Only the float kinds take the spellings: `"inf"` in an `INT32` field does not fit either.
+
+> [!NOTE]
+> The class defaults the managed side registers do not use the spellings yet: a C# default of NaN reaches
+> `script_field_info::defaultValue` as 0, and an infinity as the largest finite value of its type.
+
 When a class's description is not loaded (the null host, a class missing from the assembly), `add_script`'s
 `entityFields` argument marks which top-level fields hold entity ids. The entry saves them as `"entityFields"`, the
 sorted field names, written only when there is at least one, and `remap_marked_entity_fields_json` rewrites each one

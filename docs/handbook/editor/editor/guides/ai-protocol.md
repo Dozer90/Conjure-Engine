@@ -45,6 +45,7 @@ Usage and complete examples are described in the reference sections below.
 | Connect from a C++ test without sockets | `loopback_transport` added through `protocol_server::add_transport`, `loopback_client` on the other end |
 | Keep an agent or CI run away from the user's own settings | `--user-config <dir>`: the folder of `editor_settings.json` (the theme, the recent projects, the UI scale, code ligatures) and of the user themes, in place of `%APPDATA%/Conjure` on Windows, `$XDG_CONFIG_HOME/conjure` (`~/.config/conjure`) on Linux or `~/Library/Application Support/Conjure` on macOS |
 | Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
+| Replace, close or quit a scene that has unsaved changes | `discard: true` on `scene.new`, `scene.open`, `scene.close` and `project.open`; `editor.quit {saveChanges: true}` or `{discard: true}`. Without it they are refused (see [Unsaved changes](#unsaved-changes)) |
 | Change the editor's theme, code ligatures or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
 <!-- doc-content:at_a_glance:end -->
 
@@ -130,9 +131,9 @@ line `--export`, `--distribution` and `--exec` are relative to the working direc
 **Files a command replaces.** `asset.import` (when it copies a file in), `asset.restore`, `script.create` and
 `script.write` replace each file in one step. The new bytes go into a temporary file beside the old one, which is
 flushed to disk and then renamed over it. A write that fails part way, or a replace the system refuses, leaves the
-old file whole, and the answer is `IO_ERROR` naming the file and the cause. The undo of `asset.set`, `asset.delete`
-and `prefab.apply` is an `asset.restore`, and the undo of `script.delete` a `script.write`, so they write the same
-way.
+old file whole, and the answer is `IO_ERROR` naming the file and the cause. The undo of `asset.set`, `asset.delete`,
+`prefab.apply` and an `asset.import` that replaced a file is an `asset.restore`, and the undo of `script.delete` a
+`script.write`, so they write the same way ([Importing and editing assets](#importing-and-editing-assets)).
 
 - `asset.restore` decodes `contentBase64` and `metaBase64` before it writes anything. When the `.meta` cannot be
   replaced after the asset was, the asset gets its old bytes back, or is removed when it is new, so both files
@@ -156,7 +157,8 @@ result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction
 
 Flags: `mutates`, `no_undo`, `async`, `sync_in_batch` (an `async` command that answers at once inside a batch),
 `requires_project`, `requires_scene`, `editing_only`, `playing_only`, `not_in_batch`, `on_disk` (an undoable
-change to the project's files, see the warning below), `read_only` (open to inspect-only clients, see above).
+change to the project's files, not to the scene, so it leaves the scene's [unsaved changes](#unsaved-changes) alone; see
+also the warning below), `read_only` (open to inspect-only clients, see above).
 
 18 events: `log`, `selection.changed`, `play.state`, `scene.changed`, `scene.loaded`, `progress`,
 `script.compiled`, `script.reloaded`, `asset.imported`, `module.state`, `command.executed`, `client.connected`,
@@ -317,6 +319,18 @@ ready script host.
 <- {"id":40,"ok":true,"result":{"state":"paused","frame":912,"simulationFrame":121,"simulationTime":2.0,"fixedStepIndex":120}}
 ```
 
+`play.step {fixedSteps?}` (1 by default, at most 100,000) runs only while paused. It forces the next frame to take
+`fixedSteps` fixed steps of unscaled time, and the engine's time scale (`application::set_time_scale`, 1 by default)
+decides how many fixed steps that frame runs, rounded down: at a time scale of 0.5, `fixedSteps: 4` runs two.
+
+- The fraction of a step left over carries to the next `play.step`, so at 0.5 two `play.step {}` run none and then
+  one. A frame that runs the game (after `play.resume`) and `play.stop` drop the fraction.
+- At a time scale of 0 no fixed step runs, and the game stays paused.
+- The answer comes once the forced frame has run, however many steps it ran. A second `play.step` while one is
+  pending answers `BUSY`.
+- Each fixed step adds the fixed delta itself to `simulationTime`, at any time scale: the scale already chose how
+  many steps run.
+
 > [!TIP]
 > Pass `guid` / `guids` / `uuid` to `entity.create`, `entity.create_many`, `prefab.create` and
 > `prefab.instantiate` in a command file: the replay then produces the same guids, and the saved scene is
@@ -412,6 +426,69 @@ and `persist.applied {applied, skipped, undoLabel}` follows the stop that applie
 -> {"id":61,"cmd":"play.stop"}
 <- {"id":61,"ok":true,"result":{"state":"editing",...,"fileChanges":0,"applied":1,"skipped":[],"undoLabel":"Persist from play (1)"}}
 ```
+
+### Unsaved changes
+
+The scene has unsaved changes while it differs from its file. `editor.state` reports the flag as `scene.dirty` and
+`scene.info` as `dirty`, and the editor window shows it as a dot after the scene's name
+([The title area and unsaved changes](workspace-ui.md#the-title-area-and-unsaved-changes)).
+
+- A `mutates` command that succeeds marks the scene dirty, unless it is `no_undo` or `on_disk`. An `on_disk`
+  command changes the project's files, not the scene, so the `asset.*` commands that write, `prefab.apply`,
+  `project.set_settings`, `script.create`, `script.write` and `script.delete` leave the flag as it was. The
+  `no_undo` scene commands set it themselves: `scene.new` and the two saves clear it.
+- `history.undo` and `history.redo` follow the same rule for each command they run: undoing an `asset.set` leaves
+  the flag alone, undoing an `entity.create` marks the scene. An `editor.batch` marks it through its children, an
+  asynchronous command when it completes, and a module's command when it `mutates`, needs a scene and is not
+  `on_disk`. An undo or redo step that fails part way marks it.
+- `scene.open`, `scene.close` and a `project.open` clear it.
+- `play.start` records the flag and `play.stop` puts it back, since the restored scene is the one of before play.
+  A restore that fails sets it (the emptied scene differs from its file), and so do the pinned values `play.stop`
+  applies, like any scene edit.
+
+A command that would drop the changes is refused instead. While the scene has unsaved changes, `scene.new`,
+`scene.open`, `scene.close` and `project.open` answer `INVALID_ARGS` ("the scene has unsaved changes: save it or
+pass discard: true") unless the request carries `discard: true`, which drops them. `project.open` asks about trust
+first: a project nobody answered for answers `PROJECT_NOT_TRUSTED` before this check. `editor.quit` needs
+`saveChanges: true` (save, then quit) or `discard: true`. `saveChanges` on a scene that has no file yet is refused
+too and the editor keeps running: send `scene.save_as` first, or `discard: true`. A scene without changes needs
+neither. The editor window asks its user instead (Save, Discard or Cancel) and sends `discard: true` only once that
+question was answered.
+
+```
+-> {"id":70,"cmd":"scene.open","args":{"path":"scenes/level_2.scene.json"}}
+<- {"id":70,"ok":false,"error":{"code":"INVALID_ARGS","message":"the scene has unsaved changes: save it or pass discard: true","details":{}}}
+-> {"id":71,"cmd":"scene.open","args":{"path":"scenes/level_2.scene.json","discard":true}}
+```
+
+### Importing and editing assets
+
+`asset.import {source, destination?, importer?, overwrite?, options?}` copies a source from outside `assets://` into
+the project and imports it. A source already inside the project is imported where it is, and nothing is recorded
+for undo. The answer describes the asset and adds `copied` and `replaced`.
+
+- A copy onto a file that is already there is refused with `INVALID_ARGS` ("'<path>' already exists: pass
+  overwrite: true to replace it (undo puts it back)") before anything is read or written.
+- With `overwrite: true` the old file and its `.meta` are kept for the undo: the asset keeps its uuid, and
+  `history.undo` writes the old bytes back. When the old file had no `.meta` (the database had not registered it),
+  the undo puts its bytes back and keeps the `.meta` the import wrote. A copy onto nothing is undone by removing it.
+- An import that fails after the copy was written puts the destination back as it was: the old file and `.meta`, or
+  no file at all.
+
+`asset.restore` over a file that was there puts the old file and `.meta` back when the import fails, and its undo
+writes that file back. Onto nothing, an import that fails leaves the written file and `.meta` with the asset marked
+failed, to import again once the cause is fixed, so an undone `asset.delete` never loses the asset. A restore onto
+nothing is undone by deleting the asset.
+
+`asset.set {asset, path, value}` sets one member of a JSON asset (`.cmat`, `.scene.json`, `.prefab.json`), imports
+the asset again and answers `{uuid, path, previous}`. The path is written as component paths are: dotted names, and
+`[i]` for an array element (`textures.albedo`, `baseColourFactor[1]`, `settings.gravity[1]`).
+
+- A malformed path answers `INVALID_ARGS` before the file is read, and a member the file does not hold
+  `PATH_NOT_FOUND`. An asset whose file is not JSON answers `INVALID_ARGS`.
+- A name cannot hold a dot, so the components of a scene or prefab file, whose keys do (`conjure.renderer.camera`),
+  are out of reach: change those with `component.set` on the open scene.
+- A value the importer refuses puts the file and its `.meta` back byte for byte and cooks the asset again from them.
 
 ### Deleting scenes and exporting
 

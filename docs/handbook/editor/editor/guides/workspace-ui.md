@@ -174,6 +174,10 @@ New script takes a class name and a template (`Behaviour` or `Empty`) and saves 
 namespace. The dialog refuses a name that is not a C# class name before anything is sent. Compile scripts is enabled
 once `scripts/Game.csproj` exists (the first script makes it) and no build is running. Its answer comes frames later:
 
+- A build that succeeded is loaded at once with a bare `script.reload`, which loads that build's
+  `scripts/bin/<configuration>/Game.dll`. When `project.json`'s `scripting.assembly` names another file, the log and
+  the Console panel get a warning that the next start loads that file, not this build
+  ([The service table](headless-and-commands.md#the-service-table)). A reload that fails is a message.
 - A build that failed with at least one error opens Script errors: the error and warning counts over a list of code,
   location (relative to `scripts/` for a file in that folder), and message, ten rows high before it scrolls.
 - Any other failure, a build with only warnings included, is a message with the command's text.
@@ -212,8 +216,9 @@ Opening a project that nobody answered for meets the trust question instead of f
 [The start screen](#the-start-screen).
 
 > [!NOTE]
-> A `project.open` that a protocol client sends does not ask about unsaved changes: it is the UI that asks before
-> it sends one.
+> A protocol client is not asked this question. Its `project.open`, `scene.open`, `scene.new`, `scene.close` or
+> `editor.quit` that would drop unsaved changes is refused unless it says what to do with them; the UI asks first and
+> then sends `discard: true` ([Unsaved changes](ai-protocol.md#unsaved-changes)).
 
 ## The toolbar and the status bar
 
@@ -453,6 +458,19 @@ it, and a number typed or dragged over it replaces it. The inspector never adds 
 writes nothing, so set an infinity with `component.set` and the string `"inf"`. A colour with such a channel is edited
 as numbers instead of a swatch until every channel is a number again, and a rotation with such a component shows `nan`
 for its three angles; typing one angle repairs it, with the angles that are still not numbers taken as 0.
+
+A script's fields are not reflected, so the Inspector draws them with `draw_json`, by the shape of each JSON value:
+a number as a number field, a string as a text field, a list of two to four numbers as a vector field. A script field
+spells an infinity or NaN as reflection does, `"inf"`, `"-inf"` or `null`
+([Scripts, components and the runtime](../../../engine/scripting/guides/scripts-and-components.md#fields)), so such a
+value does not draw as a number:
+
+- `"inf"` and `"-inf"` show as text in a text field, and NaN as `none`, read only.
+- A vector with such a component is a group with a row per component, each drawn by its own shape.
+- Text typed over `"inf"` is stored as a string. The script takes only `"inf"` and `"-inf"`: any other text, a
+  number typed there included, gives the field its class default, with a warning, when the script receives its
+  fields. Put a number back with `component.set` at the field's path (`script.scripts[0].fields.range`).
+- A number field never produces one of these values: set them with `component.set` and the spelling.
 
 For tools of your own, `draw_object(type, object, readOnly, section, walk)` and `draw_json(label, value, readOnly,
 section, walk)` draw a whole value into an open `kit::property_section`. The `property_walk` gives the base path and

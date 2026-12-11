@@ -93,7 +93,7 @@ error codes, so one error-handling path works everywhere:
 | `INVALID_STATE` | `remove()` on a non-empty directory (use `remove_all()`) |
 | `PERMISSION_DENIED` | the backend is read-only, or the path tries to escape the root |
 | `OUT_OF_RANGE` | `file::read_at()` past the end of the file |
-| `IO_FAILURE` | the operating system refused; the message carries its text |
+| `IO_FAILURE` | the operating system refused, and the message carries its text; or a write or rename would replace a [read-only file](#reading-and-writing) |
 
 > [!WARNING]
 > Anything that would leave the backend root (`../x`, `/../x`, `C:/x`, `//server/x`) is
@@ -183,14 +183,20 @@ result<std::vector<std::byte>> load_slot(vfs::file_system &files, u32 slot) {
 
 > [!WARNING]
 > Replacing a file is not writing into it. `write_file_atomic()` on disk puts a new file where the old one
-> was, so the old file's own settings do not carry over:
+> was, so some files are not replaced at all and the old file's own settings do not carry over:
 >
+> - A read-only file is never replaced, on any platform: the call fails with `IO_FAILURE`, the message names the
+>   file as read-only, and the old file stays as it was with no temporary left beside it. On Linux and macOS that
+>   is a regular file whose mode has no write bit for anyone, whoever the process runs as (root included); on
+>   Windows, a file with the read-only attribute. `vfs::write_native_file_atomic()` and a `rename()` onto an
+>   existing file of a `native_file_system` refuse it the same way.
 > - On Linux and macOS the new file gets the default permissions (`0666` less the umask). A custom mode,
->   access control lists, extended attributes and hard links are lost. A read-only file in a writable folder
->   is replaced, and a symbolic link at the path is replaced by a regular file.
-> - On Windows a file marked read-only, or one another program holds open without allowing deletion, is not
->   replaced: the call fails with `IO_FAILURE` and the old file stays. The new file takes the permissions the
->   folder hands down.
+>   access control lists, extended attributes and hard links are lost, and a symbolic link at the path is
+>   replaced by a regular file whatever the mode of the file it named.
+> - On Windows a file another program holds open without allowing deletion is not replaced either (`IO_FAILURE`,
+>   the old file stays). The new file takes the permissions the folder hands down.
+>
+> The read-only check and the swap are two steps, so a mode changed between them is not seen.
 
 > [!NOTE]
 > To turn text into bytes for `write_file()`, use `std::as_bytes(std::span<const char>(text))`; or call

@@ -74,7 +74,7 @@ rendered and the frame being extracted never share a buffer.
 | Give the window a colour wherever no view draws | `set_back_buffer_clear(colour)` (sRGB, as a theme writes it); `std::nullopt` clears nothing |
 | Smooth jagged edges | the anti-aliasing group of the rendering settings: MSAA at 2, 4 or 8 samples, FXAA, or both; `set_anti_aliasing(settings)` overrides it, `clear_anti_aliasing_override()` ends that ([Anti-aliasing](#anti-aliasing)) |
 | Show a view's picture over a backdrop of your own | `view_flags::KEEP_COVERAGE_ALPHA`: the image stays transparent where nothing drew |
-| React to window events | `resize_swapchain(size)`, `on_device_lost()` |
+| React to window events | `resize_swapchain(size)`, also when `render_stats::swapchainOutOfDate` is set ([Frames in flight and window resizes](#frames-in-flight-and-window-resizes)); `on_device_lost()` |
 | Know what happened | `stats()` (`render_stats`), `frame_count()`, `pending_upload_count()`, `is_lost()` |
 | Draw sprites | push `sprite` values into `render_scene::sprites` (world or screen space) |
 | Draw debug lines | `render_scene::debugDraw.line(...)`, `box`, `sphere`, `frustum`, `axes`, `grid`; `debug_draw` for timed shapes |
@@ -183,8 +183,8 @@ pass, so a pixel that nothing draws shows the colour instead of an older frame.
 The colour is display-referred sRGB in 0 to 1, as a designer or a theme file writes it: `#1E1F24` is
 `(30 / 255, 31 / 255, 36 / 255, 1)`. The renderer converts it to the swapchain's encoding once, when you set it, so
 the window shows exactly that colour whatever the format: linearised for an `RGBA8_SRGB` or float swapchain,
-unchanged for `RGBA8_UNORM`. Alpha is never converted, channels outside 0 to 1 are clamped, and a NaN channel
-reads 0.
+unchanged for `RGBA8_UNORM` and `BGRA8_UNORM`. Alpha is never converted, channels outside 0 to 1 are clamped, and a
+NaN channel reads 0.
 
 ```cpp
 #include "conjure/renderer/renderer.h"
@@ -214,7 +214,7 @@ A colour target stores one of three things:
 |---|---|---|
 | `RGBA8_SRGB`, `BGRA8_SRGB` | linear values | the hardware, on write |
 | `RGBA16_FLOAT`, `R11G11B10_FLOAT` | linear values | nobody: the values stay linear |
-| `RGBA8_UNORM` | display values (sRGB-encoded) | the renderer's shaders, before writing |
+| `RGBA8_UNORM`, `BGRA8_UNORM` | display values (sRGB-encoded) | the renderer's shaders, before writing |
 
 The game runtime presents through an `RGBA8_SRGB` swapchain: the renderer writes a view's linear values straight
 into the back buffer and the hardware encodes them. The editor presents through `RGBA8_UNORM`, so ImGui's colours
@@ -222,6 +222,14 @@ land as authored and blend in sRGB space, the way ImGui and the editor's themes 
 `RGBA8_UNORM` render target, the renderer finishes the view's image in an `RGBA8_SRGB` intermediate, and the final
 blit encodes sRGB in its shader on the way in. An `RGBA8_UNORM` image therefore never holds linear values: it holds
 the same display bytes that an `RGBA8_SRGB` image of the same view reads back as.
+
+`BGRA8_UNORM` is the same kind of target in the other channel order, and only a swapchain has it. A Vulkan surface
+that does not offer the requested format gets a swapchain of the same class instead, with a WARN naming both:
+`RGBA8_UNORM` becomes `BGRA8_UNORM` (and `RGBA8_SRGB` becomes `BGRA8_SRGB`), as on an X11 surface that offers only
+BGRA ([Devices and swapchains](../../rhi/guides/devices-and-swapchains.md#swapchains)). The renderer treats the
+substitute exactly like the format you asked for: the blit and ImGui encode sRGB in their shaders, and the
+back-buffer clear keeps the colour as given, as for `RGBA8_UNORM`. A render target cannot be `BGRA8_UNORM` (see
+[Targets and read-back](#targets-and-read-back)).
 
 `render_view::background` is what a view's final image shows where nothing drew: no geometry, sprite, debug line
 or sky. It is a `core::rgba8` display colour, 8 bits per channel like a UI colour, and its alpha is not used. The
@@ -365,15 +373,63 @@ Screen-space sprites draw after the tonemapper and keep their authored colours.
 > `false` (a hand-built view sets `view_flags::NO_POST_PROCESS`). The view then skips exposure and bloom and
 > tonemaps with `NONE`.
 
+## Frames in flight and window resizes
+
+At most four frames are in flight, with or without a swapchain. Before it records, `render()` waits for the GPU to
+finish the frame it submitted four frames earlier (`rhi::device::wait_for_submission`), so a headless renderer, which
+no swapchain holds back, never runs further ahead of the GPU either. A frame skipped at the acquire submits nothing:
+it neither waits nor counts as one of the four. A device lost during the wait makes `render()` fail with
+`rhi_error::DEVICE_LOST`.
+
+The GPU times count the same frames. `render_stats::passTimings` and each view's `view_stats::gpuMilliseconds` come
+from the frame four submitted frames back; `render()` has already waited for that frame, so reading its timer queries
+never waits for the GPU. They are measured in Development and Debug builds on a device with timer queries
+(`render_stats::gpuTimed`).
+
+A window resize goes through `resize_swapchain(size)`, never through `rhi::swapchain::resize` alone: the renderer
+holds framebuffers over the back buffers, and a swapchain cannot recreate buffers that are still referenced. The call
+waits for the GPU, drops those framebuffers and the binding sets, and only then resizes. It fails with
+`INVALID_ARGUMENT` without a swapchain and otherwise with what `swapchain::resize` reports; after a failure the caches
+are empty and refill on the next frame.
+
+A swapchain that refuses the acquire or the present with `rhi_error::OUT_OF_DATE` sets
+`render_stats::swapchainOutOfDate`, and `render()` still succeeds. The engine's frame loop applies at most one resize
+per frame, after the event pump: the newest framebuffer size the events brought, or else a resize an earlier frame
+queued. It answers the flag by queueing a resize to the window's framebuffer size for its next frame (a minimised
+window, 0 x 0, is left alone), because a Vulkan surface can go out of date at the same size, and then no resize event
+comes. A resize that fails is retried once in the next frame; when the retry fails too, the engine quits with
+`RUNTIME_FAILURE`. A host that drives `render()` itself answers the flag with `resize_swapchain`:
+
+```cpp
+#include "conjure/renderer/renderer.h"
+
+using namespace conjure;
+
+// 'framebufferSize' is the window's size in pixels now: 0 x 0 while it is minimised.
+core::result<void> render_to_window(
+  renderer::renderer &frame,
+  const renderer::render_scene &scene,
+  math::uvec2 framebufferSize
+) {
+    CONJURE_TRY(frame.render(scene));      // fails only with rhi_error::DEVICE_LOST
+    if (!frame.stats().swapchainOutOfDate || framebufferSize.x == 0 || framebufferSize.y == 0) {
+        return core::result<void>::success();
+    }
+    // The surface changed, perhaps at the same size: no resize event will come, so resize now.
+    return frame.resize_swapchain(framebufferSize);
+}
+```
+
 ## The null device and statistics
 
 `render_stats` is filled on every device: `viewsRendered`, `passesExecuted` and `passNames` (in order),
 `drawCalls`, `instancesDrawn`, `instancesCulled`, `trianglesDrawn`, `lightsRendered`, `shadowCascadesRendered`,
 `shadowTilesAllocated`, `spritesDrawn`, `uploadsCompleted`, `fallbacksUsed`, `transientTexturesLive`,
-`backBufferCleared`, `msaaSampleCount` and more.
+`backBufferCleared`, `msaaSampleCount`, `swapchainOutOfDate` and more.
 What a frame clamped is counted every frame, whether or not a WARN was logged for it: `viewsSkipped`,
 `lightsDropped` (summed over the views drawn), `spritesDropped` (once per frame, both sprite spaces) and
-`shadowTilesDropped`. A frame whose back buffer could not be acquired reports only `viewsSkipped`.
+`shadowTilesDropped`. A frame whose back buffer could not be acquired reports only `viewsSkipped`, the settings
+groups it clamped (`settingsClamped`) and `swapchainOutOfDate`.
 `render_stats` also answers which passes ran:
 `executed("tonemap")` and `count(name)` query the pass list, which holds every executed pass of the largest frame
 (`MAX_VIEWS` views of `MAX_PASSES_PER_VIEW` passes each). On the null device the `rhi::device::null_stats()`
@@ -412,12 +468,13 @@ attaches, so `imgui_layer` calls it as soon as it has created its context; `crea
 current at the time, and a frame drawn into a context without a renderer backend does it first. Calling it again is
 harmless, and without a current context it does nothing.
 
-On an `RGBA8_UNORM` swapchain (the editor's), ImGui's vertex colours are written as authored. A draw that samples a
-texture holding linear values has the shader encode the texel to sRGB first: an `*_SRGB` texture, such as the
-picture of a render target, which the sampler decodes, or a float texture (an `RGBA16_FLOAT` or `R11G11B10_FLOAT`
-target, an HDR texture). The font atlas and `RGBA8_UNORM` textures, an `RGBA8_UNORM` render target included,
-already hold display values and pass through. `imgui_render_stats::srgbEncodedDraws` counts the encoded draws. On
-an `RGBA8_SRGB` swapchain nothing is converted, because the hardware encodes everything on write.
+On an `RGBA8_UNORM` swapchain (the editor's, or its `BGRA8_UNORM` substitute), ImGui's vertex colours are written
+as authored. A draw that samples a texture holding linear values has the shader encode the texel to sRGB first: an
+`*_SRGB` texture, such as the picture of a render target, which the sampler decodes, or a float texture (an
+`RGBA16_FLOAT` or `R11G11B10_FLOAT` target, an HDR texture). The font atlas and `RGBA8_UNORM` textures, an
+`RGBA8_UNORM` render target included, already hold display values and pass through.
+`imgui_render_stats::srgbEncodedDraws` counts the encoded draws. On an `RGBA8_SRGB` swapchain nothing is converted,
+because the hardware encodes everything on write.
 <!-- doc-content:body:end -->
 
 ## Functions

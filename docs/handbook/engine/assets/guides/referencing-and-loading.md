@@ -6,14 +6,15 @@
 |---|---|
 | Name | Referencing and loading assets |
 | Module | Assets |
-| `#include` | `conjure/assets/asset_manager.h`, `conjure/assets/asset_ref.h`, `conjure/assets/asset_slot.h`, `conjure/assets/asset_types.h` |
+| `#include` | `conjure/assets/asset_manager.h`, `conjure/assets/asset_ref.h`, `conjure/assets/asset_slot.h`, `conjure/assets/asset_type_registry.h`, `conjure/assets/asset_types.h` |
 | Overview | [Assets](../../assets.md) |
 
 <!-- doc-content:purpose:start -->
 How to refer to an asset from your data, keep it loaded while you use it and read it every frame. Headers:
 `conjure/assets/asset_ref.h` (`asset_ref<T>`, `asset_handle`), `conjure/assets/asset_manager.h`
-(`asset_manager`, batches, events), `conjure/assets/asset_slot.h` (what a reference points at) and
-`conjure/assets/asset_types.h` (ids, states, priorities, flags). Everything is in `namespace conjure::assets`.
+(`asset_manager`, batches, events), `conjure/assets/asset_slot.h` (what a reference points at),
+`conjure/assets/asset_type_registry.h` (the loader and version of each type) and `conjure/assets/asset_types.h`
+(ids, states, priorities, flags). Everything is in `namespace conjure::assets`.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -99,6 +100,10 @@ type; `handle.ref<T>()` and `handle.get<T>()` give typed access and log an ERROR
 > A `T *` from `get()` is valid until the end of the **next** frame. Publishing a new payload (first load or
 > reload) retires the old one for `RETIRE_FRAMES` (2) frames, then destroys it. Work that spans frames holds the
 > `asset_ref` and calls `get()` again; caches keyed by `(id, version)` compare `ref.version()`.
+>
+> One case does not wait: unregistering the asset's type (its module unloading). `unregister_type()` refuses while
+> any asset of the type is loaded or in flight, and otherwise frees the type's retired payloads at once, because
+> the code that destroys them belongs to the module, which may close its binary right after.
 
 ### `asset_ref<T>`
 
@@ -153,6 +158,36 @@ void tick(asset_manager &manager, u64 frameIndex) {
 > Every call that changes the manager (`bind`, `load`, `reload`, `collect`, `update`, `subscribe`,...) is
 > main-thread only. Safe from any thread: `asset_ref` copy, `get()`, `state()`, `version()` and `asset_handle`
 > copy, move and destroy.
+
+### The type registry
+
+`manager.types()` is the manager's `asset_type_registry` (`conjure/assets/asset_type_registry.h`): one
+`asset_type_desc` per type, holding its loader and its `version`. Declaring and registering a type is covered in
+[Database, importers and hot reload](database-and-import.md#registering); this is what loading relies on.
+
+| Signature (short) | Purpose | Thread |
+|---|---|---|
+| `result<void> register_type(asset_type_desc)` | add a type | main |
+| `result<void> unregister_type(asset_type_id)` | remove a type: `TYPE_UNKNOWN` when it is not registered, `INVALID_STATE` while any asset of it is loaded or in flight | main |
+| `bool is_in_use(asset_type_id)` | whether `unregister_type()` would refuse with `INVALID_STATE` | main |
+| `const asset_type_desc *find(asset_type_id)` / `find(std::string_view name)` / `const asset_loader *find_loader(asset_type_id)` / `usize size()` | lookups | any |
+| `asset_loader_lookup find_loader_and_version(asset_type_id)` | the loader and the type's version from one lookup | any |
+| `std::span<const asset_type_desc *const> types()` | every registered type, in registration order | main |
+
+`asset_loader_lookup` is `{ const asset_loader *loader; u32 version; }`, with `loader` null and `version` 0 for a
+type that is not registered. A load needs both: the loader decodes the blob, and the version says which blobs it
+can decode. Every load compares the blob header's `typeVersion` with that version and fails the asset with
+`TYPE_VERSION_MISMATCH`, before the loader sees it, when they differ (see
+[Fallbacks, errors and queries](#fallbacks-errors-and-queries)). Because both come from one call under one lock,
+a type re-registered on the main thread while the load runs cannot pair one version's loader with another
+version's number.
+
+> [!WARNING]
+> The lookups are safe from any thread at any time, also while the main thread registers or unregisters a type:
+> load jobs call them on workers. The registry's tables sit behind a shared mutex, which the lookups take shared and
+> `register_type()` and `unregister_type()` take exclusively. `types()` is main-thread only, because no lock can
+> cover a span once it has been returned. A pointer from `find()` stays valid until that type is unregistered;
+> unregistering one type never moves another type's description.
 
 ### The load state machine
 
@@ -240,7 +275,11 @@ is a hitch, not a hazard.
 
 An unknown uuid ends `FAILED` with `NOT_FOUND` and one ERROR log per uuid; a corrupt blob, a missing loader or a
 loader failure end `FAILED` with `CACHE_CORRUPT`, `NO_LOADER`, `LOAD_FAILED` or `FINALISE_FAILED` and a WARN.
-`get()` returns `nullptr` in every failed case, so a frame never crashes because a file is bad.
+A blob cooked with another version of its type than the registered one ends `FAILED` with
+`TYPE_VERSION_MISMATCH` and a WARN, without reaching the loader; `load_blocking()` returns the same error. Only
+that asset fails, so a pack cooked before a type's version changed still loads its other entries (C++ guide:
+[Cooking, caches and packs](cooking-and-packs.md#packs)). `get()` returns `nullptr` in every failed case, so a
+frame never crashes because a file is bad.
 
 ### Events
 
@@ -339,7 +378,7 @@ uuid that no source can type asks the sources again on each call, until one can.
 | Signature (short) | Purpose |
 |---|---|
 | `explicit asset_manager(asset_manager_desc)` | `jobs`, `source`, `maxJobsInFlight`, `finaliseBudget`, `blockingTimeout` |
-| `asset_type_registry &types()` | register types here before loading |
+| `asset_type_registry &types()` | register types here before loading ([The type registry](#the-type-registry)) |
 | `void add_source(unique_ptr<asset_source>)` / `void swap_source(unique_ptr<asset_source>)` | plugin packs searched after the primary; replace the primary (loaded payloads stay) |
 | `asset_ref<T> bind<T>(id)` / `const asset_slot *bind_slot(id)` / `asset_handle make_handle(id)` | bind without loading |
 | `asset_handle load(id, priority = NORMAL)` / `asset_load_batch load_batch(span<const asset_id>, priority)` | queue loads |

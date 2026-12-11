@@ -279,8 +279,10 @@ You only meet it when writing a plain `asset_loader` by hand.
 `name`, `version` (bump to invalidate every cooked blob of the type), `flags` and the `loader`.
 `make_asset_type_desc<T>(loader, version = 1, flags = NONE)` fills it from the traits. `register_type(desc)` fails
 with `TYPE_DUPLICATE` for a taken id and `OUT_OF_RANGE` past `MAX_ASSET_TYPES` (256); `unregister_type(id)` is
-refused with `INVALID_STATE` while any slot of the type is loaded or in flight. `find(id)`, `find(name)`,
-`find_loader(id)` and `types()` are safe from any thread between registrations.
+refused with `INVALID_STATE` while any slot of the type is loaded or in flight. Registering and unregistering
+are main-thread only. `find(id)`, `find(name)`, `find_loader(id)`, `find_loader_and_version(id)` and `size()` are
+safe from any thread at any time, also while the main thread registers or unregisters a type; `types()` is
+main-thread only (C++ guide: [Referencing and loading](referencing-and-loading.md#the-type-registry)).
 
 | Flag | Effect |
 |---|---|

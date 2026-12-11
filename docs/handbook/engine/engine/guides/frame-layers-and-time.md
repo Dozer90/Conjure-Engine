@@ -52,21 +52,30 @@ scheduler flushes command buffers at every stage boundary, so a structural chang
 in the next, never in the same one.
 
 ```
+(before the frame opens: the queued module load, unload and reload requests)
 begin_frame (engine_time) -> frame_memory.reset -> pump events (a close: layers.on_close_request), layers.on_event,
-   input.end_frame
+   input.end_frame -> the swapchain resize, when one is due
 -> main-thread queue -> subsystems.begin_frame, layers.on_frame_begin
 -> FRAME_BEGIN
--> [FIXED_UPDATE, PHYSICS_STEP, FIXED_END] x fixed steps this frame   (skipped while PAUSED)
+-> [FIXED_UPDATE, PHYSICS_STEP, FIXED_END] x fixed steps this frame   (skipped while PAUSED, unless step_fixed)
 -> UPDATE -> layers.on_update -> LATE_UPDATE -> TRANSFORM -> SYNC
--> layers.on_imgui, layers.on_imgui_end -> EXTRACT -> render_frame
+-> layers.on_imgui, layers.on_imgui_end -> EXTRACT -> render_frame (OUT_OF_DATE queues a resize)
 -> FRAME_END -> subsystems.end_frame, layers.on_frame_end, layers.apply_pending -> pacer -> stats.commit
 ```
 
+`step_frame()` applies the module requests before the frame opens, because the module manager refuses them inside
+one ([Loading and managing modules](../../modules/guides/loading-and-managing.md#unloading-and-reloading)).
+
 While `simulation_mode::PAUSED` the fixed loop is skipped and UPDATE / LATE_UPDATE run only the systems flagged
 `RUNS_WHILE_PAUSED`; TRANSFORM, SYNC and EXTRACT keep running so an editor still renders edits. `STEP_ONCE` runs
-one frame and returns to PAUSED; `application::step_fixed(n)` runs exactly `n` fixed steps in the next frame, even
-while PAUSED, and `cancel_fixed_steps()` drops such a request before that frame consumes it (the editor's
-`play.stop` does, so a step never runs over the restored editing scene).
+one frame and returns to PAUSED.
+
+`application::step_fixed(n)` asks the next frame for `n` fixed steps' worth of time, even while PAUSED, and leaves
+the mode PAUSED after that frame. The time scale applies to the request: the frame runs
+`floor(n * timeScale + carry)` steps, with no step cap, and carries the fraction of a step left over to the next
+such frame (see [Time](#time)). At a time scale of 0 it runs no step at all. `fixed_steps_pending()` is true until
+the frame has taken the request, and `cancel_fixed_steps()` drops a request before that frame consumes it, with the
+carried fraction (the editor's `play.stop` does, so a step never runs over the restored editing scene).
 
 ## Layers
 
@@ -161,6 +170,24 @@ class save_prompt_layer final : public conjure::engine::layer {
 > A layer that returns `true` owns the quit. If it never calls `application::request_quit`, the window cannot be
 > closed. Return `false` once there is nothing left to ask about.
 
+## Resizing the window
+
+The event pump never resizes the swapchain. It keeps the newest non-zero size that a `framebuffer_resized_event`
+brings, and the frame resizes once, right after the pump, so a drag that brings several sizes in one pump costs one
+resize. Layers see the event in `on_event` while the swapchain still has the old size; nothing renders in between.
+A layer that consumes the event does not stop the resize.
+
+A failed resize logs a warning and is tried once more in the next frame, after that frame's pump; a second failure
+of the same size quits with `exit_code::RUNTIME_FAILURE`. A newer size replaces the queued retry and gets one retry
+of its own, so each size of a drag may fail once.
+
+The swapchain can also ask to be resized. When it refuses an acquire or a present with `rhi_error::OUT_OF_DATE`, the
+renderer sets `render_stats::swapchainOutOfDate`, and the frame queues a resize to the window's current framebuffer
+size for the next frame. This matters when the surface changes without changing size (a display-mode or output
+change): no resize event comes, and every later acquire would fail. Nothing is queued while the window is
+minimised (0 x 0) or while another resize is already queued, and a failure of that resize counts towards the same
+two-failure quit. [Swapchain resizes](../../engine.md#swapchain-resizes) has the full rules.
+
 ## Subsystems
 
 `engine_subsystem` is the adapter interface the engine uses for its own modules and offers to plugins and
@@ -179,6 +206,20 @@ frame), `deltaTime` and `unscaledDeltaTime` (clamped to `maxFrameDeltaSeconds`),
 `frameIndex`, `fixedStepIndex`, `fixedStepsThisFrame`, `inFixedStep` and `droppedFixedTime` (the spiral-of-death
 guard fired). The first frame of an application uses the fixed delta whatever the clock says, so every run starts
 the same way. `make_frame_info(time)` builds the `ecs::frame_info` a system sees.
+
+The time scale is applied once, to the frame delta. The scaled delta advances `time` and decides how many fixed
+steps the frame runs; each step then adds the unscaled `fixedDeltaTime` to `fixedTime` (`advance_fixed_step`). At a
+scale of 0.5 frames run half as many steps on average, and each one is still a whole fixed step. The two clocks
+therefore advance together only while fixed steps run, and never exactly:
+
+- In a RUNNING or STEP_ONCE frame the accumulator holds back less than one fixed step, and time the step cap drops
+  is never simulated.
+- A `step_fixed` frame carries the fraction of a step it could not run to the next `step_fixed` frame, so a run of
+  them stays within one step too. Moving between forced and ordinary frames drops the fraction left over.
+- A PAUSED frame advances `time` and not `fixedTime`, and the paused time is never made up.
+
+Use `fixedTime` for simulation timing and do not expect it to equal `time`;
+[Time and the fixed step](../../engine.md#time-and-the-fixed-step) has the exact rules.
 
 `fixed_step_clock` is the accumulator behind the fixed loop: `advance(scaledDelta)` returns how many steps to
 run and the new alpha, caps the steps at `maxStepsPerFrame` (dropping the remainder and flagging it),
