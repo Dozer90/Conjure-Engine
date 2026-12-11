@@ -38,15 +38,19 @@ option(CONJURE_ENABLE_UBSAN   "Enable UndefinedBehaviorSanitizer (GCC/Clang)" OF
 option(CONJURE_PLATFORM_GLFW  "Build the GLFW window backend (OFF = null-only platform library)" ON)
 option(CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC
     "Build Jolt with CROSS_PLATFORM_DETERMINISTIC (bit-identical physics across platforms; slower)" OFF)
-# Build speed (#221). Both apply to the engine libraries only (conjure_add_module, conjure_add_core_area in
-# cmake/ConjureModule.cmake), never to the tests or the header self-check, and both stay OFF by default so the
-# default build still proves that every source file includes what it uses.
+# Build speed (#221), both OFF by default so the default build still proves that every source file includes what it
+# uses. CONJURE_PRECOMPILED_HEADERS precompiles the standard headers for the engine libraries (conjure_add_module,
+# conjure_add_core_area in cmake/ConjureModule.cmake) and the standard headers plus doctest for the test programs
+# (conjure_add_test_executable in cmake/ConjureTesting.cmake); the header self-check never gets one.
+# CONJURE_UNITY_BUILD applies to the engine libraries only; the nightly workflow builds with it ON on Windows so their
+# sources stay free of unity-build name collisions. Only the Windows source lists are checked: Linux and macOS build
+# other sources (posix files, the Vulkan backend), so their unity batches differ and the configure warns there.
 option(CONJURE_PRECOMPILED_HEADERS
-    "Precompile the standard headers most engine sources include (tools/header_audit.py --pch-candidates)" OFF)
+    "Precompile the standard headers most sources include (tools/header_audit.py --pch-candidates) and doctest" OFF)
 option(CONJURE_UNITY_BUILD    "Compile the engine libraries as unity (jumbo) translation units" OFF)
-if(CONJURE_UNITY_BUILD)
-    message(WARNING "CONJURE_UNITY_BUILD is ON: the engine sources are not checked for unity-build name collisions "
-        "until #221 phase 2 renames them, so a library may fail to compile with redefinition errors")
+if(CONJURE_UNITY_BUILD AND NOT WIN32)
+    message(WARNING "CONJURE_UNITY_BUILD is ON: only the Windows unity batches are checked for name collisions "
+        "(the nightly unity-build-windows leg), so a library may fail to compile here with redefinition errors")
 endif()
 
 if(WIN32)
@@ -98,6 +102,12 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# Conjure declares no C++20 modules, so no source is scanned for them: with C++20 and Ninja CMake would otherwise add
+# a scan step to every C++ source (about 13% of a clean build, #221) and leave every scanned source out of a unity
+# build. Set before any target so every target, third-party ones included, takes it as its CXX_SCAN_FOR_MODULES
+# default. A future module target turns the scan back on for itself (set_target_properties(<target> PROPERTIES
+# CXX_SCAN_FOR_MODULES ON)).
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)

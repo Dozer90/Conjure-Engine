@@ -28,3 +28,6 @@ conjure_add_core_area(vfs
     PUBLIC_DEPS
         conjure::core_foundation
 )
+
+# A unity build compiles this source alone: it includes <windows.h> (see conjure_apply_build_speed_options).
+set_source_files_properties(native_platform_windows.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

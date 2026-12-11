@@ -58,6 +58,9 @@
 # conjure_golden_tests is built either way where the renderer is. The test executables see it as the compile definition
 # CONJURE_TEST_GOLDEN_IMAGES=1.
 #
+# CONJURE_PRECOMPILED_HEADERS (OFF, root CMakeLists.txt) gives every test program built by conjure_add_test_executable a
+# precompiled header (conjure_apply_test_precompiled_header below); the header checks never get one.
+#
 # Test programs additionally receive CONJURE_TEST_WARNING_OPTIONS (below): the one warning that the
 # doctest macros themselves trip on Clang 21+ (-Wc2y-extensions for __COUNTER__). Engine targets never
 # see it.
@@ -90,6 +93,24 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 
+# CONJURE_PRECOMPILED_HEADERS (root CMakeLists.txt, #221) for one test program: the engine's standard header list
+# (CONJURE_PRECOMPILED_HEADER_LIST, cmake/ConjureModule.cmake) and conjure/testing/doctest.h, which every test source
+# includes. PRIVATE, and one per program: the programs differ in their definitions (CONJURE_TEST_EXECUTABLE_NAME and
+# the paths below), which a shared one (REUSE_FROM) would require to match. The shared main defines
+# DOCTEST_CONFIG_IMPLEMENT before it includes doctest.h, and doctest.h, already included by the precompiled header,
+# would then not be read again, so the main is compiled without it.
+function(conjure_apply_test_precompiled_header target)
+    conjure_standard_precompiled_headers(headers)
+    target_precompile_headers(${target} PRIVATE
+        ${headers}
+        "$<$<COMPILE_LANGUAGE:CXX>:${CONJURE_TEST_SUPPORT_DIR}/include/conjure/testing/doctest.h>"
+    )
+    set_source_files_properties("${CONJURE_TEST_MAIN_SOURCE}" TARGET_DIRECTORY ${target}
+        PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+    )
+endfunction()
+
+
 function(conjure_add_test_executable name)
     set(options LINK_ENGINE_SHARED)
     set(oneValueArgs FOLDER)
@@ -120,6 +141,9 @@ function(conjure_add_test_executable name)
     endif()
 
     add_executable(${name} ${ARG_SOURCES} ${mainSources})
+    if(CONJURE_PRECOMPILED_HEADERS)
+        conjure_apply_test_precompiled_header(${name})
+    endif()
 
     # Tests may reach private module headers ("core/jobs/thread_name.h") through engine/src.
     target_include_directories(${name} PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")

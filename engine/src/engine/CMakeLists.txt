@@ -205,3 +205,6 @@ conjure_add_module(engine
         CONJURE_DOTNET_SDK_VERSION="${engineDotnetSdkVersion}"
 )
 target_include_directories(conjure_engine PRIVATE "${engineGeneratedSourceDirectory}")
+
+# A unity build compiles this source alone: it includes <windows.h> (see conjure_apply_build_speed_options).
+set_source_files_properties(executable_path.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

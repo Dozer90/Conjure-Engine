@@ -92,3 +92,17 @@ conjure_add_module(rhi
     PRIVATE_DEFINES
         ${CONJURE_RHI_PRIVATE_DEFINES}
 )
+
+# A unity build compiles these sources alone: they include <windows.h> through d3d12.h and dxgi (device.cpp through
+# backends/d3d12/device_d3d12.h; see conjure_apply_build_speed_options).
+set_source_files_properties(
+    device.cpp backends/d3d12/device_d3d12.cpp backends/d3d12/swapchain_d3d12.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
+)
+
+# With GCC a unity build compiles shader_library.cpp alone: it defines a class with a member whose type is in the
+# file's anonymous namespace, which GCC reports (-Wsubobject-linkage) once the source is part of a unity source (see
+# conjure_apply_build_speed_options).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(shader_library.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()

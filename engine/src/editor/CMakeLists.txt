@@ -230,6 +230,14 @@ conjure_add_module(editor_core
     PRIVATE_DEFINES
         ${CONJURE_EDITOR_CORE_PRIVATE_DEFINES}
 )
+
+# A unity build compiles these sources alone: they include <windows.h> (see
+# conjure_apply_build_speed_options).
+set_source_files_properties(
+    core/net/socket_win32.cpp core/user_paths_windows.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
+)
+
 # script.create and script.write (core/commands/commands_script.cpp) write templates into <project>/scripts that have
 # one copy each under managed/Conjure.Templates: Game/Game.csproj, the game's script project (both commands, when the
 # project has none), and Scripts/Behaviour.cs.template and Scripts/Empty.cs.template, the script script.create writes
@@ -426,6 +434,13 @@ conjure_add_module(editor_kit
         conjure::thirdparty::imgui
         conjure::editor_kit_hooks
 )
+
+# With GCC a unity build compiles kit/icons.cpp alone: it defines a class with a member whose type is in the file's
+# anonymous namespace, which GCC reports (-Wsubobject-linkage) once the source is part of a unity source (see
+# conjure_apply_build_speed_options).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(kit/icons.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()
 
 # The built-in icons (3.16.6) are SVG files in kit/icons/, the one copy of them: kit/icons/embed_builtin_icons.cmake
 # embeds them at build time into builtin_icon_data.cpp (kit/builtin_icon_data.h), as the built-in themes are embedded.

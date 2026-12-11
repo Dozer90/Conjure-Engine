@@ -55,3 +55,8 @@ conjure_add_module(scene
         conjure::ecs
         conjure::assets
 )
+
+# A unity build compiles components.cpp alone: it names the component types as scene::<type>, which means namespace
+# conjure::scene only while the class conjure::scene::scene is undeclared, and an earlier source of the batch declares
+# it (see conjure_apply_build_speed_options).
+set_source_files_properties(components.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)

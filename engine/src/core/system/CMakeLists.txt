@@ -53,3 +53,17 @@ conjure_add_core_area(system
         conjure::core_vfs
         conjure::thirdparty::stb
 )
+
+# A unity build compiles these sources alone: they include <windows.h> (see
+# conjure_apply_build_speed_options).
+set_source_files_properties(
+    dynamic_library_windows.cpp file_lock_windows.cpp process_windows.cpp win32_utils.cpp
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
+)
+
+# With GCC a unity build compiles process_posix.cpp alone: it defines a class with a member whose type is in the
+# file's anonymous namespace, which GCC reports (-Wsubobject-linkage) once the source is part of a unity source (see
+# conjure_apply_build_speed_options).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(process_posix.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()

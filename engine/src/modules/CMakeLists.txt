@@ -60,3 +60,10 @@ conjure_add_module(modules
     PUBLIC_DEPS
         conjure::core
 )
+
+# With GCC a unity build compiles module_registry.cpp alone: it defines a class with a member whose type is in the
+# file's anonymous namespace, which GCC reports (-Wsubobject-linkage) once the source is part of a unity source (see
+# conjure_apply_build_speed_options).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(module_registry.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()

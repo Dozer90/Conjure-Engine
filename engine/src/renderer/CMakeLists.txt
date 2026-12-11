@@ -162,3 +162,10 @@ conjure_add_module(renderer
 # renderer reads the result through rhi::shader_library at run time, so the dependency only orders
 # the build. The shader target is declared later in the configure, hence the deferred call.
 cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}/engine" CALL add_dependencies conjure_renderer conjure_shaders)
+
+# With GCC a unity build compiles imgui/imgui_renderer.cpp alone: it defines a class with a member whose type is in the
+# file's anonymous namespace, which GCC reports (-Wsubobject-linkage) once the source is part of a unity source (see
+# conjure_apply_build_speed_options).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(imgui/imgui_renderer.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()

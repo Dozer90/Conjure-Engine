@@ -48,3 +48,13 @@ conjure_add_core_area(jobs
     PUBLIC_DEPS
         conjure::core_foundation
 )
+
+# A unity build compiles this source alone: it includes <windows.h> (see conjure_apply_build_speed_options).
+set_source_files_properties(thread_name.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
+# With GCC a unity build compiles job_system.cpp alone: it defines a class with a member whose type is in the
+# file's anonymous namespace, which GCC reports (-Wsubobject-linkage) once the source is part of a unity source (see
+# conjure_apply_build_speed_options).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(job_system.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()

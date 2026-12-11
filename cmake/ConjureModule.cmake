@@ -112,6 +112,15 @@ set(CONJURE_PRECOMPILED_HEADER_LIST
     thread cstring mutex chrono tuple
 )
 
+# Sets <out-var> to CONJURE_PRECOMPILED_HEADER_LIST in the form target_precompile_headers() takes: each one as an
+# angle-bracket include, for C++ sources only, so the C sources of a target stay untouched. Also used for the test
+# programs' precompiled header (conjure_add_test_executable in cmake/ConjureTesting.cmake).
+function(conjure_standard_precompiled_headers outVar)
+    list(TRANSFORM CONJURE_PRECOMPILED_HEADER_LIST REPLACE "^(.+)$" "$<$<COMPILE_LANGUAGE:CXX>:<\\1$<ANGLE-R>>"
+        OUTPUT_VARIABLE headers)
+    set(${outVar} ${headers} PARENT_SCOPE)
+endfunction()
+
 # Applies CONJURE_PRECOMPILED_HEADERS and CONJURE_UNITY_BUILD (root CMakeLists.txt, #221) to one engine static
 # library. The precompiled header is PRIVATE, so it reaches neither the targets that link the library nor its
 # <target>_header_check (ConjureTesting.cmake), which still compiles every public header on its own. It applies to
@@ -119,14 +128,20 @@ set(CONJURE_PRECOMPILED_HEADER_LIST
 # (CONJURE_MODULE_NAME) and include directories, which REUSE_FROM would require to match.
 function(conjure_apply_build_speed_options target)
     if(CONJURE_PRECOMPILED_HEADERS)
-        list(TRANSFORM CONJURE_PRECOMPILED_HEADER_LIST REPLACE "^(.+)$" "$<$<COMPILE_LANGUAGE:CXX>:<\\1$<ANGLE-R>>"
-            OUTPUT_VARIABLE headers)
+        conjure_standard_precompiled_headers(headers)
         target_precompile_headers(${target} PRIVATE ${headers})
     endif()
-    # CMake leaves every source it scans for C++20 modules out of a unity source, and with C++20 and Ninja it scans
-    # them all by default. Conjure declares no modules, so a unity library turns the scan off.
+    # CMake leaves every source it scans for C++20 modules out of a unity source; the root CMakeLists.txt turns the
+    # scan off project-wide (CMAKE_CXX_SCAN_FOR_MODULES), which is what lets these libraries build as unity sources.
+    # A file-local name that two sources of one library both define collides in a unity source: give it a name of
+    # its own (prefix it with its file's name), or, where that is impractical, set SKIP_UNITY_BUILD_INCLUSION on the
+    # source with a comment saying why. Every source that includes <windows.h> is compiled alone that way: the header
+    # declares ::byte, which the global `using namespace conjure;` of a source before it in the batch makes ambiguous
+    # with conjure::byte, and its macros would reach every source after it. With GCC, so is every source that gives a
+    # class a member whose type is in its anonymous namespace: GCC reports that (-Wsubobject-linkage) once the source
+    # is part of a unity source.
     if(CONJURE_UNITY_BUILD)
-        set_target_properties(${target} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE BATCH CXX_SCAN_FOR_MODULES OFF)
+        set_target_properties(${target} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE BATCH)
     endif()
 endfunction()
 

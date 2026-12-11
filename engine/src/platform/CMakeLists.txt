@@ -78,3 +78,10 @@ conjure_add_module(platform
     PRIVATE_DEFINES
         CONJURE_PLATFORM_HAS_GLFW=${CONJURE_PLATFORM_HAS_GLFW}
 )
+
+# A unity build compiles these sources alone: they include <windows.h>, glfw_native.cpp through glfw3native.h (see
+# conjure_apply_build_speed_options).
+set_source_files_properties(user_directories_windows.cpp glfw/glfw_native.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+# glfw_vulkan.cpp declares the Vulkan types glfw3.h needs and defines VK_VERSION_1_0 before including it, which an
+# earlier source of a unity batch would already have included without them.
+set_source_files_properties(glfw/glfw_vulkan.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
