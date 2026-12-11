@@ -37,6 +37,12 @@ No Hungarian notation beyond the `m`/`s` prefixes.
 - Public headers must not include third-party headers (glm is the only exception, through
   `conjure/core/math.h`). NVRHI, Jolt, GLFW, miniaudio, ImGui, yyjson stay in `src/`.
 - Use the heading comment blocks from the style guide to split large files into regions.
+- Keep every source unity-clean: `CONJURE_UNITY_BUILD` compiles a library's sources in batches, so a file-local name
+  (anonymous namespace, `static` or file-scope `constexpr`) must not repeat one in another source of the same
+  library. Prefix it with the file's name (`CONSOLE_PANEL_STRIP_KEY`), or, where that is impractical, set
+  `SKIP_UNITY_BUILD_INCLUSION` on the source beside its `conjure_add_*` call with a comment saying why (every source
+  that includes `<windows.h>` has it). The nightly `unity-build-windows` job catches a collision on Windows; the
+  handbook's Building and Configuration chapter, "Faster local builds", has the details.
 
 ## 3. Language rules
 

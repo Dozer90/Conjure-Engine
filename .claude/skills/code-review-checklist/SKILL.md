@@ -63,6 +63,9 @@ touching. Every item must hold. Fix, do not waive.
 - [ ] No enumerator named after a Windows macro (`ERROR`, `DELETE`, `IN`, `OUT`, `TRUE`, ...).
 - [ ] No exceptions thrown or caught in engine code.
 - [ ] Log categories per module; no `printf`/`std::cout` outside the console sink and tools.
+- [ ] Unity-clean: a new file-local name (anonymous namespace, `static`, file-scope `constexpr`) repeats none in
+      another source of the same library; otherwise it carries the file's name as a prefix, or the source gets
+      `SKIP_UNITY_BUILD_INCLUSION` with a comment (`docs/CONVENTIONS.md` section 2).
 - [ ] CMake: files listed explicitly, deps through `conjure::` / `conjure::thirdparty::` aliases.
 - [ ] Every non-template public class that declares a member out of line, every namespace-scope function that is not a
       template, inline, constexpr, consteval or friend, and every `extern` variable carries `CONJURE_API`
