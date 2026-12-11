@@ -1,0 +1,47 @@
+---
+kind: csharp-type
+---
+
+[Create with Conjure](../../index.md) → [C# API Reference](../index.md) → [Conjure.Components](index.md)
+
+# CameraData
+<!-- doc-template:csharp-type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | [`Conjure.Components`](index.md) |
+| Assembly | `Conjure.Managed` |
+
+<p>A camera's projection (the <code>conjure.renderer.camera_data</code> struct, 20 bytes). The vertical field of view (radians) applies to a perspective camera, <code><a href="CameraData.html#field-orthographicheight">OrthographicHeight</a></code> (metres visible vertically) to an orthographic one; the planes are metres along the forward axis.</p>
+
+## Syntax
+
+```csharp
+public struct CameraData
+```
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->
+
+## Fields
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="field-farplane"><td><code class="signature"><span class="k">float</span> FarPlane</code></td><td></td></tr>
+<tr id="field-nearplane"><td><code class="signature"><span class="k">float</span> NearPlane</code></td><td></td></tr>
+<tr id="field-orthographicheight"><td><code class="signature"><span class="k">float</span> OrthographicHeight</code></td><td></td></tr>
+<tr id="field-projection"><td><code class="signature"><a href="ProjectionType.html">ProjectionType</a> Projection</code></td><td></td></tr>
+<tr id="field-verticalfovradians"><td><code class="signature"><span class="k">float</span> VerticalFovRadians</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Properties
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="CameraData.html">CameraData</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m.</p></td></tr>
+</tbody>
+</table>

@@ -7,6 +7,7 @@
     python tools/docs.py check        # links, alerts, header coverage, scope/module pages
     python tools/docs.py new --help   # create a draft from one of the six page kinds
     python tools/docs.py regenerate   # refresh pages and all public-header details, preserving authored text
+    python tools/docs.py csharp       # rebuild the C# API model from the SDK (--check reports drift); needs dotnet
     python tools/docs.py assets       # prepare readable, editable CSS and JavaScript sources
 """
 
@@ -49,6 +50,8 @@ def main(argv: list[str]) -> int:
         return run([sys.executable, "-I", str(ROOT / "tools" / "create_doc.py"), *argv[1:]])
     if argv and argv[0] == "regenerate":
         return run([sys.executable, "-I", str(ROOT / "tools" / "regenerate_docs.py"), *argv[1:]])
+    if argv and argv[0] == "csharp":
+        return run([sys.executable, "-I", str(ROOT / "tools" / "csharp_api_model.py"), *argv[1:]])
     if len(argv) != 1 or argv[0] not in {"install", "serve", "build", "check"}:
         print(__doc__)
         return 2

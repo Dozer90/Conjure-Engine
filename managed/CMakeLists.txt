@@ -126,6 +126,23 @@ add_test(NAME conjure_managed_xml_docs.sdk
     COMMAND "${CMAKE_COMMAND}" -E sha256sum "${CONJURE_MANAGED_OUTPUT_ROOT}/Conjure.Managed.xml"
 )
 set_tests_properties(conjure_managed_xml_docs.sdk PROPERTIES LABELS "managed" TIMEOUT 60)
+# The C# API reference's model, docs/generated/csharp_api.json, matches the SDK this tree built: the entry builds the
+# model tool (tools/csharp_api) into its own directory and compares the model it writes with the committed one. A
+# public API or /// comment change fails it until `python tools/docs.py csharp` and `regenerate` are run. Without
+# Python there is no entry.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME docs.csharp_model_up_to_date
+        COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/tools/csharp_api_model.py" --check
+            --assembly "${CONJURE_MANAGED_OUTPUT_ROOT}/Conjure.Managed.dll"
+            --dotnet "${CONJURE_DOTNET_EXECUTABLE}"
+            --build-dir "${CMAKE_CURRENT_BINARY_DIR}/csharp_api"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(docs.csharp_model_up_to_date PROPERTIES LABELS "docs;generated;managed" TIMEOUT 300)
+else()
+    message(STATUS "managed: no Python interpreter, docs.csharp_model_up_to_date not registered")
+endif()
 endif()
 
 if(TARGET conjure_scripting)

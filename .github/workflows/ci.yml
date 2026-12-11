@@ -388,6 +388,7 @@ jobs:
           python tools/tests/test_docs_engineering.py || exit /b 1
           python tools/tests/test_docs_redirects.py || exit /b 1
           python tools/tests/test_docs_components.py || exit /b 1
+          python tools/tests/test_docs_csharp.py || exit /b 1
           python tools/regenerate_docs.py --check || exit /b 1
           python -m pip install -r tools/docs_requirements.txt || exit /b 1
           python tools/tests/test_docs_site.py || exit /b 1

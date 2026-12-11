@@ -15,7 +15,7 @@ Status: **binding**. The page shapes and author workflow are specified by
 | D6 | The handbook has Engine and Editor scope pages, module pages under `<scope>/<module>.md`, header indexes under `<scope>/<module>/<header>.md`, complete structure/class pages beneath each header, and each module's C++ guides under `<scope>/<module>/guides/` (D5; amended 2026-12-11). The editor libraries belong to the Editor scope even though their source lives in `engine/src/editor/`. |
 | D7 | Code is the source of truth. Quote short signatures by hand and update documentation with the code it describes; never paste a whole header. Amended 2026-12-08: the docs lane writes the pages a change owes, and the change lists them as DOCS OWED (section 5). |
 | D8 | Examples are complete, under 30 lines, follow the code style, and are drawn from real tests. Review checks compilation and semantic completeness; the Markdown tools do not compile snippets. C++ examples appear only in Learn the Source; Create's examples are C# and editor steps (amended 2026-12-11). |
-| D9 | `tools/check_docs.py` checks local links and anchors, the boundaries between the sets, alert syntax, unfinished markers, the Create rule (a Create page holds no C++ code block, `conjure::`, `#include`, C++ header or source file name, or engine source path) and scoped module-page coverage. It has no badge or page-length requirement. Amended 2026-12-11: the check that every header be named in `docs/api/` went with D5. |
+| D9 | `tools/check_docs.py` checks local links and anchors, the boundaries between the sets, alert syntax, unfinished markers, the Create rule (a Create page holds no C++ code block, `conjure::` or other C++ scope name, `#include`, C++ header or source file name, or engine source path) and scoped module-page coverage. It has no badge or page-length requirement. Amended 2026-12-11: the check that every header be named in `docs/api/` went with D5; it also scans every `///` comment of the shipped C# SDK against the publication policy and for the work around the code (ticket numbers, commit hashes, work-lane labels, "the owner", `build/` paths), and fails a type or member of the C# API reference without a summary that the shrinking undocumented list does not name (section 4). |
 | D10 | Documentation is reviewed with its owning code (since 2026-12-08, in the docs lane's own changes: section 5). Create speaks to game makers in the terms of the editor and C#; a C++ guide introduces the simple facade before lower-level details; the rest of the handbook explains internals precisely (amended 2026-12-11). British spelling and the skill's review rules apply. |
 
 ## 2. Layout
@@ -23,6 +23,8 @@ Status: **binding**. The page shapes and author workflow are specified by
 ```text
 mkdocs.yml                               site configuration and navigation
  docs/api/<page>.md                       Create with Conjure: pages for game makers
+ docs/api/csharp/                         the generated C# API reference, Create's last section
+ docs/generated/csharp_api.json           the C# API model the reference is rendered from
  docs/handbook/<chapter>.md               contributor chapters
  docs/handbook/engine.md                  Engine scope
  docs/handbook/editor.md                  Editor scope
@@ -36,6 +38,9 @@ mkdocs.yml                               site configuration and navigation
  tools/regenerate_docs.py                 content-preserving regeneration and public-header detail pages
  tools/check_docs.py                      dependency-free validation
  tools/docs_site.py                       site rendering and page validation
+ tools/csharp_api/                        .NET tool reading the built C# SDK into the model
+ tools/csharp_api_model.py                builds the SDK and the tool; writes or checks the model
+ tools/docs_csharp.py                     renders the reference; scans the SDK's /// comments
  tools/docs_requirements.txt              pinned documentation dependencies
 ```
 
@@ -58,7 +63,8 @@ so it does not imply an extra `conjure/` component in implementation paths. Engi
 
 | Page type | Reusable template | Shape |
 |---|---|---|
-| Create page | None yet: a chapter with purpose and body regions | Trail from the Create home page (above the title), title, purpose, body. Create's own templates arrive with its screenshot and C# reference tools. |
+| Create page | None yet: a chapter with purpose and body regions | Trail from the Create home page (above the title), title, purpose, body. Create's own templates arrive with its screenshot tools. |
+| C# API reference | None: `tools/docs_csharp.py` renders every page | Home page: purpose and a namespace table. Namespace page: purpose and one table per kind of type. Type page: trail (Create home, the reference, the namespace, enclosing types) above the title, metadata (Type, Namespace, Assembly, Declared in, Inheritance, Implements), summary, Syntax, remarks, notes, Nested Types, then Members (an enumeration) or Constructors, Fields, Properties, Events, Methods and Operators, and Derived Types or Implemented By. Authored text lives only in the `purpose` and `notes` regions. |
 | C++ guide | `tools/docs_templates/guide.md` | Trail (scope, module, the module's guide index) above the title, title, metadata (Name, Module, `#include`, Overview), purpose, Syntax, At a glance, Variables and Properties, Functions, See also. A module's `guides/index.md` is a chapter. |
 | Handbook scope | `tools/docs_templates/handbook-scope.md` | Title, purpose, module table. |
 | Handbook module | `tools/docs_templates/handbook-module.md` | Scope breadcrumb (above the title), title, metadata, purpose/position, header table; applicable internals, threading, extension points, and tests follow. |
@@ -87,6 +93,18 @@ registers header detail and C++ guide navigation (a module's guides, its index f
 detects drift without writing. Authored additions belong in the marked `doc-content` regions; generated metadata and
 summaries are recomputed from source. The regeneration command does not modify design records or skill files.
 
+`python tools/docs.py csharp` builds the C# SDK and the model tool (`tools/csharp_api`, a .NET project without
+package references) and writes `docs/generated/csharp_api.json`: the public types of `Conjure`,
+`Conjure.Components` and `Conjure.Dod`, the exceptions the SDK throws at scripts, and every public type their
+declarations use, each with its declaration and `///` comment, read by reflection without running the SDK's code.
+`regenerate` renders the model into the C# API reference under `docs/api/csharp/` and its navigation group, last in
+the Create with Conjure tab. Declarations link the reference's own pages, and base-library types their Microsoft
+Learn pages; prose links the names the model knows. CTest `docs.csharp_model_up_to_date`, registered with the
+managed build, fails when the model differs from the SDK the tree built; `docs.generated_up_to_date` fails when the
+pages differ from the model. `docs/generated/csharp_api_undocumented.txt` lists the types and members without a
+summary: `regenerate` drops each entry that gained one, nothing adds to it, and `check` fails a missing summary the
+list does not name.
+
 Internal links must be relative. The checker resolves URL-escaped paths and query/fragment components,
 requires targets to exist, verifies Markdown heading anchors, and rejects forbidden wiki destinations. HTTP(S)
 and mail links are external references and are not crawled. Directory breadcrumbs require an `index.md` target;
@@ -109,7 +127,10 @@ documentation edits that `docs.check`, `docs.generated_up_to_date` and the stric
   module whose overview is not listed (`tools/docs_engineering.py`, `navigation`), and the strict build fails on a
   page left out of the navigation (`tools/docs_site.py` warns on omitted files);
 - the output of `python tools/docs.py regenerate` after a public header changed (generated text only, never
-  authored prose).
+  authored prose);
+- the output of `python tools/docs.py csharp` and then `regenerate` after the C# SDK's public API or its `///`
+  comments changed. A new public type or member needs its `/// <summary>`, written for game makers: it lands on a
+  Create page.
 
 `python tools/docs.py check` passes. The docs lane then writes what is owed: the C++ guide covering a changed public
 header, the scoped handbook module/header pages of an implementation change, the Create pages a change to what game

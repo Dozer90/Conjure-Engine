@@ -1,0 +1,133 @@
+---
+kind: csharp-type
+---
+
+[Create with Conjure](../../index.md) → [C# API Reference](../index.md) → [Conjure](index.md)
+
+# AssetRef&lt;T&gt;
+<!-- doc-template:csharp-type -->
+
+|---|---|
+| Type | Readonly struct |
+| Namespace | [`Conjure`](index.md) |
+| Assembly | `Conjure.Managed` |
+| Implements | [`IAssetRef`](IAssetRef.md), [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
+
+<p>A reference to an asset of type T by id: the ASSET field kind of scripts, 24 bytes (the id followed by the bound slot pointer, which the engine fills when a component carrying the reference lands). T is an <code><a href="IAssetType.html">IAssetType</a></code> tag; any other T leaves the reference untyped. Residency goes through the <code>asset_*</code> entries: Load holds the asset for the scripts until <code><a href="AssetRef-1.html#function-release">Release</a></code> or the next scene unload.</p>
+
+## Syntax
+
+```csharp
+public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
+```
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->
+
+## Constructors
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="constructor-assetref-1"><td><code class="signature">AssetRef(
+    <a href="AssetId.html">AssetId</a> id)</code></td><td></td></tr>
+<tr id="constructor-assetref-2"><td><code class="signature">AssetRef(
+    <a href="../Conjure.Interop/UuidData.html">UuidData</a> id)</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Fields
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="field-id"><td><code class="signature"><span class="k">readonly</span> <a href="AssetId.html">AssetId</a> Id</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Properties
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="property-isbound"><td><code class="signature"><span class="k">bool</span> IsBound { <span class="k">get</span>; }</code></td><td><p>True once native bound the slot (the reference came out of a component).</p></td></tr>
+<tr id="property-isloaded"><td><code class="signature"><span class="k">bool</span> IsLoaded { <span class="k">get</span>; }</code></td><td><p>True when the slot is LOADED; <code>false</code> for a <code>null</code> id or an asset no source knows. Like <code><a href="AssetRef-1.html#property-state">State</a></code> and <code><a href="AssetRef-1.html#property-version">Version</a></code> it throws <code><a href="../Conjure.Interop/ConjureNativeException.html">ConjureNativeException</a></code> (AssetTypeMismatch) when the id names an asset of another type than T, and <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when no asset manager runs (every call goes through ThrowIfFailed; the dead-entity exemption of the entity predicates, finders and identity getters does not apply here).</p></td></tr>
+<tr id="property-isnull"><td><code class="signature"><span class="k">bool</span> IsNull { <span class="k">get</span>; }</code></td><td></td></tr>
+<tr id="property-isvalid"><td><code class="signature"><span class="k">bool</span> IsValid { <span class="k">get</span>; }</code></td><td><p>True for a non-<code>null</code> id.</p></td></tr>
+<tr id="property-path"><td><code class="signature"><span class="k">string</span> Path { <span class="k">get</span>; }</code></td><td><p>The asset path; "" when no source knows the id. Throws <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> where there is no asset database: a cooked or exported project has no path table and <code>asset_path_of</code> answers NOT_SUPPORTED. Use it for editor tooling and logging, not for gameplay logic that must run in a shipped build.</p></td></tr>
+<tr id="property-state"><td><code class="signature"><a href="AssetState.html">AssetState</a> State { <span class="k">get</span>; }</code></td><td><p>The slot state; Unloaded for a <code>null</code> id or an unknown asset; throws like <code><a href="AssetRef-1.html#property-isloaded">IsLoaded</a></code> on a type mismatch or without an asset manager.</p></td></tr>
+<tr id="property-typeid"><td><code class="signature"><span class="k">static</span> <span class="k">ulong</span> TypeId { <span class="k">get</span>; }</code></td><td><p>The native asset type id of T (0 for an untyped reference).</p></td></tr>
+<tr id="property-version"><td><code class="signature"><span class="k">uint</span> Version { <span class="k">get</span>; }</code></td><td><p>The slot's reload counter; 0 for a <code>null</code> id or an asset no source knows. Throws like <code><a href="AssetRef-1.html#property-isloaded">IsLoaded</a></code> on a type mismatch or without an asset manager.</p></td></tr>
+</tbody>
+</table>
+
+## Methods
+
+### Public
+
+#### `Equals` {#function-equals}
+
+<div class="function-declaration" id="function-equals-1"><pre><code><span class="k">public</span> <span class="k">bool</span> Equals(
+    <a href="AssetRef-1.html">AssetRef</a>&lt;T&gt; other)</code></pre></div>
+
+<p>Implements <code><a href="https://learn.microsoft.com/dotnet/api/system.iequatable-1.equals">IEquatable&lt;T&gt;.Equals()</a></code>.</p>
+
+<div class="function-declaration" id="function-equals-2"><pre><code><span class="k">public</span> <span class="k">override</span> <span class="k">bool</span> Equals(
+    <span class="k">object</span>? obj)</code></pre></div>
+
+<p>Overrides <code><a href="https://learn.microsoft.com/dotnet/api/system.object.equals">Object.Equals()</a></code>.</p>
+
+#### `Find` {#function-find}
+
+<div class="function-declaration" id="function-find-1"><pre><code><span class="k">public</span> <span class="k">static</span> <a href="AssetRef-1.html">AssetRef</a>&lt;T&gt; Find(
+    <span class="k">string</span> path)</code></pre></div>
+
+<p>The reference of the asset at <code>path</code>, or an invalid reference when no source knows it.</p>
+
+#### `GetHashCode` {#function-gethashcode}
+
+<div class="function-declaration" id="function-gethashcode-1"><pre><code><span class="k">public</span> <span class="k">override</span> <span class="k">int</span> GetHashCode()</code></pre></div>
+
+<p>Overrides <code><a href="https://learn.microsoft.com/dotnet/api/system.object.gethashcode">Object.GetHashCode()</a></code>.</p>
+
+#### `Load` {#function-load}
+
+<div class="function-declaration" id="function-load-1"><pre><code><span class="k">public</span> <span class="k">void</span> Load(
+    <a href="AssetLoadPriority.html">AssetLoadPriority</a> priority = AssetLoadPriority.Normal)</code></pre></div>
+
+<p>Requests an asynchronous load and holds the asset for the scripts (<code>asset_load</code>).</p>
+
+#### `LoadBlocking` {#function-loadblocking}
+
+<div class="function-declaration" id="function-loadblocking-1"><pre><code><span class="k">public</span> <span class="k">void</span> LoadBlocking()</code></pre></div>
+
+<p>Loads now, on the calling thread, and holds the asset for the scripts (<code>asset_load_blocking</code>).</p>
+
+#### `Release` {#function-release}
+
+<div class="function-declaration" id="function-release-1"><pre><code><span class="k">public</span> <span class="k">bool</span> Release()</code></pre></div>
+
+<p>Drops the scripts' hold; <code>true</code> when one was held.</p>
+
+#### `ToString` {#function-tostring}
+
+<div class="function-declaration" id="function-tostring-1"><pre><code><span class="k">public</span> <span class="k">override</span> <span class="k">string</span> ToString()</code></pre></div>
+
+<p>Overrides <code><a href="https://learn.microsoft.com/dotnet/api/system.object.tostring">Object.ToString()</a></code>.</p>
+
+## Operators
+
+### Public
+
+#### `operator !=` {#operator-21-3d}
+
+<div class="function-declaration" id="operator-21-3d-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> <span class="k">operator</span> !=(
+    <a href="AssetRef-1.html">AssetRef</a>&lt;T&gt; left,
+    <a href="AssetRef-1.html">AssetRef</a>&lt;T&gt; right)</code></pre></div>
+
+#### `operator ==` {#operator-3d-3d}
+
+<div class="function-declaration" id="operator-3d-3d-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> <span class="k">operator</span> ==(
+    <a href="AssetRef-1.html">AssetRef</a>&lt;T&gt; left,
+    <a href="AssetRef-1.html">AssetRef</a>&lt;T&gt; right)</code></pre></div>

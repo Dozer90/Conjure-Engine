@@ -1,0 +1,44 @@
+---
+kind: csharp-type
+---
+
+[Create with Conjure](../../index.md) → [C# API Reference](../index.md) → [Conjure.Components](index.md)
+
+# Light
+<!-- doc-template:csharp-type -->
+
+|---|---|
+| Type | Struct |
+| Namespace | [`Conjure.Components`](index.md) |
+| Assembly | `Conjure.Managed` |
+| Implements | [`IComponent`](../Conjure/IComponent.md) |
+
+<p>Mirror of renderer.light (68 bytes): the light component.</p>
+
+## Syntax
+
+```csharp
+public struct Light : IComponent
+```
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->
+
+## Fields
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="field-lightdata"><td><code class="signature"><a href="LightData.html">LightData</a> LightData</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Properties
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="Light.html">Light</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults (<code><a href="LightData.html#property-default">LightData.Default</a></code>).</p></td></tr>
+</tbody>
+</table>

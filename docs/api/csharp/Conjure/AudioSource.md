@@ -1,0 +1,79 @@
+---
+kind: csharp-type
+---
+
+[Create with Conjure](../../index.md) → [C# API Reference](../index.md) → [Conjure](index.md)
+
+# AudioSource
+<!-- doc-template:csharp-type -->
+
+|---|---|
+| Type | Readonly struct |
+| Namespace | [`Conjure`](index.md) |
+| Assembly | `Conjure.Managed` |
+
+<p>The audio source facade of an entity: playback commands land in <code>audio.audio_source.playbackRequest</code> and the engine's audio sync system applies them at the end of the frame; <code><a href="AudioSource.html#property-isplaying">IsPlaying</a></code> is what the engine wrote back last frame and never throws. Volume, <code><a href="AudioSource.html#property-pitch">Pitch</a></code> and <code><a href="AudioSource.html#property-loop">Loop</a></code> edit the component through <code>component_get</code> / <code>component_set</code> (<code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> without one, <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity): one <code>component_get</code> and one <code>component_set</code> each, with no asset bind once the clip is bound; edit many sources through a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> span. On an entity <code><a href="Entity.html#function-create">Entity.Create</a></code> or <code><a href="Prefab.html#function-instantiate">Prefab.Instantiate</a></code> reserved in the current <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope the playback commands and the setters never throw: they are kept and made in call order once the scope closed and the entity exists (a failure then, such as no audio source, is logged at ERROR); the getters throw <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> until then (<code><a href="AudioSource.html#property-isplaying">IsPlaying</a></code> is <code>false</code>).</p>
+
+## Syntax
+
+```csharp
+public readonly struct AudioSource
+```
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->
+
+## Constructors
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="constructor-audiosource-1"><td><code class="signature">AudioSource(
+    <a href="Entity.html">Entity</a> entity)</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Fields
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="field-entity"><td><code class="signature"><span class="k">readonly</span> <a href="Entity.html">Entity</a> Entity</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Properties
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="property-clip"><td><code class="signature"><a href="AssetRef-1.html">AssetRef</a>&lt;<a href="AudioClipAsset.html">AudioClipAsset</a>&gt; Clip { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td><p>The clip the source plays.</p></td></tr>
+<tr id="property-data"><td><code class="signature"><a href="../Conjure.Components/AudioSourceData.html">AudioSourceData</a> Data { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td><p>The <code>audio_source</code> component itself; the setter writes it back through <code>component_set</code> (binding the clip). Both throw <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity and <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> when the entity has no audio source (<code><a href="Entity.html#function-getcomponent">Entity.GetComponent</a></code> / SetComponent).</p></td></tr>
+<tr id="property-exists"><td><code class="signature"><span class="k">bool</span> Exists { <span class="k">get</span>; }</code></td><td><p>True when the entity carries an audio source; <code>false</code> in a world without the audio components (a build without the audio subsystem), where <code><a href="Entity.html#function-hascomponent">Entity.HasComponent</a></code>&lt;<code><a href="../Conjure.Components/AudioSourceData.html">AudioSourceData</a></code>&gt; throws.</p></td></tr>
+<tr id="property-isplaying"><td><code class="signature"><span class="k">bool</span> IsPlaying { <span class="k">get</span>; }</code></td><td><p>True when the voice was playing at the end of the last frame; <code>false</code> for a dead entity or one without a source.</p></td></tr>
+<tr id="property-loop"><td><code class="signature"><span class="k">bool</span> Loop { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td></td></tr>
+<tr id="property-pitch"><td><code class="signature"><span class="k">float</span> Pitch { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td></td></tr>
+<tr id="property-volume"><td><code class="signature"><span class="k">float</span> Volume { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td></td></tr>
+</tbody>
+</table>
+
+## Methods
+
+### Public
+
+#### `Pause` {#function-pause}
+
+<div class="function-declaration" id="function-pause-1"><pre><code><span class="k">public</span> <span class="k">void</span> Pause()</code></pre></div>
+
+#### `Play` {#function-play}
+
+<div class="function-declaration" id="function-play-1"><pre><code><span class="k">public</span> <span class="k">void</span> Play()</code></pre></div>
+
+#### `Resume` {#function-resume}
+
+<div class="function-declaration" id="function-resume-1"><pre><code><span class="k">public</span> <span class="k">void</span> Resume()</code></pre></div>
+
+#### `Stop` {#function-stop}
+
+<div class="function-declaration" id="function-stop-1"><pre><code><span class="k">public</span> <span class="k">void</span> Stop()</code></pre></div>

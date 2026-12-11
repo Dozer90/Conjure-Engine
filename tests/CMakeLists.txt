@@ -138,6 +138,11 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
     set_tests_properties(docs.components_tool PROPERTIES LABELS "docs" TIMEOUT 120)
+    add_test(NAME docs.csharp_reference_tool
+        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_docs_csharp.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(docs.csharp_reference_tool PROPERTIES LABELS "docs" TIMEOUT 120)
     add_test(NAME docs.generated_up_to_date
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/regenerate_docs.py" --check
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

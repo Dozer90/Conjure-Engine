@@ -1,0 +1,170 @@
+---
+kind: csharp-type
+---
+
+[Create with Conjure](../../index.md) → [C# API Reference](../index.md) → [Conjure.Interop](index.md)
+
+# NativeFunction
+<!-- doc-template:csharp-type -->
+
+|---|---|
+| Type | Enumeration |
+| Namespace | [`Conjure.Interop`](index.md) |
+| Assembly | `Conjure.Managed` |
+
+<p>Index of every entry in the table (and in NativeApi).</p>
+
+## Syntax
+
+```csharp
+public enum NativeFunction
+```
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->
+
+## Members
+
+<table class="member-table">
+<thead><tr><th>Name</th><th>Value</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="member-logwrite"><td><code>LogWrite</code></td><td><code>0</code></td><td></td></tr>
+<tr id="member-scriptregisterclass"><td><code>ScriptRegisterClass</code></td><td><code>1</code></td><td></td></tr>
+<tr id="member-scriptregisterfield"><td><code>ScriptRegisterField</code></td><td><code>2</code></td><td></td></tr>
+<tr id="member-scriptmarkfaulted"><td><code>ScriptMarkFaulted</code></td><td><code>3</code></td><td></td></tr>
+<tr id="member-scriptadd"><td><code>ScriptAdd</code></td><td><code>4</code></td><td></td></tr>
+<tr id="member-scriptgetslots"><td><code>ScriptGetSlots</code></td><td><code>5</code></td><td></td></tr>
+<tr id="member-entitycreate"><td><code>EntityCreate</code></td><td><code>6</code></td><td></td></tr>
+<tr id="member-entitydestroy"><td><code>EntityDestroy</code></td><td><code>7</code></td><td></td></tr>
+<tr id="member-entityisalive"><td><code>EntityIsAlive</code></td><td><code>8</code></td><td></td></tr>
+<tr id="member-entitygetname"><td><code>EntityGetName</code></td><td><code>9</code></td><td></td></tr>
+<tr id="member-entityfindbyname"><td><code>EntityFindByName</code></td><td><code>10</code></td><td></td></tr>
+<tr id="member-componentlookuptype"><td><code>ComponentLookupType</code></td><td><code>11</code></td><td></td></tr>
+<tr id="member-componentregistermanaged"><td><code>ComponentRegisterManaged</code></td><td><code>12</code></td><td></td></tr>
+<tr id="member-componenthas"><td><code>ComponentHas</code></td><td><code>13</code></td><td></td></tr>
+<tr id="member-componentadd"><td><code>ComponentAdd</code></td><td><code>14</code></td><td></td></tr>
+<tr id="member-componentremove"><td><code>ComponentRemove</code></td><td><code>15</code></td><td></td></tr>
+<tr id="member-componentget"><td><code>ComponentGet</code></td><td><code>16</code></td><td></td></tr>
+<tr id="member-componentset"><td><code>ComponentSet</code></td><td><code>17</code></td><td></td></tr>
+<tr id="member-querybegin"><td><code>QueryBegin</code></td><td><code>18</code></td><td></td></tr>
+<tr id="member-querybeginaccess"><td><code>QueryBeginAccess</code></td><td><code>19</code></td><td></td></tr>
+<tr id="member-queryend"><td><code>QueryEnd</code></td><td><code>20</code></td><td></td></tr>
+<tr id="member-transformgetlocal"><td><code>TransformGetLocal</code></td><td><code>21</code></td><td></td></tr>
+<tr id="member-transformsetlocal"><td><code>TransformSetLocal</code></td><td><code>22</code></td><td></td></tr>
+<tr id="member-transformgetworldmatrix"><td><code>TransformGetWorldMatrix</code></td><td><code>23</code></td><td></td></tr>
+<tr id="member-transformsetparent"><td><code>TransformSetParent</code></td><td><code>24</code></td><td></td></tr>
+<tr id="member-transformgetworld"><td><code>TransformGetWorld</code></td><td><code>25</code></td><td></td></tr>
+<tr id="member-transformsetworld"><td><code>TransformSetWorld</code></td><td><code>26</code></td><td></td></tr>
+<tr id="member-transformsetparentex"><td><code>TransformSetParentEx</code></td><td><code>27</code></td><td></td></tr>
+<tr id="member-transformgetinterpolated"><td><code>TransformGetInterpolated</code></td><td><code>28</code></td><td></td></tr>
+<tr id="member-entitysetname"><td><code>EntitySetName</code></td><td><code>29</code></td><td></td></tr>
+<tr id="member-entitygetparent"><td><code>EntityGetParent</code></td><td><code>30</code></td><td></td></tr>
+<tr id="member-entitygetroot"><td><code>EntityGetRoot</code></td><td><code>31</code></td><td></td></tr>
+<tr id="member-entitygetchildren"><td><code>EntityGetChildren</code></td><td><code>32</code></td><td></td></tr>
+<tr id="member-entitysetenabled"><td><code>EntitySetEnabled</code></td><td><code>33</code></td><td></td></tr>
+<tr id="member-entityisenabled"><td><code>EntityIsEnabled</code></td><td><code>34</code></td><td></td></tr>
+<tr id="member-entitygettag"><td><code>EntityGetTag</code></td><td><code>35</code></td><td></td></tr>
+<tr id="member-entitysettag"><td><code>EntitySetTag</code></td><td><code>36</code></td><td></td></tr>
+<tr id="member-entitygetlayer"><td><code>EntityGetLayer</code></td><td><code>37</code></td><td></td></tr>
+<tr id="member-entitysetlayer"><td><code>EntitySetLayer</code></td><td><code>38</code></td><td></td></tr>
+<tr id="member-entitygetguid"><td><code>EntityGetGuid</code></td><td><code>39</code></td><td></td></tr>
+<tr id="member-entityfindbyguid"><td><code>EntityFindByGuid</code></td><td><code>40</code></td><td></td></tr>
+<tr id="member-entityfindbytag"><td><code>EntityFindByTag</code></td><td><code>41</code></td><td></td></tr>
+<tr id="member-entityfindbylayer"><td><code>EntityFindByLayer</code></td><td><code>42</code></td><td></td></tr>
+<tr id="member-entityduplicate"><td><code>EntityDuplicate</code></td><td><code>43</code></td><td></td></tr>
+<tr id="member-entitycreatemany"><td><code>EntityCreateMany</code></td><td><code>44</code></td><td></td></tr>
+<tr id="member-scenerequestload"><td><code>SceneRequestLoad</code></td><td><code>45</code></td><td></td></tr>
+<tr id="member-scenerequestloadasset"><td><code>SceneRequestLoadAsset</code></td><td><code>46</code></td><td></td></tr>
+<tr id="member-scenerequestunload"><td><code>SceneRequestUnload</code></td><td><code>47</code></td><td></td></tr>
+<tr id="member-sceneisloaded"><td><code>SceneIsLoaded</code></td><td><code>48</code></td><td></td></tr>
+<tr id="member-sceneisloadpending"><td><code>SceneIsLoadPending</code></td><td><code>49</code></td><td></td></tr>
+<tr id="member-sceneactivepath"><td><code>SceneActivePath</code></td><td><code>50</code></td><td></td></tr>
+<tr id="member-sceneloadedcount"><td><code>SceneLoadedCount</code></td><td><code>51</code></td><td></td></tr>
+<tr id="member-sceneloadedpath"><td><code>SceneLoadedPath</code></td><td><code>52</code></td><td></td></tr>
+<tr id="member-sceneentitycount"><td><code>SceneEntityCount</code></td><td><code>53</code></td><td></td></tr>
+<tr id="member-scenestructureversion"><td><code>SceneStructureVersion</code></td><td><code>54</code></td><td></td></tr>
+<tr id="member-sceneroots"><td><code>SceneRoots</code></td><td><code>55</code></td><td></td></tr>
+<tr id="member-prefabinstantiate"><td><code>PrefabInstantiate</code></td><td><code>56</code></td><td></td></tr>
+<tr id="member-prefabinstantiatemany"><td><code>PrefabInstantiateMany</code></td><td><code>57</code></td><td></td></tr>
+<tr id="member-prefabsourceof"><td><code>PrefabSourceOf</code></td><td><code>58</code></td><td></td></tr>
+<tr id="member-prefabisinstanceroot"><td><code>PrefabIsInstanceRoot</code></td><td><code>59</code></td><td></td></tr>
+<tr id="member-physicsraycast"><td><code>PhysicsRaycast</code></td><td><code>60</code></td><td></td></tr>
+<tr id="member-physicsraycastall"><td><code>PhysicsRaycastAll</code></td><td><code>61</code></td><td></td></tr>
+<tr id="member-physicsshapecast"><td><code>PhysicsShapeCast</code></td><td><code>62</code></td><td></td></tr>
+<tr id="member-physicsoverlapsphere"><td><code>PhysicsOverlapSphere</code></td><td><code>63</code></td><td></td></tr>
+<tr id="member-physicsoverlapbox"><td><code>PhysicsOverlapBox</code></td><td><code>64</code></td><td></td></tr>
+<tr id="member-physicsgetlinearvelocity"><td><code>PhysicsGetLinearVelocity</code></td><td><code>65</code></td><td></td></tr>
+<tr id="member-physicssetlinearvelocity"><td><code>PhysicsSetLinearVelocity</code></td><td><code>66</code></td><td></td></tr>
+<tr id="member-physicsgetangularvelocity"><td><code>PhysicsGetAngularVelocity</code></td><td><code>67</code></td><td></td></tr>
+<tr id="member-physicssetangularvelocity"><td><code>PhysicsSetAngularVelocity</code></td><td><code>68</code></td><td></td></tr>
+<tr id="member-physicsaddforce"><td><code>PhysicsAddForce</code></td><td><code>69</code></td><td></td></tr>
+<tr id="member-physicsaddforceat"><td><code>PhysicsAddForceAt</code></td><td><code>70</code></td><td></td></tr>
+<tr id="member-physicsaddtorque"><td><code>PhysicsAddTorque</code></td><td><code>71</code></td><td></td></tr>
+<tr id="member-physicsmovekinematic"><td><code>PhysicsMoveKinematic</code></td><td><code>72</code></td><td></td></tr>
+<tr id="member-physicsteleport"><td><code>PhysicsTeleport</code></td><td><code>73</code></td><td></td></tr>
+<tr id="member-physicsissleeping"><td><code>PhysicsIsSleeping</code></td><td><code>74</code></td><td></td></tr>
+<tr id="member-physicswake"><td><code>PhysicsWake</code></td><td><code>75</code></td><td></td></tr>
+<tr id="member-physicsgetgravity"><td><code>PhysicsGetGravity</code></td><td><code>76</code></td><td></td></tr>
+<tr id="member-physicssetgravity"><td><code>PhysicsSetGravity</code></td><td><code>77</code></td><td></td></tr>
+<tr id="member-physicslayerindex"><td><code>PhysicsLayerIndex</code></td><td><code>78</code></td><td></td></tr>
+<tr id="member-physicslayername"><td><code>PhysicsLayerName</code></td><td><code>79</code></td><td></td></tr>
+<tr id="member-physicslayerscollide"><td><code>PhysicsLayersCollide</code></td><td><code>80</code></td><td></td></tr>
+<tr id="member-physicscharactermove"><td><code>PhysicsCharacterMove</code></td><td><code>81</code></td><td></td></tr>
+<tr id="member-physicscharacterisgrounded"><td><code>PhysicsCharacterIsGrounded</code></td><td><code>82</code></td><td></td></tr>
+<tr id="member-physicscharactervelocity"><td><code>PhysicsCharacterVelocity</code></td><td><code>83</code></td><td></td></tr>
+<tr id="member-audioplay"><td><code>AudioPlay</code></td><td><code>84</code></td><td></td></tr>
+<tr id="member-audiostop"><td><code>AudioStop</code></td><td><code>85</code></td><td></td></tr>
+<tr id="member-audiopause"><td><code>AudioPause</code></td><td><code>86</code></td><td></td></tr>
+<tr id="member-audioresume"><td><code>AudioResume</code></td><td><code>87</code></td><td></td></tr>
+<tr id="member-audioisplaying"><td><code>AudioIsPlaying</code></td><td><code>88</code></td><td></td></tr>
+<tr id="member-audioplayoneshot"><td><code>AudioPlayOneShot</code></td><td><code>89</code></td><td></td></tr>
+<tr id="member-audiosetgroupgain"><td><code>AudioSetGroupGain</code></td><td><code>90</code></td><td></td></tr>
+<tr id="member-audiogetgroupgain"><td><code>AudioGetGroupGain</code></td><td><code>91</code></td><td></td></tr>
+<tr id="member-audiosetmastergain"><td><code>AudioSetMasterGain</code></td><td><code>92</code></td><td></td></tr>
+<tr id="member-audiogetmastergain"><td><code>AudioGetMasterGain</code></td><td><code>93</code></td><td></td></tr>
+<tr id="member-audioclipduration"><td><code>AudioClipDuration</code></td><td><code>94</code></td><td></td></tr>
+<tr id="member-inputsetcursormode"><td><code>InputSetCursorMode</code></td><td><code>95</code></td><td></td></tr>
+<tr id="member-inputgetcursormode"><td><code>InputGetCursorMode</code></td><td><code>96</code></td><td></td></tr>
+<tr id="member-inputgamepadname"><td><code>InputGamepadName</code></td><td><code>97</code></td><td></td></tr>
+<tr id="member-inputinjectkey"><td><code>InputInjectKey</code></td><td><code>98</code></td><td></td></tr>
+<tr id="member-inputinjectmousebutton"><td><code>InputInjectMouseButton</code></td><td><code>99</code></td><td></td></tr>
+<tr id="member-inputinjectmousemove"><td><code>InputInjectMouseMove</code></td><td><code>100</code></td><td></td></tr>
+<tr id="member-inputinjectgamepadbutton"><td><code>InputInjectGamepadButton</code></td><td><code>101</code></td><td></td></tr>
+<tr id="member-inputinjectgamepadaxis"><td><code>InputInjectGamepadAxis</code></td><td><code>102</code></td><td></td></tr>
+<tr id="member-inputclipboardget"><td><code>InputClipboardGet</code></td><td><code>103</code></td><td></td></tr>
+<tr id="member-inputclipboardset"><td><code>InputClipboardSet</code></td><td><code>104</code></td><td></td></tr>
+<tr id="member-assetrefget"><td><code>AssetRefGet</code></td><td><code>105</code></td><td></td></tr>
+<tr id="member-assetrefbind"><td><code>AssetRefBind</code></td><td><code>106</code></td><td></td></tr>
+<tr id="member-assetfind"><td><code>AssetFind</code></td><td><code>107</code></td><td></td></tr>
+<tr id="member-assetpathof"><td><code>AssetPathOf</code></td><td><code>108</code></td><td></td></tr>
+<tr id="member-assetload"><td><code>AssetLoad</code></td><td><code>109</code></td><td></td></tr>
+<tr id="member-assetloadblocking"><td><code>AssetLoadBlocking</code></td><td><code>110</code></td><td></td></tr>
+<tr id="member-assetrelease"><td><code>AssetRelease</code></td><td><code>111</code></td><td></td></tr>
+<tr id="member-assetstateof"><td><code>AssetStateOf</code></td><td><code>112</code></td><td></td></tr>
+<tr id="member-assettypeof"><td><code>AssetTypeOf</code></td><td><code>113</code></td><td></td></tr>
+<tr id="member-assettypeid"><td><code>AssetTypeId</code></td><td><code>114</code></td><td></td></tr>
+<tr id="member-diagnosticscheck"><td><code>DiagnosticsCheck</code></td><td><code>115</code></td><td></td></tr>
+<tr id="member-diagnosticslasterror"><td><code>DiagnosticsLastError</code></td><td><code>116</code></td><td></td></tr>
+<tr id="member-diagnosticsdrawline"><td><code>DiagnosticsDrawLine</code></td><td><code>117</code></td><td></td></tr>
+<tr id="member-diagnosticsdrawbox"><td><code>DiagnosticsDrawBox</code></td><td><code>118</code></td><td></td></tr>
+<tr id="member-diagnosticsdrawsphere"><td><code>DiagnosticsDrawSphere</code></td><td><code>119</code></td><td></td></tr>
+<tr id="member-diagnosticsdrawtext"><td><code>DiagnosticsDrawText</code></td><td><code>120</code></td><td></td></tr>
+<tr id="member-diagnosticsframestats"><td><code>DiagnosticsFrameStats</code></td><td><code>121</code></td><td></td></tr>
+<tr id="member-diagnosticscallcount"><td><code>DiagnosticsCallCount</code></td><td><code>122</code></td><td></td></tr>
+<tr id="member-modulescount"><td><code>ModulesCount</code></td><td><code>123</code></td><td></td></tr>
+<tr id="member-modulesfind"><td><code>ModulesFind</code></td><td><code>124</code></td><td></td></tr>
+<tr id="member-modulesinfo"><td><code>ModulesInfo</code></td><td><code>125</code></td><td></td></tr>
+<tr id="member-modulesname"><td><code>ModulesName</code></td><td><code>126</code></td><td></td></tr>
+<tr id="member-entitygettagtext"><td><code>EntityGetTagText</code></td><td><code>127</code></td><td></td></tr>
+<tr id="member-entityspawn"><td><code>EntitySpawn</code></td><td><code>128</code></td><td></td></tr>
+<tr id="member-cameramain"><td><code>CameraMain</code></td><td><code>129</code></td><td></td></tr>
+<tr id="member-camerascreenray"><td><code>CameraScreenRay</code></td><td><code>130</code></td><td></td></tr>
+<tr id="member-camerascreentoworld"><td><code>CameraScreenToWorld</code></td><td><code>131</code></td><td></td></tr>
+<tr id="member-cameraworldtoscreen"><td><code>CameraWorldToScreen</code></td><td><code>132</code></td><td></td></tr>
+<tr id="member-renderresolvesettings"><td><code>RenderResolveSettings</code></td><td><code>133</code></td><td></td></tr>
+<tr id="member-renderinggetantialiasing"><td><code>RenderingGetAntiAliasing</code></td><td><code>134</code></td><td></td></tr>
+<tr id="member-renderingsetantialiasing"><td><code>RenderingSetAntiAliasing</code></td><td><code>135</code></td><td></td></tr>
+<tr id="member-renderingsupportedmsaasamplecounts"><td><code>RenderingSupportedMsaaSampleCounts</code></td><td><code>136</code></td><td></td></tr>
+</tbody>
+</table>

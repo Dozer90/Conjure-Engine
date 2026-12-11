@@ -24,6 +24,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_docs
 import create_doc
 import docs_cpp
+import docs_csharp
 import docs_policy
 import docs_redirects
 
@@ -45,10 +46,10 @@ def heading_id(title: str) -> str:
     return next(iter(check_docs.heading_anchors("# " + title)))
 
 
-# The front-matter kinds the generator writes on a header or type page. Such a page that no header or type of the
-# source plans any more is an orphan: kept as a chapter it would leave the navigation and fail the strict site build,
-# so regeneration refuses it and names it.
-ORPHAN_KINDS = frozenset({"header", "struct", "class"})
+# The front-matter kinds the generator writes on a header or type page, and on the pages of the C# API reference.
+# Such a page that no header, type or model entry plans any more is an orphan: kept as a chapter it would leave the
+# navigation and fail the strict site build, so regeneration refuses it and names it.
+ORPHAN_KINDS = frozenset({"header", "struct", "class"}) | docs_csharp.PAGE_KINDS
 
 
 def generated_kind(text: str) -> str:
@@ -282,6 +283,8 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
                               document_parts=document_parts, sections=sections, api_references=api_references,
                               link=link)
     planned = docs_engineering.plan(root, originals, index, helpers)
+    # The C# API reference: every page rendered from the C# API model, and its shrunk undocumented list.
+    planned.update(docs_csharp.plan(root, originals))
     folders = docs_engineering.guide_folders(root, originals)
     orphans = []
     for page, text in originals.items():
@@ -324,7 +327,8 @@ def plan(root: pathlib.Path) -> tuple[dict[pathlib.Path, str], dict[str, int]]:
             text += "\n<!-- doc-legacy-anchors:start -->\n" + aliases + "\n<!-- doc-legacy-anchors:end -->\n"
         planned[page] = text.rstrip() + "\n"
     config = root / "mkdocs.yml"
-    planned[config] = docs_engineering.navigation(config.read_text(encoding="utf-8"), root, index)
+    planned[config] = docs_csharp.navigation(
+        docs_engineering.navigation(config.read_text(encoding="utf-8"), root, index), root)
     targets = [root / "docs" / location[2] for location in index.locations.values()]
     targets += [root / "docs" / page for page in index.type_pages.values()]
     return planned, {"existing_pages": len(originals), "header_pages": len(index.records),

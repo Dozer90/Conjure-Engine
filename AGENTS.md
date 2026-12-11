@@ -167,8 +167,10 @@ Configure Windows trees only through `tools/build.py`: a tree configured from a 
       needs). The change makes only the docs edits that `docs.check`, `docs.generated_up_to_date` and the strict
       site build need: a new module's handbook stub (`python tools/docs.py new module ...`) and its `mkdocs.yml`
       entry in the Engine section of Learn the Source, and the output of `python tools/docs.py regenerate` after
-      a public header changed (generated text only, never authored prose). A new public header needs nothing in
-      Create with Conjure. `python tools/docs.py check` passes.
+      a public header changed (generated text only, never authored prose), and the output of
+      `python tools/docs.py csharp` and then `regenerate` after the C# SDK's public API or its `///` comments
+      changed (a new public type or member needs its `/// <summary>`, written for game makers). A new public header
+      needs nothing in Create with Conjure. `python tools/docs.py check` passes.
 - [ ] `python tools/generate_agent_skills.py --check` passes (CTest `agents.skills_up_to_date`) after a change to
       `AGENTS.md`, a skill under `.claude/skills/`, or anything they cite. Besides the generated editor skill, it
       holds `AGENTS.md` and the code-lane skills to the tree: every cited path, design-note, `ARCHITECTURE.md` or

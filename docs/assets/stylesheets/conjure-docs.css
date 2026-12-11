@@ -748,6 +748,15 @@ body[data-doc-tab="home"] {
     overflow-wrap: normal;
 }
 
+.md-content .md-typeset .member-table p {
+    margin: 0 0 8px;
+    text-indent: 0;
+}
+
+.md-content .md-typeset .member-table p:last-child {
+    margin-bottom: 0;
+}
+
 .md-content .md-typeset img {
     display: block;
     max-width: 100%;

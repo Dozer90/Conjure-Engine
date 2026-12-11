@@ -18,6 +18,9 @@ These pages are being written, with a screenshot of the editor wherever one help
 - **Your first C# script**: from an empty project to something moving on screen.
 - **Make it yours**: themes, layouts and the settings you can change.
 
-After those come building worlds, driving the editor from scripts and AI agents, tutorials built around the demo
-games, and a C# API reference at the end of this set.
+After those come building worlds, driving the editor from scripts and AI agents, and tutorials built around the
+demo games.
+
+The [C# API reference](csharp/index.md), at the end of this set, is already here: every type your scripts can use,
+with what each of its members does.
 <!-- doc-content:body:end -->

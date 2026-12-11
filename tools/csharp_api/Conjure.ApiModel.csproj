@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Writes the model of the C# SDK that the documentation renders as the C# API reference
+       (tools/csharp_api_model.py runs it, tools/docs_csharp.py renders its output). It reads a built
+       Conjure.Managed.dll by reflection, without running any of its code, and the Conjure.Managed.xml beside it.
+       It references no package, so a build needs no download. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Deterministic>true</Deterministic>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <RollForward>Major</RollForward>
+    <RootNamespace>Conjure.ApiModel</RootNamespace>
+    <AssemblyName>Conjure.ApiModel</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ApiModelBuilder.cs" />
+    <Compile Include="DocumentationIds.cs" />
+    <Compile Include="ModelWriter.cs" />
+    <Compile Include="Program.cs" />
+    <Compile Include="Signature.cs" />
+    <Compile Include="SignatureWriter.cs" />
+    <Compile Include="XmlDocumentation.cs" />
+  </ItemGroup>
+</Project>

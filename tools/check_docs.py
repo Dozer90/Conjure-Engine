@@ -19,6 +19,7 @@ import unicodedata
 from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import docs_csharp
 import docs_policy
 import docs_components
 import docs_redirects
@@ -42,6 +43,9 @@ CREATE_FORBIDDEN = (
     (re.compile(r"^[ \t]*(?:`{3,}|~{3,})[ \t]*\{?\.?(?:c|cc|cpp|cxx|c\+\+|h|hh|hpp)(?=[\s}]|$)", re.IGNORECASE),
      "a C++ code block"),
     (re.compile(r"\bconjure::"), "the C++ namespace conjure::"),
+    # A C++ scope such as renderer::camera (C#'s own global:: alias qualifier aside).
+    (re.compile(r"(?<![\w:])(?!conjure::|global::)[A-Za-z_]\w*::(?:<[^>]*>)*[A-Za-z_~]"),
+     "a C++ scope name (name::member)"),
     (re.compile(r"#\s*include\b"), "an #include"),
     (re.compile(r"\bCONJURE_[A-Z0-9_]+"), "a C++ macro (CONJURE_...)"),
     (re.compile(r"\b[\w-]+\.(?:h|hh|hpp|inl|cc|cpp|cxx)\b(?![\w-])"), "a C++ header or source file name"),
@@ -381,8 +385,9 @@ def check_page(page: pathlib.Path, problems: list[str]) -> None:
 
 def create_findings(text: str) -> list[tuple[int, str]]:
     """The engine internals a Create with Conjure page must not hold, as (line, what): C++ code blocks, the C++
-    namespace, includes, header and source file names, and engine source paths (docs/design/16_documentation.md
-    D1). Learn the Source is the only home for C++; a Create page may still link to it."""
+    namespace and other C++ scope names, includes, header and source file names, and engine source paths
+    (docs/design/16_documentation.md D1). Learn the Source is the only home for C++; a Create page may still link
+    to it."""
     found = []
     for number, line in enumerate(text.splitlines(), start=1):
         for pattern, what in CREATE_FORBIDDEN:
@@ -424,6 +429,8 @@ def collect_problems() -> list[str]:
     for page in pages:
         check_page(page, problems)
     check_module_handbook_pages(problems)
+    # The C# SDK's /// comments (the reference's text and the IDE's tooltips) and its undocumented members.
+    problems.extend(docs_csharp.problems(ROOT))
     return problems
 
 

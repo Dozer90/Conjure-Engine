@@ -181,7 +181,7 @@ def copy_site_tools(root):
     """Copies the MkDocs hook, the modules it imports and the theme overrides into a fixture repository."""
     (root / "tools").mkdir(parents=True, exist_ok=True)
     for filename in ("check_docs.py", "docs_site.py", "docs_assets.py", "docs_policy.py", "docs_components.py",
-                     "docs_redirects.py"):
+                     "docs_redirects.py", "docs_csharp.py"):
         shutil.copyfile(TOOLS / filename, root / "tools" / filename)
     shutil.copytree(TOOLS / "docs_theme", root / "tools/docs_theme")
 

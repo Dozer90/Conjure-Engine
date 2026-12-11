@@ -13,7 +13,7 @@ Read both once. This skill is the procedure.
 
 | Set | Directory | Reader |
 |---|---|---|
-| Create with Conjure | `docs/api/<page>.md` (today `index.md`, an interim landing, and `glossary.md`, a redirect stub) | people making games with Conjure: the editor, its layout, settings and customisation, C# scripting, screenshots, how-tos and tutorials, and later a generated C# API reference as its last section; no C++ and no engine internals |
+| Create with Conjure | `docs/api/<page>.md` (today `index.md`, an interim landing, and `glossary.md`, a redirect stub) | people making games with Conjure: the editor, its layout, settings and customisation, C# scripting, screenshots, how-tos and tutorials, and the generated C# API reference (`docs/api/csharp/`) as its last section; no C++ and no engine internals |
 | Learn the Source (the engineering handbook) | `docs/handbook/<chapter>.md`, scope → component → header → structure/class pages under `docs/handbook/<scope>/`, and each module's C++ guides in `docs/handbook/<scope>/<module>/guides/` | people working in the engine source; the only home for C++ |
 
 The 66 pages under `docs/api/<module>/` are redirect stubs to the C++ guides that replaced them, kept so old links
@@ -44,9 +44,15 @@ turning a cited page into a redirect stub, or renaming a preset or CI job turns 
 - A Create with Conjure page never links into `docs/design/`, `AGENTS.md` or `engine/`. It may link into Learn the
   Source, for example one line pointing people who want to build from source there.
 - A Create with Conjure page holds no C++. `tools/check_docs.py` fails a page under `docs/api/` (redirect stubs
-  aside) on a C++ code block, `conjure::`, `#include`, a `CONJURE_...` macro name, a C++ header or source file name
+  aside) on a C++ code block, `conjure::` or any other C++ scope name (`renderer::camera`; C#'s `global::` aside),
+  `#include`, a `CONJURE_...` macro name, a C++ header or source file name
   (`.h`, `.hpp`, `.inl`, `.cpp` and the like) or an engine source path (`engine/`, `editor/`, `runtime/`,
   `managed/`, `tests/`, `tools/`, `cmake/` or `third_party/` followed by a folder).
+- The C# API reference (`docs/api/csharp/`) is generated from the built C# SDK (`tools/docs_csharp.py`), so its
+  comments land on Create pages and the rule above holds for them too. `check_docs.py` also scans every `///`
+  comment of `managed/Conjure.Managed` against the publication policy and fails a ticket number, a commit hash, a
+  work-lane label, "the owner" or a `build/` path; and it fails a type or member of the reference without a
+  `/// <summary>` that `docs/generated/csharp_api_undocumented.txt` does not list. That list only shrinks.
 - Every public header already has a generated header page in Learn the Source. A C++ guide names each header it
   covers by include path in a code span, e.g. `conjure/core/result.h`: `regenerate` builds the guide's `#include`
   row from those spans, and the page of each named header and of its types links the guide in its C++ guides row.
@@ -160,8 +166,8 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   decision identifiers. Explain the implementation directly, preserving meaningful technical constraints.
   The same holds for the `///` comments of the shipped C# SDK (`managed/Conjure.Managed`, including the summaries
   `tools/generate_native_api.py` emits into it): they reach game makers through `Conjure.Managed.xml` and their
-  IDE's tooltips. No tool scans them (`check_docs.py` reads only the published pages), so review keeps them free of
-  citations; plain `//` comments are not published.
+  IDE's tooltips. `check_docs.py` scans them ("Rules that the tools enforce"); review keeps them in game makers'
+  terms. Plain `//` comments are not published.
 - Use Futura Bk BT, white body text, Fira Code with `#C8C8C8` code, Prosto One (regular weight, the wordmark's face,
   hosted in `docs/assets/fonts/`) for page titles and headings, and the tab's accent
   for links: blue `#5CB8FF` (`#A6D8FF` under the pointer) on Create with Conjure pages, orange `#FFA800`
@@ -188,7 +194,25 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   in one line for people who want to build from source.
 - Pages are plain chapters for now: a title, a purpose region and a body region (template kind `chapter`), with
   the trail from the Create home page that `regenerate` writes. Page templates for Create come later. The
-  generated C# API reference will be the last section of the set.
+  generated C# API reference is the last section of the set (next section).
+
+## The C# API reference
+
+The reference documents every type a script can use: the public types of the `Conjure`, `Conjure.Components` and
+`Conjure.Dod` namespaces, the exceptions the SDK throws at scripts, and every public type their declarations use.
+It is generated in two steps:
+
+```bash
+python tools/docs.py csharp        # build the SDK and the model tool; write docs/generated/csharp_api.json
+python tools/docs.py regenerate    # render docs/api/csharp/ and its group, last in the Create with Conjure tab
+```
+
+Run both after any change to the SDK's public API or its `///` comments: CTest `docs.csharp_model_up_to_date`
+fails until the model matches the built SDK, and `docs.generated_up_to_date` until the pages match the model. Write
+only inside a reference page's regions (`purpose` on the reference's home and namespace pages, `notes` on a type
+page); improve a description in its `///` comment instead, where the IDE's tooltip shows it too. Write each comment
+for game makers: what the member does and when to use it, in the terms of scripts and the editor. Name types and
+members as C# writes them (`Camera.FieldOfView`); the reference links every name it knows, `<see cref>` included.
 
 ## Template: C++ guide
 
@@ -450,6 +474,7 @@ enum class enumeration_name : type {
    ```bash
    python tools/docs.py regenerate                 # preserve authored text; refresh source metadata and indexes
    python tools/docs.py regenerate --check         # report drift without writing
+   python tools/docs.py csharp                     # rebuild the C# API model after a C# SDK change, then regenerate
    python tools/docs.py check                      # links, anchors, alerts, publication policy, Create rule
    python tools/docs.py build                      # strict MkDocs build; install once with docs.py install
    python tools/docs.py assets --format            # format editable source CSS and JavaScript when changed

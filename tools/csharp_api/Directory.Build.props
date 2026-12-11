@@ -1,0 +1,9 @@
+<Project>
+  <!-- The C# API model tool builds outside the source tree: tools/csharp_api_model.py passes its own artifacts path
+       under build/, and this default catches a build run by hand or by an IDE. ArtifactsPath must be set here,
+       before the SDK's props, not in the project file. -->
+  <PropertyGroup>
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''"
+      >$(MSBuildThisFileDirectory)../../build/csharp_api/artifacts/</ArtifactsPath>
+  </PropertyGroup>
+</Project>

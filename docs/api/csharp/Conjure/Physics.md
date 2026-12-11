@@ -1,0 +1,236 @@
+---
+kind: csharp-type
+---
+
+[Create with Conjure](../../index.md) → [C# API Reference](../index.md) → [Conjure](index.md)
+
+# Physics
+<!-- doc-template:csharp-type -->
+
+|---|---|
+| Type | Static class |
+| Namespace | [`Conjure`](index.md) |
+| Assembly | `Conjure.Managed` |
+
+<p>Scene queries, gravity and the layer table through the <code>physics_*</code> entries. <code><a href="https://learn.microsoft.com/dotnet/api/system.notsupportedexception">NotSupportedException</a></code> when the build or the configuration has no physics. Queries return what they hit and never throw for "nothing hit"; a short span truncates and the full count comes back. A query without a mask tests every layer; an explicit mask is used as given, so <code><a href="LayerMask.html#field-none">LayerMask.None</a></code> hits nothing. Each query has an overload with a required <code><a href="QueryFlags.html">QueryFlags</a></code> (right after the hit or result parameter) that can include trigger volumes or exclude static bodies; the overloads without it skip trigger volumes and include static bodies (<code><a href="QueryFlags.html#member-none">QueryFlags.None</a></code>). A <code><a href="QueryFlags.html">QueryFlags</a></code> value outside the defined bits throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code>.</p>
+
+## Syntax
+
+```csharp
+public static class Physics
+```
+
+<!-- doc-content:notes:start -->
+
+<!-- doc-content:notes:end -->
+
+## Properties
+
+<table class="member-table">
+<thead><tr><th>Signature</th><th>Description</th></tr></thead>
+<tbody>
+<tr id="property-gravity"><td><code class="signature"><span class="k">static</span> <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Gravity { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td><p>The world gravity (m/s^2); setting it takes effect at the next fixed step.</p></td></tr>
+</tbody>
+</table>
+
+## Methods
+
+### Public
+
+#### `BoxCast` {#function-boxcast}
+
+<div class="function-declaration" id="function-boxcast-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> BoxCast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> halfExtents,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> rotation,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>Sweeps an oriented box along a ray; <code>false</code> when nothing is hit. Skips trigger volumes.</p>
+
+<div class="function-declaration" id="function-boxcast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> BoxCast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> halfExtents,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> rotation,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p><code><a href="Physics.html#function-boxcast">BoxCast</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count.</p>
+
+#### `CapsuleCast` {#function-capsulecast}
+
+<div class="function-declaration" id="function-capsulecast-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> CapsuleCast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <span class="k">float</span> radius,
+    <span class="k">float</span> halfHeight,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> rotation,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>Sweeps a Y-axis capsule (total height 2 * (halfHeight + radius)) along a ray; <code>false</code> when nothing is hit. Skips trigger volumes.</p>
+
+<div class="function-declaration" id="function-capsulecast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> CapsuleCast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <span class="k">float</span> radius,
+    <span class="k">float</span> halfHeight,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> rotation,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p><code><a href="Physics.html#function-capsulecast">CapsuleCast</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count.</p>
+
+#### `Layer` {#function-layer}
+
+<div class="function-declaration" id="function-layer-1"><pre><code><span class="k">public</span> <span class="k">static</span> <a href="LayerMask.html">LayerMask</a> Layer(
+    <span class="k">string</span> name)</code></pre></div>
+
+<p>The mask of the named layer; <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> for a name the layer table lacks.</p>
+
+#### `LayerIndex` {#function-layerindex}
+
+<div class="function-declaration" id="function-layerindex-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> LayerIndex(
+    <span class="k">string</span> name)</code></pre></div>
+
+<p>The index of the named layer; <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> for a name the layer table lacks.</p>
+
+#### `LayerName` {#function-layername}
+
+<div class="function-declaration" id="function-layername-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">string</span> LayerName(
+    <span class="k">int</span> layer)</code></pre></div>
+
+<p>The name of a layer index; <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> beyond the table.</p>
+
+#### `LayersCollide` {#function-layerscollide}
+
+<div class="function-declaration" id="function-layerscollide-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> LayersCollide(
+    <span class="k">int</span> layerA,
+    <span class="k">int</span> layerB)</code></pre></div>
+
+<p>True when bodies on the two layers collide.</p>
+
+#### `OverlapBox` {#function-overlapbox}
+
+<div class="function-declaration" id="function-overlapbox-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapBox(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> halfExtents,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> rotation,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>)</code></pre></div>
+
+<p>The bodies overlapping an oriented box, up to <code>entities.Length</code>; returns the total count (exact up to 1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger volumes.</p>
+
+<div class="function-declaration" id="function-overlapbox-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapBox(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> halfExtents,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a> rotation,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p><code><a href="Physics.html#function-overlapbox">OverlapBox</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count, and an entity left out of the result (<code>ignore</code>, typically the caller's own).</p>
+
+#### `OverlapSphere` {#function-overlapsphere}
+
+<div class="function-declaration" id="function-overlapsphere-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapSphere(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
+    <span class="k">float</span> radius,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>)</code></pre></div>
+
+<p>The bodies overlapping a sphere, up to <code>entities.Length</code>; returns the total count (exact up to 1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger volumes.</p>
+
+<div class="function-declaration" id="function-overlapsphere-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapSphere(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
+    <span class="k">float</span> radius,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p><code><a href="Physics.html#function-overlapsphere">OverlapSphere</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count, and an entity left out of the result (<code>ignore</code>, typically the caller's own).</p>
+
+#### `Raycast` {#function-raycast}
+
+<div class="function-declaration" id="function-raycast-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> Raycast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>The closest hit along a ray; <code>false</code> when nothing is hit within <code>maxDistance</code>. Skips trigger volumes.</p>
+
+<div class="function-declaration" id="function-raycast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> Raycast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>The closest hit along a ray, with <code>flags</code> choosing whether trigger volumes and static bodies count; <code>false</code> when nothing is hit within <code>maxDistance</code>.</p>
+
+#### `RaycastAll` {#function-raycastall}
+
+<div class="function-declaration" id="function-raycastall-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> RaycastAll(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="RaycastHit.html">RaycastHit</a>&gt; hits,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>Every hit along a ray, closest first, up to <code>hits.Length</code>; returns the total number of hits. The total is exact up to 1024 for a count query (an empty span); a longer span is always filled completely. Skips trigger volumes.</p>
+
+<div class="function-declaration" id="function-raycastall-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> RaycastAll(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="RaycastHit.html">RaycastHit</a>&gt; hits,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p><code><a href="Physics.html#function-raycastall">RaycastAll</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count.</p>
+
+#### `SphereCast` {#function-spherecast}
+
+<div class="function-declaration" id="function-spherecast-1"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> SphereCast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <span class="k">float</span> radius,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p>Sweeps a sphere along a ray; <code>false</code> when nothing is hit. Skips trigger volumes.</p>
+
+<div class="function-declaration" id="function-spherecast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> SphereCast(
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
+    <span class="k">float</span> radius,
+    <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> direction,
+    <span class="k">float</span> maxDistance,
+    <span class="k">out</span> <a href="RaycastHit.html">RaycastHit</a> hit,
+    <a href="QueryFlags.html">QueryFlags</a> flags,
+    <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
+    <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
+
+<p><code><a href="Physics.html#function-spherecast">SphereCast</a></code> with <code>flags</code> choosing whether trigger volumes and static bodies count.</p>

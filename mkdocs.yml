@@ -78,6 +78,153 @@ nav:
       - api/editor-tour.md
       - api/first-csharp-script.md
       - api/make-it-yours.md
+      # BEGIN GENERATED CSHARP NAV
+      - "C# API Reference":
+          - api/csharp/index.md
+          - "Conjure":
+              - api/csharp/Conjure/index.md
+              - "AntiAliasingSettings": api/csharp/Conjure/AntiAliasingSettings.md
+              - "AssetId": api/csharp/Conjure/AssetId.md
+              - "AssetLoadPriority": api/csharp/Conjure/AssetLoadPriority.md
+              - "AssetRef<T>": api/csharp/Conjure/AssetRef-1.md
+              - "AssetState": api/csharp/Conjure/AssetState.md
+              - "AssetTypeId<T>": api/csharp/Conjure/AssetTypeId-1.md
+              - "Audio": api/csharp/Conjure/Audio.md
+              - "AudioClipAsset": api/csharp/Conjure/AudioClipAsset.md
+              - "AudioSource": api/csharp/Conjure/AudioSource.md
+              - "ButtonAction": api/csharp/Conjure/ButtonAction.md
+              - "Camera": api/csharp/Conjure/Camera.md
+              - "CharacterController": api/csharp/Conjure/CharacterController.md
+              - "Collision": api/csharp/Conjure/Collision.md
+              - "CollisionMeshAsset": api/csharp/Conjure/CollisionMeshAsset.md
+              - "Color": api/csharp/Conjure/Color.md
+              - "CursorMode": api/csharp/Conjure/CursorMode.md
+              - "Diagnostics": api/csharp/Conjure/Diagnostics.md
+              - "Diagnostics.Draw": api/csharp/Conjure/Diagnostics.Draw.md
+              - "EcsComponentAttribute": api/csharp/Conjure/EcsComponentAttribute.md
+              - "EnginePhase": api/csharp/Conjure/EnginePhase.md
+              - "Entity": api/csharp/Conjure/Entity.md
+              - "EnvironmentAsset": api/csharp/Conjure/EnvironmentAsset.md
+              - "FaultCounters": api/csharp/Conjure/FaultCounters.md
+              - "ForceMode": api/csharp/Conjure/ForceMode.md
+              - "FrameStats": api/csharp/Conjure/FrameStats.md
+              - "GamepadAxis": api/csharp/Conjure/GamepadAxis.md
+              - "GamepadButton": api/csharp/Conjure/GamepadButton.md
+              - "HideInInspectorAttribute": api/csharp/Conjure/HideInInspectorAttribute.md
+              - "IAssetRef": api/csharp/Conjure/IAssetRef.md
+              - "IAssetType": api/csharp/Conjure/IAssetType.md
+              - "IComponent": api/csharp/Conjure/IComponent.md
+              - "Input": api/csharp/Conjure/Input.md
+              - "Input.Inject": api/csharp/Conjure/Input.Inject.md
+              - "Key": api/csharp/Conjure/Key.md
+              - "LayerMask": api/csharp/Conjure/LayerMask.md
+              - "Log": api/csharp/Conjure/Log.md
+              - "MaterialAsset": api/csharp/Conjure/MaterialAsset.md
+              - "MeshAsset": api/csharp/Conjure/MeshAsset.md
+              - "ModelAsset": api/csharp/Conjure/ModelAsset.md
+              - "ModuleInfo": api/csharp/Conjure/ModuleInfo.md
+              - "ModuleKind": api/csharp/Conjure/ModuleKind.md
+              - "Modules": api/csharp/Conjure/Modules.md
+              - "Modules.Registry": api/csharp/Conjure/Modules.Registry.md
+              - "ModuleState": api/csharp/Conjure/ModuleState.md
+              - "MouseButton": api/csharp/Conjure/MouseButton.md
+              - "NativeComponentAttribute": api/csharp/Conjure/NativeComponentAttribute.md
+              - "NativeStructAttribute": api/csharp/Conjure/NativeStructAttribute.md
+              - "PhaseIndexSet": api/csharp/Conjure/PhaseIndexSet.md
+              - "Physics": api/csharp/Conjure/Physics.md
+              - "PostAntiAliasing": api/csharp/Conjure/PostAntiAliasing.md
+              - "Prefab": api/csharp/Conjure/Prefab.md
+              - "PrefabAsset": api/csharp/Conjure/PrefabAsset.md
+              - "QueryFlags": api/csharp/Conjure/QueryFlags.md
+              - "RangeAttribute": api/csharp/Conjure/RangeAttribute.md
+              - "Ray": api/csharp/Conjure/Ray.md
+              - "RaycastHit": api/csharp/Conjure/RaycastHit.md
+              - "Rendering": api/csharp/Conjure/Rendering.md
+              - "RenderSettings": api/csharp/Conjure/RenderSettings.md
+              - "RenderSettingsSource": api/csharp/Conjure/RenderSettingsSource.md
+              - "ResolvedRenderSettings": api/csharp/Conjure/ResolvedRenderSettings.md
+              - "Rigidbody": api/csharp/Conjure/Rigidbody.md
+              - "Scene": api/csharp/Conjure/Scene.md
+              - "SceneAsset": api/csharp/Conjure/SceneAsset.md
+              - "Screen": api/csharp/Conjure/Screen.md
+              - "ScriptBehaviour": api/csharp/Conjure/ScriptBehaviour.md
+              - "SerializeFieldAttribute": api/csharp/Conjure/SerializeFieldAttribute.md
+              - "SpawnOptions": api/csharp/Conjure/SpawnOptions.md
+              - "TextureAsset": api/csharp/Conjure/TextureAsset.md
+              - "Time": api/csharp/Conjure/Time.md
+              - "TooltipAttribute": api/csharp/Conjure/TooltipAttribute.md
+              - "Transform": api/csharp/Conjure/Transform.md
+              - "TransformData": api/csharp/Conjure/TransformData.md
+          - "Conjure.Components":
+              - api/csharp/Conjure.Components/index.md
+              - "AgxLook": api/csharp/Conjure.Components/AgxLook.md
+              - "AttenuationModel": api/csharp/Conjure.Components/AttenuationModel.md
+              - "AudioListenerData": api/csharp/Conjure.Components/AudioListenerData.md
+              - "AudioPlaybackRequest": api/csharp/Conjure.Components/AudioPlaybackRequest.md
+              - "AudioSourceData": api/csharp/Conjure.Components/AudioSourceData.md
+              - "BoxColliderData": api/csharp/Conjure.Components/BoxColliderData.md
+              - "CameraData": api/csharp/Conjure.Components/CameraData.md
+              - "CameraSettings": api/csharp/Conjure.Components/CameraSettings.md
+              - "CapsuleColliderData": api/csharp/Conjure.Components/CapsuleColliderData.md
+              - "CharacterControllerData": api/csharp/Conjure.Components/CharacterControllerData.md
+              - "CharacterFlags": api/csharp/Conjure.Components/CharacterFlags.md
+              - "ConvexColliderData": api/csharp/Conjure.Components/ConvexColliderData.md
+              - "Disabled": api/csharp/Conjure.Components/Disabled.md
+              - "EntityGuid": api/csharp/Conjure.Components/EntityGuid.md
+              - "EntityHandle": api/csharp/Conjure.Components/EntityHandle.md
+              - "ExposureMode": api/csharp/Conjure.Components/ExposureMode.md
+              - "GroundState": api/csharp/Conjure.Components/GroundState.md
+              - "Inactive": api/csharp/Conjure.Components/Inactive.md
+              - "InterpolatedTransform": api/csharp/Conjure.Components/InterpolatedTransform.md
+              - "Layer": api/csharp/Conjure.Components/Layer.md
+              - "Light": api/csharp/Conjure.Components/Light.md
+              - "LightData": api/csharp/Conjure.Components/LightData.md
+              - "LightType": api/csharp/Conjure.Components/LightType.md
+              - "LocalTransform": api/csharp/Conjure.Components/LocalTransform.md
+              - "MeshColliderData": api/csharp/Conjure.Components/MeshColliderData.md
+              - "MotionType": api/csharp/Conjure.Components/MotionType.md
+              - "Name": api/csharp/Conjure.Components/Name.md
+              - "NativeBool": api/csharp/Conjure.Components/NativeBool.md
+              - "Parent": api/csharp/Conjure.Components/Parent.md
+              - "PhysicsMaterialData": api/csharp/Conjure.Components/PhysicsMaterialData.md
+              - "PostProcessData": api/csharp/Conjure.Components/PostProcessData.md
+              - "PostProcessSettings": api/csharp/Conjure.Components/PostProcessSettings.md
+              - "PrefabInstance": api/csharp/Conjure.Components/PrefabInstance.md
+              - "ProjectionType": api/csharp/Conjure.Components/ProjectionType.md
+              - "RenderSettingsData": api/csharp/Conjure.Components/RenderSettingsData.md
+              - "RigidBodyData": api/csharp/Conjure.Components/RigidBodyData.md
+              - "RigidBodyFlags": api/csharp/Conjure.Components/RigidBodyFlags.md
+              - "ShadowFilter": api/csharp/Conjure.Components/ShadowFilter.md
+              - "ShadowSettings": api/csharp/Conjure.Components/ShadowSettings.md
+              - "SlotKey": api/csharp/Conjure.Components/SlotKey.md
+              - "SourceHandle": api/csharp/Conjure.Components/SourceHandle.md
+              - "SphereColliderData": api/csharp/Conjure.Components/SphereColliderData.md
+              - "Sprite": api/csharp/Conjure.Components/Sprite.md
+              - "SpriteSpace": api/csharp/Conjure.Components/SpriteSpace.md
+              - "SsaoSettings": api/csharp/Conjure.Components/SsaoSettings.md
+              - "StringId": api/csharp/Conjure.Components/StringId.md
+              - "Tag": api/csharp/Conjure.Components/Tag.md
+              - "TonemapOperator": api/csharp/Conjure.Components/TonemapOperator.md
+              - "TransformDirty": api/csharp/Conjure.Components/TransformDirty.md
+              - "VoiceId": api/csharp/Conjure.Components/VoiceId.md
+              - "WorldTransform": api/csharp/Conjure.Components/WorldTransform.md
+          - "Conjure.Dod":
+              - api/csharp/Conjure.Dod/index.md
+              - "ChunkView": api/csharp/Conjure.Dod/ChunkView.md
+              - "ComponentQuery": api/csharp/Conjure.Dod/ComponentQuery.md
+              - "ComponentType<T>": api/csharp/Conjure.Dod/ComponentType-1.md
+              - "QueryExclude": api/csharp/Conjure.Dod/QueryExclude.md
+              - "QueryReadOnly": api/csharp/Conjure.Dod/QueryReadOnly.md
+          - "Conjure.Interop":
+              - api/csharp/Conjure.Interop/index.md
+              - "AssetNotLoadedException": api/csharp/Conjure.Interop/AssetNotLoadedException.md
+              - "BindingStatus": api/csharp/Conjure.Interop/BindingStatus.md
+              - "ConjureNativeException": api/csharp/Conjure.Interop/ConjureNativeException.md
+              - "EntityNotAliveException": api/csharp/Conjure.Interop/EntityNotAliveException.md
+              - "NativeFunction": api/csharp/Conjure.Interop/NativeFunction.md
+              - "ScriptPhase": api/csharp/Conjure.Interop/ScriptPhase.md
+              - "UuidData": api/csharp/Conjure.Interop/UuidData.md
+      # END GENERATED CSHARP NAV
   - Learn the Source:
       - Learn the Source:
           - handbook/index.md

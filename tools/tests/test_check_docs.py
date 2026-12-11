@@ -121,6 +121,10 @@ class CheckerTests(unittest.TestCase):
             "a C++ code block": ("```cpp", "```c++", "```C", "```h", "```hpp", "~~~cxx", "``` {.cpp}",
                                  "  ```cc title=\"widget\""),
             "the C++ namespace conjure::": ("Call `conjure::widgets::make()`.", "using namespace conjure::core;"),
+            # A generated page may wrap the name after the scope in a tag: renderer::<code>light_type</code>.
+            "a C++ scope name (name::member)": ("Mirror of renderer::camera.", "See `core::uuid`.",
+                                                "The renderer::<code>projection_type</code> enum.",
+                                                "physics::~body() frees it."),
             "an #include": ("#include <vector>", "Add `#  include <vector>` at the top."),
             "a C++ header or source file name": ("Open foo.h first.", "See widget.hpp, then", "detail.inl",
                                                  "a-b.hh", "the widget.cpp file", "x.cc", "y.cxx"),
@@ -143,7 +147,9 @@ class CheckerTests(unittest.TestCase):
                      "```csharp\nusing Conjure;\nvar player = world.Spawn<Player>();\n```",
                      "```cs\nnamespace Conjure.Game { public class Player : Script { } }\n```",
                      "Attach Player.cs to the entity; Scripts/Enemy.cs works the same way.",
-                     "Conjure.Core.Log writes to the console."):
+                     "Conjure.Core.Log writes to the console.",
+                     "```csharp\nvar size = global::System.Math.Abs(value);\n```",
+                     "Open http://127.0.0.1:8000 or [::1]:8000."):
             with self.subTest(text=text):
                 self.assertEqual(self.checker.create_findings(text), [])
 

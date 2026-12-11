@@ -17,7 +17,7 @@ This chapter explains how to create pages, update their content, and verify the 
 
 | Set | Reader | Organisation |
 |---|---|---|
-| [Create with Conjure](../../api/index.md) | People making games with Conjure. | Pages under `api/` about the editor, its layout, settings and customisation, C# scripting, how-tos and tutorials, with screenshots; a generated C# API reference will be its last section. No C++ and no engine internals. |
+| [Create with Conjure](../../api/index.md) | People making games with Conjure. | Pages under `api/` about the editor, its layout, settings and customisation, C# scripting, how-tos and tutorials, with screenshots; the generated [C# API reference](../../api/csharp/index.md) is its last section. No C++ and no engine internals. |
 | [Learn the Source](../index.md) | People changing engine source. | Contributor chapters, [Engine](../engine.md) and [Editor](../editor.md) scopes, module overviews, each module's C++ guides, header indexes, and structure/class details. The only home for C++. |
 
 Create with Conjure speaks in the terms of the editor and C#, and links to Learn the Source for anything about the
@@ -153,6 +153,7 @@ not establish them automatically.
 | `python tools/docs.py new --help` | Describes the four draft types and their arguments. |
 | `python tools/docs.py regenerate` | Refreshes all existing Create with Conjure and Learn the Source pages and the detail page for every public header, preserving authored content. |
 | `python tools/docs.py regenerate --check` | Reports generated-content drift without writing any files. |
+| `python tools/docs.py csharp` | Builds the C# SDK and the model tool and rewrites `docs/generated/csharp_api.json`, the model `regenerate` renders the C# API reference from; `--check` reports drift without writing. |
 | `python tools/docs.py assets` | Creates missing, readable CSS and JavaScript source assets without overwriting edits. |
 | `python tools/docs.py assets --format` | Formats existing source CSS and JavaScript using four-space indentation. |
 
@@ -171,6 +172,12 @@ inherited members. Macro invocations remain visible as source declarations.
 Legacy section anchors remain available after headings are rearranged. Run `regenerate` after changing public-header documentation or templates,
 then run `check` and `build`.
 
+The C# API reference under `docs/api/csharp/` is rendered from `docs/generated/csharp_api.json`, which
+`python tools/docs.py csharp` writes from the built C# SDK: its public types, their declarations and their `///`
+comments. After a change to the SDK's public API or comments, run `csharp`, then `regenerate`. Authored text on
+those pages lives only in the `purpose` region of the reference's home and namespace pages and the `notes` region of
+a type page; a description belongs in the member's `///` comment, which the IDE's tooltip shows too.
+
 <a id="42-toolscheck_docspy"></a>
 
 ### `tools/check_docs.py`
@@ -180,9 +187,14 @@ checks relative local links, Markdown anchors, forbidden Create with Conjure lin
 kinds/syntax, and unfinished marker words. Published pages describe current behavior and technical contracts.
 Internal planning provenance, authoring instructions, rollout labels, and reference identifiers are excluded.
 Regeneration cleans source-comment citations, and the checker rejects remaining provenance before publication.
+It holds the `///` comments of the shipped C# SDK to the same policy, and also fails a ticket number, a commit hash,
+a work-lane label, "the owner" or a `build/` path in them. A type or member of the C# API reference without a
+`/// <summary>` fails the check unless `docs/generated/csharp_api_undocumented.txt` names it; that list only
+shrinks.
 
 A Create with Conjure page, other than a redirect page, holds no C++. The checker fails it on a C++ code block,
-the `conjure::` namespace, an `#include`, a `CONJURE_` macro name, a C++ header or source file name, or an engine
+the `conjure::` namespace or any other C++ scope name (`renderer::camera`; C#'s own `global::` is allowed), an
+`#include`, a `CONJURE_` macro name, a C++ header or source file name, or an engine
 source path (a top-level source folder such as `engine/` or `tools/` followed by a folder). Links into Learn the
 Source are allowed. Every public header has a generated header page in Learn the Source; no check requires a
 header to be named in a guide.
@@ -199,7 +211,10 @@ otherwise. Findings are not exempted by ownership; no badge or fixed page-length
 ### Test entries and CI
 
 CTest entries `docs.check`, `docs.check_tool`, `docs.driver_tool`, `docs.regeneration_tool`, and
-`docs.generated_up_to_date`, `docs.publication_policy_tool`, and `docs.declaration_inventory_tool` use label `docs`.
+`docs.generated_up_to_date`, `docs.publication_policy_tool`, `docs.declaration_inventory_tool` and
+`docs.csharp_reference_tool` use label `docs`. `docs.csharp_model_up_to_date`, registered with the managed build,
+needs the .NET SDK: it builds the model tool and compares the model it writes from the tree's C# SDK with the
+committed one.
 The tool suites and generated-content check run
 with only the standard library. Rendering tests in `tools/tests/test_docs_site.py` run using the documentation
 environment after its dependencies are installed, both locally and in the documentation CI step.
