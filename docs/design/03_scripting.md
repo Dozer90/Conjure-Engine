@@ -488,6 +488,12 @@ null string is saved as `""` and a null collection as an empty one, and the inst
 collection back (the Unity rule; sweep F436). Scripts initialise collections in the field initialiser and test
 `Count` / `Length`, not null. Reload in edit mode is steps 1, 4, 5 (registry only) since no instances exist.
 
+A Distribution game has no hot reload. Its scripting subsystem creates no controller, and `script_runtime` asks
+the runtime-loading gate (`conjure/core/runtime_loading.h`, CONVENTIONS.md section 9) before it loads any game
+assembly: once a gated run's startup has ended, a load or reload is `NOT_SUPPORTED` and nothing changes. The load goes
+through the hostfxr that startup admitted, where `runtime_loading::admit()` never sees it, so the runtime asks
+itself (#222).
+
 Amended 2026-12-10 (doc 19 binding): the UI reload (U3b; `19_ui_system.md` 9.12, 9.17). UI scripts live in their own
 context (2.3), so a UI-only change rebuilds `GameUi.csproj` alone, and this controller runs the UI reload in the next
 FRAME_BEGIN, in Play, under PAUSED and in edit mode:

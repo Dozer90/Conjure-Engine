@@ -357,7 +357,7 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-load-game-assembly-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; load_game_assembly(
     <span class="k">const</span> std::filesystem::path &amp;assemblyPath);</code></pre></div>
 
-<p>Loads the game assembly: new load context, classes staged then committed, every entry whose class now exists is created in <code>PLAY</code> mode. With an assembly already loaded this is a reload. <code>NOT_INITIALISED</code>, <code>ASSEMBLY_LOAD_FAILED</code> (nothing changes).</p>
+<p>Loads the game assembly: new load context, classes staged then committed, every entry whose class now exists is created in <code>PLAY</code> mode. With an assembly already loaded this is a reload. <code>NOT_INITIALISED</code>, <code>ASSEMBLY_LOAD_FAILED</code>, or <code>NOT_SUPPORTED</code> once a gated run&#x27;s startup has ended (<code>core::runtime_loading</code>: a Distribution game loads no managed code after startup); nothing changes.</p>
 
 #### `mark_faulted` {#function-mark-faulted}
 
@@ -466,7 +466,7 @@ class CONJURE_API script_runtime
 <div class="function-declaration" id="function-reload-game-assembly-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; reload_game_assembly(
     <span class="k">const</span> std::filesystem::path &amp;assemblyPath);</code></pre></div>
 
-<p>Hot reload: load new -&gt; collect fields -&gt; destroy -&gt; unload -&gt; swap registries -&gt; recreate. OnCreate runs once per entity lifetime: an entry whose OnCreate returned (the <code>CREATED</code> flag) is recreated with <code>CREATE_FLAG_ALREADY_CREATED</code> and runs OnReload after its fields are restored, an entry whose create was still queued, or whose OnCreate threw, runs OnCreate, and OnStart does not run again (an entry whose OnCreate threw never attempted it: it runs after that OnCreate). The destroys and activity changes still pending take effect first, on the old instances (OnDestroy, OnDisable, OnEnable); a recreated instance then starts in its entity&#x27;s state (<code>CREATE_FLAG_INACTIVE</code>). A failed load leaves the running game untouched; a leaked load context is a <code>WARN</code> (<code>ASSEMBLY_LEAKED</code> is logged, not returned).</p>
+<p>Hot reload: load new -&gt; collect fields -&gt; destroy -&gt; unload -&gt; swap registries -&gt; recreate. OnCreate runs once per entity lifetime: an entry whose OnCreate returned (the <code>CREATED</code> flag) is recreated with <code>CREATE_FLAG_ALREADY_CREATED</code> and runs OnReload after its fields are restored, an entry whose create was still queued, or whose OnCreate threw, runs OnCreate, and OnStart does not run again (an entry whose OnCreate threw never attempted it: it runs after that OnCreate). The destroys and activity changes still pending take effect first, on the old instances (OnDestroy, OnDisable, OnEnable); a recreated instance then starts in its entity&#x27;s state (<code>CREATE_FLAG_INACTIVE</code>). A failed load leaves the running game untouched; a leaked load context is a <code>WARN</code> (<code>ASSEMBLY_LEAKED</code> is logged, not returned). A Distribution game has no hot reload: once its startup has ended this is <code>NOT_SUPPORTED</code>, as for <code>load_game_assembly</code>, and nothing changes.</p>
 
 #### `remap_entity_fields` {#function-remap-entity-fields}
 

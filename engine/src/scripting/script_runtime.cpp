@@ -10,6 +10,7 @@
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/log.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/ecs/chunk_view.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/query.h"
@@ -1325,6 +1326,17 @@ bool script_runtime::is_ready() const noexcept {
 core::result<void> script_runtime::reload_internal(const std::filesystem::path &assemblyPath) {
     if (!is_ready()) {
         return core::make_error(scripting_error::NOT_INITIALISED, "load_game_assembly without a ready runtime");
+    }
+    // A gated run loads no code after startup (docs/CONVENTIONS.md section 9), and this load goes through the hostfxr
+    // that startup already admitted, where runtime_loading::admit() never sees it: the gate is asked here, so a
+    // Distribution game has no managed hot reload once it is running (#222). Development and
+    // Debug builds do not enforce the gate and reload as before.
+    if (core::runtime_loading::is_enforced() && !core::runtime_loading::is_startup_window_open()) {
+        return core::make_error(
+          scripting_error::NOT_SUPPORTED,
+          "'{}' was not loaded: a Distribution game loads no managed code after startup, so hot reload is off",
+          detail::path_to_utf8(assemblyPath)
+        );
     }
     const conjure_managed_api &managed = mHost->managed_api();
 

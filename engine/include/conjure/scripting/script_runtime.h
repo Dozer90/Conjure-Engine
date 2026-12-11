@@ -357,7 +357,8 @@ namespace conjure::scripting {
             /// <summary>
             /// Loads the game assembly: new load context, classes staged then committed, every entry whose
             /// class now exists is created in PLAY mode. With an assembly already loaded this is a reload.
-            /// NOT_INITIALISED, ASSEMBLY_LOAD_FAILED (nothing changes).
+            /// NOT_INITIALISED, ASSEMBLY_LOAD_FAILED, or NOT_SUPPORTED once a gated run's startup has ended
+            /// (core::runtime_loading: a Distribution game loads no managed code after startup); nothing changes.
             /// </summary>
             [[nodiscard]] core::result<void> load_game_assembly(const std::filesystem::path &assemblyPath);
 
@@ -369,7 +370,9 @@ namespace conjure::scripting {
             /// whose OnCreate threw never attempted it: it runs after that OnCreate). The destroys and activity changes
             /// still pending take effect first, on the old instances (OnDestroy, OnDisable, OnEnable); a recreated
             /// instance then starts in its entity's state (CREATE_FLAG_INACTIVE). A failed load leaves the running
-            /// game untouched; a leaked load context is a WARN (ASSEMBLY_LEAKED is logged, not returned).
+            /// game untouched; a leaked load context is a WARN (ASSEMBLY_LEAKED is logged, not returned). A
+            /// Distribution game has no hot reload: once its startup has ended this is NOT_SUPPORTED, as for
+            /// load_game_assembly, and nothing changes.
             /// </summary>
             [[nodiscard]] core::result<void> reload_game_assembly(const std::filesystem::path &assemblyPath);
 

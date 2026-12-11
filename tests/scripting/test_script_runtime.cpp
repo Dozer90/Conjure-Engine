@@ -8,6 +8,7 @@
 #include "conjure/core/json/document.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/result.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/component.h"
@@ -72,6 +73,27 @@ namespace {
             const script_entry *entryValue = runtime.entry(id);
             return entryValue == nullptr ? INVALID_SLOT : entryValue->managedSlot;
         }
+    };
+
+    /// <summary>
+    /// What a Distribution runtime host does once its startup has ended (engine::application, CONVENTIONS.md section
+    /// 9), in every configuration: the runtime-loading gate enforced and its startup window closed. The process
+    /// defaults come back when it goes: the build's enforcement and an open window.
+    /// </summary>
+    class closed_loading_gate {
+        public:
+            closed_loading_gate() {
+                core::runtime_loading::set_enforced(true);
+                core::runtime_loading::close_startup_window();
+            }
+
+            ~closed_loading_gate() {
+                core::runtime_loading::set_enforced(CONJURE_DISTRIBUTION != 0);
+                core::runtime_loading::open_startup_window();
+            }
+
+            closed_loading_gate(const closed_loading_gate &) = delete;
+            closed_loading_gate &operator=(const closed_loading_gate &) = delete;
     };
 
     /// <summary>
@@ -825,6 +847,35 @@ TEST_SUITE("scripting/script_runtime") {
         CHECK(fixture.runtime.classes().find(PLAYER) != nullptr);
         CHECK_FALSE(fixture.runtime.classes().is_staging_open());
         CHECK(fixture.runtime.stats().reloadCount == 0);
+    }
+
+    TEST_CASE("regression - #222 a gated run reloads no managed code once its startup has ended") {
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const script_entry_id id = fixture.runtime.add_script(fixture.create_entity(), hash_of(PLAYER), {});
+        fixture.runtime.flush_pending();
+        const i32 slot = fixture.slot_of(id);
+        fixture.null_host().reset_recorder();
+        {
+            const closed_loading_gate gate = {};
+            CONJURE_CHECK_ERROR(fixture.runtime.reload_game_assembly({}), scripting_error::NOT_SUPPORTED);
+            CONJURE_CHECK_ERROR(fixture.runtime.load_game_assembly({}), scripting_error::NOT_SUPPORTED);
+            // The managed side was never asked, and the running game is untouched.
+            CHECK(fixture.null_host().recorder().calls().empty());
+            CHECK(fixture.slot_of(id) == slot);
+            CHECK(fixture.null_host().is_slot_live(slot));
+            CHECK(fixture.runtime.stats().reloadCount == 0);
+
+            // During startup the same gate admits the load.
+            core::runtime_loading::open_startup_window();
+            CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
+            CHECK(fixture.runtime.stats().reloadCount == 1);
+        }
+        // With the process defaults back (the build's enforcement, the window open as the tests keep it), it reloads
+        // as before.
+        CHECK(core::runtime_loading::is_startup_window_open());
+        CONJURE_REQUIRE_OK(fixture.runtime.reload_game_assembly({}));
+        CHECK(fixture.runtime.stats().reloadCount == 2);
     }
 
     TEST_CASE("script_runtime - a class missing after reload keeps its JSON and returns later") {
