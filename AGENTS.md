@@ -67,8 +67,9 @@ every AI agent (and human) working in the repository. Read it fully before touch
     runtime, the editor and its protocol commands and settings, and any C++ tool that links their libraries.
     Screenshot creation is not game creation, and neither is anything else that exists only for the docs or for
     tooling: docs, screenshot and other tooling lives outside the engine sources and links nothing from them.
-    Tests and CI are not engine code, but they drive the engine only through what a game maker already has.
-    Before adding engine or editor code, name the game maker's use for it; if there is none, it does not go in.
+    Tests and CI are not engine code. They may use any engine API, but no new code goes into `engine/` only to
+    serve them; test helpers live in `tests/support/`. Before adding engine or editor code, name the game
+    maker's use for it; if there is none, it does not go in.
 
 ## 3. Repository layout
 
