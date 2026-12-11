@@ -27,7 +27,16 @@ python tools/build.py --no-configure                             # skip the conf
 python tools/build.py --clean                                    # wipe build/<preset> first
 python tools/build.py --configure-only -- -DCONJURE_WITH_PHYSICS=OFF
 python tools/build.py --test -L style                            # only the style check
+python tools/build.py --configure-only -- -DCONJURE_UNITY_BUILD=ON -DCONJURE_PRECOMPILED_HEADERS=ON  # faster local builds
+python tools/build.py --configure-only -- -DCMAKE_LINKER_TYPE=LLD  # opt-in lld-link (CMake 3.29+)
 ```
+
+The unity and precompiled-header options are OFF in every preset and pull-request job, because they hide a
+missing include: build once without them before you commit. In a unity build, two file-local names with the
+same spelling in one library collide; prefix the one with fewer uses with its file's name, or set
+`SKIP_UNITY_BUILD_INCLUSION` on the source with a comment (every source that includes `<windows.h>` already
+has it). The handbook's Building and Configuration chapter, "Faster local builds", has the rules and the
+measured savings.
 
 Every doctest `TEST_CASE` is one CTest entry named `<module>.<case>` (for example
 `core_math.transform - to_matrix equals translate * rotate * scale`), so `ctest -R` filters by

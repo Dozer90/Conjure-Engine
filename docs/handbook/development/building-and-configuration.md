@@ -661,8 +661,59 @@ Options are declared in the root `CMakeLists.txt` (`CONJURE_ENABLE_TSAN` in `cma
 | `CONJURE_ENABLE_ASAN` / `_UBSAN` / `_TSAN` | OFF | sanitizers; TSan is exclusive with ASan and needs GCC or Clang |
 | `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` | OFF | build Jolt with `CROSS_PLATFORM_DETERMINISTIC` (bit-identical physics across platforms; slower) |
 | `CONJURE_TEST_GOLDEN_IMAGES` | OFF | enables the golden-image test configuration |
-| `CONJURE_PRECOMPILED_HEADERS` | OFF | precompiles the standard headers of `CONJURE_PRECOMPILED_HEADER_LIST` (in `cmake/ConjureModule.cmake`) privately for each engine library; tests and the header self-check never use it, so the default build still proves includes |
-| `CONJURE_UNITY_BUILD` | OFF | compiles each engine library as batched unity translation units; the sources are not unity-clean yet, so a library may fail with redefinition errors, and configure warns while it is ON |
+| `CONJURE_PRECOMPILED_HEADERS` | OFF | precompiles, privately, the standard headers of `CONJURE_PRECOMPILED_HEADER_LIST` (in `cmake/ConjureModule.cmake`) for each engine library, and those plus `conjure/testing/doctest.h` for each test program; the header self-check never uses one ([Faster local builds](#faster-local-builds)) |
+| `CONJURE_UNITY_BUILD` | OFF | compiles each engine library as batched unity translation units; the nightly `unity-build-windows` job keeps the Windows batches clean, and on Linux and macOS the configure warns while it is ON ([Faster local builds](#faster-local-builds)) |
+
+### Faster local builds
+
+`CONJURE_UNITY_BUILD` and `CONJURE_PRECOMPILED_HEADERS` speed up a build of your own. Both are OFF by default and in
+every preset, and every pull-request job builds without them, so the ordinary build still proves that each source
+includes what it uses. Turn them on in a tree of your own, and build once without them before you commit:
+
+```bash
+python tools/build.py --configure-only -- -DCONJURE_UNITY_BUILD=ON -DCONJURE_PRECOMPILED_HEADERS=ON
+```
+
+A unity batch compiles several sources of one library as one translation unit, so two file-local names (an anonymous
+namespace or a file-scope `constexpr`) with the same spelling collide. Rename the one with fewer uses, prefixed with
+its file's name (`STRIP_KEY` in `console_panel.cpp` becomes `CONSOLE_PANEL_STRIP_KEY`). Where a rename is
+impractical, set `SKIP_UNITY_BUILD_INCLUSION` on the source beside its `conjure_add_*` call, with a comment saying
+why; the source then compiles alone. Every source that includes `<windows.h>` is compiled alone that way: the header
+declares `::byte`, which the `using namespace conjure;` of an earlier source in the batch makes ambiguous with
+`conjure::byte`, and its macros would reach every source after it. With GCC, so is every source that gives a class a
+member whose type lives in its anonymous namespace, which GCC reports (`-Wsubobject-linkage`) once the source joins a
+batch. The nightly `unity-build-windows` job builds the Windows batches; the Linux GCC batches built clean when the
+option was finished but no job checks them, so the configure warns on Linux and macOS, and Clang and macOS unity
+builds are unverified.
+
+The precompiled headers hold standard headers only: a Conjure header would rebuild every object of the library each
+time it changed, and a third-party one would reach modules that do not link it. Each engine library and each test
+program builds its own, because their definitions and include directories differ.
+
+Measured once each, as clean builds and as the rebuild after touching a widely included header
+(`conjure/core/assert.h`):
+
+| Build | Clean build | Header rebuild |
+|---|---|---|
+| Linux, GCC Debug, 12 jobs, both options OFF | 324 s | 285 s |
+| the same with `CONJURE_UNITY_BUILD` | 264 s (-18.5%) | 228 s (-20%) |
+| the same with `CONJURE_PRECOMPILED_HEADERS` | 307 s (-5%) | 261 s (-8%) |
+| Windows, MSVC Development, with `CONJURE_UNITY_BUILD` | -18.7% | -14% |
+| Windows, MSVC Development, with `CONJURE_PRECOMPILED_HEADERS` | +0.6% | -15.5% |
+
+Unity builds are the large saving; precompiled headers pay off only when a header changes. A change to one `.cpp`
+is bound by linking and test discovery (about 20 s) either way.
+
+**Module scanning is off.** Conjure declares no C++20 modules, so the root `CMakeLists.txt` sets
+`CMAKE_CXX_SCAN_FOR_MODULES` OFF before any target. With C++20 and Ninja, CMake would otherwise add a scan step to
+every C++ source (with the scan, the Linux clean build above took 372 s instead of 324 s) and leave every scanned
+source out of a unity batch. A future module target turns the scan back on for itself:
+`set_target_properties(<target> PROPERTIES CXX_SCAN_FOR_MODULES ON)`.
+
+**The LLVM linker is an opt-in.** `-DCMAKE_LINKER_TYPE=LLD` (CMake 3.29 or newer, with `lld-link` on the path) links
+with `lld-link`; no preset sets it. It relinked everything 22% to 25% faster; the effect on a one-`.cpp` change was
+inconclusive, and Debug and Distribution builds are not measured yet. Set `CMAKE_LINKER_TYPE`, not `CMAKE_LINKER`: a
+`-DCMAKE_LINKER=` on an already configured tree is ignored.
 
 <a id="contents"></a>
 <!-- doc-content:body:end -->
