@@ -1,0 +1,534 @@
+[Create with Conjure](index.md)
+
+# Your first C# script
+<!-- doc-template:chapter -->
+
+<!-- doc-content:purpose:start -->
+This page is for you once you have a project open with an entity in its scene and know your way around the editor.
+By the end you will have written a C# script, attached it to that entity, steered the entity with the keyboard while
+the game plays, tuned its speed in the Inspector, and changed the code while the game was running.
+<!-- doc-content:purpose:end -->
+
+<!-- doc-content:body:start -->
+## Before you start
+
+### Install the .NET SDK
+
+Conjure builds your scripts with the .NET SDK and runs them on the .NET runtime that comes with it. You need the
+**.NET SDK 10.0.100 or later**.
+
+1. Download the .NET 10 SDK from Microsoft's page, <https://dotnet.microsoft.com/download/dotnet/10.0>, and install
+   it.
+2. Open a terminal and run `dotnet --version`. It should print `10.0.100` or a later version.
+3. If the editor was open while you installed, close it and start it again.
+
+Without the SDK, building your scripts stops with a message that starts `no usable .NET SDK` and names the version
+you need and the download page. Without the .NET runtime, the editor starts with scripting switched off: the Console
+shows a warning that starts `scripting: runtime unavailable, scripting disabled`, and **Attach script...** stays
+greyed.
+
+### Where your scripts live
+
+Scripts live in the `scripts` folder of your project, beside `assets` and `project.json`. A new project starts with
+that folder empty.
+
+| What | Where |
+|---|---|
+| your scripts | every `.cs` file under `scripts/`, sub-folders included |
+| the C# project the editor builds | `scripts/Game.csproj`, written by the editor with your first script |
+| what a build writes | `scripts/bin/` and `scripts/obj/`; your compiled scripts are `scripts/bin/Debug/Game.dll` |
+
+Leave `Game.csproj` as the editor wrote it. Files under `scripts/bin/` and `scripts/obj/` are never part of your code.
+
+### A code editor
+
+You write scripts in a code editor of your choice. The Conjure editor creates script files and builds them, but it
+does not open or edit them: open the files in `scripts/` from your code editor.
+
+> [!NOTE]
+> Your code editor may mark the `Conjure` names as unknown, or report that `ConjureManagedDir` must name the directory
+> holding `Conjure.Managed.dll`. The project learns where Conjure's C# library is only when the Conjure editor builds
+> it, so trust **Compile scripts** in the editor over your code editor's own build.
+
+## Create a script
+
+### New script
+
+1. Choose **Assets** > **New script...**. The menu item needs an open project.
+2. In **Name**, type a C# class name, such as `Mover`. It may hold letters, digits and underscores, and must not
+   start with a digit.
+3. Leave **Template** on **Behaviour**, a script that already moves its entity. **Empty** gives you a class with
+   nothing in it.
+4. Choose **Create**.
+
+<!-- screenshot: first-csharp-script/new-script-dialog: the New script dialog with Mover typed in Name and Template set to Behaviour; a new project whose open scene holds an entity named Player with a Sprite component and an entity named Camera with a Camera component, nothing selected, Assets > New script... clicked and Mover typed; Midnight theme, 100 % scale -->
+
+The editor writes `scripts/Mover.cs`. With your first script it also writes `scripts/Game.csproj`. If the name is
+not a class name, or `scripts/Mover.cs` exists already, the dialog says so and stays open. Ctrl+Z straight after
+**Create** deletes the new file again.
+
+### What the file holds
+
+The **Behaviour** template, created with the name `Mover`, gives you this file:
+
+```csharp
+using System.Numerics;
+using Conjure;
+
+namespace Game;
+
+/// <summary>
+/// Mover: a script behaviour. Public fields and [SerializeField] fields are saved with the scene.
+/// </summary>
+public sealed class Mover : ScriptBehaviour
+{
+    [Tooltip("Units per second")]
+    [Range(0.0, 20.0)]
+    public float Speed = 5.0f;
+
+    protected override void OnCreate()
+    {
+        Log.Info("Mover created on entity " + Entity);
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        Vector3 step = Transform.Forward * (Speed * deltaTime);
+        Transform.Translate(step);
+    }
+}
+```
+
+- `using Conjure;` brings in Conjure's C# API. `using System.Numerics;` brings in `Vector3` and `Quaternion`, the
+  vector types Conjure uses.
+- `namespace Game;` puts the class in the `Game` namespace, where **New script...** puts every script. The editor
+  names the script by its full name, `Game.Mover`.
+- A script is a class that derives from `ScriptBehaviour`. It needs no attribute. It must not be abstract, and it
+  needs a public constructor without parameters, which C# gives you when you write no constructor.
+- `Speed` is a field you can change in the Inspector ([Fields in the Inspector](#fields-in-the-inspector)).
+- `OnCreate` and `OnUpdate` are lifecycle methods: Conjure calls them while the game plays
+  ([Make it move](#make-it-move)).
+
+Keep one script class in each file, with the file named after the class. To add a script without the dialog, save a
+new `.cs` file anywhere under `scripts/` from your code editor. Make your first script with **New script...**,
+though: it writes `scripts/Game.csproj`, which building needs.
+
+### What the project expects
+
+Your scripts are built as C# 14 for .NET 10, with these settings:
+
+- **Warnings are errors.** An unused variable or a possible null stops the build, just as a typo does.
+- **Nullable reference types are on.** Give every `string` field a value, such as `""`.
+- **No implicit `using` lines.** Write `using System;`, `using System.Numerics;` and `using Conjure;` yourself when
+  a file needs them.
+
+## Make it move
+
+### The lifecycle methods
+
+Your scripts run only while the game plays. While you edit the scene, nothing in them runs, not even `OnCreate`.
+When you press Play, Conjure creates an instance of each script on each entity and calls the methods you override:
+
+| Method | When it runs |
+|---|---|
+| `OnCreate()` | Once, when the instance is created: as play starts, or when the entity appears during play. |
+| `OnEnable()` | When the script becomes active: right after `OnCreate` if its entity is enabled, and each time its entity is enabled again. |
+| `OnStart()` | Once, before the first `OnFixedUpdate` or `OnUpdate` of the instance. |
+| `OnFixedUpdate(float fixedDeltaTime)` | Once per fixed step, just before physics moves: 60 steps a second by default, so none, one or several in a frame. |
+| `OnUpdate(float deltaTime)` | Once per frame. |
+| `OnLateUpdate(float deltaTime)` | Once per frame, after every script's `OnUpdate`. |
+| `OnDisable()` | When the entity, or one of its parents, is disabled, and before `OnDestroy`. |
+| `OnDestroy()` | Once, when the entity is destroyed, the script is removed or play stops. |
+| `OnReload()` | After you rebuild your scripts during play, in place of `OnCreate` ([Change it while it runs](#change-it-while-it-runs)). |
+
+Each frame runs the fixed steps first, then `OnUpdate` on every script, then `OnLateUpdate` on every script. Write
+each one as `protected override void`, with the parameters shown. Physics also calls `OnCollisionEnter`,
+`OnCollisionStay`, `OnCollisionExit`, `OnTriggerEnter` and `OnTriggerExit` when it has contacts to report.
+
+### Reading time
+
+Move by an amount per second, times the length of the frame, so your entity moves at the same speed however fast the
+game runs. The `deltaTime` parameter of `OnUpdate` is the length of this frame in seconds. Anywhere in your script,
+`Time.DeltaTime` gives the same value, `Time.FixedDeltaTime` the length of a fixed step and `Time.TimeScale` how
+much faster or slower than real time the game runs.
+
+### Moving the transform
+
+The `Transform` of a script is the transform of its entity:
+
+| Member | What it does |
+|---|---|
+| `Position`, `Rotation`, `Scale` | the entity's place, turn and size relative to its parent, or to the world when it has none |
+| `Forward`, `Right`, `Up` | the entity's own axes: forward is its -Z axis, right +X, up +Y |
+| `Translate(Vector3 delta)` | moves the position by `delta` |
+| `Rotate(Quaternion rotation)` | turns the entity by `rotation` |
+| `LookAt(Vector3 target)` | turns the entity so its forward axis points at `target` |
+
+Conjure's world has Y pointing up, X to the right and -Z forward.
+
+> [!WARNING]
+> `Transform.Position = Vector3.Zero;` does not compile (error CS1612). Copy the transform to a local variable
+> first, then set the property on the copy: `Transform transform = Transform;` then
+> `transform.Position = Vector3.Zero;`. Methods such as `Transform.Translate(...)` need no copy.
+
+### Steering with the keyboard
+
+`Input` tells you which keys are down in this frame:
+
+| Method | True when |
+|---|---|
+| `Input.IsKeyDown(Key.W)` | the key is down, including the frame it was pressed in |
+| `Input.IsKeyPressed(Key.W)` | the key went down in this frame |
+| `Input.IsKeyReleased(Key.W)` | the key came up in this frame |
+| `Input.IsKeyHeld(Key.W)` | the key is down and was already down in the frame before |
+
+`Key` names every key: `Key.A` to `Key.Z`, `Key.Num0` to `Key.Num9`, `Key.Space`, `Key.Enter`, `Key.Escape`,
+`Key.LeftShift`, the arrow keys `Key.Left`, `Key.Right`, `Key.Up` and `Key.Down`, and more. For the mouse there are
+`Input.MousePosition`, `Input.MouseDelta` and `Input.IsMouseButtonDown(MouseButton.Left)`. For gamepads there are
+`Input.GamepadAxis(0, GamepadAxis.LeftX)` and `Input.IsGamepadButtonDown(0, ...)`.
+
+Replace the contents of `scripts/Mover.cs` with this script. W and S move the entity forwards and backwards, and A
+and D turn it left and right:
+
+```csharp
+using System;
+using System.Numerics;
+using Conjure;
+
+namespace Game;
+
+public sealed class Mover : ScriptBehaviour
+{
+    public float Speed = 5.0f;          // units per second
+    public float TurnSpeed = 120.0f;    // degrees per second
+
+    protected override void OnStart()
+    {
+        Log.Info("Mover started on " + Entity.Name);
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        float move = Axis(Key.W, Key.S);
+        float turn = Axis(Key.A, Key.D);
+        float radians = turn * TurnSpeed * MathF.PI / 180.0f * deltaTime;
+        Transform.Rotate(Quaternion.CreateFromAxisAngle(Vector3.UnitY, radians));
+        Transform.Translate(Transform.Forward * (move * Speed * deltaTime));
+    }
+
+    private static float Axis(Key positive, Key negative)
+    {
+        float value = 0.0f;
+        if (Input.IsKeyDown(positive))
+        {
+            value += 1.0f;
+        }
+        if (Input.IsKeyDown(negative))
+        {
+            value -= 1.0f;
+        }
+        return value;
+    }
+}
+```
+
+- `OnStart` writes a line to the Console with `Log.Info`. `Log.Warn` and `Log.Error` write warnings and errors.
+- `OnUpdate` turns the entity about the up axis, then moves it along its own forward axis, so it always drives the
+  way it faces.
+
+## Fields in the Inspector
+
+### Which fields you see
+
+A field of your script is saved with the scene and shown in the Inspector when it is:
+
+- **public**, or
+- **private and marked `[SerializeField]`**.
+
+A field is left out when it is `static`, `readonly` or `const`, or marked `[NonSerialized]`. Properties are left out
+too. This script shows each case:
+
+```csharp
+using System;
+using System.Numerics;
+using Conjure;
+
+namespace Game;
+
+public sealed class Mover : ScriptBehaviour
+{
+    // Public fields: saved with the scene and shown in the Inspector.
+    public float Speed = 5.0f;
+    public bool CanMove = true;
+    public string Title = "Hero";
+    public Vector3 StartOffset = Vector3.Zero;
+
+    [SerializeField]
+    private float _turnSpeed = 120.0f;  // private, but [SerializeField]: saved and shown
+
+    // Neither saved nor shown: a [NonSerialized] field and a plain private one.
+    [NonSerialized]
+    public float Travelled;
+    private int _framesMoved;
+
+    protected override void OnStart()
+    {
+        Transform transform = Transform;    // copy it to a local before you set a property
+        transform.Position += StartOffset;
+        Log.Info(Title + " turns at " + _turnSpeed + " degrees a second");
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (CanMove)
+        {
+            Transform.Translate(Transform.Forward * (Speed * deltaTime));
+            Travelled += Speed * deltaTime;
+            ++_framesMoved;
+        }
+    }
+}
+```
+
+The Inspector labels each field in plain words: `CanMove` is **Can move**, `StartOffset` **Start offset** and
+`_turnSpeed` **Turn speed**.
+
+### The types you can use
+
+| C# type | In the Inspector |
+|---|---|
+| `bool` | a checkbox |
+| `int`, `long` | a whole-number field |
+| `float`, `double` | a number field |
+| `string` | a text field |
+| `Vector2`, `Vector3`, `Vector4` | one number field for each component |
+| `Quaternion`, `Color` | four number fields |
+
+An enum, an `Entity`, an `AssetRef<T>`, and a `List<T>` or array of any type in the table are saved too. The
+Inspector shows an enum or an `Entity` as a plain number, an `AssetRef<T>` as the asset's id, and a list as a group
+with one row per item. An enum backed by `long` or `ulong` is not saved. A field of any other type is not saved, and
+the Console says so in a line such as `Game.Mover.Pose has an unsupported field type Matrix4x4; not serialised`.
+
+The C# API also has `[Tooltip("...")]`, `[Range(min, max)]` and `[HideInInspector]`, which the **Behaviour** template
+uses. The Inspector does not read them: a `[Range]` field is a plain number field, and a `[HideInInspector]` field is
+still shown.
+
+### When the Inspector shows them
+
+Select the entity and find the script's section in the Inspector, titled with the class name, such as **Mover**, and
+tagged with its namespace, **Game**.
+
+- **While the game plays or is paused**, the section lists every field with its value at that moment.
+- **While you edit**, the section lists only the fields this entity has its own value for. A script you have just
+  attached has none, so its section says **No fields.** Every field then starts from the value written in the code,
+  such as `5.0f` for `Speed`.
+
+<!-- screenshot: first-csharp-script/inspector-script-fields: the Inspector with Player selected and the Mover section open, listing Speed, Can move, Title, Start offset and Turn speed with their values; scripts/Mover.cs holding the field example of this page, compiled and attached to Player, F5 pressed, then Pause clicked; Midnight theme, 100 % scale -->
+
+### Changing a value
+
+- **A number:** drag left or right on the field to change it, or click it to type a value and press Enter.
+- **A checkbox:** click it.
+- **Text:** click the field and type.
+
+To give an entity its own starting value, change the field while the game plays, pin it, and stop
+([Tune values and keep them](#tune-values-and-keep-them)). From then on the field is listed while you edit too, and
+you can change it there. Save the scene with Ctrl+S to keep it.
+
+An entity's own value wins over the value in the code. If you later change `Speed = 5.0f` in the code, entities with
+their own **Speed** keep it, and all others start from the new value.
+
+## Attach and run
+
+### Compile your scripts
+
+Conjure runs the last build of your scripts, so build them each time you change them.
+
+1. Save your `.cs` files in your code editor.
+2. Choose **Assets** > **Compile scripts**. It is greyed until `scripts/Game.csproj` exists, and while a build is
+   running.
+3. The build runs while you keep working, and takes a few seconds.
+
+When the build succeeds, the editor loads it straight away, and the Console shows two lines like these:
+
+```text
+game assembly '.../scripts/bin/Debug/Game.dll' loaded: 1 class(es)
+Scripts compiled: 0 error(s), 0 warning(s) in 2.4 s
+```
+
+<!-- screenshot: first-csharp-script/console-compile-success: the Console panel after a build that succeeded, its last two lines the scripting line game assembly ... loaded: 1 class(es) and the editor line Scripts compiled: 0 error(s), 0 warning(s) in ... s; scripts/Mover.cs holding the steering example of this page, Assets > Compile scripts clicked and the build finished; level Info, no category filter, Auto-scroll on; Midnight theme, 100 % scale -->
+
+When the build fails, the **Script errors** dialog opens with the errors, and the Console shows a warning that the
+build failed. [Compile errors](#compile-errors) explains them.
+
+### Attach the script
+
+1. Select your entity in the Hierarchy.
+2. Choose **Entity** > **Attach script...**.
+3. In **Script**, choose `Game.Mover`. The list holds every script class of your project, by its full name.
+4. Choose **Attach**.
+
+<!-- screenshot: first-csharp-script/attach-script-dialog: the Attach script dialog saying Adds the script to 'Player'., with Script set to Game.Mover; scripts/Mover.cs holding the steering example of this page and compiled, Player selected in the Hierarchy, Entity > Attach script... clicked; Midnight theme, 100 % scale -->
+
+The Inspector now shows a **Mover** section on the entity. Save the scene with Ctrl+S: the script is saved with it.
+To take the script off again, right-click the section's header and choose **Remove**.
+
+- Attach scripts while you edit. A script attached while the game plays is gone again when you stop.
+- An entity can hold up to eight scripts, each in its own section.
+- You can attach a script you have not built yet, but it runs only once a build holds it.
+
+### Press Play
+
+1. Make sure the scene has a camera. When the **Game** panel says **No camera shows the game: give an enabled entity
+   a camera component**, select an entity and add a **Camera** with **Add component** in the Inspector.
+2. Press F5, or click **Play (F5)** on the toolbar.
+3. Click the **Game** tab, then click inside the Game panel. The game gets the keyboard only while the Game panel has
+   the focus.
+4. Hold W to drive forwards, S to back up, and A or D to turn. The Console shows `Mover started on Player`, with your
+   entity's name.
+5. Press Shift+F5, or click **Stop (Shift+F5)** on the toolbar, to stop. Your scene goes back to how it was before
+   you pressed Play.
+
+<!-- screenshot: first-csharp-script/game-running: the whole editor window while playing, the Game tab in front showing Player moved forward and turned left from its start, the Console showing the line Mover started on Player; scripts/Mover.cs holding the steering example of this page, compiled and attached to Player, F5 pressed, the Game panel clicked, W and A held for one second; Midnight theme, 100 % scale, window 1920x1080 -->
+
+[The editor tour](editor-tour.md) explains the Game panel and the play controls in more detail.
+
+## Change it while it runs
+
+### Edit, compile, keep playing
+
+You can change your code without stopping the game:
+
+1. While the game plays, change `scripts/Mover.cs` in your code editor and save it. For example, set
+   `TurnSpeed = 240.0f`.
+2. Choose **Assets** > **Compile scripts**. The **Assets** menu works while the game plays.
+3. When the build succeeds, every script switches to the new code. The game keeps running.
+
+What a reload keeps and what it starts again:
+
+- **Kept:** every entity with its components, place and turn, and every field the Inspector shows, with its current
+  value.
+- **Started again:** private fields and `[NonSerialized]` fields go back to the values written in the code. A field
+  you added starts from its value in the code, and so does a field you renamed or whose type you changed.
+- **Not run again:** `OnCreate`, `OnEnable` and `OnStart`. `OnReload` runs instead, so override it to set up again
+  what `OnCreate` set up.
+
+A changed default in the code, such as `Speed = 8.0f`, does not reach a running script: the reload keeps the value
+the script had. If the build fails, the game keeps running your previous code.
+
+This script finds an entity named `Goal` in `OnCreate`, then turns towards it and drives at it. `_target` is private,
+so a reload resets it, and `OnReload` finds the entity again:
+
+```csharp
+using Conjure;
+
+namespace Game;
+
+public sealed class Mover : ScriptBehaviour
+{
+    public float Speed = 5.0f;          // saved: keeps its value through a reload
+    public string TargetName = "Goal";  // saved as well
+
+    private Entity _target;             // not saved: back to its initial value after a reload
+
+    protected override void OnCreate()
+    {
+        _target = Entity.Find(TargetName);
+    }
+
+    protected override void OnReload()
+    {
+        // OnCreate does not run again after a reload: find the target again.
+        _target = Entity.Find(TargetName);
+    }
+
+    protected override void OnUpdate(float deltaTime)
+    {
+        if (!_target.IsAlive)
+        {
+            return;
+        }
+        Transform.LookAt(_target.Transform.World.Position);
+        Transform.Translate(Transform.Forward * (Speed * deltaTime));
+    }
+}
+```
+
+Your changed `.cs` files stay on disk when you stop. Only the scene goes back to how it was before Play.
+
+### Tune values and keep them
+
+While the game plays, change a field in the Inspector and the running script uses the new value at once. A dot marks
+the field as changed during play: when you stop, it goes back to its value from before Play, unless you pin it.
+
+- To keep one field, hold Alt and click its row.
+- To keep every field of the script, click the pin on the script's section header.
+
+The **Persist** panel lists what you pinned. When you stop, Conjure puts the pinned values into your scene as one
+undo step, **Persist from play**, with the number of values kept. Save the scene to keep them in its file. A field you
+pinned becomes this entity's own value, so the Inspector lists it while you edit too. [The editor
+tour](editor-tour.md) covers pins and the Persist panel in full.
+
+## When something goes wrong
+
+### Compile errors
+
+When a build fails, the **Script errors** dialog says how many errors and warnings the build found, such as **The
+build found 1 error(s) and 0 warning(s).**, and lists them. Each row shows the error code, the file with the line and
+column, and the message, for example `CS1002` and `Mover.cs(19,40): ; expected`. Choose **Close**, fix the line in
+your code editor, save and compile again.
+
+<!-- screenshot: first-csharp-script/script-errors: the Script errors dialog listing one error, CS1002 with Mover.cs(19,40): ; expected; scripts/Mover.cs holding the steering example of this page with the semicolon removed from the end of its line float move = Axis(Key.W, Key.S);, Assets > Compile scripts clicked and the build finished; Midnight theme, 100 % scale -->
+
+The errors you will meet most often:
+
+| Code | What it says | The fix |
+|---|---|---|
+| CS1002 | `; expected` | Add the missing semicolon at the line and column shown. |
+| CS0246 | `The type or namespace name 'Vector3' could not be found` | Add `using System.Numerics;` (or `using Conjure;` for a Conjure type). |
+| CS0114 | `'Mover.OnUpdate(float)' hides inherited member` | Write `protected override void OnUpdate(...)`: the `override` is missing. |
+| CS0115 | `'Mover.OnUpdate()': no suitable method found to override` | Give the method the parameters of the lifecycle table, such as `float deltaTime`. |
+| CS1612 | `Cannot modify the return value of 'ScriptBehaviour.Transform'` | Copy `Transform` to a local variable, then set `Position` on it. |
+| CS8618 | `Non-nullable field 'Title' must contain a non-null value` | Give the field a value, such as `= ""`. |
+| CS0219 | `The variable 'unused' is assigned but its value is never used` | Remove the variable or use it: warnings are errors. |
+
+When the build cannot start at all, a message says why instead, such as a missing .NET SDK.
+
+### Exceptions while playing
+
+When your code throws an exception, the Console shows an error line naming the script and the method, then the
+exception with the file and line it came from, for example
+`Game.Mover.Update threw: System.NullReferenceException: Object reference not set to an instance of an object.`
+The game keeps running.
+
+- When the same method of the same script throws three times in a row, Conjure stops calling it and warns:
+  `Game.Mover.Update disabled after 3 consecutive faults`.
+- An exception in `OnCreate` or `OnReload` stops every method of that script on that entity at once.
+
+Fix the code and compile again, or stop and press Play again: both start the script afresh.
+
+### The usual mistakes
+
+| What you see | Why | What to do |
+|---|---|---|
+| Nothing moves, and the Console warns that a `script class ... is not in the loaded assembly` | The script was not built, or its class was renamed. | Choose **Assets** > **Compile scripts**. After a rename, remove the script and attach the new name. |
+| The script's section is titled **Script**, not **Mover** | No build holding the class is loaded. | Compile your scripts. |
+| Your scripts stopped running after you reopened the project | The editor does not load your last build when it opens a project. | Compile your scripts once after the project opens. |
+| Your change to the code makes no difference | The game runs the last build. | Save the file, then compile again. |
+| The keys do nothing | The Game panel does not have the focus. | Click inside the Game panel. |
+| The Game panel says **No camera shows the game** | No enabled entity has a camera. | Add a **Camera** component to an entity. |
+| A method named `Update` or `Start` never runs | Conjure calls only the lifecycle methods. | Override `OnUpdate`, `OnStart` and the others. |
+| Values you set while playing are gone after Stop | Stop puts back the scene as it was before Play. | Pin the values before you stop. |
+| A script you attached while playing is gone after Stop | Attaching during play changes the running game only. | Attach scripts while you edit. |
+| **Compile scripts** is greyed | The project has no `scripts/Game.csproj` yet, or a build is running. | Make your first script with **Assets** > **New script...**, or wait for the build. |
+| **Attach script...** is greyed | No entity is selected, or scripting could not start. | Select an entity. Check the Console for a scripting warning, and the .NET SDK. |
+| The Console says a class `has no public parameterless constructor; skipped` | Conjure cannot create the class. | Remove the constructor's parameters, or add a public constructor without any. |
+
+If you want to know how scripts run inside the engine, [Scripting in Learn the Source](../handbook/engine/scripting.md)
+explains it.
+
+## Next
+
+A C# API reference, listing every class and method your scripts can use, will close this set. Next, [Make it
+yours](make-it-yours.md) shows how to set the editor up the way you like it.
+<!-- doc-content:body:end -->

@@ -74,6 +74,10 @@ nav:
   - Home: index.md
   - Create with Conjure:
       - api/index.md
+      - api/start-here.md
+      - api/editor-tour.md
+      - api/first-csharp-script.md
+      - api/make-it-yours.md
   - Learn the Source:
       - Learn the Source:
           - handbook/index.md

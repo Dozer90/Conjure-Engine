@@ -1,0 +1,615 @@
+[Create with Conjure](index.md)
+
+# The editor tour
+<!-- doc-template:chapter -->
+
+<!-- doc-content:purpose:start -->
+This tour is for you once you have made your first project and want to find your way around the editor. It walks
+through the window one part at a time: what each panel shows and what you do with it, how to move around the Scene
+view and change what you select, what Play and Stop do to your scene, and how to save your work. Afterwards you will
+know where everything is and what it is for.
+<!-- doc-content:purpose:end -->
+
+<!-- doc-content:body:start -->
+## The window at a glance
+
+<!-- screenshot: editor-tour/whole-window: the whole editor window in its default layout, nothing selected; the feature_test sample project open with scenes/feature_test.scene.json loaded and no unsaved changes, editing (not playing), Window > Reset layout applied first; Midnight theme, 100 % scale, window 1920x1080 -->
+
+The first time you open a project, the editor arranges its panels like this:
+
+```text
+ Menu bar   File  Edit  Assets  Entity  Play  Window  Help   My Game / Untitled ●
+ Toolbar    Select Move Rotate Scale  Global  Snap | 0.5     Play Stop Step      Layout: Default
++-------------+-------------------------------------+------------------------------+
+| Hierarchy   | Scene | Game                        | Inspector | Project settings |
+|             |                                     |                              |
+|             |                                     |                              |
++-------------+-------------------------------------+------------------------------+
+| Assets | Persist                                  | Console                      |
++-----------------------------------------------------------------------------------+
+ Status bar  ● AI port 47820                          Debug · D3D12 · your GPU   60 fps
+```
+
+- **The menu bar** runs along the top. After the menus it names what is open: the project, a slash, then the scene.
+  A dot after the scene's name means it has unsaved changes; its tooltip says **Unsaved changes**.
+- **The toolbar** sits under the menu bar. It holds the tools for moving things in the Scene view, Snap, the play
+  controls and the **Layout** menu. See [The toolbar](#the-toolbar).
+- **The left column** holds the **Hierarchy**: every entity in the scene, as a tree.
+- **The centre** holds the **Scene** and **Game** panels as two tabs. **Scene** is in front: it is where you look at
+  and arrange your scene. **Game** shows what the player will see.
+- **The right column** holds the **Inspector**, in front, and **Project settings** behind it.
+- **The bottom row** holds **Assets** and **Persist** on the left, and the **Console** on the right.
+- **The status bar** runs along the bottom. From the left it shows whether an AI agent can reach the editor, then
+  from the right the build, the graphics backend and your GPU, and the frame rate.
+
+The toolbar and the status bar are fixed: you cannot close or move them. Every other part is a panel you can move,
+close and reopen ([Moving panels](#moving-panels)).
+
+Some panels start closed. **History**, **Profiler** and **AI session** open in the bottom row when you choose them
+from the **Window** menu. **Export**, **Themes** and **Widget gallery** open as floating panels.
+
+A new project has no scene yet, so most panels say so: the Scene panel shows **No scene is open** and the Hierarchy
+shows **No scene open**. Choose **File > New scene** to make one, then save it ([Saving a scene](#saving-a-scene)).
+
+## The panels
+
+Each panel's name is on its tab. Hover over any button in a panel to see its name and what it does.
+
+### Hierarchy
+
+<!-- screenshot: editor-tour/hierarchy: the Hierarchy panel alone, scene row expanded, the SphereGrid entity expanded to show its children and Helmet selected; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+
+The Hierarchy lists every entity in the scene as a tree. Its top row is the scene itself, by name. An entity with
+children shows how many it has, and an arrow that expands or collapses it. A disabled entity is drawn dimmed. Small
+icons mark cameras, entities with a script, groups and prefab instances. The footer counts the scene's entities and
+how many are selected.
+
+What you can do here:
+
+- **Select.** Click a row to select its entity. Ctrl+click adds a row to the selection or takes it out. Shift+click
+  selects every row between the last one you clicked and this one. Clicking below the rows clears the selection.
+- **Move with the keyboard.** The Up and Down arrows move the selection, and Shift with an arrow extends it. Right
+  expands a row and Left collapses it.
+- **Frame an entity.** Double-click a row, or press Enter, and the Scene view's camera frames that entity.
+- **Rename.** Press F2, or choose **Rename** from the row's menu, and type the new name. Enter or a click elsewhere
+  keeps it; Escape cancels.
+- **Parent by dragging.** Drag a row onto another row to make it that entity's child. Drop it between two rows to
+  place it there, among those rows' siblings. Drop it on the scene's row, or below the rows, to make it a root entity
+  again. An entity cannot be dropped onto one of its own children.
+- **Filter.** Type in **Search entities** at the top. Only the entities whose names match, and the parents that lead
+  to them, stay in the tree. Letter case does not matter.
+- **Add an entity.** The **+** button in the panel's header (**Add an entity**) adds an entity named **Entity**. It
+  goes under the selected entity, or at the root when nothing is selected.
+- **Delete.** Press Del while the tree has the keyboard to delete the selection. Del works only here: from anywhere
+  else, use **Edit > Delete selection**.
+
+Right-click a row for its menu:
+
+| Item | What it does |
+|---|---|
+| **Create child** | adds a new entity under this one |
+| **Duplicate** | copies this entity, with its children, next to it |
+| **Rename** (F2) | renames it in place |
+| **Disable** or **Enable** | switches the entity off or on |
+| **Focus** | frames this entity in the Scene view |
+| **Move to root** | takes it out of its parent (shown only for a child) |
+| **Delete** (Del) | deletes every selected entity |
+
+Right-clicking a row that is not selected selects it first, so the menu acts on that row. Right-clicking the scene's
+own row offers **Create child**, which adds a new root entity.
+
+<!-- screenshot: editor-tour/hierarchy-menu: the Hierarchy's row menu open over the Helmet row, pointer on Rename; feature_test sample project with scenes/feature_test.scene.json open, Helmet selected, editing; Midnight theme, 100 % scale -->
+
+Selection is shared by the whole editor. An entity you click in the Scene view is selected in the Hierarchy too, which
+expands its parents and scrolls to it.
+
+### Inspector
+
+<!-- screenshot: editor-tour/inspector: the Inspector showing the Helmet entity, every section expanded, Advanced off; feature_test sample project with scenes/feature_test.scene.json open, Helmet the only selected entity, editing; Midnight theme, 100 % scale -->
+
+The Inspector shows the selected entity and lets you change it. With several entities selected, it shows the one you
+selected last and says so at the top. It does not edit several entities at once.
+
+From the top:
+
+1. **The entity block.** A checkbox that switches the entity on or off, and its name, which you can edit in place.
+   At the end of the row, the settings button (**Inspector settings**) opens a menu with one item, **Advanced**.
+2. **The Entity section.** The entity's **Layer**, chosen by the layer names of your project. With **Advanced** on,
+   it also shows the entity's **Guid** (its unique id) and its parent and prefab links. **Advanced** is off each time
+   the editor starts.
+3. **One section per component**, such as Transform, a mesh renderer, a camera or a light. Click a section's header to
+   collapse or expand it.
+4. **Add component**, at the bottom. It opens a list of every component the entity does not have yet, with a
+   **Filter components** field that takes your typing at once. Click one to add it.
+
+Right-click a component's header for **Remove** (every component except Transform) and **Copy as JSON**, which copies
+the component's values as text.
+
+<!-- screenshot: editor-tour/inspector-add-component: the Add component list open under its button, "light" typed in Filter components; feature_test sample project with scenes/feature_test.scene.json open, Helmet selected, editing; Midnight theme, 100 % scale -->
+
+Each value has a field that suits it:
+
+| Value | How you change it |
+|---|---|
+| a number | drag across the field to change it, or click it (without dragging), double-click it or press Enter on it to type a value; Escape cancels a drag |
+| a position, scale or other vector | one number per axis, each tagged X, Y, Z (and W) |
+| a rotation | three angles in degrees |
+| a colour | a swatch; click it for a colour picker |
+| on or off | a checkbox |
+| a choice | a dropdown |
+| text | a text field; Enter or clicking elsewhere keeps the edit |
+| an asset, such as a material or a mesh | a slot that shows the asset's file name; click it and paste the asset's UUID (**Copy UUID** in the [Assets](#assets) panel copies one) |
+| another entity | a field that shows the entity's name; click it and paste that entity's guid (shown with **Advanced** on) |
+
+A number is kept within the limits its component allows. A whole drag of a field is one step to undo.
+
+A prefab instance's root shows a **Prefab** banner with the prefab's path and how many overrides the instance has.
+**Revert** puts the instance back as its prefab has it, and **Apply** writes the instance's changes back into the
+prefab.
+
+The Inspector shows your scripts and their fields as well. [Your first C# script](first-csharp-script.md) covers
+them.
+
+### Scene
+
+<!-- screenshot: editor-tour/scene-panel: the Scene panel alone showing the scene through the editor camera, the Helmet selected with the Move gizmo showing, Grid and Gizmos on, Info off; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+
+The **Scene** panel is the viewport: your scene seen through the editor's own camera, which the game never uses.
+Here you look around, click entities to select them and move them with the gizmo. Its strip of icons across the
+top sets how the view is drawn. [The Scene view](#the-scene-view) covers all of it.
+
+### Game
+
+<!-- screenshot: editor-tour/game-panel: the Game tab in front of the centre region showing the game camera's picture while playing (play outline visible); feature_test sample project with scenes/feature_test.scene.json open, play started with F5, Game tab clicked; Midnight theme, 100 % scale -->
+
+The **Game** panel shows what the player sees: the scene through the game's main camera, with that camera's own
+post-processing. It shows no editor marks, no gizmo and no grid, and you cannot select anything in it. Where the game
+draws nothing it shows black, as the finished game does.
+
+The Game panel works while you edit too, so you can check the game camera's view without playing. When no enabled
+entity has a camera component, it says **No camera shows the game: give an enabled entity a camera component**.
+
+Play does not bring the Game tab forward: click it after you press Play. While the game plays, the Game panel hands
+the game its input. The game gets the mouse while the pointer is over the picture, and the keyboard while the Game
+panel has the focus, so click inside it before you press keys. When play stops or pauses, or you move to another
+panel, the mouse pointer is the editor's again.
+
+> [!NOTE]
+> In the editor, a mouse position your scripts read is measured from the editor window's corner, not from the Game
+> panel's. It matches the finished game only when the Game panel fills the window.
+
+### Assets
+
+<!-- screenshot: editor-tour/assets: the Assets panel showing the table of the project's assets, the assets://scenes/feature_test.scene.json row selected; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+
+The **Assets** panel lists your project's assets in a table with three columns: **Path**, **Type** and **Status**.
+Each path starts with `assets://`, which stands for your project's `assets` folder: `assets://scenes/main.scene.json`
+is the file `assets/scenes/main.scene.json`. Hover over a row to see the asset's UUID.
+
+- **Filter** narrows the table to the paths that contain what you type. Letter case must match.
+- The wide field beside it takes a file to import, as a full path or one relative to `assets://`. Press Enter or
+  **Import** to copy it into the project.
+- Double-click a row, or press Enter on it, to open it. A scene opens in place of the current one, and a prefab is
+  added to the scene.
+
+Right-click a row for its menu:
+
+| Item | What it does |
+|---|---|
+| **Reimport** | imports the asset again from its source file |
+| **Open scene** | opens it (scenes only) |
+| **Instantiate** | adds an instance of the prefab to the scene (prefabs only) |
+| **Copy UUID** | copies the asset's UUID, to paste into an asset slot in the Inspector |
+| **Delete** | deletes the asset's file; **Undo** brings it back |
+
+Deleting the file of the scene you have open asks first, in a **Delete open scene** dialog: **Close and delete**
+closes the scene and deletes its file. Undo restores the file but does not reopen the scene. You cannot delete the
+open scene while the game plays.
+
+<!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+
+The table is flat: it has no folder tree and no thumbnails, and you cannot drag an asset out of it. To make folders,
+materials and scripts, use the **Assets** menu ([The menus](#the-menus)).
+
+### Console
+
+<!-- screenshot: editor-tour/console: the Console panel showing a mix of Info and Warning lines, level All levels, no category filter, Auto-scroll on; feature_test sample project with scenes/feature_test.scene.json open after one play and stop; Midnight theme, 100 % scale -->
+
+The **Console** lists the editor's and the game's log lines, newest at the bottom, each with its time, level and
+category. Messages your scripts log appear here under the category `scripting`.
+
+- The level dropdown on the left lists the lines at that level and above: **All levels**, **Debug**, **Info** (the
+  starting choice), **Warning**, **Error** or **Fatal**.
+- **Filter by category** shows only the lines of one category. Type its whole name, such as `scripting`.
+- **Auto-scroll** keeps the list at its newest line while you are at the bottom.
+- **Clear** empties the console. The count at the right says how many entries it holds.
+
+The Console's tab shows a badge with the number of warnings and errors since the last **Clear**.
+
+### Persist
+
+<!-- screenshot: editor-tour/persist: the Persist panel while paused, listing two pins (Helmet > Transform > Position and the Sun's light colour) with their before and now values; feature_test sample project with scenes/feature_test.scene.json open, play started, Helmet moved with the gizmo, pins made by Alt+click in the Inspector, then paused; Midnight theme, 100 % scale -->
+
+The **Persist** panel lists the values you have chosen to keep when play stops. While you edit, it explains how pins
+work and shows what the last Stop kept. [Keeping values with Persist](#keeping-values-with-persist) explains how to
+use it.
+
+### Project settings
+
+<!-- screenshot: editor-tour/project-settings: the Project settings panel with the Project and Window sections expanded; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+
+**Project settings** shows your project's settings, which live in its `project.json` file. The first section,
+**Project**, holds the project itself: its folder, name, version and **Startup scene**, among others. Then come one
+section per group of settings (window, time, physics, rendering, audio and the rest) and one for your scene's layer
+names.
+
+Change a value and it is saved to `project.json` at once. Most settings take effect the next time the project opens,
+as the note at the top says. **Undo** takes a change back. Hover over a row to see where it lives in `project.json`.
+A value the project cannot use keeps the old value and shows why under its row.
+
+### History
+
+<!-- screenshot: editor-tour/history: the History panel listing Start and five entries, the third one current so two are greyed as undone; feature_test sample project with scenes/feature_test.scene.json open, five edits made then Ctrl+Z pressed twice, editing; Midnight theme, 100 % scale -->
+
+**History** (closed at first: **Window > History**) lists everything you can undo, oldest first, under a **Start**
+row. Each entry names the change and who made it: **Editor** for you, or an AI agent or another client. Entries you
+have undone are shown as undone until you make a new change.
+
+Click an entry to undo or redo up to it, or click **Start** to undo everything. **Clear** forgets every entry, so
+nothing can be undone or redone after it. While the game plays, the list says **Frozen while playing** and clicks do
+nothing.
+
+### Profiler
+
+<!-- screenshot: editor-tour/profiler: the Profiler panel with its frame-time plot and the Frame, Phases, World and Scripts sections expanded; feature_test sample project with scenes/feature_test.scene.json open, playing; Midnight theme, 100 % scale -->
+
+The **Profiler** (closed at first: **Window > Profiler**) plots how long each frame takes. Its sections show the latest
+frame (**Frame**), the time each stage of the frame took (**Phases**), the number of entities and the frame's
+temporary memory (**World**), and, when scripts run, the memory your scripts allocate and how often it is collected
+(**Scripts**). Tick **Pause** to hold the plot still; the numbers stay live.
+
+The Scene panel keeps drawing behind the Game tab, so close the Scene panel when you measure your game's frame time.
+
+### AI session
+
+<!-- screenshot: editor-tour/ai-session: the AI session panel after sending "editor.state", showing the sent line and the response in the transcript; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+
+The editor can be driven by AI agents and other tools, which send it commands. The **AI session** panel (closed at
+first: **Window > AI session**) lets you send those commands yourself, and see the answers.
+
+Type a command in the field at the top and press Enter or **Send**. A command name alone works, such as
+`editor.state`, and so does a name followed by its arguments as JSON, such as `entity.create {"name":"Player"}`.
+The transcript below shows what was sent and what came back. Right-click a line and choose **Copy line** to copy it.
+The footer shows whether the editor is listening, on which port, and how many agents are connected.
+
+Every command an agent can send is listed in Learn the Source:
+[The AI control protocol](../handbook/editor/editor/guides/ai-protocol.md).
+
+### Export, Themes and Widget gallery
+
+- **Export** opens from **File > Export...**. Give it an **Output directory** (a relative one is inside the project
+  folder) and press **Export** to build a version of your game that runs without the editor. A progress bar and a
+  status line follow the export.
+- **Themes** opens from **Edit > Preferences > Themes...** and changes how the editor looks. See
+  [Make it yours](make-it-yours.md).
+- **Widget gallery** (**Window > Widget gallery**) shows every control the editor draws, in every state, in the
+  current theme. It is useful when you make or check a theme.
+
+## The Scene view
+
+### Moving the camera
+
+<!-- screenshot: editor-tour/view-axes: close-up of the top-right corner of the Scene view showing the view-axes disc with its X, Y and Z balls, pointer over the Y ball with its tooltip "Look along the Y axis"; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+
+The editor camera turns around a point in front of it. Use the mouse over the Scene view:
+
+| To | Do this |
+|---|---|
+| orbit around the point | drag with the right button (in 2D this pans instead) |
+| pan | drag with the middle button |
+| zoom in and out | turn the mouse wheel |
+| frame the selection | press F, or click **Focus (F)** at the right end of the view's strip |
+| look along an axis | click a ball of the axis disc in the top-right corner |
+
+A camera drag that starts over the picture keeps going until you let go of the button, wherever the pointer goes.
+F frames the selection, or the whole scene when nothing is selected; it works while the pointer is over the Scene
+view and you are not typing in a field. **Entity > Focus** does the same from the menu.
+
+The axis disc shows which way the world's X, Y and Z axes point. Clicking a ball turns the camera to look along that
+axis, keeping the same point in view. The disc works in the 3D view only.
+
+The camera has no keyboard movement: there is no flying with W, A, S and D.
+
+### Selecting
+
+Click an entity in the Scene view to select it. Hold Ctrl or Shift while you click to add an entity to the selection,
+or take it out. Click empty space to clear the selection. Each selected entity gets an outline in the accent colour.
+
+You can click anything that draws something (a mesh or a sprite), and cameras and lights by a small box around them.
+To select an entity that draws nothing, use the Hierarchy.
+
+### Move, rotate and scale
+
+<!-- screenshot: editor-tour/gizmo-move: close-up of the Scene view with the Helmet selected and the Move gizmo showing its three arrows and planes, pointer over the Y arrow; feature_test sample project with scenes/feature_test.scene.json open, Move tool, Global space, Snap off, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/gizmo-rotate: the same close-up with the Rotate gizmo showing its rings; Rotate tool, Global space; otherwise as editor-tour/gizmo-move -->
+<!-- screenshot: editor-tour/gizmo-scale: the same close-up with the Scale gizmo showing its handles; Scale tool, Local space; otherwise as editor-tour/gizmo-move -->
+
+The gizmo is the set of handles drawn on the selection. Drag a handle to change the selected entities. Pick the tool
+on the toolbar, or with a key while the pointer is over the Scene panel or it has the focus:
+
+| Tool | Key | What it does |
+|---|---|---|
+| **Select** | Q | no handles: clicking only selects |
+| **Move** | W | arrows and planes that move the selection (the tool at start) |
+| **Rotate** | E | rings that turn the selection |
+| **Scale** | R | handles that resize the selection |
+
+A click selects with every tool, Select included. A drag keeps its tool until you let go, even if you press another
+key meanwhile. Each drag is one step to undo.
+
+The **space** button beside the tools switches the gizmo between the world's axes (a globe, **Global space**) and the
+entity's own axes (a cube, **Local space**). With several entities selected, the gizmo sits at their centre and
+follows the world's axes. A selected entity whose parent is also selected moves with its parent.
+
+The **Gizmos** toggle in the view's strip hides the gizmo, along with the game camera's frame.
+
+### Snapping
+
+The magnet button on the toolbar turns snapping on and off; it is lit while it is on. The number joined to it is the
+step of the current tool: drag it or click it to type. Each tool keeps its own step:
+
+| Tool | Step at start | Range |
+|---|---|---|
+| Move (and Select) | 0.5 units | 0.01 to 100 |
+| Rotate | 15 degrees | 1 to 180 |
+| Scale | 0.1 | 0.01 to 10 |
+
+The step field is greyed while snapping is off. Snapping is off each time the editor starts.
+
+### The view options strip
+
+<!-- screenshot: editor-tour/view-options: close-up of the Scene panel's strip of icons, Grid and Gizmos lit, the others off, pointer over Bounds with its tooltip; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+
+The strip across the top of the Scene panel holds icons without text. Hover over one to see its name.
+
+| Icon | What it does | At start |
+|---|---|---|
+| **2D** | switches to a flat view that looks down the Z axis; in 2D, a right drag pans | off (3D) |
+| **Orthographic** | draws the 3D view without perspective; always on in 2D | off |
+| **Shading** | a menu: **Lit** draws the scene as the game lights it, **Ambient occlusion** draws only the soft shadowing in corners, in grey, to help you tune it | Lit |
+| **Grid** | the ground grid, under the scene | on |
+| **Bounds** | a box around each entity | off |
+| **Physics** | the shapes of the colliders | off |
+| **Gizmos** | the move, rotate and scale handles, and the game camera's frame with its name | on |
+| **Info** | a card of numbers in the top-left corner (frame, time, CPU and GPU time, draw calls, sprites and entities) and the point under the pointer in the bottom-left corner, with the zoom in 2D | off |
+| **Focus (F)** | frames the selection, or the whole scene | |
+
+The **Shading** icon takes the accent colour while it shows Ambient occlusion, so you can tell the view is not lit
+normally.
+
+<!-- screenshot: editor-tour/shading-menu: the Shading menu open under its icon, Lit checked; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+
+These marks belong to the editor. The Game panel, screenshots of the game and your exported game never show them.
+
+## The toolbar and the menus
+
+### The toolbar
+
+<!-- screenshot: editor-tour/toolbar: close-up of the whole toolbar while editing, Move tool chosen, Global space, Snap off, Play in the play colour, Stop and Step greyed; feature_test sample project with scenes/feature_test.scene.json open; Midnight theme, 100 % scale -->
+
+From left to right:
+
+1. **Select**, **Move**, **Rotate** and **Scale**: the gizmo's tools ([Move, rotate and scale](#move-rotate-and-scale)).
+2. The space button: global or local axes.
+3. Snap and its step ([Snapping](#snapping)).
+4. **Play**, **Stop** and **Step**, in the middle ([Play, Pause and Step](#play-pause-and-step)).
+5. **Layout**, at the right end. It opens a menu with **Reset layout**, which puts every panel back where it started.
+
+Undo and Redo are not on the toolbar: they are in the **Edit** menu and on Ctrl+Z and Ctrl+Y.
+
+### Play, Pause and Step
+
+The play controls show what the game is doing, so no text beside them repeats it.
+
+| Control | While editing | While playing | While paused |
+|---|---|---|---|
+| **Play** / **Pause** (one button) | **Play (F5)**: starts the scene, in the play colour | **Pause**: pauses the game | lit; resumes the game (F5) |
+| **Stop** (Shift+F5) | greyed | ends play and returns to your edited scene | the same |
+| **Step** | greyed | pauses the game, then runs one fixed update | runs one fixed update |
+
+The same commands are in the **Play** menu. Play is greyed while no scene is open.
+
+While the game plays or is paused, the Scene view and the Game panel are framed in the play colour.
+
+<!-- screenshot: editor-tour/playing: the whole editor window while paused, the Scene tab in front with its play outline, Pause lit on the toolbar; feature_test sample project with scenes/feature_test.scene.json open, F5 pressed then Pause clicked; Midnight theme, 100 % scale, window 1920x1080 -->
+
+### What Play and Stop do to your scene
+
+Play keeps a copy of your scene as it is, then runs it: your scripts start and the game's time moves.
+
+While the game plays, you can still select entities, move them with the gizmo and change values in the Inspector.
+Those changes go into the running game only:
+
+- The undo history is frozen. Ctrl+Z and Ctrl+Y do nothing, and the History panel says **Frozen while playing**.
+- **Save scene** and **Save scene as...** are greyed, and so are **New scene** and **Open scene...**.
+
+Stop puts the copy back. Every entity, value and change made while playing, by you or by the game, returns to how it
+was when you pressed Play. Your selection and the scene's unsaved state come back as they were too. Two kinds of
+change survive Stop:
+
+- **Changes to your project's files**, such as an imported asset or a new script. They stay on disk and become one
+  undo step named **File changes during play**.
+- **Values you pinned** with Persist. Stop applies them to the restored scene as one undo step named
+  **Persist from play** with the number of values kept.
+
+### Keeping values with Persist
+
+<!-- screenshot: editor-tour/inspector-pins: the Inspector while paused showing the Helmet, with the entity pin beside its name, a pin on each component header, a filled pin on the Position row and a change dot on the Rotation row; feature_test sample project with scenes/feature_test.scene.json open, play started, Helmet moved and rotated with the gizmo, Position pinned with Alt+click, then paused; Midnight theme, 100 % scale -->
+
+Tuning a value while the game runs is often easiest. Persist lets you keep the values you choose when play stops:
+you pin them. Pins exist only while the game plays or is paused.
+
+While playing, the Inspector shows:
+
+- **A pin beside the entity's name.** Click it to keep the whole entity. Right-click it for **Pin with children**,
+  **Unpin entity** and **Unpin everything on it**.
+- **A pin on each component's header.** Click it to keep that whole component.
+- **A change dot** on each section and row that the game or you changed since Play. Its tooltip says that Stop puts
+  back the value of before play unless it is pinned.
+
+To pin one value, hold Alt and click its row. Alt+click on one number of a vector, such as the Y of a position, pins
+that number alone. Alt+click a pinned row again to unpin it. Of a script, only its fields can be pinned. On an entity
+created during play, any pin keeps the whole entity.
+
+The Hierarchy shows two marks at the right edge of each row while playing. The pin means something on the entity is
+pinned, and the dot means it has a change you made that no pin keeps. Hover over them for what they mean.
+
+The **Persist** panel lists every pin, and its tab shows how many there are. A new pin brings the panel forward. Each
+row shows the entity, the value kept, its value when play started and now, and who changed it last. Click a row to
+select the entity and jump to the pinned value in the Inspector, which lights up for a moment. **Unpin** on a row, or
+**Unpin all**, takes pins away.
+
+After Stop, the Persist panel says how many pinned values it applied, and lists any it had to skip with the reason.
+For example, a pin on an entity destroyed during play is skipped. Pins are cleared each time you press Play.
+
+### The menus
+
+<!-- screenshot: editor-tour/menu-file: the File menu open, pointer on Save scene; feature_test sample project with scenes/feature_test.scene.json open with unsaved changes, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/menu-edit: the Edit menu open with its Preferences submenu showing; otherwise as editor-tour/menu-file -->
+<!-- screenshot: editor-tour/menu-assets: the Assets menu open; otherwise as editor-tour/menu-file -->
+<!-- screenshot: editor-tour/menu-entity: the Entity menu open with Helmet selected; otherwise as editor-tour/menu-file -->
+<!-- screenshot: editor-tour/menu-play: the Play menu open while paused (Play and Resume enabled, Pause greyed); feature_test sample project with scenes/feature_test.scene.json open, F5 pressed then Pause clicked; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/menu-window: the Window menu open, check marks beside the open panels; otherwise as editor-tour/menu-file -->
+<!-- screenshot: editor-tour/menu-help: the Help menu open showing About Conjure... and the AI protocol line; otherwise as editor-tour/menu-file -->
+
+An item that cannot be used right now is greyed. A menu whose items are all greyed has a greyed title. Items whose
+names end in "..." open a dialog first. The editor has no system file picker: dialogs that need a file or folder take
+a typed or pasted path, and check it before anything happens.
+
+| Menu | Items |
+|---|---|
+| **File** | **New project...**, **Open project...**, **Recent projects**; **New scene**, **Open scene...**, **Save scene** (Ctrl+S), **Save scene as...**, **Save project** (writes `project.json`); **Export...**; **Quit** |
+| **Edit** | **Undo** (Ctrl+Z), **Redo** (Ctrl+Y); **Create entity**, **Delete selection** (Del); **Preferences** with **Themes...** and **Code ligatures** (see [Make it yours](make-it-yours.md)) |
+| **Assets** | **Import...** (a file and the folder to copy it into), **New folder...**, **New material...**; **New script...** and **Compile scripts** (see [Your first C# script](first-csharp-script.md)) |
+| **Entity** | **Create empty** (a root entity), **Create child** (under the selected entity), **Duplicate**, **Delete** (Del); **Attach script...** and **Create prefab...** for the selected entity; **Focus** |
+| **Play** | **Play** (F5), **Pause**, **Resume**, **Step**, **Stop** (Shift+F5) |
+| **Window** | every panel, with a check mark beside the open ones: click one to open or close it; then **Reset layout** |
+| **Help** | **About Conjure...** (the version, build, GPU and AI port), then a line that names the port AI agents use, or says the AI protocol is off |
+
+**Create prefab...** saves the selected entity and its children as a prefab under `assets://`, suggesting `prefabs/`
+and the entity's name, and makes the entity the prefab's first instance. It works only while editing. **Duplicate**,
+**Create child**, **Attach script...** and **Create prefab...** act on the entity you selected last.
+
+## Undo, saving and unsaved changes
+
+### Undo and redo
+
+Ctrl+Z undoes your last change and Ctrl+Y redoes it, as **Edit > Undo** and **Edit > Redo** do. They work whichever
+panel has the focus, but not while a dialog is open and not while the game plays. A drag, in the Scene view or in an
+Inspector field, is one step. Selecting and moving the camera are not changes, so they are not undone.
+
+The [History](#history) panel shows every step and lets you jump to any of them. Opening, creating or closing a scene
+clears the history.
+
+### Saving a scene
+
+Press Ctrl+S, or choose **File > Save scene**, to save the scene to its file.
+
+A scene made with **New scene** has no file yet, so the first save opens **Save scene as**. Its **Path** is relative
+to the project's assets folder and starts as `scenes/` and the scene's name, such as `scenes/Untitled`. The editor
+adds `.scene.json` for you.
+
+1. Choose **File > New scene**.
+2. Press Ctrl+S.
+3. Change the **Path** if you like, for example to `scenes/main`.
+4. Press **Save**.
+
+<!-- screenshot: editor-tour/save-scene-as: the Save scene as dialog with Path "scenes/main" typed; a new project with a new scene made with File > New scene and one entity created, Ctrl+S pressed; Midnight theme, 100 % scale -->
+
+**File > Save scene as...** saves the scene under a new path, which becomes its file from then on.
+
+Scenes can only be saved while editing: stop the game first.
+
+### Unsaved changes
+
+The dot after the scene's name in the menu bar means the scene has changes you have not saved.
+
+The editor asks before anything throws them away: opening or creating a project, opening or creating a scene
+(the Assets panel's double-click included), **Quit**, and closing the window. The **Unsaved changes** dialog names
+the scene and what you asked for, and offers three answers:
+
+- **Save** saves the scene, then carries on. A scene without a file goes through **Save scene as** first; cancelling
+  that cancels what you asked for. If the game is playing, Save stops it first.
+- **Discard** drops the changes and carries on.
+- **Cancel** does nothing.
+
+<!-- screenshot: editor-tour/unsaved-changes: the Unsaved changes dialog asking about the scene 'scenes/feature_test.scene.json' before quitting; feature_test sample project with scenes/feature_test.scene.json open, Helmet moved, then File > Quit chosen; Midnight theme, 100 % scale -->
+
+### Where your files live
+
+Everything you save goes into your project's folder:
+
+| What | Where |
+|---|---|
+| the project's settings | `project.json` |
+| scenes | `assets/scenes/`, as `.scene.json` files |
+| prefabs | `assets/prefabs/`, as `.prefab.json` files |
+| other assets: models, textures, materials, sounds | under `assets/`, in the folders you choose |
+| C# scripts | `scripts/` |
+| the editor's panel layout for this project | `.conjure/` |
+
+A new project starts with the `assets/scenes`, `assets/prefabs` and `scripts` folders, and no scene. To have your
+scene open each time the project opens, set **Startup scene** in [Project settings](#project-settings) to its path
+under the assets folder, such as `scenes/main.scene.json`.
+
+## Moving panels
+
+<!-- screenshot: editor-tour/tab-menu: the menu of the Inspector's tab open after a right click (Close, Close others, Undock, Reset layout); feature_test sample project with scenes/feature_test.scene.json open, default layout, editing; Midnight theme, 100 % scale -->
+
+Every panel can move:
+
+- **Make a panel a tab of another.** Drag its tab by its name. The places you can drop it light up: drop it in the
+  middle of another panel to join its tabs, or on an edge to split that space.
+- **Float a panel.** Drag its tab away from every drop place and let go. It floats over the others, inside the
+  editor window. Drag it back onto a panel to dock it again.
+- **Reorder tabs.** Drag a tab along its row of tabs.
+- **Resize.** Drag the line between two regions.
+
+Tabs have no close button. Right-click a tab, or the header of a panel that is alone in its space, for its menu:
+
+| Item | What it does |
+|---|---|
+| **Close** | hides the panel |
+| **Close others** | hides the other tabs in the same place |
+| **Undock** | takes the panel out and floats it |
+| **Reset layout** | puts every panel back as it started |
+
+<!-- screenshot: editor-tour/floating-panel: the Console panel undocked and floating over the centre of the window; feature_test sample project with scenes/feature_test.scene.json open, Console's tab menu > Undock chosen, editing; Midnight theme, 100 % scale -->
+
+To bring back a panel you closed, choose it from the **Window** menu. **Window > Reset layout**, or **Reset layout**
+in the toolbar's **Layout** menu, puts every panel back where it started.
+
+The editor remembers how you arranged each project's panels, and opens the project that way next time.
+[Make it yours](make-it-yours.md) covers your layout, themes and the other ways to set up the editor.
+
+## Keyboard shortcuts
+
+| Keys | What they do | Where |
+|---|---|---|
+| Ctrl+Z | undo | anywhere, while editing |
+| Ctrl+Y | redo | anywhere, while editing |
+| Ctrl+S | save the scene | anywhere, while editing |
+| F5 | play, or resume a paused game | anywhere |
+| Shift+F5 | stop | anywhere |
+| Q, W, E, R | Select, Move, Rotate, Scale | Scene panel focused or under the pointer |
+| F | frame the selection | pointer over the Scene view |
+| F2 | rename the selected entity | Hierarchy |
+| Del | delete the selection | Hierarchy |
+| Enter | frame the entity (Hierarchy); open the asset (Assets) | Hierarchy, Assets |
+| arrow keys | move through the tree; Left and Right collapse and expand | Hierarchy |
+| Alt+click | pin or unpin a value | Inspector, while playing or paused |
+
+Shortcuts wait while a dialog is open, and Q, W, E, R and F do nothing while you are typing in a field.
+
+Next: [Your first C# script](first-csharp-script.md) puts a script on an entity and makes it move.
+<!-- doc-content:body:end -->
