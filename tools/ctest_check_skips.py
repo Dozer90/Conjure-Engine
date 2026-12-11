@@ -275,8 +275,8 @@ add_test(probe.two "cmake" "-E" "true")
 PR_TAGS_WINDOWS = {"window", "downloaded", "audio_device"}
 PR_TAGS_POSIX = PR_TAGS_WINDOWS | {"gpu"}
 
-# The tag policies of the nightly test runs (full-matrix-nightly, full-matrix-nightly-linux and linux-clang-tsan in
-# .github/workflows/nightly.yml): no label is allowed and the downloaded cases must run.
+# The tag policies of the nightly test runs (full-matrix-nightly, full-matrix-nightly-linux, linux-clang-tsan and
+# unity-build in .github/workflows/nightly.yml): no label is allowed and the downloaded cases must run.
 NIGHTLY_TAGS_WINDOWS = {"window", "audio_device"}
 NIGHTLY_TAGS_LINUX = NIGHTLY_TAGS_WINDOWS | {"gpu"}
 

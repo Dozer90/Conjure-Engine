@@ -794,7 +794,7 @@ jobs:
         run: cmake --build --preset windows-msvc-dev --parallel
       - name: Test (core areas, the modules below the editor and the editor)
         run: >
-          ctest --test-dir build/windows-msvc-dev --output-on-failure -j 4
+          ctest --test-dir build/windows-msvc-dev --output-on-failure --no-tests=error -j 4
           -L "^(core_[a-z]+|ecs|assets|scene|text|platform|rhi|renderer|engine|editor)$"
           -LE "benchmark|golden|kit_visual|downloaded|slow|process" --output-junit junit.xml
       - name: Check skips
