@@ -205,7 +205,7 @@ Every module must be testable in CI without a GPU, window, audio device or .NET 
 | Axis | Values |
 |---|---|
 | Configurations | `Debug`, `Development` (default: optimised + asserts + editor + profiling), `Distribution` (`CONJURE_DISTRIBUTION`, asserts out, editor off) |
-| Platforms | Windows 11 MSVC 14.44+, Ubuntu 24.04 GCC 13+ / Clang 16+, macOS 14 AppleClang; CMake >= 3.28, Ninja |
+| Platforms | Windows 11 MSVC 14.44+, Ubuntu 24.04 GCC 13+ / Clang 16+, macOS 14 AppleClang (not built in CI); CMake >= 3.28, Ninja |
 | Presets (`CMakePresets.json`) | configure: `windows-msvc-{debug,dev,dist,asan}`, `windows-vs` (multi-config, built and tested through `windows-vs-{debug,dev}`), `linux-gcc-{debug,dev,dist}`, `linux-clang-{debug,sanitize,tsan}`, `macos-{debug,dev,dist}`; test: one per configure preset plus the nightly `windows-msvc-debug-nightly` / `linux-gcc-debug-nightly` (exclude only `benchmark`; the default test presets also exclude `golden`, `downloaded`, `slow`, `process`). `python tools/build.py` defaults to `<platform>-debug` |
 | Options | `CONJURE_WITH_RENDERER/PHYSICS/AUDIO/SCRIPTING`, `CONJURE_BUILD_EDITOR/RUNTIME/TESTS/BENCHMARKS/SAMPLES/MANAGED`, `CONJURE_RHI_D3D12` (Windows only, default ON) and `CONJURE_RHI_VULKAN` (default OFF on Windows, ON elsewhere), `CONJURE_PLATFORM_GLFW`, `CONJURE_ENABLE_ASAN/UBSAN` and `CONJURE_ENABLE_TSAN` (`cmake/ConjureSanitizers.cmake`), `CONJURE_TEST_GOLDEN_IMAGES` (`cmake/ConjureTesting.cmake`), `CONJURE_WARNINGS_AS_ERRORS` |
 | Warnings | `/W4 /WX` on MSVC, `-Wall -Wextra -Wpedantic -Werror` elsewhere (`cmake/ConjureWarnings.cmake`); third-party targets are `SYSTEM` includes |

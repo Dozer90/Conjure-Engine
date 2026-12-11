@@ -20,14 +20,15 @@ Install the prerequisites, make the first build, run the tests, and start the ed
 | Ninja | any recent | Used by every preset except `windows-vs`. On Windows `tools/build.py` adds the Ninja and CMake bundled with Visual Studio to `PATH` when the shell has none. |
 | C++20 compiler | MSVC 19.40+ (VS 2022 17.10 or VS 2026), GCC 13+, Clang 16+ | Warnings are errors on every compiler (`cmake/ConjureWarnings.cmake`). |
 | C++ standard library | libstdc++ 10+, MSVC 19.28+, libc++ 18+ (Xcode 16+) | `core::jobs::dedicated_thread` needs `std::jthread` and `std::stop_token`; `engine/src/core/jobs/CMakeLists.txt` checks at configure time. |
-|.NET SDK | 8.0+ | Needed for scripting (`CONJURE_WITH_SCRIPTING=ON`, the default); `cmake/FindNetHost.cmake` locates `nethost.h` and `libnethost`. A machine without the host pack still configures: the root `CMakeLists.txt` turns scripting and the managed build off for that tree with a CMake warning (the configure summary shows `Scripting ... OFF`). Configure with `-DCONJURE_WITH_SCRIPTING=OFF` to make that explicit and silent. |
+|.NET SDK | 10.0.100+ (`global.json` pins it and rolls forward to the newest 10.0 feature band) | Needed for scripting (`CONJURE_WITH_SCRIPTING=ON`, the default); `cmake/FindNetHost.cmake` locates `nethost.h` and `libnethost`. A machine without the host pack still configures: the root `CMakeLists.txt` turns scripting and the managed build off for that tree with a CMake warning (the configure summary shows `Scripting ... OFF`). Configure with `-DCONJURE_WITH_SCRIPTING=OFF` to make that explicit and silent. |
 | Python | 3 | `tools/build.py`, `tools/prune_builds.py`, `tools/check_style.py`, `tools/check_docs.py`, `tools/docs.py`, `tools/download_test_assets.py`. |
 
-Platform packages, as installed by `.github/workflows/ci.yml`:
+Platform packages for a fresh machine (CI's Linux runner is a prepared Ubuntu 26.04 machine, so no CI step installs
+them):
 
-- Ubuntu 24.04: `sudo apt-get install -y ninja-build xorg-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libasound2-dev libpulse-dev`
+- Ubuntu 24.04 or later: `sudo apt-get install -y ninja-build xorg-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev libasound2-dev libpulse-dev`
   (GLFW needs the X11 and Wayland headers; `-DCONJURE_PLATFORM_GLFW=OFF` yields a null-only platform library for servers).
-- macOS 14: `brew install ninja`.
+- macOS 14: `brew install ninja` (no CI job builds or tests macOS today).
 - Windows: Visual Studio with the "Desktop development with C++" workload. `tools/build.py` finds it through
   `vswhere.exe` and imports `vcvars64.bat` itself, so PowerShell, cmd and Git Bash all work. Configure Windows
   trees only through it: a tree first configured from a shell without that environment (a bare `cmake --preset`)
@@ -131,9 +132,9 @@ chapter lists every `--conjure-*` flag, environment variable and precondition, a
   disagree (notably the two-space continuation indent), so do not reformat whole files with it.
   `.editorconfig` sets UTF-8, LF, four spaces and 120 columns, and its `[*.cs]` section holds the C# layout
   rules that CI enforces: `dotnet format --verify-no-changes managed/<project>/<project>.csproj` must pass for
-  `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts`. CI judges with the formatter of the 8.0 SDK
-  its `actions/setup-dotnet` step installs, which the step selects through a `global.json` it writes into the
-  checkout; a local `dotnet` runs the newest SDK installed, which may format differently
+  `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts`. CI judges with the formatter of the newest 10.0
+  SDK, which its `actions/setup-dotnet` step installs and the repository's `global.json` selects; a local `dotnet`
+  follows the same `global.json`, so it formats the same way once a 10.0 SDK is installed
   ([Continuous Integration](../development/continuous-integration.md#2-the-matrix)).
 
 <a id="10-running-the-editor-and-the-runtime"></a>

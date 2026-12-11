@@ -154,7 +154,8 @@ that has a set fail with `INVALID_STATE`, so a save never silently writes an emp
 ### Hot reload
 
 `reload_game_assembly`: load new -> collect fields -> destroy -> unload -> swap registries -> recreate
-(`OnCreate` again, `OnStart` not). A failed load leaves the running game untouched; a leaked load context is a
+(`OnReload` in place of `OnCreate`; no `OnDisable`/`OnDestroy` on the old instances and no `OnEnable`/`OnStart` on
+the new ones). A failed load leaves the running game untouched; a leaked load context is a
 WARN (`ASSEMBLY_LEAKED` is logged and counted, not returned). `hot_reload_controller` debounces requests and
 optionally polls the write time of the assembly and its `.pdb` (the load context reads both); a watched reload
 that fails with `ASSEMBLY_LOAD_FAILED` is retried up to three times, one debounce window apart, because the build

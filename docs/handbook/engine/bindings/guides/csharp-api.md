@@ -57,13 +57,20 @@ Types, fields, and state are described in the reference sections below.
 ## Scripts and their lifecycle
 
 A script is a class deriving from `ScriptBehaviour`. The engine instantiates it when its entity gets the
-script component (from a scene file, a prefab or `entity.AddScript<T>()`) and calls, in order, `OnCreate` (once,
-also after a hot reload), `OnStart` (once, before the first `OnFixedUpdate`, `OnUpdate` or `OnLateUpdate`), then
-per fixed step `OnFixedUpdate`, per frame `OnUpdate` and `OnLateUpdate`, and `OnDestroy` when the entity or the
-script goes away. A script created during `OnUpdate` therefore skips that frame's `OnLateUpdate`: its `OnStart`
-runs at the next fixed step or update, its first `OnLateUpdate` after that. Collision callbacks
-(`OnCollisionEnter(in Collision)`, `OnCollisionExit(in Collision)`, `OnTriggerEnter(Entity other)`,
-`OnTriggerExit(Entity other)`) deliver the contacts of the previous fixed step, one step after they happened.
+script component (from a scene file, a prefab or `entity.AddScript<T>()`) and calls, in order, `OnCreate` (once
+per entity lifetime: a hot reload runs `OnReload` instead, see [Hot reload](#hot-reload)), `OnEnable` (right
+after `OnCreate` when the entity is active, and each time it, or the ancestor that disabled it, is enabled again),
+`OnStart` (once, before the first `OnFixedUpdate`, `OnUpdate` or `OnLateUpdate`; after the first activation for
+an instance created on an inactive entity), then per fixed step `OnFixedUpdate`, per frame `OnUpdate` and
+`OnLateUpdate`, `OnDisable` when the entity or an ancestor is disabled (and before `OnDestroy` when an active
+script is destroyed), and `OnDestroy` when the entity or the script goes away. A disabled script gets no update or
+collision callback until its `OnEnable`. A script created during `OnUpdate` therefore skips that frame's
+`OnLateUpdate`: its `OnStart` runs at the next fixed step or update, its first `OnLateUpdate` after that. Collision
+callbacks (`OnCollisionEnter(in Collision)`, `OnCollisionStay(in Collision)`, `OnCollisionExit(in Collision)`,
+`OnTriggerEnter(Entity other)`, `OnTriggerExit(Entity other)`) deliver the contacts of the previous fixed step,
+one step after they happened. `OnCollisionStay` runs every fixed step a solid contact persists after
+`OnCollisionEnter`, with the current point and normal and an impulse of 0; triggers have no stay, and the engine
+converts stay contacts only while some loaded script overrides it.
 `OnCollisionExit` also arrives when the last awake body of a solid pair falls asleep, and `OnCollisionEnter` again
 when it wakes; `OnTriggerExit` of a static trigger arrives only when the body really leaves
 ([triggers](../../physics/guides/bodies-and-colliders.md#triggers)).
@@ -73,8 +80,14 @@ touching it. The handle never matches an entity created later, so a script that 
 use it to remove the right one.
 `Entity`, `Transform`, `GetComponent<T>()`, `HasComponent<T>()` and `Destroy()` are available on the base class.
 
-Public fields and `[SerializeField]` private fields are saved with the scene, shown in the inspector
-(`[Range]`, `[Tooltip]`, `[HideInInspector]`) and preserved across hot reloads; everything else resets. An enum
+Public fields and `[SerializeField]` private fields are saved with the scene, shown in the inspector and preserved
+across hot reloads; everything else resets. The inspector draws a script's section from the entry's field JSON
+alone (only the fields the entry stores while editing, every live field in play), so today it reads none of
+`[Range]`, `[Tooltip]` and `[HideInInspector]`: a `[Range]` field is a plain number field that nothing clamps, a
+`[Tooltip]` shows no tooltip, and a `[HideInInspector]` field is still listed. The attributes are stored for later
+use: while an assembly loads, the managed side writes each field's tooltip text, finite `[Range]` bounds and hidden
+flag into its metadata (`tooltip`, `min`, `max`, `hidden`) in the native script class registry, and no editor code
+reads those keys yet. An enum
 field is stored as a 32-bit integer, so an enum backed by `long` or `ulong` is not serialised (an INFO log names
 the field). JSON has no NaN or infinity: a NaN default is stored as 0 and an infinite one as the largest finite
 value of its type (an INFO log names the field), and a `[Range]` bound that is not finite leaves that side open.
@@ -319,7 +332,10 @@ using (ComponentQuery query = ComponentQuery.Begin<LocalTransform, RigidBodyData
 
 Rebuild the game assembly (`script.compile` in the editor, or `dotnet build`) and the engine reloads it: it
 collects every serialised field, destroys the instances, unloads the old assembly, loads the new one and recreates
-the instances with the saved fields (`OnCreate` runs again, `OnStart` does not). A class that vanished keeps its
+the instances with the saved fields. The old instances get neither `OnDisable` nor `OnDestroy`; each new one runs
+`OnReload` in place of `OnCreate`, and neither `OnEnable` nor `OnStart` runs again, because the instance keeps its
+place in the game. An instance whose `OnCreate` threw runs `OnCreate` again instead, then `OnStart`, and one whose
+creation was still queued at the reload runs `OnCreate` on the new assembly. A class that vanished keeps its
 field JSON and is disabled with one warning; it comes back when a later build restores it. Private state resets to
 its initialisers. Plugin assemblies share the game load context, so a leaky plugin assembly prevents unloading.
 <!-- doc-content:body:end -->
@@ -332,6 +348,10 @@ its initialisers. Plugin assemblies share the game load context, so a leaky plug
 | Member (short) | Purpose |
 |---|---|
 | `ScriptBehaviour`: `OnCreate`, `OnStart`, `OnFixedUpdate(float)`, `OnUpdate(float)`, `OnLateUpdate(float)`, `OnDestroy`, `OnCollisionEnter/Exit(in Collision)`, `OnTriggerEnter/Exit(Entity)` | the callbacks |
+| `ScriptBehaviour.OnEnable` | when the script becomes active: right after `OnCreate` when the entity is active, and each time the entity (or the ancestor that disabled it) is enabled again; not after `OnReload` |
+| `ScriptBehaviour.OnDisable` | when the entity or an ancestor is disabled, at the end of that phase, and before `OnDestroy` when an active script is destroyed; not on a hot reload |
+| `ScriptBehaviour.OnReload` | on each instance a hot reload recreated, in place of `OnCreate`, after its serialised fields were restored; `OnEnable` and `OnStart` do not run again |
+| `ScriptBehaviour.OnCollisionStay(in Collision)` | every fixed step a solid contact persists after `OnCollisionEnter` (impulse 0); not for triggers, and only while some loaded script overrides it |
 | `Entity`: `Create`, `Find`, `FindByGuid`, `FindByTag`, `FindByLayer`, `CreateMany`, `IsAlive`, `Name`, `Destroy`, `AddScript<T>`, `GetScript<T>`, component accessors, `Parent`, `Root`, `Enabled`, `Tag`, `Layer`, `Guid`, `Duplicate` | entities |
 | `Transform`: `Position`, `Rotation`, `Scale`, `Local`, `World`, `WorldMatrix`, `Forward/Right/Up`, `SetParent`, `GetChildren`, `Translate`, `Rotate`, `LookAt`, `Interpolated`; `TransformData` | transforms |
 | `Rigidbody`, `ForceMode`, `CharacterController`, `Physics`, `LayerMask`, `RaycastHit` | physics |

@@ -135,7 +135,10 @@ report what happened.
 
 The reload itself (`script_runtime::reload_game_assembly`) loads the new assembly into a fresh collectible
 context, collects every live instance's fields, destroys the instances, unloads the old context, swaps the class
-registries and recreates the instances with their fields applied (`OnCreate` runs again, `OnStart` does not).
+registries and recreates the instances with their fields applied. The old instances are destroyed without
+`OnDisable` or `OnDestroy`. Each recreated one carries `CREATE_FLAG_ALREADY_CREATED` and runs `OnReload` in place
+of `OnCreate`, with no `OnEnable` and no second `OnStart`. An instance whose `OnCreate` threw runs `OnCreate` again
+instead (and then `OnStart`), and a creation still queued at the reload runs `OnCreate` on the new assembly.
 A failed load leaves the running game untouched; a context that survives unloading is logged as
 `ASSEMBLY_LEAKED` and counted in `stats().zombieAssemblies`. A class that disappeared leaves its entries with
 `CLASS_MISSING` and their JSON intact, so adding the class back revives them.
