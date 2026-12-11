@@ -1,4 +1,5 @@
-"""The C# API reference: pages rendered from a model, its navigation, the undocumented list and the comment scan."""
+"""The C# API reference: pages rendered from a model, its navigation, the undocumented list and the comment
+scans."""
 
 import json
 import pathlib
@@ -274,6 +275,54 @@ class CommentScanTests(Fixture):
                                  ("managed/Conjure.Managed/Api/Camera.cs", 5, "a work-lane label"),
                                  ("managed/Conjure.Managed/Api/Camera.cs", 6, "internal planning metadata")])
         self.assertTrue(all("C# SDK" in line for line in docs_csharp.problems(self.root)))
+
+
+class LayoutScanTests(Fixture):
+    def layout_model(self, *summaries):
+        members = [member(f"F:Conjure.Probe.Field{index}", "field", f"Field{index}", [f"public int Field{index}"],
+                          summary) for index, summary in enumerate(summaries)]
+        self.write_model(dict(MODEL, types=MODEL["types"] + [
+            {"id": "T:Conjure.Probe", "namespace": "Conjure", "name": "Probe", "kind": "struct",
+             "declaration": ["public struct Probe"], "doc": {"summary": "A probe."}, "members": members}]))
+        return docs_csharp.load(self.root)
+
+    def test_each_layout_note_is_named_once_per_entry(self):
+        (self.root / docs_csharp.ENGINE_MODULES / "scene").mkdir(parents=True)
+        model = self.layout_model(
+            "Mirror of physics.box_collider (44 bytes). Mirror of it again (8 bytes).",
+            "A light's settings (the conjure.renderer.light_data struct, 68 bytes).",
+            "The editor identity (<c>scene.guid</c>).",
+            "The poses of two steps; mirror OF the native one.")
+        self.assertEqual(docs_csharp.layout_findings(model, self.root), [
+            ("F:Conjure.Probe.Field0", 'a "Mirror of" note'),
+            ("F:Conjure.Probe.Field0", "a byte size in parentheses"),
+            ("F:Conjure.Probe.Field1", "a byte size in parentheses"),
+            ("F:Conjure.Probe.Field1", "a dotted engine name"),
+            ("F:Conjure.Probe.Field2", "a dotted engine name"),
+            ("F:Conjure.Probe.Field3", 'a "Mirror of" note')])
+
+    def test_the_modules_come_from_the_engine_headers(self):
+        model = self.layout_model("The editor identity (scene.guid).")
+        self.assertEqual(docs_csharp.layout_findings(model, self.root), [])
+        (self.root / docs_csharp.ENGINE_MODULES / "scene").mkdir(parents=True)
+        self.assertEqual(docs_csharp.layout_findings(model, self.root),
+                         [("F:Conjure.Probe.Field0", "a dotted engine name")])
+
+    def test_api_values_limits_and_csharp_names_are_allowed(self):
+        (self.root / docs_csharp.ENGINE_MODULES / "scene").mkdir(parents=True)
+        model = self.layout_model(
+            'Marks a struct as an engine component, by its registered name (for example "conjure.scene.guid").',
+            "The asset type name, &quot;conjure.physics.collision_mesh&quot;.",
+            "Text over 1024 UTF-8 bytes is cut; two uints, 4-byte aligned.",
+            "Reads scene.Id from the scene; mirrored by a negative scale; see Conjure.Components.Name.",
+            "Saved in project.json (the rendering.defaults key).")
+        self.assertEqual(docs_csharp.layout_findings(model, self.root), [])
+
+    def test_problems_name_the_entry_and_the_fix(self):
+        self.layout_model("Mirror of the camera.")
+        self.assertIn('docs/generated/csharp_api.json: F:Conjure.Probe.Field0: a "Mirror of" note in its /// comment; '
+                      "game makers cannot use the engine's layout, so keep it in a // comment above the /// block",
+                      docs_csharp.problems(self.root))
 
 
 class RegenerationTests(Fixture):

@@ -96,6 +96,17 @@ COMMENT_RULES = (
      "a work-lane label"),
 )
 
+# What the published comments (the model's: the reference's text and the IDE's tooltips) must not hold: the engine's
+# layout, which a game maker cannot use. Engine developers keep it in a plain // comment above the /// block. A quoted
+# registered name ("conjure.scene.guid") is a value the API takes, so quoted text is not scanned.
+LAYOUT_RULES = (
+    (re.compile(r"(?i)\bmirror of\b"), "a \"Mirror of\" note"),
+    (re.compile(r"\([^()]*\b\d+[ -]bytes?\b[^()]*\)"), "a byte size in parentheses"),
+)
+# The folders of the engine's public headers name its modules, the first part of a dotted engine name (scene.guid).
+ENGINE_MODULES = pathlib.Path("engine/include/conjure")
+QUOTED = re.compile(r'"[^"\n]*"|&quot;.*?&quot;')
+
 
 def casefold_key(text: str) -> tuple[str, str]:
     return text.casefold(), text
@@ -859,9 +870,41 @@ def comment_findings(root: pathlib.Path = ROOT) -> list[tuple[str, int, str]]:
     return found
 
 
+def engine_name(root: pathlib.Path = ROOT) -> re.Pattern:
+    """A dotted engine name: conjure.<module>.<name> (conjure.renderer.light_data), or <module>.<name> for a module
+    of the engine (scene.guid). A C# name such as scene.Id starts its member with a capital and is not one."""
+    folder = root / ENGINE_MODULES
+    modules = sorted(path.name for path in folder.iterdir() if path.is_dir()) if folder.is_dir() else []
+    first = "|".join([r"conjure\.[a-z]\w*"] + [re.escape(module) for module in modules])
+    return re.compile(r"(?<![\w.])(?:" + first + r")\.[a-z]\w*")
+
+
+def texts(value) -> list[str]:
+    """Every string in a model doc value: a fragment, or the fragments of a parameter or exception table."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    return [text for item in value for text in texts(item)] if isinstance(value, list) else []
+
+
+def layout_findings(model: Model, root: pathlib.Path = ROOT) -> list[tuple[str, str]]:
+    """Every published comment that names the engine's layout, as (id, what): a "Mirror of" note, a byte size in
+    parentheses, or a dotted engine name outside quotes."""
+    rules = LAYOUT_RULES + ((engine_name(root), "a dotted engine name"),)
+    found = []
+    for entry in model.types.values():
+        for item in [entry] + entry["members"]:
+            for text in texts(item.get("doc") or {}):
+                prose = QUOTED.sub("", re.sub(r"<[^>]*>", "", text))
+                found += [(item["id"], what) for pattern, what in rules
+                          if pattern.search(prose) and (item["id"], what) not in found]
+    return found
+
+
 def problems(root: pathlib.Path = ROOT) -> list[str]:
-    """What check_docs reports for the reference: comment-policy findings, and undocumented types or members the
-    undocumented list does not hold."""
+    """What check_docs reports for the reference: comment-policy findings, published comments that name the engine's
+    layout, and undocumented types or members the undocumented list does not hold."""
     result = [f"{path}:{line}: {what} in a /// comment of the C# SDK (game makers read these in the reference and "
               "their IDE)" for path, line, what in comment_findings(root)]
     try:
@@ -872,6 +915,9 @@ def problems(root: pathlib.Path = ROOT) -> list[str]:
         if (root / SDK_SOURCES).is_dir():
             result.append(f"{MODEL.as_posix()}: missing; run python tools/docs.py csharp")
         return result
+    result += [f"{MODEL.as_posix()}: {reference}: {what} in its /// comment; game makers cannot use the engine's "
+               "layout, so keep it in a // comment above the /// block"
+               for reference, what in layout_findings(model, root)]
     allowed = set(read_list(root / UNDOCUMENTED))
     for reference in undocumented(model):
         if reference not in allowed:

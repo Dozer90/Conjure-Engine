@@ -188,7 +188,10 @@ kinds/syntax, and unfinished marker words. Published pages describe current beha
 Internal planning provenance, authoring instructions, rollout labels, and reference identifiers are excluded.
 Regeneration cleans source-comment citations, and the checker rejects remaining provenance before publication.
 It holds the `///` comments of the shipped C# SDK to the same policy, and also fails a ticket number, a commit hash,
-a work-lane label, "the owner" or a `build/` path in them. A type or member of the C# API reference without a
+a work-lane label, "the owner" or a `build/` path in them. A published comment (one the reference shows) also
+fails on the engine's layout: a "Mirror of" note, a byte size in parentheses, or a dotted engine name outside
+quotes, such as `conjure.renderer.light_data` or `scene.guid`. Such notes belong in a plain `//` comment above the
+`///` block. A type or member of the C# API reference without a
 `/// <summary>` fails the check unless `docs/generated/csharp_api_undocumented.txt` names it; that list only
 shrinks.
 

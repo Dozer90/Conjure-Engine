@@ -51,7 +51,9 @@ turning a cited page into a redirect stub, or renaming a preset or CI job turns 
 - The C# API reference (`docs/api/csharp/`) is generated from the built C# SDK (`tools/docs_csharp.py`), so its
   comments land on Create pages and the rule above holds for them too. `check_docs.py` also scans every `///`
   comment of `managed/Conjure.Managed` against the publication policy and fails a ticket number, a commit hash, a
-  work-lane label, "the owner" or a `build/` path; and it fails a type or member of the reference without a
+  work-lane label, "the owner" or a `build/` path. A published comment (the model's) also fails on the engine's
+  layout: a "Mirror of" note, a byte size in parentheses, or a dotted engine name outside quotes
+  (`conjure.renderer.light_data`, `scene.guid`). And it fails a type or member of the reference without a
   `/// <summary>` that `docs/generated/csharp_api_undocumented.txt` does not list. That list only shrinks.
 - Every public header already has a generated header page in Learn the Source. A C++ guide names each header it
   covers by include path in a code span, e.g. `conjure/core/result.h`: `regenerate` builds the guide's `#include`
@@ -213,6 +215,8 @@ only inside a reference page's regions (`purpose` on the reference's home and na
 page); improve a description in its `///` comment instead, where the IDE's tooltip shows it too. Write each comment
 for game makers: what the member does and when to use it, in the terms of scripts and the editor. Name types and
 members as C# writes them (`Camera.FieldOfView`); the reference links every name it knows, `<see cref>` included.
+The engine's side of a type (the C++ struct it mirrors, its size, why a field is padding) goes in a plain `//`
+comment above the `///` block, where engine developers read it and the reference does not show it.
 
 ## Template: C++ guide
 
