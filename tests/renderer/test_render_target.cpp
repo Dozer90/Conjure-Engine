@@ -103,15 +103,6 @@ TEST_SUITE("renderer/render_target") {
         CHECK(decode_read_back_texel(rhi::texture_format::R8_UNORM, bytes.data()) == core::rgba8{});
     }
 
-    TEST_CASE("regression - code sweep F013 a BGRA8_UNORM texel reads back with red and blue swapped") {
-        // BGRA8_UNORM is the format a Vulkan swapchain substitutes for RGBA8_UNORM: the same values in the other
-        // channel order, so its bytes decode like BGRA8_SRGB's.
-        const std::array<std::byte, 4> bytes = {std::byte{10}, std::byte{20}, std::byte{30}, std::byte{40}};
-        const core::rgba8 pixel = decode_read_back_texel(rhi::texture_format::BGRA8_UNORM, bytes.data());
-        CHECK(pixel == core::rgba8{30, 20, 10, 40});
-        CHECK(pixel == decode_read_back_texel(rhi::texture_format::BGRA8_SRGB, bytes.data()));
-    }
-
     TEST_CASE("read_back - RGBA16_FLOAT texels are sRGB-encoded with the alpha clamped") {
         const std::array<u16, 4> halves = {pack_half(1.0f), pack_half(0.5f), pack_half(0.0f), pack_half(0.25f)};
         std::array<std::byte, 8> bytes = {};

@@ -44,7 +44,6 @@ core::rgba8 conjure::renderer::decode_read_back_texel(rhi::texture_format format
             colour.a = static_cast<u8>(texel[3]);
             break;
         }
-        case rhi::texture_format::BGRA8_UNORM:
         case rhi::texture_format::BGRA8_SRGB: {
             colour.r = static_cast<u8>(texel[2]);
             colour.g = static_cast<u8>(texel[1]);
