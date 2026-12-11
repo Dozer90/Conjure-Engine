@@ -4,8 +4,9 @@ using Conjure.Interop;
 
 namespace Conjure;
 
+// Mirrors conjure_spawn_flags.
 /// <summary>
-/// What Entity.Spawn makes (conjure_spawn_flags).
+/// What Entity.Spawn makes.
 /// </summary>
 [Flags]
 public enum SpawnOptions : uint

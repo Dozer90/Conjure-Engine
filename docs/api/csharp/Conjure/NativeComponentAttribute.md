@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Inheritance | [`Attribute`](https://learn.microsoft.com/dotnet/api/system.attribute) → `NativeComponentAttribute` |
 
-<p>Marks a blittable struct as the mirror of a registered native component (by its registered name, e.g. "<code>conjure.scene.local_transform</code>"). Its layout hash must match the native component's.</p>
+<p>Marks a blittable struct as the C# form of an engine component, named by its registered name (for example "<code>conjure.scene.local_transform</code>"). The struct's layout hash must match the engine component's.</p>
 
 ## Syntax
 

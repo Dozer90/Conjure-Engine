@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>An RGBA colour with float channels (the COLOR field kind; 16 bytes).</p>
+<p>An RGBA colour with float channels (the COLOR field kind).</p>
 
 ## Syntax
 

@@ -4,10 +4,10 @@ using Conjure.Runtime;
 
 namespace Conjure.Components;
 
-// Mirrors core::string_id (the STRING_ID reflection kind).
+// Mirrors core::string_id (the STRING_ID reflection kind); 8 bytes.
 /// <summary>
-/// A name as the engine stores it: the FNV-1a 64 hash of the name, 8 bytes. The
-/// interned text lives on the native side; managed code compares hashes and builds ids from strings with Of.
+/// A name as the engine stores it: the FNV-1a 64 hash of the name. The engine keeps the text; scripts compare hashes
+/// and build ids from strings with Of.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct StringId : IEquatable<StringId>

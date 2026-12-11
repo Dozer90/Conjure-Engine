@@ -8,7 +8,7 @@ namespace Conjure;
 
 /// <summary>
 /// The rigid body facade of an entity: velocities, forces and kinematic moves through the physics_* entries, which need
-/// a physics.rigid_body on the entity (ConjureNativeException(ComponentMissing) otherwise; Data goes through
+/// a RigidBodyData on the entity (ConjureNativeException(ComponentMissing) otherwise; Data goes through
 /// Entity.GetComponent / SetComponent and throws InvalidOperationException instead) and a physics world
 /// (NotSupportedException when physics is off). A request the entity's kind of body cannot take is an ArgumentException
 /// (native WRONG_BODY_KIND): a force or torque on a body that is not dynamic, a velocity on a static body,
@@ -218,8 +218,9 @@ public readonly struct Rigidbody
     private bool Defer<TState>(TState state, Action<TState> write) => ReservedWrites.TryDefer(Entity, state, write);
 }
 
+// Mirrors conjure_force_mode.
 /// <summary>
-/// How Rigidbody.AddForce, AddForceAtPosition and AddTorque apply their vector (conjure_force_mode): Force
+/// How Rigidbody.AddForce, AddForceAtPosition and AddTorque apply their vector: Force
 /// and Acceleration act over the next fixed step, Impulse and VelocityChange at once. The effect of Force and
 /// Impulse depends on the body's mass; Acceleration and VelocityChange ignore it and need an explicit
 /// rigid_body mass. AddTorque takes Force and Impulse only.

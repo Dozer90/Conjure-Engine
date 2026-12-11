@@ -69,9 +69,10 @@ public enum CharacterFlags : byte
     ApplyGravity = 1 << 2,
 }
 
+// 52 bytes.
 /// <summary>
-/// Mirror of physics.rigid_body (52 bytes). LinearVelocity, AngularVelocity and IsSleeping are runtime
-/// fields the step writes back; Rigidbody is the facade for changing them.
+/// A rigid body: how the entity moves (MotionType), its mass, damping, gravity factor and speed limit. LinearVelocity,
+/// AngularVelocity and IsSleeping are written back by every physics step; change them through the Rigidbody facade.
 /// </summary>
 [NativeComponent("conjure.physics.rigid_body")]
 [StructLayout(LayoutKind.Sequential)]
@@ -93,7 +94,7 @@ public struct RigidBodyData : IComponent
     public byte Pad2;
 
     /// <summary>
-    /// The native defaults: a dynamic 1 kg body that may sleep.
+    /// The engine's defaults: a dynamic 1 kg body that may sleep.
     /// </summary>
     public static RigidBodyData Default => new RigidBodyData
     {
@@ -107,8 +108,10 @@ public struct RigidBodyData : IComponent
     };
 }
 
+// 44 bytes.
 /// <summary>
-/// Mirror of physics.box_collider (44 bytes).
+/// A box collider: HalfExtents are its half-sizes in metres, placed at Offset and turned by Rotation in the entity's
+/// space. IsTrigger makes it a trigger volume, which other bodies pass through.
 /// </summary>
 [NativeComponent("conjure.physics.box_collider")]
 [StructLayout(LayoutKind.Sequential)]
@@ -129,8 +132,10 @@ public struct BoxColliderData : IComponent
     };
 }
 
+// 20 bytes.
 /// <summary>
-/// Mirror of physics.sphere_collider (20 bytes).
+/// A sphere collider of Radius metres, centred at Offset in the entity's space. IsTrigger makes it a trigger volume,
+/// which other bodies pass through.
 /// </summary>
 [NativeComponent("conjure.physics.sphere_collider")]
 [StructLayout(LayoutKind.Sequential)]
@@ -146,8 +151,11 @@ public struct SphereColliderData : IComponent
     public static SphereColliderData Default => new SphereColliderData { Radius = 0.5f };
 }
 
+// 40 bytes.
 /// <summary>
-/// Mirror of physics.capsule_collider (40 bytes).
+/// A capsule collider along the entity's Y axis: Radius and HalfHeight (metres) make a total height of 2 * (HalfHeight
+/// + Radius), placed at Offset and turned by Rotation. IsTrigger makes it a trigger volume, which other bodies pass
+/// through.
 /// </summary>
 [NativeComponent("conjure.physics.capsule_collider")]
 [StructLayout(LayoutKind.Sequential)]
@@ -170,8 +178,11 @@ public struct CapsuleColliderData : IComponent
     };
 }
 
+// 64 bytes.
 /// <summary>
-/// Mirror of physics.convex_collider (64 bytes).
+/// A convex collider: the convex hull of Mesh, a collision mesh asset, placed at Offset and turned by Rotation;
+/// ConvexRadius (metres) rounds the hull's corners. IsTrigger makes it a trigger volume, which other bodies pass
+/// through.
 /// </summary>
 [NativeComponent("conjure.physics.convex_collider")]
 [StructLayout(LayoutKind.Sequential)]
@@ -194,8 +205,10 @@ public struct ConvexColliderData : IComponent
     };
 }
 
+// 32 bytes.
 /// <summary>
-/// Mirror of physics.mesh_collider (32 bytes).
+/// A mesh collider: the triangles of Mesh, a collision mesh asset. Only static and kinematic bodies use it. IsTrigger
+/// makes it a trigger volume, which other bodies pass through.
 /// </summary>
 [NativeComponent("conjure.physics.mesh_collider")]
 [StructLayout(LayoutKind.Sequential)]
@@ -209,8 +222,10 @@ public struct MeshColliderData : IComponent
     public uint Pad3;
 }
 
+// 8 bytes.
 /// <summary>
-/// Mirror of physics.physics_material (8 bytes).
+/// Surface properties for the entity's colliders: Friction and Restitution (bounciness). Two touching bodies combine
+/// them as sqrt(f1 * f2) for friction and max(r1, r2) for restitution.
 /// </summary>
 [NativeComponent("conjure.physics.physics_material")]
 [StructLayout(LayoutKind.Sequential)]
@@ -222,8 +237,10 @@ public struct PhysicsMaterialData : IComponent
     public static PhysicsMaterialData Default => new PhysicsMaterialData { Friction = 0.5f };
 }
 
+// 68 bytes.
 /// <summary>
-/// Mirror of physics.character_controller (68 bytes): the capsule and the step's ground report.
+/// A character controller: the capsule a character moves as, with its slope and step limits, and the ground report of
+/// the last physics step. The CharacterController facade moves it.
 /// </summary>
 [NativeComponent("conjure.physics.character_controller")]
 [StructLayout(LayoutKind.Sequential)]

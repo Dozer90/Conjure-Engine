@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>The anti-aliasing settings (the <code>conjure.renderer.anti_aliasing_settings</code> struct, 12 bytes): the anti-aliasing of every view the renderer draws, <code><a href="Rendering.html#property-antialiasing">Rendering.AntiAliasing</a></code>'s value and the anti-aliasing group of <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code>. MSAA and the post filter are independent: either, both or neither can be on. Pad0 to <code><a href="AntiAliasingSettings.html#field-pad2">Pad2</a></code> are native padding: leave them 0. A value built without .Default has a sample count of 0, which <code><a href="Rendering.html#property-antialiasing">Rendering.AntiAliasing</a></code> refuses; start from <code><a href="AntiAliasingSettings.html#property-default">Default</a></code>.</p>
+<p>The anti-aliasing settings: the anti-aliasing of every view the renderer draws, <code><a href="Rendering.html#property-antialiasing">Rendering.AntiAliasing</a></code>'s value and the anti-aliasing group of <code><a href="../Conjure.Components/RenderSettingsData.html">RenderSettingsData</a></code>. MSAA and the post filter are independent: either, both or neither can be on. Pad0 to <code><a href="AntiAliasingSettings.html#field-pad2">Pad2</a></code> are padding: leave them 0. A value built without .Default has a sample count of 0, which <code><a href="Rendering.html#property-antialiasing">Rendering.AntiAliasing</a></code> refuses; start from <code><a href="AntiAliasingSettings.html#property-default">Default</a></code>.</p>
 
 ## Syntax
 
@@ -43,6 +43,6 @@ public struct AntiAliasingSettings
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="AntiAliasingSettings.html">AntiAliasingSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: one sample (MSAA off), no post filter, a sub-pixel amount of 0.75.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="AntiAliasingSettings.html">AntiAliasingSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: one sample (MSAA off), no post filter, a sub-pixel amount of 0.75.</p></td></tr>
 </tbody>
 </table>

@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A camera's projection (the <code>conjure.renderer.camera_data</code> struct, 20 bytes). The vertical field of view (radians) applies to a perspective camera, <code><a href="CameraData.html#field-orthographicheight">OrthographicHeight</a></code> (metres visible vertically) to an orthographic one; the planes are metres along the forward axis.</p>
+<p>A camera's projection. The vertical field of view (radians) applies to a perspective camera, <code><a href="CameraData.html#field-orthographicheight">OrthographicHeight</a></code> (metres visible vertically) to an orthographic one; the planes are metres along the forward axis.</p>
 
 ## Syntax
 
@@ -42,6 +42,6 @@ public struct CameraData
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="CameraData.html">CameraData</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="CameraData.html">CameraData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m.</p></td></tr>
 </tbody>
 </table>

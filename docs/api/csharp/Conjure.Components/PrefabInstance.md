@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>scene.prefab_instance</code>: on an instance root, the prefab it came from (24 bytes).</p>
+<p>On the root of a prefab instance: the prefab asset it was made from.</p>
 
 ## Syntax
 

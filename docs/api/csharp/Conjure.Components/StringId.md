@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>A name as the engine stores it: the FNV-1a 64 hash of the name, 8 bytes. The interned text lives on the native side; managed code compares hashes and builds ids from strings with <code><a href="StringId.html#function-of">Of</a></code>.</p>
+<p>A name as the engine stores it: the FNV-1a 64 hash of the name. The engine keeps the text; scripts compare hashes and build ids from strings with <code><a href="StringId.html#function-of">Of</a></code>.</p>
 
 ## Syntax
 

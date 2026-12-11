@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>physics.physics_material</code> (8 bytes).</p>
+<p>Surface properties for the entity's colliders: Friction and <code><a href="PhysicsMaterialData.html#field-restitution">Restitution</a></code> (bounciness). Two touching bodies combine them as sqrt(f1 * f2) for friction and max(r1, r2) for restitution.</p>
 
 ## Syntax
 

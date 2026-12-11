@@ -21,7 +21,7 @@ public enum AttenuationModel : byte
 
 // Mirrors audio::audio_playback_request.
 /// <summary>
-/// A playback command a script gives an audio source: Play, Stop, Pause or Resume. The engine.audio_sync system
+/// A playback command a script gives an audio source: Play, Stop, Pause or Resume. The engine's audio sync system
 /// carries it out and resets it to None.
 /// </summary>
 public enum AudioPlaybackRequest : byte
@@ -33,10 +33,10 @@ public enum AudioPlaybackRequest : byte
     Resume,
 }
 
-// Mirrors core::slot_key.
+// Mirrors core::slot_key; 8 bytes.
 /// <summary>
 /// A key into one of the engine's slot tables: the slot's index and the generation the slot had when the key was
-/// issued, so a key to a reused slot is told apart (8 bytes). The all-zero key is null.
+/// issued, so a key to a reused slot is told apart. The all-zero key is null.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct SlotKey
@@ -45,10 +45,10 @@ public struct SlotKey
     public uint Generation;
 }
 
-// Mirrors audio::voice_id.
+// Mirrors audio::voice_id; 8 bytes.
 /// <summary>
-/// The id of a voice, one sound the engine is playing: its key in the engine's voice table (8 bytes). The engine
-/// rejects a stale id.
+/// The id of a voice, one sound the engine is playing: its key in the engine's voice table. The engine rejects a stale
+/// id.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct VoiceId
@@ -56,9 +56,9 @@ public struct VoiceId
     public SlotKey Key;
 }
 
-// Mirrors audio::source_handle.
+// Mirrors audio::source_handle; 16 bytes.
 /// <summary>
-/// The link between an audio source and its voice, owned by the engine (16 bytes).
+/// The link between an audio source and its voice, owned by the engine.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct SourceHandle
@@ -71,9 +71,11 @@ public struct SourceHandle
     public byte Pad2;
 }
 
+// 88 bytes.
 /// <summary>
-/// Mirror of audio.audio_source (88 bytes). PlaybackRequest, IsPlaying and Handle are runtime fields: write
-/// PlaybackRequest through AudioSource, read IsPlaying (one frame old), leave Handle alone.
+/// An audio source: the Clip it plays and how (volume, pitch, looping, spatial sound and its distance attenuation).
+/// PlaybackRequest, IsPlaying and Handle are runtime fields: write PlaybackRequest through AudioSource, read IsPlaying
+/// (one frame old), leave Handle alone.
 /// </summary>
 [NativeComponent("conjure.audio.audio_source")]
 [StructLayout(LayoutKind.Sequential)]
@@ -101,7 +103,7 @@ public struct AudioSourceData : IComponent
     public SourceHandle Handle;
 
     /// <summary>
-    /// The native defaults: full volume, spatial, plays on start, inverse attenuation over 1..100 m.
+    /// The engine's defaults: full volume, spatial, plays on start, inverse attenuation over 1..100 m.
     /// </summary>
     public static AudioSourceData Default => new AudioSourceData
     {
@@ -116,8 +118,10 @@ public struct AudioSourceData : IComponent
     };
 }
 
+// 8 bytes.
 /// <summary>
-/// Mirror of audio.audio_listener (8 bytes).
+/// An audio listener: the game's sound is heard from its entity. Gain is 0..2. When several listeners are Active, the
+/// first one the engine finds is used.
 /// </summary>
 [NativeComponent("conjure.audio.audio_listener")]
 [StructLayout(LayoutKind.Sequential)]

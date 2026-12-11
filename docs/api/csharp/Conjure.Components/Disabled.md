@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of the scene.disabled tag: the entity is switched off.</p>
+<p>A tag that switches the entity off: neither it nor any entity below it is active. <code><a href="../Conjure/Entity.html#property-enabled">Entity.Enabled</a></code> adds and removes it.</p>
 
 ## Syntax
 

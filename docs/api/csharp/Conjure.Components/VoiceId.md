@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>The id of a voice, one sound the engine is playing: its key in the engine's voice table (8 bytes). The engine rejects a stale id.</p>
+<p>The id of a voice, one sound the engine is playing: its key in the engine's voice table. The engine rejects a stale id.</p>
 
 ## Syntax
 

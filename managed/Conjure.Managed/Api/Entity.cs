@@ -56,7 +56,7 @@ public readonly partial struct Entity : IEquatable<Entity>
 
     /// <summary>
     /// The name given at creation (Entity.Create), by the scene or by this setter; "" when none and for a dead
-    /// entity. Setting it renames the entity (scene.name; "" or null clears it) and throws
+    /// entity. Setting it renames the entity (the Name component; "" or null clears it) and throws
     /// EntityNotAliveException for a dead entity. On an entity Create reserved in the current ComponentQuery scope
     /// the rename is recorded: the getter answers "" until the scope closes and the entity is created named.
     /// </summary>

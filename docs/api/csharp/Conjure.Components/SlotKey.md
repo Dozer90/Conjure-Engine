@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A key into one of the engine's slot tables: the slot's index and the generation the slot had when the key was issued, so a key to a reused slot is told apart (8 bytes). The all-zero key is <code>null</code>.</p>
+<p>A key into one of the engine's slot tables: the slot's index and the generation the slot had when the key was issued, so a key to a reused slot is told apart. The all-zero key is <code>null</code>.</p>
 
 ## Syntax
 

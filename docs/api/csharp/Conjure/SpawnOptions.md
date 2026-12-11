@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>What <code><a href="Entity.html#function-spawn">Entity.Spawn</a></code> makes (<code>conjure_spawn_flags</code>).</p>
+<p>What <code><a href="Entity.html#function-spawn">Entity.Spawn</a></code> makes.</p>
 
 ## Syntax
 

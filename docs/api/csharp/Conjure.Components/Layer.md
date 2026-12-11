@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of scene.layer: the layer index 0..31 (1 byte).</p>
+<p>The entity's layer, 0..31: a grouping index for scripts and the editor. It does not decide what a camera draws; layer masks do (<code><a href="CameraSettings.html#field-layermask">CameraSettings.LayerMask</a></code>).</p>
 
 ## Syntax
 

@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A light's settings (the <code>conjure.renderer.light_data</code> struct, 68 bytes). Position is ignored: the extraction places the light at its entity's world position. Direction is in the entity's local space; the extraction rotates it by the entity's world transform. Intensity is lux for Directional and candela for Point and Spot; <code><a href="../Conjure/RangeAttribute.html">Range</a></code> is metres; the cone angles are radians; <code><a href="LightData.html#field-sourceradius">SourceRadius</a></code> (metres, an angular radius for Directional) widens PCSS penumbrae; <code><a href="LightData.html#field-shadowresolution">ShadowResolution</a></code> requests an atlas tile of 256, 512 or 1024 texels. Pad0 is the native runtime entityId: unreflected, set only in the extraction's copy and never saved; leave it 0.</p>
+<p>A light's settings. Position is ignored: the engine places the light at its entity's world position. Direction is in the entity's local space; the engine rotates it by the entity's world transform. Intensity is lux for Directional and candela for Point and Spot; <code><a href="../Conjure/RangeAttribute.html">Range</a></code> is metres; the cone angles are radians; <code><a href="LightData.html#field-sourceradius">SourceRadius</a></code> (metres, an angular radius for Directional) widens PCSS penumbrae; <code><a href="LightData.html#field-shadowresolution">ShadowResolution</a></code> requests an atlas tile of 256, 512 or 1024 texels. Pad0 is reserved for the engine and never saved: leave it 0.</p>
 
 ## Syntax
 
@@ -50,6 +50,6 @@ public struct LightData
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="LightData.html">LightData</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source 0.05 m, no shadows, the default filter, a 512 tile.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="LightData.html">LightData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source 0.05 m, no shadows, the default filter, a 512 tile.</p></td></tr>
 </tbody>
 </table>

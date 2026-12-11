@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>An entity inside a component mirror, as the engine lays it out: two u32 (index, generation) at 4-byte alignment. Entity itself packs the same bits into one ulong, whose 8-byte alignment would move the fields that follow it in scene.parent and <code>physics.character_controller</code>; mirrors use this handle and convert at the boundary.</p>
+<p>An entity reference inside a component struct: the entity's index and generation as two uints, 4-byte aligned. Entity packs the same bits into one ulong, whose 8-byte alignment would move the fields after it in <code><a href="Parent.html">Parent</a></code> and <code><a href="CharacterControllerData.html">CharacterControllerData</a></code>, so component structs hold this handle and convert at the boundary.</p>
 
 ## Syntax
 

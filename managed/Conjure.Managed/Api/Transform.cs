@@ -124,7 +124,7 @@ public readonly struct Transform
     }
 
     /// <summary>
-    /// The propagated world matrix (scene.world_transform).
+    /// The world matrix (WorldTransform): the local transform combined with those of all the parents.
     /// </summary>
     public unsafe Matrix4x4 WorldMatrix
     {
@@ -139,7 +139,7 @@ public readonly struct Transform
     }
 
     /// <summary>
-    /// The pose physics interpolated for this frame (scene.interpolated_transform); throws
+    /// The pose physics interpolated for this frame (InterpolatedTransform); throws
     /// ConjureNativeException(ComponentMissing) for an entity physics does not drive.
     /// </summary>
     public unsafe TransformData Interpolated
@@ -334,10 +334,10 @@ public readonly struct Transform
     }
 }
 
+// Mirrors conjure_transform, the pose as the engine stores it; 40 bytes.
 /// <summary>
-/// A pose as the native side stores it (conjure_transform, 40 bytes): position, rotation as x,y,z,w, scale.
-/// Transform.Local, World and Interpolated, Rigidbody.MoveKinematic and Teleport, and Prefab.Instantiate take
-/// and return it.
+/// A pose: position, rotation as x,y,z,w, scale. Transform.Local, World and Interpolated, Rigidbody.MoveKinematic and
+/// Teleport, and Prefab.Instantiate take and return it.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct TransformData

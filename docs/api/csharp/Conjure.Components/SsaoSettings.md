@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>Ground-truth ambient occlusion (the <code>conjure.renderer.ssao_settings</code> struct, 16 bytes). Radius is metres (0.05..10); <code><a href="SsaoSettings.html#field-intensity">Intensity</a></code> is the exponent on visibility (0..8); <code><a href="SsaoSettings.html#field-thickness">Thickness</a></code> is the horizon search's thickness heuristic (0..1). Pad0 to <code><a href="SsaoSettings.html#field-pad2">Pad2</a></code> are native padding: leave them 0.</p>
+<p>Ground-truth ambient occlusion. Radius is metres (0.05..10); <code><a href="SsaoSettings.html#field-intensity">Intensity</a></code> is the exponent on visibility (0..8); <code><a href="SsaoSettings.html#field-thickness">Thickness</a></code> is the horizon search's thickness heuristic (0..1). Pad0 to <code><a href="SsaoSettings.html#field-pad2">Pad2</a></code> are padding: leave them 0.</p>
 
 ## Syntax
 
@@ -44,6 +44,6 @@ public struct SsaoSettings
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="SsaoSettings.html">SsaoSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: on, radius 1 m, intensity 1, thickness 0.5.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="SsaoSettings.html">SsaoSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: on, radius 1 m, intensity 1, thickness 0.5.</p></td></tr>
 </tbody>
 </table>

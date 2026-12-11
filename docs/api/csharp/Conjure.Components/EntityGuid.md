@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of scene.guid: the editor identity (16 bytes).</p>
+<p>The entity's editor identity: an id saved with the scene, so it stays the same from one load to the next, unlike the <code><a href="../Conjure/Entity.html">Entity</a></code> id. <code><a href="../Conjure/Entity.html#property-guid">Entity.Guid</a></code> reads it.</p>
 
 ## Syntax
 

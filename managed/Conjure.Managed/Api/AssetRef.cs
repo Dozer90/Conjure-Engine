@@ -12,12 +12,12 @@ public interface IAssetRef
     UuidData Id { get; }
 }
 
-// The ASSET_REF mirror of assets::asset_ref.
+// The ASSET_REF mirror of assets::asset_ref; 24 bytes (the id, then the bound slot pointer).
 /// <summary>
-/// A reference to an asset of type T by id: the ASSET field kind of scripts, 24 bytes (the id followed by the bound
-/// slot pointer, which the engine fills when a component carrying the reference lands). T is an IAssetType tag; any
-/// other T leaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the
-/// scripts until Release or the next scene unload.
+/// A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded
+/// asset, which the engine fills in when a component carrying the reference lands. T is an IAssetType tag; any other T
+/// leaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the scripts until
+/// Release or the next scene unload.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>

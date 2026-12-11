@@ -6,7 +6,7 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The audio source facade of an entity: playback commands land in audio.audio_source.playbackRequest and the engine's
+/// The audio source facade of an entity: playback commands land in AudioSourceData.PlaybackRequest and the engine's
 /// audio sync system applies them at the end of the frame; IsPlaying is what the engine wrote back last frame and never
 /// throws. Volume, Pitch and Loop edit the component through component_get / component_set (InvalidOperationException
 /// without one, EntityNotAliveException for a dead entity): one component_get and one component_set each, with no asset

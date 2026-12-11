@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>The camera layer of the rendering settings (the <code>conjure.renderer.post_process</code> component, 56 bytes), read only on an entity that carries <code><a href="CameraSettings.html">CameraSettings</a></code>. Each set override flag replaces that whole group for the camera's view. Shadows are shared by every view and cannot be overridden here. Pad0 and <code><a href="PostProcessData.html#field-pad1">Pad1</a></code> are native padding: leave them 0.</p>
+<p>The camera layer of the rendering settings, read only on an entity that carries <code><a href="CameraSettings.html">CameraSettings</a></code>. Each set override flag replaces that whole group for the camera's view. Shadows are shared by every view and cannot be overridden here. Pad0 and <code><a href="PostProcessData.html#field-pad1">Pad1</a></code> are padding: leave them 0.</p>
 
 ## Syntax
 
@@ -44,6 +44,6 @@ public struct PostProcessData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="PostProcessData.html">PostProcessData</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: no override, both groups at their <code><a href="PostProcessData.html#property-default">Default</a></code>.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="PostProcessData.html">PostProcessData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: no override, both groups at their <code><a href="PostProcessData.html#property-default">Default</a></code>.</p></td></tr>
 </tbody>
 </table>

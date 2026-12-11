@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of the <code>scene.transform_dirty</code> tag: set by structural changes, cleared by propagation.</p>
+<p>A tag the engine sets after structural changes and clears when it recomputes world matrices.</p>
 
 ## Syntax
 

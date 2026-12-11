@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of renderer.sprite (72 bytes): a textured quad of <code><a href="Sprite.html#field-size">Size</a></code> metres (World) or pixels (<code><a href="../Conjure/Screen.html">Screen</a></code>), tinted by <code><a href="Sprite.html#field-colour">Colour</a></code> (linear RGBA) over the <code><a href="Sprite.html#field-uvrect">UvRect</a></code> (min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the whole texture). Layer, then <code><a href="Sprite.html#field-order">Order</a></code>, sort sprites.</p>
+<p>A sprite: a textured quad of <code><a href="Sprite.html#field-size">Size</a></code> metres (World) or pixels (<code><a href="../Conjure/Screen.html">Screen</a></code>), tinted by <code><a href="Sprite.html#field-colour">Colour</a></code> (linear RGBA) over the <code><a href="Sprite.html#field-uvrect">UvRect</a></code> (min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the whole texture). Layer, then <code><a href="Sprite.html#field-order">Order</a></code>, sort sprites.</p>
 
 ## Syntax
 
@@ -45,6 +45,6 @@ public struct Sprite : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="Sprite.html">Sprite</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: no texture, the whole texture, white, 1 x 1, World.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="Sprite.html">Sprite</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: no texture, the whole texture, white, 1 x 1, World.</p></td></tr>
 </tbody>
 </table>

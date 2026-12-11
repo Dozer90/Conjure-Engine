@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of scene.name: the display name as a string id (8 bytes).</p>
+<p>The entity's display name as a <code><a href="StringId.html">StringId</a></code>; <code><a href="../Conjure/Entity.html#property-name">Entity.Name</a></code> reads and sets its text.</p>
 
 ## Syntax
 

@@ -3,9 +3,10 @@ using System.Runtime.InteropServices;
 
 namespace Conjure;
 
+// Mirrors conjure_raycast_hit with the entity as an Entity: the same 48-byte layout, so the engine fills spans of these
+// directly.
 /// <summary>
-/// One hit of a physics query: conjure_raycast_hit with the entity as an Entity (same 48-byte layout, so
-/// native fills spans of these directly). IsTrigger is true for a trigger volume, which a query hits only with
+/// One hit of a physics query. IsTrigger is true for a trigger volume, which a query hits only with
 /// QueryFlags.IncludeTriggers.
 /// </summary>
 [StructLayout(LayoutKind.Sequential, Size = 48)]

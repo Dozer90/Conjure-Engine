@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>audio.audio_source</code> (88 bytes). <code><a href="AudioSourceData.html#field-playbackrequest">PlaybackRequest</a></code>, <code><a href="AudioSourceData.html#field-isplaying">IsPlaying</a></code> and <code><a href="AudioSourceData.html#field-handle">Handle</a></code> are runtime fields: write <code><a href="AudioSourceData.html#field-playbackrequest">PlaybackRequest</a></code> through <code><a href="../Conjure/AudioSource.html">AudioSource</a></code>, read <code><a href="AudioSourceData.html#field-isplaying">IsPlaying</a></code> (one frame old), leave <code><a href="AudioSourceData.html#field-handle">Handle</a></code> alone.</p>
+<p>An audio source: the <code><a href="AudioSourceData.html#field-clip">Clip</a></code> it plays and how (volume, pitch, looping, spatial sound and its distance attenuation). <code><a href="AudioSourceData.html#field-playbackrequest">PlaybackRequest</a></code>, <code><a href="AudioSourceData.html#field-isplaying">IsPlaying</a></code> and <code><a href="AudioSourceData.html#field-handle">Handle</a></code> are runtime fields: write <code><a href="AudioSourceData.html#field-playbackrequest">PlaybackRequest</a></code> through <code><a href="../Conjure/AudioSource.html">AudioSource</a></code>, read <code><a href="AudioSourceData.html#field-isplaying">IsPlaying</a></code> (one frame old), leave <code><a href="AudioSourceData.html#field-handle">Handle</a></code> alone.</p>
 
 ## Syntax
 
@@ -58,6 +58,6 @@ public struct AudioSourceData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="AudioSourceData.html">AudioSourceData</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: full volume, spatial, plays on start, inverse attenuation over 1..100 m.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="AudioSourceData.html">AudioSourceData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: full volume, spatial, plays on start, inverse attenuation over 1..100 m.</p></td></tr>
 </tbody>
 </table>

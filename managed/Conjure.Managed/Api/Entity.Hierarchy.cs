@@ -73,7 +73,7 @@ public readonly partial struct Entity
     public int ChildCount => new Transform(this).ChildCount;
 
     /// <summary>
-    /// The self enabled state (scene.disabled absent); false for a dead entity. Setting it inside a query scope is
+    /// The self enabled state (no Disabled component); false for a dead entity. Setting it inside a query scope is
     /// deferred to the scope end, also on an entity reserved in that scope, which then exists with the state; setting
     /// it on a dead entity throws EntityNotAliveException.
     /// </summary>
@@ -104,8 +104,8 @@ public readonly partial struct Entity
 
     /// <summary>
     /// The gameplay tag's text: "" without a tag, for a dead entity, and for a tag that has a hash but no
-    /// interned text natively (one written as a StringId.Of value into the Tag component; TagId still tells
-    /// it apart). Setting it tags the entity (scene.tag; "" or null removes the tag) and throws
+    /// text in the engine (one written as a StringId.Of value into the Tag component; TagId still tells
+    /// it apart). Setting it tags the entity (the Tag component; "" or null removes the tag) and throws
     /// EntityNotAliveException for a dead entity; on an entity reserved in the current ComponentQuery scope the
     /// tag is recorded and the getter answers "" until the scope closes. Compare TagId in hot loops: this getter
     /// builds a string.
@@ -200,7 +200,7 @@ public readonly partial struct Entity
     }
 
     /// <summary>
-    /// The editor identity (scene.guid); a null id without one or for a dead entity.
+    /// The editor identity (EntityGuid); a null id without one or for a dead entity.
     /// </summary>
     public unsafe AssetId Guid
     {

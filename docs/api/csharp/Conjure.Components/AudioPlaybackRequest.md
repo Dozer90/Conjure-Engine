@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A playback command a script gives an audio source: Play, <code><a href="AudioPlaybackRequest.html#member-stop">Stop</a></code>, <code><a href="AudioPlaybackRequest.html#member-pause">Pause</a></code> or <code><a href="AudioPlaybackRequest.html#member-resume">Resume</a></code>. The <code>engine.audio_sync</code> system carries it out and resets it to <code><a href="AudioPlaybackRequest.html#member-none">None</a></code>.</p>
+<p>A playback command a script gives an audio source: Play, <code><a href="AudioPlaybackRequest.html#member-stop">Stop</a></code>, <code><a href="AudioPlaybackRequest.html#member-pause">Pause</a></code> or <code><a href="AudioPlaybackRequest.html#member-resume">Resume</a></code>. The engine's audio sync system carries it out and resets it to <code><a href="AudioPlaybackRequest.html#member-none">None</a></code>.</p>
 
 ## Syntax
 

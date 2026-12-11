@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>physics.sphere_collider</code> (20 bytes).</p>
+<p>A sphere collider of <code><a href="SphereColliderData.html#field-radius">Radius</a></code> metres, centred at <code><a href="SphereColliderData.html#field-offset">Offset</a></code> in the entity's space. <code><a href="SphereColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through.</p>
 
 ## Syntax
 

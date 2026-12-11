@@ -62,10 +62,11 @@ public enum ShadowFilter : byte
     Pcss,
 }
 
+// 72 bytes.
 /// <summary>
-/// Mirror of renderer.sprite (72 bytes): a textured quad of Size metres (World) or pixels (Screen), tinted by
-/// Colour (linear RGBA) over the UvRect (min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the
-/// whole texture). Layer, then Order, sort sprites.
+/// A sprite: a textured quad of Size metres (World) or pixels (Screen), tinted by Colour (linear RGBA) over the UvRect
+/// (min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the whole texture). Layer, then Order, sort
+/// sprites.
 /// </summary>
 [NativeComponent("conjure.renderer.sprite")]
 [StructLayout(LayoutKind.Sequential)]
@@ -80,7 +81,7 @@ public struct Sprite : IComponent
     public short Order;
 
     /// <summary>
-    /// The native defaults: no texture, the whole texture, white, 1 x 1, World.
+    /// The engine's defaults: no texture, the whole texture, white, 1 x 1, World.
     /// </summary>
     public static Sprite Default => new Sprite
     {
@@ -91,11 +92,10 @@ public struct Sprite : IComponent
     };
 }
 
-// Mirrors the renderer::camera nested in renderer.camera.
+// Mirrors the renderer::camera nested in renderer.camera; 20 bytes.
 /// <summary>
-/// A camera's projection (the conjure.renderer.camera_data struct, 20 bytes). The vertical
-/// field of view (radians) applies to a perspective camera, OrthographicHeight (metres visible vertically) to an
-/// orthographic one; the planes are metres along the forward axis.
+/// A camera's projection. The vertical field of view (radians) applies to a perspective camera, OrthographicHeight
+/// (metres visible vertically) to an orthographic one; the planes are metres along the forward axis.
 /// </summary>
 [NativeStruct("conjure.renderer.camera_data")]
 [StructLayout(LayoutKind.Sequential)]
@@ -108,7 +108,7 @@ public struct CameraData
     public float FarPlane;
 
     /// <summary>
-    /// The native defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m.
+    /// The engine's defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m.
     /// </summary>
     public static CameraData Default => new CameraData
     {
@@ -120,11 +120,12 @@ public struct CameraData
     };
 }
 
+// 32 bytes.
 /// <summary>
-/// Mirror of renderer.camera (32 bytes): the camera component. LayerMask selects the mesh layers it draws.
-/// Conjure.Camera.Main picks, among the cameras that are enabled, not under a disabled ancestor and have a render
-/// world transform: IsMain cameras before the others, then the highest Priority, then the first in world order.
-/// PostProcess false renders the view without post-processing. The Conjure.Camera facade owns the short name.
+/// A camera. LayerMask selects the mesh layers it draws. Conjure.Camera.Main picks, among the cameras that are enabled,
+/// not under a disabled ancestor and have a render world transform: IsMain cameras before the others, then the highest
+/// Priority, then the first in world order. PostProcess false renders the view without post-processing. The
+/// Conjure.Camera facade owns the short name.
 /// </summary>
 [NativeComponent("conjure.renderer.camera")]
 [StructLayout(LayoutKind.Sequential)]
@@ -137,7 +138,7 @@ public struct CameraSettings : IComponent
     public NativeBool PostProcess;
 
     /// <summary>
-    /// The native defaults: CameraData.Default, every layer, priority 0, main, post-processing on.
+    /// The engine's defaults: CameraData.Default, every layer, priority 0, main, post-processing on.
     /// </summary>
     public static CameraSettings Default => new CameraSettings
     {
@@ -149,14 +150,14 @@ public struct CameraSettings : IComponent
     };
 }
 
-// Mirrors the renderer::light nested in renderer.light.
+// Mirrors the renderer::light nested in renderer.light; 68 bytes. Pad0 is the runtime entityId, set only in the
+// extraction's copy.
 /// <summary>
-/// A light's settings (the conjure.renderer.light_data struct, 68 bytes). Position is ignored: the
-/// extraction places the light at its entity's world position. Direction is in the entity's local space; the
-/// extraction rotates it by the entity's world transform. Intensity is lux for Directional and candela for Point
-/// and Spot; Range is metres; the cone angles are radians; SourceRadius (metres, an angular radius for
-/// Directional) widens PCSS penumbrae; ShadowResolution requests an atlas tile of 256, 512 or 1024 texels. Pad0 is
-/// the native runtime entityId: unreflected, set only in the extraction's copy and never saved; leave it 0.
+/// A light's settings. Position is ignored: the engine places the light at its entity's world position. Direction is in
+/// the entity's local space; the engine rotates it by the entity's world transform. Intensity is lux for Directional
+/// and candela for Point and Spot; Range is metres; the cone angles are radians; SourceRadius (metres, an angular
+/// radius for Directional) widens PCSS penumbrae; ShadowResolution requests an atlas tile of 256, 512 or 1024 texels.
+/// Pad0 is reserved for the engine and never saved: leave it 0.
 /// </summary>
 [NativeStruct("conjure.renderer.light_data")]
 [StructLayout(LayoutKind.Sequential)]
@@ -177,7 +178,7 @@ public struct LightData
     public uint Pad0;
 
     /// <summary>
-    /// The native defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source
+    /// The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source
     /// 0.05 m, no shadows, the default filter, a 512 tile.
     /// </summary>
     public static LightData Default => new LightData
@@ -196,8 +197,9 @@ public struct LightData
     };
 }
 
+// 68 bytes.
 /// <summary>
-/// Mirror of renderer.light (68 bytes): the light component.
+/// A light, shining from its entity; its settings are in LightData.
 /// </summary>
 [NativeComponent("conjure.renderer.light")]
 [StructLayout(LayoutKind.Sequential)]
@@ -206,7 +208,7 @@ public struct Light : IComponent
     public LightData LightData;
 
     /// <summary>
-    /// The native defaults (LightData.Default).
+    /// The engine's defaults (LightData.Default).
     /// </summary>
     public static Light Default => new Light { LightData = LightData.Default };
 }

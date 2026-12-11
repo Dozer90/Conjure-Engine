@@ -48,7 +48,7 @@ public readonly unsafe struct QueryExclude
     }
 
     /// <summary>
-    /// Skips the entities holding scene.disabled or scene.inactive: a disabled entity and every descendant of
+    /// Skips the entities holding Disabled or Inactive: a disabled entity and every descendant of
     /// one, the same "not active" meaning the script callbacks use.
     /// </summary>
     public static QueryExclude Inactive => Of<Disabled>().And<InactiveTag>();

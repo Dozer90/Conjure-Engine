@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>physics.mesh_collider</code> (32 bytes).</p>
+<p>A mesh collider: the triangles of <code><a href="MeshColliderData.html#field-mesh">Mesh</a></code>, a collision mesh asset. Only static and kinematic bodies use it. <code><a href="MeshColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through.</p>
 
 ## Syntax
 

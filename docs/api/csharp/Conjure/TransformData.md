@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A pose as the native side stores it (<code>conjure_transform</code>, 40 bytes): position, rotation as x,y,z,w, scale. <code><a href="Transform.html#property-local">Transform.Local</a></code>, World and Interpolated, <code><a href="Rigidbody.html#function-movekinematic">Rigidbody.MoveKinematic</a></code> and Teleport, and <code><a href="Prefab.html#function-instantiate">Prefab.Instantiate</a></code> take and return it.</p>
+<p>A pose: position, rotation as x,y,z,w, scale. <code><a href="Transform.html#property-local">Transform.Local</a></code>, World and Interpolated, <code><a href="Rigidbody.html#function-movekinematic">Rigidbody.MoveKinematic</a></code> and Teleport, and <code><a href="Prefab.html#function-instantiate">Prefab.Instantiate</a></code> take and return it.</p>
 
 ## Syntax
 

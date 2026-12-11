@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>What a physics query hits besides the default (<code>conjure_query_flags</code>): without a flag a query skips trigger volumes and includes static bodies.</p>
+<p>What a physics query hits besides the default: without a flag a query skips trigger volumes and includes static bodies.</p>
 
 ## Syntax
 

@@ -39,7 +39,7 @@ public readonly struct QueryExclude
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
 <tr id="property-count"><td><code class="signature"><span class="k">int</span> Count { <span class="k">get</span>; }</code></td><td><p>The number of component ids in the list (a repeated component counts each time it was added).</p></td></tr>
-<tr id="property-inactive"><td><code class="signature"><span class="k">static</span> <a href="QueryExclude.html">QueryExclude</a> Inactive { <span class="k">get</span>; }</code></td><td><p>Skips the entities holding scene.disabled or scene.inactive: a disabled entity and every descendant of one, the same "not active" meaning the script callbacks use.</p></td></tr>
+<tr id="property-inactive"><td><code class="signature"><span class="k">static</span> <a href="QueryExclude.html">QueryExclude</a> Inactive { <span class="k">get</span>; }</code></td><td><p>Skips the entities holding <code><a href="../Conjure.Components/Disabled.html">Disabled</a></code> or <code><a href="../Conjure.Components/Inactive.html">Inactive</a></code>: a disabled entity and every descendant of one, the same "not active" meaning the script callbacks use.</p></td></tr>
 <tr id="property-this"><td><code class="signature"><span class="k">uint</span> <span class="k">this</span>[
     <span class="k">int</span> index] { <span class="k">get</span>; }</code></td><td><p>The component id at <code>index</code> (0..Count-1); <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentoutofrangeexception">ArgumentOutOfRangeException</a></code> otherwise.</p></td></tr>
 </tbody>

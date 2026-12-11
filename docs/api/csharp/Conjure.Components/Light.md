@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of renderer.light (68 bytes): the light component.</p>
+<p>A light, shining from its entity; its settings are in <code><a href="LightData.html">LightData</a></code>.</p>
 
 ## Syntax
 
@@ -39,6 +39,6 @@ public struct Light : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="Light.html">Light</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults (<code><a href="LightData.html#property-default">LightData.Default</a></code>).</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="Light.html">Light</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults (<code><a href="LightData.html#property-default">LightData.Default</a></code>).</p></td></tr>
 </tbody>
 </table>

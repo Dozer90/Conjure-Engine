@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>physics.box_collider</code> (44 bytes).</p>
+<p>A box collider: <code><a href="BoxColliderData.html#field-halfextents">HalfExtents</a></code> are its half-sizes in metres, placed at <code><a href="BoxColliderData.html#field-offset">Offset</a></code> and turned by <code><a href="BoxColliderData.html#field-rotation">Rotation</a></code> in the entity's space. <code><a href="BoxColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through.</p>
 
 ## Syntax
 

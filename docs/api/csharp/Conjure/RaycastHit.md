@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>One hit of a physics query: <code>conjure_raycast_hit</code> with the entity as an <code><a href="Entity.html">Entity</a></code> (same 48-byte layout, so native fills spans of these directly). <code><a href="RaycastHit.html#property-istrigger">IsTrigger</a></code> is <code>true</code> for a trigger volume, which a query hits only with <code><a href="QueryFlags.html#member-includetriggers">QueryFlags.IncludeTriggers</a></code>.</p>
+<p>One hit of a physics query. <code><a href="RaycastHit.html#property-istrigger">IsTrigger</a></code> is <code>true</code> for a trigger volume, which a query hits only with <code><a href="QueryFlags.html#member-includetriggers">QueryFlags.IncludeTriggers</a></code>.</p>
 
 ## Syntax
 

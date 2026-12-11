@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>physics.character_controller</code> (68 bytes): the capsule and the step's ground report.</p>
+<p>A character controller: the capsule a character moves as, with its slope and step limits, and the ground report of the last physics step. The <code><a href="../Conjure/CharacterController.html">CharacterController</a></code> facade moves it.</p>
 
 ## Syntax
 

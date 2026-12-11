@@ -4,8 +4,9 @@ using Conjure.Interop;
 
 namespace Conjure;
 
+// Mirrors conjure_query_flags.
 /// <summary>
-/// What a physics query hits besides the default (conjure_query_flags): without a flag a query skips trigger
+/// What a physics query hits besides the default: without a flag a query skips trigger
 /// volumes and includes static bodies.
 /// </summary>
 [Flags]

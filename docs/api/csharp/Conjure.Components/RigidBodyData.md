@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>physics.rigid_body</code> (52 bytes). <code><a href="RigidBodyData.html#field-linearvelocity">LinearVelocity</a></code>, <code><a href="RigidBodyData.html#field-angularvelocity">AngularVelocity</a></code> and <code><a href="RigidBodyData.html#field-issleeping">IsSleeping</a></code> are runtime fields the step writes back; <code><a href="../Conjure/Rigidbody.html">Rigidbody</a></code> is the facade for changing them.</p>
+<p>A rigid body: how the entity moves (<code><a href="MotionType.html">MotionType</a></code>), its mass, damping, gravity factor and speed limit. <code><a href="RigidBodyData.html#field-linearvelocity">LinearVelocity</a></code>, <code><a href="RigidBodyData.html#field-angularvelocity">AngularVelocity</a></code> and <code><a href="RigidBodyData.html#field-issleeping">IsSleeping</a></code> are written back by every physics step; change them through the <code><a href="../Conjure/Rigidbody.html">Rigidbody</a></code> facade.</p>
 
 ## Syntax
 
@@ -52,6 +52,6 @@ public struct RigidBodyData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="RigidBodyData.html">RigidBodyData</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: a dynamic 1 kg body that may sleep.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="RigidBodyData.html">RigidBodyData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: a dynamic 1 kg body that may sleep.</p></td></tr>
 </tbody>
 </table>

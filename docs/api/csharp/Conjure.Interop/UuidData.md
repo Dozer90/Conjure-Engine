@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>A 128-bit id as the engine passes it (16 bytes): its two halves, most significant first. Asset, scene and entity ids travel in it; <code><a href="../Conjure/AssetId.html">AssetId</a></code> converts to and from it.</p>
+<p>A 128-bit id as the engine passes it: its two halves, most significant first. Asset, scene and entity ids travel in it; <code><a href="../Conjure/AssetId.html">AssetId</a></code> converts to and from it.</p>
 
 ## Syntax
 

@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale; 40 bytes.</p>
+<p>An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale.</p>
 
 ## Syntax
 

@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>scene.interpolated_transform</code>: the poses of the two most recent fixed steps (80 bytes).</p>
+<p>The world poses of the two most recent fixed steps, <code><a href="InterpolatedTransform.html#field-previous">Previous</a></code> and <code><a href="InterpolatedTransform.html#field-current">Current</a></code>, on an entity physics moves. Physics adds, writes and removes it, and the engine draws the entity between the two poses so its motion looks smooth.</p>
 
 ## Syntax
 

@@ -21,13 +21,13 @@ public enum PostAntiAliasing : byte
     Fxaa = 1,
 }
 
-// Mirrors renderer::anti_aliasing_settings and the native record conjure_anti_aliasing, which shares its layout.
+// Mirrors renderer::anti_aliasing_settings (12 bytes) and the native record conjure_anti_aliasing, which shares its
+// layout.
 /// <summary>
-/// The anti-aliasing settings (the conjure.renderer.anti_aliasing_settings struct, 12 bytes): the anti-aliasing of
-/// every view the renderer draws, Rendering.AntiAliasing's value and the anti-aliasing group of RenderSettingsData.
-/// MSAA and the post filter are independent: either, both or neither can be on. Pad0 to Pad2 are native padding: leave
-/// them 0. A value built without .Default has a sample count of 0, which Rendering.AntiAliasing refuses; start from
-/// Default.
+/// The anti-aliasing settings: the anti-aliasing of every view the renderer draws, Rendering.AntiAliasing's value and
+/// the anti-aliasing group of RenderSettingsData. MSAA and the post filter are independent: either, both or neither can
+/// be on. Pad0 to Pad2 are padding: leave them 0. A value built without .Default has a sample count of 0, which
+/// Rendering.AntiAliasing refuses; start from Default.
 /// </summary>
 [NativeStruct("conjure.renderer.anti_aliasing_settings")]
 [StructLayout(LayoutKind.Sequential)]
@@ -54,7 +54,7 @@ public struct AntiAliasingSettings
     public float FxaaSubpixel;
 
     /// <summary>
-    /// The native defaults: one sample (MSAA off), no post filter, a sub-pixel amount of 0.75.
+    /// The engine's defaults: one sample (MSAA off), no post filter, a sub-pixel amount of 0.75.
     /// </summary>
     public static AntiAliasingSettings Default => new AntiAliasingSettings
     {

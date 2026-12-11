@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>The 128-bit id of an asset (16 bytes, two ulongs, most significant first). Converts implicitly to and from <code><a href="../Conjure.Interop/UuidData.html">UuidData</a></code>.</p>
+<p>The 128-bit id of an asset, as two ulongs, most significant first. Converts implicitly to and from <code><a href="../Conjure.Interop/UuidData.html">UuidData</a></code>.</p>
 
 ## Syntax
 

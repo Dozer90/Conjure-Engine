@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Inheritance | [`Attribute`](https://learn.microsoft.com/dotnet/api/system.attribute) → `NativeStructAttribute` |
 
-<p>Marks a blittable struct as the mirror of a reflected native struct nested inside a component (the registered name, e.g. "<code>conjure.renderer.camera_data</code>"). Like a [<code><a href="NativeComponentAttribute.html">NativeComponent</a></code>] mirror its Pad&lt;digits&gt; fields are padding and its layout hash (LayoutHash.ComputeFor) must equal the registered struct's native layout hash. The runtime does not check it: a component lookup hashes only the component's top-level fields, so a same-size reorder inside a nested struct is caught by the [dotnet] hash test of the shipped mirrors, not at run time.</p>
+<p>Marks a blittable struct as the C# form of an engine struct nested inside a component, named by its registered name (for example "<code>conjure.renderer.camera_data</code>"). Like a [<code><a href="NativeComponentAttribute.html">NativeComponent</a></code>] struct, its Pad&lt;digits&gt; fields are padding and its layout hash (LayoutHash.ComputeFor) must equal the registered struct's layout hash. The runtime does not check it: a component lookup hashes only the component's top-level fields, so a same-size reorder inside a nested struct is caught by the [dotnet] hash test of the shipped mirrors, not at run time.</p>
 
 ## Syntax
 

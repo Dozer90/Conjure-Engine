@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of scene.parent: the parent entity and the sibling index (12 bytes; roots carry none).</p>
+<p>The entity's parent and its place among the parent's children (<code><a href="Parent.html#field-siblingindex">SiblingIndex</a></code>). A root entity has no <code><a href="Parent.html">Parent</a></code>.</p>
 
 ## Syntax
 

@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IAssetRef`](IAssetRef.md), [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>A reference to an asset of type T by id: the ASSET field kind of scripts, 24 bytes (the id followed by the bound slot pointer, which the engine fills when a component carrying the reference lands). T is an <code><a href="IAssetType.html">IAssetType</a></code> tag; any other T leaves the reference untyped. Residency goes through the <code>asset_*</code> entries: Load holds the asset for the scripts until <code><a href="AssetRef-1.html#function-release">Release</a></code> or the next scene unload.</p>
+<p>A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded asset, which the engine fills in when a component carrying the reference lands. T is an <code><a href="IAssetType.html">IAssetType</a></code> tag; any other T leaves the reference untyped. Residency goes through the <code>asset_*</code> entries: Load holds the asset for the scripts until <code><a href="AssetRef-1.html#function-release">Release</a></code> or the next scene unload.</p>
 
 ## Syntax
 

@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>scene.world_transform</code>: the propagated world matrix (read-only by convention; 64 bytes).</p>
+<p>The entity's world matrix: its local transform combined with those of all its parents. The engine keeps it up to date as transforms change; read it and leave writing it to the engine.</p>
 
 ## Syntax
 

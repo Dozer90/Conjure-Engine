@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>audio.audio_listener</code> (8 bytes).</p>
+<p>An audio listener: the game's sound is heard from its entity. Gain is 0..2. When several listeners are <code><a href="AudioListenerData.html#field-active">Active</a></code>, the first one the engine finds is used.</p>
 
 ## Syntax
 

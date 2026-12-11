@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of <code>physics.capsule_collider</code> (40 bytes).</p>
+<p>A capsule collider along the entity's Y axis: Radius and <code><a href="CapsuleColliderData.html#field-halfheight">HalfHeight</a></code> (metres) make a total height of 2 * (<code><a href="CapsuleColliderData.html#field-halfheight">HalfHeight</a></code> + <code><a href="CapsuleColliderData.html#field-radius">Radius</a></code>), placed at <code><a href="CapsuleColliderData.html#field-offset">Offset</a></code> and turned by <code><a href="CapsuleColliderData.html#field-rotation">Rotation</a></code>. <code><a href="CapsuleColliderData.html#field-istrigger">IsTrigger</a></code> makes it a trigger volume, which other bodies pass through.</p>
 
 ## Syntax
 

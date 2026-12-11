@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>The link between an audio source and its voice, owned by the engine (16 bytes).</p>
+<p>The link between an audio source and its voice, owned by the engine.</p>
 
 ## Syntax
 

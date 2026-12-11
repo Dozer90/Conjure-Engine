@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>Mirror of scene.tag: the gameplay tag (8 bytes).</p>
+<p>The entity's gameplay tag as a <code><a href="StringId.html">StringId</a></code>; <code><a href="../Conjure/Entity.html#property-tag">Entity.Tag</a></code> reads and sets its text, and <code><a href="../Conjure/Entity.html#property-tagid">Entity.TagId</a></code> compares it fast.</p>
 
 ## Syntax
 

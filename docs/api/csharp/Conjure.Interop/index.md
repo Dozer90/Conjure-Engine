@@ -27,7 +27,7 @@ The few types of the scripting host that the rest of the API hands to scripts: a
 
 | Struct | Description |
 |---|---|
-| [`UuidData`](UuidData.md) | A 128-bit id as the engine passes it (16 bytes): its two halves, most significant first. |
+| [`UuidData`](UuidData.md) | A 128-bit id as the engine passes it: its two halves, most significant first. |
 
 ## Enumerations
 

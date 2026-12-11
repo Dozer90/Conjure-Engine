@@ -16,7 +16,7 @@
         "public struct AntiAliasingSettings"
       ],
       "doc": {
-        "summary": "The anti-aliasing settings (the conjure.renderer.anti_aliasing_settings struct, 12 bytes): the anti-aliasing of\nevery view the renderer draws, Rendering.AntiAliasing's value and the anti-aliasing group of RenderSettingsData.\nMSAA and the post filter are independent: either, both or neither can be on. Pad0 to Pad2 are native padding: leave\nthem 0. A value built without .Default has a sample count of 0, which Rendering.AntiAliasing refuses; start from\nDefault."
+        "summary": "The anti-aliasing settings: the anti-aliasing of every view the renderer draws, Rendering.AntiAliasing's value and\nthe anti-aliasing group of RenderSettingsData. MSAA and the post filter are independent: either, both or neither can\nbe on. Pad0 to Pad2 are padding: leave them 0. A value built without .Default has a sample count of 0, which\nRendering.AntiAliasing refuses; start from Default."
       },
       "members": [
         {
@@ -102,7 +102,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: one sample (MSAA off), no post filter, a sub-pixel amount of 0.75."
+            "summary": "The engine's defaults: one sample (MSAA off), no post filter, a sub-pixel amount of 0.75."
           }
         }
       ]
@@ -129,7 +129,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "The 128-bit id of an asset (16 bytes, two ulongs, most significant first). Converts implicitly to and from\nUuidData."
+        "summary": "The 128-bit id of an asset, as two ulongs, most significant first. Converts implicitly to and from UuidData."
       },
       "members": [
         {
@@ -416,7 +416,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "A reference to an asset of type T by id: the ASSET field kind of scripts, 24 bytes (the id followed by the bound\nslot pointer, which the engine fills when a component carrying the reference lands). T is an IAssetType tag; any\nother T leaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the\nscripts until Release or the next scene unload."
+        "summary": "A reference to an asset of type T by id: the ASSET field kind of scripts. It holds the id and a link to the loaded\nasset, which the engine fills in when a component carrying the reference lands. T is an IAssetType tag; any other T\nleaves the reference untyped. Residency goes through the asset_* entries: Load holds the asset for the scripts until\nRelease or the next scene unload."
       },
       "members": [
         {
@@ -972,7 +972,7 @@
         "public readonly struct AudioSource"
       ],
       "doc": {
-        "summary": "The audio source facade of an entity: playback commands land in audio.audio_source.playbackRequest and the engine's\naudio sync system applies them at the end of the frame; IsPlaying is what the engine wrote back last frame and never\nthrows. Volume, Pitch and Loop edit the component through component_get / component_set (InvalidOperationException\nwithout one, EntityNotAliveException for a dead entity): one component_get and one component_set each, with no asset\nbind once the clip is bound; edit many sources through a ComponentQuery span. On an entity Entity.Create or\nPrefab.Instantiate reserved in the current ComponentQuery scope the playback commands and the setters never throw:\nthey are kept and made in call order once the scope closed and the entity exists (a failure then, such as no audio\nsource, is logged at ERROR); the getters throw EntityNotAliveException until then (IsPlaying is false)."
+        "summary": "The audio source facade of an entity: playback commands land in AudioSourceData.PlaybackRequest and the engine's\naudio sync system applies them at the end of the frame; IsPlaying is what the engine wrote back last frame and never\nthrows. Volume, Pitch and Loop edit the component through component_get / component_set (InvalidOperationException\nwithout one, EntityNotAliveException for a dead entity): one component_get and one component_set each, with no asset\nbind once the clip is bound; edit many sources through a ComponentQuery span. On an entity Entity.Create or\nPrefab.Instantiate reserved in the current ComponentQuery scope the playback commands and the setters never throw:\nthey are kept and made in call order once the scope closed and the entity exists (a failure then, such as no audio\nsource, is logged at ERROR); the getters throw EntityNotAliveException until then (IsPlaying is false)."
       },
       "members": [
         {
@@ -1494,7 +1494,7 @@
         "public readonly struct CharacterController"
       ],
       "doc": {
-        "summary": "The character controller facade of an entity: the desired velocity and the step's ground report through\nphysics_character_*, which need a physics.character_controller on the entity\n(ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent / SetComponent and throws\nInvalidOperationException instead). IsGrounded never throws. On an entity Entity.Create or Prefab.Instantiate\nreserved in the current ComponentQuery scope Move and the Data setter never throw: they are kept and made in call\norder once the scope closed and the entity exists (a failure then is logged at ERROR); Velocity and the Data getter\nthrow EntityNotAliveException until then."
+        "summary": "The character controller facade of an entity: the desired velocity and the step's ground report through\nphysics_character_*, which need a CharacterControllerData on the entity\n(ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent / SetComponent and throws\nInvalidOperationException instead). IsGrounded never throws. On an entity Entity.Create or Prefab.Instantiate\nreserved in the current ComponentQuery scope Move and the Data setter never throw: they are kept and made in call\norder once the scope closed and the entity exists (a failure then is logged at ERROR); Velocity and the Data getter\nthrow EntityNotAliveException until then."
       },
       "members": [
         {
@@ -1746,7 +1746,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "An RGBA colour with float channels (the COLOR field kind; 16 bytes)."
+        "summary": "An RGBA colour with float channels (the COLOR field kind)."
       },
       "members": [
         {
@@ -2048,7 +2048,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of audio.audio_listener (8 bytes)."
+        "summary": "An audio listener: the game's sound is heard from its entity. Gain is 0..2. When several listeners are Active, the\nfirst one the engine finds is used."
       },
       "members": [
         {
@@ -2127,7 +2127,7 @@
         "public enum AudioPlaybackRequest : byte"
       ],
       "doc": {
-        "summary": "A playback command a script gives an audio source: Play, Stop, Pause or Resume. The engine.audio_sync system\ncarries it out and resets it to None."
+        "summary": "A playback command a script gives an audio source: Play, Stop, Pause or Resume. The engine's audio sync system\ncarries it out and resets it to None."
       },
       "members": [
         {
@@ -2198,7 +2198,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of audio.audio_source (88 bytes). PlaybackRequest, IsPlaying and Handle are runtime fields: write\nPlaybackRequest through AudioSource, read IsPlaying (one frame old), leave Handle alone."
+        "summary": "An audio source: the Clip it plays and how (volume, pitch, looping, spatial sound and its distance attenuation).\nPlaybackRequest, IsPlaying and Handle are runtime fields: write PlaybackRequest through AudioSource, read IsPlaying\n(one frame old), leave Handle alone."
       },
       "members": [
         {
@@ -2451,7 +2451,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: full volume, spatial, plays on start, inverse attenuation over 1..100 m."
+            "summary": "The engine's defaults: full volume, spatial, plays on start, inverse attenuation over 1..100 m."
           }
         }
       ]
@@ -2472,7 +2472,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.box_collider (44 bytes)."
+        "summary": "A box collider: HalfExtents are its half-sizes in metres, placed at Offset and turned by Rotation in the entity's\nspace. IsTrigger makes it a trigger volume, which other bodies pass through."
       },
       "members": [
         {
@@ -2584,7 +2584,7 @@
         "public struct CameraData"
       ],
       "doc": {
-        "summary": "A camera's projection (the conjure.renderer.camera_data struct, 20 bytes). The vertical\nfield of view (radians) applies to a perspective camera, OrthographicHeight (metres visible vertically) to an\northographic one; the planes are metres along the forward axis."
+        "summary": "A camera's projection. The vertical field of view (radians) applies to a perspective camera, OrthographicHeight\n(metres visible vertically) to an orthographic one; the planes are metres along the forward axis."
       },
       "members": [
         {
@@ -2652,7 +2652,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m."
+            "summary": "The engine's defaults: perspective, 1.0472 rad (60 degrees), 10 m, near 0.1 m, far 1000 m."
           }
         }
       ]
@@ -2673,7 +2673,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of renderer.camera (32 bytes): the camera component. LayerMask selects the mesh layers it draws.\nConjure.Camera.Main picks, among the cameras that are enabled, not under a disabled ancestor and have a render\nworld transform: IsMain cameras before the others, then the highest Priority, then the first in world order.\nPostProcess false renders the view without post-processing. The Conjure.Camera facade owns the short name."
+        "summary": "A camera. LayerMask selects the mesh layers it draws. Conjure.Camera.Main picks, among the cameras that are enabled,\nnot under a disabled ancestor and have a render world transform: IsMain cameras before the others, then the highest\nPriority, then the first in world order. PostProcess false renders the view without post-processing. The\nConjure.Camera facade owns the short name."
       },
       "members": [
         {
@@ -2751,7 +2751,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: CameraData.Default, every layer, priority 0, main, post-processing on."
+            "summary": "The engine's defaults: CameraData.Default, every layer, priority 0, main, post-processing on."
           }
         }
       ]
@@ -2772,7 +2772,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.capsule_collider (40 bytes)."
+        "summary": "A capsule collider along the entity's Y axis: Radius and HalfHeight (metres) make a total height of 2 * (HalfHeight\n+ Radius), placed at Offset and turned by Rotation. IsTrigger makes it a trigger volume, which other bodies pass\nthrough."
       },
       "members": [
         {
@@ -2895,7 +2895,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.character_controller (68 bytes): the capsule and the step's ground report."
+        "summary": "A character controller: the capsule a character moves as, with its slope and step limits, and the ground report of\nthe last physics step. The CharacterController facade moves it."
       },
       "members": [
         {
@@ -3180,7 +3180,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.convex_collider (64 bytes)."
+        "summary": "A convex collider: the convex hull of Mesh, a collision mesh asset, placed at Offset and turned by Rotation;\nConvexRadius (metres) rounds the hull's corners. IsTrigger makes it a trigger volume, which other bodies pass\nthrough."
       },
       "members": [
         {
@@ -3322,7 +3322,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of the scene.disabled tag: the entity is switched off."
+        "summary": "A tag that switches the entity off: neither it nor any entity below it is active. Entity.Enabled adds and removes\nit."
       },
       "members": []
     },
@@ -3342,7 +3342,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.guid: the editor identity (16 bytes)."
+        "summary": "The entity's editor identity: an id saved with the scene, so it stays the same from one load to the next, unlike the\nEntity id. Entity.Guid reads it."
       },
       "members": [
         {
@@ -3383,7 +3383,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "An entity inside a component mirror, as the engine lays it out: two u32 (index, generation) at\n4-byte alignment. Entity itself packs the same bits into one ulong, whose 8-byte alignment would move\nthe fields that follow it in scene.parent and physics.character_controller; mirrors use this handle and\nconvert at the boundary."
+        "summary": "An entity reference inside a component struct: the entity's index and generation as two uints, 4-byte aligned.\nEntity packs the same bits into one ulong, whose 8-byte alignment would move the fields after it in Parent and\nCharacterControllerData, so component structs hold this handle and convert at the boundary."
       },
       "members": [
         {
@@ -3707,7 +3707,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of the scene.inactive tag: on every descendant of a disabled entity. The scene adds and removes it\nwhen an ancestor's Disabled changes, so scripts read it (Entity.IsActiveInHierarchy, a query exclusion) and\nnever add or remove it themselves."
+        "summary": "A tag on every descendant of a disabled entity. The scene adds and removes it when an ancestor's Disabled changes,\nso scripts read it (Entity.IsActiveInHierarchy, a query exclusion) and never add or remove it themselves."
       },
       "members": []
     },
@@ -3727,7 +3727,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.interpolated_transform: the poses of the two most recent fixed steps (80 bytes)."
+        "summary": "The world poses of the two most recent fixed steps, Previous and Current, on an entity physics moves. Physics adds,\nwrites and removes it, and the engine draws the entity between the two poses so its motion looks smooth."
       },
       "members": [
         {
@@ -3776,7 +3776,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.layer: the layer index 0..31 (1 byte)."
+        "summary": "The entity's layer, 0..31: a grouping index for scripts and the editor. It does not decide what a camera draws;\nlayer masks do (CameraSettings.LayerMask)."
       },
       "members": [
         {
@@ -3806,7 +3806,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of renderer.light (68 bytes): the light component."
+        "summary": "A light, shining from its entity; its settings are in LightData."
       },
       "members": [
         {
@@ -3838,7 +3838,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults (LightData.Default)."
+            "summary": "The engine's defaults (LightData.Default)."
           }
         }
       ]
@@ -3852,7 +3852,7 @@
         "public struct LightData"
       ],
       "doc": {
-        "summary": "A light's settings (the conjure.renderer.light_data struct, 68 bytes). Position is ignored: the\nextraction places the light at its entity's world position. Direction is in the entity's local space; the\nextraction rotates it by the entity's world transform. Intensity is lux for Directional and candela for Point\nand Spot; Range is metres; the cone angles are radians; SourceRadius (metres, an angular radius for\nDirectional) widens PCSS penumbrae; ShadowResolution requests an atlas tile of 256, 512 or 1024 texels. Pad0 is\nthe native runtime entityId: unreflected, set only in the extraction's copy and never saved; leave it 0."
+        "summary": "A light's settings. Position is ignored: the engine places the light at its entity's world position. Direction is in\nthe entity's local space; the engine rotates it by the entity's world transform. Intensity is lux for Directional\nand candela for Point and Spot; Range is metres; the cone angles are radians; SourceRadius (metres, an angular\nradius for Directional) widens PCSS penumbrae; ShadowResolution requests an atlas tile of 256, 512 or 1024 texels.\nPad0 is reserved for the engine and never saved: leave it 0."
       },
       "members": [
         {
@@ -4017,7 +4017,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source\n0.05 m, no shadows, the default filter, a 512 tile."
+            "summary": "The engine's defaults: a white 10 cd point light pointing down, range 10 m, cones 0.4 / 0.6 rad, source\n0.05 m, no shadows, the default filter, a 512 tile."
           }
         }
       ]
@@ -4082,7 +4082,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale; 40 bytes."
+        "summary": "An entity's transform relative to its parent: position, rotation (x, y, z, w) and scale."
       },
       "members": [
         {
@@ -4160,7 +4160,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.mesh_collider (32 bytes)."
+        "summary": "A mesh collider: the triangles of Mesh, a collision mesh asset. Only static and kinematic bodies use it. IsTrigger\nmakes it a trigger volume, which other bodies pass through."
       },
       "members": [
         {
@@ -4294,7 +4294,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.name: the display name as a string id (8 bytes)."
+        "summary": "The entity's display name as a StringId; Entity.Name reads and sets its text."
       },
       "members": [
         {
@@ -4530,7 +4530,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.parent: the parent entity and the sibling index (12 bytes; roots carry none)."
+        "summary": "The entity's parent and its place among the parent's children (SiblingIndex). A root entity has no Parent."
       },
       "members": [
         {
@@ -4574,7 +4574,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.physics_material (8 bytes)."
+        "summary": "Surface properties for the entity's colliders: Friction and Restitution (bounciness). Two touching bodies combine\nthem as sqrt(f1 * f2) for friction and max(r1, r2) for restitution."
       },
       "members": [
         {
@@ -4628,7 +4628,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "The camera layer of the rendering settings (the conjure.renderer.post_process component, 56 bytes), read only\non an entity that carries CameraSettings. Each set override flag replaces that\nwhole group for the camera's view. Shadows are shared by every view and cannot be overridden here. Pad0 and Pad1\nare native padding: leave them 0."
+        "summary": "The camera layer of the rendering settings, read only on an entity that carries CameraSettings. Each set override\nflag replaces that whole group for the camera's view. Shadows are shared by every view and cannot be overridden\nhere. Pad0 and Pad1 are padding: leave them 0."
       },
       "members": [
         {
@@ -4720,7 +4720,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: no override, both groups at their Default."
+            "summary": "The engine's defaults: no override, both groups at their Default."
           }
         }
       ]
@@ -4734,7 +4734,7 @@
         "public struct PostProcessSettings"
       ],
       "doc": {
-        "summary": "Exposure, bloom and the tonemap operator (the conjure.renderer.post_process_settings struct, 36 bytes). The EV100\nvalues (exposure value at ISO 100) lie in -16..24 with MaxEv100 at least MinEv100; ExposureCompensation is EV in\n-10..10 and applies in both modes; the adaptation speeds are per second in 0..100; BloomIntensity is 0..1;\nReinhardWhitePoint is linear luminance in 1..100."
+        "summary": "Exposure, bloom and the tonemap operator. The EV100 values (exposure value at ISO 100) lie in -16..24 with MaxEv100\nat least MinEv100; ExposureCompensation is EV in -10..10 and applies in both modes; the adaptation speeds are per\nsecond in 0..100; BloomIntensity is 0..1; ReinhardWhitePoint is linear luminance in 1..100."
       },
       "members": [
         {
@@ -4880,7 +4880,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: automatic exposure between EV100 -10 and 16 (manual 12), no compensation, adaptation\n3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4."
+            "summary": "The engine's defaults: automatic exposure between EV100 -10 and 16 (manual 12), no compensation, adaptation\n3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4."
           }
         }
       ]
@@ -4901,7 +4901,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.prefab_instance: on an instance root, the prefab it came from (24 bytes)."
+        "summary": "On the root of a prefab instance: the prefab asset it was made from."
       },
       "members": [
         {
@@ -4975,7 +4975,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "The scene layer of the rendering settings, on any entity (the conjure.renderer.render_settings component,\n100 bytes). Each set override flag makes the component a candidate for that whole\ngroup (OverrideAntiAliasing for all three anti-aliasing fields together); per group the highest Priority among\nthe enabled candidates wins, a tie going to the lowest scene guid. A component with no flag set changes nothing.\nConjure.RenderSettings.Resolve reports the result. The anti-aliasing group's winner renders every view unless a\nscript has set Conjure.Rendering.AntiAliasing, which overrides it."
+        "summary": "The scene layer of the rendering settings, on any entity. Each set override flag makes the component a candidate for\nthat whole group (OverrideAntiAliasing for all three anti-aliasing fields together); per group the highest Priority\namong the enabled candidates wins, a tie going to the lowest scene guid. A component with no flag set changes\nnothing. Conjure.RenderSettings.Resolve reports the result. The anti-aliasing group's winner renders every view\nunless a script has set Conjure.Rendering.AntiAliasing, which overrides it."
       },
       "members": [
         {
@@ -5114,7 +5114,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: priority 0, no override, every group at its Default."
+            "summary": "The engine's defaults: priority 0, no override, every group at its Default."
           }
         }
       ]
@@ -5135,7 +5135,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.rigid_body (52 bytes). LinearVelocity, AngularVelocity and IsSleeping are runtime\nfields the step writes back; Rigidbody is the facade for changing them."
+        "summary": "A rigid body: how the entity moves (MotionType), its mass, damping, gravity factor and speed limit. LinearVelocity,\nAngularVelocity and IsSleeping are written back by every physics step; change them through the Rigidbody facade."
       },
       "members": [
         {
@@ -5304,7 +5304,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: a dynamic 1 kg body that may sleep."
+            "summary": "The engine's defaults: a dynamic 1 kg body that may sleep."
           }
         }
       ]
@@ -5521,7 +5521,7 @@
         "public struct ShadowSettings"
       ],
       "doc": {
-        "summary": "The shadow settings every light and every view share (the conjure.renderer.shadow_settings struct, 28 bytes).\nDistance is the metres the cascades cover (1..10000); SplitLambda blends uniform (0) and logarithmic (1) splits;\nCasterPadding is metres toward the light (0..1000); the PCF radius and the normal offset are texels (0..8);\nCascadeCount is 1..4. DefaultFilter is the filter of lights whose filter is Default; Default itself is clamped to\nPcf. Pad0 and Pad1 are native padding: leave them 0."
+        "summary": "The shadow settings every light and every view share. Distance is the metres the cascades cover (1..10000);\nSplitLambda blends uniform (0) and logarithmic (1) splits; CasterPadding is metres toward the light (0..1000); the\nPCF radius and the normal offset are texels (0..8); CascadeCount is 1..4. DefaultFilter is the filter of lights\nwhose filter is Default; Default itself is clamped to Pcf. Pad0 and Pad1 are padding: leave them 0."
       },
       "members": [
         {
@@ -5639,7 +5639,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: shadows on over 100 m in 4 cascades, split lambda 0.7, caster padding 50 m, PCF with\na 1.5 texel radius and a 1.5 texel normal offset."
+            "summary": "The engine's defaults: shadows on over 100 m in 4 cascades, split lambda 0.7, caster padding 50 m, PCF with\na 1.5 texel radius and a 1.5 texel normal offset."
           }
         }
       ]
@@ -5653,7 +5653,7 @@
         "public struct SlotKey"
       ],
       "doc": {
-        "summary": "A key into one of the engine's slot tables: the slot's index and the generation the slot had when the key was\nissued, so a key to a reused slot is told apart (8 bytes). The all-zero key is null."
+        "summary": "A key into one of the engine's slot tables: the slot's index and the generation the slot had when the key was\nissued, so a key to a reused slot is told apart. The all-zero key is null."
       },
       "members": [
         {
@@ -5685,7 +5685,7 @@
         "public struct SourceHandle"
       ],
       "doc": {
-        "summary": "The link between an audio source and its voice, owned by the engine (16 bytes)."
+        "summary": "The link between an audio source and its voice, owned by the engine."
       },
       "members": [
         {
@@ -5765,7 +5765,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of physics.sphere_collider (20 bytes)."
+        "summary": "A sphere collider of Radius metres, centred at Offset in the entity's space. IsTrigger makes it a trigger volume,\nwhich other bodies pass through."
       },
       "members": [
         {
@@ -5865,7 +5865,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of renderer.sprite (72 bytes): a textured quad of Size metres (World) or pixels (Screen), tinted by\nColour (linear RGBA) over the UvRect (min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the\nwhole texture). Layer, then Order, sort sprites."
+        "summary": "A sprite: a textured quad of Size metres (World) or pixels (Screen), tinted by Colour (linear RGBA) over the UvRect\n(min u, min v, max u, max v in texture space; the default 0, 0, 1, 1 is the whole texture). Layer, then Order, sort\nsprites."
       },
       "members": [
         {
@@ -5976,7 +5976,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: no texture, the whole texture, white, 1 x 1, World."
+            "summary": "The engine's defaults: no texture, the whole texture, white, 1 x 1, World."
           }
         }
       ]
@@ -6030,7 +6030,7 @@
         "public struct SsaoSettings"
       ],
       "doc": {
-        "summary": "Ground-truth ambient occlusion (the conjure.renderer.ssao_settings struct, 16 bytes).\nRadius is metres (0.05..10); Intensity is the exponent on visibility (0..8); Thickness is the horizon search's\nthickness heuristic (0..1). Pad0 to Pad2 are native padding: leave them 0."
+        "summary": "Ground-truth ambient occlusion. Radius is metres (0.05..10); Intensity is the exponent on visibility (0..8);\nThickness is the horizon search's thickness heuristic (0..1). Pad0 to Pad2 are padding: leave them 0."
       },
       "members": [
         {
@@ -6116,7 +6116,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The native defaults: on, radius 1 m, intensity 1, thickness 0.5."
+            "summary": "The engine's defaults: on, radius 1 m, intensity 1, thickness 0.5."
           }
         }
       ]
@@ -6143,7 +6143,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "A name as the engine stores it: the FNV-1a 64 hash of the name, 8 bytes. The\ninterned text lives on the native side; managed code compares hashes and builds ids from strings with Of."
+        "summary": "A name as the engine stores it: the FNV-1a 64 hash of the name. The engine keeps the text; scripts compare hashes\nand build ids from strings with Of."
       },
       "members": [
         {
@@ -6311,7 +6311,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.tag: the gameplay tag (8 bytes)."
+        "summary": "The entity's gameplay tag as a StringId; Entity.Tag reads and sets its text, and Entity.TagId compares it fast."
       },
       "members": [
         {
@@ -6403,7 +6403,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of the scene.transform_dirty tag: set by structural changes, cleared by propagation."
+        "summary": "A tag the engine sets after structural changes and clears when it recomputes world matrices."
       },
       "members": []
     },
@@ -6416,7 +6416,7 @@
         "public struct VoiceId"
       ],
       "doc": {
-        "summary": "The id of a voice, one sound the engine is playing: its key in the engine's voice table (8 bytes). The engine\nrejects a stale id."
+        "summary": "The id of a voice, one sound the engine is playing: its key in the engine's voice table. The engine rejects a stale\nid."
       },
       "members": [
         {
@@ -6451,7 +6451,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "Mirror of scene.world_transform: the propagated world matrix (read-only by convention; 64 bytes)."
+        "summary": "The entity's world matrix: its local transform combined with those of all its parents. The engine keeps it up to\ndate as transforms change; read it and leave writing it to the engine."
       },
       "members": [
         {
@@ -7451,7 +7451,7 @@
             " Inactive { get; }"
           ],
           "doc": {
-            "summary": "Skips the entities holding scene.disabled or scene.inactive: a disabled entity and every descendant of\none, the same \"not active\" meaning the script callbacks use."
+            "summary": "Skips the entities holding Disabled or Inactive: a disabled entity and every descendant of\none, the same \"not active\" meaning the script callbacks use."
           }
         }
       ]
@@ -8423,7 +8423,7 @@
             "public string Name { get; set; }"
           ],
           "doc": {
-            "summary": "The name given at creation (Entity.Create), by the scene or by this setter; \"\" when none and for a dead\nentity. Setting it renames the entity (scene.name; \"\" or null clears it) and throws\nEntityNotAliveException for a dead entity. On an entity Create reserved in the current ComponentQuery scope\nthe rename is recorded: the getter answers \"\" until the scope closes and the entity is created named."
+            "summary": "The name given at creation (Entity.Create), by the scene or by this setter; \"\" when none and for a dead\nentity. Setting it renames the entity (the Name component; \"\" or null clears it) and throws\nEntityNotAliveException for a dead entity. On an entity Create reserved in the current ComponentQuery scope\nthe rename is recorded: the getter answers \"\" until the scope closes and the entity is created named."
           }
         },
         {
@@ -8481,7 +8481,7 @@
             "public bool Enabled { get; set; }"
           ],
           "doc": {
-            "summary": "The self enabled state (scene.disabled absent); false for a dead entity. Setting it inside a query scope is\ndeferred to the scope end, also on an entity reserved in that scope, which then exists with the state; setting\nit on a dead entity throws EntityNotAliveException."
+            "summary": "The self enabled state (no Disabled component); false for a dead entity. Setting it inside a query scope is\ndeferred to the scope end, also on an entity reserved in that scope, which then exists with the state; setting\nit on a dead entity throws EntityNotAliveException."
           }
         },
         {
@@ -8505,7 +8505,7 @@
             "public string Tag { get; set; }"
           ],
           "doc": {
-            "summary": "The gameplay tag's text: \"\" without a tag, for a dead entity, and for a tag that has a hash but no\ninterned text natively (one written as a StringId.Of value into the Tag component; TagId still tells\nit apart). Setting it tags the entity (scene.tag; \"\" or null removes the tag) and throws\nEntityNotAliveException for a dead entity; on an entity reserved in the current ComponentQuery scope the\ntag is recorded and the getter answers \"\" until the scope closes. Compare TagId in hot loops: this getter\nbuilds a string."
+            "summary": "The gameplay tag's text: \"\" without a tag, for a dead entity, and for a tag that has a hash but no\ntext in the engine (one written as a StringId.Of value into the Tag component; TagId still tells\nit apart). Setting it tags the entity (the Tag component; \"\" or null removes the tag) and throws\nEntityNotAliveException for a dead entity; on an entity reserved in the current ComponentQuery scope the\ntag is recorded and the getter answers \"\" until the scope closes. Compare TagId in hot loops: this getter\nbuilds a string."
           }
         },
         {
@@ -8551,7 +8551,7 @@
             " Guid { get; }"
           ],
           "doc": {
-            "summary": "The editor identity (scene.guid); a null id without one or for a dead entity."
+            "summary": "The editor identity (EntityGuid); a null id without one or for a dead entity."
           }
         },
         {
@@ -8676,7 +8676,7 @@
         "public enum ForceMode : byte"
       ],
       "doc": {
-        "summary": "How Rigidbody.AddForce, AddForceAtPosition and AddTorque apply their vector (conjure_force_mode): Force\nand Acceleration act over the next fixed step, Impulse and VelocityChange at once. The effect of Force and\nImpulse depends on the body's mass; Acceleration and VelocityChange ignore it and need an explicit\nrigid_body mass. AddTorque takes Force and Impulse only."
+        "summary": "How Rigidbody.AddForce, AddForceAtPosition and AddTorque apply their vector: Force\nand Acceleration act over the next fixed step, Impulse and VelocityChange at once. The effect of Force and\nImpulse depends on the body's mass; Acceleration and VelocityChange ignore it and need an explicit\nrigid_body mass. AddTorque takes Force and Impulse only."
       },
       "members": [
         {
@@ -11437,7 +11437,7 @@
         "T:System.IEquatable`1"
       ],
       "doc": {
-        "summary": "A 128-bit id as the engine passes it (16 bytes): its two halves, most significant first. Asset, scene and entity\nids travel in it; AssetId converts to and from it."
+        "summary": "A 128-bit id as the engine passes it: its two halves, most significant first. Asset, scene and entity ids travel in\nit; AssetId converts to and from it."
       },
       "members": [
         {
@@ -13681,7 +13681,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "Marks a blittable struct as the mirror of a registered native component (by its registered name, e.g.\n\"conjure.scene.local_transform\"). Its layout hash must match the native component's."
+        "summary": "Marks a blittable struct as the C# form of an engine component, named by its registered name (for example\n\"conjure.scene.local_transform\"). The struct's layout hash must match the engine component's."
       },
       "members": [
         {
@@ -13723,7 +13723,7 @@
       ],
       "base": "T:System.Attribute",
       "doc": {
-        "summary": "Marks a blittable struct as the mirror of a reflected native struct nested inside a component (the\nregistered name, e.g. \"conjure.renderer.camera_data\"). Like a [NativeComponent] mirror its Pad&lt;digits&gt;\nfields are padding and its layout hash (LayoutHash.ComputeFor) must equal the registered struct's native\nlayout hash. The runtime does not check it: a component lookup hashes only the component's top-level\nfields, so a same-size reorder inside a nested struct is caught by the [dotnet] hash test of the shipped\nmirrors, not at run time."
+        "summary": "Marks a blittable struct as the C# form of an engine struct nested inside a component, named by its registered name\n(for example \"conjure.renderer.camera_data\"). Like a [NativeComponent] struct, its Pad&lt;digits&gt; fields are\npadding and its layout hash (LayoutHash.ComputeFor) must equal the registered struct's layout hash. The runtime does\nnot check it: a component lookup hashes only the component's top-level fields, so a same-size reorder inside a\nnested struct is caught by the [dotnet] hash test of the shipped mirrors, not at run time."
       },
       "members": [
         {
@@ -14778,7 +14778,7 @@
         "]\npublic enum QueryFlags : uint"
       ],
       "doc": {
-        "summary": "What a physics query hits besides the default (conjure_query_flags): without a flag a query skips trigger\nvolumes and includes static bodies."
+        "summary": "What a physics query hits besides the default: without a flag a query skips trigger\nvolumes and includes static bodies."
       },
       "members": [
         {
@@ -15069,7 +15069,7 @@
         "public readonly struct RaycastHit"
       ],
       "doc": {
-        "summary": "One hit of a physics query: conjure_raycast_hit with the entity as an Entity (same 48-byte layout, so\nnative fills spans of these directly). IsTrigger is true for a trigger volume, which a query hits only with\nQueryFlags.IncludeTriggers."
+        "summary": "One hit of a physics query. IsTrigger is true for a trigger volume, which a query hits only with\nQueryFlags.IncludeTriggers."
       },
       "members": [
         {
@@ -15534,7 +15534,7 @@
         "public readonly struct Rigidbody"
       ],
       "doc": {
-        "summary": "The rigid body facade of an entity: velocities, forces and kinematic moves through the physics_* entries, which need\na physics.rigid_body on the entity (ConjureNativeException(ComponentMissing) otherwise; Data goes through\nEntity.GetComponent / SetComponent and throws InvalidOperationException instead) and a physics world\n(NotSupportedException when physics is off). A request the entity's kind of body cannot take is an ArgumentException\n(native WRONG_BODY_KIND): a force or torque on a body that is not dynamic, a velocity on a static body,\nMoveKinematic on anything but a kinematic body that does not follow its transform, and all of these on an entity\nthat also carries a character controller. The kind is the one the rigid_body component describes now, so a motion\ntype set this frame already counts; a body the engine has not created yet (added since the last fixed step) accepts\nevery request and drops, with a count, what it cannot take. IsSleeping never throws. On an entity Entity.Create or\nPrefab.Instantiate reserved in the current ComponentQuery scope the requests and setters never throw: they are kept\nand made in call order once the scope closed and the entity exists (a failure then is logged at ERROR); the getters\nthrow EntityNotAliveException until then."
+        "summary": "The rigid body facade of an entity: velocities, forces and kinematic moves through the physics_* entries, which need\na RigidBodyData on the entity (ConjureNativeException(ComponentMissing) otherwise; Data goes through\nEntity.GetComponent / SetComponent and throws InvalidOperationException instead) and a physics world\n(NotSupportedException when physics is off). A request the entity's kind of body cannot take is an ArgumentException\n(native WRONG_BODY_KIND): a force or torque on a body that is not dynamic, a velocity on a static body,\nMoveKinematic on anything but a kinematic body that does not follow its transform, and all of these on an entity\nthat also carries a character controller. The kind is the one the rigid_body component describes now, so a motion\ntype set this frame already counts; a body the engine has not created yet (added since the last fixed step) accepts\nevery request and drops, with a count, what it cannot take. IsSleeping never throws. On an entity Entity.Create or\nPrefab.Instantiate reserved in the current ComponentQuery scope the requests and setters never throw: they are kept\nand made in call order once the scope closed and the entity exists (a failure then is logged at ERROR); the getters\nthrow EntityNotAliveException until then."
       },
       "members": [
         {
@@ -16524,7 +16524,7 @@
         "]\npublic enum SpawnOptions : uint"
       ],
       "doc": {
-        "summary": "What Entity.Spawn makes (conjure_spawn_flags)."
+        "summary": "What Entity.Spawn makes."
       },
       "members": [
         {
@@ -16973,7 +16973,7 @@
             " WorldMatrix { get; }"
           ],
           "doc": {
-            "summary": "The propagated world matrix (scene.world_transform)."
+            "summary": "The world matrix (WorldTransform): the local transform combined with those of all the parents."
           }
         },
         {
@@ -16990,7 +16990,7 @@
             " Interpolated { get; }"
           ],
           "doc": {
-            "summary": "The pose physics interpolated for this frame (scene.interpolated_transform); throws\nConjureNativeException(ComponentMissing) for an entity physics does not drive."
+            "summary": "The pose physics interpolated for this frame (InterpolatedTransform); throws\nConjureNativeException(ComponentMissing) for an entity physics does not drive."
           }
         },
         {
@@ -17135,7 +17135,7 @@
         "public struct TransformData"
       ],
       "doc": {
-        "summary": "A pose as the native side stores it (conjure_transform, 40 bytes): position, rotation as x,y,z,w, scale.\nTransform.Local, World and Interpolated, Rigidbody.MoveKinematic and Teleport, and Prefab.Instantiate take\nand return it."
+        "summary": "A pose: position, rotation as x,y,z,w, scale. Transform.Local, World and Interpolated, Rigidbody.MoveKinematic and\nTeleport, and Prefab.Instantiate take and return it."
       },
       "members": [
         {

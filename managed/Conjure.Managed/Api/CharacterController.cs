@@ -8,7 +8,7 @@ namespace Conjure;
 
 /// <summary>
 /// The character controller facade of an entity: the desired velocity and the step's ground report through
-/// physics_character_*, which need a physics.character_controller on the entity
+/// physics_character_*, which need a CharacterControllerData on the entity
 /// (ConjureNativeException(ComponentMissing) otherwise; Data goes through Entity.GetComponent / SetComponent and throws
 /// InvalidOperationException instead). IsGrounded never throws. On an entity Entity.Create or Prefab.Instantiate
 /// reserved in the current ComponentQuery scope Move and the Data setter never throw: they are kept and made in call

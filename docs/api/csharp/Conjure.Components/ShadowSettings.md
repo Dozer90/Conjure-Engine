@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>The shadow settings every light and every view share (the <code>conjure.renderer.shadow_settings</code> struct, 28 bytes). Distance is the metres the cascades cover (1..10000); <code><a href="ShadowSettings.html#field-splitlambda">SplitLambda</a></code> blends uniform (0) and logarithmic (1) splits; <code><a href="ShadowSettings.html#field-casterpadding">CasterPadding</a></code> is metres toward the light (0..1000); the PCF radius and the normal offset are texels (0..8); <code><a href="ShadowSettings.html#field-cascadecount">CascadeCount</a></code> is 1..4. <code><a href="ShadowSettings.html#field-defaultfilter">DefaultFilter</a></code> is the filter of lights whose filter is <code><a href="ShadowSettings.html#property-default">Default</a></code>; <code><a href="ShadowSettings.html#property-default">Default</a></code> itself is clamped to Pcf. Pad0 and <code><a href="ShadowSettings.html#field-pad1">Pad1</a></code> are native padding: leave them 0.</p>
+<p>The shadow settings every light and every view share. Distance is the metres the cascades cover (1..10000); <code><a href="ShadowSettings.html#field-splitlambda">SplitLambda</a></code> blends uniform (0) and logarithmic (1) splits; <code><a href="ShadowSettings.html#field-casterpadding">CasterPadding</a></code> is metres toward the light (0..1000); the PCF radius and the normal offset are texels (0..8); <code><a href="ShadowSettings.html#field-cascadecount">CascadeCount</a></code> is 1..4. <code><a href="ShadowSettings.html#field-defaultfilter">DefaultFilter</a></code> is the filter of lights whose filter is <code><a href="ShadowSettings.html#property-default">Default</a></code>; <code><a href="ShadowSettings.html#property-default">Default</a></code> itself is clamped to Pcf. Pad0 and <code><a href="ShadowSettings.html#field-pad1">Pad1</a></code> are padding: leave them 0.</p>
 
 ## Syntax
 
@@ -47,6 +47,6 @@ public struct ShadowSettings
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="ShadowSettings.html">ShadowSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: shadows on over 100 m in 4 cascades, split lambda 0.7, caster padding 50 m, PCF with a 1.5 texel radius and a 1.5 texel normal offset.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="ShadowSettings.html">ShadowSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: shadows on over 100 m in 4 cascades, split lambda 0.7, caster padding 50 m, PCF with a 1.5 texel radius and a 1.5 texel normal offset.</p></td></tr>
 </tbody>
 </table>

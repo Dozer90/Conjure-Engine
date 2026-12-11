@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IComponent`](../Conjure/IComponent.md) |
 
-<p>The scene layer of the rendering settings, on any entity (the <code>conjure.renderer.render_settings</code> component, 100 bytes). Each set override flag makes the component a candidate for that whole group (<code><a href="RenderSettingsData.html#field-overrideantialiasing">OverrideAntiAliasing</a></code> for all three anti-aliasing fields together); per group the highest <code><a href="RenderSettingsData.html#field-priority">Priority</a></code> among the enabled candidates wins, a tie going to the lowest scene guid. A component with no flag set changes nothing. Conjure.RenderSettings.Resolve reports the result. The anti-aliasing group's winner renders every view unless a script has set Conjure.Rendering.AntiAliasing, which overrides it.</p>
+<p>The scene layer of the rendering settings, on any entity. Each set override flag makes the component a candidate for that whole group (<code><a href="RenderSettingsData.html#field-overrideantialiasing">OverrideAntiAliasing</a></code> for all three anti-aliasing fields together); per group the highest <code><a href="RenderSettingsData.html#field-priority">Priority</a></code> among the enabled candidates wins, a tie going to the lowest scene guid. A component with no flag set changes nothing. Conjure.RenderSettings.Resolve reports the result. The anti-aliasing group's winner renders every view unless a script has set Conjure.Rendering.AntiAliasing, which overrides it.</p>
 
 ## Syntax
 
@@ -47,6 +47,6 @@ public struct RenderSettingsData : IComponent
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="RenderSettingsData.html">RenderSettingsData</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: priority 0, no override, every group at its <code><a href="RenderSettingsData.html#property-default">Default</a></code>.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="RenderSettingsData.html">RenderSettingsData</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: priority 0, no override, every group at its <code><a href="RenderSettingsData.html#property-default">Default</a></code>.</p></td></tr>
 </tbody>
 </table>

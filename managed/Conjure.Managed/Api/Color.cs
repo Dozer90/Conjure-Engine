@@ -3,8 +3,9 @@ using System.Runtime.InteropServices;
 
 namespace Conjure;
 
+// 16 bytes.
 /// <summary>
-/// An RGBA colour with float channels (the COLOR field kind; 16 bytes).
+/// An RGBA colour with float channels (the COLOR field kind).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct Color : IEquatable<Color>

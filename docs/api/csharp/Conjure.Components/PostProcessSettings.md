@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure.Components`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>Exposure, bloom and the tonemap operator (the <code>conjure.renderer.post_process_settings</code> struct, 36 bytes). The EV100 values (exposure value at ISO 100) lie in -16..24 with <code><a href="PostProcessSettings.html#field-maxev100">MaxEv100</a></code> at least <code><a href="PostProcessSettings.html#field-minev100">MinEv100</a></code>; <code><a href="PostProcessSettings.html#field-exposurecompensation">ExposureCompensation</a></code> is EV in -10..10 and applies in both modes; the adaptation speeds are per second in 0..100; <code><a href="PostProcessSettings.html#field-bloomintensity">BloomIntensity</a></code> is 0..1; <code><a href="PostProcessSettings.html#field-reinhardwhitepoint">ReinhardWhitePoint</a></code> is linear luminance in 1..100.</p>
+<p>Exposure, bloom and the tonemap operator. The EV100 values (exposure value at ISO 100) lie in -16..24 with <code><a href="PostProcessSettings.html#field-maxev100">MaxEv100</a></code> at least <code><a href="PostProcessSettings.html#field-minev100">MinEv100</a></code>; <code><a href="PostProcessSettings.html#field-exposurecompensation">ExposureCompensation</a></code> is EV in -10..10 and applies in both modes; the adaptation speeds are per second in 0..100; <code><a href="PostProcessSettings.html#field-bloomintensity">BloomIntensity</a></code> is 0..1; <code><a href="PostProcessSettings.html#field-reinhardwhitepoint">ReinhardWhitePoint</a></code> is linear luminance in 1..100.</p>
 
 ## Syntax
 
@@ -49,6 +49,6 @@ public struct PostProcessSettings
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="PostProcessSettings.html">PostProcessSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The native defaults: automatic exposure between EV100 -10 and 16 (manual 12), no compensation, adaptation 3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4.</p></td></tr>
+<tr id="property-default"><td><code class="signature"><span class="k">static</span> <a href="PostProcessSettings.html">PostProcessSettings</a> Default { <span class="k">get</span>; }</code></td><td><p>The engine's defaults: automatic exposure between EV100 -10 and 16 (manual 12), no compensation, adaptation 3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4.</p></td></tr>
 </tbody>
 </table>
