@@ -27,7 +27,7 @@ The first time you open a project, the editor arranges its panels like this:
 +-------------+-------------------------------------+------------------------------+
 | Assets | Persist                                  | Console                      |
 +-----------------------------------------------------------------------------------+
- Status bar  ● AI port 47820                          Debug · D3D12 · your GPU   60 fps
+ Status bar  ● AI port 47820                          Debug · D3D12 · your GPU   60 fps · 16.7 ms
 ```
 
 - **The menu bar** runs along the top. After the menus it names what is open: the project, a slash, then the scene.
@@ -40,7 +40,7 @@ The first time you open a project, the editor arranges its panels like this:
 - **The right column** holds the **Inspector**, in front, and **Project settings** behind it.
 - **The bottom row** holds **Assets** and **Persist** on the left, and the **Console** on the right.
 - **The status bar** runs along the bottom. From the left it shows whether an AI agent can reach the editor, then
-  from the right the build, the graphics backend and your GPU, and the frame rate.
+  from the right the build, the graphics backend and your GPU, and the frame rate with the time a frame takes.
 
 The toolbar and the status bar are fixed: you cannot close or move them. Every other part is a panel you can move,
 close and reopen ([Moving panels](#moving-panels)).
