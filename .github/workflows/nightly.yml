@@ -1,7 +1,8 @@
 # Nightly matrix (docs/design/08_testing.md 7.3, D11, D13, D15, D16;
 # docs/handbook/development/continuous-integration.md): the four build legs with the slow and scripting-hot-reload
 # cases, TSan over the job-system users, the Distribution unit suite and export round trip on Windows and Linux, the
-# golden images on the D3D12 WARP and Vulkan lavapipe software rasterisers and the benchmarks at the ci machine class.
+# golden images on the D3D12 WARP and Vulkan lavapipe software rasterisers, a unity and precompiled-header build with a
+# short set of unit suites (#221) and the benchmarks at the ci machine class.
 # Nothing here gates a pull request; a red nightly is a ticket for the module owner.
 #
 # The runners are the two of ci.yml. The Windows jobs run on [self-hosted, Windows, X64], where no step uses bash:
@@ -733,6 +734,81 @@ jobs:
           path: |
             build/linux-gcc-dev/junit_golden.xml
             build/linux-gcc-dev/test_output
+          if-no-files-found: ignore
+
+  # CONJURE_UNITY_BUILD and CONJURE_PRECOMPILED_HEADERS (#221) are OFF in every other leg, whose builds prove that each
+  # source includes what it uses. This one builds with both ON, so the engine libraries stay free of unity-build name
+  # collisions (conjure_apply_build_speed_options in cmake/ConjureModule.cmake) and the precompiled headers keep
+  # building, and then runs a short set of unit suites over the unity-built libraries: the core areas, the modules
+  # below the editor and the editor's non-visual suites, without the slow and process labels (about 6,400 cases,
+  # about two minutes on a desktop). The full-matrix legs cover the rest. It fetches no test assets, so the downloaded
+  # label is left out too. The configure fails unless its summary reports both options ON, so a renamed option cannot
+  # turn the leg into a copy of nightly-windows-msvc-dev.
+  unity-build:
+    name: unity-build-windows
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          lfs: true
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # A newer 10.0.x than the machine has is installed here: the runner's user cannot write
+          # C:\Program Files\dotnet, and the tool cache persists between jobs.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      # The same preset, path and key as nightly-windows-msvc-dev: the dependency sources do not depend on the two
+      # options, so the legs share one cache entry.
+      - name: Cache dependency sources
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: build/windows-msvc-dev/_deps
+          # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
+          # repository name: a renamed repository must not restore another path's sub-builds.
+          key: deps-windows-msvc-dev-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
+      - name: Configure
+        shell: powershell
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'configure.log'
+          cmake --preset windows-msvc-dev -DCONJURE_UNITY_BUILD=ON -DCONJURE_PRECOMPILED_HEADERS=ON |
+            Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -LiteralPath $log -Quiet -Pattern 'Build speed \.+ PCH=ON unity=ON')) {
+            Write-Output '::error::the configure summary does not report PCH=ON unity=ON'
+            exit 1
+          }
+          if (-not (Select-String -LiteralPath $log -Quiet -Pattern 'Scripting \.+ ON \(managed build=ON\)')) {
+            Write-Output '::error::the configure turned scripting off (no .NET host pack was found)'
+            exit 1
+          }
+      - name: Build
+        run: cmake --build --preset windows-msvc-dev --parallel
+      - name: Test (core areas, the modules below the editor and the editor)
+        run: >
+          ctest --test-dir build/windows-msvc-dev --output-on-failure -j 4
+          -L "^(core_[a-z]+|ecs|assets|scene|text|platform|rhi|renderer|engine|editor)$"
+          -LE "benchmark|golden|kit_visual|downloaded|slow|process" --output-junit junit.xml
+      - name: Check skips
+        run: >
+          python tools/ctest_check_skips.py --build-dir build/windows-msvc-dev
+          --junit build/windows-msvc-dev/junit.xml --allow-tag window --allow-tag audio_device
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unity-build-reports
+          path: |
+            build/windows-msvc-dev/junit.xml
+            build/windows-msvc-dev/test_output
           if-no-files-found: ignore
 
   benchmarks-ci-class:
