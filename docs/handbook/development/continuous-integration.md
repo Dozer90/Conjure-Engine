@@ -267,7 +267,7 @@ holds every `--allow-tag` set to that policy in its self-test, by job id and run
 
 | Jobs | Tags a skip may carry |
 |---|---|
-| the nightly test runs (`full-matrix-nightly`, `full-matrix-nightly-linux`, `linux-clang-tsan`) | `window`, `audio_device`, plus `gpu` on Linux; the downloaded cases must run |
+| the nightly test runs (`full-matrix-nightly`, `full-matrix-nightly-linux`, `linux-clang-tsan`, `unity-build`) | `window`, `audio_device`, plus `gpu` on Linux; the downloaded cases must run (`unity-build` leaves the `downloaded` label out, so it runs none) |
 | a job whose id starts with `distribution-export` | the same plus `downloaded`, since these jobs fetch no downloaded assets |
 | a job whose id starts with `golden-` | none: every golden case must run, so the skip check passes no `--allow-tag` at all |
 
