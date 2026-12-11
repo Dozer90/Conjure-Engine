@@ -86,11 +86,12 @@ conjure_ship_third_party_notices(conjure_runtime)
 #------------------------------------------------------------------------------
 # An MSVC build imports vcruntime140*.dll and msvcp140*.dll (/MD). A Distribution build copies the toolchain's
 # redistributable copies of them next to conjure_runtime, where export step 5 finds them and ships them with the
-# game: the exported folder then starts on a machine without the Microsoft Visual C++ Redistributable. The
-# Universal CRT is part of Windows 10 and later and is not copied; concrt140.dll and vccorlib140.dll, which
-# nothing in the engine imports, are not copied either. Debug and Development copy nothing: they are developer
-# builds, which run where Visual Studio installed the runtime, and the debug runtime a Debug build imports must
-# not be redistributed.
+# game: the exported folder then starts on a machine without the Microsoft Visual C++ Redistributable. Only the
+# libraries conjure_runtime and conjure_shared import are copied (ticket #218), and any other one an earlier build
+# left there is removed, so an export ships that set and nothing more; runtime/cmake/ConjureMsvcRuntimeImports.cmake
+# reads the imports with the toolchain's dumpbin after linking. The Universal CRT is part of Windows 10 and later
+# and is not copied. Debug and Development copy nothing: they are developer builds, which run where Visual Studio
+# installed the runtime, and the debug runtime a Debug build imports must not be redistributed.
 #
 # Which folder is shipped is decided in runtime/cmake/ConjureMsvcRuntime.cmake: the one
 # InstallRequiredSystemLibraries answers with when its version is not lower than that of the folder the
@@ -111,22 +112,40 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "Distribution")
     set(CONJURE_RUNTIME_BUILDS_DISTRIBUTION TRUE)
 endif()
 
-# The libraries the Distribution configuration copies, readable by tests/runtime (empty: nothing is copied).
+# The redistributable libraries a Distribution build copies from, readable by tests/runtime (empty: nothing is
+# copied); which of them land next to the runtime is decided after linking, from the imports.
 set(CONJURE_RUNTIME_MSVC_CRT_LIBRARIES "")
 conjure_abi_runtime_facts(runtimeDynamicCrt runtimeAsan runtimeUbsan)
 if(MSVC AND runtimeDynamicCrt AND CONJURE_RUNTIME_BUILDS_DISTRIBUTION)
     conjure_msvc_find_crt_libraries(CONJURE_RUNTIME_MSVC_CRT_LIBRARIES)
-    if(CONJURE_RUNTIME_MSVC_CRT_LIBRARIES)
+    # dumpbin lies beside the compiler in every Visual C++ toolset; the cache entry is shared with tests/runtime and
+    # cmake/ConjurePackaging.cmake.
+    cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH compilerDirectory)
+    find_program(CONJURE_MSVC_DUMPBIN NAMES dumpbin HINTS "${compilerDirectory}"
+        DOC "The dumpbin that reads which Visual C++ runtime DLLs a binary imports (runtime/CMakeLists.txt)")
+    if(CONJURE_RUNTIME_MSVC_CRT_LIBRARIES AND NOT CONJURE_MSVC_DUMPBIN)
+        message(WARNING
+            "runtime: dumpbin was not found beside ${CMAKE_CXX_COMPILER}, so the Distribution build cannot read which "
+            "Visual C++ runtime DLLs conjure_runtime imports and copies none. A game exported from it starts only "
+            "where the Microsoft Visual C++ Redistributable is installed.")
+        set(CONJURE_RUNTIME_MSVC_CRT_LIBRARIES "")
+    elseif(CONJURE_RUNTIME_MSVC_CRT_LIBRARIES)
         list(GET CONJURE_RUNTIME_MSVC_CRT_LIBRARIES 0 firstCrtLibrary)
         cmake_path(GET firstCrtLibrary PARENT_PATH crtDirectory)
-        message(STATUS "runtime: a Distribution build copies the Visual C++ runtime from ${crtDirectory}")
-        # One command for both kinds of generator: the copy in Distribution, nothing in any other configuration
-        # of a multi-config tree. The condition form of the expression keeps a comma in a path intact.
+        message(STATUS "runtime: a Distribution build copies the Visual C++ runtime it imports from ${crtDirectory}")
+        # One command for both kinds of generator: the copy in Distribution, nothing in any other configuration of a
+        # multi-config tree. The condition form of the expression keeps a comma in a path intact; the binaries are
+        # joined with '*', which the script splits: a ';' would split the argument, and a '|' would end the quoted
+        # argument as a pipe in the cmd.exe line Ninja runs a POST_BUILD step in. No Windows path holds a '*'.
         set(crtCopyArguments
-            copy_if_different ${CONJURE_RUNTIME_MSVC_CRT_LIBRARIES} "$<TARGET_FILE_DIR:conjure_runtime>")
+            "-DCONJURE_CRT_BINARIES=$<TARGET_FILE:conjure_runtime>*$<TARGET_FILE:conjure_shared>"
+            "-DCONJURE_CRT_DESTINATION=$<TARGET_FILE_DIR:conjure_runtime>"
+            "-DCONJURE_CRT_SOURCE_DIRECTORY=${crtDirectory}"
+            "-DCONJURE_CRT_DUMPBIN=${CONJURE_MSVC_DUMPBIN}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/cmake/ConjureMsvcRuntimeImports.cmake")
         add_custom_command(TARGET conjure_runtime POST_BUILD
-            COMMAND "${CMAKE_COMMAND}" -E
-                    "$<$<CONFIG:Distribution>:${crtCopyArguments}>$<$<NOT:$<CONFIG:Distribution>>:true>"
+            COMMAND "${CMAKE_COMMAND}"
+                    "$<$<CONFIG:Distribution>:${crtCopyArguments}>$<$<NOT:$<CONFIG:Distribution>>:-E;true>"
             COMMAND_EXPAND_LISTS
             VERBATIM
         )

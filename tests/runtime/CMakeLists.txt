@@ -18,6 +18,9 @@
 #                                     failed startup -> 1 (named in --log-file as well)
 #   runtime.msvc_runtime_folder_rules the probe of runtime/cmake/ConjureMsvcRuntime.cmake: which Visual C++
 #                                     redistributable folder a Distribution build ships (every platform)
+#   runtime.msvc_runtime_imports      runtime/cmake/ConjureMsvcRuntimeImports.cmake in CHECK mode: the bin folder
+#                                     of an MSVC Distribution build holds exactly the Visual C++ runtime DLLs
+#                                     conjure_runtime and conjure_shared import (ticket #218)
 #   runtime.distribution_path_options the probe of cmake/ConjureDistributionPaths.cmake (code sweep F613): the
 #                                     compile options that keep the checkout out of a Distribution binary, for
 #                                     every compiler family and root layout (every platform)
@@ -123,6 +126,32 @@ add_test(NAME runtime.msvc_runtime_folder_rules
 set_tests_properties(runtime.msvc_runtime_folder_rules PROPERTIES
     LABELS "runtime;build" TIMEOUT 120 PASS_REGULAR_EXPRESSION "msvc runtime probe: passed"
 )
+
+#------------------------------------------------------------------------------
+# The Visual C++ runtime a Distribution build placed next to conjure_runtime is the set it imports (ticket #218)
+#------------------------------------------------------------------------------
+# runtime/cmake/ConjureMsvcRuntimeImports.cmake in CHECK mode reads the imports of the built conjure_runtime and
+# conjure_shared with the toolchain's dumpbin and fails unless the bin folder holds exactly those
+# vcruntime140*.dll and msvcp140*.dll: none missing, none an export would ship without need. The boot case
+# "a Windows Distribution build ships the Visual C++ runtime DLLs it copied" then proves an export carries that
+# folder's set whole. Registered where the build copies the runtime: an MSVC tree that builds Distribution.
+if(runtimeCrtLibraries AND CONJURE_MSVC_DUMPBIN)
+    set(crtCheckConfigurations "")
+    if(CONJURE_IS_MULTI_CONFIG)
+        set(crtCheckConfigurations CONFIGURATIONS Distribution)
+    endif()
+    add_test(NAME runtime.msvc_runtime_imports
+        COMMAND "${CMAKE_COMMAND}" -DCONJURE_CRT_MODE=CHECK
+            "-DCONJURE_CRT_BINARIES=$<TARGET_FILE:conjure_runtime>*$<TARGET_FILE:conjure_shared>"
+            "-DCONJURE_CRT_DESTINATION=$<TARGET_FILE_DIR:conjure_runtime>"
+            "-DCONJURE_CRT_DUMPBIN=${CONJURE_MSVC_DUMPBIN}"
+            -P "${PROJECT_SOURCE_DIR}/runtime/cmake/ConjureMsvcRuntimeImports.cmake"
+        ${crtCheckConfigurations}
+    )
+    set_tests_properties(runtime.msvc_runtime_imports PROPERTIES
+        LABELS "runtime;build" TIMEOUT 120 PASS_REGULAR_EXPRESSION "msvc runtime imports: passed"
+    )
+endif()
 
 #------------------------------------------------------------------------------
 # Source paths in Distribution binaries (cmake/ConjureDistributionPaths.cmake, code sweep F613)

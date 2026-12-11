@@ -155,8 +155,12 @@ An MSVC build links the dynamic runtime (`/MD`), so `conjure_runtime` and `conju
 to install the Microsoft Visual C++ Redistributable, the game ships the libraries next to its executable, which
 Microsoft permits. Two halves keep the promise of 3.6 that the exported folder runs standalone:
 
-- **Build** (`runtime/CMakeLists.txt`): a Distribution build with MSVC copies every `vcruntime140*.dll` and
-  `msvcp140*.dll` of the toolchain's redistributable folder next to `conjure_runtime` after it links.
+- **Build** (`runtime/CMakeLists.txt`): a Distribution build with MSVC copies the `vcruntime140*.dll` and
+  `msvcp140*.dll` that `conjure_runtime` and `conjure_shared` import, from the toolchain's redistributable folder,
+  next to `conjure_runtime` after it links, and removes any other one an earlier build left there (ticket #218):
+  an export ships that set and nothing more. `runtime/cmake/ConjureMsvcRuntimeImports.cmake` reads the imports,
+  recursively, with the toolchain's `dumpbin`; without `dumpbin` nothing is copied and the configure warns. The
+  CTest entry `runtime.msvc_runtime_imports` checks that the bin folder holds exactly the imported set.
   `include(InstallRequiredSystemLibraries)` locates the folder. A CMake older than the compiler can answer with the
   folder of another, older Visual Studio installation (3.31 does for a v145 compiler when Visual Studio 2022 is
   installed beside it), and a library next to the executable is loaded in preference to an installed one, so the
@@ -167,7 +171,7 @@ Microsoft permits. Two halves keep the promise of 3.6 that the exported folder r
   its path shows a version. When neither passes, nothing is copied and the configure warns. Debug and
   Development copy nothing (developer builds run where Visual Studio installed the runtime, and the debug
   runtime of a Debug build must not be redistributed), and neither does a build against the static runtime. The
-  copy runs when `conjure_runtime` links. The rule lives in `runtime/cmake/ConjureMsvcRuntime.cmake`, and the
+  copy runs when `conjure_runtime` links. The folder rule lives in `runtime/cmake/ConjureMsvcRuntime.cmake`, and the
   CTest entry `runtime.msvc_runtime_folder_rules` holds it to fake folders on every platform: an older answer and
   one without a readable version are refused, the environment's folder 14.40 is taken for toolset 14.41, the
   fallback is taken when the first answer is refused, and nothing is the answer when none passes.
