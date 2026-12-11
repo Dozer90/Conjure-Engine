@@ -48,11 +48,11 @@ This is the native API. Three kinds of code call it directly: the engine's own s
 audio and renderer components and the systems over them), native modules (a module's components live in the same
 chunks as the engine's), and the bindings layer the C# scripts go through.
 
-Games are written in C#, not against this API. `Entity.Create`, `AddComponent<T>` and a struct marked
-`[EcsComponent]` reach the same `world` through the native table. At assembly load,
-`component_registry::register_dynamic` turns that struct into an ordinary component type, so its rows sit in the
-same chunks as a C++ component's. The C# side is described in [C# API](../../../docs/api/bindings/csharp-api.md)
-and [Scripts, components and the runtime](../../../docs/api/scripting/scripts-and-components.md).
+Games are written in C#, not against this API. `Entity.Create`, `AddComponent<T>` and a struct marked `[EcsComponent]`
+reach the same `world` through the native table. At assembly load, `component_registry::register_dynamic` turns that
+struct into an ordinary component type, so its rows sit in the same chunks as a C++ component's. The C# side is
+described in [C# API](../../../docs/handbook/engine/bindings/guides/csharp-api.md) and [Scripts, components and the
+runtime](../../../docs/handbook/engine/scripting/guides/scripts-and-components.md).
 
 The example registers two components the way a native module would, under its own name prefix (the engine's own
 components are named `conjure.<module>.<name>`, such as `conjure.renderer.camera`). It then creates an entity

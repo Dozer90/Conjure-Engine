@@ -1077,12 +1077,14 @@ Every nightly job runs on the runners of `ci.yml` with a 120-minute timeout and 
 6. New component type -> entity in `feature_test` (D8a); new binding -> script call in `feature_test`
    (D8b); new editor command -> `tests/editor/data/commands/<name>.json` (D8c); new feature -> a
    `Conjure.Diagnostics.Check` (D8d). `test_feature_test_scene` and `test_feature_test_replay` pass.
-7. The docs lane writes and updates the wiki and handbook pages (`AGENTS.md` section 6). The change lists
-   DOCS OWED (each page and the change it needs) in its report and commit body, and makes only the docs edits
-   that `docs.check`, `docs.generated_up_to_date` and the strict site build need: a new public header named by
-   include path in `docs/api/<module>/`, a new module's handbook stub, the `mkdocs.yml` navigation entries of
-   that stub and of the new module's wiki pages, and the output of `python tools/docs.py regenerate` after a
-   public header changed (generated text only, never authored prose). `docs.check` passes.
+7. The docs lane writes and updates the C++ guides, the other Learn the Source pages and the Create with Conjure
+   pages (`AGENTS.md` section 6). The change lists DOCS OWED (each page and the change it needs) in its report and
+   commit body, and makes only the docs edits that `docs.check`, `docs.generated_up_to_date` and the strict site
+   build need: a new module's handbook stub and its `mkdocs.yml` navigation entry in the Engine section of Learn the
+   Source, and the output of `python tools/docs.py regenerate` after a public header changed (generated text only,
+   never authored prose). A new public header needs nothing in Create with Conjure (amended 2026-12-11 with
+   `16_documentation.md` D1 and D5: Create holds no C++, so no header is named under `docs/api/` any more).
+   `docs.check` passes.
 8. If the module adds a system, `test_determinism` still passes with 0, 2 and 8 threads; if it
    participates in the frame loop, at least one `tests/integration` case exercises it.
 9. Zero warnings under the project warning set, `check_style.py` clean, `dotnet format --verify-no-changes`

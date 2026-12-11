@@ -7,27 +7,28 @@ Status: **binding**. The page shapes and author workflow are specified by
 
 | Id | Decision |
 |---|---|
-| D1 | Two Markdown sets: the Public API wiki in `docs/api/` for engine users, and the Engineering handbook in `docs/handbook/` for contributors. Wiki links into design notes, engine source, or the agent guide must go through the handbook. |
-| D2 | One searchable MkDocs Material site, with one navigation tab per set and a landing page. Output uses flat `.html` paths so `docs/api/core/containers.md` becomes `site/api/core/containers.html`. |
+| D1 | Two Markdown sets with two audiences. **Create with Conjure** (`docs/api/`) is for people making games with Conjure: the editor, its settings and customisation, C# scripting, how-tos, tutorials and the C# API reference, with screenshots. It holds no C++ and nothing about how the engine is built inside. **Learn the Source** (`docs/handbook/`) is for people working on the engine: how it works, why it works that way, and how to change it; it is the only home for C++, the modules' C++ guides included (D5). A Create page may link into Learn the Source (to build from source, say), never into design notes, engine source or the agent guide. Amended 2026-12-11: until then Create was the engine's public C++ API wiki, and its 66 topic pages moved to the C++ guides. |
+| D2 | One searchable MkDocs Material site, with one navigation tab per set and a landing page. Output uses flat `.html` paths so `docs/handbook/engine/core/guides/containers.md` becomes `site/handbook/engine/core/guides/containers.html`. |
 | D3 | Callouts use GitHub alerts: NOTE for context, TIP for a better practice, IMPORTANT for required actions, WARNING for gotchas, and CAUTION for undefined behaviour or data loss. Tools validate the syntax and five kinds; review validates the meaning. |
 | D4 | Pages use the title, breadcrumbs, metadata, and sections in the skill's five templates. Badges, numbered headings, explicit contents lists, and a fixed page-length limit are not mandatory. Existing pages can retain helpful navigation elements. |
-| D5 | Every `.h` under `engine/include/conjure/<module>/` must be named by its exact include path in an inline code span in `docs/api/<module>/`. This includes umbrella, error, logging, plumbing, and internal headers. One topic page can cover several headers. |
-| D6 | The handbook has Engine and Editor scope pages, module pages under `<scope>/<module>.md`, and header indexes under `<scope>/<module>/<header>.md`, and complete structure/class pages beneath each header. The editor libraries belong to the Editor scope even though their source lives in `engine/src/editor/`. |
+| D5 | Every `.h` under `engine/include/conjure/<module>/` has a generated header page in Learn the Source (D6). A module's **C++ guides**, `docs/handbook/<scope>/<module>/guides/<topic>.md` with an optional `index.md`, teach its public C++ API by topic and name the headers they cover by include path in an inline code span; one guide can cover several headers, and each named header's page links back to it. Amended 2026-12-11: until then every header had to be named in a page under `docs/api/<module>/`, which kept C++ in the game makers' set (D1). |
+| D6 | The handbook has Engine and Editor scope pages, module pages under `<scope>/<module>.md`, header indexes under `<scope>/<module>/<header>.md`, complete structure/class pages beneath each header, and each module's C++ guides under `<scope>/<module>/guides/` (D5; amended 2026-12-11). The editor libraries belong to the Editor scope even though their source lives in `engine/src/editor/`. |
 | D7 | Code is the source of truth. Quote short signatures by hand and update documentation with the code it describes; never paste a whole header. Amended 2026-12-08: the docs lane writes the pages a change owes, and the change lists them as DOCS OWED (section 5). |
-| D8 | Examples are complete, under 30 lines, follow the code style, and are drawn from real tests. Review checks compilation and semantic completeness; the Markdown tools do not compile snippets. |
-| D9 | `tools/check_docs.py` checks local links and anchors, wiki boundaries, alert syntax, unfinished markers, exact header code spans, and scoped module-page coverage. It has no badge or page-length requirement. |
-| D10 | Documentation is reviewed with its owning code (since 2026-12-08, in the docs lane's own changes: section 5). API prose introduces the simple facade before lower-level details; handbook prose explains internals precisely. British spelling and the skill's review rules apply. |
+| D8 | Examples are complete, under 30 lines, follow the code style, and are drawn from real tests. Review checks compilation and semantic completeness; the Markdown tools do not compile snippets. C++ examples appear only in Learn the Source; Create's examples are C# and editor steps (amended 2026-12-11). |
+| D9 | `tools/check_docs.py` checks local links and anchors, the boundaries between the sets, alert syntax, unfinished markers, the Create rule (a Create page holds no C++ code block, `conjure::`, `#include`, C++ header or source file name, or engine source path) and scoped module-page coverage. It has no badge or page-length requirement. Amended 2026-12-11: the check that every header be named in `docs/api/` went with D5. |
+| D10 | Documentation is reviewed with its owning code (since 2026-12-08, in the docs lane's own changes: section 5). Create speaks to game makers in the terms of the editor and C#; a C++ guide introduces the simple facade before lower-level details; the rest of the handbook explains internals precisely (amended 2026-12-11). British spelling and the skill's review rules apply. |
 
 ## 2. Layout
 
 ```text
 mkdocs.yml                               site configuration and navigation
- docs/api/<module>/<topic>.md             user-facing topics
+ docs/api/<page>.md                       Create with Conjure: pages for game makers
  docs/handbook/<chapter>.md               contributor chapters
  docs/handbook/engine.md                  Engine scope
  docs/handbook/editor.md                  Editor scope
  docs/handbook/<scope>/<module>.md        module overview
  docs/handbook/<scope>/<module>/<name>.md detailed header/area page
+ docs/handbook/<scope>/<module>/guides/   the module's C++ guides (D5)
  docs/design/                            design record, linked from the handbook
  docs/assets/                            styles, images, and diagrams
  tools/docs_templates/                   five reusable page templates
@@ -57,7 +58,8 @@ so it does not imply an extra `conjure/` component in implementation paths. Engi
 
 | Page type | Reusable template | Shape |
 |---|---|---|
-| Wiki topic | `tools/docs_templates/wiki.md` | Breadcrumb (above the title), title, metadata, purpose, Syntax, At a glance, Variables and Properties, Functions, See also. |
+| Create page | None yet: a chapter with purpose and body regions | Trail from the Create home page (above the title), title, purpose, body. Create's own templates arrive with its screenshot and C# reference tools. |
+| C++ guide | `tools/docs_templates/guide.md` | Trail (scope, module, the module's guide index) above the title, title, metadata (Name, Module, `#include`, Overview), purpose, Syntax, At a glance, Variables and Properties, Functions, See also. A module's `guides/index.md` is a chapter. |
 | Handbook scope | `tools/docs_templates/handbook-scope.md` | Title, purpose, module table. |
 | Handbook module | `tools/docs_templates/handbook-module.md` | Scope breadcrumb (above the title), title, metadata, purpose/position, header table; applicable internals, threading, extension points, and tests follow. |
 | Handbook header | `tools/docs_templates/handbook-header.md` | Breadcrumbs, file/API metadata, purpose, and separate Structs and Classes indexes. |
@@ -75,15 +77,15 @@ calling interpreter in isolated mode and uses only the standard library. `build`
 inside the documentation environment; `serve` runs the live preview. All subprocesses run at the repository root.
 
 `python tools/docs.py new --help` describes draft creation. Drafts use the five reusable templates, calculate
-relative breadcrumbs and sibling links, require real public headers for header/wiki drafts, and never overwrite
+relative breadcrumbs and sibling links, require real public headers for header and guide drafts, and never overwrite
 existing files. Authors supply the content and register navigation/index entries; the tool does not invent API
 behaviour or claim a generated draft is finished documentation.
 
-`python tools/docs.py regenerate` applies the five templates to existing API/handbook content and creates one
-detail page per public header. It preserves authored prose/examples, refreshes source-derived metadata and
-summaries, and registers header detail navigation. `--check` detects drift without writing. Authored additions
-belong in the marked `doc-content` regions; generated metadata and summaries are recomputed from source.
-The regeneration command does not modify design records or skill files.
+`python tools/docs.py regenerate` applies the five templates to existing API/handbook content and creates one detail
+page per public header. It preserves authored prose/examples, refreshes source-derived metadata and summaries, and
+registers header detail and C++ guide navigation (a module's guides, its index first, under its overview). `--check`
+detects drift without writing. Authored additions belong in the marked `doc-content` regions; generated metadata and
+summaries are recomputed from source. The regeneration command does not modify design records or skill files.
 
 Internal links must be relative. The checker resolves URL-escaped paths and query/fragment components,
 requires targets to exist, verifies Markdown heading anchors, and rejects forbidden wiki destinations. HTTP(S)
@@ -96,24 +98,23 @@ Material/SuperFences integration. Images and ordinary blockquotes use standard M
 
 ## 5. Integration with the development process
 
-The docs lane writes and updates the wiki and handbook pages; a code change does not write their prose. The
+The docs lane writes and updates the Create and handbook pages; a code change does not write their prose. The
 change's report and commit body list DOCS OWED: each page and the change it needs. The change makes only the
 documentation edits that `docs.check`, `docs.generated_up_to_date` and the strict site build
 (`python tools/docs.py build`) need:
 
-- a new public header named by include path in a page under `docs/api/<module>/`;
 - a new module's handbook stub, `docs/handbook/engine/<module>.md` (`python tools/docs.py new module`);
-- the `mkdocs.yml` navigation entries of that stub and of the module's wiki pages: `handbook/engine/<module>.md` in
-  the Engine section of the Learn the Source tab, and the `docs/api/<module>/` pages in the Create with Conjure tab.
-  `regenerate` refuses a module whose overview is not listed (`tools/docs_engineering.py`, `navigation`), and the
-  strict build fails on a page left out of the navigation (`tools/docs_site.py` warns on omitted files);
+- the `mkdocs.yml` navigation entry of that stub, `handbook/engine/<module>.md`, in the Engine section of the Learn the
+  Source tab (`regenerate` lists the module's header pages and C++ guides beneath it). `regenerate` refuses a
+  module whose overview is not listed (`tools/docs_engineering.py`, `navigation`), and the strict build fails on a
+  page left out of the navigation (`tools/docs_site.py` warns on omitted files);
 - the output of `python tools/docs.py regenerate` after a public header changed (generated text only, never
   authored prose).
 
-`python tools/docs.py check` passes. The docs lane then writes what is owed: the wiki topic covering a changed
-public header, the scoped handbook module/header pages of an implementation change, and a new module's wiki
-content, handbook overview content and `docs/api/index.md` entry (`regenerate` writes its row in
-`docs/handbook/engine.md`). Documentation remains part of the definition of done in
+`python tools/docs.py check` passes. The docs lane then writes what is owed: the C++ guide covering a changed public
+header, the scoped handbook module/header pages of an implementation change, the Create pages a change to what game
+makers see owes (the editor, C#), and a new module's C++ guides and handbook overview content (`regenerate` writes
+its row in `docs/handbook/engine.md`). Documentation remains part of the definition of done in
 `AGENTS.md` section 6 (the same rule) and `08_testing.md` section 7.4 item 7.
 
 Run `python tools/docs.py check`, then `python tools/docs.py build`, and read the generated page or live preview.
@@ -122,7 +123,7 @@ Report actual command results and any outstanding findings; another owner's find
 ## 6. Tests
 
 `tools/tests/test_check_docs.py` exercises validation with temporary repositories, including removed badge/length
-requirements, every-header coverage, scoped pages, local links and anchors, code examples, and alerts.
+requirements, the Create rule, scoped pages, local links and anchors, code examples, and alerts.
 `tools/tests/test_docs.py` covers all four draft types, safe paths, no overwrite, command dispatch, and failures.
 Both suites use only the standard library and run under CTest with label `docs`.
 

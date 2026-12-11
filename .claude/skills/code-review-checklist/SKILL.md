@@ -71,12 +71,12 @@ touching. Every item must hold. Fix, do not waive.
       code loading only from its allowlist, file IO through `core::vfs`, explicit memory budgets, narrow seams.
 - [ ] Module README updated; if a design decision changed, the design note and `docs/ARCHITECTURE.md` sections it
       changes are listed as DOCS OWED.
-- [ ] Documentation (docs lane): the docs lane writes and updates the wiki and handbook pages. The report and the
-      commit body list DOCS OWED (each page and the change it needs). The change makes only the docs edits that
-      `docs.check`, `docs.generated_up_to_date` and the strict site build need: a new public header named by
-      include path in `docs/api/<module>/`, a new module's handbook stub, the `mkdocs.yml` navigation entries of a
-      new module's handbook stub and wiki pages, and the output of `python tools/docs.py regenerate` after a public
-      header changed (generated text only, never authored prose).
+- [ ] Documentation (docs lane): the docs lane writes and updates the C++ guides, the other Learn the Source pages
+      and the Create with Conjure pages. The report and the commit body list DOCS OWED (each page and the change it
+      needs). The change makes only the docs edits that `docs.check`, `docs.generated_up_to_date` and the strict
+      site build need: a new module's handbook stub and its `mkdocs.yml` navigation entry in the Engine section of
+      Learn the Source, and the output of `python tools/docs.py regenerate` after a public header changed (generated
+      text only, never authored prose). A new public header needs nothing in Create with Conjure.
 
 ## Hygiene
 

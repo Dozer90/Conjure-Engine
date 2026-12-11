@@ -7,7 +7,8 @@
 How modules get into a project and out of it again: where the editor and runtime look for them, what a module
 directory must contain, how the exported game is laid out, what "compatible" means for a module binary and how C#
 assemblies travel with a module. The manager API that performs all of this (`discover`, `load_all`,
-`export_layout`) is on the 📘 API page; this chapter is about the conventions and the engine wiring around it.
+`export_layout`) is in the Modules module's C++ guides; this chapter is about the conventions and the engine wiring
+around it.
 The wiring lives in the `engine` module (`modules_subsystem`) and in the editor `module.*` commands.
 <!-- doc-content:purpose:end -->
 
@@ -184,7 +185,7 @@ The assembly paths and their export are implemented and tested today (`test_modu
 ## Related
 
 - handbook: [Module system](module-system.md), [Creating a module](creating-a-module.md), [Modules module](../engine/modules.md)
-- 📘 API: [Loading and managing modules](../../api/modules/loading-and-managing.md), [Writing a module](../../api/modules/writing-a-module.md)
+- C++ guides: [Loading and managing modules](../engine/modules/guides/loading-and-managing.md), [Writing a module](../engine/modules/guides/writing-a-module.md)
 
 <a id="contents"></a>
 <!-- doc-content:body:end -->

@@ -25,7 +25,7 @@ It follows the and the headers under
 | Library | `conjure_<module>` (alias `conjure::<module>`), static | created by `conjure_add_module()` in `cmake/ConjureModule.cmake`; registered in the global `CONJURE_STATIC_LIBRARIES` list, which `conjure_shared` whole-archives |
 | Log and error categories | `<module>/log_category.h`, `<module>/<module>_error.h` | `CONJURE_DEFINE_LOG_CATEGORY`, `CONJURE_DECLARE_ERROR_CATEGORY` |
 | Tests | `tests/<module>/test_<header>.cpp` | `conjure_add_test_module(<module> SOURCES ... [DEPS ...] [LINK_ENGINE_SHARED])` |
-| Documentation | `engine/src/<module>/README.md`, `docs/handbook/<scope>/<module>.md`, `docs/api/<module>/` | required by `tools/check_docs.py` |
+| Documentation | `engine/src/<module>/README.md`, `docs/handbook/<scope>/<module>.md`, the C++ guides in `docs/handbook/<scope>/<module>/guides/` | the handbook overview is required by `tools/check_docs.py`; the generated header pages list each guide that names their header |
 
 `engine/CMakeLists.txt` adds the modules in dependency order (`core, ecs, platform, rhi, assets, audio, modules,
 scene, renderer, physics, scripting, engine, bindings, editor`) and stops the configure with a `FATAL_ERROR` when a
@@ -80,7 +80,7 @@ describe the anatomy and the CMake helpers. An engine module never loads at run 
 | [Creating a module](creating-a-module.md) | `conjure_add_game_module()`, directory layout, the manifest, the entry point, registering components, systems and importers, building, testing with a static test host |
 | [Importing and distributing modules](importing-and-distributing-modules.md) | how a project declares and loads modules, `bin/<platform>-<arch>-<config>`, the export layout, versioning and compatibility, C# assemblies in modules |
 | [Modules module](../engine/modules.md) | internals of `conjure_modules`: load algorithm, shadow copies, reload snapshots, consumers, the umbrella library, `check_exports.py`, tests and fixtures |
-| 📘 API: [Modules and plugins](../../api/modules/index.md), [Writing a module](../../api/modules/writing-a-module.md), [Loading and managing modules](../../api/modules/loading-and-managing.md) | the user-facing pages: every public header by include path, short signatures, examples |
+| C++ guides: [Modules and plugins](../engine/modules/guides/index.md), [Writing a module](../engine/modules/guides/writing-a-module.md), [Loading and managing modules](../engine/modules/guides/loading-and-managing.md) | the module's C++ guides: its public headers by include path, short signatures, examples |
 
 > [!NOTE]
 > The consumers (ecs, assets and scripting in `engine/src/engine/module_consumers/`, the editor

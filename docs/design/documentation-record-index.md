@@ -157,8 +157,9 @@ call or see.
 
 ## 5. Process (16)
 
-**[`16_documentation.md`](../design/16_documentation.md)** decides this documentation: two sets (the public
-API wiki in `docs/api/` and this handbook in `docs/handbook/`), MkDocs + Material as the site, GitHub alert
+**[`16_documentation.md`](../design/16_documentation.md)** decides this documentation: two sets (Create with
+Conjure in `docs/api/`, for people making games with Conjure and holding no C++, and this handbook in
+`docs/handbook/`, the only home for C++, with each module's C++ guides), MkDocs + Material as the site, GitHub alert
 syntax for callouts with fixed meanings, the badge on every page, the page templates, link conventions,
 `tools/check_docs.py` as the CTest entry `docs.check`, and documentation as part of the definition of done.
 Read it before writing or restructuring a page.

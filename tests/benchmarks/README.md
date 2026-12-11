@@ -359,8 +359,9 @@ is the record).
   three times that, the ci column three times the desktop one as everywhere in 7.1. Replace both with a
   measured figure at the next enforced Development run.
 - **`scripting.native_call_100k` spelling.** The design row says `Entity.IsValid`; the managed API has no
-  such member, its native liveness check is `Entity.IsAlive` (`docs/api/bindings/csharp-api.md`), which
-  the probe calls. One bridge call per iteration, as the row intends.
+  such member, its native liveness check is `Entity.IsAlive`
+  (`docs/handbook/engine/bindings/guides/csharp-api.md`), which the probe calls. One bridge call per iteration, as
+  the row intends.
 - **`physics.sync_10k` measurement.** Until the fix-4 round the scenario timed `pull_transforms()` without a
   `system_context`, the serial fallback the engine never takes for this system, and reported the 0.43 ms
   breach of 09 item 15(j). It runs the engine's FIXED_END through a scheduler with `physics::register_systems`

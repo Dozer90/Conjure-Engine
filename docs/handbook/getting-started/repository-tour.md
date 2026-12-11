@@ -31,7 +31,7 @@ generated or downloaded and therefore never committed.
 | `samples/` | sample projects: `feature_test`, a project of data and C# scripts that tests stage into a scratch folder and never open in place (`samples/feature_test/README.md`); `stress_test`, 10,000 dynamic boxes that its command file builds, to open in the editor and watch in the Profiler panel (`samples/stress_test/README.md`). `CMakeLists.txt` lists the samples that build something, and a listed one without its `CMakeLists.txt` stops the configure; `stress_test` is data only and is not listed |
 | `tests/` | the test support library, one test directory per module, the style check registration |
 | `tools/` | Python scripts: build driver, style, export, documentation, Distribution-symbol and CI-skip checks, asset download, the native API and icon generators; `tests/` holds the self-tests of the documentation checker, the icon generator and the other tools ([Tools](#4-tools)) |
-| `docs/` | Create with Conjure (the API documentation), Learn the Source, style reference, and generated protocol data |
+| `docs/` | Create with Conjure (for people making games with Conjure), Learn the Source (with each module's C++ guides), style reference, and generated protocol data |
 | `.github/workflows/` | `ci.yml`, the pull-request matrix, and `nightly.yml`, the nightly matrix (slow cases, TSan, Distribution export, golden images, benchmarks; see [Continuous Integration](../development/continuous-integration.md)) |
 | `mkdocs.yml` | the documentation site (navigation, theme, plugins) |
 | `.clang-format`, `.editorconfig`, `.gitattributes`, `.gitignore` | editor and git configuration: LF everywhere, binary extensions marked, build outputs ignored |
@@ -178,7 +178,7 @@ Conventions worth knowing when looking for something:
 | `tools/tests/test_check_docs.py` | documentation checker tests over temporary repositories; CTest entry `docs.check_tool` |
 | `tools/tests/test_docs.py` | documentation command and four-template tests; CTest entry `docs.driver_tool` |
 | `tools/tests/test_docs_site.py` | metadata, code-link, alert, diagram, and strict site-build tests; uses the docs environment |
-| `tools/create_doc.py`, `tools/docs_templates/` | safe draft creation from wiki, scope, module, and header templates |
+| `tools/create_doc.py`, `tools/docs_templates/` | safe draft creation from C++ guide, scope, module, and header templates |
 | `tools/regenerate_docs.py` | preserves existing prose while refreshing all page layouts, public-header details, metadata, and navigation; `--check` detects drift |
 | `tools/tests/test_regenerate_docs.py` | regeneration, preservation, source-update, and repeatability tests; CTest entry `docs.regeneration_tool` |
 | `tools/docs_site.py` | site rendering for metadata tables and linked code signatures; page-rule validation |
@@ -199,8 +199,8 @@ Conventions worth knowing when looking for something:
 | Path | Content |
 |---|---|
 | `docs/index.md` | landing page of the site: pick your document set |
-| `docs/api/` | Create with Conjure, one directory per module |
-| `docs/handbook/` | Learn the Source (this set); `engine/` and `editor/` contain scoped module/header pages, `module-system/` is the module system chapter |
+| `docs/api/` | Create with Conjure, for people making games with Conjure: the editor and C# scripting, with no C++; its `<module>/` folders hold only redirect pages to the C++ guides |
+| `docs/handbook/` | Learn the Source (this set); `engine/` and `editor/` contain scoped module/header pages and each module's C++ guides in `<module>/guides/`, `module-system/` is the module system chapter |
 | `docs/assets/` | images, SVG diagrams, editable `stylesheets/` and `javascripts/`; `brand/` holds the logo masters and per-size icon drawings ([Branding and Application Icons](../project-reference/branding-and-application-icons.md)) |
 
 <a id="6-generated-and-ignored-files"></a>

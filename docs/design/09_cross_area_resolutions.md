@@ -323,7 +323,8 @@ from a note in detail, the note is right.
   lookup per sprite (`gpu_resource_cache::find_texture`); no shipped C# `Sprite` or `Camera` mirror; no C# window size
   or screen-to-world conversion (Grid Sweeper's picking needs it too); `ComponentQuery` has no `without` / `changed`
   filter and C# has no multi-component or batch spawn; run-time scene entities get random guids that are hashed (no
-  seedable generator, no guid setter in the bindings); `docs/api/bindings/csharp-api.md` describes `Entity.Create` as
+  seedable generator, no guid setter in the bindings); the C++ guide
+  `docs/handbook/engine/bindings/guides/csharp-api.md` describes `Entity.Create` as
   making a scene entity with a transform and a guid while the entry creates a bare entity; `Entity.Create` allocates
   for a non-empty name; the frame statistics carry no managed allocation figure; a shared-engine executable cannot
   count allocations and `conjure::bench_harness` exports no `main`; no floating-point contraction policy in the CMake

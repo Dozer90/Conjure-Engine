@@ -28,7 +28,6 @@ A module is a static library `conjure_<name>` (alias `conjure::<name>`) living i
    tests/<name>/test_<type>.cpp
    tests/<name>/test_log_category.cpp              LOG_<NAME> is registered as "<name>" and reaches the sinks
    docs/handbook/engine/<name>.md                  handbook stub (step 8)
-   docs/api/<name>/index.md                        names every public header (step 8)
    ```
 
    `log_category.h` declares the category inside `namespace conjure::<name>`; `log_category.cpp` includes
@@ -120,29 +119,26 @@ A module is a static library `conjure_<name>` (alias `conjure::<name>`) living i
 7. **README.md** in `engine/src/<name>/`: purpose, main types, threading model, dependencies,
    how to test.
 
-8. **Documentation: the docs lane writes the pages.** The docs lane writes and updates the wiki and handbook
-   pages. The change makes only the docs edits that `docs.check`, `docs.generated_up_to_date` and the strict site
-   build need: a new public header named by include path in `docs/api/<module>/`, a new module's handbook stub, the
-   `mkdocs.yml` navigation entries of a new module's handbook stub and wiki pages, and the output of
-   `python tools/docs.py regenerate` after a public header changed (generated text only, never authored prose).
-   For a new module, in this order:
+8. **Documentation: the docs lane writes the pages.** The docs lane writes and updates the C++ guides and the
+   other Learn the Source pages, and the Create with Conjure pages. The change makes only the docs edits that
+   `docs.check`, `docs.generated_up_to_date` and the strict site build need: a new module's handbook stub, its
+   `mkdocs.yml` navigation entry, and the output of `python tools/docs.py regenerate` after a public header changed
+   (generated text only, never authored prose). A new public header needs nothing in Create with Conjure: its
+   generated header page in Learn the Source is all the checks ask for. For a new module, in this order:
    - the handbook stub, `python tools/docs.py new module docs/handbook/engine/<name>.md --module <name> --title
      "<Title>"` (`tools/check_docs.py` fails on an engine module without `docs/handbook/engine/<name>.md`);
-   - every public header named by include path, `conjure/<name>/<header>.h`, in a page under `docs/api/<name>/`
-     (`log_category.h` included; `tools/check_docs.py` fails on a header no wiki page names), for a new folder
-     `python tools/docs.py new wiki docs/api/<name>/index.md --module <name> --header <header>.h`;
-   - the navigation entries of the new pages in `mkdocs.yml` (entries only): `handbook/engine/<name>.md` in the
-     Engine section of the Learn the Source tab, and `api/<name>/index.md` (with any other new `docs/api/<name>/`
-     page) in the Create with Conjure tab. `regenerate` refuses a module whose overview is not listed
+   - the stub's navigation entry in `mkdocs.yml` (the entry only): `handbook/engine/<name>.md` in the Engine
+     section of the Learn the Source tab. `regenerate` refuses a module whose overview is not listed
      (`tools/docs_engineering.py`, `navigation`), and `python tools/docs.py build` (`mkdocs build --strict`) fails
      on a page left out of the navigation (`tools/docs_site.py` warns on omitted files);
    - `python tools/docs.py regenerate`, which writes the generated header pages, the module's row in the engine
-     scope page `docs/handbook/engine.md` and the header and type navigation under each module listed in
-     `mkdocs.yml` (generated text only, never authored prose).
+     scope page `docs/handbook/engine.md` and the header, type and C++ guide navigation under each module listed
+     in `mkdocs.yml` (generated text only, never authored prose).
 
    Then list as DOCS OWED, in the report and the commit body, every page the docs lane owes: the content of the
-   handbook stub and the `docs/api/<name>/` pages, the module's entry in `docs/api/index.md`, and any other page
-   the module makes untrue or incomplete.
+   handbook stub, the module's C++ guides (`docs/handbook/engine/<name>/guides/`, each naming the headers it covers
+   by include path, `conjure/<name>/<header>.h`), a Create with Conjure page where the module changes what game
+   makers see in the editor or in C#, and any other page the module makes untrue or incomplete.
 
 9. Build and test (`python tools/build.py --test -R <name>`), run `python tools/docs.py check` and
    `python tools/docs.py build` (the strict site build, without `-q`), run the review checklist, commit as

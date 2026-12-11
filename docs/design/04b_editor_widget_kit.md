@@ -131,8 +131,8 @@ every panel), ImGui's own menus (they would still look like ImGui), colours deri
 themes, and drawing the flame logo as a concave polygon (it has a hole; 3.16.6).
 
 **As built (phase 1, kit core).** The handbook page
-[Editor: the widget kit](../handbook/editor/widget-kit.md) has the details; the public API is
-`docs/api/editor/widget-kit.md`.
+[Editor: the widget kit](../handbook/editor/widget-kit.md) has the details; the C++ guide to its public API is
+`docs/handbook/editor/editor/guides/widget-kit.md`.
 
 - **Library.** `conjure_editor_kit` as specified (`PUBLIC` `conjure::editor_core`, `PRIVATE` ImGui, whole-archived);
   `conjure_editor_ui` depends on it publicly. `editor_layer` owns the `kit_context` (before its `theme_applier`),
@@ -420,9 +420,9 @@ Ten type roles. Colour is always a separate token.
   the code ligatures in the three mono roles.
 - **Scale** = `fonts.size / 13 × uiScale × content_scale()`. `platform::window::content_scale()` exists; `uiScale` is
   a new member of `editor_settings.json` (percent, default 100). At `fonts.size` 13 the kit draws the mockup's sizes, so
-  body text becomes 12 px instead of today's 13; `docs/api/editor/fonts.md` must say so. (Corrected as built: see
-  "Correction to Scale" below. `content_scale()` is the framebuffer to window ratio, not the OS UI scale, so the OS
-  scale comes from the monitor under the window.)
+  body text becomes 12 px instead of today's 13; `docs/handbook/editor/editor/guides/fonts.md` must say so.
+  (Corrected as built: see "Correction to Scale" below. `content_scale()` is the framebuffer to window ratio, not the
+  OS UI scale, so the OS scale comes from the monitor under the window.)
 - **Weights.** `font_loader` looks for `<Family>-Medium` and `<Family>-SemiBold` next to `<Family>-Regular`. A missing
   weight falls back to Regular with one WARN, and the headers then lose their weight.
 - **Mono columns** are measured from the font's own advance, never hard-coded to the mockup's 6.9 px per character, so
@@ -1151,7 +1151,8 @@ The review of phase 1 made the subset safe against a hostile file and the mesh f
    - During migration the rule covers the migrated files, so they cannot slide back. After phase 4 it denies by
      default.
 2. **Stock colour table.** It names every `ImGuiCol` once (a `static_assert` against `ImGuiCol_COUNT`) and puts each in
-   one of three groups. It replaces `theme_style_colours()` and its table in `docs/api/editor/themes.md`.
+   one of three groups. It replaces `theme_style_colours()` and its table in
+   `docs/handbook/editor/editor/guides/themes.md`.
    - PRIMITIVE, coloured by a token: text, windows and popups, borders, separators and splitters, the 6 px scrollbars,
      the docking preview and empty background, tab backgrounds, overlines, text selection, the nav cursor, the modal
      dim, the drag-and-drop target.
@@ -1480,7 +1481,7 @@ Each surface migrates whole, in its own commit with its tests updated, and then 
 | 2. Shell | Dock chrome (the path phase 0 chose), `panel_shell` and the `editor_panel` signature, menus, popups, modals, tooltips, the sweep test turned on. **Migrate:** workspace menus and dialogs, start screen. **Deliver:** the Persist pill's pinned list, a row selecting its entity and showing the Inspector (below; the Persist panel's rows since 2026-12-09) | 2.5k kit + 1.5k migrated + 2k |
 | 3. Default layout | Tree, property containers, all fields, table, list, overlay card, banner, picture. **Migrate:** hierarchy; inspector with property drawers (`row_marks` replace the hooks); Scene view (32 px options strip, stats and cursor chips, view-axes widget, play banner (gone since 2026-12-09), selection outline, gizmo axis colours); Persist; console. **Deliver:** a pinned list row scrolling the inspector to its field and highlighting it (below; a Persist panel row since 2026-12-09). **Owner checkpoint:** triptychs of the default layout in six themes (since 2026-12-09 the review render of the default layout in Midnight, 3.16.10 item 5) | 3k kit + 3k migrated + 2.5k |
 | 4. Remaining | Grid view, sparkline, progress, colour picker, gradient stops, ligatures in the active edit field. **Migrate:** Game, Project settings, assets (a table now; tiles when a thumbnail source exists), History, Profiler, AI session, Export, Theme editor (last). Module records and COMPAT; the include rule denies by default; the `support::` look helpers are deleted | 2k kit + 2k migrated + 2k |
-| 5. Proof and docs | Goldens, conformance in CI, budgets, catalogue descriptions, `docs/api/editor/widget-kit.md`, the handbook page "Writing a kit widget", `docs/api/editor/themes.md` and `docs/api/editor/fonts.md` | 1k + data, 1k |
+| 5. Proof and docs | Goldens, conformance in CI, budgets, catalogue descriptions, `docs/handbook/editor/editor/guides/widget-kit.md`, the handbook page "Writing a kit widget", `docs/handbook/editor/editor/guides/themes.md` and `docs/handbook/editor/editor/guides/fonts.md` | 1k + data, 1k |
 | Post-MVP platform track | The integrated 32 px caption bar: borderless window, native hit-testing, caption buttons; Windows first. Until then the breadcrumb and the unsaved dot go into the OS window title (since 2026-12-09 into the menu bar's title area instead, 3.16.3) | platform-sized |
 
 - **Totals:** about 14k lines of kit code, about 6.5k lines of panels rewritten (expected to end about 25 % shorter),

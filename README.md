@@ -38,22 +38,22 @@ build/<preset>/bin/conjure_runtime --project <out dir>                          
 
 The editor opens a project only after you answered for it: the window asks the first time, and a headless run
 such as the export above needs `--trust-project` unless the project was trusted before
-([docs/api/editor/headless-and-commands.md](docs/api/editor/headless-and-commands.md#project-trust)).
+([docs/handbook/editor/editor/guides/headless-and-commands.md](docs/handbook/editor/editor/guides/headless-and-commands.md#project-trust)).
 
 To try the editor on a ready-made project, copy `tests/assets/projects/minimal` into `build/` (ignored by git)
 first, as CI does: the editor writes `.meta` sidecars and a `.conjure/` folder into the project it opens, and
 those must never land in the repository. `conjure_editor --help` lists the editor flags;
-[docs/api/engine/running-the-engine.md](docs/api/engine/running-the-engine.md) covers the runtime and engine
-flags, and [.claude/skills/editor-ai-control/SKILL.md](.claude/skills/editor-ai-control/SKILL.md) drives the
-editor from an agent.
+[docs/handbook/engine/engine/guides/running-the-engine.md](docs/handbook/engine/engine/guides/running-the-engine.md)
+covers the runtime and engine flags, and
+[.claude/skills/editor-ai-control/SKILL.md](.claude/skills/editor-ai-control/SKILL.md) drives the editor from an agent.
 
 ## Documentation
 
 | Document | Content |
 |---|---|
 | [docs/index.md](docs/index.md) | documentation home |
-| [docs/api/index.md](docs/api/index.md) | Public API wiki: making games with the engine |
-| [docs/handbook/index.md](docs/handbook/index.md) | Engineering handbook: working in the source |
+| [docs/api/index.md](docs/api/index.md) | Create with Conjure: making games with Conjure (the editor, C# scripting) |
+| [docs/handbook/index.md](docs/handbook/index.md) | Learn the Source: working in the source, and every module's C++ guides |
 | [docs/handbook/getting-started.md](docs/handbook/getting-started.md) | prerequisites, presets, building and testing |
 | [AGENTS.md](AGENTS.md) | rules and workflow for contributors (human or AI) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | module map, frame flow, wave plan |

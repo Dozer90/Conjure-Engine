@@ -181,7 +181,8 @@ Microsoft permits. Two halves keep the promise of 3.6 that the exported folder r
   and says nothing. The pipeline knows its own build only, so a distribution directory produced by another build
   is judged by the build that exports it.
 
-Limits, stated where the files are listed (`docs/api/engine/export-and-diagnostics.md`): the Universal CRT is
+Limits, stated where the files are listed
+(`docs/handbook/engine/engine/guides/export-and-diagnostics.md`): the Universal CRT is
 part of Windows 10 and later and is not copied; `concrt140.dll`, `vccorlib140.dll` and the OpenMP runtime are
 not copied, so a native game module that imports one ships it itself; app-local copies are not serviced by
 Windows Update, so a fixed runtime reaches players only with a new export; the export never removes a file from

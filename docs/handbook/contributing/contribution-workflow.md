@@ -24,7 +24,7 @@ inspect code -> implement -> tests -> review -> documentation -> commit
 | Implement | Put public headers in `engine/include/conjure/<module>/` and implementation in `engine/src/<module>/`; register files explicitly in CMake. |
 | Test | Add behaviour tests and run `python tools/build.py --test` in Debug with warnings as errors. |
 | Review | Read the complete diff, check ownership and failure paths, and fix findings before committing. |
-| Document | Update the module README, make only the documentation edits the checks need, list the wiki and handbook pages the change leaves owed, and run the documentation checks and build ([Definition of done](#definition-of-done)). |
+| Document | Update the module README, make only the documentation edits the checks need, list the Create with Conjure pages, C++ guides, and other Learn the Source pages the change leaves owed, and run the documentation checks and build ([Definition of done](#definition-of-done)). |
 | Commit | Keep one logical change per commit, with a clear subject and a buildable result. |
 
 <a id="2-before-you-start"></a>
@@ -86,7 +86,7 @@ rebuild and rerun the relevant tests.
 | Style | Naming, braces, early returns, initialised declarations, class layout, enum types, and public method summaries. |
 | Boundaries | Explicit includes and CMake file lists, backend isolation, module aliases, and no third-party header leaks. |
 | Hygiene | No debug output, commented-out code, dead code, build outputs, downloaded assets, or IDE files in the commit. |
-| Documentation | An updated module README, wiki and handbook edits limited to what the documentation checks need with every other page listed as owed, accurate signatures and examples in any page the change touches, and clean documentation checks. |
+| Documentation | An updated module README, documentation edits limited to what the documentation checks need with every other page listed as owed, accurate signatures and examples in any page the change touches, and clean documentation checks. |
 
 Run `python tools/check_style.py --tests-mirror-headers` for the mechanical style checks. A managed-source change
 also passes `dotnet format --verify-no-changes` for `Conjure.Managed`, `Conjure.Bootstrap`, and `Conjure.TestScripts`.
@@ -113,14 +113,14 @@ new commit over amending one that other contributors have already fetched.
 - [ ] Every public header has its matching test file or an explicit, reviewed exception.
 - [ ] Style checks pass, public headers compile alone, and managed formatting checks pass where applicable.
 - [ ] The module README is updated.
-- [ ] The wiki and handbook pages are written and updated by the docs lane, the stream of documentation changes,
-      not by the code change. The completion report and the commit body list DOCS OWED: each page and the change
-      it needs.
+- [ ] The Create with Conjure pages, the C++ guides, and the other Learn the Source pages are written and updated
+      in documentation changes of their own, not by the code change. The completion report and the commit body
+      list DOCS OWED: each page and the change it needs.
 - [ ] The change makes only the documentation edits that `docs.check`, `docs.generated_up_to_date`, and the strict
-      site build need: a new public header named by include path in a page under `docs/api/<module>/`, a new
-      module's handbook stub, the `mkdocs.yml` navigation entries of a new module's handbook stub and wiki pages,
-      and the output of `python tools/docs.py regenerate` after a public header changed (generated text only, never
-      authored prose).
+      site build need: a new module's handbook stub (`python tools/docs.py new module`) and its `mkdocs.yml`
+      navigation entry in the Engine section of Learn the Source, and the output of
+      `python tools/docs.py regenerate` after a public header changed (generated text only, never authored prose).
+      A new public header needs nothing in Create with Conjure.
 - [ ] `python tools/docs.py regenerate --check` (CTest `docs.generated_up_to_date`), `python tools/docs.py check`
       (`docs.check`), and `python tools/docs.py build` (the strict site build) pass.
 - [ ] Integration scenarios, determinism checks, and benchmark thresholds pass when the change affects them.

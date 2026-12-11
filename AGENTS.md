@@ -13,15 +13,15 @@ every AI agent (and human) working in the repository. Read it fully before touch
 | Per-area designs (ECS, renderer, scripting, editor, assets, loop, modules, testing) | `docs/design/*.md` |
 | Code style (authoritative) | `docs/CODE_STYLE.cpp` |
 | Engineering conventions (naming, headers, errors, tests, CMake, git) | `docs/CONVENTIONS.md` |
-| Public API wiki (📘, for people making games with the engine) | `docs/api/`, start at `docs/api/index.md` |
-| Engineering handbook (🛠, for people working in the source) | `docs/handbook/`, start at `docs/handbook/index.md` |
+| Create with Conjure (for people making games with Conjure: the editor, C# scripting, how-tos; no C++) | `docs/api/`, start at `docs/api/index.md` |
+| Learn the Source (🛠, the engineering handbook, for people working in the source; the only home for C++, with each module's C++ guides in `docs/handbook/<scope>/<module>/guides/`) | `docs/handbook/`, start at `docs/handbook/index.md` |
 | Documentation system (two sets, badges, alert boxes, page templates, checks) | `docs/design/16_documentation.md` |
-| How to write and check a wiki or handbook page | `.claude/skills/write-docs/SKILL.md` |
+| How to write and check a Create with Conjure page, a C++ guide or a handbook page | `.claude/skills/write-docs/SKILL.md` |
 | How to build and test | `.claude/skills/build-and-test/SKILL.md` |
 | How to add a module | `.claude/skills/add-engine-module/SKILL.md` |
 | How to add a component | `.claude/skills/add-component/SKILL.md` |
 | Review checklist before every commit | `.claude/skills/code-review-checklist/SKILL.md` |
-| Driving the editor as an agent | `.claude/skills/editor-ai-control/SKILL.md`; every command with its arguments and result: `.claude/skills/editor-ai-control/commands.md` (generated from `docs/generated/editor_protocol.json` by `python tools/generate_agent_skills.py`; after `conjure_editor_tests --conjure-update-golden` rewrites the dump, rerun `python tools/generate_agent_skills.py` and commit both in the same commit (CTest `agents.skills_up_to_date`)); wiki page `docs/api/editor/ai-protocol.md` |
+| Driving the editor as an agent | `.claude/skills/editor-ai-control/SKILL.md`; every command with its arguments and result: `.claude/skills/editor-ai-control/commands.md` (generated from `docs/generated/editor_protocol.json` by `python tools/generate_agent_skills.py`; after `conjure_editor_tests --conjure-update-golden` rewrites the dump, rerun `python tools/generate_agent_skills.py` and commit both in the same commit (CTest `agents.skills_up_to_date`)); C++ guide `docs/handbook/editor/editor/guides/ai-protocol.md` |
 | Benchmarks (harness, scenarios, thresholds, how to run them) | `tests/benchmarks/README.md`, `docs/handbook/development/testing-and-benchmarks.md` (Benchmarks) |
 | Golden images (cases, references, how to regenerate them) | `tests/golden/README.md`, `docs/handbook/development/testing-and-benchmarks.md` (GPU golden images) |
 | Module internals | `engine/src/<module>/README.md` |
@@ -162,12 +162,13 @@ Configure Windows trees only through `tools/build.py`: a tree configured from a 
       are documented with `<summary>` blocks; module README updated.
 - [ ] No third-party header leaks into public headers (glm excepted).
 - [ ] No platform ifdefs outside the allowed files.
-- [ ] Documentation: the docs lane writes and updates the wiki and handbook pages. The report and the
-      commit body list DOCS OWED (each page and the change it needs). The change makes only the docs edits
-      that `docs.check`, `docs.generated_up_to_date` and the strict site build need: a new public header named
-      by include path in `docs/api/<module>/`, a new module's handbook stub, the `mkdocs.yml` navigation entries
-      of a new module's handbook stub and wiki pages, and the output of `python tools/docs.py regenerate` after a
-      public header changed (generated text only, never authored prose). `python tools/docs.py check` passes.
+- [ ] Documentation: the docs lane writes and updates the C++ guides, the other Learn the Source pages and the
+      Create with Conjure pages. The report and the commit body list DOCS OWED (each page and the change it
+      needs). The change makes only the docs edits that `docs.check`, `docs.generated_up_to_date` and the strict
+      site build need: a new module's handbook stub (`python tools/docs.py new module ...`) and its `mkdocs.yml`
+      entry in the Engine section of Learn the Source, and the output of `python tools/docs.py regenerate` after
+      a public header changed (generated text only, never authored prose). A new public header needs nothing in
+      Create with Conjure. `python tools/docs.py check` passes.
 - [ ] `python tools/generate_agent_skills.py --check` passes (CTest `agents.skills_up_to_date`) after a change to
       `AGENTS.md`, a skill under `.claude/skills/`, or anything they cite. Besides the generated editor skill, it
       holds `AGENTS.md` and the code-lane skills to the tree: every cited path, design-note, `ARCHITECTURE.md` or

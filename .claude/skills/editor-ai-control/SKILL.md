@@ -246,23 +246,23 @@ mode below), `read_only` (the command changes nothing, so an inspect-only sessio
   half of the bytes. `format` is `"png"` or `"jxl"` only, and one that contradicts a `.png` / `.jxl` path is
   `INVALID_ARGS`; the answer's `format` says which was written. Headless on the null device it answers
   `NOT_AVAILABLE`: run with `--headless --offscreen --software-adapter` or a window.
-- **Themes** (per-user UI state: no undo, no revision; `docs/api/editor/themes.md`): `editor.theme.list` gives
-  `{active, requested, themes:[{name, builtIn, valid, file?, problems?}]}`; `editor.theme.get {name?}` the theme
-  document (`theme`, null for a user file that is no theme document) and its `problems`, or without a name the
-  active theme (a Theme editor preview is UI-only: no command reports it). `editor.theme.save {theme, name?}`
-  validates and writes `<user config>/themes/<slug>.conjure-theme.json` (missing members take the `base` theme's
-  values, `"dark"` = Midnight) and answers `{name, file, active}`, `active` being the name of the active theme
-  afterwards, as for `editor.theme.delete`; a rule broken is `INVALID_ARGS` with `details.problems [{rule, path,
-  message}]`, a built-in name is refused (save a copy under another name), no user configuration folder is
-  `NOT_AVAILABLE`. `editor.theme.set {name}` chooses a valid theme and stores it in the user settings (`{active,
-  persisted}`, `persisted` false without a user configuration folder or when the settings file cannot be written);
-  it needs the windowed UI (`NOT_AVAILABLE` headless, after the name is checked). `editor.theme.delete {name}`
-  removes a user theme (deleting the chosen one chooses Midnight). The rules: text, strong, muted 4.5:1 on panel,
-  head, sunken; faint 3:1; accentText on accentSoft, playText on playSoft and the status text on every status stop
-  4.5:1; accent, play, persist pairwise CIEDE2000 >= 20 and L* >= 8 apart; those colours opaque; 2-4 linear / 2-3
-  radial stops. Event `theme.changed {active}` follows every change of the active theme (by a command, or a theme
-  file edited outside the editor: the folder is watched); the Theme editor's preview emits nothing.
-- **Preferences** (per-user UI state, flags none; `docs/api/editor/fonts.md#code-ligatures`):
+- **Themes** (per-user UI state: no undo, no revision; `docs/handbook/editor/editor/guides/themes.md`):
+  `editor.theme.list` gives `{active, requested, themes:[{name, builtIn, valid, file?, problems?}]}`;
+  `editor.theme.get {name?}` the theme document (`theme`, null for a user file that is no theme document) and its
+  `problems`, or without a name the active theme (a Theme editor preview is UI-only: no command reports it).
+  `editor.theme.save {theme, name?}` validates and writes `<user config>/themes/<slug>.conjure-theme.json` (missing
+  members take the `base` theme's values, `"dark"` = Midnight) and answers `{name, file, active}`, `active` being the
+  name of the active theme afterwards, as for `editor.theme.delete`; a rule broken is `INVALID_ARGS` with
+  `details.problems [{rule, path, message}]`, a built-in name is refused (save a copy under another name), no user
+  configuration folder is `NOT_AVAILABLE`. `editor.theme.set {name}` chooses a valid theme and stores it in the user
+  settings (`{active, persisted}`, `persisted` false without a user configuration folder or when the settings file
+  cannot be written); it needs the windowed UI (`NOT_AVAILABLE` headless, after the name is checked).
+  `editor.theme.delete {name}` removes a user theme (deleting the chosen one chooses Midnight). The rules: text, strong,
+  muted 4.5:1 on panel, head, sunken; faint 3:1; accentText on accentSoft, playText on playSoft and the status text on
+  every status stop 4.5:1; accent, play, persist pairwise CIEDE2000 >= 20 and L* >= 8 apart; those colours opaque; 2-4
+  linear / 2-3 radial stops. Event `theme.changed {active}` follows every change of the active theme (by a command, or a
+  theme file edited outside the editor: the folder is watched); the Theme editor's preview emits nothing.
+- **Preferences** (per-user UI state, flags none; `docs/handbook/editor/editor/guides/fonts.md#code-ligatures`):
   `editor.preferences.get` gives `{activeTheme, uiScale, codeLigatures}`; `editor.preferences.set {codeLigatures}`
   (required boolean) switches the code font's ligatures as Edit > Preferences > Code Ligatures does and answers the
   same plus `persisted` (false without a user configuration folder or when the settings file cannot be written).

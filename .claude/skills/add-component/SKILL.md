@@ -139,10 +139,11 @@ Scripts and the editor pick the type up from those; a C# mirror is extra work on
    Run `python tools/build.py --test -R <module>` (`-R bindings` with the .NET runtime for a mirror) and,
    after a change under `managed/`, `dotnet format --verify-no-changes` on the project you changed.
 
-9. **Finish.** The docs lane writes the wiki and handbook pages. When the public header changed, run
-   `python tools/docs.py regenerate` so `docs.check` and `docs.generated_up_to_date` stay green, then list
-   the pages the type owes (the module's pages under `docs/api/<module>/`, the mirror row of
-   `15_bindings.md` 2.6) as DOCS OWED in the report and the commit body. Run the review checklist.
+9. **Finish.** The docs lane writes the C++ guides, the other Learn the Source pages and the Create with Conjure
+   pages. When the public header changed, run `python tools/docs.py regenerate` so `docs.check` and
+   `docs.generated_up_to_date` stay green, then list the pages the type owes (the module's C++ guides under
+   `docs/handbook/engine/<module>/guides/`, a Create with Conjure page when a C# mirror lets scripts use the type,
+   the mirror row of `15_bindings.md` 2.6) as DOCS OWED in the report and the commit body. Run the review checklist.
 
 ## Design references
 

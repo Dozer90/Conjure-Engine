@@ -166,15 +166,15 @@ output. The editor opens a project only after somebody answered for it: the wind
 the copied project, and the headless run answers with `--trust-project` (without it, and without an earlier answer
 in the window, the run exits with 2). The runtime runs the same project as a game with no editor code;
 `--headless --frames 60` is the smoke test without a window. A headless run executes no C#; add `--scripting` to
-smoke-test a scripted game with its scripts running. See the [AI control protocol](../../api/editor/ai-protocol.md) for command arguments and responses.
+smoke-test a scripted game with its scripts running. See the [AI control protocol](../editor/editor/guides/ai-protocol.md) for command arguments and responses.
 
 > [!WARNING]
 > Open a copy of a fixture project, never `tests/assets/projects/` itself: the asset database writes `.meta`
 > sidecars and its cache next to the project's sources, and the `.meta` files are deliberately not ignored by
 > git.
 
-Every option and what each executable needs next to it: 📘 API: [The editor](../../api/editor/index.md),
-📘 API: [The runtime](../../api/runtime/index.md).
+Every option and what each executable needs next to it: the C++ guides [The editor](../editor/editor/guides/index.md)
+and [The runtime](../engine/runtime/guides/index.md).
 
 <a id="contents"></a>
 <a id="related"></a>

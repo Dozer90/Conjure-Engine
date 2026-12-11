@@ -6,8 +6,8 @@
 <!-- doc-content:purpose:start -->
 The build and test side of writing a plugin or game module: the directory, the manifest, the CMake target, the
 entry point and the two ways to test it (a static test host without `dlopen`, and the real shared library). The
-API itself (`module_registrar`, `module_context`, services, events) is on the 📘 API page; this chapter assumes it
-and adds what an engineer in the engine tree or an SDK user needs to get a module built and loaded.
+API itself (`module_registrar`, `module_context`, services, events) is in the Modules module's C++ guides; this
+chapter assumes it and adds what an engineer in the engine tree or an SDK user needs to get a module built and loaded.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -235,7 +235,7 @@ detect but the duplicated globals (two loggers, two `string_id` tables) break at
 - `cmake/ConjureModule.cmake`, `tests/modules/CMakeLists.txt`, `tests/modules/fixtures/`
 - handbook: [Module system](module-system.md), [Importing and distributing modules](importing-and-distributing-modules.md),
   [Modules module](../engine/modules.md), [Testing and Benchmarks](../development/testing-and-benchmarks.md)
-- 📘 API: [Writing a module](../../api/modules/writing-a-module.md), [Loading and managing modules](../../api/modules/loading-and-managing.md)
+- C++ guides: [Writing a module](../engine/modules/guides/writing-a-module.md), [Loading and managing modules](../engine/modules/guides/loading-and-managing.md)
 
 <a id="contents"></a>
 <!-- doc-content:body:end -->
