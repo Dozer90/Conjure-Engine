@@ -1261,7 +1261,7 @@ namespace conjure::editor::support {
             "asset.set",
             "Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component "
             "paths are (\"textures.albedo\", \"baseColourFactor[1]\"), and reimports it; a value the import refuses "
-            "leaves the file as it was. Other asset types are refused.",
+            "leaves the file as it was. Any asset whose source file is not JSON is refused.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"path":{"type":"string"},"value":{}},)"
             R"("required":["asset","path","value"]})",
             ANY_OBJECT_SCHEMA.data(),

@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `0f5ca6a589cea500`
+- schemaHash: `843c0bbce6e69372`
 - commands: 123
 
 ## `asset.create_folder`
@@ -189,7 +189,7 @@ Flags: `mutates`, `requires_project`, `on_disk`
 
 Sets a member of a JSON asset (.cmat, .scene.json, .prefab.json) by property path, written as component paths are
 ("textures.albedo", "baseColourFactor[1]"), and reimports it; a value the import refuses leaves the file as it was.
-Other asset types are refused.
+Any asset whose source file is not JSON is refused.
 
 Arguments:
 
@@ -1362,7 +1362,7 @@ Arguments:
 
 | Argument | Type | Required | Notes |
 |---|---|---|---|
-| `fixedSteps` | `integer` | no | minimum 1 |
+| `fixedSteps` | `integer` | no | minimum 1; maximum 100000 |
 
 Result:
 

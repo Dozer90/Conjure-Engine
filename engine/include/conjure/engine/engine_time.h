@@ -42,8 +42,12 @@ namespace conjure::engine {
 
     /// <summary>
     /// Advances fixedTime by fixedDeltaTime and fixedStepIndex by one. The time scale is not applied again: it
-    /// already decided how many fixed steps a frame runs, so fixedTime keeps pace with time at any scale while
-    /// fixed steps run; a frame that runs none (PAUSED) still advances time.
+    /// already decided how many fixed steps a frame runs. Over a run of ordinary frames, or of forced frames,
+    /// fixedTime trails time by less than one fixed step at any scale, except that fixedTime falls further behind
+    /// when: a PAUSED frame runs no step but still advances time; the spiral-of-death guard drops the leftover
+    /// (droppedFixedTime); or play switches between ordinary and forced frames, which drops one leftover fraction
+    /// each time (a forced frame resets the fixed clock's accumulator, and an ordinary frame drops the forced
+    /// frames' carried fraction).
     /// </summary>
     CONJURE_API void advance_fixed_step(engine_time &time) noexcept;
 

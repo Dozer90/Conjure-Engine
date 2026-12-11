@@ -488,7 +488,7 @@ TEST_SUITE("editor/play_controller") {
         (void) editor.ok("play.stop");
     }
 
-    TEST_CASE("play.* - illegal transitions are WRONG_PLAY_STATE and a zero step INVALID_ARGS") {
+    TEST_CASE("play.* - illegal transitions are WRONG_PLAY_STATE and a step count outside 1..100000 INVALID_ARGS") {
         editor_test::headless_editor editor = {};
         CHECK(editor.fail("play.stop") == protocol_error_code::WRONG_PLAY_STATE);
         CHECK(editor.fail("play.pause") == protocol_error_code::WRONG_PLAY_STATE);
@@ -501,6 +501,9 @@ TEST_SUITE("editor/play_controller") {
         (void) editor.ok("play.pause");
         CHECK(editor.fail("play.pause") == protocol_error_code::WRONG_PLAY_STATE);
         CHECK(editor.fail("play.step", core::json::object({{"fixedSteps", 0}})) == protocol_error_code::INVALID_ARGS);
+        CHECK(
+          editor.fail("play.step", core::json::object({{"fixedSteps", 100001}})) == protocol_error_code::INVALID_ARGS
+        );
         CHECK(editor.fail("history.undo") == protocol_error_code::WRONG_PLAY_STATE);
         (void) editor.ok("play.stop");
         CHECK(editor.context().play().is_editing());

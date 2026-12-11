@@ -129,7 +129,9 @@ public readonly struct Rigidbody
     }
 
     /// <summary>
-    /// Moves a kinematic body to 'target' over the next fixed step (velocity-driven, pushes dynamic bodies).
+    /// Moves a kinematic body to 'target' over the next fixed step (velocity-driven, pushes dynamic bodies). The body
+    /// stops at 'target' after that step: the velocity the move gave it is zeroed, unless a velocity is set (or a new
+    /// move made) after this call, or the body is made dynamic before the next step.
     /// ArgumentException for a static or dynamic body and for a kinematic body with
     /// KINEMATIC_MOVES_WITH_TRANSFORM, which is moved by writing its Transform.
     /// </summary>

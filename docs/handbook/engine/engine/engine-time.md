@@ -28,7 +28,7 @@ kind: header
 <div class="function-declaration" id="function-advance-fixed-step-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> advance_fixed_step(
     <a href="engine-time/engine-time.html">engine_time</a> &amp;time) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Advances <code>fixedTime</code> by <code>fixedDeltaTime</code> and <code>fixedStepIndex</code> by one. The time scale is not applied again: it already decided how many fixed steps a frame runs, so <code>fixedTime</code> keeps pace with time at any scale while fixed steps run; a frame that runs none (<code>PAUSED</code>) still advances time.</p>
+<p>Advances <code>fixedTime</code> by <code>fixedDeltaTime</code> and <code>fixedStepIndex</code> by one. The time scale is not applied again: it already decided how many fixed steps a frame runs. Over a run of ordinary frames, or of forced frames, <code>fixedTime</code> trails time by less than one fixed step at any scale, except that <code>fixedTime</code> falls further behind when: a <code>PAUSED</code> frame runs no step but still advances time; the spiral-of-death guard drops the leftover (<code>droppedFixedTime</code>); or play switches between ordinary and forced frames, which drops one leftover fraction each time (a forced frame resets the fixed clock&#x27;s accumulator, and an ordinary frame drops the forced frames&#x27; carried fraction).</p>
 
 #### `begin_frame` {#function-begin-frame}
 
