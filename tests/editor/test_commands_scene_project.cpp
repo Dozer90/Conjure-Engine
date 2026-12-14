@@ -1094,6 +1094,36 @@ TEST_SUITE("editor/commands_scene_project") {
         }
     }
 
+    TEST_CASE("regression - #101 project.export without a distribution directory looks for the player/ folder beside "
+      "the editor and names it when there is none") {
+        // An installed editor carries the Distribution runtime as player/ next to its executable
+        // (cmake/ConjurePackaging.cmake) and copies it when the request names no distribution directory; a build tree
+        // has none, so the export copies nothing and the warning says where it looked. The copy from an installed
+        // editor's player/ is exercised on the unpacked package (tools/package_editor.py smoke test).
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("scene.save");
+        const std::filesystem::path player = editor.context().engine().engine_directory() / "player";
+        REQUIRE_FALSE(std::filesystem::exists(player));
+        const std::filesystem::path output = editor.project_directory() / "export_no_player";
+        const core::json::document result = editor.ok(
+          "project.export",
+          core::json::object({{"directory", output.generic_string()}, {"publishManaged", false}})
+        );
+        CAPTURE(result.to_string());
+        CHECK(result.root()["runtimePath"].is_null());
+        CHECK_FALSE(std::filesystem::exists(output / engine::export_pipeline::runtime_executable_name()));
+        // The folder as the warning writes paths: '/' separators, UTF-8.
+        const std::u8string folder = player.generic_u8string();
+        const std::string expected = std::format("no player in '{}'", std::string(folder.begin(), folder.end()));
+        bool named = false;
+        for (const core::json::value warning : result.root()["warnings"]) {
+            if (warning.as_string().find(expected) != std::string_view::npos) {
+                named = true;
+            }
+        }
+        CHECK(named);
+    }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("regression - F029 conjure_editor --export forwards --distribution so the runtime is copied") {
         testing::log_capture logs = {};

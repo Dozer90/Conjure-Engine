@@ -197,6 +197,12 @@ namespace conjure::engine {
             /// </summary>
             static constexpr std::string_view MANAGED_SDK_MANIFEST_NAME = "conjure_managed_sdk.json";
 
+            /// <summary>
+            /// The file name of the runtime executable step 5 copies from export_settings::distributionDirectory:
+            /// conjure_runtime.exe on Windows, conjure_runtime elsewhere.
+            /// </summary>
+            [[nodiscard]] static std::string runtime_executable_name();
+
         private:
             engine_context *mContext = nullptr;
 

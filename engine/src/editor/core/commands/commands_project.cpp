@@ -5,6 +5,7 @@
 #include "conjure/editor/protocol/protocol_server.h"
 
 #include "conjure/core/clock.h"
+#include "conjure/core/dynamic_library.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
@@ -643,6 +644,47 @@ namespace conjure::editor::support {
             ));
         }
 
+        /// <summary>
+        /// Whether 'directory' holds a player that export step 5 can copy into a game: the Distribution runtime an
+        /// installed editor carries as player/ (ticket #101, cmake/ConjurePackaging.cmake). Its files are named by
+        /// engine::export_pipeline::runtime_executable_name(), core::dynamic_library::decorate_name("conjure_shared"),
+        /// the shaders/ folder and engine::export_pipeline::NOTICES_FILE_NAME. A folder this accepts becomes the
+        /// default distribution directory, so a game exported from it is expected to start.
+        /// </summary>
+        [[nodiscard]] bool holds_player(const std::filesystem::path &directory) {
+            std::error_code ignored = {};
+            return
+              std::filesystem::is_regular_file(
+                directory / engine::export_pipeline::runtime_executable_name(), ignored
+              ) &&
+              std::filesystem::is_regular_file(
+                directory / core::dynamic_library::decorate_name("conjure_shared"), ignored
+              ) &&
+              std::filesystem::is_directory(directory / "shaders", ignored) &&
+              std::filesystem::is_regular_file(directory / engine::export_pipeline::NOTICES_FILE_NAME, ignored);
+        }
+
+        /// <summary>
+        /// Where an installed editor keeps the player: the player/ folder beside the executable
+        /// (cmake/ConjurePackaging.cmake). A build tree has none.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path player_directory(const editor_context &context) {
+            return context.engine().engine_directory() / "player";
+        }
+
+        /// <summary>
+        /// The folder export step 5 copies the runtime from when the request names none: the installed editor's
+        /// player/ folder when holds_player() accepts it, otherwise none, which exports the pack and project files
+        /// only and says so.
+        /// </summary>
+        [[nodiscard]] std::filesystem::path default_distribution_directory(const editor_context &context) {
+            std::filesystem::path player = player_directory(context);
+            if (!holds_player(player)) {
+                return {};
+            }
+            return player;
+        }
+
         core::result<command_outcome> project_export(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view directoryText, require_string(invocation.args, "directory"));
@@ -654,8 +696,11 @@ namespace conjure::editor::support {
             // not to wherever the editor was started (code sweep F187).
             settings.outputDirectory = project_relative_path(context, directoryText);
             const std::string_view distribution = string_or(invocation.args, "distributionDirectory", "");
-            settings.distributionDirectory = project_relative_path(context, distribution);
-            settings.copyRuntime = bool_or(invocation.args, "copyRuntime", !distribution.empty());
+            // Without a named folder an installed editor copies the player it carries (ticket #101).
+            settings.distributionDirectory = distribution.empty()
+              ? default_distribution_directory(context)
+              : project_relative_path(context, distribution);
+            settings.copyRuntime = bool_or(invocation.args, "copyRuntime", !settings.distributionDirectory.empty());
             settings.copyShaders = settings.copyRuntime;
             if (settings.copyRuntime && !distribution.empty()) {
                 // The folder the runtime is copied from must be there before anything is cooked: checked here, a
@@ -720,10 +765,13 @@ namespace conjure::editor::support {
                 warnings.push_back(std::string_view(warning));
             }
             // A plain export is the pack and the project files only: say so, or the folder looks runnable.
-            if (distribution.empty() && !invocation.args.contains("copyRuntime")) {
+            if (settings.distributionDirectory.empty() && !invocation.args.contains("copyRuntime")) {
                 warnings.push_back(
-                  "no distribution directory given; the runtime executable, library and shaders were not copied "
-                  "(pass distributionDirectory, or --distribution with --export)"
+                  std::format(
+                    "no distribution directory given and no player in '{}'; the runtime executable, library and "
+                    "shaders were not copied (pass distributionDirectory, or --distribution with --export)",
+                    display_path(player_directory(context))
+                  )
                 );
             }
             core::json::document result = core::json::object({
@@ -884,8 +932,9 @@ namespace conjure::editor::support {
             "project.export",
             "Runs the export pipeline into a directory (progress events while it runs); runtimePath names the copied "
             "runtime executable, null when the runtime was not copied. An export is always a Distribution export: "
-            "distributionDirectory names the Distribution build whose runtime is copied. Relative directories are "
-            "relative to the project root. publishManaged (default: the project enables scripting) copies the "
+            "distributionDirectory names the Distribution build whose runtime is copied; without it an installed "
+            "editor copies the player/ folder beside it. Relative directories are relative to the project root. "
+            "publishManaged (default: the project enables scripting) copies the "
             "prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor), "
             "otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds "
             "scripts/Game.csproj when present. "

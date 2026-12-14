@@ -560,7 +560,7 @@ on, such as `--software-adapter`. An option neither the editor nor the engine kn
   `project.export` makes) and exit with 0 when it worked, 1 when it failed. The answer goes to standard output.
 - `--distribution <dir>`: needs `--export`. Copy the runtime into the export from `<dir>`: `conjure_runtime`,
   `conjure_shared`, `shaders/`, `THIRD_PARTY_NOTICES.txt` and, from an MSVC build, `nethost.dll` and the Visual C++
-  runtime DLLs (never the debug ones).
+  runtime DLLs (never the debug ones). Without it, an installed editor copies the `player/` folder beside it.
 - `--trust-project`: needs `--project`. Trust that project for this run only
   ([Project trust](headless-and-commands.md#project-trust)).
 - `--trust-store <file>`: keep the remembered trust answers in `<file>` instead of the per-user store.

@@ -84,14 +84,6 @@ namespace {
         return export_error(step, cause.to_string());
     }
 
-    [[nodiscard]] std::string runtime_executable_name() {
-#if CONJURE_PLATFORM_WINDOWS
-        return "conjure_runtime.exe";
-#else
-        return "conjure_runtime";
-#endif
-    }
-
     [[nodiscard]] std::string trim_output(std::string text) {
         while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) {
             text.pop_back();
@@ -843,6 +835,19 @@ export_pipeline::export_pipeline(engine_context &context) :
     mContext(&context) {}
 
 export_pipeline::~export_pipeline() {}
+
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Names
+
+std::string export_pipeline::runtime_executable_name() {
+#if CONJURE_PLATFORM_WINDOWS
+    return "conjure_runtime.exe";
+#else
+    return "conjure_runtime";
+#endif
+}
 
 
 /*===========================================================================*/

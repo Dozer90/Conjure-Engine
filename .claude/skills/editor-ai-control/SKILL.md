@@ -45,7 +45,7 @@ build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --e
 | `--timeout-seconds <s>` | asynchronous replies time out after `s` seconds (default 120) |
 | `--offscreen` | needs `--headless`: render without a window. Add the engine option `--software-adapter` (WARP on D3D12, a CPU driver on Vulkan) for a real software device, so `view.screenshot` has pixels; without it the editor warns, renders on the null device and `view.screenshot` answers `NOT_AVAILABLE`. The backend is always chosen automatically: `--rhi` has no effect with `--headless` |
 | `--export <dir>` | export the project to `<dir>` (a Distribution export, as `project.export`) and exit: 0 done, 1 the export failed; needs `--project`. The answer goes to stdout, the log to stderr |
-| `--distribution <dir>` | with `--export`: copy the runtime from `<dir>` into the export (`conjure_runtime`, `conjure_shared`, `shaders/`, `THIRD_PARTY_NOTICES.txt` and, from an MSVC build, `nethost.dll` and the Visual C++ runtime DLLs, never the debug ones); needs `--export` |
+| `--distribution <dir>` | with `--export`: copy the runtime from `<dir>` into the export (`conjure_runtime`, `conjure_shared`, `shaders/`, `THIRD_PARTY_NOTICES.txt` and, from an MSVC build, `nethost.dll` and the Visual C++ runtime DLLs, never the debug ones); needs `--export`. Without it an installed editor copies its `player/` folder |
 | `--no-scripting` | run without the scripting runtime |
 | `--scripting` | windowed session: turn scripting on for a project that disables it; no effect with `--headless`; cannot be combined with `--no-scripting` |
 | `--dotnet` | with `--headless`: the real .NET script host instead of the null host |
