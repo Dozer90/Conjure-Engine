@@ -10,24 +10,30 @@
 #include "conjure/renderer/ui_draw_list.h"
 
 #include "conjure/core/math.h"
+#include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/rhi/device.h"
+#include "conjure/rhi/native_window.h"
 #include "conjure/rhi/null_device_stats.h"
+#include "conjure/rhi/shader_library.h"
+#include "conjure/rhi/swapchain.h"
 #include "conjure/rhi/texture_format.h"
 
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The game UI's draw path on the null device (docs/design/19_ui_system.md 13.2-13.4, 13.8): a UI list into a
 // display-referred target adds ui_pass after the blit of the last view into that target and sets the graphics state
 // once per drawn command (the scissor of each is ui_command_scissor, proved in test_ui_draw_list.cpp; the null device
 // keeps no scissor log); a list naming an RGBA8_SRGB target is refused with one WARN naming
-// UI_TARGET_NOT_DISPLAY_REFERRED; a view without UI has no ui_pass; bad lists and commands are counted, never drawn,
-// and the rest of a list draws; text waits for its glyph page; glyph pages upload whole and are rewritten in place;
-// and a steady frame with UI allocates nothing.
+// UI_TARGET_NOT_DISPLAY_REFERRED; the same two hold for a list into the swapchain's back buffer; a view without UI
+// has no ui_pass; bad lists and commands are counted, never drawn, and the rest of a list draws; text waits for its
+// glyph page; glyph pages upload whole and are rewritten in place; and a steady frame with UI allocates nothing.
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -102,6 +108,56 @@ namespace {
         return std::nullopt;
     }
 
+    /// <summary>
+    /// A validated null device, its shader library, a null swapchain of the given format and a renderer presenting
+    /// to it, destroyed in reverse order (the make_presenting_renderer of test_renderer_failures.cpp, with a format).
+    /// </summary>
+    struct ui_presenting_renderer {
+        std::unique_ptr<rhi::device> device = nullptr;
+        std::unique_ptr<rhi::shader_library> shaders = nullptr;
+        std::unique_ptr<rhi::swapchain> swapchain = nullptr;
+        std::unique_ptr<renderer_type> instance = nullptr;
+    };
+
+    /// <summary>
+    /// Creates the four objects of a ui_presenting_renderer whose back buffers are 'format', or fails the case.
+    /// </summary>
+    [[nodiscard]] ui_presenting_renderer make_ui_presenting_renderer(rhi::texture_format format) {
+        ui_presenting_renderer created = {};
+        created.device = make_device();
+        created.shaders = open_shaders(*created.device);
+        rhi::swapchain_desc swapchainDesc = {};
+        swapchainDesc.width = TARGET_SIZE.x;
+        swapchainDesc.height = TARGET_SIZE.y;
+        swapchainDesc.format = format;
+        core::result<std::unique_ptr<rhi::swapchain>> swapchain = rhi::swapchain::create(
+          *created.device,
+          rhi::native_window(),
+          swapchainDesc
+        );
+        CONJURE_REQUIRE_OK(swapchain);
+        created.swapchain = std::move(swapchain).value();
+        renderer_desc desc = headless_desc(*created.device, *created.shaders);
+        desc.swapchain = created.swapchain.get();
+        core::result<std::unique_ptr<renderer_type>> instance = renderer_type::create(desc);
+        CONJURE_REQUIRE_OK(instance);
+        created.instance = std::move(instance).value();
+        return created;
+    }
+
+    /// <summary>
+    /// Renders one frame of a presenting renderer on fresh null-device counters and returns the graphics states it
+    /// set.
+    /// </summary>
+    [[nodiscard]] u32 presented_graphics_states_of_frame(ui_presenting_renderer &fixture, render_scene &scene) {
+        ++scene.frameIndex;
+        fixture.device->reset_null_stats();
+        REQUIRE(fixture.instance->render(scene).has_value());
+        const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
+        REQUIRE(stats.has_value());
+        return stats->graphicsStateChanges;
+    }
+
     [[nodiscard]] u32 render_frames(renderer_type &instance, render_scene &scene, u32 count) {
         u32 rendered = 0;
         for (u32 frame = 0; frame < count; ++frame) {
@@ -174,6 +230,55 @@ TEST_SUITE("renderer/ui_pass") {
         ++scene.frameIndex;
         REQUIRE(fixture->render(scene).has_value());
         CHECK(warning_count(logs, REFUSAL) == 2);
+    }
+
+    TEST_CASE("ui_pass - a UI list into an RGBA8_UNORM swapchain draws after the blit, one graphics state per "
+              "command") {
+        // The game's window: the view and the list name no target, so both go to the swapchain's back buffer.
+        log_capture logs = {};
+        ui_presenting_renderer fixture = make_ui_presenting_renderer(rhi::texture_format::RGBA8_UNORM);
+        render_scene scene = {};
+        scene.views.push_back(ui_view(render_target_id()));
+        const u32 withoutUi = presented_graphics_states_of_frame(fixture, scene);
+        CHECK(fixture.instance->stats().viewsRendered == 1);
+        CHECK_FALSE(fixture.instance->stats().executed("ui_pass"));
+        const u32 drawCallsWithoutUi = fixture.instance->stats().drawCalls;
+
+        add_quads(scene, render_target_id(), 3);
+        const u32 withUi = presented_graphics_states_of_frame(fixture, scene);
+        const render_stats &stats = fixture.instance->stats();
+        CHECK(stats.viewsRendered == 1);
+        CHECK(withUi == withoutUi + 3);
+        CHECK(stats.drawCalls == drawCallsWithoutUi + 3);
+        CHECK(stats.uiListsDrawn == 1);
+        CHECK(stats.uiListsRefused == 0);
+        CHECK(stats.uiCommandsRefused == 0);
+        CHECK(stats.count("ui_pass") == 1);
+        const std::optional<usize> blit = pass_index(stats, "blit");
+        const std::optional<usize> ui = pass_index(stats, "ui_pass");
+        REQUIRE(blit.has_value());
+        REQUIRE(ui.has_value());
+        CHECK(*ui == *blit + 1);
+        CHECK(warning_count(logs, "UI") == 0);
+    }
+
+    TEST_CASE("ui_pass - a list into an RGBA8_SRGB swapchain is refused with one WARN") {
+        log_capture logs = {};
+        ui_presenting_renderer fixture = make_ui_presenting_renderer(rhi::texture_format::RGBA8_SRGB);
+        render_scene scene = {};
+        scene.views.push_back(ui_view(render_target_id()));
+        add_quads(scene, render_target_id(), 2);
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CAPTURE(frame);
+            ++scene.frameIndex;
+            REQUIRE(fixture.instance->render(scene).has_value());
+            CHECK(fixture.instance->stats().viewsRendered == 1);
+            CHECK(fixture.instance->stats().uiListsRefused == 1);
+            CHECK(fixture.instance->stats().uiListsDrawn == 0);
+            CHECK_FALSE(fixture.instance->stats().executed("ui_pass"));
+        }
+        CHECK(warning_count(logs, REFUSAL) == 1);
+        CHECK(warning_count(logs, "RGBA8_SRGB") == 1);
     }
 
     TEST_CASE("ui_pass - a view without UI has no ui_pass and its pass count is unchanged") {
