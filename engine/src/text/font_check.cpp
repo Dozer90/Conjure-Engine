@@ -190,7 +190,7 @@ namespace conjure::text {
                 return check_format12(table, subtable, glyphCount, characters);
             }
             return unusable(
-              std::format("its Unicode character map has format {}; the editor reads formats 4 and 12", format)
+              std::format("its Unicode character map has format {}; Conjure reads formats 4 and 12", format)
             );
         }
 
@@ -280,11 +280,11 @@ namespace conjure::text {
         }
         // The rasteriser reads TrueType outlines when a 'glyf' table exists and CFF outlines otherwise; it walks CFF
         // data in a buffer it sizes at 512 MiB rather than the table, so nothing short of the whole CFF structure
-        // could be vouched for. The editor reads TrueType outlines only.
+        // could be vouched for. Conjure reads TrueType outlines only.
         if (!glyf.found) {
             if (cff.found) {
                 return unusable(
-                  "it has CFF outlines (OpenType .otf), which the editor does not read; use the family's .ttf file"
+                  "it has CFF outlines (OpenType .otf), which Conjure does not read; use the family's .ttf file"
                 );
             }
             return unusable("it has no 'glyf' table (no TrueType outlines)");

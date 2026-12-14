@@ -58,6 +58,25 @@ namespace {
         }
         FAIL("the test font has no table ", from);
     }
+
+    /// <summary>
+    /// The offset of a table in the font (the tags compared as bytes).
+    /// </summary>
+    std::size_t table_offset(const std::vector<std::byte> &font, std::string_view tag) {
+        const std::size_t count = (static_cast<std::size_t>(font[4]) << 8) | static_cast<std::size_t>(font[5]);
+        for (std::size_t index = 0; index < count; ++index) {
+            const std::size_t record = 12 + index * 16;
+            if (std::string_view(reinterpret_cast<const char *>(font.data() + record), 4) == tag) {
+                std::size_t offset = 0;
+                for (std::size_t byte = 8; byte < 12; ++byte) {
+                    offset = (offset << 8) | static_cast<std::size_t>(font[record + byte]);
+                }
+                return offset;
+            }
+        }
+        FAIL("the test font has no table ", tag);
+        return 0;
+    }
 }
 
 TEST_SUITE("text/font_check") {
@@ -114,7 +133,17 @@ TEST_SUITE("text/font_check") {
 
         std::vector<std::byte> cff = font;
         rename_table(cff, "glyf", "CFF ");
-        CHECK(refusal(cff, ASCII).starts_with("it has CFF outlines"));
+        CHECK(
+          refusal(cff, ASCII)
+          == "it has CFF outlines (OpenType .otf), which Conjure does not read; use the family's .ttf file"
+        );
+
+        // A character map of a format outside 4 and 12 names the formats it reads.
+        std::vector<std::byte> format6 = font;
+        const std::size_t subtable = table_offset(format6, "cmap") + 12;
+        format6[subtable] = std::byte{0};
+        format6[subtable + 1] = std::byte{6};
+        CHECK(refusal(format6, ASCII) == "its Unicode character map has format 6; Conjure reads formats 4 and 12");
 
         std::vector<std::byte> noMap = font;
         rename_table(noMap, "cmap", "xmap");

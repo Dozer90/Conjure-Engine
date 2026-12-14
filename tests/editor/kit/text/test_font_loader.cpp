@@ -290,7 +290,7 @@ TEST_SUITE("editor/kit/text/font_loader") {
             write_u16(damaged, table_offset(font, "loca") + 2 * editor_test::TEST_FONT_GLYPHS, 0xFFFF);
             CONJURE_CHECK_ERROR(check_font_data(damaged), core::error_code::INVALID_ARGUMENT);
         }
-        SUBCASE("a character map of a format the editor does not read") {
+        SUBCASE("a character map of a format Conjure does not read") {
             std::vector<std::byte> damaged = font;
             write_u16(damaged, table_offset(font, "cmap") + 12, 6);
             CONJURE_CHECK_ERROR(check_font_data(damaged), core::error_code::INVALID_ARGUMENT);
@@ -410,6 +410,7 @@ TEST_SUITE("editor/kit/text/font_loader") {
             CHECK(checked.get_error().generic_code() == core::error_code::INVALID_ARGUMENT);
             CHECK(checked.get_error().message().find("CFF") != std::string::npos);
             CHECK(checked.get_error().message().find(".ttf") != std::string::npos);
+            CHECK(checked.get_error().message().find("editor") == std::string::npos);
         }
         SUBCASE("a record at offset 0 is a missing table") {
             std::vector<std::byte> unplaced = editor_test::make_test_font();
