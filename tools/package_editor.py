@@ -20,8 +20,8 @@
    <development tree>/local_symbols/Conjure-<version>-windows-x64-symbols-LOCAL-ONLY.zip, never into packages/.
    Then every file a release uploads is read for the same traces as what it holds, never as compressed bytes, in
    which a short folder turns up by chance: the .tar.gz as its tar stream, the .zip as its members, the installer as
-   what cpack built it from (the staged folder, and project.nsi without the checkout's and the Development tree's
-   paths, which makensis reads while it compiles and the installer keeps none of).
+   what cpack built it from (the staged folder, and its scripts; the checkout's and the Development tree's paths on the
+   lines of project.nsi that makensis only reads while it compiles, which the installer keeps none of, are left out).
 4. Smoke-tests the archive: checks that no .tar.gz header names an owner, unpacks it into a scratch folder, checks
    its layout, runs
    tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
@@ -53,6 +53,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import ctypes
 import gzip
 import hashlib
 import json
@@ -413,16 +414,47 @@ def account_names() -> list[str]:
     return sorted({value for value in values if value})
 
 
+def real_path(path: pathlib.Path) -> pathlib.Path:
+    """<path> with its links followed and, on Windows, its 8.3 short names spelled out (Path.resolve())."""
+    return path.resolve()
+
+
+def short_path(path: pathlib.Path) -> pathlib.Path | None:
+    """The 8.3 short spelling of the existing <path> on Windows (GetShortPathNameW), or None elsewhere, where the
+    volume keeps no short names, or where it is spelled the same."""
+    if not WINDOWS:
+        return None
+    function = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+    function.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+    function.restype = ctypes.c_uint32
+    size = function(str(path), None, 0)
+    if size == 0:
+        return None
+    buffer = ctypes.create_unicode_buffer(size)
+    if function(str(path), buffer, size) == 0:
+        return None
+    short = pathlib.Path(buffer.value)
+    return None if str(short).lower() == str(path).lower() else short
+
+
 def machine_folders() -> list[tuple[str, pathlib.Path]]:
-    """This machine's folders that no package and no symbols zip may name, each with what it is: the home folder, the
-    temp folder when it lies inside the home folder (as a Windows account's does) and, in a GitHub Actions job, the
-    runner's temp folder (RUNNER_TEMP). A shared temp folder such as /tmp, /var/tmp or C:\\Windows\\Temp names no
-    one, and a name as short as /tmp turns up in large files by chance."""
+    """This machine's folders that no package and no symbols zip may name, each with what it is: the home folder, also
+    in its 8.3 short spelling on Windows (C:\\Users\\ABCDEF~1), the temp folder when it lies inside the home folder
+    (as a Windows account's does), in its own spelling and its resolved one, and in a GitHub Actions job the runner's
+    temp folder (RUNNER_TEMP). Whether the temp folder lies inside the home folder is decided on the resolved paths,
+    so a TEMP spelled with short names still counts. A shared temp folder such as /tmp, /var/tmp or
+    C:\\Windows\\Temp names no one, and a name as short as /tmp turns up in large files by chance."""
     home = pathlib.Path.home()
     folders = [("home folder", home)]
+    short_home = short_path(home)
+    if short_home is not None:
+        folders.append(("home folder", short_home))
     temp = pathlib.Path(tempfile.gettempdir())
-    if temp.is_relative_to(home):
+    resolved_temp = real_path(temp)
+    if resolved_temp.is_relative_to(real_path(home)):
         folders.append(("temp folder", temp))
+        if str(resolved_temp).lower() != str(temp).lower():
+            folders.append(("temp folder", resolved_temp))
     runner_temp = os.environ.get("RUNNER_TEMP", "")
     if runner_temp:
         folders.append(("runner temp folder", pathlib.Path(runner_temp)))
@@ -505,17 +537,27 @@ def machine_findings(top: pathlib.Path, folders: list[tuple[str, pathlib.PurePat
     return findings
 
 
-def without_build_roots(data: bytes, roots: list[pathlib.PurePath]) -> bytes:
-    """<data> without the paths of <roots> (in UTF-8 and UTF-16LE, either separator, any case; the rest of a longer
-    path stays). The NSIS scripts name the checkout and the Development tree by nature, for makensis to read while it
-    compiles (the staged folder, the output file, the icon), and the installer keeps none of those paths; what the
-    scripts name besides is still scanned."""
+# The lines of project.nsi (cmake/packaging/NSIS.template.in) whose paths makensis reads while it compiles and the
+# installer keeps none of: the staged folder (INST_DIR, which only File /r reads), the icons and the output file.
+COMPILE_TIME_LINE = re.compile(rb"^[ \t]*(?:!define[ \t]+(?:INST_DIR|MUI_ICON|MUI_UNICON)|(?i:OutFile))[ \t]")
+
+
+def without_build_roots(script: bytes, roots: list[pathlib.PurePath]) -> bytes:
+    """project.nsi <script> with the paths of <roots> (either separator, any case; the rest of a longer path stays)
+    taken out of its COMPILE_TIME_LINE lines only. Those lines name the checkout and the Development tree by nature;
+    every other line, and every other script, is scanned as it is, so a root anywhere else is a finding."""
+    patterns = []
     for root in roots:
         parts = [part for part in re.split(r"[\\/]+", str(root)) if part]
         if parts:
-            for pattern in encoded_patterns(parts, str(root)[:1] in ("/", "\\"), True):
-                data = pattern.sub(b"<build root>", data)
-    return data
+            patterns += encoded_patterns(parts, str(root)[:1] in ("/", "\\"), True)
+    lines = script.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if COMPILE_TIME_LINE.match(line):
+            for pattern in patterns:
+                line = pattern.sub(b"<build root>", line)
+            lines[index] = line
+    return b"".join(lines)
 
 
 def installer_sources(dev_dir: pathlib.Path, installer: pathlib.Path) -> tuple[pathlib.Path, list[pathlib.Path]]:
@@ -540,8 +582,8 @@ def package_findings(packages: pathlib.Path, dev_dir: pathlib.Path, folders: lis
     (machine_findings()), each read as what it holds, never as compressed bytes, in which a short folder turns up by
     chance: a .tar.gz as its decompressed tar stream (every header and every file), a .zip as the names and contents
     of its members, the NSIS installer as what cpack built it from (installer_sources(): the staged folder in full,
-    the scripts without the paths of <build_roots>, the checkout and the Development tree, which makensis only reads),
-    any other file (a .sha256) as it is."""
+    the scripts as they are but for the paths of <build_roots>, the checkout and the Development tree, on the lines of
+    project.nsi that makensis only reads, without_build_roots()), any other file (a .sha256) as it is."""
     groups = trace_groups(folders, names)
     findings = []
     for path in sorted(path for path in packages.iterdir() if path.is_file()):
@@ -562,7 +604,10 @@ def package_findings(packages: pathlib.Path, dev_dir: pathlib.Path, folders: lis
             staged, scripts = installer_sources(dev_dir, path)
             findings += [f"{path.name}, staged: {line}" for line in machine_findings(staged, folders, names)]
             for script in scripts:
-                counts = trace_counts([without_build_roots(script.read_bytes(), build_roots)], groups)
+                data = script.read_bytes()
+                if script.name == "project.nsi":
+                    data = without_build_roots(data, build_roots)
+                counts = trace_counts([data], groups)
                 if counts:
                     findings.append(trace_line(f"{path.name}, built by {script.name}", counts, names))
         else:

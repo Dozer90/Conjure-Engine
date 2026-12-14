@@ -256,16 +256,26 @@ def folder_prefix_found(tool) -> None:
 
 
 def machine_folders_chosen(tool) -> None:
-    # The home folder always; the temp folder only when it lies inside the home folder (a sibling whose name starts
-    # with the account's is not inside), since a shared one such as /tmp or C:\Windows\Temp names no one; the runner
-    # temp folder in an Actions job only.
+    # The home folder always, also in its 8.3 short spelling; the temp folder only when it lies inside the home folder
+    # (a sibling whose name starts with the account's is not inside), since a shared one such as /tmp or
+    # C:\Windows\Temp names no one; the runner temp folder in an Actions job only. Containment is decided on resolved
+    # paths, so a TEMP spelled with short names counts, in its own spelling and its resolved one. real_path and
+    # short_path stand in for Path.resolve() and GetShortPathNameW: this short spelling exists on no volume.
     home_variable = "USERPROFILE" if tool.WINDOWS else "HOME"
     saved = {name: tool.os.environ.get(name) for name in (home_variable, "RUNNER_TEMP")}
     saved_temp = tool.tempfile.tempdir
+    saved_helpers = (tool.real_path, tool.short_path)
     with tempfile.TemporaryDirectory() as scratch:
         home = pathlib.Path(scratch) / "home" / "someone"
+        short_home = pathlib.Path(scratch) / "home" / "SOMEON~1"
         inside = home / "AppData" / "Local" / "Temp"
+
+        def resolve(path: pathlib.Path) -> pathlib.Path:
+            return home / path.relative_to(short_home) if path.is_relative_to(short_home) else path
+
         try:
+            tool.real_path = resolve
+            tool.short_path = lambda path: None
             tool.os.environ[home_variable] = str(home)
             tool.os.environ.pop("RUNNER_TEMP", None)
             tool.tempfile.tempdir = str(inside)
@@ -273,16 +283,44 @@ def machine_folders_chosen(tool) -> None:
             for shared in (pathlib.Path(scratch) / "tmp", pathlib.Path(scratch) / "home" / "someone2" / "tmp"):
                 tool.tempfile.tempdir = str(shared)
                 assert tool.machine_folders() == [("home folder", home)], shared
+            tool.short_path = lambda path: short_home if path == home else None
+            short_temp = short_home / "AppData" / "Local" / "Temp"
+            tool.tempfile.tempdir = str(short_temp)
+            assert tool.machine_folders() == [
+                ("home folder", home), ("home folder", short_home),
+                ("temp folder", short_temp), ("temp folder", inside),
+            ]
+            tool.short_path = lambda path: None
+            tool.tempfile.tempdir = str(pathlib.Path(scratch) / "tmp")
             runner_temp = pathlib.Path(scratch) / "runner" / "_temp"
             tool.os.environ["RUNNER_TEMP"] = str(runner_temp)
             assert tool.machine_folders() == [("home folder", home), ("runner temp folder", runner_temp)]
         finally:
+            tool.real_path, tool.short_path = saved_helpers
             tool.tempfile.tempdir = saved_temp
             for name, value in saved.items():
                 if value is None:
                     tool.os.environ.pop(name, None)
                 else:
                     tool.os.environ[name] = value
+
+
+def short_names_resolved(tool) -> None:
+    # The helpers machine_folders() uses agree on this machine: a folder's 8.3 short spelling, where the volume keeps
+    # one (GetShortPathNameW, Windows only), resolves back to the folder; a name of 8.3 characters or fewer keeps its
+    # spelling (its parents may not), and off Windows no path has another spelling.
+    with tempfile.TemporaryDirectory() as scratch:
+        long_folder = pathlib.Path(scratch) / "a_folder_with_a_long_name"
+        long_folder.mkdir()
+        (pathlib.Path(scratch) / "short").mkdir()
+        kept = tool.short_path(pathlib.Path(scratch) / "short")
+        assert kept is None or kept.name == "short", kept
+        short = tool.short_path(long_folder)
+        if not tool.WINDOWS:
+            assert short is None, short
+        elif short is not None:
+            assert short.name != long_folder.name and "~" in short.name, short.name
+            assert tool.real_path(short) == tool.real_path(long_folder), (short, long_folder)
 
 
 def package_files_read_unpacked(tool) -> None:
@@ -328,17 +366,24 @@ def package_files_read_unpacked(tool) -> None:
         expect_error(tool, lambda: tool.package_findings(packages, dev, folders, [], skipped, roots),
                      "no project.nsi")
         (staged / "player" / "conjure_runtime.exe").write_bytes(b"/home/ab/x /home/ab/y")
+        # The roots are left out on the lines makensis only reads (the rest of the path, or another path, is not);
+        # a root on any other line, or in another script, is a finding.
         (nsis / "project.nsi").write_bytes(b'!define INST_DIR "/home/ab/checkout/build/NSIS"\n'
-                                           b'!define MUI_ICON "\\home\\AB\\checkout\\editor\\conjure_editor.ico"\n'
-                                           b'OutFile "/home/ab/out.exe"\n')
-        (nsis / "NSIS.InstallOptions.ini").write_bytes(b"clean")
+                                           b'  !define MUI_ICON "\\home\\AB\\checkout\\editor\\conjure_editor.ico"\n'
+                                           b'outfile "/home/ab/out.exe"\n'
+                                           b'WriteRegStr HKCU "Software\\Conjure" "Source" "/home/ab/checkout/x"\n'
+                                           b'!define INST_DIRECTORY "/home/ab/checkout/y"\n')
+        # NSIS.InstallOptions.ini is no script makensis reads paths from: even a line that looks like one counts.
+        (nsis / "NSIS.InstallOptions.ini").write_bytes(b"[Field 1]\nText=/home/ab/checkout/z\n"
+                                                       b"OutFile /home/ab/checkout/w\n")
         (nsis / "Conjure-0.1.0-dev-windows-x64-setup.exe").write_bytes(b"compressed /home/ab")
         findings = tool.package_findings(packages, dev, folders, [], skipped, roots)
         assert findings == [
             "Conjure-0.1.0-dev-linux-x64-header.tar.gz (its tar stream): home folder at 1 place(s)",
             "Conjure-0.1.0-dev-linux-x64.tar.gz (its tar stream): home folder at 1 place(s)",
             "Conjure-0.1.0-dev-windows-x64-setup.exe, staged: player/conjure_runtime.exe: home folder at 2 place(s)",
-            "Conjure-0.1.0-dev-windows-x64-setup.exe, built by project.nsi: home folder at 1 place(s)",
+            "Conjure-0.1.0-dev-windows-x64-setup.exe, built by NSIS.InstallOptions.ini: home folder at 2 place(s)",
+            "Conjure-0.1.0-dev-windows-x64-setup.exe, built by project.nsi: home folder at 3 place(s)",
             "Conjure-0.1.0-dev-windows-x64.zip: Conjure/named.dll: home folder at 1 place(s)",
             "Conjure-0.1.0-dev-windows-x64.zip.sha256: home folder at 1 place(s)",
         ], findings
@@ -533,6 +578,7 @@ def main() -> int:
         ("package_editor - the account names are read at run time and redacted", account_values_read),
         ("package_editor - the machine folders are the home, a temp folder inside it and the runner temp folder",
          machine_folders_chosen),
+        ("package_editor - a folder's 8.3 short spelling resolves back to it, on Windows only", short_names_resolved),
         ("package_editor - package files are read as what they hold, never as compressed bytes",
          package_files_read_unpacked),
         ("package_editor - --local-symbols writes its zip outside packages/ under a name that says so",
