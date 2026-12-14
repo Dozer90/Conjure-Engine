@@ -22,13 +22,16 @@
 #
 # The jobs run on the owner's two self-hosted runners (ci.yml says more): preflight, package-windows and draft-release
 # on the Windows runner, where no step uses bash, package-linux on the Linux runner (Ubuntu 26.04 in WSL), where every
-# step uses bash and no step installs a package. ci.yml runs pull requests from forks on the same runners, so a
-# release job keeps none of the state they could leave: each package job starts from a clean checkout (its build
-# trees fetch every pinned dependency) and installs its .NET SDK into a folder of its own run, and draft-release
-# downloads the packages into a folder it empties first. Python (setup-python's tool cache) and the Visual Studio
-# tools are the machine's: separating the release runners from the ones fork pull requests use, or approving every
-# fork run, is a runner and repository setting that the owner decides. Only draft-release can write to the
-# repository, and it runs no code of the repository.
+# step uses bash and no step installs a package. ci.yml runs pull requests from forks on the same runners, and a
+# release job is not isolated from what their jobs could leave. A package job's checkout (clean: true) runs git
+# clean -ffdx and a hard reset: that removes untracked files and earlier build trees (its own build trees fetch every
+# pinned dependency anew, and it installs its .NET SDK anew into the checkout's build/), but the workspace's .git
+# directory, its config included, stays. preflight checks out nothing (it reads CMakeLists.txt through the REST API),
+# so it changes no workspace the other workflows share, and draft-release downloads the packages into a folder it
+# empties first. Python (setup-python's tool cache) and the Visual Studio tools are the machine's. Isolating the
+# release jobs, by separate runners or by approving every fork run, is a runner and repository setting that the
+# owner decides. Only draft-release can write to the repository, and it runs no code of the repository. preflight
+# and draft-release, which hold the token, run Windows PowerShell without the account's profile (-NoProfile).
 
 name: Release
 
@@ -64,16 +67,14 @@ jobs:
     timeout-minutes: 10
     outputs:
       skip: ${{ steps.decide.outputs.skip }}
+    # Windows PowerShell without the profile of the account the runner runs as: a step that holds the token runs no
+    # script of that account. The runner names the .ps1 file it writes as {0}.
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -Command ". '{0}'"
     steps:
-      # CMakeLists.txt alone, for the project's version.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          clean: true
-          sparse-checkout: CMakeLists.txt
-          sparse-checkout-cone-mode: false
       - name: Decide
         id: decide
-        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -109,7 +110,12 @@ jobs:
             if ($tagCommit -ne $env:COMMIT) { throw "the tag $tag names $tagCommit, not the commit this run is for ($env:COMMIT)" }
           } else {
             if ($env:RELEASE_LABEL -notmatch '^[0-9A-Za-z.]+$') { throw "the label '$env:RELEASE_LABEL' may hold only letters, digits and dots (preview.1, rc.2)" }
-            $match = [regex]::Match((Get-Content -Raw -LiteralPath CMakeLists.txt), 'project\(\s*Conjure\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)')
+            # CMakeLists.txt of the commit, for the project's version, through the API: a checkout would write to the
+            # workspace the other workflows share on this runner.
+            $file = Get-GitHub "contents/CMakeLists.txt?ref=$env:COMMIT"
+            if (-not $file -or $file.encoding -ne "base64") { throw "the commit $env:COMMIT has no CMakeLists.txt the API returns" }
+            $cmakeLists = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($file.content))
+            $match = [regex]::Match($cmakeLists, 'project\(\s*Conjure\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)')
             if (-not $match.Success) { throw "CMakeLists.txt names no project(Conjure VERSION x.y.z)" }
             $tag = "v$($match.Groups[1].Value)-$env:RELEASE_LABEL"
             $tagCommit = Get-TagCommit $tag
@@ -125,7 +131,8 @@ jobs:
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 180
     steps:
-      # clean: git clean -ffdx and a hard reset, so no file or build tree of an earlier job (a fork's included) remains.
+      # clean: git clean -ffdx and a hard reset, so no untracked file or build tree of an earlier job (a fork's included)
+      # remains; the workspace's .git directory stays.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           clean: true
@@ -214,13 +221,17 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+    # As in preflight: no profile of the runner's account in a job that can write to the repository.
+    defaults:
+      run:
+        shell: powershell -NoProfile -NonInteractive -Command ". '{0}'"
     steps:
       # The packages of this run alone: the folder is emptied first, so no file of an earlier run is uploaded.
       - name: Empty the package folder
-        shell: powershell
         env:
           PACKAGES: ${{ runner.temp }}\release-packages
         run: |
+          $ErrorActionPreference = "Stop"
           if (Test-Path -LiteralPath $env:PACKAGES) { Remove-Item -LiteralPath $env:PACKAGES -Recurse -Force }
           New-Item -ItemType Directory -Path $env:PACKAGES | Out-Null
       - name: Download the packages
@@ -229,7 +240,6 @@ jobs:
           path: ${{ runner.temp }}\release-packages
           merge-multiple: true
       - name: Create the draft release
-        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
