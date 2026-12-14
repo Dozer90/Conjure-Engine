@@ -503,8 +503,7 @@ class PlanTests(TestCase):
         self.assertEqual(problems, [])
         root = pathlib.Path(self.folder.name) / "root"
         run = root / shots.TOOL_FOLDER
-        steps, copy, notes = shots.prepare_run(page, root)
-        self.assertEqual(notes, [])
+        steps, copy = shots.prepare_run(page, root)
         self.assertEqual(shots.made(root), [shots.TOOL_FOLDER, "demo"])
         self.assertEqual(steps[0], {"id": "docs-screenshots:layout", "cmd": "editor.layout.reset", "args": {}})
         self.assertEqual(copy, root / "demo")
@@ -614,7 +613,7 @@ class StagingTests(TestCase):
         page, problems = self.tree.load(source)
         self.assertEqual(problems, [])
         with unittest.mock.patch.dict(os.environ, {shots.DOWNLOADED_ROOT_VARIABLE: str(downloaded)}):
-            _, copy, _ = shots.prepare_run(page, pathlib.Path(self.folder.name) / "root")
+            _, copy = shots.prepare_run(page, pathlib.Path(self.folder.name) / "root")
         self.assertTrue((copy / "content" / "downloaded" / "Helmet.glb").is_file())
 
 
@@ -622,7 +621,7 @@ class GameAssemblyTests(TestCase):
     """The game assembly an editor's build made for a sample is staged into the sample's copy, as the engine's tests
     stage it, so the sample's scripts run in the pictures."""
 
-    def stage(self, built: tuple = GAME_FILES, scripts: bool = True) -> tuple[pathlib.Path, list[str]]:
+    def stage(self, built: tuple = GAME_FILES, scripts: bool = True) -> pathlib.Path:
         base = pathlib.Path(tempfile.mkdtemp(dir=self.folder.name))
         editor = base / "bin" / "conjure_editor.exe"
         (base / "bin").mkdir()
@@ -635,28 +634,27 @@ class GameAssemblyTests(TestCase):
             (sample / "scripts").mkdir()
         copy = base / "root" / "demo"
         copy.mkdir(parents=True)
-        return copy, shots.stage_game_assembly(editor, sample, copy)
+        shots.stage_game_assembly(editor, sample, copy)
+        return copy
 
     def test_the_built_assembly_and_its_companions_go_to_the_copy_s_managed_folder(self) -> None:
-        copy, notes = self.stage()
-        self.assertEqual(notes, [])
+        copy = self.stage()
         self.assertEqual(sorted(path.name for path in (copy / "managed").iterdir()), sorted(GAME_FILES))
         self.assertEqual((copy / "managed" / "Game.dll").read_bytes(), b"Game.dll")
 
     def test_a_missing_companion_is_passed_over(self) -> None:
-        copy, notes = self.stage(built=("Game.dll",))
-        self.assertEqual(notes, [])
+        copy = self.stage(built=("Game.dll",))
         self.assertEqual([path.name for path in (copy / "managed").iterdir()], ["Game.dll"])
 
-    def test_a_sample_with_scripts_and_no_built_assembly_gets_a_note(self) -> None:
-        copy, notes = self.stage(built=())
-        self.assertEqual(len(notes), 1)
-        self.assertIn("holds no samples/demo/managed/Game.dll, so the scripts of demo do not run", notes[0])
-        self.assertFalse((copy / "managed").exists())
+    def test_a_sample_with_scripts_and_no_built_assembly_fails(self) -> None:
+        for built in ((), ("Game.pdb", "Game.deps.json")):  # the companions alone run nothing
+            with self.subTest(built=built), self.assertRaisesRegex(
+                    ValueError, "holds no samples/demo/managed/Game.dll, so the scripts of demo would not run"):
+                self.stage(built=built)
 
     def test_a_sample_without_scripts_needs_no_assembly(self) -> None:
-        copy, notes = self.stage(built=(), scripts=False)
-        self.assertEqual(notes, [])
+        copy = self.stage(built=(), scripts=False)
+        self.assertFalse((copy / "managed").exists())
 
 
 class RunRootTests(TestCase):
@@ -984,17 +982,6 @@ class RunTests(TestCase):
                 self.assertEqual(capture.posted, [])
                 self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
 
-    def test_a_project_page_stages_the_editor_build_s_game_assembly(self) -> None:
-        project = self.tree.root / "samples" / "demo"
-        (project / "scripts").mkdir(parents=True)
-        write_json(project / "project.json", {"name": "demo"})
-        self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
-            {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
-        summary, problems, _ = self.run_page()
-        self.assertEqual(problems, [])
-        self.assertTrue(any("so the scripts of demo do not run in the pictures" in note for note in self.notes),
-                        self.notes)
-
     def test_typed_text_gets_the_run_root_for_work(self) -> None:
         capture = FakeCapture()
         summary, problems, _ = self.run_commands([{"text": "${work}/My Game"}, {"shot": "main-window"},
@@ -1105,6 +1092,37 @@ class RunTests(TestCase):
         self.assertTrue(problems[0].startswith("the editor's window is at 150 % display scale"), problems)
         self.assertEqual(self.tree.recorded()["requests"], [
             {"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {}}])
+
+    def test_a_page_whose_sample_has_scripts_and_no_built_assembly_fails_before_the_editor_starts(self) -> None:
+        project = self.tree.root / "samples" / "demo"
+        write_json(project / "project.json", {"name": "demo"})
+        (project / "scripts").mkdir()
+        (project / "scripts" / "Game.cs").write_text("class Game {}", encoding="utf-8")
+        self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
+            {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
+        summary, problems, review = self.run_page()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("holds no samples/demo/managed/Game.dll, so the scripts of demo would not run in the pictures",
+                      problems[0])
+        self.assertEqual((summary, review, self.notes), ("", [], []))
+        self.assertFalse(self.tree.record.exists())  # no editor started
+        self.assertFalse(self.root.exists())
+        self.assertEqual(list(self.images.glob("*.jxl")), [])
+
+    def test_a_page_whose_sample_lacks_a_downloaded_asset_fails_before_the_editor_starts(self) -> None:
+        project = self.tree.root / "samples" / "demo"
+        write_json(project / "project.json", {"name": "demo"})
+        write_json(project / shots.DOWNLOADED_ASSETS_FILE, {"schema": 1, "assets": [
+            {"source": "models/Helmet.glb", "destination": "downloaded/Helmet.glb", "meta": "meta/Helmet.glb.meta"}]})
+        self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
+            {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
+        downloaded = pathlib.Path(self.folder.name) / "downloaded"
+        downloaded.mkdir()
+        summary, problems, review = self.run_page(**{shots.DOWNLOADED_ROOT_VARIABLE: str(downloaded)})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("models/Helmet.glb", problems[0])
+        self.assertFalse(self.tree.record.exists())  # no editor started
+        self.assertFalse(self.root.exists())
 
     def test_a_failed_copy_still_lists_the_pictures_already_copied(self) -> None:
         copyfile = shutil.copyfile

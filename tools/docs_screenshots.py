@@ -66,7 +66,8 @@ bin, the conjure_* programs and libraries, nethost.dll and the core_system_libra
 samples and shaders folders. A build tree under the user's folder would put the name in every picture's Console. The
 samples folder holds the game assembly the build made for each sample (samples/<sample>/managed, from its
 conjure_managed_*_scripts target); the tool stages it into the project's copy, as the engine's tests do, so the sample's
-scripts run in the pictures, and notes a page whose sample has scripts and no built assembly.
+scripts run in the pictures, and fails a page whose sample has scripts and no built assembly, whose pictures would show
+no script running.
 
 Every run is the same editor in the same state: a window on the primary monitor whose client area is WINDOW_SIZE, at
 100 % UI scale in the Midnight theme, a fixed frame delta, a fresh user configuration (no user theme, font, setting or
@@ -765,10 +766,10 @@ def editor_arguments(editor: pathlib.Path, root: pathlib.Path, project: pathlib.
 
 
 def prepare_run(page: Page, root: pathlib.Path, editor: pathlib.Path | None = None
-                ) -> tuple[list[dict | Shot | Input], pathlib.Path | None, list[str]]:
+                ) -> tuple[list[dict | Shot | Input], pathlib.Path | None]:
     """Writes a run's files in 'root': the user settings and the pictures' folder in its TOOL_FOLDER, and the
     project's copy with its downloaded assets and the game assembly 'editor's build made for it. Returns the run's
-    steps, the project's copy and the notes."""
+    steps and the project's copy. ValueError when the project cannot be staged as it runs in its tests."""
     run = root / TOOL_FOLDER
     user = run / "user"
     user.mkdir(parents=True)
@@ -781,26 +782,28 @@ def prepare_run(page: Page, root: pathlib.Path, editor: pathlib.Path | None = No
         shutil.copytree(page.commands.project, project, ignore=shutil.ignore_patterns(*PROJECT_COPY_IGNORED))
         stage_downloaded(page.commands.project, project,
                          pathlib.Path(os.environ.get(DOWNLOADED_ROOT_VARIABLE) or DOWNLOADED_ROOT))
-    notes = stage_game_assembly(editor, page.commands.project, project) if editor is not None and project else []
+        if editor is not None:
+            stage_game_assembly(editor, page.commands.project, project)
     (run / "pictures").mkdir()
-    return plan(page, root), project, notes
+    return plan(page, root), project
 
 
-def stage_game_assembly(editor: pathlib.Path, sample: pathlib.Path, project: pathlib.Path) -> list[str]:
+def stage_game_assembly(editor: pathlib.Path, sample: pathlib.Path, project: pathlib.Path) -> None:
     """Copies the game assembly the editor's build made for the sample into the copy's managed folder, as the
     engine's tests stage it (stage_sample_project's gameAssembly), so the sample's scripts run in the pictures as
-    they do in its tests; the notes: one when the sample has scripts and the build no assembly for them."""
+    they do in its tests. ValueError when the sample has scripts and the build no assembly for them: pictures
+    without its scripts running would be wrong, so the page fails."""
     built = editor.parent / "samples" / sample.name / "managed"
     if not (built / GAME_ASSEMBLY_FILES[0]).is_file():
         if not (sample / "scripts").is_dir():
-            return []
-        return [f"{editor.parent} holds no samples/{sample.name}/managed/{GAME_ASSEMBLY_FILES[0]}, so the scripts of "
-                f"{sample.name} do not run in the pictures: build its conjure_managed_*_scripts target and copy it"]
+            return
+        raise ValueError(f"{editor.parent} holds no samples/{sample.name}/managed/{GAME_ASSEMBLY_FILES[0]}, so the "
+                         f"scripts of {sample.name} would not run in the pictures: build its "
+                         f"conjure_managed_*_scripts target and copy it")
     (project / "managed").mkdir(exist_ok=True)
     for name in GAME_ASSEMBLY_FILES:
         if (built / name).is_file():
             shutil.copyfile(built / name, project / "managed" / name)
-    return []
 
 
 def stage_downloaded(sample: pathlib.Path, project: pathlib.Path, downloaded: pathlib.Path) -> None:
@@ -950,7 +953,8 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
     stand-in in the tests). docs_window.Interrupted goes up to stop the run, after the editor is closed and any held
     button released."""
     run = root / TOOL_FOLDER
-    steps, project, notes = prepare_run(page, root, editor)
+    steps, project = prepare_run(page, root, editor)
+    notes = []
     try:
         session = EditorSession(editor_arguments(editor, root, project), run)
     except OSError as error:
