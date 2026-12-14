@@ -9,6 +9,7 @@ use_directory_urls: false
 
 hooks:
   - tools/docs_site.py
+  - tools/docs_pictures.py
 
 theme:
   name: material

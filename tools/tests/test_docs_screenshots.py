@@ -1,0 +1,976 @@
+#!/usr/bin/env python3
+"""Self-test for tools/docs_screenshots.py, the screenshot runner of the Create with Conjure pages.
+
+Every case builds its own docs/api tree in a temporary folder. Three stand-ins replace what a real run needs:
+- the editor, a small script that answers each request on standard input as conjure_editor --ai-stdio does (an event
+  first, then the answer) and records its command line and the requests it got;
+- Windows' capture, an object that hands out pictures of the window's size painted as the case asks, records the
+  text and keys posted to the window and hands out a pointer that records its moves and presses (and can stop the
+  run the way docs_window.Pointer's guards do);
+- cjxl and djxl, a script that copies its input to its output, so that a ".jxl" holds the PPM written.
+The run root is a folder of the case, and the case sets the Windows user name. So taking a page, taking it again, and
+every way a run fails are tested on any OS without a build. Standard library only; runs in CI's Documentation step.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import pathlib
+import shutil
+import stat
+import sys
+import tempfile
+import textwrap
+import unittest
+import unittest.mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import docs_screenshots as shots  # noqa: E402
+import docs_window  # noqa: E402
+
+FAKE_EDITOR = textwrap.dedent("""\
+    import json, os, pathlib, sys
+    arguments = sys.argv[1:]
+    record = os.environ.get("FAKE_EDITOR_RECORD")
+    failing = os.environ.get("FAKE_EDITOR_FAIL", "")
+    quitting = os.environ.get("FAKE_EDITOR_QUIT", "")
+    received = []
+    # What the run root held when the editor started (the editor runs in the root's TOOL_FOLDER).
+    root = sorted(os.listdir(pathlib.Path.cwd().parent))
+    def save():
+        if record:
+            pathlib.Path(record).write_text(json.dumps({"arguments": arguments, "requests": received, "root": root}),
+                                            encoding="utf-8")
+    save()
+    for logged in os.environ.get("FAKE_EDITOR_LOG", "").split("|"):
+        print(logged, file=sys.stderr, flush=True)
+    for line in sys.stdin:
+        request = json.loads(line)
+        received.append(request)
+        save()
+        if request["cmd"] == quitting:
+            sys.exit(4)
+        print(json.dumps({"event": "command.executed", "seq": 1, "frame": 1, "data": {}}), flush=True)
+        if request["cmd"] == failing:
+            print(json.dumps({"id": request["id"], "ok": False,
+                              "error": {"code": "INVALID_ARGS", "message": "args.x: bad", "details": {}}}), flush=True)
+            continue
+        print(json.dumps({"id": request["id"], "ok": True, "result": {}}), flush=True)
+        if request["cmd"] == "editor.quit":
+            break
+    """)
+
+FAKE_JXL = textwrap.dedent("""\
+    import os, pathlib, shutil, sys
+    if os.environ.get("FAKE_JXL_FAIL"):
+        print("the fake failed", file=sys.stderr)
+        sys.exit(1)
+    source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+    if target.suffix == ".jxl" and sys.argv[3:] != ["-d", "0", "-e", "7"]:
+        print(f"not lossless: {sys.argv[3:]}", file=sys.stderr)
+        sys.exit(2)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+    """)
+
+# A page's text; {page} stands for its name.
+PAGE = textwrap.dedent("""\
+    # The editor tour
+
+    <!-- screenshot: {page}/main-window: the whole editor; the default layout, nothing selected -->
+
+    Some text.
+
+    <!-- screenshot: {page}/inspector:
+         the Inspector; the player selected; Midnight theme -->
+    """)
+
+INSPECTOR_CROP = [1500, 60, 420, 700]
+CONSOLE_TIMES = [1500, 700, 60, 60]
+COMMANDS = {
+    "requests": [
+        {"shot": "main-window"},
+        {"id": "select", "cmd": "selection.set", "args": {"entities": ["Player"], "where": "${work}/x"}},
+        {"cmd": "editor.wait_frames", "args": {"frames": 2}},
+        {"click": [36, 12], "button": "right"},
+        {"text": "My Game"},
+        {"key": "enter", "waitFrames": 1},
+        {"shot": "inspector", "crop": INSPECTOR_CROP, "ignore": [CONSOLE_TIMES], "waitFrames": 3},
+    ]
+}
+
+
+def write_json(path: pathlib.Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def launcher(folder: pathlib.Path, name: str, text: str) -> pathlib.Path:
+    """A script and a launcher that runs it with this Python."""
+    script = folder / f"{name}.py"
+    script.write_text(text, encoding="utf-8")
+    if os.name == "nt":
+        path = folder / f"{name}.cmd"
+        path.write_text(f'@"{sys.executable}" -I "{script}" %*\r\n', encoding="utf-8")
+    else:
+        path = folder / name
+        path.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{script}" "$@"\n', encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+class FakeCapture:
+    """Stands in for Windows' capture: every picture is the window's size in one colour, with the status bar's strip
+    in another and the rectangles of 'painted' in a third."""
+
+    def __init__(self, body: int = 10, status: int = 0, painted: tuple = (), fail: str = "", interrupt_at: int = 0,
+                 levels: tuple = (), check_interrupt_at: int = 0):
+        self.body = body
+        self.levels = list(levels)  # the body's level in the first captures, as exposure adapts
+        self.status = status
+        self.painted = painted
+        self.fail = fail
+        self.interrupt_at = interrupt_at
+        self.check_interrupt_at = check_interrupt_at
+        self.attached = None
+        self.posted = []
+        self.cursors = []
+
+    def attach(self, process_id: int, size: tuple[int, int], timeout: float) -> str:
+        if self.fail:
+            raise docs_window.CaptureError(self.fail)
+        self.attached = size
+        return "window"
+
+    def pointer(self, window: str) -> FakePointer:
+        return FakePointer(self)
+
+    def type(self, window: str, text: str) -> None:
+        self.posted.append(("type", text))
+
+    def press(self, window: str, key: str) -> None:
+        self.posted.append(("press", key))
+
+    def capture(self, window: str, cursor: bool = False) -> docs_window.Picture:
+        self.cursors.append(cursor)
+        body = self.levels.pop(0) if self.levels else self.body
+        width, height = shots.WINDOW_SIZE
+        bar = height - shots.STATUS_BAR_HEIGHT
+        pixels = bytearray(bytes([body, 20, 30, 255]) * (width * bar)
+                           + bytes([self.status, 0, 0, 255]) * (width * shots.STATUS_BAR_HEIGHT))
+        for x, y, w, h in self.painted:
+            for row in range(y, y + h):
+                pixels[(row * width + x) * 4:(row * width + x + w) * 4] = bytes([200, 0, 0, 255]) * w
+        return docs_window.Picture(width, height, bytes(pixels))
+
+
+class FakePointer:
+    """Records the pointer's moves, presses and releases in its capture's 'posted'; with 'interrupt_at', its n-th move
+    or press stops the run as docs_window.Pointer's guards would, and with 'check_interrupt_at' its n-th check does.
+    let_go records the release of what it held."""
+
+    def __init__(self, capture: FakeCapture):
+        self.capture = capture
+        self.calls = 0
+        self.checks = 0
+        self.held = []
+
+    def step(self) -> None:
+        self.calls += 1
+        if self.calls == self.capture.interrupt_at:
+            raise docs_window.Interrupted("the pointer was moved: the run stopped and released it")
+
+    def check(self) -> None:
+        self.checks += 1
+        if self.checks == self.capture.check_interrupt_at:
+            raise docs_window.Interrupted("another window came to the front: the run stopped and released the pointer")
+
+    def move(self, x: int, y: int) -> None:
+        self.step()
+        self.capture.posted.append(("move", x, y))
+
+    def press(self, button: str) -> None:
+        self.step()
+        self.capture.posted.append(("down", button))
+        self.held.append(button)
+
+    def release(self, button: str) -> None:
+        self.held.remove(button)
+        self.capture.posted.append(("up", button))
+
+    def let_go(self) -> None:
+        while self.held:
+            self.capture.posted.append(("let go", self.held.pop()))
+
+
+class Tree:
+    """A temporary repository root with docs/api, and the stand-in editor, cjxl and djxl."""
+
+    def __init__(self, folder: pathlib.Path):
+        self.root = folder / "repo"
+        self.api = self.root / "docs" / "api"
+        self.api.mkdir(parents=True)
+        self.editor = launcher(folder, "conjure_editor", FAKE_EDITOR)
+        self.tools = shots.JxlTools(launcher(folder, "cjxl", FAKE_JXL), launcher(folder, "djxl", FAKE_JXL))
+        self.record = folder / "record.json"
+
+    def page(self, name: str, text: str = PAGE, commands=None) -> pathlib.Path:
+        source = self.api / f"{name}.md"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(text.replace("{page}", name), encoding="utf-8")
+        if commands is not None:
+            write_json(self.api / "images" / name / shots.COMMAND_FILE_NAME, commands)
+        return source
+
+    def load(self, source: pathlib.Path):
+        return shots.load_page(source, self.api, self.root)
+
+    def recorded(self) -> dict:
+        return json.loads(self.record.read_text(encoding="utf-8"))
+
+
+class EnvironmentPatch(contextlib.AbstractContextManager):
+    def __init__(self, **values: str):
+        self.values = values
+        self.saved = {}
+
+    def __enter__(self):
+        for key, value in self.values.items():
+            self.saved[key] = os.environ.get(key)
+            os.environ[key] = value
+        return self
+
+    def __exit__(self, *exc):
+        for key, value in self.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        return False
+
+
+class TestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.tree = Tree(pathlib.Path(self.folder.name))
+
+    def tearDown(self) -> None:
+        self.folder.cleanup()
+
+
+class MarkerTests(unittest.TestCase):
+    def test_markers_are_read_with_their_lines_across_line_breaks(self) -> None:
+        markers, problems = shots.parse_markers(PAGE.replace("{page}", "guide/tour"), "guide/tour")
+        self.assertEqual(problems, [])
+        self.assertEqual([(marker.id, marker.line) for marker in markers], [("main-window", 3), ("inspector", 7)])
+        self.assertEqual(markers[0].shows, "the whole editor")
+        self.assertEqual(markers[0].state, "the default layout, nothing selected")
+        self.assertEqual(markers[1].shows, "the Inspector")
+        self.assertEqual(markers[1].state, "the player selected; Midnight theme")
+
+    def test_a_marker_needs_an_id_what_it_shows_and_the_state(self) -> None:
+        cases = {
+            "<!-- screenshot: tour/no-state: the editor -->": "a screenshot marker reads",
+            "<!-- screenshot: tour/Main_Window: x; y -->": "is no screenshot id",
+            "<!-- screenshot: tour/double--hyphen: x; y -->": "is no screenshot id",
+            "<!-- screenshot: tour/: x; y -->": "is no screenshot id",
+            "<!-- screenshot: tour/empty: ; y -->": "needs both",
+            "<!-- screenshot: tour/empty: x; -->": "needs both",
+            "<!-- screenshot: main-window: x; y -->": "must start with this page's name: tour/<id>",
+            "<!-- screenshot: start-here/main-window: x; y -->": "must start with this page's name",
+            "<!-- screenshot: guide/tour/main-window: x; y -->": "must start with this page's name",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                markers, problems = shots.parse_markers("# Page\n\n" + text + "\n", "tour")
+                self.assertEqual(markers, [])
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("line 3", problems[0])
+                self.assertIn(expected, problems[0])
+
+    def test_other_comments_are_no_markers(self) -> None:
+        markers, problems = shots.parse_markers("<!-- a note -->\n<!-- screenshots are good -->\n", "tour")
+        self.assertEqual((markers, problems), ([], []))
+
+
+class MatchTests(unittest.TestCase):
+    """The owner's rule for a page's markers and its command file's shots."""
+
+    @staticmethod
+    def marked(*ids: str) -> list[shots.Marker]:
+        return [shots.Marker(shot_id, "the editor", "the default layout", line) for line, shot_id in enumerate(ids, 3)]
+
+    @staticmethod
+    def shot(*ids: str) -> list[shots.Shot]:
+        return [shots.Shot(shot_id, None, (), shots.DEFAULT_WAIT_FRAMES) for shot_id in ids]
+
+    def test_a_marker_no_shot_names_is_reported(self) -> None:
+        problems = shots.match_markers(self.marked("main-window", "inspector"), self.shot("main-window"), True)
+        self.assertEqual(problems, ["inspector is marked but no shot names it"])
+
+    def test_a_shot_no_marker_names_is_reported(self) -> None:
+        problems = shots.match_markers(self.marked("main-window"), self.shot("main-window", "extra"), True)
+        self.assertEqual(problems, [f"extra is a shot of {shots.COMMAND_FILE_NAME} but no marker names it"])
+
+
+class CommandFileTests(TestCase):
+    def load(self, document) -> tuple[shots.CommandFile | None, list[str]]:
+        path = self.tree.api / "images" / "page" / shots.COMMAND_FILE_NAME
+        write_json(path, document)
+        return shots.load_command_file(path, self.tree.root)
+
+    def test_vars_are_put_in_with_their_own_type_or_as_text_and_work_stays(self) -> None:
+        commands, problems = self.load({
+            "vars": {"hero": "Helmet", "heroRow": [100, 370], "depth": 2, "scale": 1.5, "shown": "hero-menu",
+                     "gizmo": [800, 300, 240, 200]},
+            "requests": [
+                {"id": "pick-${hero}", "cmd": "selection.set",
+                 "args": {"entities": ["${hero}", "${hero}_${depth}"], "where": "${work}/x", "size": "${scale}"}},
+                {"click": "${heroRow}", "button": "right"},
+                {"drag": ["${heroRow}", [300, 370]]},
+                {"shot": "${shown}", "waitFrames": "${depth}", "crop": "${gizmo}", "ignore": ["${gizmo}"]},
+            ],
+        })
+        self.assertEqual(problems, [])
+        self.assertEqual(commands.requests[0], {"id": "pick-Helmet", "cmd": "selection.set", "args": {
+            "entities": ["Helmet", "Helmet_2"], "where": "${work}/x", "size": 1.5}})
+        self.assertEqual(commands.requests[1].value, (100, 370))
+        self.assertEqual(commands.requests[2].value, ((100, 370), (300, 370)))
+        self.assertEqual(commands.shots, [shots.Shot("hero-menu", (800, 300, 240, 200), ((800, 300, 240, 200),), 2)])
+
+    def test_vars_that_cannot_be_put_in_are_problems(self) -> None:
+        commands, problems = self.load({
+            "vars": {"row": [1, 2], "on": True, "work": "C:/x", "2nd": 1, "bad name": 1},
+            "requests": [
+                {"cmd": "selection.set", "args": {"entities": ["${missing}", "at ${row}", "is ${on}"]}},
+                {"click": "${row}", "waitFrames": "${on}"},
+            ],
+        })
+        self.assertIsNone(commands)
+        self.assertEqual(problems, [
+            f"{shots.COMMAND_FILE_NAME}: vars cannot name work: ${{work}} is the run root",
+            f"{shots.COMMAND_FILE_NAME}: vars: '2nd' is no name (letters, digits and _, no digit first)",
+            f"{shots.COMMAND_FILE_NAME}: vars: 'bad name' is no name (letters, digits and _, no digit first)",
+            f"{shots.COMMAND_FILE_NAME}: request 1: no variable missing in vars",
+            f"{shots.COMMAND_FILE_NAME}: request 1: ${{row}} is part of a longer text, where its value must be text "
+            "or a number",
+            f"{shots.COMMAND_FILE_NAME}: request 1: ${{on}} is part of a longer text, where its value must be text "
+            "or a number",
+            f"{shots.COMMAND_FILE_NAME}: request 2: waitFrames must be a whole number from 0"])
+        self.assertEqual(self.load({"vars": [], "requests": []})[1],
+                         [f"{shots.COMMAND_FILE_NAME}: vars must be an object of names and their values"])
+
+    def test_a_good_file_gives_its_requests_and_shots_in_order(self) -> None:
+        commands, problems = self.load(COMMANDS)
+        self.assertEqual(problems, [])
+        self.assertIsNone(commands.project)
+        self.assertEqual(len(commands.requests), 7)
+        wait = shots.DEFAULT_INPUT_WAIT_FRAMES
+        self.assertEqual(commands.requests[3:6], [shots.Input("click", (36, 12), "right", wait),
+                                                  shots.Input("text", "My Game", "left", wait),
+                                                  shots.Input("key", "enter", "left", 1)])
+        self.assertEqual(commands.shots, [shots.Shot("main-window", None, (), shots.DEFAULT_WAIT_FRAMES),
+                                          shots.Shot("inspector", tuple(INSPECTOR_CROP), (tuple(CONSOLE_TIMES),), 3)])
+
+    def test_a_project_must_be_a_project_folder_of_the_repository(self) -> None:
+        write_json(self.tree.root / "samples" / "demo" / "project.json", {"name": "demo"})
+        (self.tree.root / "samples" / "empty").mkdir(parents=True)
+        commands, problems = self.load({"project": "samples/demo", "requests": []})
+        self.assertEqual(problems, [])
+        self.assertEqual(commands.project, self.tree.root / "samples" / "demo")
+        for project, expected in (("samples/empty", "holds no project.json"), ("../outside", "must name a folder"),
+                                  ("/abs", "must name a folder"), ("", "must name a folder"), (3, "must name")):
+            with self.subTest(project=project):
+                commands, problems = self.load({"project": project, "requests": []})
+                self.assertIsNone(commands)
+                self.assertTrue(any(expected in problem for problem in problems), problems)
+
+    def test_every_malformed_entry_is_reported(self) -> None:
+        commands, problems = self.load({
+            "extra": 1,
+            "requests": [
+                5,
+                {"args": {}},
+                {"cmd": "editor.quit", "args": {}},
+                {"cmd": "view.screenshot", "args": {"path": "x.png"}},
+                {"shot": "Bad Id"},
+                {"shot": "ok-one", "panel": "inspector"},
+                {"shot": "ok-two", "waitFrames": -1},
+                {"shot": "ok-three", "waitFrames": True},
+                {"shot": "ok-four", "crop": [0, 0, 10]},
+                {"shot": "ok-five", "crop": [1900, 0, 21, 10]},
+                {"shot": "ok-six", "ignore": {}},
+                {"shot": "ok-seven", "ignore": [[0, 0, 5, 5], [0, 0, 0, 5]]},
+                {"shot": "ok-eight", "crop": [0, 0, 1.5, 4]},
+                {"shot": "twice"},
+                {"shot": "twice"},
+                {"click": [1920, 0]},
+                {"click": [1], "double": True},
+                {"click": [1, 1], "button": "middle"},
+                {"text": ""},
+                {"key": "f5"},
+                {"key": "enter", "waitFrames": -2},
+                {"move": [5, 5], "button": "left"},
+                {"drag": [[0, 0]]},
+                {"drag": [[0, 0], [1920, 5]], "button": "middle"},
+                {"shot": "ok-nine", "cursor": "yes"},
+                {"key": ["enter"]},
+            ],
+        })
+        self.assertIsNone(commands)
+        expected = ["unknown member(s) extra", "request 1 is not an object", "request 2 has no \"cmd\"",
+                    "request 3: editor.quit is refused", "request 4: view.screenshot is refused",
+                    "request 5: 'Bad Id' is no screenshot id",
+                    "request 6: a shot takes shot, crop, ignore, waitFrames and cursor (not panel)",
+                    "request 7: waitFrames", "request 8: waitFrames",
+                    "request 9: crop must be [x, y, width, height]",
+                    "request 10: crop [1900, 0, 21, 10] does not lie inside the 1920x1080 window",
+                    "request 11: ignore must be a list", "request 12: ignore 2 [0, 0, 0, 5] does not lie inside",
+                    "request 13: crop must be [x, y, width, height] in whole pixels",
+                    "request 15: shot 'twice' is taken twice",
+                    "request 16: click must be [x, y] in whole pixels inside the 1920x1080 window",
+                    "request 17: click takes button, click, waitFrames (not double)",
+                    "request 17: click must be [x, y]", "request 18: button must be one of left, right",
+                    "request 19: text must be a string", "request 20: key must be one of backspace, delete",
+                    "request 21: waitFrames must be a whole number",
+                    "request 22: move takes move, waitFrames (not button)",
+                    "request 23: drag must be [[x, y], [x, y]], from and to",
+                    "request 24: drag must be [[x, y], [x, y]]", "request 24: button must be one of left, right",
+                    "request 25: cursor must be true or false", "request 26: key must be one of"]
+        self.assertEqual(len(problems), len(expected), problems)
+        for problem, text in zip(problems, expected):
+            self.assertIn(text, problem)
+
+    def test_a_file_that_is_no_json_object_is_reported(self) -> None:
+        path = self.tree.api / "images" / "page" / shots.COMMAND_FILE_NAME
+        path.parent.mkdir(parents=True)
+        for text, expected in (("{", "cannot be read"), ("[]", "must hold a JSON object"),
+                               ('{"requests": {}}', "requests must be a list")):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                commands, problems = shots.load_command_file(path, self.tree.root)
+                self.assertIsNone(commands)
+                self.assertIn(expected, problems[0])
+
+
+class PlanTests(TestCase):
+    def test_shots_stay_in_place_and_every_request_gets_an_id(self) -> None:
+        self.tree.page("tour", commands=COMMANDS)
+        page, problems = self.tree.load(self.tree.api / "tour.md")
+        self.assertEqual(problems, [])
+        steps = shots.plan(page, pathlib.Path("/work"))
+        self.assertEqual(steps[0], page.commands.shots[0])
+        self.assertEqual(steps[1], {"id": "select", "cmd": "selection.set",
+                                    "args": {"entities": ["Player"], "where": "/work/x"}})
+        self.assertEqual(steps[2], {"id": "tour#3", "cmd": "editor.wait_frames", "args": {"frames": 2}})
+        self.assertEqual(steps[3:6], page.commands.requests[3:6])
+        self.assertEqual(steps[6], page.commands.shots[1])
+
+    def test_a_project_run_resets_the_layout_first_and_opens_a_trusted_copy(self) -> None:
+        project = self.tree.root / "samples" / "demo"
+        write_json(project / "project.json", {"name": "demo"})
+        (project / ".conjure").mkdir()
+        (project / ".conjure" / "ai_token").write_text("secret", encoding="utf-8")
+        (project / "scripts").mkdir()
+        (project / "scripts" / "Game.cs").write_text("class Game {}", encoding="utf-8")
+        source = self.tree.page("tour", text="# Tour\n<!-- screenshot: tour/main-window: the editor; demo open -->\n",
+                                commands={"project": "samples/demo", "requests": [{"shot": "main-window"}]})
+        page, problems = self.tree.load(source)
+        self.assertEqual(problems, [])
+        root = pathlib.Path(self.folder.name) / "root"
+        run = root / shots.TOOL_FOLDER
+        steps, copy = shots.prepare_run(page, root)
+        self.assertEqual(steps[0], {"id": "docs-screenshots:layout", "cmd": "editor.layout.reset", "args": {}})
+        self.assertEqual(copy, root / "demo")
+        self.assertTrue((copy / "scripts" / "Game.cs").is_file())
+        self.assertFalse((copy / ".conjure").exists())
+        settings = json.loads((run / "user" / shots.SETTINGS_FILE_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(settings, {"schema_version": 1, "activeTheme": "Midnight", "uiScale": 100})
+        arguments = shots.editor_arguments(pathlib.Path("editor"), root, copy)
+        self.assertEqual(arguments[:2], ["editor", "--ai-stdio"])
+        self.assertNotIn("--headless", arguments)
+        self.assertEqual(arguments[arguments.index("--user-config") + 1], str(run / "user"))
+        self.assertEqual(arguments[arguments.index("--trust-store") + 1], str(run / "trust.json"))
+        self.assertEqual(arguments[arguments.index("--width") + 1], "1920")
+        self.assertEqual(arguments[arguments.index("--height") + 1], "1080")
+        self.assertEqual(arguments[arguments.index("--fixed-frame-delta") + 1], shots.FRAME_DELTA_SECONDS)
+        self.assertEqual(arguments[-3:], ["--project", str(copy), "--trust-project"])
+
+    def test_the_status_bar_and_the_ignored_rectangles_follow_the_crop(self) -> None:
+        shot = shots.Shot("inspector", tuple(INSPECTOR_CROP), (tuple(CONSOLE_TIMES),), 3)
+        self.assertEqual(shots.ignored_areas(shot), [(-1500, 1056 - 60, 1920, 24), (0, 640, 60, 60)])
+        whole = shots.Shot("main-window", None, (), 0)
+        self.assertEqual(shots.ignored_areas(whole), [(0, 1056, 1920, 24)])
+
+
+class StagingTests(TestCase):
+    """The downloaded assets a sample lists are staged into its copy, as the engine's tests stage them."""
+
+    def sample(self, assets: list[dict]) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+        base = pathlib.Path(tempfile.mkdtemp(dir=self.folder.name))
+        sample, copy, downloaded = base / "sample", base / "copy", base / "downloaded"
+        write_json(sample / shots.DOWNLOADED_ASSETS_FILE, {"schema": 1, "assets": assets})
+        (sample / "meta").mkdir()
+        (sample / "meta" / "Helmet.glb.meta").write_text("helmet meta", encoding="utf-8")
+        write_json(copy / "project.json", {"name": "demo", "assets_root": "content"})
+        (downloaded / "models").mkdir(parents=True)
+        (downloaded / "models" / "Helmet.glb").write_bytes(b"glb")
+        return sample, copy, downloaded
+
+    HELMET = {"source": "models/Helmet.glb", "destination": "downloaded/Helmet.glb", "meta": "meta/Helmet.glb.meta"}
+
+    def test_a_listed_asset_goes_below_the_assets_root_with_its_meta(self) -> None:
+        sample, copy, downloaded = self.sample([self.HELMET])
+        shots.stage_downloaded(sample, copy, downloaded)
+        self.assertEqual((copy / "content" / "downloaded" / "Helmet.glb").read_bytes(), b"glb")
+        self.assertEqual((copy / "content" / "downloaded" / "Helmet.glb.meta").read_text(encoding="utf-8"),
+                         "helmet meta")
+
+    def test_a_missing_asset_is_named_with_the_way_to_get_it(self) -> None:
+        sample, copy, downloaded = self.sample([self.HELMET])
+        (downloaded / "models" / "Helmet.glb").unlink()
+        with self.assertRaisesRegex(ValueError, f"models/Helmet.glb.*{shots.DOWNLOADED_ROOT_VARIABLE}"):
+            shots.stage_downloaded(sample, copy, downloaded)
+
+    def test_a_path_leaving_its_folder_is_refused(self) -> None:
+        for key, value in (("source", "../secret.glb"), ("destination", "../../out.glb"), ("meta", "/abs.meta")):
+            with self.subTest(key=key):
+                sample, copy, downloaded = self.sample([{**self.HELMET, key: value}])
+                with self.assertRaisesRegex(ValueError, "must stay inside"):
+                    shots.stage_downloaded(sample, copy, downloaded)
+
+    def test_a_malformed_list_is_a_problem_not_a_crash(self) -> None:
+        for assets in ("models", [{"source": "models/Helmet.glb"}], [{**self.HELMET, "meta": 3}], ["x"]):
+            with self.subTest(assets=assets):
+                sample, copy, downloaded = self.sample(assets)
+                with self.assertRaisesRegex(ValueError, "must list objects with a source, a destination and a meta"):
+                    shots.stage_downloaded(sample, copy, downloaded)
+
+    def test_a_sample_without_a_list_stages_nothing(self) -> None:
+        sample, copy, downloaded = self.sample([])
+        (sample / shots.DOWNLOADED_ASSETS_FILE).unlink()
+        shots.stage_downloaded(sample, copy, downloaded)
+        self.assertEqual(sorted(path.name for path in copy.iterdir()), ["project.json"])
+
+    def test_a_run_stages_from_the_folder_the_variable_names(self) -> None:
+        sample, _, downloaded = self.sample([self.HELMET])
+        project = self.tree.root / "samples" / "demo"
+        shutil.copytree(sample, project)
+        write_json(project / "project.json", {"name": "demo", "assets_root": "content"})
+        source = self.tree.page("tour", text="# Tour\n<!-- screenshot: tour/main-window: the editor; demo open -->\n",
+                                commands={"project": "samples/demo", "requests": [{"shot": "main-window"}]})
+        page, problems = self.tree.load(source)
+        self.assertEqual(problems, [])
+        with unittest.mock.patch.dict(os.environ, {shots.DOWNLOADED_ROOT_VARIABLE: str(downloaded)}):
+            _, copy = shots.prepare_run(page, pathlib.Path(self.folder.name) / "root")
+        self.assertTrue((copy / "content" / "downloaded" / "Helmet.glb").is_file())
+
+
+class RunRootTests(TestCase):
+    NAMES = ["docs.tester", "tester"]
+
+    def test_the_user_names_are_the_account_s_and_its_profile_folder_s(self) -> None:
+        with EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\docs.tester"):
+            self.assertEqual(shots.user_names(), self.NAMES)
+        with EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester"):
+            self.assertEqual(shots.user_names(), ["tester"])
+
+    def test_user_names_are_masked_in_any_case_longest_first(self) -> None:
+        self.assertEqual(shots.mask_user_names("C:\\Users\\Docs.Tester\\x and TESTER", self.NAMES),
+                         "C:\\Users\\<user>\\x and <user>")
+
+    def test_a_root_the_pictures_may_show_and_the_tool_may_empty_is_taken(self) -> None:
+        folder = pathlib.Path(self.folder.name)
+        self.assertEqual(shots.check_run_root(folder / "new", self.NAMES), (folder / "new").absolute())
+        (folder / "empty").mkdir()
+        self.assertEqual(shots.check_run_root(folder / "empty", self.NAMES), (folder / "empty").absolute())
+        (folder / "earlier" / shots.TOOL_FOLDER).mkdir(parents=True)
+        (folder / "earlier" / "feature_test").mkdir()
+        self.assertEqual(shots.check_run_root(folder / "earlier", self.NAMES), (folder / "earlier").absolute())
+
+    def test_a_root_holding_the_user_name_or_someone_else_s_files_is_refused(self) -> None:
+        folder = pathlib.Path(self.folder.name)
+        with self.assertRaisesRegex(shots.UsageError, "<user>-shots holds the Windows user name"):
+            shots.check_run_root(folder / "Tester-shots", self.NAMES)
+        (folder / "full").mkdir()
+        (folder / "full" / "notes.txt").write_text("mine", encoding="utf-8")
+        (folder / "file").write_text("mine", encoding="utf-8")
+        for name in ("full", "file"):
+            with self.subTest(name=name), self.assertRaisesRegex(shots.UsageError, "neither empty nor made by this"):
+                shots.check_run_root(folder / name, self.NAMES)
+        self.assertTrue((folder / "full" / "notes.txt").is_file())
+
+    def test_a_fresh_root_holds_only_the_tool_s_folder(self) -> None:
+        root = pathlib.Path(self.folder.name) / "root"
+        (root / shots.TOOL_FOLDER / "user").mkdir(parents=True)
+        (root / "feature_test").mkdir()
+        run = shots.fresh_root(root)
+        self.assertEqual(run, root / shots.TOOL_FOLDER)
+        self.assertEqual([path.name for path in root.rglob("*")], [shots.TOOL_FOLDER])
+
+    def test_a_log_holding_the_user_name_gives_one_note(self) -> None:
+        log = pathlib.Path(self.folder.name) / "editor.log"
+        log.write_text("[info] started\n[info] fonts from C:\\Users\\Tester\\fonts\n[warn] tester\n", encoding="utf-8")
+        notes = shots.user_name_notes(log, self.NAMES)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("logged the Windows user name 2 time(s)", notes[0])
+        self.assertTrue(notes[0].endswith("the first: [info] fonts from C:\\Users\\<user>\\fonts"), notes[0])
+        self.assertEqual(shots.user_name_notes(log, ["someone"]), [])
+        self.assertEqual(shots.user_name_notes(log.with_name("missing.log"), self.NAMES), [])
+
+
+class DiscoveryTests(TestCase):
+    def test_pages_with_markers_or_a_command_file_take_part(self) -> None:
+        marked = self.tree.page("tour")
+        filed = self.tree.page("guide/first", text="# First\n", commands={"requests": []})
+        self.tree.page("plain", text="# Plain\n<!-- a note -->\n")
+        self.assertEqual(shots.find_pages([], self.tree.api), [filed, marked])
+        self.assertEqual(shots.find_pages(["guide/first", "docs/api/tour.md"], self.tree.api), [filed, marked])
+        with self.assertRaises(shots.UsageError):
+            shots.find_pages(["missing"], self.tree.api)
+
+    def test_cjxl_and_djxl_are_found_in_the_named_folder(self) -> None:
+        suffix = ".exe" if os.name == "nt" else ""
+        folder = pathlib.Path(self.folder.name) / "jxl"
+        folder.mkdir()
+        (folder / f"cjxl{suffix}").write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(shots.UsageError, f"no djxl{suffix} in"):
+            shots.find_jxl_tools(folder)
+        (folder / f"djxl{suffix}").write_text("", encoding="utf-8")
+        expected = shots.JxlTools(folder / f"cjxl{suffix}", folder / f"djxl{suffix}")
+        self.assertEqual(shots.find_jxl_tools(folder), expected)
+        with EnvironmentPatch(**{shots.JXL_TOOLS_VARIABLE: str(folder)}):
+            self.assertEqual(shots.find_jxl_tools(None), expected)
+        with EnvironmentPatch(**{shots.JXL_TOOLS_VARIABLE: " "}), \
+                self.assertRaisesRegex(shots.UsageError, "pass --jxl-tools or set CONJURE_JXL_TOOLS"):
+            shots.find_jxl_tools(None)
+
+    def test_the_editor_is_found_in_a_build_tree(self) -> None:
+        suffix = ".exe" if os.name == "nt" else ""
+        build = pathlib.Path(self.folder.name) / "build"
+        with self.assertRaises(shots.UsageError):
+            shots.find_editor(build)
+        (build / "bin" / "Debug").mkdir(parents=True)
+        editor = build / "bin" / "Debug" / f"conjure_editor{suffix}"
+        editor.write_text("", encoding="utf-8")
+        self.assertEqual(shots.find_editor(build), editor)
+        (build / "bin" / "Release").mkdir()
+        (build / "bin" / "Release" / f"conjure_editor{suffix}").write_text("", encoding="utf-8")
+        with self.assertRaises(shots.UsageError):
+            shots.find_editor(build)
+        (build / "bin" / f"conjure_editor{suffix}").write_text("", encoding="utf-8")
+        self.assertEqual(shots.find_editor(build), build / "bin" / f"conjure_editor{suffix}")
+
+
+class RunTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.source = self.tree.page("tour", commands=COMMANDS)
+        self.images = self.tree.api / "images" / "tour"
+        self.root = pathlib.Path(self.folder.name) / "ConjureDocs"
+
+    def run_page(self, capture: FakeCapture | None = None, **environment: str):
+        """Takes the page; its summary, its problems and the pictures to review. The notes are kept in self.notes."""
+        page, problems = self.tree.load(self.source)
+        self.assertEqual(problems, [])
+        environment.setdefault("USERNAME", "tester")
+        environment.setdefault("USERPROFILE", "C:\\Users\\tester")
+        with EnvironmentPatch(FAKE_EDITOR_RECORD=str(self.tree.record), **environment):
+            summary, problems, review, self.notes = shots.process(
+              page, self.tree.editor, self.tree.tools, capture or FakeCapture(), self.root
+            )
+        return summary, problems, review
+
+    def picture(self, shot_id: str) -> docs_window.Picture:
+        return docs_window.read_pnm(self.images / f"{shot_id}.jxl")
+
+    def test_taking_writes_the_pictures_and_lists_them_for_review(self) -> None:
+        capture = FakeCapture()
+        summary, problems, review = self.run_page(capture)
+        self.assertEqual(problems, [])
+        self.assertEqual(summary, "2 picture(s): 2 new, 0 changed, 0 unchanged")
+        self.assertEqual(review, [self.images / "main-window.jxl", self.images / "inspector.jxl"])
+        self.assertEqual(self.notes, [])
+        self.assertEqual(capture.attached, shots.WINDOW_SIZE)
+        self.assertEqual(capture.posted, [("move", 36, 12), ("down", "right"), ("up", "right"), ("type", "My Game"),
+                                          ("press", "enter")])
+        # The exposure settle's two captures, then the shots: the last input before the inspector is a key.
+        self.assertEqual(capture.cursors, [False] * 4)
+        whole = self.picture("main-window")
+        self.assertEqual((whole.width, whole.height), shots.WINDOW_SIZE)
+        self.assertEqual((self.picture("inspector").width, self.picture("inspector").height), (420, 700))
+
+    def test_the_editor_gets_the_requests_in_order_between_the_waits(self) -> None:
+        self.run_page()
+        record = self.tree.recorded()
+        self.assertEqual(record["arguments"][0], "--ai-stdio")
+        requests = record["requests"]
+        self.assertEqual([request["cmd"] for request in requests],
+                         ["editor.wait_frames"] * 3 + ["selection.set"] + ["editor.wait_frames"] * 5 + ["editor.quit"])
+        frames = [request["args"]["frames"] for request in requests if request["cmd"] == "editor.wait_frames"]
+        # The first shot waits for exposure first: the fake's pictures hold still at the first check.
+        self.assertEqual(frames, [shots.SETTLE_FRAMES, shots.EXPOSURE_CHECK_FRAMES, shots.DEFAULT_WAIT_FRAMES, 2,
+                                  shots.DEFAULT_INPUT_WAIT_FRAMES, shots.DEFAULT_INPUT_WAIT_FRAMES, 1, 3])
+        self.assertEqual(requests[3]["args"]["where"], f"{self.root.as_posix()}/x")
+        self.assertEqual(requests[4]["id"], "tour#3")
+
+    def run_commands(self, requests: list, capture: FakeCapture):
+        """Takes the page with these requests instead of COMMANDS: the same two shots, main-window and inspector."""
+        self.source = self.tree.page("tour", commands={"requests": requests})
+        return self.run_page(capture)
+
+    def test_a_shot_shows_the_pointer_when_its_last_input_moved_it_unless_it_says(self) -> None:
+        inspector = {"shot": "inspector", "crop": INSPECTOR_CROP}
+        for requests, expected in (
+            ([{"move": [5, 5]}, {"cmd": "editor.wait_frames", "args": {"frames": 1}}, {"shot": "main-window"},
+              {"key": "escape"}, inspector], [True, False]),
+            ([{"click": [5, 5]}, {"key": "escape"}, {"shot": "main-window"}, {"drag": [[0, 0], [9, 9]]}, inspector],
+             [False, True]),
+            ([{"shot": "main-window", "cursor": True}, {"click": [5, 5]}, {**inspector, "cursor": False}],
+             [True, False]),
+            ([{"click": [5, 5]}, {"shot": "main-window"}, inspector], [True, False]),
+        ):
+            with self.subTest(requests=requests):
+                capture = FakeCapture()
+                summary, problems, _ = self.run_commands(requests, capture)
+                self.assertEqual(problems, [])
+                self.assertEqual(capture.cursors, [False, False] + expected)  # the exposure settle's captures first
+
+    def exposure_waits(self) -> int:
+        """The exposure checks of the last run: its waits of EXPOSURE_CHECK_FRAMES frames, which no other wait of
+        these cases lasts."""
+        requests = self.tree.recorded()["requests"]
+        return sum(1 for request in requests if request["args"].get("frames") == shots.EXPOSURE_CHECK_FRAMES)
+
+    def test_the_first_shot_waits_until_the_mean_level_holds_still(self) -> None:
+        # Red goes 0, 80, 81, 81 (green and blue stay): the mean moves 26.7 levels, then 0.33, then holds.
+        capture = FakeCapture(body=81, levels=(0, 80))
+        summary, problems, _ = self.run_page(capture)
+        self.assertEqual(problems, [])
+        self.assertEqual(self.notes, [])
+        self.assertEqual(self.exposure_waits(), 3)
+        self.assertEqual(capture.cursors, [False] * (4 + 2))
+
+    def test_the_mean_level_leaves_the_status_bar_out(self) -> None:
+        self.assertAlmostEqual(shots.mean_level(FakeCapture(body=40, status=250).capture("window")), (40 + 20 + 30) / 3)
+
+    def test_a_level_that_never_holds_still_stops_waiting_with_a_note(self) -> None:
+        checks = shots.EXPOSURE_FRAMES // shots.EXPOSURE_CHECK_FRAMES
+        capture = FakeCapture(levels=tuple(9 * (index % 2) for index in range(checks + 1)))  # red flips 0, 9, 0...
+        summary, problems, _ = self.run_page(capture)
+        self.assertEqual(problems, [])
+        self.assertEqual(self.exposure_waits(), shots.EXPOSURE_FRAMES // shots.EXPOSURE_CHECK_FRAMES)
+        self.assertEqual(self.notes, [f"the picture's mean level still moved after {shots.EXPOSURE_FRAMES} frames: "
+                                      "exposure may differ between runs"])
+        self.assertEqual(summary, "2 picture(s): 2 new, 0 changed, 0 unchanged")
+
+    def test_a_drag_presses_travels_a_frame_a_step_and_releases(self) -> None:
+        capture = FakeCapture()
+        summary, problems, _ = self.run_commands([{"drag": [[100, 50], [220, 290]], "button": "right"},
+                                                  {"shot": "main-window"}, {"shot": "inspector",
+                                                                            "crop": INSPECTOR_CROP}], capture)
+        self.assertEqual(problems, [])
+        moves = [entry for entry in capture.posted if entry[0] == "move"]
+        self.assertEqual(capture.posted[:2], [("move", 100, 50), ("down", "right")])
+        self.assertEqual(capture.posted[-1], ("up", "right"))
+        self.assertEqual(len(moves), 1 + shots.DRAG_STEPS)
+        self.assertEqual(moves[-1], ("move", 220, 290))
+        self.assertEqual(moves[shots.DRAG_STEPS // 2], ("move", 160, 170))
+        frames = [request["args"]["frames"] for request in self.tree.recorded()["requests"]
+                  if request["cmd"] == "editor.wait_frames"]
+        self.assertEqual(frames[1:3 + shots.DRAG_STEPS],
+                         [shots.DRAG_HOLD_FRAMES] + [1] * shots.DRAG_STEPS + [shots.DRAG_HOLD_FRAMES])
+
+    def test_an_interrupted_page_lets_go_closes_the_editor_and_stops(self) -> None:
+        capture = FakeCapture(interrupt_at=4)  # the drag's third move, with the button held
+        page, problems = self.tree.load(self.tree.page("tour", commands={"requests": [
+            {"drag": [[100, 50], [220, 290]]}, {"shot": "main-window"},
+            {"shot": "inspector", "crop": INSPECTOR_CROP}]}))
+        with EnvironmentPatch(FAKE_EDITOR_RECORD=str(self.tree.record), USERNAME="tester",
+                              USERPROFILE="C:\\Users\\tester"):
+            with self.assertRaisesRegex(docs_window.Interrupted, "the pointer was moved"):
+                shots.process(page, self.tree.editor, self.tree.tools, capture, self.root)
+        self.assertEqual(capture.posted[-1], ("let go", "left"))
+        self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
+        self.assertFalse(self.root.exists())
+        self.assertFalse((self.images / "main-window.jxl").exists())
+
+    def test_the_guards_are_checked_before_every_step_and_every_capture(self) -> None:
+        requests = [{"shot": "main-window"}, {"key": "escape"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]
+        # Check 1 comes before the first shot's exposure settle, 2 after it and before the capture, 3 before the key.
+        for at, captured in ((1, 0), (2, 2), (3, 3)):
+            with self.subTest(at=at):
+                capture = FakeCapture(check_interrupt_at=at)
+                page, problems = self.tree.load(self.tree.page("tour", commands={"requests": requests}))
+                with EnvironmentPatch(FAKE_EDITOR_RECORD=str(self.tree.record), USERNAME="tester",
+                                      USERPROFILE="C:\\Users\\tester"), \
+                        self.assertRaisesRegex(docs_window.Interrupted, "another window came to the front"):
+                    shots.process(page, self.tree.editor, self.tree.tools, capture, self.root)
+                self.assertEqual(len(capture.cursors), captured)
+                self.assertEqual(capture.posted, [])
+                self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
+
+    def test_typed_text_gets_the_run_root_for_work(self) -> None:
+        capture = FakeCapture()
+        summary, problems, _ = self.run_commands([{"text": "${work}/My Game"}, {"shot": "main-window"},
+                                                  {"shot": "inspector", "crop": INSPECTOR_CROP}], capture)
+        self.assertEqual(problems, [])
+        self.assertEqual(capture.posted, [("type", f"{self.root.as_posix()}/My Game")])
+
+    def test_the_run_root_is_emptied_first_and_removed_after(self) -> None:
+        (self.root / shots.TOOL_FOLDER / "pictures").mkdir(parents=True)
+        (self.root / shots.TOOL_FOLDER / "pictures" / "main-window.png").write_bytes(b"from an earlier run")
+        (self.root / "My Game").mkdir()
+        summary, problems, review = self.run_page()
+        self.assertEqual(problems, [])
+        self.assertEqual(self.tree.recorded()["root"], [shots.TOOL_FOLDER])
+        self.assertFalse(self.root.exists())
+
+    def test_a_logged_user_name_gives_the_page_a_note(self) -> None:
+        summary, problems, review = self.run_page(FAKE_EDITOR_LOG="[info] started|[info] shaders in C:\\Users\\TESTER")
+        self.assertEqual(problems, [])
+        self.assertEqual(len(self.notes), 1, self.notes)
+        self.assertIn("logged the Windows user name 1 time(s)", self.notes[0])
+        self.assertTrue(self.notes[0].endswith("shaders in C:\\Users\\<user>"), self.notes[0])
+
+    def test_a_second_run_with_the_same_pixels_changes_nothing(self) -> None:
+        self.run_page()
+        written = (self.images / "main-window.jxl").stat().st_mtime_ns
+        summary, problems, review = self.run_page()
+        self.assertEqual((summary, problems, review), ("2 picture(s): 0 new, 0 changed, 2 unchanged", [], []))
+        self.assertEqual((self.images / "main-window.jxl").stat().st_mtime_ns, written)
+
+    def test_a_change_within_the_tolerance_keeps_the_stored_pictures(self) -> None:
+        self.run_page()
+        before = (self.images / "main-window.jxl").read_bytes()
+        written = (self.images / "main-window.jxl").stat().st_mtime_ns
+        summary, problems, review = self.run_page(FakeCapture(body=10 + shots.CHANGE_TOLERANCE))
+        self.assertEqual((summary, problems, review), ("2 picture(s): 0 new, 0 changed, 2 unchanged", [], []))
+        self.assertEqual((self.images / "main-window.jxl").read_bytes(), before)
+        self.assertEqual((self.images / "main-window.jxl").stat().st_mtime_ns, written)
+
+    def test_the_status_bar_may_change(self) -> None:
+        self.run_page()
+        before = (self.images / "main-window.jxl").read_bytes()
+        summary, problems, review = self.run_page(FakeCapture(status=99))
+        self.assertEqual((summary, problems, review), ("2 picture(s): 0 new, 0 changed, 2 unchanged", [], []))
+        self.assertEqual((self.images / "main-window.jxl").read_bytes(), before)
+
+    def test_a_shot_s_ignored_rectangles_may_change_and_no_other_shot_s(self) -> None:
+        self.run_page()
+        before = (self.images / "main-window.jxl").read_bytes()
+        summary, problems, review = self.run_page(FakeCapture(painted=(tuple(CONSOLE_TIMES),)))
+        self.assertEqual((problems, review), ([], [self.images / "main-window.jxl"]))
+        self.assertEqual(summary, "2 picture(s): 0 new, 1 changed, 1 unchanged")
+        self.assertNotEqual((self.images / "main-window.jxl").read_bytes(), before)
+
+    def test_a_changed_picture_is_written_and_listed(self) -> None:
+        self.run_page()
+        body = 10 + shots.CHANGE_TOLERANCE + 1
+        summary, problems, review = self.run_page(FakeCapture(body=body))
+        self.assertEqual(summary, "2 picture(s): 0 new, 2 changed, 0 unchanged")
+        self.assertEqual(self.picture("inspector").pixels[:4], bytes([body, 20, 30, 255]))
+        self.assertEqual(len(review), 2)
+
+    def test_a_failed_request_is_named_with_its_error(self) -> None:
+        summary, problems, review = self.run_page(FAKE_EDITOR_FAIL="selection.set")
+        self.assertEqual(problems, ["request select (selection.set) failed: INVALID_ARGS: args.x: bad"])
+        self.assertEqual(list(self.images.glob("*.jxl")), [])
+        self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
+
+    def test_an_editor_that_quits_is_named(self) -> None:
+        summary, problems, review = self.run_page(FAKE_EDITOR_QUIT="selection.set")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the editor quit (exit code 4) before answering request select (selection.set)", problems[0])
+        self.assertEqual(list(self.images.glob("*.jxl")), [])
+
+    def test_a_window_that_cannot_be_captured_is_named(self) -> None:
+        summary, problems, review = self.run_page(FakeCapture(fail="the editor's window is at 150 % display scale"))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith("the editor's window is at 150 % display scale"), problems)
+        self.assertEqual(self.tree.recorded()["requests"], [
+            {"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {}}])
+
+    def test_a_failed_conversion_is_named(self) -> None:
+        summary, problems, review = self.run_page(FAKE_JXL_FAIL="1")
+        self.assertEqual(problems, ["cjxl could not convert main-window.ppm: the fake failed"])
+        self.assertEqual(list(self.images.glob("*.jxl")), [])
+
+    def test_a_picture_no_shot_takes_is_reported(self) -> None:
+        self.run_page()
+        (self.images / "old.jxl").write_bytes(b"old")
+        page, problems = self.tree.load(self.source)
+        self.assertEqual(problems, ["old.jxl is no shot of commands.json any more: delete it"])
+
+
+class MainTests(TestCase):
+    def test_usage_errors_exit_with_2(self) -> None:
+        missing = pathlib.Path(self.folder.name) / "missing"
+        name = "conjure_editor.exe" if os.name == "nt" else "conjure_editor"
+        alone = pathlib.Path(self.folder.name) / "alone" / name
+        alone.parent.mkdir()
+        alone.write_text("", encoding="utf-8")
+        cases = {
+            "": [],
+            "no editor at": ["--editor", str(missing)],
+            "no page": ["no-such-page"],
+            "pass --jxl-tools or set": ["--editor", str(alone)],
+        }
+        jxl = pathlib.Path(self.folder.name) / "jxl"
+        jxl.mkdir()
+        cases["no cjxl"] = ["--editor", str(alone), "--jxl-tools", str(jxl)]
+        unset = EnvironmentPatch(**{shots.JXL_TOOLS_VARIABLE: ""})
+        for expected, arguments in cases.items():
+            with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()) as error, \
+                    contextlib.redirect_stdout(io.StringIO()), unset:
+                self.assertEqual(shots.main(arguments, capture=FakeCapture()), 2)
+                self.assertIn("docs_screenshots:", error.getvalue())
+                self.assertIn(expected, error.getvalue())
+        for name in ("cjxl", "djxl"):
+            (jxl / (name + (".exe" if os.name == "nt" else ""))).write_text("", encoding="utf-8")
+        full = pathlib.Path(self.folder.name) / "full"
+        full.mkdir()
+        (full / "notes.txt").write_text("mine", encoding="utf-8")
+        user = EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester")
+        for root, expected in ((pathlib.Path(self.folder.name) / "tester", "holds the Windows user name"),
+                               (full, "neither empty nor made by this tool")):
+            with self.subTest(root=root), contextlib.redirect_stderr(io.StringIO()) as error, \
+                    contextlib.redirect_stdout(io.StringIO()), user:
+                arguments = ["--editor", str(alone), "--jxl-tools", str(jxl), "--run-root", str(root)]
+                self.assertEqual(shots.main(arguments, FakeCapture()), 2)
+                self.assertIn(expected, error.getvalue())
+
+    def test_a_stopped_page_ends_the_run_before_the_next_page(self) -> None:
+        editor = pathlib.Path(self.folder.name) / "conjure_editor.exe"
+        editor.write_text("", encoding="utf-8")
+        jxl = pathlib.Path(self.folder.name) / "jxl"
+        jxl.mkdir()
+        for name in ("cjxl", "djxl"):
+            (jxl / (name + (".exe" if os.name == "nt" else ""))).write_text("", encoding="utf-8")
+        tree = Tree(pathlib.Path(self.folder.name) / "tree")
+        first, second, third = (tree.page(name, commands=COMMANDS) for name in ("first", "second", "third"))
+        written = pathlib.Path(self.folder.name) / "first-shot.jxl"
+        load = shots.load_page
+        load_from_tree = lambda source: load(source, tree.api, tree.root)  # noqa: E731
+        stopped = docs_window.Interrupted("the pointer was moved: the run stopped and released it")
+        arguments = ["--editor", str(editor), "--jxl-tools", str(jxl),
+                     "--run-root", str(pathlib.Path(self.folder.name) / "ConjureDocs")]
+        with unittest.mock.patch.object(shots, "find_pages", return_value=[first, second, third]), \
+                unittest.mock.patch.object(shots, "load_page", side_effect=load_from_tree), \
+                unittest.mock.patch.object(shots, "process", side_effect=[("1 picture(s): 1 new", [], [written], []),
+                                                                          stopped]) as process, \
+                contextlib.redirect_stdout(io.StringIO()) as output, \
+                EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester"):
+            self.assertEqual(shots.main(arguments, FakeCapture()), 1)
+        self.assertEqual(process.call_count, 2)
+        self.assertIn("second: STOPPED\n  the pointer was moved", output.getvalue())
+        self.assertIn("no other page was taken", output.getvalue())
+        self.assertNotIn("third", output.getvalue())
+        self.assertIn(f"New or changed, to review:\n  {written}", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Self-test for tools/docs_pictures.py, the MkDocs hook that serves .jxl pictures with PNG copies.
+
+djxl is a stand-in, a small script that copies its source, a PPM file named .jxl, to its target (or fails on a
+source whose name says so), so the hook's choices are tested without libjxl: which <img> tags it wraps, which files it
+leaves out of the site, when it needs djxl, the PNG copy it writes and what it does when a conversion fails. Standard
+library only (the hook reaches MkDocs only in its on_* entry points, which the cases avoid where MkDocs would be
+needed); runs in CI's Documentation step.
+"""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import stat
+import struct
+import sys
+import tempfile
+import textwrap
+import types
+import unittest
+import zlib
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import docs_pictures as pictures  # noqa: E402
+
+FAKE_DJXL = textwrap.dedent("""\
+    import pathlib, sys
+    source, target = map(pathlib.Path, sys.argv[1:3])
+    if "broken" in source.name:
+        print("decoding failed: DECODE_FAILED", file=sys.stderr)
+        sys.exit(1)
+    target.write_bytes(source.read_bytes())
+    """)
+
+
+def ppm(*pixels: tuple[int, int, int]) -> bytes:
+    """A one-row PPM of the given pixels."""
+    return f"P6\n{len(pixels)} 1\n255\n".encode("ascii") + bytes(channel for pixel in pixels for channel in pixel)
+
+
+def png_row(path: pathlib.Path) -> tuple[int, int, bytes]:
+    """The width, the height and the first row's RGBA bytes of a PNG written by docs_window.write_png."""
+    data = path.read_bytes()
+    width, height = struct.unpack(">II", data[16:24])
+    length = struct.unpack(">I", data[33:37])[0]
+    rows = zlib.decompress(data[41:41 + length])
+    return width, height, rows[1:1 + width * 4]
+
+
+def make_djxl(folder: pathlib.Path) -> pathlib.Path:
+    script = folder / "fake_djxl.py"
+    script.write_text(FAKE_DJXL, encoding="utf-8")
+    if os.name == "nt":
+        launcher = folder / "djxl.cmd"
+        launcher.write_text(f'@"{sys.executable}" -I "{script}" %*\r\n', encoding="utf-8")
+    else:
+        launcher = folder / "djxl"
+        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{script}" "$@"\n', encoding="utf-8")
+        launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR)
+    return launcher
+
+
+class MarkupTests(unittest.TestCase):
+    def test_a_jpeg_xl_image_is_offered_with_its_png_copy(self) -> None:
+        html = '<p><img alt="The editor" src="images/tour/main-window.jxl" /></p>'
+        self.assertEqual(
+            pictures.offer_png_copies(html),
+            '<p><picture><source srcset="images/tour/main-window.jxl" type="image/jxl">'
+            '<img alt="The editor" src="images/tour/main-window.png" /></picture></p>')
+
+    def test_attributes_on_both_sides_of_src_are_kept_and_case_is_ignored(self) -> None:
+        html = '<IMG title="t" src="a/B.JXL" width="400">'
+        self.assertEqual(
+            pictures.offer_png_copies(html),
+            '<picture><source srcset="a/B.JXL" type="image/jxl"><IMG title="t" src="a/B.png" width="400"></picture>')
+
+    def test_other_images_and_images_inside_a_picture_are_left_alone(self) -> None:
+        html = ('<img src="logo.png"><img src="x.jxl?v=2">'
+                '<picture><source srcset="a.avif"><img src="a.jxl"></picture>'
+                '<img alt="after" src="b.jxl">')
+        self.assertEqual(
+            pictures.offer_png_copies(html),
+            '<img src="logo.png"><img src="x.jxl?v=2">'
+            '<picture><source srcset="a.avif"><img src="a.jxl"></picture>'
+            '<picture><source srcset="b.jxl" type="image/jxl"><img alt="after" src="b.png"></picture>')
+
+    def test_text_without_images_is_unchanged(self) -> None:
+        html = "<p>pictures are <code>&lt;img src=\"x.jxl\"&gt;</code></p>"
+        self.assertEqual(pictures.offer_png_copies(html), html)
+
+
+class FileTests(unittest.TestCase):
+    def test_only_the_command_files_of_the_picture_folders_are_left_out(self) -> None:
+        self.assertTrue(pictures.is_command_file("api/images/tour/commands.json"))
+        self.assertTrue(pictures.is_command_file("api/images/guide/first/commands.json"))
+        self.assertFalse(pictures.is_command_file("api/images/tour/main-window.jxl"))
+        self.assertFalse(pictures.is_command_file("api/commands.json"))
+        self.assertFalse(pictures.is_command_file("handbook/images/commands.json"))
+
+    def test_on_files_removes_the_command_files(self) -> None:
+        kept = types.SimpleNamespace(src_uri="api/images/tour/main-window.jxl")
+        dropped = types.SimpleNamespace(src_uri="api/images/tour/commands.json")
+        files = [kept, dropped]
+        self.assertEqual(pictures.on_files(files, config=None), [kept])
+
+
+class ToolTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.folder.name)
+
+    def tearDown(self) -> None:
+        self.folder.cleanup()
+
+    def test_without_djxl_the_copies_are_left_out_unless_the_build_deploys(self) -> None:
+        self.assertIsNone(pictures.resolve_tool({}))
+        self.assertIsNone(pictures.resolve_tool({pictures.DEPLOY_VARIABLE: "0"}))
+        with self.assertRaisesRegex(ValueError, "needs\\s+libjxl's djxl"):
+            pictures.resolve_tool({pictures.DEPLOY_VARIABLE: "1"})
+
+    def test_a_folder_without_djxl_is_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "holds no djxl"):
+            pictures.resolve_tool({pictures.TOOL_VARIABLE: str(self.root)})
+        tool = self.root / ("djxl.exe" if os.name == "nt" else "djxl")
+        tool.write_bytes(b"")
+        self.assertEqual(pictures.resolve_tool({pictures.TOOL_VARIABLE: str(self.root),
+                                                pictures.DEPLOY_VARIABLE: "1"}), tool)
+
+    def test_every_jpeg_xl_file_of_the_site_gets_its_png_copy(self) -> None:
+        site = self.root / "site"
+        (site / "api" / "images" / "tour").mkdir(parents=True)
+        (site / "api" / "images" / "tour" / "main-window.jxl").write_bytes(ppm((1, 2, 3), (4, 5, 6)))
+        (site / "handbook" / "deep").mkdir(parents=True)
+        (site / "handbook" / "deep" / "Diagram.JXL").write_bytes(ppm((7, 8, 9)))
+        (site / "api" / "logo.png").write_bytes(b"logo")
+        converted, failures = pictures.write_png_copies(make_djxl(self.root), site)
+        self.assertEqual((converted, failures), (2, []))
+        self.assertEqual(png_row(site / "api" / "images" / "tour" / "main-window.png"),
+                         (2, 1, bytes([1, 2, 3, 255, 4, 5, 6, 255])))
+        self.assertEqual(png_row(site / "handbook" / "deep" / "Diagram.png"), (1, 1, bytes([7, 8, 9, 255])))
+        self.assertEqual((site / "api" / "logo.png").read_bytes(), b"logo")
+        self.assertEqual(list(site.rglob("*.pam")), [])
+
+    def test_a_failed_conversion_is_reported_with_djxl_s_message(self) -> None:
+        site = self.root / "site"
+        site.mkdir()
+        (site / "good.jxl").write_bytes(ppm((1, 1, 1)))
+        (site / "broken.jxl").write_bytes(b"bad")
+        (site / "unreadable.jxl").write_bytes(b"P5 not a colour picture")
+        converted, failures = pictures.write_png_copies(make_djxl(self.root), site)
+        self.assertEqual(converted, 1)
+        self.assertEqual(len(failures), 2, failures)
+        self.assertIn("broken.jxl: djxl exited with 1: decoding failed: DECODE_FAILED", failures[0])
+        self.assertIn("unreadable.jxl: no PNG copy: unreadable.pam is no binary PPM or PAM file", failures[1])
+        self.assertFalse((site / "broken.png").exists())
+        self.assertEqual(list(site.rglob("*.pam")), [])
+
+    def test_pages_are_rewritten_only_when_copies_will_exist(self) -> None:
+        html = '<img alt="x" src="a.jxl">'
+        try:
+            pictures.BUILD["tool"] = None
+            self.assertEqual(pictures.on_post_page(html, page=None, config=None), html)
+            pictures.BUILD["tool"] = make_djxl(self.root)
+            self.assertIn("<picture>", pictures.on_post_page(html, page=None, config=None))
+        finally:
+            pictures.BUILD["tool"] = None
+
+    def test_a_build_without_a_converter_writes_no_copies(self) -> None:
+        site = self.root / "site"
+        site.mkdir()
+        (site / "a.jxl").write_bytes(b"a")
+        pictures.BUILD["tool"] = None
+        pictures.on_post_build(config=types.SimpleNamespace(site_dir=str(site)))
+        self.assertFalse((site / "a.png").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
