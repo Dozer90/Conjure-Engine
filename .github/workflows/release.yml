@@ -5,13 +5,28 @@
 # A tag v<project version>-<label> (v0.1.0-preview.1) starts it, or a manual run with a label (preview.1), which
 # names the draft v<project version>-<label> on the commit it ran on. tools/package_editor.py builds the Distribution
 # player and the Development editor with the presets, runs cpack (cmake/ConjurePackaging.cmake) and smoke-tests the
-# unpacked archive: the editor exports a game with its player/ folder and the game runs headless. The NSIS installer
-# is built but not run here: installing writes to the registry of the runner's machine, the owner's PC.
+# unpacked archive: no file names the checkout or a build tree, the editor exports a game with its player/ folder and
+# the game runs headless. The NSIS installer is built but not run here: installing writes to the registry of the
+# runner's machine, the owner's PC.
 #
-# The jobs run on the owner's two self-hosted runners (ci.yml says more): package-windows and draft-release on the
-# Windows runner, where no step uses bash, package-linux on the Linux runner (Ubuntu 26.04 in WSL), where every step
-# uses bash and no step installs a package. Each package job builds from a clean checkout, so its trees fetch every
-# pinned dependency. Only draft-release can write to the repository, and it runs no build code.
+# preflight decides whether anything runs, from the repository's tags and releases alone:
+#   - a manual run refuses a tag v<version>-<label> that exists already (the draft a manual run makes has no tag
+#     until it is published);
+#   - a tag push of a tag whose release is published is the owner publishing a draft that a manual run made (GitHub
+#     creates the tag then, as the owner, which starts this workflow again): nothing runs;
+#   - any other tag push builds only when the tag names the commit the run is for.
+# draft-release checks the tag again right before it creates the draft: GitHub attaches a new release to an existing
+# tag wherever that tag points, whatever target_commitish says.
+#
+# The jobs run on the owner's two self-hosted runners (ci.yml says more): preflight, package-windows and draft-release
+# on the Windows runner, where no step uses bash, package-linux on the Linux runner (Ubuntu 26.04 in WSL), where every
+# step uses bash and no step installs a package. ci.yml runs pull requests from forks on the same runners, so a
+# release job keeps none of the state they could leave: each package job starts from a clean checkout (its build
+# trees fetch every pinned dependency) and installs its .NET SDK into a folder of its own run, and draft-release
+# downloads the packages into a folder it empties first. Python (setup-python's tool cache) and the Visual Studio
+# tools are the machine's: separating the release runners from the ones fork pull requests use, or approving every
+# fork run, is a runner and repository setting that the owner decides. Only draft-release can write to the
+# repository, and it runs no code of the repository.
 
 name: Release
 
@@ -32,19 +47,93 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # No .NET CLI usage data leaves the runners (#227): every dotnet command of every step (the setup-dotnet action, the
+  # dotnet commands of the build) inherits these. The CMake build sets them on its own dotnet commands too
+  # (CONJURE_DOTNET_COMMAND, cmake/ConjureManaged.cmake); tools/check_dotnet_telemetry.py fails ci.yml's
+  # style-and-headers job when a workflow that runs dotnet lacks the opt-out.
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
 jobs:
+  preflight:
+    name: preflight
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 10
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+    steps:
+      # CMakeLists.txt alone, for the project's version.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          clean: true
+          sparse-checkout: CMakeLists.txt
+          sparse-checkout-cone-mode: false
+      - name: Decide
+        id: decide
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+          API: ${{ github.api_url }}
+          EVENT: ${{ github.event_name }}
+          PUSHED_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          RELEASE_LABEL: ${{ inputs.label }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
+          # The object at <path> of the repository's REST API, or $null when the API answers 404.
+          function Get-GitHub([string] $path) {
+            try { return Invoke-RestMethod -Headers $headers -Uri "$env:API/repos/$env:REPOSITORY/$path" }
+            catch { if ($_.Exception.Response -and [int] $_.Exception.Response.StatusCode -eq 404) { return $null }; throw }
+          }
+          # The commit the tag <tag> names (an annotated tag peeled), or $null when there is no such tag.
+          function Get-TagCommit([string] $tag) {
+            $ref = Get-GitHub "git/ref/tags/$([uri]::EscapeDataString($tag))"
+            if (-not $ref) { return $null }
+            $object = $ref.object
+            while ($object.type -eq "tag") { $object = (Get-GitHub "git/tags/$($object.sha)").object }
+            return $object.sha
+          }
+          if ($env:EVENT -eq "push") {
+            $tag = $env:PUSHED_TAG
+            if (Get-GitHub "releases/tags/$([uri]::EscapeDataString($tag))") {
+              Write-Output "The release $tag is published already: its tag came from publishing the draft, so nothing runs."
+              "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+              exit 0
+            }
+            $tagCommit = Get-TagCommit $tag
+            if ($tagCommit -ne $env:COMMIT) { throw "the tag $tag names $tagCommit, not the commit this run is for ($env:COMMIT)" }
+          } else {
+            if ($env:RELEASE_LABEL -notmatch '^[0-9A-Za-z.]+$') { throw "the label '$env:RELEASE_LABEL' may hold only letters, digits and dots (preview.1, rc.2)" }
+            $match = [regex]::Match((Get-Content -Raw -LiteralPath CMakeLists.txt), 'project\(\s*Conjure\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)')
+            if (-not $match.Success) { throw "CMakeLists.txt names no project(Conjure VERSION x.y.z)" }
+            $tag = "v$($match.Groups[1].Value)-$env:RELEASE_LABEL"
+            $tagCommit = Get-TagCommit $tag
+            if ($tagCommit) { throw "the tag $tag exists already (on $tagCommit); a manual run makes the draft of a new version only" }
+          }
+          Write-Output "The draft release $tag will be built from $env:COMMIT."
+          "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
   package-windows:
     name: package-windows
+    needs: [preflight]
+    if: needs.preflight.outputs.skip != 'true'
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 180
     steps:
+      # clean: git clean -ffdx and a hard reset, so no file or build tree of an earlier job (a fork's included) remains.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          clean: true
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
         env:
-          # The runner's user cannot write C:\Program Files\dotnet, and the tool cache persists between jobs.
-          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
+          # A folder of this run (the runner empties its temp folder for every job), not the tool cache every job of the
+          # runner shares: the SDK is installed anew.
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}\release-dotnet
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -74,6 +163,8 @@ jobs:
 
   package-linux:
     name: package-linux
+    needs: [preflight]
+    if: needs.preflight.outputs.skip != 'true'
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 180
     defaults:
@@ -83,12 +174,13 @@ jobs:
       CMAKE_BUILD_PARALLEL_LEVEL: 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          clean: true
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
         env:
-          # /usr/share/dotnet is not writable without sudo; the tool cache persists between jobs.
-          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/release-dotnet
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -113,16 +205,25 @@ jobs:
   # earlier draft of the same tag is refused, so a rerun never leaves two: delete it on the Releases page first.
   draft-release:
     name: draft-release
-    needs: [package-windows, package-linux]
+    needs: [preflight, package-windows, package-linux]
+    if: needs.preflight.outputs.skip != 'true'
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 30
     permissions:
       contents: write
     steps:
+      # The packages of this run alone: the folder is emptied first, so no file of an earlier run is uploaded.
+      - name: Empty the package folder
+        shell: powershell
+        env:
+          PACKAGES: ${{ runner.temp }}\release-packages
+        run: |
+          if (Test-Path -LiteralPath $env:PACKAGES) { Remove-Item -LiteralPath $env:PACKAGES -Recurse -Force }
+          New-Item -ItemType Directory -Path $env:PACKAGES | Out-Null
       - name: Download the packages
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          path: release
+          path: ${{ runner.temp }}\release-packages
           merge-multiple: true
       - name: Create the draft release
         shell: powershell
@@ -131,15 +232,36 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           COMMIT: ${{ github.sha }}
           API: ${{ github.api_url }}
+          EVENT: ${{ github.event_name }}
+          PACKAGES: ${{ runner.temp }}\release-packages
         run: |
           $ErrorActionPreference = "Stop"
-          $files = Get-ChildItem -Path release -File | Sort-Object Name
+          $files = Get-ChildItem -LiteralPath $env:PACKAGES -File | Sort-Object Name
           $pattern = '^Conjure-(.+)-windows-x64-setup\.exe$'
           $setup = $files | Where-Object { $_.Name -match $pattern } | Select-Object -First 1
           if (-not $setup -or -not ($setup.Name -match $pattern)) { throw "no Conjure-<version>-windows-x64-setup.exe among the packages" }
           $version = $Matches[1]
           $tag = "v$version"
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
+          # As in preflight: the object at <path>, or $null on 404; the commit a tag names, or $null without the tag.
+          function Get-GitHub([string] $path) {
+            try { return Invoke-RestMethod -Headers $headers -Uri "$env:API/repos/$env:REPOSITORY/$path" }
+            catch { if ($_.Exception.Response -and [int] $_.Exception.Response.StatusCode -eq 404) { return $null }; throw }
+          }
+          function Get-TagCommit([string] $tag) {
+            $ref = Get-GitHub "git/ref/tags/$([uri]::EscapeDataString($tag))"
+            if (-not $ref) { return $null }
+            $object = $ref.object
+            while ($object.type -eq "tag") { $object = (Get-GitHub "git/tags/$($object.sha)").object }
+            return $object.sha
+          }
+          # GitHub attaches a new release to an existing tag wherever that tag points, whatever target_commitish says.
+          $tagCommit = Get-TagCommit $tag
+          if ($env:EVENT -eq "push") {
+            if ($tagCommit -ne $env:COMMIT) { throw "the tag $tag names $tagCommit, not the commit this run built ($env:COMMIT)" }
+          } elseif ($tagCommit) {
+            throw "the tag $tag exists already (on $tagCommit); a manual run makes the draft of a new version only"
+          }
           $existing = Invoke-RestMethod -Headers $headers -Uri "$env:API/repos/$env:REPOSITORY/releases?per_page=100"
           if ($existing | Where-Object { $_.tag_name -eq $tag }) {
             throw "a release or draft named $tag exists already; delete the draft on the Releases page and run this again"
