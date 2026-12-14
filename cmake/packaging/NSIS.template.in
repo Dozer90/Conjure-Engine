@@ -193,9 +193,14 @@ Function InstallModeLeave
         Return
     ${EndIf}
     ; Start this installer again with administrator rights, for everyone, and end this one. A declined UAC prompt
-    ; leaves the choice open.
+    ; leaves the choice open. A folder /D= named goes along, last: NSIS takes the rest of the command line as the
+    ; folder, spaces included, and allows no quotes around it.
     ClearErrors
-    ExecShell "runas" "$EXEPATH" "/AllUsers"
+    ${If} $InstallDirectoryGiven == "1"
+        ExecShell "runas" "$EXEPATH" "/AllUsers /D=$INSTDIR"
+    ${Else}
+        ExecShell "runas" "$EXEPATH" "/AllUsers"
+    ${EndIf}
     ${If} ${Errors}
         MessageBox MB_OK|MB_ICONEXCLAMATION "Installing for everyone needs administrator rights. Choose 'Only for me' to install without them."
         Abort
