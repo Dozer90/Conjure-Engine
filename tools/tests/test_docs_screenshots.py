@@ -24,6 +24,7 @@ import stat
 import sys
 import tempfile
 import textwrap
+import types
 import unittest
 import unittest.mock
 
@@ -122,6 +123,34 @@ def launcher(folder: pathlib.Path, name: str, text: str) -> pathlib.Path:
     return path
 
 
+class AwakeApi:
+    """kernel32 and user32 as docs_window.kept_awake uses them: the execution states asked for, in order, and the
+    screen saver's setting, which is only read ('changed' stays empty)."""
+
+    def __init__(self, saver: bool):
+        self.calls = []
+        self.saver = saver
+        self.changed = []
+
+    def SetThreadExecutionState(self, flags):  # noqa: N802
+        self.calls.append(flags)
+        return 0x80000000
+
+    def SystemParametersInfoW(self, action, parameter, pointer, update):  # noqa: N802
+        if action != 0x0010:  # anything but SPI_GETSCREENSAVEACTIVE would change a setting
+            self.changed.append(action)
+            return 0
+        pointer._obj.value = int(self.saver)
+        return 1
+
+
+def awake_api(saver: bool = False):
+    import ctypes
+    fake = AwakeApi(saver)
+    return types.SimpleNamespace(ctypes=ctypes, wintypes=types.SimpleNamespace(BOOL=ctypes.c_int), kernel32=fake,
+                                 user32=fake)
+
+
 class FakeCapture:
     """Stands in for Windows' capture: every picture is the window's size in one colour, with the status bar's strip
     in another and the rectangles of 'painted' in a third."""
@@ -140,6 +169,13 @@ class FakeCapture:
         self.cursors = []
         self.parked = 0
         self.left = 0
+        self.foreign = False  # someone used the mouse or keyboard, as the input watch would see
+        self.checks = 0
+
+    def check(self) -> None:
+        self.checks += 1
+        if self.foreign:
+            raise docs_window.Interrupted("someone used the mouse or the keyboard: the run stopped")
 
     def attach(self, process_id: int, size: tuple[int, int], timeout: float) -> str:
         if self.fail:
@@ -1124,6 +1160,15 @@ class RunTests(TestCase):
         self.assertFalse(self.tree.record.exists())  # no editor started
         self.assertFalse(self.root.exists())
 
+    def test_someone_s_input_since_the_page_before_stops_the_run_before_the_page_writes_anything(self) -> None:
+        capture = FakeCapture()
+        capture.foreign = True
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse or the keyboard"):
+            self.run_page(capture)
+        self.assertEqual(capture.checks, 1)
+        self.assertFalse(self.root.exists())
+        self.assertFalse(self.tree.record.exists())  # no editor started
+
     def test_a_failed_copy_still_lists_the_pictures_already_copied(self) -> None:
         copyfile = shutil.copyfile
         calls = []
@@ -1230,29 +1275,71 @@ class MainTests(TestCase):
         self.assertIn(f"New or changed, to review:\n  {written}", output.getvalue())
 
 
-    def test_a_capture_main_starts_is_closed_however_the_run_ends(self) -> None:
+    def real_run_arguments(self) -> list[str]:
         editor = pathlib.Path(self.folder.name) / "editor" / "conjure_editor.exe"
-        editor.parent.mkdir()
+        editor.parent.mkdir(exist_ok=True)
         editor.write_text("", encoding="utf-8")
         jxl = pathlib.Path(self.folder.name) / "jxl"
-        jxl.mkdir()
+        jxl.mkdir(exist_ok=True)
         for name in ("cjxl", "djxl"):
             (jxl / (name + (".exe" if os.name == "nt" else ""))).write_text("", encoding="utf-8")
-        arguments = ["--editor", str(editor), "--jxl-tools", str(jxl),
-                     "--run-root", str(pathlib.Path(self.folder.name) / "ConjureDocs")]
-        for outcome in (0, KeyboardInterrupt("Ctrl+Break")):
-            with self.subTest(outcome=outcome):
-                started = unittest.mock.Mock()
+        return ["--editor", str(editor), "--jxl-tools", str(jxl),
+                "--run-root", str(pathlib.Path(self.folder.name) / "ConjureDocs")]
+
+    def test_a_real_run_is_kept_awake_and_its_capture_closed_however_it_ends(self) -> None:
+        awake, cleared = 0x80000000 | 0x00000001 | 0x00000002, 0x80000000
+        arguments = self.real_run_arguments()
+        tree = Tree(pathlib.Path(self.folder.name) / "tree")
+        page = tree.page("first", commands=COMMANDS)
+        load = shots.load_page
+        stopped = docs_window.Interrupted("the pointer was moved: the run stopped and released it")
+        for ending in ("taken", "interrupted", "Ctrl+C"):
+            with self.subTest(ending=ending):
+                started, api = unittest.mock.Mock(), awake_api()
+                take_pages = {"taken": unittest.mock.Mock(return_value=0), "interrupted": shots.take_pages,
+                              "Ctrl+C": unittest.mock.Mock(side_effect=KeyboardInterrupt)}[ending]
                 with unittest.mock.patch.object(shots, "start_capture", return_value=started), \
                         unittest.mock.patch.object(shots.os, "name", "nt"), \
-                        unittest.mock.patch.object(shots, "take_pages", side_effect=[outcome]), \
+                        unittest.mock.patch.object(shots.docs_window, "win32", return_value=api), \
+                        unittest.mock.patch.object(shots, "take_pages", take_pages), \
+                        unittest.mock.patch.object(shots, "find_pages", return_value=[page]), \
+                        unittest.mock.patch.object(shots, "load_page",
+                                                   side_effect=lambda source: load(source, tree.api, tree.root)), \
+                        unittest.mock.patch.object(shots, "process", side_effect=stopped), \
+                        contextlib.redirect_stdout(io.StringIO()) as output, \
                         EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester"):
-                    if isinstance(outcome, BaseException):
+                    if ending == "Ctrl+C":
                         with self.assertRaises(KeyboardInterrupt):
                             shots.main(arguments)
                     else:
-                        self.assertEqual(shots.main(arguments), 0)
+                        self.assertEqual(shots.main(arguments), {"taken": 0, "interrupted": 1}[ending])
+                self.assertEqual(api.kernel32.calls, [awake, cleared])
                 started.close.assert_called_once_with()
+                if ending == "interrupted":
+                    self.assertIn("first: STOPPED", output.getvalue())
+
+    def test_a_screen_saver_set_in_windows_is_warned_of_and_left_as_it_is(self) -> None:
+        api = awake_api(saver=True)
+        with unittest.mock.patch.object(shots, "start_capture", return_value=unittest.mock.Mock()), \
+                unittest.mock.patch.object(shots.os, "name", "nt"), \
+                unittest.mock.patch.object(shots.docs_window, "win32", return_value=api), \
+                unittest.mock.patch.object(shots, "take_pages", return_value=0), \
+                contextlib.redirect_stdout(io.StringIO()) as output, \
+                EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester"):
+            self.assertEqual(shots.main(self.real_run_arguments()), 0)
+        self.assertIn("docs_screenshots: a screen saver is set", output.getvalue())
+        self.assertEqual(api.user32.changed, [])
+
+    def test_a_capture_that_cannot_start_ends_the_run_untaken(self) -> None:
+        failure = docs_window.CaptureError("the mouse and keyboard cannot be watched: SetWindowsHookExW failed")
+        with unittest.mock.patch.object(shots, "start_capture", side_effect=failure), \
+                unittest.mock.patch.object(shots.os, "name", "nt"), \
+                unittest.mock.patch.object(shots, "take_pages") as take_pages, \
+                contextlib.redirect_stderr(io.StringIO()) as errors, \
+                EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester"):
+            self.assertEqual(shots.main(self.real_run_arguments()), 2)
+        take_pages.assert_not_called()
+        self.assertIn("cannot be watched", errors.getvalue())
 
     @unittest.skipUnless(os.name == "nt", "Ctrl+Break (SIGBREAK) is Windows'")
     def test_a_real_run_s_capture_takes_ctrl_break_and_the_console_s_events(self) -> None:
@@ -1264,7 +1351,7 @@ class MainTests(TestCase):
             self.assertIs(shots.start_capture(), capture)
         handled.assert_called_once_with(shots.signal.SIGBREAK, shots.interrupt)
         on_end.call_args.args[0]()
-        capture.let_go.assert_called_once_with()
+        capture.stop.assert_called_once_with()
         self.assertIn("released the left mouse button", output.getvalue())
 
     def test_a_console_event_lets_go_and_ends_every_editor_at_once(self) -> None:
@@ -1275,7 +1362,7 @@ class MainTests(TestCase):
         try:
             self.assertIn(session, shots.SESSIONS)
             shots.stop_at_once(capture)
-            capture.let_go.assert_called_once_with()
+            capture.stop.assert_called_once_with()
             session.process.wait(timeout=30)
         finally:
             session.close()

@@ -45,10 +45,13 @@ What the protocol cannot do (open a menu, hover, drag, type in a field) is input
 from the real one only, so {"click": [x, y]} ("button": "right" for a context menu), {"move": [x, y]} (hover) and
 {"drag": [[x, y], [x, y]]} ("button" too) move and press the REAL pointer, in window pixels: the editor's window comes
 to the front first, and nobody may touch the mouse or keyboard while a run goes. From its start the run watches both,
-and it stops at its next step, releasing any button and ending the editor, once anyone else uses them, the pointer is
-not where the run left it, another window comes to the front or under the pointer, or a mouse button is down before a
-press (docs_window.Guard and Pointer, across pages too). Each page first parks the pointer on the editor's title bar,
-off every picture. Ctrl+C, Ctrl+Break and closing the console let go and end the editor too. {"text": "My Game"} and
+and it stops at its next step, releasing any button and ending the editor, once anyone else uses them (a person, or
+another program's keys, clicks or wheel), the pointer is not where the run left it, another window comes to the front
+or over the editor where the pointer goes, or a mouse button is down before a press (docs_window.Guard and Pointer,
+across pages and between them too). A run that finds a mouse button down that no killed run left down does not start.
+Each page first parks the pointer on the editor's title bar, off every picture. Ctrl+C, Ctrl+Break and closing the
+console let go and end the editor too. The display is kept awake while a run lasts; a screen saver set in Windows gets
+a warning, since it would still start and stop the run. {"text": "My Game"} and
 {"key": "enter"} (one of docs_window.KEYS) are posted to the editor's window alone, so they cannot reach another window;
 there are no modifier keys, which GLFW reads from the real keyboard. Each input waits "waitFrames" frames after (default
 DEFAULT_INPUT_WAIT_FRAMES). A shot whose last input since the shot before is a click, move or drag shows the pointer;
@@ -1124,7 +1127,9 @@ def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], li
 def process(page: Page, editor: pathlib.Path, tools: JxlTools, capture,
             root: pathlib.Path) -> tuple[str, list[str], list[pathlib.Path], list[str]]:
     """Takes one page's pictures in the emptied run root, and removes what it made there after; a line on what
-    happened, the problems, the pictures to review and the notes for their review."""
+    happened, the problems, the pictures to review and the notes for their review. docs_window.Interrupted, before
+    anything is written, once anyone else used the mouse or keyboard since the page before."""
+    capture.check()
     try:
         run = fresh_root(root)
     except OSError as error:
@@ -1160,8 +1165,8 @@ def start_capture() -> docs_window.WindowsCapture:
 
 
 def stop_at_once(capture) -> None:
-    """Releases what the pointer holds and ends every editor running, from any thread."""
-    capture.let_go()
+    """Stops the run's input, releases what the pointer holds and ends every editor running, from any thread."""
+    capture.stop()
     for session in list(SESSIONS):
         session.kill()
 
@@ -1210,11 +1215,12 @@ def main(argv: list[str] | None = None, capture=None) -> int:
     except (UsageError, docs_window.CaptureError) as error:
         print(f"docs_screenshots: {error}", file=sys.stderr)
         return 2
-    try:
-        return take_pages(sources, options.markers, editor, tools, capture, run_root)
-    finally:
+    with contextlib.ExitStack() as stack:
         if owned is not None:
-            owned.close()
+            stack.callback(owned.close)
+            for warning in stack.enter_context(docs_window.kept_awake()):
+                print(f"docs_screenshots: {warning}")
+        return take_pages(sources, options.markers, editor, tools, capture, run_root)
 
 
 def take_pages(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path | None, tools: JxlTools | None,
