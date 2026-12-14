@@ -228,6 +228,19 @@ def link_temp_in_tree(tool) -> None:
         tool.WINDOWS = windows
 
 
+def everyday_tree_refused(tool) -> None:
+    # build/<dev preset> is the everyday tree: refused unless asked for, and the refusal says how to undo it; any
+    # other tree is not everyday.
+    everyday = tool.ROOT / "build" / "windows-msvc-dev"
+    expect_error(tool, lambda: tool.check_everyday_tree(everyday, "windows-msvc-dev", False),
+                 "-DCONJURE_TRIM_BUILD_PATHS=OFF -DCONJURE_VERSION_LABEL= -DCONJURE_PACKAGE_PLAYER_BUILD_DIR=")
+    expect_error(tool, lambda: tool.check_everyday_tree(everyday, "windows-msvc-dev", False),
+                 "build/package-windows-msvc-dev")
+    assert tool.check_everyday_tree(everyday, "windows-msvc-dev", True)
+    assert not tool.check_everyday_tree(tool.ROOT / "build" / "package-windows-msvc-dev", "windows-msvc-dev", False)
+    assert not tool.check_everyday_tree(tool.ROOT / "build" / "dev", "windows-msvc-dev", False)
+
+
 tool_module = load_tool()
 
 
@@ -243,6 +256,7 @@ def main() -> int:
         ("package_editor - the dependency sources outside a tree are roots of the path check", dependency_roots_read),
         ("package_editor - the Development tree links with its temporary files in the tree", link_temp_in_tree),
         ("package_editor - a file that names the temp folder is found in either encoding", folder_named),
+        ("package_editor - the everyday Development tree is refused unless asked for", everyday_tree_refused),
     ]
     failures: list[str] = []
     for title, case in cases:

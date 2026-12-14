@@ -159,7 +159,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-windows
-          path: build/windows-msvc-dev/packages/Conjure-*
+          path: build/package-windows-msvc-dev/packages/Conjure-*
           if-no-files-found: error
 
   package-linux:
@@ -199,7 +199,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-linux
-          path: build/linux-gcc-dev/packages/Conjure-*
+          path: build/package-linux-gcc-dev/packages/Conjure-*
           if-no-files-found: error
 
   # Creates the draft with GitHub's REST API (no tool beyond PowerShell) and uploads every package and checksum. An

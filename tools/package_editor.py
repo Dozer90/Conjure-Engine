@@ -25,13 +25,16 @@ The version is the project's (CMakeLists.txt) with a pre-release label: --label 
 --tag v0.1.0-preview.1 takes the label from a release tag after checking that its version is the project's. The
 default label is "dev".
 
-A fresh build tree fetches every pinned dependency: point --dist-build-dir and --dev-build-dir at configured trees
-to reuse theirs.
+The trees are build/package-<preset> by default, never the build/<preset> tree tools/build.py builds every day:
+packaging leaves CONJURE_TRIM_BUILD_PATHS, CONJURE_VERSION_LABEL and CONJURE_PACKAGE_PLAYER_BUILD_DIR in the
+Development tree's cache, and with them an editor that knows no Conjure.Bootstrap project. The script refuses the
+everyday Development tree unless --use-everyday-tree is given, and says how to undo it. A fresh build tree fetches
+every pinned dependency: the default trees fetch them on their first run and reuse them after.
 
 Examples:
     python tools/package_editor.py --label preview.1
     python tools/package_editor.py --tag v0.1.0-preview.1
-    python tools/package_editor.py --skip-build --dev-build-dir build/windows-msvc-dev
+    python tools/package_editor.py --skip-build       (packages the default trees an earlier run built)
 """
 
 from __future__ import annotations
@@ -107,6 +110,24 @@ def presets() -> tuple[str, str]:
     if sys.platform.startswith("linux"):
         return "linux-gcc-dist", "linux-gcc-dev"
     raise PackagingError(f"no editor package is built on {platform.system()} yet")
+
+
+def undo_command(dev_preset: str, dev_dir: pathlib.Path) -> str:
+    """The command that turns a Development tree configured for packaging back into an everyday one."""
+    return (f'python tools/build.py --preset {dev_preset} --build-dir "{dev_dir}" --configure-only -- '
+            "-DCONJURE_TRIM_BUILD_PATHS=OFF -DCONJURE_VERSION_LABEL= -DCONJURE_PACKAGE_PLAYER_BUILD_DIR=")
+
+
+def check_everyday_tree(dev_dir: pathlib.Path, dev_preset: str, allowed: bool) -> bool:
+    """Whether <dev_dir> is build/<dev_preset>, the tree tools/build.py builds by default. Refuses it, unless
+    <allowed>, since packaging configures it for a release (the module docstring says how)."""
+    everyday = dev_dir.resolve() == (ROOT / "build" / dev_preset).resolve()
+    if everyday and not allowed:
+        raise PackagingError(f"{dev_dir} is the everyday {dev_preset} tree, and packaging would leave "
+                             "CONJURE_TRIM_BUILD_PATHS=ON and a version label in its cache: leave --dev-build-dir "
+                             f"out (the default is build/package-{dev_preset}), or pass --use-everyday-tree and undo "
+                             f"it afterwards with: {undo_command(dev_preset, dev_dir)}")
+    return everyday
 
 
 def run(command: list[str], env: dict[str, str] | None = None, cwd: pathlib.Path | None = None,
@@ -398,10 +419,12 @@ def main() -> int:
     naming.add_argument("--label", default="dev", help="pre-release label of the version (default: %(default)s)")
     naming.add_argument("--tag", help="a release tag v<project version>-<label>, which gives the label")
     dist_preset, dev_preset = presets()
-    parser.add_argument("--dist-build-dir", type=pathlib.Path, default=ROOT / "build" / dist_preset,
-                        help=f"the Distribution tree (default: build/{dist_preset})")
-    parser.add_argument("--dev-build-dir", type=pathlib.Path, default=ROOT / "build" / dev_preset,
-                        help=f"the Development tree (default: build/{dev_preset})")
+    parser.add_argument("--dist-build-dir", type=pathlib.Path, default=ROOT / "build" / f"package-{dist_preset}",
+                        help=f"the Distribution tree (default: build/package-{dist_preset})")
+    parser.add_argument("--dev-build-dir", type=pathlib.Path, default=ROOT / "build" / f"package-{dev_preset}",
+                        help=f"the Development tree (default: build/package-{dev_preset})")
+    parser.add_argument("--use-everyday-tree", action="store_true",
+                        help=f"let --dev-build-dir be build/{dev_preset}, which packaging configures for a release")
     parser.add_argument("--skip-build", action="store_true",
                         help="package trees that are configured and built already")
     parser.add_argument("--skip-smoke-test", action="store_true", help="do not unpack and run the archive")
@@ -413,6 +436,7 @@ def main() -> int:
         check_label(label)
         dist_dir = args.dist_build_dir.resolve()
         dev_dir = args.dev_build_dir.resolve()
+        everyday = not args.skip_build and check_everyday_tree(dev_dir, dev_preset, args.use_everyday_tree)
         if not args.skip_build:
             build_tree(dist_preset, dist_dir, ["conjure_runtime", "conjure_shaders"], [])
             build_tree(dev_preset, dev_dir, ["conjure_editor", "conjure_shaders", "conjure_managed_sdk_export"], [
@@ -451,6 +475,9 @@ def main() -> int:
     for path in sorted(packages.iterdir()):
         if path.is_file():
             print(f"{path.stat().st_size:>14,}  {path}")
+    if everyday:
+        print(f"package_editor: {dev_dir} is configured for a release; undo it with: "
+              f"{undo_command(dev_preset, dev_dir)}")
     return 0
 
 
