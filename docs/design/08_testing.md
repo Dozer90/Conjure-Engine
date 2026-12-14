@@ -1092,6 +1092,23 @@ Every nightly job runs on the runners of `ci.yml` with a 120-minute timeout and 
    skips.
 10. Code review completed, conventional commit subject, commit builds and passes `ctest` locally.
 
+### 7.5 Interactive and stress checks of the editor (owner, 2026-12-15)
+
+The automated suites prove behaviour; they do not show how the editor feels and holds up in use. So:
+
+1. **Each wave's check round** adds a real-mouse interactive test of what that wave changed: the changed buttons,
+   panels, menus and tools used, scene objects moved and edited, play started and stopped where the change touches
+   it, the rendering watched. Pictures are sampled for an agent to view, and the editor's memory and frame times are
+   logged. It runs as long as the changes need, with no fixed length, and leaves the rest of the editor to step 2.
+2. **At the end of a full wave** a full code sweep of the whole tree runs, then a 24-hour real-mouse stress test of
+   the windowed editor that covers everything else and makes deliberate attempts to break it through the real mouse
+   and keyboard, with the same pictures and logs so growth or stalls over time show. For the UI system
+   (`19_ui_system.md`) the full wave is U0 through its last U-wave, and this runs before the demo games.
+3. **The driver is tooling outside the engine** (`AGENTS.md` rule 12): it drives the editor through its existing
+   protocol and the operating system's input, and adds no engine or editor code.
+4. **The runs take over the owner's desktop**, so each one waits for his go before the editor's window opens.
+5. **A small change outside a check round does not set them off** (`AGENTS.md` section 7: checks match the change).
+
 ---
 
 ## 8. Threading, ownership, failure handling and headless behaviour

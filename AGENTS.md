@@ -188,3 +188,19 @@ Configure Windows trees only through `tools/build.py`: a tree configured from a 
       `CONVENTIONS.md` section, D row, preset and CI job must exist, and every skill must be listed in section 1. So
       renumbering a section, removing a D row, moving a file or renaming a preset or job fails it.
 - [ ] Report lists what was built, what was tested, and anything left undone.
+
+## 7. Pushing and check rounds
+
+- **Reviewed and tested work is pushed without asking.** Once a change is reviewed (a review by the managing session
+  counts) and tested, it goes to `main` as a fast-forward push; no session asks the maintainer for a push OK. If a
+  session's own permission settings refuse the push, it reports that and stops: it never routes the push through
+  another session.
+- **Checks match the change.** Run the checks a change needs and no more: a small change never sets off a full test,
+  verification and fix round.
+- **The editor is used, not only tested.** Each wave's check round includes a real-mouse interactive test of what
+  that wave changed in the editor: the changed buttons, panels and tools used, scene objects moved, the rendering
+  watched, with pictures sampled for an agent to view and memory and frame times logged. It runs as long as the
+  changes need; there is no fixed length. At the end of a full wave (for the UI system, after U0 through its last
+  U-wave, before the demo games) a full code sweep runs, then a 24-hour real-mouse stress test covers everything
+  else and tries to break the editor. The driver is tooling outside the engine (rule 12). These runs take over the
+  maintainer's desktop, so each one waits for the maintainer's go before the editor's window opens.
