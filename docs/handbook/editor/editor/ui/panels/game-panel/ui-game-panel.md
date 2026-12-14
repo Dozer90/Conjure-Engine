@@ -130,7 +130,7 @@ class CONJURE_API game_panel final : public editor_panel
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update(
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
-<p>Runs every frame, open or not, before the panels draw. Gives the window&#x27;s cursor back to the editor (cursor mode <code>NORMAL</code>) when play leaves <code>PLAYING</code> or the game stops getting the panel&#x27;s input (see the header comment); a game&#x27;s cursor mode stays while the game has the input.</p>
+<p>Runs every frame, open or not, before the panels draw. Gives the window&#x27;s cursor back to the editor (cursor mode <code>NORMAL</code>) when play leaves <code>PLAYING</code> or the game stops getting the panel&#x27;s input (see the header comment); a game&#x27;s cursor mode stays while the game has the input. Empties the <code>GAME</code> surface when no game runs (editing) or when the panel was not drawn since the last <code><a href="#function-update-1">update</a>()</code>.</p>
 
 #### `views_submitted` {#function-views-submitted}
 

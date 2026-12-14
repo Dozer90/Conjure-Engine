@@ -163,6 +163,15 @@ namespace conjure::editor::ui {
                 return mSize;
             }
 
+            /// <summary>
+            /// The size render() keeps the target at: the rectangle of the last set_rectangle() in framebuffer
+            /// pixels, at least one a side; (0, 0) before the first set_rectangle(). While the left mouse button is
+            /// down the target may still have its earlier size (target_size()).
+            /// </summary>
+            [[nodiscard]] const math::uvec2 &pixel_size() const noexcept {
+                return mPixels;
+            }
+
         private:
             void unregister_texture() noexcept;
     };

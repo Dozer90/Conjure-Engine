@@ -28,6 +28,12 @@
 // cursor back to NORMAL when play stops or pauses and when the game stops getting the panel's input (another panel
 // takes the focus while the cursor is off the picture, or the panel is hidden), each time that happens.
 //
+// Playing or paused, the picture is the game UI's GAME surface (docs/design/19_ui_system.md 14.8, 6.5): every frame
+// the panel draws, it gives the application (engine::application::set_game_ui_surface) the picture's rectangle in
+// window coordinates and the map from there to the pixels of the picture's target. Paused, the game UI still draws
+// and protocol input still reaches it, while a person's input stays with the editor. Stopped, hidden, closed or with
+// no area, the surface is empty (engine::game_ui_surface::hidden()).
+//
 // The picture is queued while the panel draws, after the Scene panel's (which queues in update()), so the game
 // camera is always the second view the renderer draws: its per-view state (auto-exposure history) stays its own
 // when the user switches between the Scene and Game tabs. A hidden tab draws nothing.
@@ -86,7 +92,8 @@ namespace conjure::editor::ui {
             /// <summary>
             /// Runs every frame, open or not, before the panels draw. Gives the window's cursor back to the editor
             /// (cursor mode NORMAL) when play leaves PLAYING or the game stops getting the panel's input (see the
-            /// header comment); a game's cursor mode stays while the game has the input.
+            /// header comment); a game's cursor mode stays while the game has the input. Empties the GAME surface
+            /// when no game runs (editing) or when the panel was not drawn since the last update().
             /// </summary>
             void update(editor_context &context) override;
 

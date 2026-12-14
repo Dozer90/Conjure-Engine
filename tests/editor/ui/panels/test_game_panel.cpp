@@ -16,7 +16,9 @@
 #include "conjure/editor/ui/imgui_frame_scope.h"
 #include "conjure/editor/ui/panels/game_panel.h"
 #include "conjure/editor/ui/panels/viewport_panel.h"
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/window.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -43,7 +45,8 @@
 #include <vector>
 
 // game_panel.h (docs/design/04_editor.md 3.10, 3.14): the game camera in a target of its own, the message when
-// there is none, the input the game gets while playing, and the place of its view after the Scene panel's.
+// there is none, the input the game gets while playing, the GAME surface it hands the game UI while playing
+// (docs/design/19_ui_system.md 14.8, 6.5), and the place of its view after the Scene panel's.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -77,6 +80,56 @@ namespace {
             ImGui::End();
         }
         scope.end_frame();
+    }
+
+    /// <summary>
+    /// One frame of the panel in a window at 'origin', 'size' large, as the workspace runs it: update(), then the
+    /// draw.
+    /// </summary>
+    void draw_placed(
+      editor_context &context,
+      game_panel &panel,
+      imgui_frame_scope &scope,
+      const math::vec2 &origin,
+      const math::vec2 &size
+    ) {
+        panel.update(context);
+        scope.begin_frame();
+        {
+            const editor_test::kit_frame kitFrame(context);
+            ImGui::SetNextWindowPos(ImVec2(origin.x, origin.y), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(size.x, size.y), ImGuiCond_Always);
+            panel.draw(context);
+        }
+        scope.end_frame();
+    }
+
+    /// <summary>
+    /// The GAME surface the application holds (engine::application::current_game_ui_surface).
+    /// </summary>
+    [[nodiscard]] engine::game_ui_surface game_surface(editor_context &context) {
+        const engine::application *app = context.engine_context().app;
+        REQUIRE(app != nullptr);
+        return app->current_game_ui_surface();
+    }
+
+    /// <summary>
+    /// True when 'actual' is 'expected' within a hundredth of a pixel on both axes.
+    /// </summary>
+    [[nodiscard]] bool same_point(const math::vec2 &actual, const math::vec2 &expected) {
+        return glm::length(actual - expected) <= 0.01f;
+    }
+
+    /// <summary>
+    /// The body the picture fills, as ImGui laid out the panel's window: from where its layout started (under the
+    /// tab's line, a flush panel has no padding) to the far corner of its content region.
+    /// </summary>
+    [[nodiscard]] math::rect body_rect(const game_panel &panel) {
+        const ImGuiWindow *window = ImGui::FindWindowByName(std::string(panel.window_name()).c_str());
+        REQUIRE(window != nullptr);
+        const ImVec2 start = window->DC.CursorStartPos;
+        const ImVec2 end = window->ContentRegionRect.Max;
+        return math::rect{math::vec2(start.x, start.y), math::vec2(end.x, end.y)};
     }
 
     /// <summary>
@@ -325,7 +378,174 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         }
     }
 
+    TEST_CASE("game_panel - while playing the GAME surface is the picture, from window coordinates to its pixels") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 origin(120.0f, 40.0f);
+        const math::vec2 size(480.0f, 360.0f);
+        const engine::game_ui_surface hidden = engine::game_ui_surface::hidden();
+
+        // Editing, nothing is handed over: the surface is empty, never the window.
+        draw_placed(context, panel, scope, origin, size);
+        draw_placed(context, panel, scope, origin, size);
+        CHECK(game_surface(context) == hidden);
+
+        // Playing, at 100 % and at 150 % framebuffer pixels per window unit: the picture's corners map to the origin
+        // and the far corner of its pixels (headless there is no renderer, so no target: the pixels the picture
+        // would give one).
+        (void) editor.ok("play.start");
+        for (const f32 scale : {1.0f, 1.5f}) {
+            CAPTURE(scale);
+            ImGui::GetIO().DisplayFramebufferScale = ImVec2(scale, scale);
+            draw_placed(context, panel, scope, origin, size);
+            const engine::game_ui_surface surface = game_surface(context);
+            REQUIRE(surface.mode == engine::game_ui_surface_mode::PICTURE);
+            CHECK_FALSE(surface.is_empty());
+            const math::vec2 min = panel.rect_min();
+            const math::vec2 max = panel.rect_min() + panel.rect_size();
+            // The picture sits at the window's offset in the display, below its tab.
+            CHECK(min.x >= origin.x);
+            CHECK(min.y > origin.y);
+            CHECK(surface.windowRect == body_rect(panel));
+            const math::vec2 pixels(
+              static_cast<f32>(std::lround(panel.rect_size().x * scale)),
+              static_cast<f32>(std::lround(panel.rect_size().y * scale))
+            );
+            CHECK(surface.surfaceSize == pixels);
+            CHECK(same_point(surface.to_surface(min), math::vec2(0.0f)));
+            CHECK(same_point(surface.to_surface(max), pixels));
+            CHECK(same_point(surface.to_surface((min + max) * 0.5f), pixels * 0.5f));
+        }
+        ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+
+        // Paused, the game is still there: the picture stays the surface, so its UI keeps drawing and protocol input
+        // still reaches it (19 4.5), while a person's input stays with the editor.
+        (void) editor.ok("play.pause");
+        draw_placed(context, panel, scope, origin, size);
+        const engine::game_ui_surface paused = game_surface(context);
+        CHECK(paused.mode == engine::game_ui_surface_mode::PICTURE);
+        CHECK(paused.windowRect == body_rect(panel));
+        CHECK_FALSE(panel.routes_mouse_to_game());
+        CHECK_FALSE(panel.routes_keyboard_to_game());
+        (void) editor.ok("play.resume");
+        draw_placed(context, panel, scope, origin, size);
+        CHECK(game_surface(context).mode == engine::game_ui_surface_mode::PICTURE);
+
+        // Stopped, there is no game: the next update() empties the surface at once, even though the panel was drawn
+        // since the last one and is not drawn again.
+        (void) editor.ok("play.stop");
+        panel.update(context);
+        CHECK(game_surface(context) == hidden);
+        // A drawn frame while editing keeps it empty.
+        draw_placed(context, panel, scope, origin, size);
+        CHECK(game_surface(context) == hidden);
+    }
+
+    TEST_CASE("game_panel - while playing a hidden or closed panel, or one with no area, has an empty GAME surface") {
+        editor_test::headless_editor editor = {};
+        editor_context &context = editor.context();
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const math::vec2 origin(100.0f, 50.0f);
+        const math::vec2 size(400.0f, 300.0f);
+        const engine::game_ui_surface hidden = engine::game_ui_surface::hidden();
+        (void) editor.ok("play.start");
+        draw_placed(context, panel, scope, origin, size);
+        REQUIRE(game_surface(context).mode == engine::game_ui_surface_mode::PICTURE);
+
+        SUBCASE("the tab is hidden: the update() after a frame without a draw empties it, a draw hands it back") {
+            // A frame in which the panel is not drawn: its update() still saw the last frame's draw.
+            panel.update(context);
+            scope.begin_frame();
+            scope.end_frame();
+            CHECK(game_surface(context).mode == engine::game_ui_surface_mode::PICTURE);
+            // The next frame's update() finds no draw since the last one.
+            panel.update(context);
+            CHECK(game_surface(context) == hidden);
+            scope.begin_frame();
+            scope.end_frame();
+            panel.update(context);
+            CHECK(game_surface(context) == hidden);
+            draw_placed(context, panel, scope, origin, size);
+            CHECK(game_surface(context).mode == engine::game_ui_surface_mode::PICTURE);
+        }
+        SUBCASE("the panel is closed") {
+            panel.set_open(false);
+            draw_placed(context, panel, scope, origin, size);
+            draw_placed(context, panel, scope, origin, size);
+            CHECK(game_surface(context) == hidden);
+        }
+        SUBCASE("the panel has no area below its tab") {
+            // The window shrinks to its tab: with no rounding and no minimum size nothing is left below it. The frame
+            // that draws it so hands over the empty surface itself (its update() saw the last frame's draw).
+            ImGui::GetStyle().WindowMinSize = ImVec2(1.0f, 1.0f);
+            ImGui::GetStyle().WindowRounding = 0.0f;
+            draw_placed(context, panel, scope, origin, math::vec2(size.x, 1.0f));
+            const ImGuiWindow *window = ImGui::FindWindowByName(std::string(panel.window_name()).c_str());
+            REQUIRE(window != nullptr);
+            REQUIRE(window->InnerRect.GetHeight() <= 0.0f);
+            CHECK(game_surface(context) == hidden);
+            draw_placed(context, panel, scope, origin, math::vec2(size.x, 1.0f));
+            CHECK(game_surface(context) == hidden);
+        }
+        (void) editor.ok("play.stop");
+    }
+
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+    TEST_CASE("game_panel - while playing the GAME surface maps onto the target the picture drew") {
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        (void) fixture.add_camera("Main", core::json::document::object(), math::vec3(0.0f, 0.0f, 4.0f));
+        fixture.end_frame();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        game_panel panel = {};
+        (void) fixture.ok("play.start");
+        const auto frame = [&](const math::vec2 &size) {
+            draw_placed(context, panel, scope, math::vec2(0.0f), size);
+            fixture.end_frame();
+        };
+        // The pixels of the target the game camera was drawn into in the last frame.
+        const auto drawn_target = [&fixture]() -> math::vec2 {
+            const renderer::render_scene *drawn = fixture.last_window_scene();
+            REQUIRE(drawn != nullptr);
+            REQUIRE(drawn->views.size() == 1);
+            const renderer::render_target *target = fixture.window_renderer().get_render_target(drawn->views[0].target);
+            REQUIRE(target != nullptr);
+            return math::vec2(target->size());
+        };
+        frame(math::vec2(640.0f, 360.0f));
+        REQUIRE(panel.status() == game_view_status::CAMERA);
+        const math::vec2 first = drawn_target();
+        engine::game_ui_surface surface = game_surface(context);
+        REQUIRE(surface.mode == engine::game_ui_surface_mode::PICTURE);
+        CHECK(surface.surfaceSize == first);
+        CHECK(same_point(surface.to_surface(panel.rect_min() + panel.rect_size()), first));
+
+        // Resized with the left button down (a splitter dragged off the picture), the target keeps its size and the
+        // picture is stretched over the new rectangle: the surface still maps that rectangle onto the target.
+        scope.set_mouse(math::vec2(790.0f, 590.0f), true);
+        frame(math::vec2(500.0f, 300.0f));
+        CHECK(drawn_target() == first);
+        surface = game_surface(context);
+        CHECK(surface.windowRect == math::rect{panel.rect_min(), panel.rect_min() + panel.rect_size()});
+        CHECK(surface.surfaceSize == first);
+        CHECK(same_point(surface.to_surface(panel.rect_min() + panel.rect_size()), first));
+
+        // Released, the target takes the new size and the surface with it.
+        scope.set_mouse(math::vec2(790.0f, 590.0f), false);
+        frame(math::vec2(500.0f, 300.0f));
+        const math::vec2 resized = drawn_target();
+        CHECK(resized != first);
+        CHECK(game_surface(context).surfaceSize == resized);
+        (void) fixture.ok("play.stop");
+    }
 
     TEST_CASE("game_panel - shows the game camera every frame it is drawn, from a target of the panel's size") {
         editor_test::picture_editor fixture = {};

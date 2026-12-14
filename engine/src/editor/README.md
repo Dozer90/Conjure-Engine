@@ -322,8 +322,14 @@ framebuffer pixels (frozen while the left button is down), the view queued with 
 texture registered with the renderer's `imgui_renderer`. Its colour format is set at construction (`picture_format`,
 passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
 display-referred like the runtime's swapchain, so a game's UI can draw after the blit; the Scene panel keeps the default
-`RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). The Scene panel queues the editor camera
-in `update()` every frame it is open, so it stays the renderer's first view; its view sets
+`RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). Playing or paused, every frame the Game
+panel draws it hands the application the game UI's GAME surface (`engine::application::set_game_ui_surface`, 19 14.8,
+6.5 and 4.5): the picture's rectangle in window coordinates and the map onto the pixels of the target drawn this frame,
+which keeps its size while the left button is down. Paused, the game UI still draws and protocol input still reaches it;
+only a person's input stays with the editor. Its `update()` empties the surface (`game_ui_surface::hidden()`) when no
+game runs (editing) or the panel was not drawn since the last update (hidden or closed); a panel with no area hands over
+an empty surface too. A headless editor has no Game panel, so the surface stays the window. The Scene panel queues the
+editor camera in `update()` every frame it is open, so it stays the renderer's first view; its view sets
 `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where nothing drew, and the
 overlays stack in the options strip's order (Grid under the scene, bounds under the colliders); the play outline is
 drawn last, over every overlay.

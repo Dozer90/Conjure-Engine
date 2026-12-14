@@ -9,7 +9,9 @@
 
 #include "conjure/core/log.h"
 #include "conjure/core/result.h"
+#include "conjure/engine/application.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/ui_event_router.h"
 #include "conjure/platform/input.h"
 #include "conjure/platform/window.h"
 
@@ -46,6 +48,17 @@ namespace conjure::editor::ui {
             if (engineContext.input != nullptr) {
                 // The OS repositions the cursor on a mode change; the editor camera must not read it as a jump.
                 engineContext.input->skip_next_mouse_delta();
+            }
+        }
+
+        /// <summary>
+        /// Gives the application the GAME surface the game UI lays out against and maps pointer events into
+        /// (docs/design/19_ui_system.md 14.8, 6.5).
+        /// </summary>
+        void hand_over_game_surface(editor_context &context, const engine::game_ui_surface &surface) {
+            engine::application *app = context.engine_context().app;
+            if (app != nullptr) {
+                app->set_game_ui_surface(surface);
             }
         }
 
@@ -93,6 +106,12 @@ namespace conjure::editor::ui {
         // The game had the panel's input in the last frame only when the panel was drawn in it.
         const bool playing = context.play().state() == play_state::PLAYING;
         const bool gameHasInput = playing && mDrawnSinceUpdate && (mMouseToGame || mKeyboardToGame);
+        // The GAME surface is the picture only while a game runs (playing or paused) and while the panel draws it;
+        // a hidden or closed panel is never drawn, so only here is it seen to be gone. Empty, the game UI keeps its
+        // last layout and ignores the pointer (19 6.5). A drawn frame in a game hands the picture over again.
+        if (context.play().is_editing() || !mDrawnSinceUpdate) {
+            hand_over_game_surface(context, engine::game_ui_surface::hidden());
+        }
         mDrawnSinceUpdate = false;
         // The cursor is the editor's again when play stops or pauses, or when the game loses the panel's input
         // (another panel took the focus, the tab was hidden): a game's "click to capture the mouse" would otherwise
@@ -130,12 +149,13 @@ namespace conjure::editor::ui {
         // The camera view.screenshot calls "game", into this panel's own target; the renderer derives the
         // projection's aspect from the target, which has the panel's shape.
         mStatus = context.has_scene() ? game_view_status::NO_CAMERA : game_view_status::NO_SCENE;
+        bool rendered = false;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (context.has_scene()) {
             const core::result<renderer::render_view> view = resolve_camera_view(context, "game", {});
             if (view.has_value()) {
                 mStatus = game_view_status::CAMERA;
-                mPicture->render(context.renderer(), view.value());
+                rendered = mPicture->render(context.renderer(), view.value());
             }
         }
 #endif
@@ -157,6 +177,19 @@ namespace conjure::editor::ui {
         if (const std::string_view message = status_message(mStatus); !message.empty()) {
             (void) kit::empty_state(STATUS_KEY, {.icon = icon(), .text = message}, area);
         }
+
+        // Playing or paused, the picture is the GAME surface (19 14.8, 6.5): its rectangle in window coordinates,
+        // the ones pointer events carry, onto the pixels of the target it shows. That is the target drawn this frame,
+        // which keeps its size while the left button is down (the picture is stretched meanwhile), else the size the
+        // picture would give it. Paused, the surface stays, so the game UI keeps drawing and protocol input still
+        // reaches it (19 4.5); only a person's input stays with the editor. A panel with no area has no surface, and
+        // outside a game there is none.
+        engine::game_ui_surface surface = engine::game_ui_surface::hidden();
+        if (!context.play().is_editing() && available.x > 0.0f && available.y > 0.0f) {
+            const math::uvec2 pixels = rendered ? mPicture->target_size() : mPicture->pixel_size();
+            surface = engine::make_game_ui_surface(math::rect{mRectMin, mRectMin + mRectSize}, math::vec2(pixels));
+        }
+        hand_over_game_surface(context, surface);
 
         // While playing, the events the panel receives belong to the game: ImGui keeps seeing them (the editor's
         // shortcuts still work) but stops consuming them, so they also reach the engine's input.
