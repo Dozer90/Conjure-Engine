@@ -5,6 +5,7 @@
 #include "scene_test_fixture.h"
 
 #include "conjure/core/json/document.h"
+#include "conjure/core/random.h"
 #include "conjure/ecs/command_buffer.h"
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/ecs/entity_archive.h"
@@ -14,10 +15,12 @@
 #include "conjure/scene/scene_serializer.h"
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -505,6 +508,146 @@ TEST_SUITE("scene/scene") {
         CONJURE_CHECK_OK(target.validate());
         CHECK(target.contains(root));
         fixture.step();
+    }
+
+    TEST_CASE("regression - code sweep F349: the root list keeps its order and index under churn") {
+        // A model of the roots beside the scene: every removal order (oldest, newest, middle, shuffled), the
+        // positional moves and the inserts must leave roots(), the owners and the slot index in agreement.
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        struct model_root {
+            ecs::entity entity = {};
+            scene::scene_id owner = {};
+        };
+        std::vector<model_root> model = {};
+        const auto same_as_model = [&]() {
+            const std::span<const scene::root_entry> roots = target.roots();
+            if (roots.size() != model.size()) {
+                return false;
+            }
+            for (usize index = 0; index < model.size(); ++index) {
+                if (roots[index].entity != model[index].entity || roots[index].owner != model[index].owner) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto owners_match = [&]() {
+            // root_owner reads the slot index alone, so it is asked while removed roots still leave holes.
+            for (const model_root &root : model) {
+                if (target.root_owner(root.entity) != root.owner) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto destroy_at = [&](usize position) {
+            const ecs::entity doomed = model[position].entity;
+            model.erase(model.begin() + static_cast<isize>(position));
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(doomed));
+            CHECK_FALSE(target.root_owner(doomed).has_value());
+        };
+
+        for (u32 index = 0; index < 300; ++index) {
+            model_root root = {};
+            root.entity = fixture.create("root");
+            root.owner = scene::SCENE_ID_AUTHORED;
+            if (index % 7 == 0) {
+                root.owner = scene::scene_id{index + 1, 1};
+                CONJURE_REQUIRE_OK(target.set_root_owner(root.entity, root.owner));
+            }
+            model.push_back(root);
+        }
+        CHECK(same_as_model());
+        CONJURE_CHECK_OK(target.validate());
+
+        // The oldest 200, one by one, with nothing reading the list in between: the holes close by themselves
+        // once they outnumber the roots left.
+        for (u32 count = 0; count < 200; ++count) {
+            destroy_at(0);
+        }
+        CHECK(owners_match());
+        CHECK(same_as_model());
+        CONJURE_CHECK_OK(target.validate());
+
+        // The newest, behind a hole: the hole goes with it.
+        destroy_at(model.size() - 2);
+        destroy_at(model.size() - 1);
+        CHECK(owners_match());
+        CHECK(same_as_model());
+
+        // The middle, then positional moves, which read positions with holes still open.
+        destroy_at(40);
+        destroy_at(10);
+        destroy_at(70);
+        CHECK(owners_match());
+        const auto move_to = [&](usize from, u32 to) {
+            const model_root moved = model[from];
+            model.erase(model.begin() + static_cast<isize>(from));
+            model.insert(model.begin() + static_cast<isize>(std::min<usize>(to, model.size())), moved);
+            CONJURE_REQUIRE_OK(target.set_sibling_index(moved.entity, to));
+        };
+        move_to(50, 0);
+        move_to(3, 30);
+        move_to(0, scene::APPEND_CHILD);
+        CHECK(same_as_model());
+        CONJURE_CHECK_OK(target.validate());
+
+        // An insert in the middle and at the front, with a hole open before each.
+        const auto insert_at = [&](std::string_view name, u32 position) {
+            const core::result<ecs::entity> created = target.create_entity(core::string_id(name), ecs::NULL_ENTITY,
+              position);
+            CONJURE_REQUIRE_OK(created);
+            model_root root = {};
+            root.entity = created.value();
+            root.owner = scene::SCENE_ID_AUTHORED;
+            model.insert(model.begin() + static_cast<isize>(position), root);
+        };
+        destroy_at(20);
+        insert_at("middle", 25);
+        destroy_at(30);
+        insert_at("front", 0);
+        CHECK(owners_match());
+        CHECK(same_as_model());
+        CONJURE_CHECK_OK(target.validate());
+
+        // A new order for a subset: the subset keeps its positions, in the order given.
+        const std::array<usize, 4> positions = {1, 4, 9, 20};
+        std::array<ecs::entity, 4> ordered = {};
+        std::array<model_root, 4> reordered = {};
+        for (usize index = 0; index < positions.size(); ++index) {
+            reordered[index] = model[positions[positions.size() - 1 - index]];
+            ordered[index] = reordered[index].entity;
+        }
+        destroy_at(60);
+        CONJURE_REQUIRE_OK(target.set_root_order(ordered));
+        for (usize index = 0; index < positions.size(); ++index) {
+            model[positions[index]] = reordered[index];
+        }
+        CHECK(owners_match());
+        CHECK(same_as_model());
+        CONJURE_CHECK_OK(target.validate());
+
+        // The scene's own destroy, then everything left in one shuffled order: an empty list takes new roots
+        // from position 0.
+        const ecs::entity viaScene = model[5].entity;
+        model.erase(model.begin() + 5);
+        CONJURE_REQUIRE_OK(target.destroy_now(viaScene));
+        CHECK(same_as_model());
+        core::random::engine engine(349);
+        while (!model.empty()) {
+            destroy_at(core::random::uniform(engine, usize{0}, model.size() - 1));
+        }
+        CHECK(target.roots().empty());
+        CONJURE_CHECK_OK(target.validate());
+        for (u32 index = 0; index < 3; ++index) {
+            model_root root = {};
+            root.entity = fixture.create("again");
+            root.owner = scene::SCENE_ID_AUTHORED;
+            model.push_back(root);
+        }
+        CHECK(same_as_model());
+        CONJURE_CHECK_OK(target.validate());
     }
 
     TEST_CASE("scene - set_sibling_index on a raw entity is INVALID_SIBLING_INDEX") {

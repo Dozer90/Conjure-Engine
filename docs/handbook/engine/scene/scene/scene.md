@@ -65,7 +65,9 @@ class CONJURE_API scene
 <tr><td>private</td><td><code class="signature">mRawEdits</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRepairQueue</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="scene-repair-entry.html">repair_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRepairSpare</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="scene-repair-entry.html">repair_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mRoots</code></td><td><code class="signature">std::vector&lt;<a href="root-entry.html">root_entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRootHoles</code></td><td><code class="signature"><span class="k">mutable</span> <a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRoots</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>vector&lt;<wbr><a href="root-entry.html">root_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mRootSlots</code></td><td><code class="signature"><span class="k">mutable</span> <a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>u64,<wbr> <a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mScratch</code></td><td><code class="signature"><a href="../../ecs/command-buffer/command-buffer.html">ecs::command_buffer</a></code></td><td>—</td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Scratch<wbr>Entities</code></td><td><code class="signature">std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSettings</code></td><td><code class="signature"><a href="../../core/json/document/json-document.html">core::json::document</a></code></td><td><code class="signature">core::<wbr>json::<wbr>document::<wbr>object()</code></td><td></td></tr>
@@ -545,6 +547,10 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> child,
     <a href="../../ecs/entity/entity.html">ecs::entity</a> newParent) <span class="k">const</span>;</code></pre></div>
 
+#### `compact_roots` {#function-compact-roots}
+
+<div class="function-declaration" id="function-compact-roots-1"><pre><code><span class="k">void</span> compact_roots() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `create_entity_unannounced` {#function-create-entity-unannounced}
 
 <div class="function-declaration" id="function-create-entity-unannounced-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; create_entity_unannounced(
@@ -570,6 +576,12 @@ class CONJURE_API scene
 
 <div class="function-declaration" id="function-forget-adoption-member-1"><pre><code><span class="k">void</span> forget_adoption_member(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `index_root_slots` {#function-index-root-slots}
+
+<div class="function-declaration" id="function-index-root-slots-1"><pre><code><span class="k">void</span> index_root_slots(
+    <a href="../../core/types.html#symbol-usize">usize</a> first,
+    <a href="../../core/types.html#symbol-usize">usize</a> last) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `insert_root` {#function-insert-root}
 
@@ -636,6 +648,12 @@ class CONJURE_API scene
 <div class="function-declaration" id="function-parent-chain-inactive-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> parent_chain_inactive(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> parentEntity) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+#### `place_root` {#function-place-root}
+
+<div class="function-declaration" id="function-place-root-1"><pre><code><span class="k">void</span> place_root(
+    <a href="../../core/types.html#symbol-usize">usize</a> index,
+    <span class="k">const</span> <a href="root-entry.html">root_entry</a> &amp;entry);</code></pre></div>
+
 #### `queue_repair` {#function-queue-repair}
 
 <div class="function-declaration" id="function-queue-repair-1"><pre><code><span class="k">void</span> queue_repair(
@@ -651,6 +669,11 @@ class CONJURE_API scene
 #### `register_observers` {#function-register-observers}
 
 <div class="function-declaration" id="function-register-observers-1"><pre><code><span class="k">void</span> register_observers();</code></pre></div>
+
+#### `remove_root_slot` {#function-remove-root-slot}
+
+<div class="function-declaration" id="function-remove-root-slot-1"><pre><code><span class="k">void</span> remove_root_slot(
+    <a href="../../core/types.html#symbol-usize">usize</a> slot);</code></pre></div>
 
 #### `renumber_children` {#function-renumber-children}
 
@@ -672,6 +695,11 @@ class CONJURE_API scene
 #### `root_index_of` {#function-root-index-of}
 
 <div class="function-declaration" id="function-root-index-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-usize">usize</a> root_index_of(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `root_slot_of` {#function-root-slot-of}
+
+<div class="function-declaration" id="function-root-slot-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-usize">usize</a> root_slot_of(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `unlink_child` {#function-unlink-child}

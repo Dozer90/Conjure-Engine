@@ -8,6 +8,7 @@
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/api.h"
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/event.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/math/aabb.h"
@@ -155,7 +156,14 @@ namespace conjure::scene {
             assets::asset_manager *mAssets = nullptr;
             scene_component_ids mIds = {};
             hierarchy mTree;                               // no default: bound to mWorld and mIds in the constructor
-            std::vector<root_entry> mRoots = {};
+            // The roots in order are the live entries of mRoots. Removing one leaves a hole (a null entity), so a
+            // destroy in any order shifts nothing, and mRootSlots maps every root (packed) to its slot, so finding
+            // one is not a scan (code sweep F349). compact_roots closes the holes before the list or a root position
+            // is read, and at once when they are at least 64 and at least as many as the roots. Mutable because
+            // roots() closes them (owner thread only, as every scene call).
+            mutable std::vector<root_entry> mRoots = {};
+            mutable usize mRootHoles = 0;
+            mutable core::flat_hash_map<u64, usize> mRootSlots = {};
             guid_index mGuids = {};
             core::json::document mSettings = core::json::document::object();
             std::string mName = {};
@@ -371,6 +379,7 @@ namespace conjure::scene {
             /// The roots in order with their owning scene ids.
             /// </summary>
             [[nodiscard]] std::span<const root_entry> roots() const noexcept {
+                compact_roots();
                 return mRoots;
             }
 
@@ -652,9 +661,14 @@ namespace conjure::scene {
             // Tree bookkeeping (scene.cpp)
 
             [[nodiscard]] usize root_index_of(ecs::entity target) const noexcept;
+            [[nodiscard]] usize root_slot_of(ecs::entity target) const noexcept;
             [[nodiscard]] scene_id owner_of_tree(ecs::entity target) const noexcept;
             void insert_root(ecs::entity target, u32 index, scene_id owner);
             void erase_root(ecs::entity target);
+            void place_root(usize index, const root_entry &entry);
+            void remove_root_slot(usize slot);
+            void compact_roots() const noexcept;
+            void index_root_slots(usize first, usize last) const noexcept;
             void link_child(ecs::entity child, ecs::entity parentEntity, u32 index);
             void unlink_child(ecs::entity child, ecs::entity parentEntity);
             void renumber_children(ecs::entity parentEntity, usize from);

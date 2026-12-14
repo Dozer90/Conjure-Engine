@@ -38,6 +38,13 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   the opaque settings document, the name, the destroy and repair queues and a scratch `command_buffer`.
   Membership of a loaded scene asset is "the root it hangs under": a root reparented under another
   scene's root changes owner implicitly; detaching it again gives it the owner of the tree it came from.
+  The root list (code sweep F349) is `mRoots` with a `core::flat_hash_map` from each packed root to its
+  slot: finding a root, or learning that an entity is none (every raw destroy asks), is a lookup. A
+  removal leaves a hole (a null entry) instead of shifting the list, so destroying roots in any order costs
+  O(1) amortised; the last root is popped, with the holes behind it. `compact_roots` closes the
+  holes (one pass, then the moved slots are reindexed) before `roots()` or a root position is read, and at
+  once when they are at least 64 and at least as many as the roots left; appending a root leaves them open.
+  The three members are `mutable` because `roots()` closes the holes (owner thread only, as every call).
 - **Hierarchy storage.** `parent {value, siblingIndex}` is the single serialised truth; `children`
   (TRANSIENT `small_vector<entity, 4>`) is the cache, added to a parent on its first child and kept sorted
   with dense sibling indices. Depth is one tag component per level (`depth_tag<D>`, roots carry none), so

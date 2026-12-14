@@ -192,7 +192,7 @@ core::result<void> scene::destroy_now(ecs::entity target) {
 void scene::clear() {
     operation_scope operation(*this);
     mScratchEntities.clear();
-    for (const root_entry &entry : mRoots) {
+    for (const root_entry &entry : roots()) {
         mScratchEntities.push_back(entry.entity);
     }
     for (const ecs::entity root : mScratchEntities) {
@@ -205,6 +205,8 @@ void scene::clear() {
         mWorld->clear();
     }
     mRoots.clear();
+    mRootHoles = 0;
+    mRootSlots.clear();
     mGuids.clear();
     mAdoptions.clear();
     mAdoptionMembers.clear();
@@ -355,10 +357,12 @@ core::result<void> scene::set_sibling_index(ecs::entity target, u32 index) {
         if (current == NO_ROOT) {
             return core::make_error(scene_error::INVALID_SIBLING_INDEX, "entity {} is not a listed root", target);
         }
+        // root_index_of closed the holes, so positions are slots: only the roots between the two move.
         const root_entry entry = mRoots[current];
         mRoots.erase(mRoots.begin() + static_cast<isize>(current));
         const usize position = std::min<usize>(index, mRoots.size());
         mRoots.insert(mRoots.begin() + static_cast<isize>(position), entry);
+        index_root_slots(std::min(current, position), std::max(current, position) + 1);
         bump_structure();
         return core::result<void>::success();
     }
@@ -385,19 +389,19 @@ core::result<void> scene::set_sibling_index(ecs::entity target, u32 index) {
 }
 
 std::optional<scene_id> scene::root_owner(ecs::entity root) const noexcept {
-    const usize index = root_index_of(root);
-    if (index == NO_ROOT) {
+    const usize slot = root_slot_of(root);
+    if (slot == NO_ROOT) {
         return std::nullopt;
     }
-    return mRoots[index].owner;
+    return mRoots[slot].owner;
 }
 
 core::result<void> scene::set_root_owner(ecs::entity root, scene_id owner) {
-    const usize index = root_index_of(root);
-    if (index == NO_ROOT) {
+    const usize slot = root_slot_of(root);
+    if (slot == NO_ROOT) {
         return core::make_error(scene_error::INVALID_ENTITY, "entity {} is not a root", root);
     }
-    mRoots[index].owner = owner;
+    mRoots[slot].owner = owner;
     return core::result<void>::success();
 }
 
@@ -422,6 +426,7 @@ core::result<void> scene::set_root_order(std::span<const ecs::entity> ordered) {
     std::sort(positions.begin(), positions.end());
     for (usize slot = 0; slot < positions.size(); ++slot) {
         mRoots[positions[slot]] = entries[slot];
+        mRootSlots.insert_or_assign(entries[slot].entity.to_u64(), positions[slot]);
     }
     bump_structure();
     return core::result<void>::success();
@@ -437,7 +442,7 @@ ecs::entity scene::find_path(std::string_view path) const {
         const core::string_id wanted(segments[level]);
         ecs::entity next = ecs::NULL_ENTITY;
         if (level == 0) {
-            for (const root_entry &entry : mRoots) {
+            for (const root_entry &entry : roots()) {
                 if (name_of(entry.entity) == wanted) {
                     next = entry.entity;
                     break;
@@ -784,8 +789,17 @@ core::result<void> scene::validate() const {
 
     // Roots: alive, parentless, unique.
     std::unordered_set<u64> seenRoots = {};
-    for (usize index = 0; index < mRoots.size(); ++index) {
-        const ecs::entity root = mRoots[index].entity;
+    const std::span<const root_entry> listed = roots();
+    if (mRootSlots.size() != listed.size()) {
+        return violation(std::format("{} roots are listed but {} are indexed", listed.size(), mRootSlots.size()));
+    }
+    for (usize index = 0; index < listed.size(); ++index) {
+        const ecs::entity root = listed[index].entity;
+        // The index itself, not root_index_of, whose assert would stop a Debug build before the violation.
+        const auto slot = mRootSlots.find(root.to_u64());
+        if (slot == mRootSlots.end() || slot->second != index) {
+            return violation(std::format("root {} at position {} is indexed elsewhere", root, index));
+        }
         if (!mWorld->is_alive(root)) {
             return violation(std::format("root {} at position {} is dead", root, index));
         }
@@ -828,7 +842,7 @@ core::result<void> scene::validate() const {
                         ancestor = mTree.parent_of(ancestor);
                     }
                     expectedDepth = static_cast<u8>(steps);
-                } else if (!(mask & sceneMask).none() && root_index_of(entity) == NO_ROOT) {
+                } else if (!(mask & sceneMask).none() && !mRootSlots.contains(entity.to_u64())) {
                     return violation(std::format("parentless entity {} is not listed as a root", entity));
                 }
 
@@ -958,35 +972,103 @@ core::result<void> scene::destroy_unannounced(ecs::entity target) {
 }
 
 usize scene::root_index_of(ecs::entity target) const noexcept {
-    for (usize index = 0; index < mRoots.size(); ++index) {
-        if (mRoots[index].entity == target) {
-            return index;
-        }
+    // A position counts the live roots only, so the holes close first; then a position is a slot.
+    compact_roots();
+    return root_slot_of(target);
+}
+
+usize scene::root_slot_of(ecs::entity target) const noexcept {
+    // Every raw destroy asks, so this is a lookup, not a scan (code sweep F349).
+    const auto slot = mRootSlots.find(target.to_u64());
+    if (slot == mRootSlots.end()) {
+        return NO_ROOT;
     }
-    return NO_ROOT;
+    CONJURE_ASSERT(slot->second < mRoots.size() && mRoots[slot->second].entity == target,
+      "the root slot index disagrees with the root list");
+    return slot->second;
 }
 
 scene_id scene::owner_of_tree(ecs::entity target) const noexcept {
     const ecs::entity root = mTree.root_of(target);
-    const usize index = root_index_of(root);
-    if (index == NO_ROOT) {
+    const usize slot = root_slot_of(root);
+    if (slot == NO_ROOT) {
         return SCENE_ID_AUTHORED;
     }
-    return mRoots[index].owner;
+    return mRoots[slot].owner;
 }
 
 void scene::insert_root(ecs::entity target, u32 index, scene_id owner) {
     root_entry entry = {};
     entry.entity = target;
     entry.owner = owner.is_valid() ? owner : SCENE_ID_AUTHORED;
-    const usize position = std::min<usize>(index, mRoots.size());
-    mRoots.insert(mRoots.begin() + static_cast<isize>(position), entry);
+    place_root(index, entry);
 }
 
 void scene::erase_root(ecs::entity target) {
-    const usize index = root_index_of(target);
-    if (index != NO_ROOT) {
-        mRoots.erase(mRoots.begin() + static_cast<isize>(index));
+    const usize slot = root_slot_of(target);
+    if (slot != NO_ROOT) {
+        remove_root_slot(slot);
+    }
+}
+
+void scene::place_root(usize index, const root_entry &entry) {
+    if (index >= mRoots.size() - mRootHoles) {
+        // After every live root: the back, so the holes need not close (a new root appends).
+        mRoots.push_back(entry);
+        mRootSlots.insert_or_assign(entry.entity.to_u64(), mRoots.size() - 1);
+        return;
+    }
+    compact_roots();
+    mRoots.insert(mRoots.begin() + static_cast<isize>(index), entry);
+    mRootSlots.insert_or_assign(entry.entity.to_u64(), index);
+    index_root_slots(index + 1, mRoots.size());
+}
+
+void scene::remove_root_slot(usize slot) {
+    const bool erased = mRootSlots.erase(mRoots[slot].entity.to_u64());
+    CONJURE_UNUSED(erased);
+    if (slot + 1 == mRoots.size()) {
+        // The last slot leaves no hole, and the holes behind it go too.
+        mRoots.pop_back();
+        while (!mRoots.empty() && mRoots.back().entity.is_null()) {
+            mRoots.pop_back();
+            --mRootHoles;
+        }
+        return;
+    }
+    // A hole, so a destroy in any order (bullets die when they hit something) shifts nothing; the holes close
+    // once they are as many as the roots left, so each removal costs O(1) amortised.
+    mRoots[slot] = {};
+    ++mRootHoles;
+    constexpr usize MIN_COMPACT_HOLES = 64;
+    if (mRootHoles >= MIN_COMPACT_HOLES && mRootHoles >= mRoots.size() - mRootHoles) {
+        compact_roots();
+    }
+}
+
+void scene::compact_roots() const noexcept {
+    if (mRootHoles == 0) {
+        return;
+    }
+    const auto firstHole = std::find_if(mRoots.begin(), mRoots.end(), [](const root_entry &entry) {
+        return entry.entity.is_null();
+    });
+    const usize first = static_cast<usize>(firstHole - mRoots.begin());
+    const auto kept = std::remove_if(firstHole, mRoots.end(), [](const root_entry &entry) {
+        return entry.entity.is_null();
+    });
+    mRoots.erase(kept, mRoots.end());
+    mRootHoles = 0;
+    index_root_slots(first, mRoots.size());
+}
+
+void scene::index_root_slots(usize first, usize last) const noexcept {
+    for (usize slot = first; slot < last; ++slot) {
+        const auto found = mRootSlots.find(mRoots[slot].entity.to_u64());
+        CONJURE_ASSERT(found != mRootSlots.end(), "a listed root is missing from the root slot index");
+        if (found != mRootSlots.end()) {
+            found->second = slot;
+        }
     }
 }
 
