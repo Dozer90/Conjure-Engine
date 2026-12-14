@@ -27,12 +27,27 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <utility>
 #include <vector>
 
 using namespace conjure;
 using namespace conjure::engine;
+
+namespace {
+
+    /// <summary>
+    /// The one resolution of the SDK directory: the application's (the editor's script.compile builds against the
+    /// same one), else managed/ beside the engine.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path scripting_subsystem_managed_directory(
+      const engine_context &context,
+      const engine_services &services
+    ) {
+        return context.app != nullptr ? context.app->managed_directory() : services.engineDirectory / "managed";
+    }
+}
 
 /*===========================================================================*/
 /*===========================================================================*/
@@ -72,8 +87,10 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
         return core::result<void>::success();
     }
 
+    // Probed for the directory the host starts from: a self-contained export carries its own hostfxr there and
+    // runs where no .NET is installed (code sweep A10-1).
     const bool useNullHost = config.scripting.useNullHost;
-    if (!useNullHost && !scripting::is_runtime_available()) {
+    if (!useNullHost && !scripting::is_runtime_available(scripting_subsystem_managed_directory(context, *mServices))) {
         if (config.scripting.required) {
             return core::make_error(engine_error::SCRIPT_RUNTIME_NOT_FOUND, "no .NET runtime was found (hostfxr)");
         }
@@ -155,10 +172,7 @@ core::result<void> scripting_subsystem::post_startup(engine_context &context) {
     scripting::script_runtime_config runtimeConfig = {};
     runtimeConfig.host.backend =
       config.scripting.useNullHost ? scripting::script_backend::NULL_HOST : scripting::script_backend::DOTNET;
-    // The one resolution of the SDK directory: the editor's script.compile builds against the same one.
-    runtimeConfig.host.managedDirectory = context.app != nullptr
-      ? context.app->managed_directory()
-      : mServices->engineDirectory / "managed";
+    runtimeConfig.host.managedDirectory = scripting_subsystem_managed_directory(context, *mServices);
     runtimeConfig.initialMode = config.editor ? scripting::script_mode::EDIT : scripting::script_mode::PLAY;
 
     std::filesystem::path assemblyPath = config.scripting.gameAssembly;

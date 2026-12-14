@@ -94,10 +94,19 @@ namespace conjure::scripting {
     [[nodiscard]] CONJURE_API std::unique_ptr<script_host> create_script_host(script_backend backend);
 
     /// <summary>
-    /// Static hostfxr probe (R28): true when nethost finds a .NET runtime without starting one. Used as the
-    /// DOTNET_RUNTIME test precondition.
+    /// Static hostfxr probe (R28): true when nethost finds a globally installed .NET runtime without starting
+    /// one. Answered once per process. Used as the DOTNET_RUNTIME test precondition.
     /// </summary>
     [[nodiscard]] CONJURE_API bool is_runtime_available() noexcept;
+
+    /// <summary>
+    /// The hostfxr probe for an application whose managed files sit in 'managedDirectory' (code sweep A10-1):
+    /// true when nethost finds a hostfxr for it without starting a runtime, first in that directory (a
+    /// self-contained export ships hostfxr there) and then the installed .NET, as the host's start looks for
+    /// one. Asked again on every call, since the answer depends on the directory; an empty path probes the
+    /// installed .NET only, like the form without arguments.
+    /// </summary>
+    [[nodiscard]] CONJURE_API bool is_runtime_available(const std::filesystem::path &managedDirectory) noexcept;
 
     /// <summary>
     /// The hosting paths available on this platform and build.

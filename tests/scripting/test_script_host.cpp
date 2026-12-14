@@ -10,6 +10,9 @@
 #include "conjure/scripting/script_host.h"
 #include "conjure/scripting/scripting_error.h"
 
+#include "conjure/core/dynamic_library.h"
+
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -62,6 +65,30 @@ TEST_SUITE("scripting/script_host") {
         const bool first = is_runtime_available();
         const bool second = is_runtime_available();
         CHECK(first == second);
+        CHECK(logs.count() == 0);
+    }
+
+    TEST_CASE("regression - code sweep A10-1: is_runtime_available finds the hostfxr a managed directory ships") {
+        log_capture logs = {};
+        // A self-contained export carries hostfxr in its managed directory: the probe for that directory finds it
+        // there first, installed .NET or not (the probe only locates the file, it loads nothing). The probe
+        // answers a bool only, so on a machine with .NET installed the global fallback answers true as well and
+        // the first CHECK cannot tell the two apart: only a run without a global .NET (globalRuntime false)
+        // proves the directory is searched. Every dev and CI machine with the dotnet label has .NET, so there this
+        // case checks the fallback only; a self-contained export run on a machine without .NET is the full proof.
+        const bool globalRuntime = is_runtime_available();
+        temp_directory selfContained = {};
+        write_anchor_files(selfContained, SELF_CONTAINED_CONFIG);
+        CONJURE_REQUIRE_OK(
+          selfContained.write_text(core::dynamic_library::decorate_name("hostfxr"), "not a real library")
+        );
+        CHECK(is_runtime_available(selfContained.path()));
+
+        // Without one there, the answer is the installed .NET's, as for the global probe.
+        temp_directory frameworkDependent = {};
+        write_anchor_files(frameworkDependent, FRAMEWORK_CONFIG);
+        CHECK(is_runtime_available(frameworkDependent.path()) == globalRuntime);
+        CHECK(is_runtime_available(std::filesystem::path()) == globalRuntime);
         CHECK(logs.count() == 0);
     }
 

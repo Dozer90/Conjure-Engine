@@ -42,6 +42,14 @@ bool conjure::scripting::is_runtime_available() noexcept {
     return sAvailable;
 }
 
+bool conjure::scripting::is_runtime_available(const std::filesystem::path &managedDirectory) noexcept {
+    if (managedDirectory.empty()) {
+        return is_runtime_available();
+    }
+    // hostfxr_runtime::start locates hostfxr with the same directory, so the probe and the start agree.
+    return hostfxr_runtime::locate_hostfxr(managedDirectory, {}).has_value();
+}
+
 host_capabilities conjure::scripting::query_host_capabilities() noexcept {
     // Both paths are implemented on every desktop platform; a self-contained layout still needs the
     // runtime pack at publish time, which the export dialog reports through the publish result.

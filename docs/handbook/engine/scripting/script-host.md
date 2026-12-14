@@ -82,7 +82,12 @@ enum class script_host_status : u8 {
 
 <div class="function-declaration" id="function-is-runtime-available-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_runtime_available() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Static hostfxr probe: <code>true</code> when nethost finds a .NET runtime without starting one. Used as the <code>DOTNET_RUNTIME</code> test precondition.</p>
+<p>Static hostfxr probe: <code>true</code> when nethost finds a globally installed .NET runtime without starting one. Answered once per process. Used as the <code>DOTNET_RUNTIME</code> test precondition.</p>
+
+<div class="function-declaration" id="function-is-runtime-available-2"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <span class="k">bool</span> is_runtime_available(
+    <span class="k">const</span> std::filesystem::path &amp;managedDirectory) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The hostfxr probe for an application whose managed files sit in <code>managedDirectory</code>: <code>true</code> when nethost finds a hostfxr for it without starting a runtime, first in that directory (a self-contained export ships hostfxr there) and then the installed .NET, as the host&#x27;s start looks for one. Asked again on every call, since the answer depends on the directory; an empty path probes the installed .NET only, like the form without arguments.</p>
 
 #### `query_host_capabilities` {#function-query-host-capabilities}
 
