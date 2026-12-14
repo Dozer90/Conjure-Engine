@@ -13,12 +13,15 @@
    <development tree>/packages. The .tar.gz is rewritten so that no header names the account that ran cpack
    (owner uid and gid 0, no user or group name), and its .sha256 with it.
 3. On Windows zips the editor's .pdb files into Conjure-<version>-windows-x64-symbols.zip beside them, after checking
-   that none of them names this machine's temp folder (they name the build tree by nature).
+   that none of them names this machine's account (USERNAME or USER, read at run time) or its home, temp or runner
+   temp folder; they name the build tree by nature. A checkout under the home folder names the account, so a local
+   run passes --local-symbols, which lists what the zip names instead of failing. Then every package file is read
+   for the same traces.
 4. Smoke-tests the archive: checks that no .tar.gz header names an owner, unpacks it into a scratch folder, checks
    its layout, runs
-   tools/check_distribution_paths.py over every file in it with the checkout, both build trees, the dependency
-   sources they take from elsewhere and this machine's temp folder as roots (code sweep F613: no file may name
-   them), has the unpacked editor create
+   tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
+   sources they take from elsewhere as roots (code sweep F613: no file may name them), reads every file for this
+   machine's account and folders as in 3, has the unpacked editor create
    a project and export it with no distribution directory (so the export takes player/ and the prebuilt SDK of
    managed/), and runs the exported game headless for a few frames. Then, with the runtime taken out of player/, the
    export must fail and name it. The NSIS installer is not run: installing changes the machine's registry.
@@ -37,6 +40,7 @@ Examples:
     python tools/package_editor.py --label preview.1
     python tools/package_editor.py --tag v0.1.0-preview.1
     python tools/package_editor.py --skip-build       (packages the default trees an earlier run built)
+    python tools/package_editor.py --local-symbols    (a run on a machine whose checkout is under the home folder)
 """
 
 from __future__ import annotations
@@ -72,6 +76,12 @@ SMOKE_FRAMES = "5"
 # at most 32767 characters.
 PATH_CHECK_BATCH = 40
 PATH_CHECK_FINDINGS = 1
+# The environment variables that name the account this script runs as: USERNAME on Windows, USER on Linux. The names
+# are read at run time to look for them in the packages and the symbols, and never written to a file or the log.
+ACCOUNT_VARIABLES = ("USERNAME", "USER")
+# An account name shorter than this would match the bytes of any large binary as a plain pattern: it is looked for as
+# a whole path component instead.
+PLAIN_NAME_MINIMUM = 4
 # The cache entries that name dependency sources outside a tree, and the spelling of an absolute path in them.
 DEPENDENCY_ROOT_PATTERN = re.compile(r"FETCHCONTENT_(BASE_DIR|SOURCE_DIR_.+)$")
 ABSOLUTE_PATTERN = re.compile(r"(/|[A-Za-z]:/)")
@@ -276,23 +286,34 @@ def tar_owner_findings(archive: pathlib.Path) -> list[str]:
     return findings
 
 
-def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str, env: dict[str, str]) -> pathlib.Path:
-    """Installs the symbols component of the Development tree and zips it as <base_name>-symbols.zip."""
+def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str, env: dict[str, str],
+                  local: bool) -> pathlib.Path:
+    """Installs the symbols component of the Development tree and zips it as <base_name>-symbols.zip, after checking
+    that no .pdb file names this machine's account or its home, temp or runner temp folder (machine_findings()). Such
+    symbols are refused, unless <local> (--local-symbols): a zip for this machine only, whose findings are listed."""
     cmake = cache_value(dev_dir, "CMAKE_COMMAND")
     archive = packages / f"{base_name}-symbols.zip"
-    with tempfile.TemporaryDirectory(prefix="conjure_symbols_") as scratch:
+    with tempfile.TemporaryDirectory(prefix="conjure_symbols_", dir=scratch_parent(dev_dir)) as scratch:
         staging = pathlib.Path(scratch) / "symbols"
         run([cmake, "--install", str(dev_dir), "--component", "symbols", "--prefix", str(staging)], env=env)
         files = sorted(path for path in staging.rglob("*") if path.is_file())
         if not files:
             raise PackagingError("the symbols component installed no file: the tree wrote no .pdb files")
-        # The .pdb files name the build tree by nature, but never this machine's temp folder (link_environment()).
-        findings = folder_findings(staging, pathlib.Path(tempfile.gettempdir()))
+        # The .pdb files name the build tree by nature (the release runner's work folder holds no account name), but
+        # never this machine's account or its own folders.
+        findings = machine_findings(staging, machine_folders(), account_names())
         if findings:
-            raise PackagingError(f"the symbols of {dev_dir} name this machine's temp folder, where the linker kept its "
-                                 "temporary files: the binaries were linked outside this script. Delete "
-                                 "conjure_editor and conjure_shared from its bin/ and run this script without "
-                                 "--skip-build, which links them with TEMP in the tree:\n" + "\n".join(findings))
+            report = "\n".join(findings)
+            if not local:
+                raise PackagingError(
+                    f"the symbols of {dev_dir} name this machine's account or one of its folders, so they cannot be "
+                    "published. A build tree under the home folder names the account: pass --local-symbols for a "
+                    "zip that stays on this machine. A temp folder means the binaries were linked outside this "
+                    "script: delete conjure_editor and conjure_shared from its bin/ and run it without --skip-build, "
+                    "which links them with TEMP in the tree.\n" + report
+                )
+            print("package_editor: the symbols zip is for this machine only (--local-symbols), and names:\n" + report,
+                  flush=True)
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
             for path in files:
                 bundle.write(path, f"{base_name}-symbols/{path.relative_to(staging).as_posix()}")
@@ -358,27 +379,84 @@ def build_path_findings(top: pathlib.Path, roots: list[pathlib.Path]) -> list[st
     return findings
 
 
-def folder_findings(top: pathlib.Path, folder: pathlib.PurePath) -> list[str]:
-    """The files under <top> that name <folder>, one line per file with the number of places: in UTF-8 and UTF-16LE,
-    with '/' or '\\' between its components and ASCII letters in either case, as Windows compares paths. A sibling
-    whose name starts with the folder's last component counts too (the check errs on the side of a finding).
-    tools/check_distribution_paths.py always looks for the checkout as well, which the .pdb files of a tree inside
-    it name by nature, so the symbols are read here."""
-    components = [component for component in re.split(r"[\\/]+", str(folder)) if component]
+def account_names() -> list[str]:
+    """The names of the account this script runs as, read from ACCOUNT_VARIABLES at run time. They are looked for,
+    never written to a file or the log (redact())."""
+    values = (os.environ.get(variable, "").strip() for variable in ACCOUNT_VARIABLES)
+    return sorted({value for value in values if value})
+
+
+def machine_folders() -> list[tuple[str, pathlib.Path]]:
+    """This machine's folders that no package and no symbols zip may name, each with what it is: the home folder,
+    the temp folder and, in a GitHub Actions job, the runner's temp folder (RUNNER_TEMP)."""
+    folders = [("home folder", pathlib.Path.home()), ("temp folder", pathlib.Path(tempfile.gettempdir()))]
+    runner_temp = os.environ.get("RUNNER_TEMP", "")
+    if runner_temp:
+        folders.append(("runner temp folder", pathlib.Path(runner_temp)))
+    return folders
+
+
+def redact(text: str, names: list[str]) -> str:
+    """<text> with every account name in <names> replaced by <account>, ASCII letters in either case."""
+    for name in names:
+        text = re.compile(re.escape(name), re.IGNORECASE).sub("<account>", text)
+    return text
+
+
+def encoded_patterns(parts: list[str], leading: bool, whole: bool) -> list[re.Pattern[bytes]]:
+    """The patterns of the path components <parts> in UTF-8 and UTF-16LE: joined by '/' or '\\', ASCII letters in
+    either case, as Windows compares paths. With <leading> a separator comes first; with <whole> the last part must
+    end its component (no letter, digit, '.', '_' or '-' follows)."""
     patterns = []
     for encoding in ("utf-8", "utf-16-le"):
         separator = b"(?:" + re.escape("\\".encode(encoding)) + b"|" + re.escape("/".encode(encoding)) + b")+"
-        # A POSIX or UNC folder starts with a separator, which the pattern keeps: /tmp is not atmp.
-        leading = separator if str(folder)[:1] in ("/", "\\") else b""
-        body = separator.join(re.escape(part.encode(encoding)) for part in components)
-        patterns.append(re.compile(leading + body, re.IGNORECASE))
+        body = separator.join(re.escape(part.encode(encoding)) for part in parts)
+        if leading:
+            body = separator + body
+        if whole:
+            body += b"(?![A-Za-z0-9._-]" + (b"\x00" if encoding == "utf-16-le" else b"") + b")"
+        patterns.append(re.compile(body, re.IGNORECASE))
+    return patterns
+
+
+def machine_findings(top: pathlib.Path, folders: list[tuple[str, pathlib.PurePath]], names: list[str],
+                     exclude: tuple[str, ...] = ()) -> list[str]:
+    """The files under <top>, but those whose names <exclude> lists, that name one of <folders> or one of the account
+    <names>: one line per file with what it names and at how many places, never the text found. A folder is found
+    as a prefix (a sibling whose name starts with its last component counts too: the scan errs on the side of a
+    finding); a name of PLAIN_NAME_MINIMUM characters or more anywhere, a shorter one as a whole path component.
+    tools/check_distribution_paths.py always looks for the checkout as well, which the .pdb files of a tree inside
+    it name by nature, so the symbols are read here; the packages too, for one scan of the machine's own traces."""
+    groups = []
+    for label, folder in folders:
+        parts = [part for part in re.split(r"[\\/]+", str(folder)) if part]
+        if parts:
+            groups.append((label, encoded_patterns(parts, str(folder)[:1] in ("/", "\\"), False)))
+    for name in names:
+        short = len(name) < PLAIN_NAME_MINIMUM
+        groups.append(("the account name", encoded_patterns([name], short, short)))
     findings = []
     for path in sorted(path for path in top.rglob("*") if path.is_file()):
+        if path.name in exclude:
+            continue
         data = path.read_bytes()
-        places = sum(len(pattern.findall(data)) for pattern in patterns)
-        if places:
-            findings.append(f"{path.relative_to(top).as_posix()}: {places} place(s)")
+        counts: dict[str, int] = {}
+        for label, patterns in groups:
+            places = sum(len(pattern.findall(data)) for pattern in patterns)
+            if places:
+                counts[label] = counts.get(label, 0) + places
+        if counts:
+            named = ", ".join(f"{label} at {places} place(s)" for label, places in counts.items())
+            findings.append(f"{redact(path.relative_to(top).as_posix(), names)}: {named}")
     return findings
+
+
+def scratch_parent(dev_dir: pathlib.Path) -> pathlib.Path:
+    """The folder of this script's scratch folders, in the Development tree: a scratch folder in the temp folder
+    would put the account's temp path into the log of every command that names it."""
+    folder = dev_dir / "package_scratch"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
@@ -395,12 +473,13 @@ def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
     return tops[0]
 
 
-def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
+def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder: pathlib.Path) -> None:
     """Checks that no header of a .tar.gz names an owner; unpacks the editor package, checks its layout and that no
     file in it names one of <roots>, and has the unpacked editor create a project, export it with its player and run
     the exported game headless; then, with the runtime taken out of player/, the export must fail and name it."""
     executable = ".exe" if WINDOWS else ""
-    with tempfile.TemporaryDirectory(prefix="conjure_package_smoke_") as scratch:
+    names = account_names()
+    with tempfile.TemporaryDirectory(prefix="conjure_package_smoke_", dir=scratch_folder) as scratch:
         work = pathlib.Path(scratch)
         if archive.name.endswith(".tar.gz"):
             owners = tar_owner_findings(archive)
@@ -414,9 +493,14 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
         print(f"smoke test: {archive.name} holds the editor, its folders and player/", flush=True)
         findings = build_path_findings(top, roots)
         if findings:
-            raise PackagingError(f"{len(findings)} strings in {archive.name} name the checkout, a build tree or the "
-                                 "temp folder (code sweep F613):\n" + "\n".join(findings))
-        print(f"smoke test: no file of {archive.name} names the checkout, a build tree or the temp folder", flush=True)
+            raise PackagingError(f"{len(findings)} strings in {archive.name} name the checkout or a build tree (code "
+                                 "sweep F613):\n" + redact("\n".join(findings), names))
+        traces = machine_findings(top, machine_folders(), names)
+        if traces:
+            raise PackagingError(f"{len(traces)} files of {archive.name} name this machine's account or one of its "
+                                 "folders:\n" + "\n".join(traces))
+        print(f"smoke test: no file of {archive.name} names the checkout, a build tree, this machine's account or its "
+              "home, temp or runner temp folder", flush=True)
 
         editor = top / f"conjure_editor{executable}"
         config = work / "user_config"
@@ -480,6 +564,10 @@ def main() -> int:
     parser.add_argument("--skip-build", action="store_true",
                         help="package trees that are configured and built already")
     parser.add_argument("--skip-smoke-test", action="store_true", help="do not unpack and run the archive")
+    parser.add_argument("--local-symbols", action="store_true",
+                        help="the symbols zip stays on this machine: list what of this machine it names (a checkout "
+                             "under the home folder names the account) instead of failing; the release workflow "
+                             "never passes it")
     args = parser.parse_args()
 
     try:
@@ -519,12 +607,17 @@ def main() -> int:
             installer = packages / f"{base_name}-setup.exe"
             if not installer.is_file():
                 raise PackagingError(f"cpack wrote no {installer.name}: is NSIS 3.03 or newer installed?")
-            write_symbols(dev_dir, packages, base_name, env)
+            write_symbols(dev_dir, packages, base_name, env, args.local_symbols)
+        # Every package file as it is published, the installer included; the symbols zip was read unpacked.
+        traces = machine_findings(packages, machine_folders(), account_names(), (f"{base_name}-symbols.zip",))
+        if traces:
+            raise PackagingError("package files name this machine's account or one of its folders:\n"
+                                 + "\n".join(traces))
         if not args.skip_smoke_test:
-            smoke_test(archive, [ROOT, dist_dir, dev_dir, *dependency_roots(dist_dir), *dependency_roots(dev_dir),
-                                 pathlib.Path(tempfile.gettempdir())])
+            smoke_test(archive, [ROOT, dist_dir, dev_dir, *dependency_roots(dist_dir), *dependency_roots(dev_dir)],
+                       scratch_parent(dev_dir))
     except PackagingError as error:
-        print(f"package_editor: {error}", file=sys.stderr)
+        print(f"package_editor: {redact(str(error), account_names())}", file=sys.stderr)
         return 1
 
     for path in sorted(packages.iterdir()):

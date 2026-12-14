@@ -5,10 +5,11 @@
 # A tag v<project version>-<label> (v0.1.0-preview.1) starts it, or a manual run with a label (preview.1), which
 # names the draft v<project version>-<label> on the commit it ran on. tools/package_editor.py builds the Distribution
 # player and the Development editor with the presets, runs cpack (cmake/ConjurePackaging.cmake) and smoke-tests the
-# unpacked archive: no file names the checkout, a build tree or the temp folder, the editor exports a game with its
-# player/ folder and the game runs headless; the symbols zip may name the build tree under the runner's work folder,
-# never the temp folder of the account the runner runs as. The NSIS installer is built but not run here: installing
-# writes to the registry of the runner's machine, the owner's PC.
+# unpacked archive: no file names the checkout or a build tree, the editor exports a game with its player/ folder and
+# the game runs headless. No package file and no .pdb of the symbols zip may name the account the runner runs as
+# (read from USERNAME or USER, never logged), its home or temp folder or the runner's temp folder; the symbols name
+# the build tree under the runner's work folder, which the owner rules on before a draft is published. The NSIS
+# installer is built but not run here: installing writes to the registry of the runner's machine, the owner's PC.
 #
 # preflight decides whether anything runs, from the repository's tags and releases alone:
 #   - a manual run refuses a tag v<version>-<label> that exists already (the draft a manual run makes has no tag
@@ -132,9 +133,10 @@ jobs:
         with:
           dotnet-version: "10.0.x"
         env:
-          # A folder of this run (the runner empties its temp folder for every job), not the tool cache every job of the
-          # runner shares: the SDK is installed anew.
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}\release-dotnet
+          # A folder of this run, not the tool cache every job of the runner shares: the SDK is installed anew. It lies
+          # in the checkout's build/, which the next clean checkout removes, and not in the runner's temp folder: the
+          # .pdb files name the .NET host headers' folder, and the symbols may name no runner temp folder.
+          DOTNET_INSTALL_DIR: ${{ github.workspace }}\build\release-dotnet
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -181,7 +183,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
         env:
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/release-dotnet
+          DOTNET_INSTALL_DIR: ${{ github.workspace }}/build/release-dotnet
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"

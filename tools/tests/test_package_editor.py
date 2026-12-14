@@ -189,26 +189,55 @@ def dependency_roots_read(tool) -> None:
         expect_error(tool, lambda: tool.dependency_roots(tree / "missing"), "no CMakeCache.txt")
 
 
-def folder_named(tool) -> None:
-    # A file names the temp folder in UTF-8 or UTF-16LE, with either separator and in any case; a file that names
-    # another folder, or the folder's parent only, does not.
+def machine_traces_found(tool) -> None:
+    # The scan finds a machine folder as a prefix, in UTF-8 or UTF-16LE, with either separator and in any case; an
+    # account name anywhere, or as a whole path component when it is short; it skips excluded files and never quotes
+    # the text it found.
     with tempfile.TemporaryDirectory() as scratch:
         top = pathlib.Path(scratch)
-        folder = pathlib.Path("C:/Users/someone/AppData/Local/Temp")
-        (top / "narrow.pdb").write_bytes(b"\x00c:/users/SOMEONE/appdata\\local\\temp\\lnk{1}.tmp\x00" * 2)
+        folders = [("home folder", pathlib.PureWindowsPath("C:/Users/someone")),
+                   ("temp folder", pathlib.PureWindowsPath("C:/Users/someone/AppData/Local/Temp")),
+                   ("runner temp folder", pathlib.PurePosixPath("/srv/runner/_temp"))]
+        names = ["someone", "ab"]
+        (top / "a.pdb").write_bytes(b"\x00c:/users/SOMEONE/appdata\\local\\temp\\lnk{1}.tmp\x00")
         (top / "sub").mkdir()
-        (top / "sub" / "wide.pdb").write_bytes("C:\\Users\\someone\\AppData\\Local\\Temp\\x".encode("utf-16-le"))
-        (top / "clean.pdb").write_bytes(b"C:\\Users\\someone\\AppData\\Local\\Tmp D:\\build\\dev")
-        (top / "parent.pdb").write_bytes(b"C:\\Users\\someone\\AppData\\Local\\")
-        findings = tool.folder_findings(top, folder)
-        assert findings == ["narrow.pdb: 2 place(s)", "sub/wide.pdb: 1 place(s)"], findings
-        # A folder that starts with a separator keeps it: /tmp is found in /var/tmp/x but not in /usr/atmp.
-        posix = top / "posix"
-        posix.mkdir()
-        (posix / "named.o").write_bytes(b"/var/tmp/x")
-        (posix / "other.o").write_bytes(b"/usr/atmp")
-        findings = tool.folder_findings(posix, pathlib.PurePosixPath("/tmp"))
-        assert findings == ["named.o: 1 place(s)"], findings
+        (top / "sub" / "b.dll").write_bytes("D:\\work\\Someone-files".encode("utf-16-le"))
+        (top / "c.so").write_bytes(b"/home/ab/.cache /srv/runner/_temp/dotnet")
+        (top / "d.so").write_bytes(b"tab/cab /ab_x /abc C:\\Users\\other D:\\srv\\runner")
+        (top / "skipped.zip").write_bytes(b"someone")
+        findings = tool.machine_findings(top, folders, names, ("skipped.zip",))
+        assert findings == [
+            "a.pdb: home folder at 1 place(s), temp folder at 1 place(s), the account name at 1 place(s)",
+            "c.so: runner temp folder at 1 place(s), the account name at 1 place(s)",
+            "sub/b.dll: the account name at 1 place(s)",
+        ], findings
+        assert all("someone" not in line.lower() for line in findings)
+        # A file named after the account is listed without its name.
+        (top / "someone.txt").write_bytes(b"/home/ab")
+        assert "<account>.txt: the account name at 1 place(s)" in tool.machine_findings(top, folders, names)
+
+
+def account_values_read(tool) -> None:
+    # The names come from USERNAME and USER at run time, once each and without blanks; the runner temp folder is a
+    # machine folder in an Actions job only; redact() hides a name in any case.
+    saved = {name: tool.os.environ.get(name) for name in ("USERNAME", "USER", "RUNNER_TEMP")}
+    try:
+        tool.os.environ["USERNAME"] = "Builder"
+        tool.os.environ["USER"] = " Builder "
+        assert tool.account_names() == ["Builder"]
+        tool.os.environ["USER"] = "other"
+        assert tool.account_names() == ["Builder", "other"]
+        tool.os.environ.pop("RUNNER_TEMP", None)
+        assert [label for label, _ in tool.machine_folders()] == ["home folder", "temp folder"]
+        tool.os.environ["RUNNER_TEMP"] = str(pathlib.Path(tempfile.gettempdir()) / "runner_temp")
+        assert tool.machine_folders()[-1] == ("runner temp folder", pathlib.Path(tool.os.environ["RUNNER_TEMP"]))
+        assert tool.redact("A:/Users/BUILDER/x and builder", ["Builder"]) == "A:/Users/<account>/x and <account>"
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                tool.os.environ.pop(name, None)
+            else:
+                tool.os.environ[name] = value
 
 
 def link_temp_in_tree(tool) -> None:
@@ -300,7 +329,9 @@ def main() -> int:
         ("package_editor - a file that names a root is found, past the first batch", path_findings_reported),
         ("package_editor - the dependency sources outside a tree are roots of the path check", dependency_roots_read),
         ("package_editor - the Development tree links with its temporary files in the tree", link_temp_in_tree),
-        ("package_editor - a file that names the temp folder is found in either encoding", folder_named),
+        ("package_editor - a file that names a machine folder or the account is found, never quoted",
+         machine_traces_found),
+        ("package_editor - the account names and the runner temp folder are read at run time", account_values_read),
         ("package_editor - the everyday Development tree is refused unless asked for", everyday_tree_refused),
         ("package_editor - the .tar.gz is rewritten so that no header names an owner", tar_owners_normalized),
     ]
