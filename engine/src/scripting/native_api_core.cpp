@@ -7,6 +7,7 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/containers/small_vector.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
@@ -18,7 +19,9 @@
 #include "conjure/ecs/world.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -89,6 +92,24 @@ namespace {
             }
         }
         return true;
+    }
+
+    // The bytes entry_component_set keeps on the stack for a component's hidden fields (audio_source's three fit;
+    // a larger set spills to the heap).
+    constexpr usize NATIVE_API_CORE_HIDDEN_STASH_BYTES = 32;
+
+    /// <summary>
+    /// True when the component's reflection marks a top-level field hidden (CONJURE_FIELD_HIDDEN): the fields
+    /// entry_component_set keeps from the live component.
+    /// </summary>
+    [[nodiscard]] bool native_api_core_has_hidden_field(const ecs::component_info &info) noexcept {
+        if (info.reflection == nullptr) {
+            return false;
+        }
+        const std::vector<core::reflect::field_info> &fields = info.reflection->fields;
+        return std::any_of(fields.begin(), fields.end(), [](const core::reflect::field_info &field) {
+            return field.attributes.hidden;
+        });
     }
 
     [[nodiscard]] ecs::component_id component_of(uint32_t typeId, const ecs::component_registry &registry) noexcept {
@@ -584,7 +605,33 @@ namespace {
         if (target == nullptr) {
             return 0;
         }
-        std::memcpy(target, data, world.registry().info(id).size);
+        const ecs::component_info &info = world.registry().info(id);
+        if (!native_api_core_has_hidden_field(info)) {
+            std::memcpy(target, data, info.size);
+            return 1;
+        }
+        // The hidden fields are the engine's own runtime state (audio_source's playback request, playing flag and
+        // voice handle): a script writes a value it read or built from defaults, so the live ones are kept, or
+        // the audio sync would start a second voice and orphan the first (code sweep F160). They are stashed,
+        // the whole value is written, and they are put back; the stash lives on the stack, so a write every
+        // frame (an AudioSource volume fade) allocates nothing.
+        std::byte *live = static_cast<std::byte *>(target);
+        core::small_vector<std::byte, NATIVE_API_CORE_HIDDEN_STASH_BYTES> stash = {};
+        for (const core::reflect::field_info &field : info.reflection->fields) {
+            if (field.attributes.hidden) {
+                for (usize offset = 0; offset < field.size; ++offset) {
+                    stash.push_back(live[field.offset + offset]);
+                }
+            }
+        }
+        std::memcpy(target, data, info.size);
+        usize stashed = 0;
+        for (const core::reflect::field_info &field : info.reflection->fields) {
+            if (field.attributes.hidden) {
+                std::memcpy(live + field.offset, stash.data() + stashed, field.size);
+                stashed += field.size;
+            }
+        }
         return 1;
     }
 

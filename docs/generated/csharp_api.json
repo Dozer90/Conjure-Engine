@@ -2198,7 +2198,7 @@
         "T:Conjure.IComponent"
       ],
       "doc": {
-        "summary": "An audio source: the Clip it plays and how (volume, pitch, looping, spatial sound and its distance attenuation).\nPlaybackRequest, IsPlaying and Handle are runtime fields: write PlaybackRequest through AudioSource, read IsPlaying\n(one frame old), leave Handle alone."
+        "summary": "An audio source: the Clip it plays and how (volume, pitch, looping, spatial sound and its distance attenuation).\nPlaybackRequest, IsPlaying and Handle are runtime fields: write PlaybackRequest through AudioSource, read IsPlaying\n(one frame old), leave Handle alone. Entity.SetComponent (and AudioSource.Data) keeps their live values, so\nwriting the other fields never restarts or orphans the playing voice."
       },
       "members": [
         {
@@ -7917,7 +7917,7 @@
             "public void SetComponent<T>(\n    in T value)\n    where T : unmanaged"
           ],
           "doc": {
-            "summary": "Overwrites the component with 'value' (its AssetRef fields bound first). Throws EntityNotAliveException\nfor a dead entity and InvalidOperationException when the entity lacks it. On an entity Create reserved in\nthe current ComponentQuery scope it never throws: the write is recorded and applied in call order when the\nscope closes, after the AddComponent calls before it, and skipped with a DEBUG count when no AddComponent of\nT is left on the entity at the scope end (none was made, or a later RemoveComponent took it)."
+            "summary": "Overwrites the component with 'value' (its AssetRef fields bound first). Throws EntityNotAliveException\nfor a dead entity and InvalidOperationException when the entity lacks it. On an entity Create reserved in\nthe current ComponentQuery scope it never throws: the write is recorded and applied in call order when the\nscope closes, after the AddComponent calls before it, and skipped with a DEBUG count when no AddComponent of\nT is left on the entity at the scope end (none was made, or a later RemoveComponent took it). On a live\nentity, fields the engine keeps for itself (AudioSourceData's PlaybackRequest, IsPlaying and Handle) keep\ntheir live values."
           }
         },
         {

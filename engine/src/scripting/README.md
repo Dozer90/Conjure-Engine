@@ -225,6 +225,10 @@ the requested ids is `INVALID_ARGUMENT` (`NOT_SUPPORTED` through the table).
   `begin_query_scope` reuses that state.
 - `mQueryScopes` and `mFreeQueryScopes` are reserved once in the constructor (`QUERY_SCOPE_RESERVE` = 4, the
   nesting depth scripts realistically reach); `erase` never releases capacity.
+- `component_set` (code sweep F160) keeps every field the reflection marks hidden (`CONJURE_FIELD_HIDDEN`,
+  today `audio_source`'s playback request, playing flag and voice handle) from the live component and writes
+  the rest: a script writing back a value it built from defaults no longer starts a second voice. Only a type
+  with a hidden top-level field pays for the merge.
 
 `tests/scripting/test_dod_query.cpp` holds the gates: a null-host case opens and closes a scope 100 times
 after a warm-up under `CONJURE_CHECK_NO_ALLOCATIONS`, a null-host regression nests a scope over 19 chunks

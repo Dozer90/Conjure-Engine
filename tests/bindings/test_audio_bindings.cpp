@@ -122,6 +122,84 @@ TEST_SUITE("bindings/audio_bindings") {
         app->shutdown();
     }
 
+    TEST_CASE("regression - code sweep F160: component_set over a playing source keeps its one voice") {
+        // What C# AudioSource.Data = AudioSourceData.Default with the clip and Loop set does: the written value's
+        // hidden fields (playback request, playing flag, voice handle) are zero, so writing them over the live ones
+        // used to start a second voice and orphan the first.
+        std::unique_ptr<engine::application> app = make_app(headless_config());
+        CONJURE_REQUIRE_OK(app->initialise());
+        REQUIRE(app->context().audio != nullptr);
+        REQUIRE(app->context().scripting != nullptr);
+        conjure_native_api &api = app->context().scripting->native_api();
+        ecs::world &world = *app->context().world;
+
+        std::unique_ptr<assets::memory_asset_source> owned = std::make_unique<assets::memory_asset_source>();
+        const std::vector<std::byte> wav = make_test_wav();
+        const core::result<std::vector<std::byte>> cooked = audio::cook_clip(wav, audio::clip_import_settings{});
+        CONJURE_REQUIRE_OK(cooked);
+        assets::cooked_blob_header header = {};
+        header.type = assets::asset_type_traits<audio::audio_clip>::id();
+        header.typeVersion = 1;
+        header.importerVersion = 1;
+        header.id = test_uuid(3);
+        owned->add(assets::make_cooked_blob(header, {}, cooked.value()), "assets://audio/tone.wav");
+        app->context().assets->add_source(std::move(owned));
+        {
+            const core::result<assets::asset_handle> loaded = app->context().assets->load_blocking(test_uuid(3));
+            CONJURE_REQUIRE_OK(loaded);
+            app->context().assets->pin(test_uuid(3), true);
+        }
+
+        const core::result<ecs::entity> speaker =
+          app->context().scenes->active().create_entity(core::string_id("speaker"));
+        CONJURE_REQUIRE_OK(speaker);
+        audio::audio_source source = {};
+        source.playOnStart = false;
+        source.spatial = false;
+        source.loop = true;
+        source.clip = app->context().assets->bind<audio::audio_clip>(test_uuid(3));
+        CONJURE_REQUIRE_OK(world.add<audio::audio_source>(speaker.value(), source));
+        CHECK(api.audio_play(speaker.value().to_u64()) == 0);
+        CONJURE_REQUIRE_OK(app->step_frame());
+        REQUIRE(app->context().audio->active_voice_count() == 1);
+        const audio::audio_source live = CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_source>(speaker.value()));
+        REQUIRE(live.isPlaying);
+
+        // A pause not yet applied leaves PAUSE in the live request, so keeping the request is told apart from
+        // writing the value's NONE.
+        CHECK(api.audio_pause(speaker.value().to_u64()) == 0);
+        REQUIRE(CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_source>(speaker.value())).playbackRequest
+          == audio::audio_playback_request::PAUSE);
+        audio::audio_source written = live;
+        written.playbackRequest = audio::audio_playback_request::NONE;
+        written.isPlaying = false;
+        written.handle = {};
+        written.volume = 0.5f;
+        const u32 typeId = world.registry().id_of<audio::audio_source>().value;
+        CHECK(api.component_set(speaker.value().to_u64(), typeId, &written) == 1);
+        const audio::audio_source &stored = CONJURE_REQUIRE_NOT_NULL(world.get<audio::audio_source>(speaker.value()));
+        CHECK(stored.volume == 0.5f);                                   // the authored fields are written
+        CHECK(stored.isPlaying);                                        // the engine's own are kept
+        CHECK(stored.handle == live.handle);
+        CHECK(stored.playbackRequest == audio::audio_playback_request::PAUSE);
+        // The resume replaces the waiting pause before any frame, so the voice plays on.
+        CHECK(api.audio_resume(speaker.value().to_u64()) == 0);
+
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app->step_frame());
+        }
+        CHECK(app->context().audio->active_voice_count() == 1);
+        CHECK(api.audio_is_playing(speaker.value().to_u64()) == 1);
+
+        // One voice, so a stop silences the source.
+        CHECK(api.audio_stop(speaker.value().to_u64()) == 0);
+        CONJURE_REQUIRE_OK(app->step_frame());
+        CONJURE_REQUIRE_OK(app->step_frame());
+        CHECK(api.audio_is_playing(speaker.value().to_u64()) == 0);
+        CHECK(app->context().audio->active_voice_count() == 0);
+        app->shutdown();
+    }
+
     TEST_CASE("audio - stop, pause and resume write their requests") {
         audio_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();

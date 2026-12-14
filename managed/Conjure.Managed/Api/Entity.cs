@@ -247,7 +247,9 @@ public readonly partial struct Entity : IEquatable<Entity>
     /// for a dead entity and InvalidOperationException when the entity lacks it. On an entity Create reserved in
     /// the current ComponentQuery scope it never throws: the write is recorded and applied in call order when the
     /// scope closes, after the AddComponent calls before it, and skipped with a DEBUG count when no AddComponent of
-    /// T is left on the entity at the scope end (none was made, or a later RemoveComponent took it).
+    /// T is left on the entity at the scope end (none was made, or a later RemoveComponent took it). On a live
+    /// entity, fields the engine keeps for itself (AudioSourceData's PlaybackRequest, IsPlaying and Handle) keep
+    /// their live values.
     /// </summary>
     public unsafe void SetComponent<T>(in T value) where T : unmanaged
     {

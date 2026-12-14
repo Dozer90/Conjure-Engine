@@ -75,7 +75,8 @@ public struct SourceHandle
 /// <summary>
 /// An audio source: the Clip it plays and how (volume, pitch, looping, spatial sound and its distance attenuation).
 /// PlaybackRequest, IsPlaying and Handle are runtime fields: write PlaybackRequest through AudioSource, read IsPlaying
-/// (one frame old), leave Handle alone.
+/// (one frame old), leave Handle alone. Entity.SetComponent (and AudioSource.Data) keeps their live values, so
+/// writing the other fields never restarts or orphans the playing voice.
 /// </summary>
 [NativeComponent("conjure.audio.audio_source")]
 [StructLayout(LayoutKind.Sequential)]
