@@ -10,12 +10,14 @@
 #include "conjure/editor/log_category.h"
 #include "conjure/editor/protocol/protocol_message.h"
 
+#include "conjure/core/json/value.h"
 #include "conjure/engine/project.h"
 
 #include <format>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace conjure::editor::ui {
@@ -66,6 +68,11 @@ namespace conjure::editor::ui {
               response.result.root()["directory"].as_string("")
             );
             mProgress = 1.0f;
+            // What the export says needs attention (a runtime that was not copied, a game folder that cannot start
+            // as it is), each under the status line.
+            for (const core::json::value warning : response.result.root()["warnings"]) {
+                mWarnings.emplace_back(warning.as_string(""));
+            }
         } else {
             mStatus = std::format("export failed: {} {}", to_string(response.errorCode), response.errorMessage);
             mFailed = true;
@@ -109,6 +116,9 @@ namespace conjure::editor::ui {
         } else if (!mStatus.empty()) {
             support::hint_line(mStatus);
         }
+        for (const std::string &warning : mWarnings) {
+            support::warning_line(warning);
+        }
     }
 
     void export_dialog::start_export(editor_context &context) {
@@ -138,6 +148,7 @@ namespace conjure::editor::ui {
         request.clientId = state->clientId;
         mRunning = true;
         mFailed = false;
+        mWarnings.clear();
         mProgress = 0.0f;
         mStatus = "exporting...";
         mState = state;

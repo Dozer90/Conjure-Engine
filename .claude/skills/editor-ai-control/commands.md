@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `cff7595df14cbfd7`
+- schemaHash: `5d076fb05fc47b26`
 - commands: 123
 
 ## `asset.create_folder`
@@ -1623,12 +1623,14 @@ Flags: `requires_project`, `async`, `not_in_batch`
 Runs the export pipeline into a directory (progress events while it runs); runtimePath names the copied runtime
 executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory
 names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder
-beside it. Relative directories are relative to the project root. publishManaged (default: the project enables
-scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed
-editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds
-scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export fails
-naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the
-prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.
+beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless
+copyRuntime is false). Relative directories are relative to the project root. publishManaged (default: the project
+enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an
+installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and
+builds scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export
+fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor
+the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables
+scripting.
 
 Arguments:
 

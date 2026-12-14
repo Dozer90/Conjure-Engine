@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // The export dialog: the output directory, the project.export command and the progress events it emits. An
 // export is always a Distribution export, so there is no configuration to choose (code sweep F650). Each dialog
@@ -36,6 +37,7 @@ namespace conjure::editor::ui {
             editor_context *mContext = nullptr;         // the context the running export registered with
             std::string mDirectory = "";
             std::string mStatus = "";
+            std::vector<std::string> mWarnings = {};    // the last export's warnings, each drawn under the status
             f32 mProgress = 0.0f;
             bool mRunning = false;
             bool mFailed = false;                       // the last export ended in an error: mStatus says which
@@ -49,7 +51,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The directory field (DIRECTORY_KEY), Export (EXPORT_KEY, disabled while an export runs), the
-            /// progress of the running export and the status of the last one; without a project, a hint alone.
+            /// progress of the running export, and the status of the last one with each of its warnings under it (in
+            /// the warning colour); without a project, a hint alone.
             /// Drawn with the kit alone: nothing without a current kit context.
             /// </summary>
             void draw_contents(editor_context &context, kit::panel_shell &shell) override;

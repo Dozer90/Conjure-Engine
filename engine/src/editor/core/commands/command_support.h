@@ -397,6 +397,49 @@ namespace conjure::editor::support {
     );
 
     /*-----------------------------------------------------------------------*/
+    // The installed editor's player (ticket #101)
+
+    /// <summary>
+    /// What a player folder holds, in the order missing_player_entry() looks for it: the Distribution runtime an
+    /// installed editor carries as player/ (cmake/ConjurePackaging.cmake), which export step 5 copies into a game. The
+    /// runtime executable (engine::export_pipeline::runtime_executable_name()), the conjure_shared library
+    /// (core::dynamic_library::decorate_name()), nethost.dll in an MSVC build with scripting (conjure_shared imports
+    /// it when it loads), the shaders/ folder and the third-party notices (engine::export_pipeline::NOTICES_FILE_NAME).
+    /// A folder's name ends in '/'.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> player_entries();
+
+    /// <summary>
+    /// The first entry of player_entries() that 'directory' lacks, named as player_entries() names it: a file that is
+    /// no regular file, or a folder that is no directory (links followed). Empty when the folder holds them all.
+    /// </summary>
+    [[nodiscard]] std::string missing_player_entry(const std::filesystem::path &directory);
+
+    /// <summary>
+    /// Whether 'directory' holds a player that export step 5 can copy into a game: every entry of player_entries().
+    /// A folder this accepts becomes the default distribution directory, so a game exported from it is expected to
+    /// start.
+    /// </summary>
+    [[nodiscard]] bool holds_player(const std::filesystem::path &directory);
+
+    /// <summary>
+    /// Where an installed editor keeps the player: the player/ folder beside the executable
+    /// (cmake/ConjurePackaging.cmake). A build tree has none.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path player_directory(const editor_context &context);
+
+    /// <summary>
+    /// The folder export step 5 copies the runtime from when a request names none, given the editor's player folder
+    /// 'player' (player_directory()): that folder when holds_player() accepts it, and an empty path when nothing is
+    /// there (a build tree), which exports the pack and project files only. A player folder that is there but lacks
+    /// an entry is a broken install whose games could not start: PATH_NOT_FOUND naming the first missing entry and
+    /// asking for a reinstall.
+    /// </summary>
+    [[nodiscard]] core::result<std::filesystem::path> default_distribution_directory(
+      const std::filesystem::path &player
+    );
+
+    /*-----------------------------------------------------------------------*/
     // Registration
 
     [[nodiscard]] command_descriptor make_command(

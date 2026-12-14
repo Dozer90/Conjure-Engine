@@ -5,9 +5,11 @@
 #include "conjure/editor/log_category.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/hierarchy.h"
@@ -17,6 +19,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <filesystem>
 #include <format>
 #include <initializer_list>
 #include <limits>
@@ -847,6 +851,67 @@ namespace conjure::editor::support {
             }
         }
         return true;
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // The installed editor's player (ticket #101)
+
+    std::vector<std::string> player_entries() {
+        std::vector<std::string> entries = {
+          engine::export_pipeline::runtime_executable_name(),
+          core::dynamic_library::decorate_name("conjure_shared"),
+        };
+        // engine/src/editor/CMakeLists.txt: the MSVC build links the nethost import library into conjure_shared.
+#if defined(CONJURE_PLAYER_LOADS_NETHOST_DLL) && CONJURE_PLAYER_LOADS_NETHOST_DLL
+        entries.emplace_back("nethost.dll");
+#endif
+        entries.emplace_back("shaders/");
+        entries.emplace_back(engine::export_pipeline::NOTICES_FILE_NAME);
+        return entries;
+    }
+
+    std::string missing_player_entry(const std::filesystem::path &directory) {
+        for (const std::string &entry : player_entries()) {
+            std::error_code ignored = {};
+            const bool folder = entry.ends_with('/');
+            const std::size_t length = folder ? entry.size() - 1 : entry.size();
+            const std::string_view name = std::string_view(entry).substr(0, length);
+            const std::filesystem::path path = directory / name;
+            const bool present =
+              folder ? std::filesystem::is_directory(path, ignored) : std::filesystem::is_regular_file(path, ignored);
+            if (!present) {
+                return entry;
+            }
+        }
+        return {};
+    }
+
+    bool holds_player(const std::filesystem::path &directory) {
+        return missing_player_entry(directory).empty();
+    }
+
+    std::filesystem::path player_directory(const editor_context &context) {
+        return context.engine().engine_directory() / "player";
+    }
+
+    core::result<std::filesystem::path> default_distribution_directory(const std::filesystem::path &player) {
+        // symlink_status: a dangling link where player/ should be is a broken install too, not an absent one.
+        std::error_code ignored = {};
+        if (std::filesystem::symlink_status(player, ignored).type() == std::filesystem::file_type::not_found) {
+            return std::filesystem::path();
+        }
+        const std::string missing = missing_player_entry(player);
+        if (missing.empty()) {
+            return player;
+        }
+        const std::u8string folder = player.generic_u8string();
+        return path_not_found(std::format(
+          "the editor's player folder '{}' has no {}, so an exported game could not start: reinstall Conjure, or pass "
+          "distributionDirectory (copyRuntime false exports without the runtime)",
+          std::string(folder.begin(), folder.end()),
+          missing
+        ));
     }
 
     /*===========================================================================*/

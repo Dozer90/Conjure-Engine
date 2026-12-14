@@ -303,6 +303,13 @@ if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting AND NOT CONJURE_TRIM_BUI
     )
 endif()
 
+# The player of an MSVC build with scripting needs nethost.dll beside conjure_shared, which imports it when it loads
+# (engine/src/scripting/CMakeLists.txt links the nethost import library there): an installed editor's player/ folder
+# without it holds no player (support::player_entries(), core/commands/command_support.cpp, ticket #101).
+if(TARGET conjure_scripting_nethost_shared)
+    target_compile_definitions(conjure_editor_core PRIVATE CONJURE_PLAYER_LOADS_NETHOST_DLL=1)
+endif()
+
 # The built-in themes (docs/design/04_editor.md 3.15) are data files in core/themes/, the one copy of their values.
 # At build time core/themes/embed_builtin_themes.cmake turns them into builtin_theme_data.cpp in the build tree
 # (core/builtin_theme_data.h), so editing a theme file rebuilds the embedded copy and nothing can go stale. Midnight

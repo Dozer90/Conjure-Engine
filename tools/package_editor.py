@@ -14,7 +14,8 @@
    tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
    sources they take from elsewhere as roots (code sweep F613: no file may name them), has the unpacked editor create
    a project and export it with no distribution directory (so the export takes player/), and runs the exported game
-   headless for a few frames. The NSIS installer is not run: installing changes the machine's registry.
+   headless for a few frames. Then, with the runtime taken out of player/, the export must fail and name it. The NSIS
+   installer is not run: installing changes the machine's registry.
 
 The version is the project's (CMakeLists.txt) with a pre-release label: --label preview.1 gives 0.1.0-preview.1, and
 --tag v0.1.0-preview.1 takes the label from a release tag after checking that its version is the project's. The
@@ -274,7 +275,7 @@ def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
 def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
     """Unpacks the editor package, checks its layout and that no file in it names one of <roots>, and has the
     unpacked editor create a project, export it with its player and run the exported game headless; then, with the
-    runtime taken out of player/, export again and find nothing of the player copied."""
+    runtime taken out of player/, the export must fail and name it."""
     executable = ".exe" if WINDOWS else ""
     with tempfile.TemporaryDirectory(prefix="conjure_package_smoke_") as scratch:
         work = pathlib.Path(scratch)
@@ -309,17 +310,25 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
         run([str(runtime), "--headless", "--frames", SMOKE_FRAMES], cwd=exported, timeout=PROCESS_TIMEOUT_SECONDS)
         print("smoke test: the unpacked editor exported a game with its player, and the game ran", flush=True)
 
-        # A player/ folder without its runtime is no player: the export copies nothing from it and still succeeds.
-        (top / "player" / f"conjure_runtime{executable}").unlink()
+        # A player/ folder without its runtime is a broken install: the export fails before it writes anything and
+        # names the missing file (support::default_distribution_directory).
+        runtime_name = f"conjure_runtime{executable}"
+        (top / "player" / runtime_name).unlink()
         partial = work / "exported_without_runtime"
-        run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(partial)],
-            timeout=PROCESS_TIMEOUT_SECONDS)
-        shared = "conjure_shared.dll" if WINDOWS else "libconjure_shared.so"
-        copied = [name for name in (f"conjure_runtime{executable}", shared) if (partial / name).exists()]
-        if copied:
-            raise PackagingError(f"the unpacked editor copied {', '.join(copied)} from a player/ folder without the "
-                                 "runtime")
-        print("smoke test: a player/ folder without the runtime is not copied", flush=True)
+        command = [str(editor), *common, "--project", str(game), "--trust-project", "--export", str(partial)]
+        print("+", " ".join(command), flush=True)
+        try:
+            refused = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                     timeout=PROCESS_TIMEOUT_SECONDS, check=False)
+        except subprocess.TimeoutExpired as error:
+            raise PackagingError(f"the export from a player/ folder without {runtime_name} did not finish within "
+                                 f"{PROCESS_TIMEOUT_SECONDS:.0f} seconds") from error
+        if refused.returncode == 0 or f"has no {runtime_name}" not in refused.stderr:
+            raise PackagingError(f"the export from a player/ folder without {runtime_name} exited with "
+                                 f"{refused.returncode} and did not name the missing file: {refused.stderr.strip()}")
+        if (partial / runtime_name).exists() or (partial / "project.json").exists():
+            raise PackagingError(f"the refused export from a player/ folder without {runtime_name} wrote {partial}")
+        print(f"smoke test: an export from a player/ folder without {runtime_name} fails and names it", flush=True)
 
 
 def main() -> int:

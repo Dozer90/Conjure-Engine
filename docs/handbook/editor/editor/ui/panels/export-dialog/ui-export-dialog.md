@@ -57,6 +57,7 @@ class CONJURE_API export_dialog final : public editor_panel
 <tr><td>private</td><td><code class="signature">mRunning</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mState</code></td><td><code class="signature">std::<wbr>shared_<wbr>ptr&lt;<wbr><a href="../export-dialog.html">export_<wbr>state</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">""</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mWarnings</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -70,7 +71,7 @@ class CONJURE_API export_dialog final : public editor_panel
     <a href="../../../editor-context/editor-context.html">editor_context</a> &amp;context,
     <a href="../../../kit/containers/kit-panel-shell.html">kit::panel_shell</a> &amp;shell) <span class="k">override</span>;</code></pre></div>
 
-<p>The directory field (<code>DIRECTORY_KEY</code>), Export (<code>EXPORT_KEY</code>, disabled while an export runs), the progress of the running export and the status of the last one; without a project, a hint alone. Drawn with the kit alone: nothing without a current kit context.</p>
+<p>The directory field (<code>DIRECTORY_KEY</code>), Export (<code>EXPORT_KEY</code>, disabled while an export runs), the progress of the running export, and the status of the last one with each of its warnings under it (in the warning colour); without a project, a hint alone. Drawn with the kit alone: nothing without a current kit context.</p>
 
 #### `failed` {#function-failed}
 

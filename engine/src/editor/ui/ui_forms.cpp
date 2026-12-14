@@ -147,6 +147,13 @@ namespace conjure::editor::ui::support {
         paragraph(text, kit::type_role::BODY, kit::colour_token::MUTED);
     }
 
+    void warning_line(std::string_view text) {
+        if (text.empty()) {
+            return;
+        }
+        paragraph(text, kit::type_role::BODY, kit::colour_token::WARNING);
+    }
+
     kit::edit_result labelled_field(
       std::string_view key,
       std::string_view label,

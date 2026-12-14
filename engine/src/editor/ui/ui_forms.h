@@ -65,6 +65,12 @@ namespace conjure::editor::ui::support {
     void hint_line(std::string_view text);
 
     /// <summary>
+    /// A sentence that says what succeeded but needs attention, wrapped (BODY in WARNING); nothing for an empty
+    /// text.
+    /// </summary>
+    void warning_line(std::string_view text);
+
+    /// <summary>
     /// A text field across the width left on the line (field_height::REGULAR) under its label (BODY in MUTED): what
     /// the dialogs, the start screen and the Export dialog ask for. 'role' is the field's text role (MONO for paths).
     /// The field is keyed 'key' (its ImGui id is kit::field_id(key)) and reports what kit::text_field reports; 'value'

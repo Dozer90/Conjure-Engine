@@ -136,6 +136,36 @@ TEST_SUITE("editor/ui/panels/export_dialog") {
         CHECK_FALSE(dialog.failed());
     }
 
+    TEST_CASE("regression - #101 the export dialog shows the export's warnings under its status") {
+        // An export that copied no runtime showed only "exported N assets", so nothing said why the game folder
+        // could not start. A build tree has no player/ beside the editor: the export copies no runtime and warns.
+        editor_test::headless_editor editor(exporting_editor());
+        (void) editor.ok("scene.save");
+        export_dialog dialog = {};
+        dialog.set_directory((editor.project_directory() / "warned_export").generic_string());
+        dialog.start_export(editor.context());
+        finish_export(editor, dialog);
+        REQUIRE_FALSE(dialog.is_running());
+        REQUIRE_FALSE(dialog.failed());
+        dialog.set_open(true);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_dialog(editor, dialog, scope);
+        draw_dialog(editor, dialog, scope);
+        const kit::record_item *status = find_text(kit::widget_kind::LABEL, dialog.status());
+        REQUIRE(status != nullptr);
+        const kit::record_item *warning = nullptr;
+        for (const kit::record_item &item : record().items()) {
+            if (item.kind == kit::widget_kind::LABEL && item.text == kit::colour_token::WARNING) {
+                warning = &item;
+                break;
+            }
+        }
+        REQUIRE(warning != nullptr);
+        CHECK(record().text_of(*warning).starts_with("no distribution directory given and no player in"));
+        CHECK(warning->bounds.min.y > status->bounds.max.y);
+    }
+
     TEST_CASE("regression - an export dialog destroyed before its update releases its event client and response sink") {
         editor_test::headless_editor editor(exporting_editor());
         (void) editor.create_entity("exported");

@@ -7,13 +7,16 @@
 
 #include "editor/core/commands/command_support.h"
 
+#include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/reflection_path.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -21,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -52,6 +56,29 @@ namespace {
         core::result<core::json::document> parsed = core::json::document::parse(text);
         REQUIRE(parsed.has_value());
         return std::move(parsed).value();
+    }
+
+    /// <summary>
+    /// The path of a player_entries() entry inside 'player' (a folder's entry ends in '/').
+    /// </summary>
+    std::filesystem::path player_path(const std::filesystem::path &player, std::string_view entry) {
+        return player / entry.substr(0, entry.size() - (entry.ends_with('/') ? 1 : 0));
+    }
+
+    /// <summary>
+    /// A complete player in the folder 'name' of 'directory', as the installed editor carries it: every entry of
+    /// player_entries(), each file one byte long and shaders/ empty. Returns its path.
+    /// </summary>
+    std::filesystem::path make_player(const testing::temp_directory &directory, std::string_view name) {
+        const std::filesystem::path player = directory.file(name);
+        for (const std::string &entry : player_entries()) {
+            if (entry.ends_with('/')) {
+                std::filesystem::create_directories(player_path(player, entry));
+            } else {
+                CONJURE_REQUIRE_OK(directory.write_text(std::format("{}/{}", name, entry), "x"));
+            }
+        }
+        return player;
     }
 }
 
@@ -373,6 +400,93 @@ TEST_SUITE("editor/command_support") {
         } else {
             CHECK(rooted == std::filesystem::path("/rooted/x"));
         }
+    }
+
+    TEST_CASE("regression - #101 player_entries names the runtime, its library, shaders/ and the notices") {
+        const std::vector<std::string> entries = player_entries();
+        const auto contains = [&entries](std::string_view entry) {
+            return std::find(entries.begin(), entries.end(), entry) != entries.end();
+        };
+        CHECK(contains(engine::export_pipeline::runtime_executable_name()));
+        CHECK(contains(core::dynamic_library::decorate_name("conjure_shared")));
+        CHECK(contains("shaders/"));
+        CHECK(contains(engine::export_pipeline::NOTICES_FILE_NAME));
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        // conjure_shared of a Windows build with scripting imports nethost.dll when it loads.
+        CHECK(contains("nethost.dll") == (CONJURE_PLATFORM_WINDOWS == 1));
+#endif
+    }
+
+    TEST_CASE("regression - #101 a complete player folder is the default distribution directory") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path player = make_player(directory, "player");
+        CHECK(missing_player_entry(player).empty());
+        CHECK(holds_player(player));
+        const core::result<std::filesystem::path> chosen = default_distribution_directory(player);
+        REQUIRE(chosen.has_value());
+        CHECK(chosen.value() == player);
+    }
+
+    TEST_CASE("regression - #101 a player folder without any one of its entries is refused, and the export names it") {
+        // An incomplete install exported silently without the runtime, and nothing said why the game could not start.
+        for (const std::string &entry : player_entries()) {
+            CAPTURE(entry);
+            const testing::temp_directory directory = {};
+            const std::filesystem::path player = make_player(directory, "player");
+            std::filesystem::remove_all(player_path(player, entry));
+            CHECK(missing_player_entry(player) == entry);
+            CHECK_FALSE(holds_player(player));
+            const core::result<std::filesystem::path> chosen = default_distribution_directory(player);
+            CONJURE_CHECK_ERROR(chosen, protocol_error_code::PATH_NOT_FOUND);
+            if (!chosen.has_value()) {
+                CHECK(chosen.get_error().message().find(std::format("has no {}", entry)) != std::string::npos);
+                CHECK(chosen.get_error().message().find("reinstall Conjure") != std::string::npos);
+            }
+        }
+    }
+
+    TEST_CASE("regression - #101 a player folder whose shaders/ is a file, or that is a file itself, is refused") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path player = make_player(directory, "player");
+        std::filesystem::remove_all(player / "shaders");
+        CONJURE_REQUIRE_OK(directory.write_text("player/shaders", "not a folder"));
+        CHECK(missing_player_entry(player) == "shaders/");
+        CHECK_FALSE(holds_player(player));
+        CONJURE_CHECK_ERROR(default_distribution_directory(player), protocol_error_code::PATH_NOT_FOUND);
+
+        CONJURE_REQUIRE_OK(directory.write_text("player_file", "not a folder"));
+        const std::filesystem::path file = directory.file("player_file");
+        CHECK(missing_player_entry(file) == engine::export_pipeline::runtime_executable_name());
+        CONJURE_CHECK_ERROR(default_distribution_directory(file), protocol_error_code::PATH_NOT_FOUND);
+    }
+
+    TEST_CASE("regression - #101 without a player folder the export has no default distribution directory") {
+        // A build tree: the export copies no runtime and says so in a warning (commands_project.cpp).
+        const testing::temp_directory directory = {};
+        const core::result<std::filesystem::path> chosen = default_distribution_directory(directory.file("player"));
+        REQUIRE(chosen.has_value());
+        CHECK(chosen.value().empty());
+    }
+
+    TEST_CASE("regression - #101 a player folder reached through a symbolic link is accepted") {
+        const testing::temp_directory directory = {};
+        const std::filesystem::path player = make_player(directory, "installed_player");
+        const std::filesystem::path link = directory.file("player");
+        std::error_code linkError = {};
+        std::filesystem::create_directory_symlink(player, link, linkError);
+        if (linkError) {
+            // Windows creates symbolic links only for administrators or in developer mode; every POSIX account can,
+            // so there the case must run (as test_mount_table.cpp's case of a linked project folder).
+            if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+                FAIL("cannot create a directory link: " << linkError.message());
+            }
+            MESSAGE("this account cannot create a symbolic link (" << linkError.message() << "): the case did not run");
+            return;
+        }
+        CHECK(holds_player(link));
+        const core::result<std::filesystem::path> chosen = default_distribution_directory(link);
+        REQUIRE(chosen.has_value());
+        CHECK(chosen.value() == link);
     }
 
     TEST_CASE("project_relative_path - without a project a relative path stays as given") {
