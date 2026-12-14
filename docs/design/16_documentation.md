@@ -17,6 +17,7 @@ Status: **binding**. The page shapes and author workflow are specified by
 | D8 | Examples are complete, under 30 lines, follow the code style, and are drawn from real tests. Review checks compilation and semantic completeness; the Markdown tools do not compile snippets. C++ examples appear only in Learn the Source; Create's examples are C# and editor steps (amended 2026-12-11). |
 | D9 | `tools/check_docs.py` checks local links and anchors, the boundaries between the sets, alert syntax, unfinished markers, the Create rule (a Create page holds no C++ code block, `conjure::` or other C++ scope name, `#include`, C++ header or source file name, or engine source path) and scoped module-page coverage. It has no badge or page-length requirement. Amended 2026-12-11: the check that every header be named in `docs/api/` went with D5; it also scans every `///` comment of the shipped C# SDK against the publication policy and for the work around the code (ticket numbers, commit hashes, work-lane labels, "the owner", `build/` paths), fails a published comment that names the engine's layout (a "Mirror of" note, a byte size in parentheses, a dotted engine name outside quotes), and fails a type or member of the C# API reference without a summary that the shrinking undocumented list does not name (section 4). |
 | D10 | Documentation is reviewed with its owning code (since 2026-12-08, in the docs lane's own changes: section 5). Create speaks to game makers in the terms of the editor and C#; a C++ guide introduces the simple facade before lower-level details; the rest of the handbook explains internals precisely (amended 2026-12-11). British spelling and the skill's review rules apply. |
+| D11 | **Create pages show the real editor** (decided 2026-12-11 and 2026-12-15). Pictures are Windows' own capture of the normal editor window, never an engine render: no engine code exists for documentation (AGENTS.md rule 12), so `tools/docs_screenshots.py` drives the editor through its protocol and the real pointer. Every picture is one editor state, a 1920x1080 window at 100 % UI scale in the Midnight theme with a fresh user configuration, and the status bar is shown as it is. A page marks each picture with a `screenshot` marker and keeps a command file that takes it; scene-dependent values live in the file's `vars`, because the first pictures, taken in a sample project, are drafts for measuring, and the published ones come from a real scene once the engine is ready. Pictures are lossless JPEG XL, the engine's image standard, and the site serves each with a PNG copy. A run moves the maintainer's real pointer, so it starts only when the maintainer says, and the maintainer reviews every new or changed picture before it is committed. | Pictures of the editor the reader will use are worth more than mockups, and taking them from outside the engine keeps documentation code out of the product. One fixed state makes a picture comparable from run to run, so an unchanged picture is never rewritten. |
 
 ## 2. Layout
 
@@ -63,7 +64,7 @@ so it does not imply an extra `conjure/` component in implementation paths. Engi
 
 | Page type | Reusable template | Shape |
 |---|---|---|
-| Create page | None yet: a chapter with purpose and body regions | Trail from the Create home page (above the title), title, purpose, body. Create's own templates arrive with its screenshot tools. |
+| Create page | None yet: a chapter with purpose and body regions | Trail from the Create home page (above the title), title, purpose, body. Each picture is a `screenshot` marker with the picture's link below it (D11, section 4). |
 | C# API reference | None: `tools/docs_csharp.py` renders every page | Home page: purpose and a namespace table. Namespace page: purpose and one table per kind of type. Type page: trail (Create home, the reference, the namespace, enclosing types) above the title, metadata (Type, Namespace, Assembly, Declared in, Inheritance, Implements), summary, Syntax, remarks, notes, Nested Types, then Members (an enumeration) or Constructors, Fields, Properties, Events, Methods and Operators, and Derived Types or Implemented By. Authored text lives only in the `purpose` and `notes` regions. |
 | C++ guide | `tools/docs_templates/guide.md` | Trail (scope, module, the module's guide index) above the title, title, metadata (Name, Module, `#include`, Overview), purpose, Syntax, At a glance, Variables and Properties, Functions, See also. A module's `guides/index.md` is a chapter. |
 | Handbook scope | `tools/docs_templates/handbook-scope.md` | Title, purpose, module table. |
@@ -111,6 +112,25 @@ and mail links are external references and are not crawled. Directory breadcrumb
 the site turns them into explicit page links before rendering. Missing anchors and unrecognised internal site
 links fail strict builds. Design records remain outside navigation and are listed informationally.
 
+**Screenshots** (D11). `tools/docs_screenshots.py` takes the Create pages' pictures. A marker
+`<!-- screenshot: <page>/<id>: <what it shows>; <editor state> -->` stands where each picture goes, and
+`docs/api/images/<page>/commands.json` takes it: an optional project to copy into the run root, `vars`, and the
+requests, which are protocol requests, shots (an optional crop and ignored rectangles in window pixels, frames to
+wait, the pointer shown or not) and input (click, move, drag, text, key). The tool starts the editor in a window,
+replays the file over `--ai-stdio`, moves the real pointer for input, and captures the window with Windows' own
+capture (`tools/docs_window.py`). A run stops at its next step when anyone else uses the mouse or keyboard or another
+window takes the front, and it refuses a run root, an editor folder or a log that would put the user's name in a
+picture. A picture is written as lossless JPEG XL with libjxl's `cjxl` beside the command file, only when it
+differs from the committed one beyond a small tolerance. `--markers` checks markers against command files without an
+editor, on any OS. The page shows the picture as `![...](images/<page>/<id>.jxl)` below its marker.
+
+`tools/docs_pictures.py`, a MkDocs hook registered after `tools/docs_site.py`, rewrites each `.jxl` image into a
+`<picture>` with a PNG copy that `djxl` decodes, and leaves the command files out of the site. libjxl's tools are
+built once outside the engine and found through `CONJURE_JXL_TOOLS`. A build whose pages show `.jxl` pictures fails
+without `djxl`; a build for the live site sets `CONJURE_DOCS_DEPLOY=1` and stops when `djxl` is missing or a
+conversion fails; CI's documentation job, which has no `djxl` and publishes nothing, builds with
+`CONJURE_DOCS_CHECK_ONLY=1` and keeps the plain pictures.
+
 GitHub alerts render with the configured admonitions plugin. Mermaid fences render as diagrams through the
 Material/SuperFences integration. Images and ordinary blockquotes use standard Markdown.
 
@@ -157,3 +177,9 @@ clickable code signatures, all alert kinds, Mermaid, flat output paths, link rew
 also checks that every file under `docs/assets/` is Conjure's own (`brand/`, `diagrams/`, `editor_mockup/` and the
 named files of section 2) or a vendored file whose notice and licence are registered.
 The documentation CI step runs these rendering tests after installing requirements, then builds the full site.
+
+`tools/tests/test_docs_screenshots.py`, `tools/tests/test_docs_window.py` and `tools/tests/test_docs_pictures.py`
+test the screenshot tool, the window capture and input layer, and the picture hook with the standard library alone:
+markers and command files, variables, the run root's rules, the input guard, the PPM, PAM and PNG files, and the
+`<picture>` rewrite. Stand-ins replace the editor, Windows' capture, `user32`, `kernel32` and `djxl`, so no test
+starts the editor or moves the pointer. The documentation CI step runs all three.

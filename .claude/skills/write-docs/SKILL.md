@@ -198,6 +198,62 @@ definitions. Forward declarations do not get pages. Editor-library headers belon
   the trail from the Create home page that `regenerate` writes. Page templates for Create come later. The
   generated C# API reference is the last section of the set (next section).
 
+## Screenshots on Create pages
+
+The editor pictures on Create pages are taken by `tools/docs_screenshots.py` (its docstring is the full reference),
+never by engine code: AGENTS.md rule 12 keeps screenshot code out of the engine, so the tool drives the editor through
+its protocol and the real pointer, and captures the window with Windows' own capture (`tools/docs_window.py`). Every
+picture is the same editor: a 1920x1080 window, 100 % UI scale, the Midnight theme, a fresh user configuration and,
+with a project, the default layout.
+
+1. **Mark each picture** where it goes, on a line of its own:
+   `<!-- screenshot: <page>/<id>: <what it shows>; <editor state> -->`. `<page>` is the page's path under `docs/api`
+   without `.md`, and `<id>` is lower-case words joined by hyphens. The state says what a reader would need to get
+   the same picture: the project and scene, the selection, playing or editing, the theme and the scale.
+2. **Write the page's command file**, `docs/api/images/<page>/commands.json`: `{"project"?, "vars"?, "requests"}`.
+   - `project` is a project folder of the repository, copied into the run root; without it the editor starts on
+     its start screen. `${work}` is the run root, where a page's `project.create` makes its project, which the tool
+     then opens.
+   - `requests` are protocol requests (`{"id", "cmd", "args"}`) with shots and input among them. A shot is
+     `{"shot": "<id>", "crop"?, "ignore"?, "waitFrames"?, "cursor"?}`: `crop` and `ignore` are `[x, y, width,
+     height]` rectangles in window pixels, measured on a whole-window picture, since the editor cannot say where a
+     panel is.
+   - What the protocol cannot do is input: `{"click": [x, y], "button"?}`, `{"move": [x, y]}`,
+     `{"drag": [[x, y], [x, y]]}`, `{"text": "..."}` and `{"key": "enter"}`. Clicks, moves and drags move the real
+     pointer. No modifier keys.
+   - Put everything that depends on the scene (the project, entity names, Hierarchy or Assets row positions) in
+     `vars` and use it as `${name}`, so another scene changes the vars and not every shot.
+   - The tool refuses `view.screenshot`, `editor.quit`, `project.trust` and `project.open` in a command file.
+3. **Write input the way a person moves.**
+   - Rest the pointer on a target before clicking it: a `move` to the same point first. ImGui lets a tab take a press
+     only when, on the frame before, the pointer was over that tab or over nothing, so a click that jumps straight
+     from one tab to another is lost.
+   - A right-click menu opens with its top-left at the pointer.
+   - Clear a text field by clicking to the right of its text, then sending backspaces: End does not move the caret.
+   - Close a floating panel with the control that opened it (the Window menu item toggles its panel), not Escape.
+4. **Check the markers and command files** on any OS; this starts no editor:
+   `python tools/docs_screenshots.py --markers [PAGE ...]`. On a page with a command file, every shot must have a
+   marker and every marker a shot, and a picture that no shot takes any more must be deleted. A page without a
+   command file is not matched yet.
+5. **Take the pictures** only when the maintainer says when. A run moves the real pointer, so nobody may touch the
+   mouse or keyboard while it goes; the run stops at its next step when anyone does, or when another window comes to
+   the front. Taking runs on Windows on a logged-in desktop and needs:
+   - an editor copied to a folder whose path holds no user name, passed as `--editor` (the Console shows the
+     editor's own folder);
+   - libjxl's `cjxl` and `djxl`, in the folder `--jxl-tools` or `CONJURE_JXL_TOOLS` names (built once outside the
+     engine; the docstring says how);
+   - a run root whose path holds no user name (`--run-root`).
+
+   A picture is written as lossless JPEG XL, `docs/api/images/<page>/<id>.jxl`, only when it changed, and the tool
+   lists what is new or changed.
+6. **Have the maintainer review** every new or changed picture before it is committed. Look at each one yourself
+   first, against its marker.
+7. **Show the picture**: put `![<what it shows>](images/<page>/<id>.jxl)` on the line below its marker, and keep the
+   marker. The site build (`tools/docs_pictures.py`, a MkDocs hook) serves each `.jxl` picture with a PNG copy that
+   `djxl` decodes, so a local build of a page with pictures needs `CONJURE_JXL_TOOLS`, and a build for the live
+   site sets `CONJURE_DOCS_DEPLOY=1` as well. CI's documentation job builds with `CONJURE_DOCS_CHECK_ONLY=1`,
+   without the copies.
+
 ## The C# API reference
 
 The reference documents every type a script can use: the public types of the `Conjure`, `Conjure.Components` and

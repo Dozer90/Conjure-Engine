@@ -222,6 +222,29 @@ The tool suites and generated-content check run
 with only the standard library. Rendering tests in `tools/tests/test_docs_site.py` run using the documentation
 environment after its dependencies are installed, both locally and in the documentation CI step.
 
+### Screenshots of the editor
+
+The pictures on Create with Conjure pages are captures of the real editor window, taken by
+`tools/docs_screenshots.py`; its docstring documents the markers, the command files and how to run it. A page marks
+each picture with `<!-- screenshot: <page>/<id>: <what it shows>; <editor state> -->`, keeps the command file that
+takes it in `docs/api/images/<page>/commands.json`, and shows the lossless JPEG XL picture below the marker as
+`![...](images/<page>/<id>.jxl)`. Check markers against command files on any OS, without an editor:
+
+```bash
+python tools/docs_screenshots.py --markers
+```
+
+Taking pictures runs on Windows only and moves the real pointer, so nobody may use the mouse or keyboard while a run
+goes. It needs libjxl's `cjxl` and `djxl`, built once outside the engine, in the folder `--jxl-tools` or the
+environment variable `CONJURE_JXL_TOOLS` names.
+
+The site build serves every `.jxl` picture with a PNG copy, which `tools/docs_pictures.py` decodes with `djxl`. Once a
+page shows a picture, `python tools/docs.py build` needs `CONJURE_JXL_TOOLS` too. The documentation CI step has no
+`djxl` and builds with `CONJURE_DOCS_CHECK_ONLY=1`, which keeps the plain pictures; a build for the live site sets
+`CONJURE_DOCS_DEPLOY=1`, which stops when `djxl` is missing or a conversion fails. The CI step also runs
+`tools/tests/test_docs_screenshots.py`, `tools/tests/test_docs_window.py` and `tools/tests/test_docs_pictures.py`,
+which use only the standard library.
+
 <a id="5-the-site"></a>
 
 ## The site
