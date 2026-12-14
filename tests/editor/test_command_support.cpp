@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/approx.h"
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/temp_directory.h"
 
 #include "editor_test_support.h"
@@ -24,7 +25,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -468,21 +468,13 @@ TEST_SUITE("editor/command_support") {
         CHECK(chosen.value().empty());
     }
 
-    TEST_CASE("regression - #101 a player folder reached through a symbolic link is accepted") {
+    TEST_CASE("regression - #101 a player folder reached through a link is accepted") {
         const testing::temp_directory directory = {};
         const std::filesystem::path player = make_player(directory, "installed_player");
         const std::filesystem::path link = directory.file("player");
-        std::error_code linkError = {};
-        std::filesystem::create_directory_symlink(player, link, linkError);
-        if (linkError) {
-            // Windows creates symbolic links only for administrators or in developer mode; every POSIX account can,
-            // so there the case must run (as test_mount_table.cpp's case of a linked project folder).
-            if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
-                FAIL("cannot create a directory link: " << linkError.message());
-            }
-            MESSAGE("this account cannot create a symbolic link (" << linkError.message() << "): the case did not run");
-            return;
-        }
+        // A junction on Windows, which any account can make, a symbolic link elsewhere: the case runs everywhere.
+        const std::string linkFailure = testing::link_folder(player, link);
+        REQUIRE_MESSAGE(linkFailure.empty(), "cannot link a folder: " << linkFailure);
         CHECK(holds_player(link));
         const core::result<std::filesystem::path> chosen = default_distribution_directory(link);
         REQUIRE(chosen.has_value());

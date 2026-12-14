@@ -18,6 +18,7 @@ conjure_add_test_module(support
         test_assert_capture.cpp
         test_child_process.cpp
         test_doctest.cpp
+        test_folder_link.cpp
         test_log_capture.cpp
         test_memory_guard.cpp
         test_temp_directory.cpp

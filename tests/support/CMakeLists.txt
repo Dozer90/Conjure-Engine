@@ -17,6 +17,7 @@ set(CONJURE_TEST_SUPPORT_HEADERS
     include/conjure/testing/assert_capture.h
     include/conjure/testing/child_process.h
     include/conjure/testing/doctest.h
+    include/conjure/testing/folder_link.h
     include/conjure/testing/log_capture.h
     include/conjure/testing/memory_guard.h
     include/conjure/testing/temp_directory.h
@@ -30,6 +31,7 @@ set(CONJURE_TEST_SUPPORT_SOURCES
     src/approx.cpp
     src/assert_capture.cpp
     src/child_process.cpp
+    src/folder_link.cpp
     src/log_capture.cpp
     src/memory_guard.cpp
     src/temp_directory.cpp

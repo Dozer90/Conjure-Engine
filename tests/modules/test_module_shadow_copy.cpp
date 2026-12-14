@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 
 #include "conjure/testing/child_process.h"
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 #include "shared_fixtures.h"
@@ -176,34 +177,6 @@ namespace {
             ++constructions;
         }
         return constructions;
-    }
-
-    // Links 'link' to the folder 'target' the way a user or a tool might: a junction on Windows, which needs no
-    // privilege (std::filesystem cannot make one, so cmd's mklink /J does), a symbolic link elsewhere. Returns
-    // why the link could not be made, or an empty string.
-    std::string link_folder(const std::filesystem::path &target, const std::filesystem::path &link) {
-        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
-            process_desc desc = {};
-            desc.executable = "cmd";
-            desc.arguments = {
-                "/c",
-                "mklink",
-                "/J",
-                std::filesystem::path(link).make_preferred().string(),
-                std::filesystem::path(target).make_preferred().string(),
-            };
-            desc.mergeStderr = true;
-            desc.timeoutSeconds = 30.0;
-            const result<process_result> made = process::run(desc);
-            if (!made.has_value()) {
-                return made.get_error().message();
-            }
-            return made->exitCode == 0 ? std::string() : made->standardOutput;
-        } else {
-            std::error_code failure = {};
-            std::filesystem::create_directory_symlink(target, link, failure);
-            return failure ? failure.message() : std::string();
-        }
     }
 
     bool is_absent(const std::filesystem::path &path) {
@@ -504,7 +477,7 @@ TEST_SUITE("modules/module_shadow_copy") {
             CONJURE_REQUIRE_OK(outside.write_text("target/module_alpha/1/stale.txt", "outside the cache"));
             CONJURE_REQUIRE_OK(outside.write_text(std::format("target/{}", LOCK_FILE_NAME), ""));
             const std::filesystem::path link = cache.path() / std::format("p{}-0000000a", FOREIGN_PID);
-            const std::string linkFailure = link_folder(outside.path() / "target", link);
+            const std::string linkFailure = conjure::testing::link_folder(outside.path() / "target", link);
             if (!linkFailure.empty()) {
                 MESSAGE("cannot link a folder here (" << linkFailure << "): the subcase did not run");
                 return;
