@@ -11,6 +11,10 @@
 ;
 ; Command line: /S silent, /AllUsers or /CurrentUser (silent default: /CurrentUser), /D=<folder> last. The
 ; uninstaller takes /S and /AllUsers.
+;
+; An earlier install is removed first, by its own uninstaller, and only the one at the folder this installer recorded
+; for the chosen mode (HKLM or HKCU "Software\Conjure" InstallDirectory): an Uninstall.exe that merely lies in the
+; chosen folder is never run.
 
 Unicode true
 ManifestDPIAware true
@@ -31,6 +35,10 @@ RequestExecutionLevel user
 
 Name "@CPACK_NSIS_PACKAGE_NAME@"
 OutFile "@CPACK_TOPLEVEL_DIRECTORY@/@CPACK_OUTPUT_FILE_NAME@"
+; The default folder of "Only for me"; .onInit picks the mode's own. Its last part is what the directory page's Browse
+; appends to the folder chosen, so Conjure gets a folder of its own there.
+!define DEFAULT_INSTALL_DIR "$LOCALAPPDATA\Programs\${APP_FOLDER}"
+InstallDir "${DEFAULT_INSTALL_DIR}"
 SetCompressor @CPACK_NSIS_COMPRESSOR@
 BrandingText "${APP_NAME} ${APP_VERSION}"
 ShowInstDetails show
@@ -109,6 +117,13 @@ Function .onInit
         Abort
     ${EndIf}
     SetRegView 64
+    ; /D= replaces InstallDir in $INSTDIR before .onInit runs; only without it does the mode pick the folder. Compared
+    ; before a mode is selected: for everyone, $LOCALAPPDATA names another folder.
+    ${If} $INSTDIR == "${DEFAULT_INSTALL_DIR}"
+        StrCpy $InstallDirectoryGiven "0"
+    ${Else}
+        StrCpy $InstallDirectoryGiven "1"
+    ${EndIf}
 
     ${GetParameters} $R0
     StrCpy $InstallModeGiven "0"
@@ -137,13 +152,7 @@ Function .onInit
             !insertmacro SELECT_INSTALL_MODE "CurrentUser"
         ${EndIf}
     ${EndIf}
-    ; /D= sets $INSTDIR before .onInit runs; only without it does the mode pick the folder.
-    ${If} $INSTDIR == ""
-        StrCpy $InstallDirectoryGiven "0"
-        Call DefaultInstallDirectory
-    ${Else}
-        StrCpy $InstallDirectoryGiven "1"
-    ${EndIf}
+    Call DefaultInstallDirectory
 FunctionEnd
 
 Function InstallModeShow
@@ -249,11 +258,20 @@ FunctionEnd
 
 Section "Conjure" SectionConjure
     SectionIn RO
-    ; An earlier install in this folder is removed first, so files a newer version no longer ships do not stay.
-    ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
-        DetailPrint "Removing the earlier install in $INSTDIR..."
-        ExecWait '"$INSTDIR\${UNINSTALLER}" /S _?=$INSTDIR'
-        Delete "$INSTDIR\${UNINSTALLER}"
+    ; The earlier install of this mode is removed first, so files a newer version no longer ships do not stay: from
+    ; the folder recorded in the registry (SHCTX: HKLM for everyone, HKCU for one account), by its own uninstaller in
+    ; the same mode. _?= keeps the uninstaller in place, so it can be waited for and then deleted.
+    ReadRegStr $1 SHCTX "${SETTINGS_KEY}" "InstallDirectory"
+    ${If} $1 != ""
+    ${AndIf} ${FileExists} "$1\${UNINSTALLER}"
+        DetailPrint "Removing the earlier install in $1..."
+        ${If} $InstallMode == "AllUsers"
+            ExecWait '"$1\${UNINSTALLER}" /S /AllUsers _?=$1'
+        ${Else}
+            ExecWait '"$1\${UNINSTALLER}" /S _?=$1'
+        ${EndIf}
+        Delete "$1\${UNINSTALLER}"
+        RMDir "$1"
     ${EndIf}
 
     SetOutPath "$INSTDIR"
@@ -305,12 +323,19 @@ Function un.onInit
     ${If} $R2 == "Admin"
         Return
     ${EndIf}
-    ; An install for everyone is removed with administrator rights: this copy starts again with them.
+    ; An install for everyone is removed with administrator rights: this copy starts again with them, silent when it
+    ; was. It removed nothing itself, so it ends with error level 2 (NSIS: aborted), and a caller that waits for it
+    ; does not read the removal as done.
     ClearErrors
-    ExecShell "runas" "$EXEPATH" "/AllUsers _?=$INSTDIR"
+    ${If} ${Silent}
+        ExecShell "runas" "$EXEPATH" "/S /AllUsers _?=$INSTDIR"
+    ${Else}
+        ExecShell "runas" "$EXEPATH" "/AllUsers _?=$INSTDIR"
+    ${EndIf}
     ${If} ${Errors}
         MessageBox MB_OK|MB_ICONSTOP "Removing Conjure for everyone needs administrator rights." /SD IDOK
     ${EndIf}
+    SetErrorLevel 2
     Quit
 FunctionEnd
 
