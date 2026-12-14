@@ -153,9 +153,13 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// Twice the signed area of a polygon in pixels: positive when it runs clockwise on screen (y down).
+        /// Twice the signed area of a polygon in pixels: positive when it runs clockwise on screen (y down). Fewer
+        /// than three points enclose no area, so the answer is 0 and no point is read.
         /// </summary>
         [[nodiscard]] f32 signed_area(const std::vector<ImVec2> &points) noexcept {
+            if (points.size() < 3) {
+                return 0.0f;
+            }
             f32 sum = 0.0f;
             const ImVec2 origin = points.front();
             for (usize index = 1; index + 1 < points.size(); ++index) {

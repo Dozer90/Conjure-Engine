@@ -2519,4 +2519,37 @@ TEST_SUITE("editor/kit/icons") {
             CHECK(log.count(core::log_level::WARN) == warnings);
         }
     }
+
+    TEST_CASE("regression - 263 an empty or two-point subpath beside a ring draws what the ring alone draws") {
+        // A fill's signed area is read only for subpaths of three or more points; the callers skip shorter ones
+        // (a lone move, a single line), so they add nothing to what the ring draws, holed or not.
+        testing::log_capture log;
+        kit_test::kit_test_frame frame;
+        icon_registry &icons = frame.kit().icons();
+        struct degenerate_case {
+            std::string_view name = {};
+            std::string_view alone = {};
+            std::string_view beside = {};
+        };
+        const std::array<degenerate_case, 2> cases = {{
+          {"test.degenerate.ring", "<path d=\"M2 2H14V14H2Z\"/>", "<path d=\"M5 5 M2 2H14V14H2Z M4 4L9 9\"/>"},
+          {"test.degenerate.holed",
+           "<path d=\"M1 1H15V15H1Z M5 5H11V11H5Z\" fill-rule=\"evenodd\"/>",
+           "<path d=\"M3 3 M1 1H15V15H1Z M2 2L4 4 M5 5H11V11H5Z M8 8\" fill-rule=\"evenodd\"/>"},
+        }};
+        for (const degenerate_case &test : cases) {
+            const std::string alone = std::string(test.name) + ".alone";
+            const std::string beside = std::string(test.name) + ".beside";
+            CONJURE_REQUIRE_OK(icons.add(alone, square_icon(test.alone)));
+            CONJURE_REQUIRE_OK(icons.add(beside, square_icon(test.beside)));
+            for (const f32 size : {16.0f, 24.0f}) {
+                CAPTURE(test.name);
+                CAPTURE(size);
+                const std::vector<ImDrawVert> ring = drawn_vertices(frame, alone, size);
+                CHECK_FALSE(ring.empty());
+                CHECK(vertex_keys(drawn_vertices(frame, beside, size)) == vertex_keys(ring));
+            }
+        }
+        CHECK(log.count(core::log_level::WARN) == 0);
+    }
 }
