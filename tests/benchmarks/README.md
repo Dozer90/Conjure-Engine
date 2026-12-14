@@ -17,7 +17,7 @@ hand.
 | `src/benchmark.cpp`, `src/bench_runner.cpp` | the harness library `conjure::bench_harness` (depends on `conjure::core` and `conjure::test_support`) |
 | `src/bench_main.cpp` | the executable's entry point: command line, main thread, WARN console, seed, run, JSON output |
 | `bench_support.{h,cpp}` | build-time paths (shader index, managed SDK, test scripts), the .NET probe, `scratch_directory`, `random_transform`, `spawn_hierarchy` |
-| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds the five `renderer.*` rows, `bench_render_extract.cpp` `engine.render_extract_8_views` and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows; the editor file, the widget kit's frame budgets, is built with the editor only) |
+| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds the five `renderer.*` rows, `bench_render_extract.cpp` `engine.render_extract_8_views` and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows and the three `bindings.entity_create_named_10k*` rows; the editor file, the widget kit's frame budgets, is built with the editor only) |
 | `thresholds.json` | `{"version": 1, "scenarios": {"<module>.<scenario>": {"desktop": {"p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}`; a missing `allocs` means "not checked", a time of 0 means "not checked"; a class that sets no limit (no time above 0, absent or all 0, and the entry has no `allocs`) leaves the scenario `UNTHRESHOLDED` for that class; any other member (a misspelled `p50ms` or `dekstop`) is rejected when the file loads |
 | `tests/` | `conjure_benchmarks_tests` (label `unit;benchmarks`): `test_benchmark.cpp`, `test_bench_runner.cpp`, the self-tests of 08 section 11 |
 
@@ -295,6 +295,12 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   frame, so every line it shows is new to the shaped-run cache and runs the ligature pass (3.16.2 "Cost": the pass's
   worst case). Both fail unless Fira Code's ligatures are active and every measured frame drew between 1 and 32
   lines; the steady row also fails when a measured frame shaped a run, the scrolled one when one shaped none.
+
+- `bindings.entity_create_named_10k` / `_in_scope` / `_shuffled`: a bullet-style frame through the bindings
+  (code sweep F042, F349): 10,000 named `entity_create` calls (outside a scope, or inside a null-host UPDATE's
+  query scope), `apply_hierarchy_changes`, 10,000 `entity_destroy` (oldest first, or in one shuffled order drawn
+  from the run's seed before measuring) and the pass again, timed as the phases `create` and `destroy`. Every
+  named script entity is a scene root, so the rows gate the root list's cost in any destroy order.
 
 ## Deviations and open points
 

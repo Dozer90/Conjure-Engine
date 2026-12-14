@@ -59,7 +59,7 @@ class CONJURE_API scene
 <tr><td>private</td><td><code class="signature">mInOperation</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Max<wbr>Depth<wbr>In<wbr>Use</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u8">u8</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mName</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
-<tr><td>private</td><td><code class="signature">mObservers</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>ecs::<wbr>observer_<wbr>id,<wbr> <span class="mi">6</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mObservers</code></td><td><code class="signature">std::<wbr>array&lt;<wbr>ecs::<wbr>observer_<wbr>id,<wbr> <span class="mi">10</span>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Settings<wbr>Changed</code></td><td><code class="signature"><a href="../../core/event/event.html">core::event</a>&lt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>On<wbr>Structure<wbr>Changed</code></td><td><code class="signature"><a href="../../core/event/event.html">core::event</a>&lt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRawEdits</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -87,7 +87,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../components/local-transform.html">local_transform</a> &amp;value = {});</code></pre></div>
 
-<p>Adds <code><a href="../components/local-transform.html">local_transform</a></code> and its companions (world, render, state) plus <code><a href="../components/transform-dirty.html">transform_dirty</a></code> in one move. A present <code><a href="../components/local-transform.html">local_transform</a></code> is overwritten. <code>INVALID_ENTITY</code> for a dead entity.</p>
+<p>Adds <code><a href="../components/local-transform.html">local_transform</a></code> and its companions (world, render, state) plus <code><a href="../components/transform-dirty.html">transform_dirty</a></code> in one move. A present <code><a href="../components/local-transform.html">local_transform</a></code> is overwritten. <code>INVALID_ENTITY</code> for a dead entity. A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root.</p>
 
 #### `apply_hierarchy_changes` {#function-apply-hierarchy-changes}
 
@@ -178,7 +178,7 @@ class CONJURE_API scene
 <div class="function-declaration" id="function-ensure-guid-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="../../core/uuid/uuid.html">core::uuid</a>&gt; ensure_guid(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target);</code></pre></div>
 
-<p>The entity&#x27;s guid, generated and indexed when it has none. <code>INVALID_ENTITY</code> for a dead entity.</p>
+<p>The entity&#x27;s guid, generated and indexed when it has none. <code>INVALID_ENTITY</code> for a dead entity. A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root.</p>
 
 #### `expect_adoption` {#function-expect-adoption}
 
@@ -365,7 +365,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">bool</span> enabled);</code></pre></div>
 
-<p>Toggles the entity&#x27;s own <code>disabled</code> tag and the <code>inactive</code> tag of its descendants.</p>
+<p>Toggles the entity&#x27;s own <code>disabled</code> tag and the <code>inactive</code> tag of its descendants. Disabling a live, parentless entity that is not a root yet (a raw ECS entity) makes it the last authored root.</p>
 
 #### `set_guid` {#function-set-guid}
 
@@ -373,7 +373,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <span class="k">const</span> <a href="../../core/uuid/uuid.html">core::uuid</a> &amp;value);</code></pre></div>
 
-<p>Replaces the entity&#x27;s guid (adding the component when needed) and rebinds the index. <code>DUPLICATE_GUID</code> when another entity carries it.</p>
+<p>Replaces the entity&#x27;s guid (adding the component when needed) and rebinds the index. <code>DUPLICATE_GUID</code> when another entity carries it. A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root.</p>
 
 #### `set_layer` {#function-set-layer}
 
@@ -381,7 +381,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <a href="../../core/types.html#symbol-u8">u8</a> value);</code></pre></div>
 
-<p>Sets the layer (0..31; larger values are <code>OUT_OF_RANGE</code>).</p>
+<p>Sets the layer (0..31; larger values are <code>OUT_OF_RANGE</code>). A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root.</p>
 
 #### `set_local_transform` {#function-set-local-transform}
 
@@ -408,7 +408,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <a href="../../core/string-id/string-id.html">core::string_id</a> value);</code></pre></div>
 
-<p>Sets the name (adding the component when needed). <code>INVALID_ENTITY</code> for a dead entity.</p>
+<p>Sets the name (adding the component when needed). <code>INVALID_ENTITY</code> for a dead entity. A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root.</p>
 
 #### `set_parent` {#function-set-parent}
 
@@ -456,7 +456,7 @@ class CONJURE_API scene
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target,
     <a href="../../core/string-id/string-id.html">core::string_id</a> value);</code></pre></div>
 
-<p>Sets the tag (adding the component when needed). <code>INVALID_ENTITY</code> for a dead entity.</p>
+<p>Sets the tag (adding the component when needed). <code>INVALID_ENTITY</code> for a dead entity. A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root.</p>
 
 #### `set_world_transform` {#function-set-world-transform}
 
@@ -502,7 +502,7 @@ class CONJURE_API scene
 
 <div class="function-declaration" id="function-validate-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; validate() <span class="k">const</span>;</code></pre></div>
 
-<p>Checks every invariant of section 6: parent/children agreement, root uniqueness, depth tags, inactive tags and the guid index bijection. A parentless entity must be a listed root only when it carries at least one <code><a href="scene.html">scene</a></code> component; raw ECS entities that never entered the <code><a href="scene.html">scene</a></code> are ignored. The message names the first violation.</p>
+<p>Checks every invariant of section 6: parent/children agreement, root uniqueness, depth tags, inactive tags and the guid index bijection. A parentless entity must be a listed root only when it carries at least one <code><a href="scene.html">scene</a></code> component; raw ECS entities that never entered the <code><a href="scene.html">scene</a></code> are ignored. A raw entity given a name, tag, layer, disabled or guid outside a <code><a href="scene.html">scene</a></code> operation is listed by the next <code>apply_hierarchy_changes</code>, so it fails validate until then. The message names the first violation.</p>
 
 #### `world` {#function-world}
 
@@ -535,6 +535,11 @@ class CONJURE_API scene
 #### `add_dirty` {#function-add-dirty}
 
 <div class="function-declaration" id="function-add-dirty-1"><pre><code><span class="k">void</span> add_dirty(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target);</code></pre></div>
+
+#### `adopt_if_loose` {#function-adopt-if-loose}
+
+<div class="function-declaration" id="function-adopt-if-loose-1"><pre><code><span class="k">void</span> adopt_if_loose(
     <a href="../../ecs/entity/entity.html">ecs::entity</a> target);</code></pre></div>
 
 #### `bump_structure` {#function-bump-structure}
@@ -590,6 +595,11 @@ class CONJURE_API scene
     <a href="../../core/types.html#symbol-u32">u32</a> index,
     <a href="scene-id.html">scene_id</a> owner);</code></pre></div>
 
+#### `is_loose` {#function-is-loose}
+
+<div class="function-declaration" id="function-is-loose-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_loose(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
 #### `link_child` {#function-link-child}
 
 <div class="function-declaration" id="function-link-child-1"><pre><code><span class="k">void</span> link_child(
@@ -605,6 +615,11 @@ class CONJURE_API scene
     std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; entities,
     <a href="../../core/types.html#symbol-u32">u32</a> copies,
     <span class="k">const</span> <a href="instantiate-options.html">instantiate_options</a> &amp;options);</code></pre></div>
+
+#### `on_attribute_added` {#function-on-attribute-added}
+
+<div class="function-declaration" id="function-on-attribute-added-1"><pre><code><span class="k">void</span> on_attribute_added(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target);</code></pre></div>
 
 #### `on_entity_destroyed` {#function-on-entity-destroyed}
 

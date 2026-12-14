@@ -18,6 +18,16 @@
 // - bindings.entity_spawn_1k_asset_ref: the first with a fourth, broadcast component holding an asset reference,
 //   staged and bound before the create. Its "spawn" phase minus the baseline's is the staging and bind cost the
 //   design budgets at 5 us.
+// Three more scenarios time what a bullet-style game does each frame through the bindings (code sweep F042,
+// F349): 10,000 entity_create calls with a name, the scene's apply_hierarchy_changes, entity_destroy of every one
+// of them and apply_hierarchy_changes again. A named script entity is a scene root (F042), so the root list grows
+// and shrinks by 10,000 per iteration; the phases "create" and "destroy" report the two halves:
+// - bindings.entity_create_named_10k: outside a query scope (scene::set_name names each entity at once),
+//   destroyed oldest first;
+// - bindings.entity_create_named_10k_in_scope: inside a query scope, so each name reaches the entity at the
+//   scope's flush, through the deferred buffer, and the scene's observers list it; destroyed oldest first;
+// - bindings.entity_create_named_10k_shuffled: the first, destroyed in one shuffled order (the run's seed), as
+//   bullets die when they hit something rather than in spawn order: removals from the middle of the root list.
 
 #include "conjure/bench/benchmark.h"
 
@@ -29,6 +39,7 @@
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/clock.h"
+#include "conjure/core/random.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
 #include "conjure/ecs/component.h"
@@ -37,6 +48,7 @@
 #include "conjure/ecs/world.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/register.h"
+#include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
@@ -48,6 +60,8 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -113,6 +127,8 @@ CONJURE_COMPONENT(bench_spawn::untextured, "bench.spawn.untextured");
 namespace {
 
     constexpr u32 SPAWN_COUNT = 1000;
+    constexpr u32 NAMED_COUNT = 10000;
+    constexpr std::string_view NAMED_ENTITY = "bullet";
     constexpr f32 STEP_SECONDS = 1.0f / 60.0f;
 
     /// <summary>
@@ -186,6 +202,31 @@ namespace {
                 desc.component_count = static_cast<int32_t>(components.size());
                 desc.count = static_cast<int32_t>(out.size());
                 return runtime.native_api().entity_spawn(&desc, out.data());
+            }
+
+            /// <summary>
+            /// entity_create of 'out.size()' entities, each named 'name'; false when one was refused.
+            /// </summary>
+            [[nodiscard]] bool create_named(std::string_view name, std::span<uint64_t> out) {
+                conjure_native_api &api = runtime.native_api();
+                bool created = true;
+                for (uint64_t &id : out) {
+                    id = api.entity_create(name.data(), static_cast<int32_t>(name.size()));
+                    created = created && id != 0;
+                }
+                return created;
+            }
+
+            /// <summary>
+            /// entity_destroy of every entity in 'created', in order; false when one was refused.
+            /// </summary>
+            [[nodiscard]] bool destroy_through_bindings(std::span<const uint64_t> created) {
+                conjure_native_api &api = runtime.native_api();
+                bool destroyed = true;
+                for (const uint64_t id : created) {
+                    destroyed = api.entity_destroy(id) == 1 && destroyed;
+                }
+                return destroyed;
             }
 
             /// <summary>
@@ -356,4 +397,98 @@ CONJURE_BENCHMARK(bindings.entity_spawn_1k_in_scope) {
         context.fail("entity_spawn refused the request in the scope or created entities that were not alive");
     }
     context.add_phase("spawn", spawnSamples);
+}
+
+namespace {
+
+    /// <summary>
+    /// The order run_named destroys its entities in.
+    /// </summary>
+    enum class bench_bindings_spawn_destroy_order : u8 {
+        OLDEST_FIRST,
+        SHUFFLED,       // one fixed permutation drawn from the run's seed
+    };
+
+    /// <summary>
+    /// The named create and destroy scenarios: per iteration 10,000 named entity_create calls (when 'inScope', in
+    /// one query scope that an UPDATE of the null host opens and closes), apply_hierarchy_changes, entity_destroy
+    /// of each in 'order', and apply_hierarchy_changes.
+    /// </summary>
+    void run_named(bench_context &context, bool inScope, bench_bindings_spawn_destroy_order order) {
+        spawn_fixture fixture = {};
+        if (!fixture.initialise()) {
+            context.fail(fixture.failure);
+            return;
+        }
+        scene::scene &active = fixture.manager.active();
+        const std::array<u32, 1> scoped = {fixture.registry.id_of<scene::local_transform>().value};
+        conjure_native_api &api = fixture.runtime.native_api();
+        std::vector<uint64_t> created(NAMED_COUNT);
+        // The destroy order as positions into 'created' (a Fisher-Yates shuffle of the run's seed when SHUFFLED),
+        // and the ids in that order, rebuilt before each destroy: both sized here, so the iteration allocates
+        // nothing.
+        std::vector<u32> destroyOrder(NAMED_COUNT);
+        for (u32 index = 0; index < NAMED_COUNT; ++index) {
+            destroyOrder[index] = index;
+        }
+        if (order == bench_bindings_spawn_destroy_order::SHUFFLED) {
+            core::random::engine engine(context.seed());
+            for (u32 index = NAMED_COUNT - 1; index > 0; --index) {
+                std::swap(destroyOrder[index], destroyOrder[core::random::uniform(engine, 0u, index)]);
+            }
+        }
+        std::vector<uint64_t> doomed(NAMED_COUNT);
+        std::vector<f64> createSamples = {};
+        std::vector<f64> destroySamples = {};
+        createSamples.reserve(context.options().warmupIterations + context.options().measuredIterations);
+        destroySamples.reserve(context.options().warmupIterations + context.options().measuredIterations);
+        bool failed = false;
+        if (inScope) {
+            // A query scope needs a phase: the UPDATE of the null host opens it, creates and closes it, and the
+            // flush at query_end places the entities with their names.
+            fixture.host().set_phase_hook([&](scripting::script_phase, f32) {
+                conjure_query_scope scope = {};
+                const bool opened = api.query_begin(scoped.data(), 1, nullptr, 0, &scope) == 0;
+                failed = failed || !opened || !fixture.create_named(NAMED_ENTITY, created);
+                api.query_end(scope.scope_id);
+            });
+        }
+        context.set_items(NAMED_COUNT);
+        context.measure([&]() {
+            const u64 start = core::ticks_now();
+            if (inScope) {
+                fixture.runtime.run_phase(scripting::script_phase::UPDATE, STEP_SECONDS);
+            } else {
+                failed = failed || !fixture.create_named(NAMED_ENTITY, created);
+            }
+            active.apply_hierarchy_changes();
+            for (u32 index = 0; index < NAMED_COUNT; ++index) {
+                doomed[index] = created[destroyOrder[index]];
+            }
+            const u64 middle = core::ticks_now();
+            failed = failed || !fixture.destroy_through_bindings(doomed);
+            active.apply_hierarchy_changes();
+            const u64 end = core::ticks_now();
+            createSamples.push_back(core::ticks_to_seconds(middle - start) * 1000.0);
+            destroySamples.push_back(core::ticks_to_seconds(end - middle) * 1000.0);
+        });
+        fixture.host().set_phase_hook({});
+        if (failed) {
+            context.fail("entity_create or entity_destroy refused an entity");
+        }
+        context.add_phase("create", createSamples);
+        context.add_phase("destroy", destroySamples);
+    }
+}
+
+CONJURE_BENCHMARK(bindings.entity_create_named_10k) {
+    run_named(context, false, bench_bindings_spawn_destroy_order::OLDEST_FIRST);
+}
+
+CONJURE_BENCHMARK(bindings.entity_create_named_10k_in_scope) {
+    run_named(context, true, bench_bindings_spawn_destroy_order::OLDEST_FIRST);
+}
+
+CONJURE_BENCHMARK(bindings.entity_create_named_10k_shuffled) {
+    run_named(context, false, bench_bindings_spawn_destroy_order::SHUFFLED);
 }

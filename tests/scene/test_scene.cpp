@@ -650,6 +650,138 @@ TEST_SUITE("scene/scene") {
         CONJURE_CHECK_OK(target.validate());
     }
 
+    TEST_CASE("regression - code sweep F042: a scene mutator makes a raw entity the last authored root") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const ecs::entity first = fixture.create("first");
+        const ecs::entity child = fixture.create("child", first);
+        const core::result<ecs::entity> created = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(created);
+        const ecs::entity raw = created.value();
+        const u64 version = target.structure_version();
+
+        SUBCASE("add_transform") {
+            CONJURE_REQUIRE_OK(target.add_transform(raw));
+        }
+        SUBCASE("ensure_guid") {
+            CONJURE_REQUIRE_OK(target.ensure_guid(raw));
+        }
+        SUBCASE("set_guid") {
+            CONJURE_REQUIRE_OK(target.set_guid(raw, test_uuid(7)));
+        }
+        SUBCASE("set_name") {
+            CONJURE_REQUIRE_OK(target.set_name(raw, core::string_id("bullet")));
+        }
+        SUBCASE("set_tag") {
+            CONJURE_REQUIRE_OK(target.set_tag(raw, core::string_id("Enemy")));
+        }
+        SUBCASE("set_layer") {
+            CONJURE_REQUIRE_OK(target.set_layer(raw, 3));
+        }
+        SUBCASE("set_enabled") {
+            CONJURE_REQUIRE_OK(target.set_enabled(raw, false));
+        }
+
+        // Listed at once, after the scene's own roots, as an authored root: no repair pass needed.
+        REQUIRE(target.roots().size() == 2);
+        CHECK(target.roots()[0].entity == first);
+        CHECK(target.roots()[1].entity == raw);
+        CHECK(target.root_owner(raw) == scene::SCENE_ID_AUTHORED);
+        CHECK(target.structure_version() > version);
+        CONJURE_CHECK_OK(target.validate());
+        // A second edit lists it once.
+        CONJURE_REQUIRE_OK(target.set_tag(raw, core::string_id("Again")));
+        CHECK(target.roots().size() == 2);
+        // A child stays where it is.
+        CONJURE_REQUIRE_OK(target.set_layer(child, 4));
+        CHECK(target.roots().size() == 2);
+        CHECK(target.tree().parent_of(child) == first);
+        // The frame's repair pass finds nothing to do.
+        fixture.step();
+        CHECK(target.roots().size() == 2);
+        CONJURE_CHECK_OK(target.validate());
+    }
+
+    TEST_CASE("regression - code sweep F042: a raw add of a scene attribute is listed by apply_hierarchy_changes") {
+        testing::log_capture logs = {};
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const ecs::entity first = fixture.create("first");
+        const ecs::entity child = fixture.create("child", first);
+        std::vector<ecs::entity> raws(4);
+        for (ecs::entity &raw : raws) {
+            const core::result<ecs::entity> created = fixture.world.create_entity();
+            CONJURE_REQUIRE_OK(created);
+            raw = created.value();
+        }
+        // A raw world.add of each attribute.
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::tag>(raws[0], scene::tag{core::string_id("Loose")}));
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::layer>(raws[1], scene::layer{2}));
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::disabled>(raws[2]));
+        // A command buffer's flush adding a name and a guid together: one adoption.
+        ecs::command_buffer commands(fixture.world);
+        commands.add<scene::name>(raws[3], scene::name{core::string_id("named")});
+        commands.add<scene::guid>(raws[3], scene::guid{test_uuid(9)});
+        static_cast<void>(fixture.world.flush(commands));
+        // A transform alone adopts nothing: entity_spawn's bare entities stay raw.
+        const core::result<ecs::entity> moving = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(moving);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::local_transform>(moving.value()));
+        // A child gaining an attribute stays a child.
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::tag>(child, scene::tag{core::string_id("Child")}));
+        // An entity named and destroyed before the pass leaves nothing behind.
+        const core::result<ecs::entity> doomed = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(doomed);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::name>(doomed.value(), scene::name{core::string_id("doomed")}));
+        CONJURE_REQUIRE_OK(fixture.world.destroy_entity(doomed.value()));
+
+        // Not listed until the pass: validate names the loose entity.
+        CHECK(target.roots().size() == 1);
+        CONJURE_CHECK_ERROR(target.validate(), core::error_code::INVALID_STATE);
+        target.apply_hierarchy_changes();
+
+        REQUIRE(target.roots().size() == 5);
+        CHECK(target.roots()[0].entity == first);
+        for (usize index = 0; index < raws.size(); ++index) {
+            CHECK(target.roots()[index + 1].entity == raws[index]);
+            CHECK(target.roots()[index + 1].owner == scene::SCENE_ID_AUTHORED);
+        }
+        CHECK(target.find_guid(test_uuid(9)) == raws[3]);
+        CHECK_FALSE(target.root_owner(moving.value()).has_value());
+        CHECK(target.tree().parent_of(child) == first);
+        // An adoption is no raw parent edit: no WARN.
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // The transform-only entity is still a validate violation, as before F042, so it leaves before the end.
+        CONJURE_REQUIRE_OK(fixture.world.destroy_entity(moving.value()));
+        CONJURE_CHECK_OK(target.validate());
+    }
+
+    TEST_CASE("regression - code sweep F042: a raw entity placed as a root before the pass keeps its position") {
+        // A raw add queues the adoption; a mutator lists the entity at once and set_sibling_index moves it. The
+        // pass must not list it again at the end.
+        testing::log_capture logs = {};
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const ecs::entity first = fixture.create("first");
+        const core::result<ecs::entity> created = fixture.world.create_entity();
+        CONJURE_REQUIRE_OK(created);
+        const ecs::entity raw = created.value();
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::tag>(raw, scene::tag{core::string_id("Loose")}));
+        CONJURE_REQUIRE_OK(target.set_name(raw, core::string_id("placed")));
+        CONJURE_REQUIRE_OK(target.set_sibling_index(raw, 0));
+        REQUIRE(target.roots().size() == 2);
+        CHECK(target.roots()[0].entity == raw);
+
+        target.apply_hierarchy_changes();
+
+        REQUIRE(target.roots().size() == 2);
+        CHECK(target.roots()[0].entity == raw);
+        CHECK(target.roots()[1].entity == first);
+        CHECK(target.root_owner(raw) == scene::SCENE_ID_AUTHORED);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CONJURE_CHECK_OK(target.validate());
+    }
+
     TEST_CASE("scene - set_sibling_index on a raw entity is INVALID_SIBLING_INDEX") {
         scene_fixture fixture = {};
         scene::scene &target = fixture.active();
@@ -1116,7 +1248,11 @@ TEST_SUITE("scene/scene") {
         CHECK(target.find_guid(test_uuid(2)) == raw.value());
         CONJURE_CHECK_ERROR(target.set_guid(raw.value(), core::uuid()), core::error_code::INVALID_ARGUMENT);
         CONJURE_CHECK_ERROR(target.ensure_guid(ecs::entity{900, 1}), scene_error::INVALID_ENTITY);
+        // ensure_guid listed the raw entity as a root (code sweep F042), so the scene is whole before it dies.
+        CHECK(target.root_owner(raw.value()) == scene::SCENE_ID_AUTHORED);
+        CONJURE_CHECK_OK(target.validate());
         CONJURE_REQUIRE_OK(fixture.world.destroy_entity(raw.value()));
+        CHECK_FALSE(target.root_owner(raw.value()).has_value());
         CHECK(target.find_guid(test_uuid(2)).is_null());
         CONJURE_CHECK_ERROR(target.resolve_guid(test_uuid(2)), scene_error::GUID_NOT_FOUND);
     }

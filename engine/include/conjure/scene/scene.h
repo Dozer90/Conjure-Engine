@@ -134,6 +134,7 @@ namespace conjure::scene {
                 scene_id owner = {};                       // kept when the entity becomes a root ({} = from the tree)
                 u32 rootIndex = APPEND_CHILD;              // root position when the entity becomes a root
                 bool hasIntent = false;                    // intendedParent is meaningful
+                bool adoption = false;                     // an ADDED-observer adoption, not a raw parent edit
             };
 
             /// <summary>
@@ -181,7 +182,7 @@ namespace conjure::scene {
             // packed root: the copy's entities, root first. mAdoptionMembers maps every one of them to its root.
             std::unordered_map<u64, std::vector<ecs::entity>> mAdoptions = {};
             std::unordered_map<u64, ecs::entity> mAdoptionMembers = {};
-            std::array<ecs::observer_id, 6> mObservers = {};
+            std::array<ecs::observer_id, 10> mObservers = {};
             core::event<> mOnStructureChanged = {};
             core::event<> mOnSettingsChanged = {};
 
@@ -419,6 +420,8 @@ namespace conjure::scene {
             /// <summary>
             /// Adds local_transform and its companions (world, render, state) plus transform_dirty in
             /// one move. A present local_transform is overwritten. INVALID_ENTITY for a dead entity.
+            /// A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root
+            /// (code sweep F042).
             /// </summary>
             [[nodiscard]] core::result<void> add_transform(ecs::entity target, const local_transform &value = {});
 
@@ -465,12 +468,16 @@ namespace conjure::scene {
 
             /// <summary>
             /// The entity's guid, generated and indexed when it has none. INVALID_ENTITY for a dead entity.
+            /// A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root
+            /// (code sweep F042).
             /// </summary>
             [[nodiscard]] core::result<core::uuid> ensure_guid(ecs::entity target);
 
             /// <summary>
             /// Replaces the entity's guid (adding the component when needed) and rebinds the index.
             /// DUPLICATE_GUID when another entity carries it.
+            /// A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root
+            /// (code sweep F042).
             /// </summary>
             [[nodiscard]] core::result<void> set_guid(ecs::entity target, const core::uuid &value);
 
@@ -507,21 +514,29 @@ namespace conjure::scene {
 
             /// <summary>
             /// Sets the name (adding the component when needed). INVALID_ENTITY for a dead entity.
+            /// A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root
+            /// (code sweep F042).
             /// </summary>
             [[nodiscard]] core::result<void> set_name(ecs::entity target, core::string_id value);
 
             /// <summary>
             /// Sets the tag (adding the component when needed). INVALID_ENTITY for a dead entity.
+            /// A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root
+            /// (code sweep F042).
             /// </summary>
             [[nodiscard]] core::result<void> set_tag(ecs::entity target, core::string_id value);
 
             /// <summary>
             /// Sets the layer (0..31; larger values are OUT_OF_RANGE).
+            /// A live, parentless entity that is not a root yet (a raw ECS entity) becomes the last authored root
+            /// (code sweep F042).
             /// </summary>
             [[nodiscard]] core::result<void> set_layer(ecs::entity target, u8 value);
 
             /// <summary>
-            /// Toggles the entity's own `disabled` tag and the `inactive` tag of its descendants.
+            /// Toggles the entity's own `disabled` tag and the `inactive` tag of its descendants. Disabling a
+            /// live, parentless entity that is not a root yet (a raw ECS entity) makes it the last authored root
+            /// (code sweep F042).
             /// </summary>
             [[nodiscard]] core::result<void> set_enabled(ecs::entity target, bool enabled);
 
@@ -606,7 +621,9 @@ namespace conjure::scene {
             /// Checks every invariant of section 6: parent/children agreement, root uniqueness, depth
             /// tags, inactive tags and the guid index bijection. A parentless entity must be a listed
             /// root only when it carries at least one scene component; raw ECS entities that never
-            /// entered the scene are ignored. The message names the first violation.
+            /// entered the scene are ignored. A raw entity given a name, tag, layer, disabled or guid
+            /// outside a scene operation is listed by the next apply_hierarchy_changes (code sweep F042),
+            /// so it fails validate until then. The message names the first violation.
             /// </summary>
             [[nodiscard]] core::result<void> validate() const;
 
@@ -655,6 +672,7 @@ namespace conjure::scene {
             void on_guid_added(ecs::entity target);
             void on_guid_removed(ecs::entity target);
             void on_local_transform_added(ecs::entity target, ecs::command_buffer &deferred);
+            void on_attribute_added(ecs::entity target);
             void forget_adoption_member(ecs::entity target) noexcept;
 
             /*---------------------------------------------------------------*/
@@ -662,6 +680,8 @@ namespace conjure::scene {
 
             [[nodiscard]] usize root_index_of(ecs::entity target) const noexcept;
             [[nodiscard]] usize root_slot_of(ecs::entity target) const noexcept;
+            [[nodiscard]] bool is_loose(ecs::entity target) const noexcept;
+            void adopt_if_loose(ecs::entity target);
             [[nodiscard]] scene_id owner_of_tree(ecs::entity target) const noexcept;
             void insert_root(ecs::entity target, u32 index, scene_id owner);
             void erase_root(ecs::entity target);

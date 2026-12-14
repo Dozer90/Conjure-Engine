@@ -336,6 +336,11 @@ void scene::apply_hierarchy_changes() {
         if (!mWorld->is_alive(entry.entity)) {
             continue;
         }
+        if (entry.adoption && !is_loose(entry.entity)) {
+            // Placed already (a mutator, set_sibling_index or an ATTACH fixup ran first): nothing to adopt, and a
+            // repair would move the root to the end (code sweep F042).
+            continue;
+        }
         if (entry.hasIntent && !(mTree.parent_of(entry.entity) == entry.intendedParent)) {
             // The command buffer of a deferred_set_parent has not been flushed yet: the live tree still
             // shows the old parent, so the repair waits for a later pass.

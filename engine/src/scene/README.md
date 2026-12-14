@@ -39,12 +39,23 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   Membership of a loaded scene asset is "the root it hangs under": a root reparented under another
   scene's root changes owner implicitly; detaching it again gives it the owner of the tree it came from.
   The root list (code sweep F349) is `mRoots` with a `core::flat_hash_map` from each packed root to its
-  slot: finding a root, or learning that an entity is none (every raw destroy asks), is a lookup. A
-  removal leaves a hole (a null entry) instead of shifting the list, so destroying roots in any order costs
-  O(1) amortised; the last root is popped, with the holes behind it. `compact_roots` closes the
+  slot: finding a root, or learning that an entity is none (every raw destroy and adoption check asks), is a
+  lookup. A removal leaves a hole (a null entry) instead of shifting the list, so destroying roots in any
+  order costs O(1) amortised; the last root is popped, with the holes behind it. `compact_roots` closes the
   holes (one pass, then the moved slots are reindexed) before `roots()` or a root position is read, and at
   once when they are at least 64 and at least as many as the roots left; appending a root leaves them open.
   The three members are `mutable` because `roots()` closes the holes (owner thread only, as every call).
+- **Raw entities given a scene component are adopted (code sweep F042).** The mutators `add_transform`,
+  `ensure_guid`, `set_guid`, `set_name`, `set_tag`, `set_layer` and `set_enabled(false)` list a live,
+  parentless entity that is not a root yet (`adopt_if_loose`) as the last authored root, inside their
+  operation so the observers stay quiet. A raw add of `name`, `tag`, `layer`, `disabled` or `guid` outside a
+  scene operation (`world.add`, or a command buffer's flush: the bindings' deferred names, tags and layers,
+  and the components recorded on the entities a query scope reserved) queues an adoption entry that
+  `scene.apply_hierarchy_changes` applies like a repair, without the raw-edit WARN; an announced archive copy
+  is left to its adoption. So a script's `Entity.Create("bullet")` is listed, found and saved like an authored
+  entity, and appears in the editor's Hierarchy during Play. A `local_transform` alone adopts nothing:
+  `entity_spawn`'s bare entities (no `SCENE_ENTITIES` flag) stay raw by design, so a raw transform-only entity
+  still fails `validate`, as before.
 - **Hierarchy storage.** `parent {value, siblingIndex}` is the single serialised truth; `children`
   (TRANSIENT `small_vector<entity, 4>`) is the cache, added to a parent on its first child and kept sorted
   with dense sibling indices. Depth is one tag component per level (`depth_tag<D>`, roots carry none), so
@@ -72,7 +83,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   mask delta of one flush); a buffer that is dropped instead of flushed leaves its entry waiting and one
   later raw edit unwarned. The guid observers always index (first mapping wins; a raw duplicate warns),
   except the entities of an archive copy announced with `expect_adoption`; the `local_transform` observer
-  adds missing companions.
+  adds missing companions; the `name`, `tag`, `layer`, `disabled` and `guid` ADDED observers queue the
+  adoption above.
 - **Deferred prefab copies (code sweep F164).** A copy recorded through `command_buffer::instantiate`
   (the bindings' `prefab_instantiate` inside a query scope) arrives at the flush with the archive's own
   guids, the same for every copy. The caller announces the reserved ids first

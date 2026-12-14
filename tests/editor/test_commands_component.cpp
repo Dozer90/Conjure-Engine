@@ -738,6 +738,25 @@ TEST_SUITE("editor/commands_component") {
         CHECK(scene.find_guid(chosen) == given.value());
     }
 
+    TEST_CASE("regression - F087 an added name goes through scene::set_name, which lists a raw entity as a root") {
+        // add_component's name route: set_name adopts a raw entity at once (code sweep F042), where a raw write
+        // would leave it outside the root list until the frame's pass. The pass then leaves it where it is.
+        editor_test::headless_editor editor = {};
+        scene::scene &scene = editor.scene();
+        const core::result<ecs::entity> raw = scene.world().create_entity();
+        REQUIRE(raw.has_value());
+        const core::json::document value = core::json::object({{"value", "RawNamed"}});
+        CONJURE_REQUIRE_OK(access::add_component(scene, raw.value(), scene.ids().name, value.root()));
+        CHECK(scene.name_of(raw.value()) == core::string_id("RawNamed"));
+        REQUIRE_FALSE(scene.roots().empty());
+        const usize position = scene.roots().size() - 1;
+        CHECK(scene.roots()[position].entity == raw.value());
+        scene.apply_hierarchy_changes();
+        REQUIRE(scene.roots().size() == position + 1);
+        CHECK(scene.roots()[position].entity == raw.value());
+        CHECK(scene.validate().has_value());
+    }
+
     TEST_CASE("regression - N4 component.set, component.add and entity.create refuse a layer index of 32 or more") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Layered");

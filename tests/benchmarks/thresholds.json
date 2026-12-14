@@ -153,6 +153,21 @@
             "ci": { "p50_ms": 0.84 },
             "allocs": 0
         },
+        "bindings.entity_create_named_10k": {
+            "desktop": { "p50_ms": 7.5 },
+            "ci": { "p50_ms": 22.5 },
+            "allocs": 0
+        },
+        "bindings.entity_create_named_10k_in_scope": {
+            "desktop": { "p50_ms": 10.5 },
+            "ci": { "p50_ms": 31.5 },
+            "allocs": 0
+        },
+        "bindings.entity_create_named_10k_shuffled": {
+            "desktop": { "p50_ms": 10.5 },
+            "ci": { "p50_ms": 31.5 },
+            "allocs": 0
+        },
         "editor.default_layout_frame": {
             "desktop": { "p50_ms": 1.00 },
             "ci": { "p50_ms": 3.00 }

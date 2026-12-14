@@ -486,6 +486,7 @@ core::result<void> scene::add_transform(ecs::entity target, const local_transfor
         mScratch.add_raw(target, mIds.transformDirty);
     }
     flush_scratch();
+    adopt_if_loose(target);
     return core::result<void>::success();
 }
 
@@ -578,9 +579,15 @@ core::result<core::uuid> scene::ensure_guid(ecs::entity target) {
         identity->value = fresh;
         const bool inserted = mGuids.insert(fresh, target);
         CONJURE_UNUSED(inserted);
+        adopt_if_loose(target);
         return fresh;
     }
-    CONJURE_TRY(mWorld->add<guid>(target, guid{fresh}));
+    {
+        // Inside an operation the guid observer only indexes; the adoption is this call's own.
+        operation_scope operation(*this);
+        CONJURE_TRY(mWorld->add<guid>(target, guid{fresh}));
+        adopt_if_loose(target);
+    }
     return fresh;
 }
 
@@ -600,9 +607,12 @@ core::result<void> scene::set_guid(ecs::entity target, const core::uuid &value) 
         const core::uuid old = identity->value;
         identity->value = value;
         mGuids.rebind(target, old, value);
+        adopt_if_loose(target);
         return core::result<void>::success();
     }
+    operation_scope operation(*this);
     CONJURE_TRY(mWorld->add<guid>(target, guid{value}));
+    adopt_if_loose(target);
     return core::result<void>::success();
 }
 
@@ -648,9 +658,12 @@ core::result<void> scene::set_name(ecs::entity target, core::string_id value) {
     name_component *current = mWorld->get<name_component>(target);
     if (current != nullptr) {
         current->value = value;
+        adopt_if_loose(target);
         return core::result<void>::success();
     }
+    operation_scope operation(*this);
     CONJURE_TRY(mWorld->add<name_component>(target, name_component{value}));
+    adopt_if_loose(target);
     return core::result<void>::success();
 }
 
@@ -661,9 +674,12 @@ core::result<void> scene::set_tag(ecs::entity target, core::string_id value) {
     tag *current = mWorld->get<tag>(target);
     if (current != nullptr) {
         current->value = value;
+        adopt_if_loose(target);
         return core::result<void>::success();
     }
+    operation_scope operation(*this);
     CONJURE_TRY(mWorld->add<tag>(target, tag{value}));
+    adopt_if_loose(target);
     return core::result<void>::success();
 }
 
@@ -677,9 +693,12 @@ core::result<void> scene::set_layer(ecs::entity target, u8 value) {
     layer *current = mWorld->get<layer>(target);
     if (current != nullptr) {
         current->index = value;
+        adopt_if_loose(target);
         return core::result<void>::success();
     }
+    operation_scope operation(*this);
     CONJURE_TRY(mWorld->add<layer>(target, layer{value}));
+    adopt_if_loose(target);
     return core::result<void>::success();
 }
 
@@ -703,6 +722,9 @@ core::result<void> scene::set_enabled(ecs::entity target, bool enabled) {
         refresh_inactive_subtree(child, childrenInactive);
     }
     flush_scratch();
+    if (!enabled) {
+        adopt_if_loose(target);
+    }
     return core::result<void>::success();
 }
 
@@ -978,7 +1000,7 @@ usize scene::root_index_of(ecs::entity target) const noexcept {
 }
 
 usize scene::root_slot_of(ecs::entity target) const noexcept {
-    // Every raw destroy asks, so this is a lookup, not a scan (code sweep F349).
+    // Every raw destroy and adoption check asks, so this is a lookup, not a scan (code sweep F349).
     const auto slot = mRootSlots.find(target.to_u64());
     if (slot == mRootSlots.end()) {
         return NO_ROOT;
@@ -1070,6 +1092,25 @@ void scene::index_root_slots(usize first, usize last) const noexcept {
             found->second = slot;
         }
     }
+}
+
+bool scene::is_loose(ecs::entity target) const noexcept {
+    // An announced archive copy is placed by prefab::adopt_deferred and its fixup, not adopted here.
+    if (!mAdoptionMembers.empty() && mAdoptionMembers.contains(target.to_u64())) {
+        return false;
+    }
+    return mWorld->is_alive(target) && !mWorld->has_raw(target, mIds.parent) && root_slot_of(target) == NO_ROOT;
+}
+
+void scene::adopt_if_loose(ecs::entity target) {
+    // A raw ECS entity a mutator gives a scene component joins the tree as the last authored root, so it is
+    // listed, found and saved like one scene::create_entity made (code sweep F042). A root is not inactive and
+    // carries no depth tag, so nothing else changes.
+    if (!is_loose(target)) {
+        return;
+    }
+    insert_root(target, APPEND_CHILD, SCENE_ID_AUTHORED);
+    bump_structure();
 }
 
 void scene::link_child(ecs::entity child, ecs::entity parentEntity, u32 index) {

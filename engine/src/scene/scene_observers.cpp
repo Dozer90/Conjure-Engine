@@ -11,6 +11,10 @@
 // the scene itself mutates (mInOperation) they skip their bookkeeping; the guid observers always index, except
 // the guids of an archive copy announced for a later adoption (expect_adoption, code sweep F164): every copy of
 // one archive arrives with the same guids, and prefab::adopt_deferred replaces them with fresh, indexed ones.
+// A raw ECS entity that gains a name, tag, layer, disabled or guid outside a scene operation (a raw world.add, or
+// a command buffer's flush: the bindings' deferred names and the scope-reserved entities) is queued for adoption,
+// and scene.apply_hierarchy_changes makes it the last authored root (code sweep F042); the scene's own mutators
+// adopt at once (adopt_if_loose). A local_transform alone adopts nothing: entity_spawn's bare entities stay raw.
 
 namespace conjure::scene {
 
@@ -53,6 +57,16 @@ void scene::register_observers() {
           on_local_transform_added(target, deferred);
       }
     );
+    const std::array<ecs::component_id, 4> attributes = {mIds.name, mIds.tag, mIds.layer, mIds.disabled};
+    for (usize index = 0; index < attributes.size(); ++index) {
+        mObservers[6 + index] = mWorld->observe(
+          attributes[index],
+          ecs::component_event::ADDED,
+          [this](ecs::world &, ecs::entity target, ecs::component_id, ecs::command_buffer &) {
+              on_attribute_added(target);
+          }
+        );
+    }
 }
 
 void scene::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferred) {
@@ -69,9 +83,11 @@ void scene::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferre
     }
     // A raw world.destroy_entity: the parent REMOVED observer has just queued a repair for an entity
     // that will not exist; take it back so the raw-edit WARN stays honest, and forget a destroyed root.
+    // An adoption entry counted no raw edit.
     if (!mRepairQueue.empty() && mRepairQueue.back().entity == target) {
+        const bool adoption = mRepairQueue.back().adoption;
         mRepairQueue.pop_back();
-        if (mRawEdits > 0) {
+        if (!adoption && mRawEdits > 0) {
             --mRawEdits;
         }
     }
@@ -115,6 +131,7 @@ void scene::on_guid_added(ecs::entity target) {
     if (!mAdoptionMembers.empty() && mAdoptionMembers.contains(target.to_u64())) {
         return;
     }
+    on_attribute_added(target);
     const guid *identity = mWorld->get<guid>(target);
     if (identity == nullptr || identity->value.is_null()) {
         return;
@@ -127,6 +144,23 @@ void scene::on_guid_added(ecs::entity target) {
         CONJURE_LOG_WARN(LOG_SCENE, "guid {} already maps to entity {}; entity {} is not indexed", identity->value,
           existing, target);
     }
+}
+
+void scene::on_attribute_added(ecs::entity target) {
+    if (mInOperation || !is_loose(target)) {
+        return;
+    }
+    // One entry per entity and flush: a flush adding a name and a guid fires twice in a row.
+    if (!mRepairQueue.empty() && mRepairQueue.back().entity == target) {
+        return;
+    }
+    // No ++mRawEdits: a raw entity given a scene component is a supported route, not a raw parent edit, so
+    // apply_hierarchy_changes lists it without the WARN.
+    repair_entry entry = {};
+    entry.entity = target;
+    entry.owner = SCENE_ID_AUTHORED;
+    entry.adoption = true;
+    mRepairQueue.push_back(entry);
 }
 
 void scene::on_guid_removed(ecs::entity target) {

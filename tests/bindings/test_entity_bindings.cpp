@@ -148,6 +148,41 @@ TEST_SUITE("bindings/entity_bindings") {
             CHECK(find_named(api, "Later") == reserved);
             CHECK(name_of(api, reserved) == "Later");
             CHECK(fixture.runtime->entity_name_count() == 0);
+            // A named entity is a scene root (code sweep F042): at once outside a scope, and after the frame's
+            // apply_hierarchy_changes for a name the scope's flush added; an unnamed one stays a raw entity.
+            scene::scene &active = fixture.active();
+            CHECK(active.root_owner(marshal::to_entity(created)) == scene::SCENE_ID_AUTHORED);
+            CHECK_FALSE(active.root_owner(marshal::to_entity(bare)).has_value());
+            CHECK_FALSE(active.root_owner(marshal::to_entity(reserved)).has_value());
+            active.apply_hierarchy_changes();
+            CHECK(active.root_owner(marshal::to_entity(reserved)) == scene::SCENE_ID_AUTHORED);
+            CHECK_FALSE(active.root_owner(marshal::to_entity(bare)).has_value());
+            CONJURE_CHECK_OK(active.validate());
+        }
+        SUBCASE("regression - code sweep F042: a raw entity named in and out of a query scope is a listed root") {
+            const utf8_argument unnamed = utf8("");
+            const uint64_t outside = api.entity_create(unnamed.data, unnamed.length);
+            const uint64_t inside = api.entity_create(unnamed.data, unnamed.length);
+            REQUIRE(outside != 0);
+            REQUIRE(inside != 0);
+            scene::scene &active = fixture.active();
+            const usize rootsBefore = active.roots().size();
+            const utf8_argument first = utf8("NamedOutside");
+            CHECK(api.entity_set_name(outside, first.data, first.length) == 0);
+            CHECK(active.root_owner(marshal::to_entity(outside)) == scene::SCENE_ID_AUTHORED);
+            const utf8_argument second = utf8("NamedInside");
+            fixture.inside_scope([&](conjure_query_scope &) {
+                // A live entity without a name: the name is recorded in the scope's buffer.
+                CHECK(api.entity_set_name(inside, second.data, second.length) == 0);
+            });
+            CHECK(fixture.world.has<scene::name>(marshal::to_entity(inside)));
+            CHECK_FALSE(active.root_owner(marshal::to_entity(inside)).has_value());
+            active.apply_hierarchy_changes();
+            CHECK(active.root_owner(marshal::to_entity(inside)) == scene::SCENE_ID_AUTHORED);
+            REQUIRE(active.roots().size() == rootsBefore + 2);
+            CHECK(active.roots().back().entity == marshal::to_entity(inside));
+            CHECK(find_named(api, "NamedInside") == inside);
+            CONJURE_CHECK_OK(active.validate());
         }
         SUBCASE("once the active context is cleared the runtime's own table answers again") {
             clear_active_context();
