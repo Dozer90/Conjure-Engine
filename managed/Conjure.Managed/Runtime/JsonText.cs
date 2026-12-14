@@ -111,7 +111,8 @@ internal static class JsonText
     }
 
     /// <summary>
-    /// A float as JSON; NaN becomes 0 and an infinity +/-float.MaxValue, with 'clamped' set.
+    /// A float as JSON; NaN becomes 0 and an infinity +/-float.MaxValue, with 'clamped' set. float.MaxValue itself is
+    /// written exactly, so it parses back as the same float.
     /// </summary>
     public static string Number(float value, ref bool clamped)
     {
@@ -123,9 +124,14 @@ internal static class JsonText
         if (float.IsInfinity(value))
         {
             clamped = true;
-            // Written through double so the text parses back to exactly float.MaxValue, not one rounding above.
-            double limit = value > 0.0f ? float.MaxValue : -float.MaxValue;
-            return limit.ToString("R", CultureInfo.InvariantCulture);
+            value = value > 0.0f ? float.MaxValue : -float.MaxValue;
+        }
+        if (Math.Abs(value) == float.MaxValue)
+        {
+            // The shortest text that reads back as float.MaxValue ("3.4028235E+38") is one rounding above it as a
+            // double, which the native side's float parse refuses and replaces by 0; written through double the text
+            // is exact. Every other float's shortest text lies below FLT_MAX, so only this value needs it.
+            return ((double)value).ToString("R", CultureInfo.InvariantCulture);
         }
         return value.ToString("R", CultureInfo.InvariantCulture);
     }

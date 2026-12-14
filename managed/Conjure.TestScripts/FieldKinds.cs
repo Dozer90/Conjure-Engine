@@ -50,3 +50,13 @@ public sealed class FieldKinds : ScriptBehaviour
         ++Touched;
     }
 }
+
+/// <summary>
+/// Float fields whose defaults are the largest and smallest finite floats: the default JSON must spell them so they
+/// parse back as exactly those floats.
+/// </summary>
+public sealed class FloatLimits : ScriptBehaviour
+{
+    public float Largest = float.MaxValue;
+    public float Smallest = float.MinValue;
+}

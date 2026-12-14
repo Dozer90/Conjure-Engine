@@ -12,6 +12,7 @@
 #include "conjure/scripting/script_runtime.h"
 #include "conjure/scripting/scripting_error.h"
 
+#include <cfloat>
 #include <format>
 #include <string>
 
@@ -185,6 +186,15 @@ TEST_SUITE("scripting/dotnet_script_host") {
         CHECK_FALSE(kinds->find_field("Texture")->meta.root().contains("assetType"));
         CHECK(kinds->find_field("Current")->meta.root()["enumNames"].size() == 3);
         CHECK(kinds->find_field("Current")->meta.root()["enumValues"].size() == 3);
+
+        // A float default of float.MaxValue or float.MinValue arrives as that float: a default JSON number beyond the
+        // f32 range reads as 0.
+        const script_class_info *limits = classes.find("Conjure.TestScripts.FloatLimits");
+        REQUIRE(limits != nullptr);
+        REQUIRE(limits->find_field("Largest") != nullptr);
+        REQUIRE(limits->find_field("Smallest") != nullptr);
+        CHECK(limits->find_field("Largest")->defaultValue.root().as_f32() == FLT_MAX);
+        CHECK(limits->find_field("Smallest")->defaultValue.root().as_f32() == -FLT_MAX);
     }
 
     TEST_CASE("dotnet_script_host - the test scripts run code that uses C# 14 [dotnet]" * doctest::timeout(60)) {
