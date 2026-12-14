@@ -40,7 +40,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -119,7 +122,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         }
       }
     }
@@ -166,7 +172,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+          "materials": [
+            "b3479263-e9df-51d2-be6a-6bce6e3235a5"
+          ]
         }
       }
     }
@@ -232,7 +241,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+          "materials": [
+            "db2ca0d6-e549-5fcc-ba52-349f75f3bd43"
+          ]
         }
       }
     }
@@ -1109,7 +1121,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1141,7 +1156,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1173,7 +1191,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1205,7 +1226,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1237,7 +1261,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1269,7 +1296,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1301,7 +1331,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1333,7 +1366,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         }
       }
     }
@@ -1413,7 +1449,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1456,7 +1495,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1499,7 +1541,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1542,7 +1587,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1585,7 +1633,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1628,7 +1679,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1671,7 +1725,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1714,7 +1771,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1757,7 +1817,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1800,7 +1863,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8ac047f4-2906-51aa-91c2-6dd8f89dd1cd"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1843,7 +1909,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+          "materials": [
+            "fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1886,7 +1955,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d99ee5bb-87ef-4a94-af00-d8f71cfd8039"
+          "mesh": "d99ee5bb-87ef-4a94-af00-d8f71cfd8039",
+          "materials": [
+            "fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1926,7 +1998,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "62040e9e-28b9-44d5-a27b-bccbca261296"
+          "mesh": "62040e9e-28b9-44d5-a27b-bccbca261296",
+          "materials": [
+            "fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -1965,7 +2040,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "71783fbc-e8bf-4539-943b-7444852cdcae"
+          "mesh": "71783fbc-e8bf-4539-943b-7444852cdcae",
+          "materials": [
+            "0d23c2c6-1ac2-5dc4-b630-17ac31b5e39f"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "STATIC",
@@ -2003,7 +2081,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "KINEMATIC",
@@ -2045,7 +2126,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d99ee5bb-87ef-4a94-af00-d8f71cfd8039"
+          "mesh": "d99ee5bb-87ef-4a94-af00-d8f71cfd8039",
+          "materials": [
+            "d628e4d9-67a2-5a29-b598-eb1730237579"
+          ]
         },
         "conjure.physics.character_controller": {
           "radius": 0.4,
@@ -2161,7 +2245,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+          "materials": [
+            "fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -2200,7 +2287,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+          "materials": [
+            "fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "STATIC",
@@ -2238,7 +2328,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77"
+          "mesh": "d7a77d67-84d5-437a-94dc-a74ef6ea6f77",
+          "materials": [
+            "fe1d0a23-3b18-5d01-8f2a-fbf8a53f3511"
+          ]
         },
         "conjure.physics.rigid_body": {
           "motionType": "DYNAMIC",
@@ -2893,7 +2986,10 @@
           ]
         },
         "conjure.renderer.mesh_renderer": {
-          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458"
+          "mesh": "a514d4dd-50f6-498c-afc7-f21051320458",
+          "materials": [
+            "8c82db64-d5ea-50ef-8c5e-f22d725d1b94"
+          ]
         },
         "conjure.scene.disabled": {}
       }

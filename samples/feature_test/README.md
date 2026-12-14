@@ -34,7 +34,7 @@ Each file under `assets/` has its committed `.meta` beside it.
 | `models/primitives.gltf` | Cube, Sphere, Capsule, Plane, Wedge and Terrain meshes; the file names its generator "Conjure feature_test primitives", which the repository does not hold |
 | `models/wedge_collision.gltf`, `models/terrain_collision.gltf` | the collision meshes of `ConvexProp`'s `convex_collider` and `Terrain`'s `mesh_collider`: the positions and indices of the Wedge and Terrain meshes of `primitives.gltf` (the generator field says so), imported by `conjure.physics.collision_mesh_importer` with a weld distance of 0.0001 |
 | `textures/sprites.jxl`, `textures/texcoord_test.jxl` | JPEG XL textures (`sprites.jxl` is a sheet of 4 x 4 frames); the repository records no generator for them |
-| `materials/*.cmat` | material JSON: `ground`, `helmet_override`, `texcoord_test` (base colour `textures/texcoord_test.jxl`, the material of `TexCoordTest`'s `mesh_renderer`) and the 25 `sphere_m<m>_r<r>` (metallic m/4, roughness r/4); the repository records no generator for them |
+| `materials/*.cmat` | material JSON: `ground`, `helmet_override`, `texcoord_test` (base colour `textures/texcoord_test.jxl`, the material of `TexCoordTest`'s `mesh_renderer`) and the 25 `sphere_m<m>_r<r>` (metallic m/4, roughness r/4); the repository records no generator for them. Seven more give every other `mesh_renderer` a real material (#261; an empty slot would draw the renderer's default grey): `crate` (wood brown, the crate prefab and `Stack_*`), `coin` (gold metal, the coin prefab), `particle` (unlit warm white, the particle prefab), `prop` (neutral grey: `DeepChain_*`, `KinematicPlatform`, `SubSceneMarker`, `DisabledEntity`), `physics_body` (blue: `BouncySphere`, `Capsule`, `ConvexProp`, `Layer*_Body`), `player` (orange, `Player`) and `terrain` (moss green, `Terrain`); their `.meta` uuids follow the material rule of the command file (below) |
 | `scenes/*.scene.json` | written by the replay below; their two `.meta` files are pinned inputs |
 | `prefabs/*.prefab.json` | written by the replay below, together with their `.meta` files |
 
@@ -117,6 +117,10 @@ rules (`generated.json`'s `description` records them):
 - **Prefab uuids** (the `uuid` of `prefab.create`) are the version-5 uuid of the same namespace and the name
   `feature_test/prefab/<file stem>`, the prefab's file name without `.prefab.json`.
 - **Scene ids** are the version-4 ids of the pinned scene `.meta` files; `scene.new` takes no id.
+- **Material uuids** of the `.cmat` files added for the command file (the seven of #261: `crate`, `coin`, `particle`,
+  `prop`, `physics_body`, `player`, `terrain`) are the version-5 uuid of the same namespace and the name
+  `feature_test/material/<file name without .cmat>`, written in their `.meta` files. The `.cmat` and `.meta` files are
+  committed inputs, not replay output; the older materials keep the ids their `.meta` files already hold.
 - Every other uuid is the id of a committed or downloaded asset, as its `.meta` names it.
 
 For example, in Python, `uuid.uuid5(uuid.UUID("6f1e2d3c-4b5a-5968-8776-a5b4c3d2e1f0"), "feature_test/Player")`

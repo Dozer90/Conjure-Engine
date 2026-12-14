@@ -104,6 +104,7 @@ namespace conjure::renderer {
                 Mirror mirror = {};
                 assets::asset_id asset = {};
                 bool ready = false;             // false until an upload flushed and built
+                bool buildRefused = false;      // material entries: the last flush built it and the device refused
                 bool pendingReported = false;   // the "not ready" DEBUG line was logged
             };
 
@@ -162,6 +163,7 @@ namespace conjure::renderer {
             gpu_mesh mFallbackMesh = {};
             std::array<gpu_texture, 4> mFallbackTextures = {};   // white, flat normal, black, magenta checker
             gpu_material mFallbackMaterial = {};
+            gpu_material mDefaultMaterial = {};                  // what an empty material slot draws (#261)
             gpu_environment mFallbackEnvironment = {};
             std::array<nvrhi::SamplerHandle, 6> mSamplers = {};  // [filter][wrap]
             u32 mFallbacksUsed = 0;
@@ -264,11 +266,18 @@ namespace conjure::renderer {
             /// returns the white texture, fallback_texture(BASE_COLOUR), logs nothing and leaves
             /// fallbacks_used() alone. Extraction gives the null id both to an untextured sprite and to
             /// one whose texture asset has no live gpu texture yet (not uploaded, released or failed),
-            /// so the cache cannot report the latter. A null mesh, material or environment id still
-            /// resolves to the fallback with the WARN of an unknown id (the renderer resolves no null
-            /// environment and extraction no null mesh; extraction does leave an empty material slot
-            /// null, so such a submesh draws the magenta fallback with this WARN). Locks internally;
-            /// the reference is valid until the next collect().
+            /// so the cache cannot report the latter. A null material id is "no material" in the same
+            /// way (an empty material slot, or one whose material asset is still loading):
+            /// resolve_material returns default_material(), logs nothing and leaves fallbacks_used()
+            /// alone. So does a live material id whose upload is still pending (queued, or deferred by
+            /// the flush's byte budget): it is on its way, not broken. A live material id whose build
+            /// the device refused resolves to the magenta fallback, counted, with the DEBUG line (the
+            /// flush logged the refusal as an ERROR). failed_material_id() (a material asset that failed
+            /// to load, is not loaded, is not in the asset database or is not a material) resolves to the
+            /// magenta fallback, counted, with one WARN for all such ids. A null mesh or environment id
+            /// still resolves to the fallback with the WARN of an unknown id (the renderer resolves no
+            /// null environment and extraction no null mesh). Locks internally; the reference is valid
+            /// until the next collect().
             /// </summary>
             [[nodiscard]] const gpu_mesh &resolve_mesh(gpu_mesh_id id);
             [[nodiscard]] const gpu_texture &resolve_texture(gpu_texture_id id);
@@ -317,6 +326,15 @@ namespace conjure::renderer {
 
             [[nodiscard]] const gpu_material &fallback_material() const noexcept {
                 return mFallbackMaterial;
+            }
+
+            /// <summary>
+            /// The renderer's default material, which an empty material slot draws (#261): linear grey 0.18, metallic
+            /// 0, roughness 1, lit by the diffuse (Lambert) term alone (gpu::MATERIAL_FLAG_DIFFUSE_ONLY). It is not
+            /// an asset: no asset id, no .cmat, nothing in a scene names it, and the slot stays empty in the data.
+            /// </summary>
+            [[nodiscard]] const gpu_material &default_material() const noexcept {
+                return mDefaultMaterial;
             }
 
             [[nodiscard]] const gpu_environment &fallback_environment() const noexcept {
@@ -370,7 +388,8 @@ namespace conjure::renderer {
               gpu_material &mirror,
               const material_asset &material,
               nvrhi::ICommandList &commandList,
-              const char *name
+              const char *name,
+              u32 extraFlags = 0
             );
             [[nodiscard]] bool build_environment(
               gpu_environment &mirror,

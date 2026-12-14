@@ -32,6 +32,8 @@
 #include "conjure/engine/project.h"
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/debug_draw.h"
+#include "conjure/renderer/gpu_ids.h"
+#include "conjure/renderer/material_asset.h"
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/model_asset.h"
 #include "conjure/renderer/render_scene.h"
@@ -103,6 +105,28 @@ namespace {
 
     [[nodiscard]] assets::cooked_blob mesh_blob(const assets::asset_id &id) {
         return mesh_blob(id, renderer::mesh_asset::unit_cube());
+    }
+
+    /// <summary>
+    /// The WARN lines 'logs' captured that contain 'text'.
+    /// </summary>
+    [[nodiscard]] usize count_warnings(const log_capture &logs, std::string_view text) {
+        const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+        return static_cast<usize>(std::count_if(warnings.begin(), warnings.end(), [text](const std::string &line) {
+            return line.find(text) != std::string::npos;
+        }));
+    }
+
+    /// <summary>
+    /// A cooked material blob holding 'payload': a material's write_blob() loads, other bytes fail its loader.
+    /// </summary>
+    [[nodiscard]] assets::cooked_blob material_blob(const assets::asset_id &id, std::vector<std::byte> payload) {
+        assets::cooked_blob_header header = {};
+        header.type = assets::asset_type_traits<renderer::material_asset>::id();
+        header.typeVersion = renderer::MATERIAL_IMPORTER_VERSION;
+        header.importerVersion = 1;
+        header.id = id;
+        return assets::make_cooked_blob(header, {}, std::move(payload));
     }
 
     /// <summary>
@@ -962,6 +986,171 @@ TEST_SUITE("engine/renderer_subsystem") {
             CONJURE_REQUIRE_OK(app.context().world->destroy_entity(cube));
         }
         handle = assets::asset_handle{};
+        app.shutdown();
+    }
+
+    TEST_CASE("regression - #261 an empty or loading material slot draws the default, a broken material magenta") {
+        // Owner ruling on #261: an empty slot draws the renderer's default grey (the null gpu id) with no WARN and
+        // is no fallback; so does a material still on its way. A material that failed to load, one nothing loaded,
+        // one the asset database does not know and a uuid of another asset type (a loaded mesh, never uploaded as a
+        // material) are broken references: failed_material_id(), the magenta fallback, counted, with one WARN each
+        // time a material fails to load.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        logs.allow_errors();   // the asset manager logs an ERROR for the uuid no source knows (NOT_FOUND)
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        renderer::renderer *instance = app.context().renderer;
+        REQUIRE(instance != nullptr);
+        renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
+        REQUIRE(subsystem != nullptr);
+        assets::asset_manager &manager = *app.context().assets;
+
+        const assets::asset_id meshId = core::uuid::generate();
+        const assets::asset_id goodId = core::uuid::generate();
+        const assets::asset_id brokenId = core::uuid::generate();
+        const assets::asset_id unloadedId = core::uuid::generate();
+        const assets::asset_id unknownId = core::uuid::generate();   // in no source: a deleted .cmat
+        std::unique_ptr<assets::memory_asset_source> source = std::make_unique<assets::memory_asset_source>();
+        source->add(mesh_blob(meshId), "assets://meshes/cube.mesh");
+        renderer::material_desc red = {};
+        red.baseColourFactor = math::vec4(0.8f, 0.2f, 0.2f, 1.0f);
+        source->add(material_blob(goodId, renderer::material_asset(red, "red").write_blob()), "assets://red.cmat");
+        const std::vector<std::byte> garbage(16, std::byte{0x5A});
+        source->add(material_blob(brokenId, garbage), "assets://broken.cmat");
+        source->add(material_blob(unloadedId, renderer::material_asset().write_blob()), "assets://unused.cmat");
+        manager.add_source(std::move(source));
+
+        CONJURE_UNUSED(create_camera(app));
+        scene::scene &active = app.context().scenes->active();
+        struct slot_case {
+            std::string_view name;
+            assets::asset_id material;
+            ecs::entity entity;
+        };
+        std::array<slot_case, 6> cases = {
+          slot_case{"empty", assets::asset_id(), ecs::entity()},
+          slot_case{"good", goodId, ecs::entity()},
+          slot_case{"broken", brokenId, ecs::entity()},
+          slot_case{"unloaded", unloadedId, ecs::entity()},
+          slot_case{"unknown", unknownId, ecs::entity()},
+          slot_case{"not a material", meshId, ecs::entity()},
+        };
+        for (slot_case &each : cases) {
+            const core::result<ecs::entity> entity = active.create_entity(core::string_id::intern(each.name));
+            CONJURE_REQUIRE_OK(entity);
+            each.entity = entity.value();
+            renderer::mesh_renderer_component meshRenderer = {};
+            meshRenderer.mesh = manager.bind<renderer::mesh_asset>(meshId);
+            if (each.material == meshId) {
+                // As a hand-edited scene or component.set leaves it: the uuid without a typed bind.
+                meshRenderer.materials[0] = assets::asset_ref<renderer::material_asset>(each.material);
+            } else if (!each.material.is_null()) {
+                meshRenderer.materials[0] = manager.bind<renderer::material_asset>(each.material);
+            }
+            CONJURE_REQUIRE_OK(
+              app.context().world->add<renderer::mesh_renderer_component>(entity.value(), meshRenderer)
+            );
+        }
+        assets::asset_handle mesh = manager.load(meshId);
+        CONJURE_REQUIRE_OK(engine_test::step_until(app, [&mesh] {
+            return mesh.is_terminal();
+        }));
+        REQUIRE(mesh.state() == assets::asset_state::LOADED);
+        CONJURE_REQUIRE_OK(app.step_frame());   // the mesh's upload; the materials are not asked for yet
+
+        const auto slot_material = [&cases](const renderer::render_scene &scene, std::string_view name) {
+            const auto found = std::find_if(cases.begin(), cases.end(), [name](const slot_case &each) {
+                return each.name == name;
+            });
+            REQUIRE(found != cases.end());
+            for (const renderer::mesh_instance &item : scene.meshes) {
+                if (item.entityId == found->entity.index) {
+                    return item.materials[0];
+                }
+            }
+            FAIL_CHECK("the mesh renderer '" << name << "' was not extracted");
+            return renderer::gpu_material_id();
+        };
+
+        assets::asset_handle good = manager.load(goodId);
+        assets::asset_handle broken = manager.load(brokenId);
+        assets::asset_handle unknown = manager.load(unknownId);
+        REQUIRE(good.state() == assets::asset_state::QUEUED);
+        REQUIRE(manager.state_of(unloadedId) == assets::asset_state::UNLOADED);
+        {
+            // A material on its way is not broken: it draws the default grey, like the empty slot.
+            render_extract_runner extraction(app.context(), *subsystem);
+            renderer::render_scene extracted = {};
+            extraction.run(extracted);
+            CHECK(extracted.meshes.size() == cases.size());
+            CHECK_FALSE(slot_material(extracted, "empty").is_valid());
+            CHECK_FALSE(slot_material(extracted, "good").is_valid());
+            CHECK(slot_material(extracted, "unloaded") == renderer::failed_material_id());
+            CHECK(slot_material(extracted, "not a material") == renderer::failed_material_id());
+        }
+
+        CONJURE_REQUIRE_OK(engine_test::step_until(app, [&] {
+            return good.is_terminal() && broken.is_terminal() && unknown.is_terminal();
+        }));
+        CHECK(good.state() == assets::asset_state::LOADED);
+        CHECK(broken.state() == assets::asset_state::FAILED);
+        CHECK(unknown.state() == assets::asset_state::FAILED);
+        CHECK(manager.state_of(unloadedId) == assets::asset_state::UNLOADED);
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        {
+            render_extract_runner extraction(app.context(), *subsystem);
+            renderer::render_scene extracted = {};
+            extraction.run(extracted);
+            CHECK(extracted.meshes.size() == cases.size());
+            CHECK_FALSE(slot_material(extracted, "empty").is_valid());
+            CHECK(slot_material(extracted, "good") == instance->find_material(goodId));
+            CHECK(slot_material(extracted, "good").is_valid());
+            CHECK(slot_material(extracted, "good") != renderer::failed_material_id());
+            CHECK(slot_material(extracted, "broken") == renderer::failed_material_id());
+            CHECK(slot_material(extracted, "unloaded") == renderer::failed_material_id());
+            CHECK(slot_material(extracted, "unknown") == renderer::failed_material_id());
+            CHECK(slot_material(extracted, "not a material") == renderer::failed_material_id());
+        }
+        // One renderer WARN names the material that failed to load; none for the empty slot, which is no stale id.
+        const std::string brokenWarning = std::format("material {} failed to load", brokenId);
+        CHECK(count_warnings(logs, brokenWarning) == 1);
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "stale or unknown"));
+
+        // Drawn through a submitted view: the four broken slots draw the magenta fallback and count, the empty
+        // and the good one do not; the cache's one line covers every broken slot.
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(64, 64);
+        const core::result<renderer::render_target_id> target = instance->create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(target);
+        renderer::render_view view = {};
+        view.viewFromWorld = glm::lookAt(math::vec3(0.0f, 2.0f, 8.0f), math::vec3(0.0f), math::vec3(0.0f, 1.0f, 0.0f));
+        view.cameraPosition = math::vec3(0.0f, 2.0f, 8.0f);
+        view.target = target.value();
+        instance->submit_view(view);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(instance->stats().viewsRendered == 1);
+        CHECK(instance->stats().fallbacksUsed >= 4);
+        CHECK(count_warnings(logs, "or is not a material; drawing the magenta fallback") == 1);
+
+        // A retry that fails again warns again.
+        manager.retry_failed(brokenId);
+        CONJURE_REQUIRE_OK(engine_test::step_until(app, [&manager, &brokenId] {
+            return manager.state_of(brokenId) == assets::asset_state::FAILED;
+        }));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(count_warnings(logs, brokenWarning) == 2);
+
+        for (const slot_case &each : cases) {
+            CONJURE_REQUIRE_OK(app.context().world->destroy_entity(each.entity));
+        }
+        mesh = assets::asset_handle{};
+        good = assets::asset_handle{};
+        broken = assets::asset_handle{};
+        unknown = assets::asset_handle{};
         app.shutdown();
     }
 

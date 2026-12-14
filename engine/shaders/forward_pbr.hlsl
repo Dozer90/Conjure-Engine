@@ -199,6 +199,10 @@ float3 shade_light(surface_params surface, float3 worldPosition, float3 normal, 
             radiance *= spot_attenuation(-lightDirection, light.directionCosOuter.xyz, light.directionCosOuter.w, light.params.x);
         }
     }
+    if ((gMaterial.flags.y & CONJURE_MATERIAL_DIFFUSE_ONLY) != 0) {
+        // Lambert alone (the default material of an empty slot): no specular lobe, no Fresnel.
+        return surface.diffuseColour / CONJURE_PI * radiance * shadow * saturate(dot(normal, lightDirection));
+    }
     return evaluate_brdf(surface, normal, view, lightDirection, radiance * shadow);
 }
 
@@ -343,16 +347,21 @@ float4 ps_main(forward_output input, bool isFrontFace : SV_IsFrontFace) : SV_Tar
         colour += shade_light(surface, input.worldPosition, normal, view, light, shadow);
     }
 
-    // Ambient: SH9 diffuse and split-sum specular, scaled by SSAO and the material's occlusion.
+    // Ambient: SH9 diffuse and split-sum specular, scaled by SSAO and the material's occlusion. A diffuse-only
+    // material (the default of an empty slot) takes the SH9 diffuse term alone; the flag is uniform over the draw.
     float ambientOcclusion = sample_ambient_occlusion(pixel, input.viewDepth) * occlusion;
     float3 skyNormal = rotate_y(normal, -gView.environmentParams.y);
     float3 irradiance = sh9_irradiance(skyNormal) * gView.environmentParams.x;
-    float nDotV = max(dot(normal, view), 1e-4);
-    float3 reflected = rotate_y(reflect(-view, normal), -gView.environmentParams.y);
-    float3 prefiltered = gPrefiltered.SampleLevel(gLinearClampSampler, reflected, surface.roughness * gView.environmentParams.z).rgb *
-      gView.environmentParams.x;
-    float2 lut = gBrdfLut.SampleLevel(gLinearClampSampler, float2(nDotV, surface.roughness), 0.0);
-    float3 ambient = surface.diffuseColour * irradiance / CONJURE_PI + ambient_specular(surface, prefiltered, lut);
+    float3 ambient = surface.diffuseColour * irradiance / CONJURE_PI;
+    if ((gMaterial.flags.y & CONJURE_MATERIAL_DIFFUSE_ONLY) == 0) {
+        float nDotV = max(dot(normal, view), 1e-4);
+        float3 reflected = rotate_y(reflect(-view, normal), -gView.environmentParams.y);
+        float prefilteredMip = surface.roughness * gView.environmentParams.z;
+        float3 prefiltered =
+          gPrefiltered.SampleLevel(gLinearClampSampler, reflected, prefilteredMip).rgb * gView.environmentParams.x;
+        float2 lut = gBrdfLut.SampleLevel(gLinearClampSampler, float2(nDotV, surface.roughness), 0.0);
+        ambient += ambient_specular(surface, prefiltered, lut);
+    }
     colour += ambient * ambientOcclusion;
     colour += emissive;
     return float4(colour, output_alpha(baseColour.a));

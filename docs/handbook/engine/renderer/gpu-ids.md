@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/renderer/gpu_ids.h` |
 | C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
-<p>Handles to GPU mirrors of assets and to render targets. Each id is a distinct <code><a href="../core/containers/slot-map/slot-map.html">core::slot_map</a></code> key type with the compact 32-bit index + 16-bit generation layout, so a slot retires after 65535 reuses. A stale id resolves to the fallback object (unit cube, white texture, magenta material, grey environment) and logs a <code>WARN</code> once.</p>
+<p>Handles to GPU mirrors of assets and to render targets. Each id is a distinct <code><a href="../core/containers/slot-map/slot-map.html">core::slot_map</a></code> key type with the compact 32-bit index + 16-bit generation layout, so a slot retires after 65535 reuses. A stale id resolves to the fallback object (unit cube, white texture, magenta material, grey environment) and logs a <code>WARN</code> once. The <code>null</code> material id is &quot;no material&quot; and draws the renderer&#x27;s default grey material instead; <code>failed_material_id()</code> names a broken material (failed to load, not loaded, unknown to the asset database, or not a material) and draws the magenta fallback.</p>
 
 ## Structs
 
@@ -57,6 +57,16 @@ using gpu_texture_id = detail::gpu_id<gpu_texture_tag>;
 using render_target_id = detail::gpu_id<render_target_tag>;
 ```
 
+## Functions
+
+### Public
+
+#### `failed_material_id` {#function-failed-material-id}
+
+<div class="function-declaration" id="function-failed-material-id-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">constexpr</span> <a href="gpu-ids.html#symbol-gpu-material-id">gpu_material_id</a> failed_material_id() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The reserved material id of a material slot whose material asset is broken: it failed to load, it is not loaded, the asset database does not know it (a deleted .cmat, a dangling uuid in a scene), or the uuid names an asset of another type (a texture or mesh). Extraction gives it to such a slot; resolution draws the magenta fallback material for it and counts it in fallbacksUsed. No renderer issues it (a slot map never issues the index <code><a href="../core/types.html#symbol-u32">u32</a></code> max), and it is valid (generation 0xFFFF), so it is never mistaken for the <code>null</code> id, which draws the default material.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->
@@ -89,7 +99,6 @@ using render_target_id = detail::gpu_id<render_target_tag>;
 <a id="detailgpu_idto_u64"></a>
 <a id="direct-header-dependencies"></a>
 <a id="extension-points"></a>
-<a id="functions"></a>
 <a id="gpu_environment_id"></a>
 <a id="gpu_environment_tag"></a>
 <a id="gpu_id"></a>

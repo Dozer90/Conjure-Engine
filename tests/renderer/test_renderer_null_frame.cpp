@@ -925,6 +925,42 @@ TEST_SUITE("renderer/null_frame") {
         CHECK(stats.instancesDrawn >= 3);
     }
 
+    TEST_CASE("regression - #261 an empty material slot draws the default material in a batch of its own") {
+        // An empty slot keeps the null material id, which draws the default grey material: no fallback, no WARN.
+        // It has a draw key of its own, so it never batches with the live material of index 0 (the batch would draw
+        // with its first item's material). Two cubes with that live material make one batch per pass; a cube with
+        // an empty slot beside one with that material must make two.
+        log_capture logs = {};
+        headless_renderer fixture = make_headless_renderer();
+        const scene_assets assets = upload_assets(*fixture);
+        REQUIRE(assets.opaque.index == 0);
+        const render_target_id target = make_target(*fixture, math::uvec2(64, 64));
+        render_scene scene = {};
+        scene.views.push_back(look_at_view(math::vec3(0.0f, 0.0f, 6.0f), math::vec3(0.0f), target));
+        for (const f32 x : {-1.0f, 1.0f}) {
+            const math::vec3 position = math::vec3(x, 0.0f, 0.0f);
+            scene.meshes.push_back(instance_at(assets.cube, assets.opaque, position, assets.cubeBounds));
+        }
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        const u32 sharedDraws = fixture->stats().drawCalls;
+        CHECK(fixture->stats().instancesDrawn >= 2);
+        CHECK(fixture->stats().fallbacksUsed == 0);
+
+        scene.meshes[1].materials[0] = gpu_material_id();
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().drawCalls > sharedDraws);
+        CHECK(fixture->stats().instancesDrawn >= 2);
+        CHECK(fixture->stats().fallbacksUsed == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // A broken material (failed_material_id) draws the magenta fallback instead, counted, in a batch of its
+        // own, apart from the default's: the fallback key and the default key do not merge.
+        scene.meshes[0].materials[0] = failed_material_id();
+        CONJURE_REQUIRE_OK(fixture->render(scene));
+        CHECK(fixture->stats().drawCalls > sharedDraws);
+        CHECK(fixture->stats().fallbacksUsed >= 1);
+    }
+
     TEST_CASE("null_frame - released mirrors die bufferCount + 1 frames later and the frame keeps running") {
         headless_renderer fixture = make_headless_renderer();
         const scene_assets assets = upload_assets(*fixture);

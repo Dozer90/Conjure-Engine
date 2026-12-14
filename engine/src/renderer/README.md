@@ -450,10 +450,19 @@ target, and a swapchain refusing the acquire or the present without device loss.
 that are logged once and never armed again.
 
 A stale gpu id draws the fallback (unit cube, white texture, magenta unlit material, grey
-environment) and WARNs once per id (for the first 1024 such ids). An upload whose GPU objects the
-device refuses logs an ERROR naming the kind, name and asset, counts in `upload_report::failed` and
-leaves its id on the fallback (a failed replacement drops the previous mirror too); the materials
-using a refused texture rebind that slot to its fallback (white, flat normal or black).
+environment) and WARNs once per id (for the first 1024 such ids). An empty material slot is not a
+fallback (#261): extraction leaves it the null id, which draws the default material
+(`gpu_resource_cache::default_material`: linear grey 0.18, metallic 0, roughness 1, lit by the
+diffuse term alone through the renderer-internal `MATERIAL_FLAG_DIFFUSE_ONLY`) with no WARN and no
+`fallbacksUsed` count, under a draw key of its own (`DEFAULT_MATERIAL_DRAW_KEY_INDEX`). A material
+asset that is still loading, or loaded with its upload still pending (queued, or held back by the
+per-frame upload byte budget), draws the default too; a slot whose asset failed to load, is not
+loaded, is not in the asset database or is not a material gets `failed_material_id()` and draws the
+magenta fallback, counted, with one WARN for all such ids (the engine names a material as it fails).
+An upload whose GPU objects the device refuses logs an ERROR naming the kind, name and asset, counts
+in `upload_report::failed` and leaves its id on the fallback (a failed replacement drops the
+previous mirror too; a refused material draws magenta); the materials using a refused texture
+rebind that slot to its fallback (white, flat normal or black).
 
 ## Tests
 

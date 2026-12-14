@@ -133,6 +133,9 @@ namespace conjure::renderer {
         u32 uiCommandsRefused = 0;
         u32 uploadsCompleted = 0;
         u32 uploadsPending = 0;
+        // Resolutions to a fallback: a stale or unknown id, or a broken material reference (magenta). An empty
+        // material slot, or one whose material is still loading or uploading, draws the default grey material and
+        // is not counted (#261).
         u32 fallbacksUsed = 0;
         u32 transientTexturesLive = 0;
         u32 transientTexturesCreated = 0;

@@ -9,7 +9,10 @@
 // Handles to GPU mirrors of assets and to render targets (docs/design/02_renderer.md 2.2). Each id
 // is a distinct core::slot_map key type with the compact 32-bit index + 16-bit generation layout, so a
 // slot retires after 65535 reuses. A stale id resolves to the fallback object (unit cube, white
-// texture, magenta material, grey environment) and logs a WARN once.
+// texture, magenta material, grey environment) and logs a WARN once. The null material id is "no
+// material" and draws the renderer's default grey material instead; failed_material_id() names a
+// broken material (failed to load, not loaded, unknown to the asset database, or not a material) and
+// draws the magenta fallback.
 
 namespace conjure::renderer {
 
@@ -64,6 +67,18 @@ namespace conjure::renderer {
     using gpu_material_id = detail::gpu_id<gpu_material_tag>;
     using gpu_environment_id = detail::gpu_id<gpu_environment_tag>;
     using render_target_id = detail::gpu_id<render_target_tag>;
+
+    /// <summary>
+    /// The reserved material id of a material slot whose material asset is broken: it failed to load, it is not
+    /// loaded, the asset database does not know it (a deleted .cmat, a dangling uuid in a scene), or the uuid names
+    /// an asset of another type (a texture or mesh). Extraction gives it to such a slot; resolution draws the
+    /// magenta fallback material for it and counts it in fallbacksUsed. No renderer issues it (a slot map never
+    /// issues the index u32 max), and it is valid (generation 0xFFFF), so it is never mistaken for the null id,
+    /// which draws the default material.
+    /// </summary>
+    [[nodiscard]] constexpr gpu_material_id failed_material_id() noexcept {
+        return gpu_material_id{.index = 0xFFFFFFFFu, .generation = 0xFFFFu};
+    }
 
     static_assert(sizeof(gpu_mesh_id) == 8, "gpu ids pack into 64 bits");
     static_assert(std::is_trivially_copyable_v<gpu_mesh_id>, "gpu ids are copied by value");

@@ -66,6 +66,7 @@
 // gpu_material_constants::flags bits.
 #define CONJURE_MATERIAL_DOUBLE_SIDED 1
 #define CONJURE_MATERIAL_UNLIT 2
+#define CONJURE_MATERIAL_DIFFUSE_ONLY 4
 
 // gpu_instance flags bits.
 #define CONJURE_INSTANCE_RECEIVES_SHADOWS 1

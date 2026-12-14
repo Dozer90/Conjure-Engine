@@ -42,6 +42,7 @@
 #include <algorithm>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -255,6 +256,42 @@ namespace {
             names += candidate_name(candidate);
         }
         return names;
+    }
+
+    /// <summary>
+    /// The gpu material a non-null material slot draws with (#261, docs/design/02_renderer.md 2.2): the uploaded
+    /// material when the renderer has it; the null id, which draws the default grey material without a WARN, while
+    /// the asset is on its way (QUEUED, LOADING, FINALISING, RELOADING, or LOADED with its upload not queued yet:
+    /// a loading material is not broken); failed_material_id(), which draws the magenta fallback, when the asset
+    /// failed to load (FAILED), is not loaded at all (UNLOADED: nothing loaded it, or the asset database does not
+    /// know it, as with a deleted .cmat or a dangling uuid in a scene) or is not a material (a texture or mesh uuid
+    /// in the slot, which is never uploaded as a material).
+    /// </summary>
+    [[nodiscard]] renderer::gpu_material_id renderer_subsystem_slot_material(
+      const renderer::renderer &instance,
+      const assets::asset_manager &assets,
+      const assets::asset_id &material
+    ) {
+        const renderer::gpu_material_id uploaded = instance.find_material(material);
+        if (uploaded.is_valid()) {
+            return uploaded;
+        }
+        const std::optional<assets::asset_type_id> type = assets.type_of(material);
+        if (type.has_value() && *type != assets::asset_type_traits<renderer::material_asset>::id()) {
+            return renderer::failed_material_id();
+        }
+        switch (assets.state_of(material)) {
+            case assets::asset_state::QUEUED:
+            case assets::asset_state::LOADING:
+            case assets::asset_state::FINALISING:
+            case assets::asset_state::LOADED:
+            case assets::asset_state::RELOADING:
+                return renderer::gpu_material_id();
+            case assets::asset_state::UNLOADED:
+            case assets::asset_state::FAILED:
+                return renderer::failed_material_id();
+        }
+        return renderer::failed_material_id();
     }
 }
 
@@ -648,13 +685,14 @@ void renderer_subsystem::extract(ecs::system_context &context, renderer::render_
           }
           renderer::mesh_instance item = {};
           item.mesh = mesh;
+          // An empty slot keeps the null id and draws the default grey material (#261).
           for (u32 slot = 0; slot < renderer::MAX_MATERIAL_SLOTS; ++slot) {
               const assets::asset_id &material = meshRenderer.materials[slot].id();
               if (material.is_null()) {
                   continue;
               }
               if (!haveMaterial || material != lastMaterialAsset) {
-                  lastMaterial = instance.find_material(material);
+                  lastMaterial = renderer_subsystem_slot_material(instance, *mServices->assetManager, material);
                   lastMaterialAsset = material;
                   haveMaterial = true;
               }
@@ -809,6 +847,17 @@ void renderer_subsystem::handle_asset_event(const assets::asset_event &event) {
     renderer::renderer &instance = *mServices->renderer;
     assets::asset_manager &assets = *mServices->assetManager;
 
+    const bool isMaterial = event.type == assets::asset_type_traits<renderer::material_asset>::id();
+    if (isMaterial && event.kind == assets::asset_event_kind::FAILED) {
+        // One WARN each time a material fails to load (a retry that fails again warns again): the asset manager
+        // has logged why; this names what the game shows for it (#261).
+        CONJURE_LOG_WARN(
+          LOG_ENGINE,
+          "renderer: material {} failed to load; the mesh renderers that use it draw the magenta fallback",
+          event.id
+        );
+        return;
+    }
     const bool upload =
       event.kind == assets::asset_event_kind::LOADED || event.kind == assets::asset_event_kind::RELOADED;
     const bool release = event.kind == assets::asset_event_kind::UNLOADED;
@@ -837,7 +886,7 @@ void renderer_subsystem::handle_asset_event(const assets::asset_event &event) {
             instance.release_texture(id);
             ++mStats.releases;
         }
-    } else if (event.type == assets::asset_type_traits<renderer::material_asset>::id()) {
+    } else if (isMaterial) {
         if (upload) {
             if (const renderer::material_asset *material = assets.bind<renderer::material_asset>(event.id).get();
                 material != nullptr) {

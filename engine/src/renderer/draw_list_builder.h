@@ -28,6 +28,13 @@ namespace conjure::renderer {
     inline constexpr u32 MAX_DRAW_KEY_SUBMESH = 16;
 
     /// <summary>
+    /// The material key of the default material an empty material slot draws (#261). MAX_DRAW_KEY_INDEX is the
+    /// magenta fallback's key, and a live material keys on its slot index, which stays below this one, so a
+    /// default draw never batches with the live material of index 0 or with a fallback draw.
+    /// </summary>
+    inline constexpr u32 DEFAULT_MATERIAL_DRAW_KEY_INDEX = MAX_DRAW_KEY_INDEX - 1;
+
+    /// <summary>
     /// Which pipeline a draw uses; the high bits of the opaque sort key.
     /// </summary>
     enum class draw_variant : u8 {

@@ -21,6 +21,14 @@ using namespace conjure::renderer;
 namespace {
     constexpr usize MAX_STALE_IDS_REPORTED = 1024;
 
+    // The default material's linear base colour (#261): photographic middle grey (sRGB about 118/255), which the
+    // default exposure renders as mid grey under the default sun.
+    constexpr f32 DEFAULT_MATERIAL_LINEAR_GREY = 0.18f;
+
+    // The mStaleReported key of failed_material_id(): kind 5, past the four resource kinds warn_stale uses (1-4),
+    // so the one WARN for every failed material id never collides with a stale id's.
+    constexpr u64 FAILED_MATERIAL_REPORT_KEY = u64{5} << 56;
+
     [[nodiscard]] nvrhi::BufferDesc static_buffer_desc(u64 byteSize, nvrhi::ResourceStates state, const char *name) {
         nvrhi::BufferDesc desc = {};
         desc.byteSize = byteSize;
@@ -160,6 +168,20 @@ core::result<void> gpu_resource_cache::create_fallbacks(nvrhi::ICommandList &com
     }
     if (!build_material(mFallbackMaterial, material_asset::fallback(), commandList, "fallback_material")) {
         return core::make_error(renderer_error::RESOURCE_CREATION_FAILED, "the device refused the fallback material");
+    }
+    material_desc grey = {};
+    grey.baseColourFactor = math::vec4(math::vec3(DEFAULT_MATERIAL_LINEAR_GREY), 1.0f);
+    grey.metallicFactor = 0.0f;
+    grey.roughnessFactor = 1.0f;
+    const material_asset defaultMaterial(grey, "default_material");
+    if (!build_material(
+          mDefaultMaterial,
+          defaultMaterial,
+          commandList,
+          "default_material",
+          gpu::MATERIAL_FLAG_DIFFUSE_ONLY
+        )) {
+        return core::make_error(renderer_error::RESOURCE_CREATION_FAILED, "the device refused the default material");
     }
     const environment_asset greyEnvironment = environment_asset::uniform(math::vec3(FALLBACK_ENVIRONMENT_RADIANCE));
     if (!build_environment(mFallbackEnvironment, greyEnvironment, commandList, "fallback_environment")) {
@@ -309,7 +331,8 @@ bool gpu_resource_cache::build_material(
   gpu_material &mirror,
   const material_asset &material,
   nvrhi::ICommandList &commandList,
-  const char *name
+  const char *name,
+  u32 extraFlags
 ) {
     const material_desc &desc = material.desc();
     mirror.data.baseColourFactor = desc.baseColourFactor;
@@ -329,7 +352,7 @@ bool gpu_resource_cache::build_material(
     }
     const u32 materialFlags = (
       desc.doubleSided ? gpu::MATERIAL_FLAG_DOUBLE_SIDED : 0u
-    ) | (desc.unlit ? gpu::MATERIAL_FLAG_UNLIT : 0u);
+    ) | (desc.unlit ? gpu::MATERIAL_FLAG_UNLIT : 0u) | extraFlags;
     mirror.data.flags = math::uvec4(0, materialFlags, uvSetBits, gpu::float_as_bits(desc.alphaCutoff));
     mirror.alphaMode = desc.alphaMode;
     mirror.doubleSided = desc.doubleSided;
@@ -912,6 +935,7 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
                 record->mirror = gpu_material();
                 const std::string name = material->name().empty() ? "material" : std::string(material->name());
                 record->ready = build_material(record->mirror, *material, commandList, name.c_str());
+                record->buildRefused = !record->ready;
                 done = true;
                 if (!record->ready) {
                     report_build_failure(report, "material", name, record->asset);
@@ -1075,10 +1099,35 @@ const gpu_texture &gpu_resource_cache::resolve_texture(gpu_texture_id id) {
 }
 
 const gpu_material &gpu_resource_cache::resolve_material(gpu_material_id id) {
+    // A null id is "no material" (an empty slot, or a material asset still loading): the default material is
+    // what it draws, so it is neither a stale id to warn about nor a fallback to count (#261). The default and
+    // the fallback never change after create(), so the null id reads without the lock.
+    if (!id.is_valid()) {
+        return mDefaultMaterial;
+    }
     const std::scoped_lock lock(mMutex);
+    if (id == failed_material_id()) {
+        // A broken material asset. The engine names a material that fails to load as it fails; one line here
+        // covers every such id, the ones nothing loaded included.
+        ++mFallbacksUsed;
+        if (!mStaleReported.contains(FAILED_MATERIAL_REPORT_KEY)) {
+            mStaleReported.insert(FAILED_MATERIAL_REPORT_KEY);
+            CONJURE_LOG_WARN(
+              LOG_RENDERER,
+              "a material slot names an asset that failed to load, is not loaded, is not in the asset database or is "
+              "not a material; drawing the magenta fallback"
+            );
+        }
+        return mFallbackMaterial;
+    }
     entry<gpu_material> *record = live_entry(mMaterials, id);
     if (record != nullptr && record->ready) {
         return record->mirror;
+    }
+    if (record != nullptr && !record->buildRefused) {
+        // Loaded with its upload still pending (queued, or deferred by the flush's byte budget behind a scene's
+        // textures): on its way, not broken, so it draws the default as a loading material does (LD2, #261).
+        return mDefaultMaterial;
     }
     ++mFallbacksUsed;
     if (record == nullptr) {
@@ -1087,7 +1136,7 @@ const gpu_material &gpu_resource_cache::resolve_material(gpu_material_id id) {
         record->pendingReported = true;
         CONJURE_LOG_DEBUG(
           LOG_RENDERER,
-          "material id {} is not ready (upload pending or failed); drawing the fallback",
+          "material id {} was refused by the device; drawing the fallback",
           id.index
         );
     }

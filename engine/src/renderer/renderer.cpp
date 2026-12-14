@@ -823,16 +823,28 @@ namespace {
                 const u32 slot = std::min<u32>(part.materialSlot, MAX_MATERIAL_SLOTS - 1);
                 const gpu_material_id materialId = source.materials[slot];
                 const gpu_material &material = state.resources->resolve_material(materialId);
-                const bool materialLive = &material != &state.resources->fallback_material();
                 draw_item item = {};
                 item.instanceIndex = instanceIndex;
                 item.submesh = submeshIndex;
                 item.materialSlot = slot;
                 // Batches key on the slot index alone, and a released id frees its slot at once: a stale
                 // id and the live id that reuses its slot would merge into one batch. Every id that
-                // resolves to the fallback (stale, unknown or pending) shares the fallback's key instead.
+                // resolves to the fallback (stale, unknown, pending or failed) shares the fallback's key
+                // instead, and an empty slot (the null id, the default material, #261) has a key of its own,
+                // so it never batches with the live material of index 0.
                 item.meshIndex = meshLive ? source.mesh.index : MAX_DRAW_KEY_INDEX;
-                item.materialIndex = materialLive ? materialId.index : MAX_DRAW_KEY_INDEX;
+                item.materialIndex = MAX_DRAW_KEY_INDEX;
+                if (&material == &state.resources->default_material()) {
+                    item.materialIndex = DEFAULT_MATERIAL_DRAW_KEY_INDEX;
+                } else if (&material != &state.resources->fallback_material()) {
+                    CONJURE_ASSERT(
+                      materialId.index < DEFAULT_MATERIAL_DRAW_KEY_INDEX,
+                      "build_region: a live material index reaches the default material's draw key"
+                    );
+                    if (materialId.index < DEFAULT_MATERIAL_DRAW_KEY_INDEX) {
+                        item.materialIndex = materialId.index;
+                    }
+                }
                 item.variant = variant_of(material.alphaMode);
                 item.doubleSided = material.doubleSided;
                 item.layer = 0;

@@ -16,7 +16,8 @@
 // validate() before it creates a device shader of it, so a program missing here or a stage missing
 // from the shader library's index fails creation with renderer_error::SHADER_NOT_FOUND. The list is
 // not what the build compiles: that is engine/shaders/CMakeLists.txt, which the tests hold against
-// this one in both directions. Custom user materials through shader_asset are future work.
+// this one in both directions. Custom user materials through shader_asset are future work; when they
+// arrive, a material whose custom shader fails to build draws the magenta fallback material (#261).
 
 namespace conjure::renderer {
 

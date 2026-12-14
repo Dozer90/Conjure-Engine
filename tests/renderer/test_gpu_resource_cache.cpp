@@ -120,6 +120,16 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK(fixture.cache->fallback_material().bindingSet != nullptr);
         CHECK(fixture.cache->fallback_material().constants != nullptr);
         CHECK(fixture.cache->fallback_material().unlit);
+        // The default material of an empty slot (#261): lit Lambert grey, diffuse only, not the fallback.
+        const gpu_material &grey = fixture.cache->default_material();
+        CHECK(grey.bindingSet != nullptr);
+        CHECK(grey.constants != nullptr);
+        CHECK_FALSE(grey.unlit);
+        CHECK(grey.data.baseColourFactor == math::vec4(0.18f, 0.18f, 0.18f, 1.0f));
+        CHECK(grey.data.params.x == 0.0f);   // metallic
+        CHECK(grey.data.params.y == 1.0f);   // roughness
+        CHECK(grey.data.flags.y == gpu::MATERIAL_FLAG_DIFFUSE_ONLY);
+        CHECK((fixture.cache->fallback_material().data.flags.y & gpu::MATERIAL_FLAG_DIFFUSE_ONLY) == 0);
         CHECK(fixture.cache->fallback_environment().sky != nullptr);
         CHECK(fixture.cache->fallback_environment().prefiltered != nullptr);
         CHECK(fixture.cache->fallback_environment().irradiance[0].x > 0.0f);
@@ -720,17 +730,111 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK_FALSE(logs.contains(core::log_level::WARN, "texture id 0 is stale or unknown"));
     }
 
-    TEST_CASE("gpu_resource_cache - null mesh, material and environment ids resolve to the fallback with a WARN") {
-        // Pins today's behaviour: the null-id rule covers textures only. The material line is also what
-        // an empty material slot of a mesh renderer gets at extraction; whether that should stay a
-        // magenta fallback with this WARN is an open owner question.
+    TEST_CASE("gpu_resource_cache - null mesh and environment ids resolve to the fallback with a WARN") {
+        // The null-id rule covers textures and materials only (the renderer resolves no null environment and
+        // extraction no null mesh).
         log_capture logs = {};
         cache_fixture fixture(3);
         CHECK(&fixture.cache->resolve_mesh(gpu_mesh_id()) == &fixture.cache->fallback_mesh());
-        CHECK(&fixture.cache->resolve_material(gpu_material_id()) == &fixture.cache->fallback_material());
         CHECK(&fixture.cache->resolve_environment(gpu_environment_id()) == &fixture.cache->fallback_environment());
+        CHECK(fixture.cache->fallbacks_used() == 2);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+    }
+
+    TEST_CASE("regression - #261 a null material id resolves to the default material with no WARN and no fallback") {
+        // An empty material slot of a mesh renderer keeps the null id at extraction (owner ruling on #261): it
+        // draws the renderer's default grey material, which is neither a broken material nor a fallback.
+        log_capture logs = {};
+        cache_fixture fixture(3);
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CHECK(&fixture.cache->resolve_material(gpu_material_id()) == &fixture.cache->default_material());
+        }
+        CHECK(&fixture.cache->default_material() != &fixture.cache->fallback_material());
+        CHECK(fixture.cache->fallbacks_used() == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::DEBUG) == 0);
+    }
+
+    TEST_CASE("gpu_resource_cache - a stale material id resolves to the magenta fallback with a WARN") {
+        log_capture logs = {};
+        cache_fixture fixture(3);
+        // A live material holds slot 0, so the released id has index 1 and its WARN names that index.
+        const gpu_material_id live = fixture.cache->enqueue_material(test_asset_id(1), material_asset());
+        const gpu_material_id released = fixture.cache->enqueue_material(test_asset_id(2), material_asset());
+        static_cast<void>(fixture.flush());
+        REQUIRE(live.index == 0);
+        REQUIRE(released.index == 1);
+        fixture.cache->release_material(released);
+        fixture.cache->reset_counters();
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CHECK(&fixture.cache->resolve_material(released) == &fixture.cache->fallback_material());
+        }
+        CHECK(fixture.cache->fallbacks_used() == 2);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "material id 1 is stale or unknown"));
+        CHECK(fixture.cache->fallback_material().unlit);
+        CHECK(fixture.cache->fallback_material().data.baseColourFactor == math::vec4(1.0f, 0.0f, 1.0f, 1.0f));
+    }
+
+    TEST_CASE("gpu_resource_cache - the failed material id resolves to the magenta fallback, counted, with one WARN") {
+        log_capture logs = {};
+        cache_fixture fixture(3);
+        const gpu_material_id failed = failed_material_id();
+        CHECK(failed.is_valid());   // never mistaken for the null id, which draws the default material
+        CHECK(failed != gpu_material_id());
+        for (u32 pass = 0; pass < 3; ++pass) {
+            CAPTURE(pass);
+            CHECK(&fixture.cache->resolve_material(failed) == &fixture.cache->fallback_material());
+        }
         CHECK(fixture.cache->fallbacks_used() == 3);
-        CHECK(logs.count(core::log_level::WARN) == 3);
+        CHECK(logs.count(core::log_level::WARN) == 1);   // one line for every failed material, not a stale id's
+        CHECK(logs.contains(
+          core::log_level::WARN,
+          "failed to load, is not loaded, is not in the asset database or is not a material"
+        ));
+        CHECK_FALSE(logs.contains(core::log_level::WARN, "stale or unknown"));
+    }
+
+    TEST_CASE("regression - #261 a material whose upload is pending draws the default material, not magenta") {
+        // A material's textures load before it and queue ahead of it, so on a scene open whose textures pass the
+        // flush's byte budget its upload waits a frame or more with its id already live. It is on its way, not
+        // broken (LD2): the default grey, no WARN, no DEBUG line, no fallback count; once built, its own mirror.
+        log_capture logs = {};
+        cache_fixture fixture(3);
+        const texture_asset large = big_texture(256);
+        static_cast<void>(fixture.cache->enqueue_texture(test_asset_id(1), large));
+        material_asset value = {};
+        value.desc().baseColourFactor = math::vec4(0.5f, 0.25f, 1.0f, 1.0f);
+        const gpu_material_id material = fixture.cache->enqueue_material(test_asset_id(2), value);
+        REQUIRE(material.is_valid());
+        CHECK(&fixture.cache->resolve_material(material) == &fixture.cache->default_material());
+
+        // The texture takes the whole budget; the material is deferred and still resolves to the default.
+        const upload_report deferred = fixture.flush(1);
+        CHECK(deferred.completed == 1);
+        CHECK(deferred.pending == 1);
+        CHECK_FALSE(fixture.cache->is_material_ready(material));
+        for (u32 pass = 0; pass < 2; ++pass) {
+            CAPTURE(pass);
+            CHECK(&fixture.cache->resolve_material(material) == &fixture.cache->default_material());
+        }
+        CHECK(fixture.cache->fallbacks_used() == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::DEBUG) == 0);
+
+        // The flush that builds it: its own mirror from then on.
+        const upload_report built = fixture.flush();
+        CHECK(built.completed == 1);
+        CHECK(built.failed == 0);
+        REQUIRE(fixture.cache->is_material_ready(material));
+        const gpu_material &mirror = fixture.cache->resolve_material(material);
+        CHECK(&mirror != &fixture.cache->default_material());
+        CHECK(&mirror != &fixture.cache->fallback_material());
+        CHECK(mirror.data.baseColourFactor == math::vec4(0.5f, 0.25f, 1.0f, 1.0f));
+        CHECK(fixture.cache->fallbacks_used() == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
     TEST_CASE("gpu_resource_cache - a failed device build is logged as an error and counted in the report") {
