@@ -25,7 +25,8 @@
    <version>-<label>), has the unpacked editor create
    a project and export it with no distribution directory (so the export takes player/ and the prebuilt SDK of
    managed/), and runs the exported game headless for a few frames. Then, with the runtime taken out of player/, the
-   export must fail and name it. The NSIS installer is not run: installing changes the machine's registry.
+   export must fail, name it and write nothing, while an export that names a distribution directory, and one with
+   copyRuntime false, must still succeed. The NSIS installer is not run: installing changes the machine's registry.
 
 The version is the project's (CMakeLists.txt) with a pre-release label: --label preview.1 gives 0.1.0-preview.1, and
 --tag v0.1.0-preview.1 takes the label from a release tag after checking that its version is the project's. The
@@ -558,6 +559,8 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         # A player/ folder without its runtime is a broken install: the export fails before it writes anything and
         # names the missing file (support::default_distribution_directory).
         runtime_name = f"conjure_runtime{executable}"
+        complete_player = work / "complete_player"
+        shutil.copytree(top / "player", complete_player)
         (top / "player" / runtime_name).unlink()
         partial = work / "exported_without_runtime"
         command = [str(editor), *common, "--project", str(game), "--trust-project", "--export", str(partial)]
@@ -574,6 +577,31 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         if (partial / runtime_name).exists() or (partial / "project.json").exists():
             raise PackagingError(f"the refused export from a player/ folder without {runtime_name} wrote {partial}")
         print(f"smoke test: an export from a player/ folder without {runtime_name} fails and names it", flush=True)
+
+        # The two ways past an incomplete player/, which project.export takes before it looks at that folder: a
+        # distribution directory named (here a complete copy of player/), whose runtime the game gets, and
+        # copyRuntime false, which exports the game without a runtime. No editor test can reach them: player/ lies
+        # in the executable's folder (application::engine_directory()), which only an installed editor controls.
+        named = work / "exported_with_named_player"
+        run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(named),
+             "--distribution", str(complete_player)], timeout=PROCESS_TIMEOUT_SECONDS)
+        if not (named / runtime_name).is_file():
+            raise PackagingError(f"the export with a distribution directory past an incomplete player/ has no "
+                                 f"{runtime_name}")
+        bare = work / "exported_without_copy"
+        requests = work / "export_without_runtime.json"
+        requests.write_text(json.dumps([
+            {"id": 1, "cmd": "project.export", "args": {"directory": bare.as_posix(), "copyRuntime": False}},
+        ]), encoding="utf-8")
+        answers = work / "export_without_runtime.ndjson"
+        run([str(editor), *common, "--project", str(game), "--trust-project", "--exec", str(requests), "--out",
+             str(answers)], timeout=PROCESS_TIMEOUT_SECONDS)
+        response_result(answers.read_text(encoding="utf-8"), 1)
+        if not (bare / "project.json").is_file() or (bare / runtime_name).exists():
+            raise PackagingError("the export with copyRuntime false past an incomplete player/ did not export the "
+                                 f"game without {runtime_name}")
+        print("smoke test: a named distribution directory and copyRuntime false export past an incomplete player/",
+              flush=True)
 
 
 def main() -> int:
