@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/engine/ui_event_router.h` |
-| C++ guides | N/A |
+| C++ guides | [The frame, layers and time](guides/frame-layers-and-time.md), [Engine: the application and the frame](guides/index.md) |
 
 <p>The game UI&#x27;s side of frame step 3, on the main thread: <code>route_event</code> inside the pump, <code>settle_capture_flags</code> right after it. The engine never owns the router: its installer removes it (<code>application::set_ui_event_router(nullptr)</code>) before it is destroyed; <code>application::shutdown()</code> also removes it.</p>
 

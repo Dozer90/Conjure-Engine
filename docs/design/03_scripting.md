@@ -94,7 +94,8 @@ CONJURE_NATIVE_FN(query,     end,                  void,      (uint32_t scopeId)
 // Ownership (R26, R64): log_*, script_*, component_*, query_* and the five entity_* entries above are
 // implemented in this module (they need only ecs). Everything after the marker line
 // `// --- bindings (R26) ---` (transform_*, the hierarchy/tag/layer/guid entity_* entries, scene_*, prefab_*,
-// physics_*, audio_*, input_*, asset_*, diagnostics_*, modules_*; the full list is 15_bindings.md 2.3) is
+// physics_*, audio_*, input_*, asset_*, diagnostics_*, modules_*, camera_*, render_*, rendering_*, time_*; the
+// full list is 15_bindings.md 2.3) is
 // filled by conjure_bindings (wave 4) and lives in this same file so the struct is complete when
 // conjure_scripting compiles (R54). Adding an entry = one line here + regenerate (tools/generate_native_api.py
 // also emits docs/generated/native_api_manifest.json); appending only, never reordering within a version.
@@ -129,11 +130,23 @@ struct conjure_managed_api {
 };
 ```
 
+As built, `CONJURE_NATIVE_API_VERSION` is 5 (19_ui_system.md 4.6 and 4.2, D37): `time_set_scale`, the one entry of
+the `time` group (the bindings' fourteenth, `15_bindings.md` 2.3), appended last, and the frame block's `ui_capture`
+and `unscaled_delta_time`, placed in its tail padding (below). The table holds 138 entries, 21 of them core; a
+version 4 `Conjure.Managed.dll` fails the handshake with `ABI_MISMATCH`.
+
 Records (all in `native_api.h`):
 
 - `conjure_frame_block` (`alignas(64)`): `double time_seconds; double unscaled_time_seconds; float delta_time;
   float fixed_delta_time; float time_scale; uint64_t frame_index; uint32_t fixed_step_index; uint8_t
-  current_phase; uint8_t in_play_mode; conjure_input_block input;`
+  current_phase; uint8_t in_play_mode; conjure_input_block input;`. As built it continues with the game screen
+  (version 3): `uint32_t screen_width, screen_height; float content_scale_x, content_scale_y, ui_scale; uint8_t
+  window_state;` (440 to 460, `FRAME_WINDOW_*` bits), then (version 5, 19_ui_system.md 4.2 and 4.6, LD7)
+  `uint8_t ui_capture;` at 461 (`FRAME_UI_CAPTURES_POINTER` 1, `_KEYBOARD` 2, `_GAMEPAD` 4: the flags
+  `engine::application::ui_capture()` settled at frame step 3, `06_engine_loop.md` 3.1; 0 until a game UI router
+  is installed), `uint8_t reserved[2];` at 462 (written 0; explicit, so the layout hash lists it), `float
+  unscaled_delta_time;` at 464 (`engine_time::unscaledDeltaTime`, which moves at a time scale of 0) and `uint8_t
+  padding[44];` (explicit tail padding: 468 content bytes rounded to the alignment). The block stays 512 bytes.
 - `conjure_input_block`: `uint64_t keys_down[8]; uint64_t keys_pressed[8]; uint64_t keys_released[8];
   float mouse_x, mouse_y, mouse_dx, mouse_dy, scroll_x, scroll_y; uint32_t mouse_buttons_down,
   mouse_buttons_pressed, mouse_buttons_released; conjure_gamepad_state gamepads[4];`
@@ -320,7 +333,8 @@ CLR stays resident until process exit by design.
 ### 3.2 Frame flow (engine loop, main thread, all exclusive systems)
 
 ```
-(before)        engine scripting_subsystem::begin_frame writes frame_block (time, input snapshot from platform::input)
+(before)        engine scripting_subsystem::begin_frame writes frame_block (time, input snapshot from platform::input,
+                the UI capture flags)
 FRAME_BEGIN     scripting.frame_begin (EXCLUSIVE): hot_reload_controller::tick, flush_pending (pending OnCreate)
 FIXED_UPDATE    scripting.collision_dispatch (EXCLUSIVE, before scripting.fixed_update): one dispatch_collisions
   x N steps     call over physics_world::contact_events() of the previous fixed step (R6)

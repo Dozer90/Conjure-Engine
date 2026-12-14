@@ -383,8 +383,10 @@ insertion pass), assign names and guids in a batch, then apply per-entity overri
 play.start   require EDITING, and no pending project.open (BUSY: its restart would carry the session over)
              persist_list.clear(); mSnapshot = scene_serializer::capture(scene); mSelection = selection.guids()
              mRecords = scene_manager.capture_records(); mDirtyBeforePlay = scene_dirty   (F043; D12)
-             mFileEdits.clear(); undo.set_frozen(true); script_runtime.set_mode(PLAY)
-             engine.set_simulation_mode(RUNNING)
+             mFileEdits.clear(); undo.set_frozen(true)
+             engine.restore_configured_time_scale()   (before the scripts' OnCreate, so a scale OnCreate sets wins;
+             each session starts at the project's scale; 19_ui_system.md 4.6)
+             script_runtime.set_mode(PLAY); engine.set_simulation_mode(RUNNING)
              state = PLAYING; emit play.state
 play.pause   PLAYING -> PAUSED; engine.set_simulation_mode(PAUSED)
 play.resume  PAUSED -> PLAYING; engine.set_simulation_mode(RUNNING)
@@ -396,7 +398,10 @@ play.step    {fixedSteps?=1} PAUSED only; async: engine.step_fixed(n) forces the
 play.stop    engine.set_simulation_mode(PAUSED); engine.cancel_fixed_steps() (a forced step not run yet would
              override PAUSED; the carried fraction ends with the session); a pending play.step's reply fails CANCELLED
              captured = persist_list.capture(scene) (3.13, before restore)
-             script_runtime.set_mode(EDIT); scene_serializer::restore(scene, mSnapshot)
+             script_runtime.set_mode(EDIT)
+             engine.restore_configured_time_scale()   (after OnDestroy, which may set it again: a game's
+             Time.TimeScale ends with its session)
+             scene_serializer::restore(scene, mSnapshot)
              (failure -> ERROR log, empty scene, state EDITING; never a crash; captured values are dropped)
              scene_manager.restore_records(mRecords), or an empty set after a failed restore        (F043)
              scene_dirty = mDirtyBeforePlay, or true after a failed restore                         (D12)
@@ -511,7 +516,11 @@ target: a request that arrives over the protocol is ticked in its own frame, bef
 The editor presents no scene camera to the back buffer: `renderer_subsystem::presents_cameras` is false whenever
 `engine_config::editor` is set, because the panels cover the window and the editor draws every camera it shows into
 a render target of its own; the extraction still counts the cameras it selects. The Game panel shows the game
-camera that way (3.14, as built). A real device without a window is allowed on the software adapter (code sweep
+camera that way (3.14, as built). As built (U0, 19_ui_system.md 13.3): `scene_view::ensure` takes the target's colour
+format (another format makes a new target). The Game panel's picture and `view.screenshot`'s target are
+`RGBA8_UNORM`, display-referred like every swapchain, so a game's UI can draw into them after the blit; a screenshot's
+read-back still holds sRGB-encoded bytes, because the blit encodes them. The Scene panel's target keeps
+`RGBA8_SRGB`, because it draws no game UI. A real device without a window is allowed on the software adapter (code sweep
 W5-GOLDEN-NIGHTLY-B): `--offscreen --software-adapter` renders, so `view.screenshot` has pixels headless, while
 `--offscreen` alone still falls back to the null device (D14).
 
@@ -1042,6 +1051,15 @@ As built (2026-11-17), the Scene, Game and Project settings panels:
   to `NORMAL`, the editor's, when play leaves `PLAYING` (stop, pause) and when the game stops getting the panel's
   input (another panel takes the focus, the panel is hidden), then skips the next mouse delta. Only at that change,
   not every frame, so a game that sets its mode in every update is not switched back and forth.
+- **Game UI surface (as built, U0, LD4 as amended; 19_ui_system.md 6.5, 14.8).** While a game runs, PLAYING or
+  PAUSED, every frame the panel draws it hands the application the game UI's GAME surface
+  (`application::set_game_ui_surface`, `06_engine_loop.md` 4.2): PICTURE, the picture's rectangle in window
+  coordinates mapped onto the pixels of the target drawn this frame (`make_game_ui_surface`), which keeps its size
+  while the left button is down and the picture stretches. Paused, the game UI still draws and protocol input still
+  reaches it; a person's input reaches the game only while PLAYING (Input, above). Otherwise the surface is HIDDEN
+  (`game_ui_surface::hidden()`, empty): `update()` sets it while editing and when the panel was not drawn since the
+  last update (hidden or closed, so one frame later), and a panel with no area hands it over at once. A headless
+  editor has no Game panel, so its surface stays WINDOW.
 - **Scene panel.** The tools (operation, space, snap) moved to the toolbar, which drives `viewport_panel::gizmo()`;
   W / E / R stay with the panel while it is focused or hovered, no text field has the keyboard and no gizmo drag is
   open. A drag keeps the operation it began with (`gizmo_controller::active_operation()`; a tool chosen meanwhile

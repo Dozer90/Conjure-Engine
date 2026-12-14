@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::renderer` |
 | Include File Path | `engine/include/conjure/renderer/ui_draw_list.h` |
 | Source File Path | `engine/src/renderer/ui_draw_list.cpp` |
-| C++ guides | N/A |
+| C++ guides | [Rendering](../guides/index.md), [Rendering a frame](../guides/rendering-a-frame.md) |
 
 ## Syntax
 

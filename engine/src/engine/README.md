@@ -137,7 +137,7 @@ real window:
   game UI's) are display-referred, so on a UNORM back buffer they land as authored and blend in sRGB space, and the
   renderer encodes everything else it writes there: the scene is tonemapped into its `RGBA8_SRGB` intermediate and
   the blit's `ENCODE_SRGB=1` permutation encodes it into the back buffer (ImGui's per-draw texel flag does the same
-  for its textures). The headless runtime's `--offscreen` target uses the same format. `rhi_subsystem::startup` sets
+  for its textures). A headless runtime's off-screen target (below) uses the same format. `rhi_subsystem::startup` sets
   it on the `swapchain_desc` and names the format in its INFO line. `test_rhi_subsystem.cpp` checks the value and
   that an editor started headless gets a device and no swapchain.
 - `renderer_subsystem::presents_cameras(config, hasSwapchain)`: true only for a runtime with a swapchain, decided

@@ -96,7 +96,7 @@ The engine does this in its scripting subsystem, with the bindings filling the r
 | Class hash | `fnv1a64` of the full C# type name (`script_name_hash("Game.Player")`); what a `script_entry` stores |
 | Slot | the managed side's index of a live instance; `INVALID_SLOT` while in `EDIT` mode or without a class |
 | Field blob | the compact binary form of a script's fields that crosses the boundary (`script_fields.h`) |
-| Frame block | the shared memory (`conjure_frame_block`) the engine writes before each phase and `Time` / `Input` read in C# |
+| Frame block | the shared memory (`conjure_frame_block`) the engine writes before each phase and `Time`, `Input`, `Screen` and `UI` read in C# ([layout](hosting-and-hot-reload.md#the-frame-block)) |
 | Phase | `FIXED_UPDATE`, `UPDATE` or `LATE_UPDATE`: one managed call each per frame |
 | Query scope | a locked, chunk-by-chunk view of components a `ComponentQuery<T>` opens from C#; structural requests inside it are deferred |
 

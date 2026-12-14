@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::engine` |
 | Include File Path | `engine/include/conjure/engine/ui_event_router.h` |
 | Source File Path | `engine/src/engine/ui_event_router.cpp` |
-| C++ guides | N/A |
+| C++ guides | [The frame, layers and time](../guides/frame-layers-and-time.md), [Engine: the application and the frame](../guides/index.md) |
 
 ## Syntax
 

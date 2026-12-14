@@ -185,18 +185,24 @@ the world: `Raycast(origin, direction, maxDistance, out RaycastHit, LayerMask)`,
 query without a mask tests every layer; a mask you pass is used as given, so `LayerMask.None` (or a computed empty mask)
 hits nothing. Every query, ray, cast or overlap, skips trigger volumes and includes static bodies; C# cannot change
 either (the native `query_filter` flags are not exposed yet). `maxDistance` must be finite and non-negative
-(`ArgumentException` otherwise); there is no infinite ray, pass a world-sized distance. A layer index outside the
-project's layer table throws `KeyNotFoundException` from `LayerName` and `LayersCollide` alike. Setting `LinearVelocity`
-or `AngularVelocity`, or calling `CharacterController.Move`, changes the value the matching getter reads only when the
-physics world accepted the request: a refused one (a non-finite vector, a full command queue, a body of a kind the
-request does not apply to) throws and leaves the old value in place.
+(`ArgumentException` otherwise); there is no infinite ray, pass a world-sized distance. The casts and overlaps check
+their shapes before the physics world sees them: a non-finite origin, centre, half extent, half height or radius
+throws `ArgumentException`, and so does a negative `OverlapSphere` radius. `BoxCast`, `CapsuleCast` and `OverlapBox`
+also throw for a rotation that is not a unit quaternion, such as an unset `default(Quaternion)`; one whose squared
+length is within 2e-3 of 1, as a rotation that drifted over frames of multiplication is, is accepted and
+normalised. A layer index outside the project's layer table throws `KeyNotFoundException` from `LayerName` and
+`LayersCollide` alike. Setting `LinearVelocity` or `AngularVelocity`, or calling `CharacterController.Move`, changes
+the value the matching getter reads only when the physics world accepted the request: a refused one (a non-finite
+vector, a full command queue, a body of a kind the request does not apply to) throws and leaves the old value in
+place.
 
 `AudioSource` plays the clip of an `audio_source` component: `Play`, `Stop`, `Pause`, `Resume`, `IsPlaying`,
 `Volume`, `Pitch`, `Loop`, `Clip`. The static `Audio` class offers `PlayOneShot(clip, position, volume, group)`,
-`MasterGain`, `GetGroupGain` / `SetGroupGain` and `ClipDuration`. Playback requests are consumed by the engine's
-`engine.audio_sync` system in the same frame; `IsPlaying` is one frame old. Setting `Volume`, `Pitch` or `Loop`
-costs one `component_get` and one `component_set` (no asset bind once the clip is bound); to edit many sources,
-write the spans of a `ComponentQuery` over `AudioSourceData`.
+`MasterGain`, `GetGroupGain` / `SetGroupGain` and `ClipDuration`; `PlayOneShot` throws `ArgumentException` for a
+non-finite position, volume or pitch, and a refused call starts no voice. Playback requests are consumed by the
+engine's `engine.audio_sync` system in the same frame; `IsPlaying` is one frame old. Setting `Volume`, `Pitch` or
+`Loop` costs one `component_get` and one `component_set` (no asset bind once the clip is bound); to edit many
+sources, write the spans of a `ComponentQuery` over `AudioSourceData`.
 
 `Exists` on `AudioSource`, `Rigidbody` and `CharacterController` is false whenever the component type does not
 resolve: in a build or world without the subsystem's components, and also for a mirror that drifted from its

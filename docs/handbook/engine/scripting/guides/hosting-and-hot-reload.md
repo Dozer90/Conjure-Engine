@@ -109,18 +109,46 @@ kept calls, so it too stops at `MAX_RECORDS` and counts no call made while recor
 is the table the managed side fills (`load_game_assembly`, `create_instances`, `destroy_instances`, `run_phase`,
 `dispatch_collisions`, `apply_fields`, `collect_fields`, `collect_garbage`, `shutdown`). Both carry a size, a
 version and a layout hash that the handshake compares on both sides, so a stale `Conjure.Managed.dll` fails with
-`ABI_MISMATCH` instead of calling the wrong function. The entry list is the X-macro table `native_api.inl`
-(20 core entries the scripting module implements, then the bindings' groups); `native_api_hash.h` is generated
-from it (`CONJURE_NATIVE_API_HASH`, `CONJURE_NATIVE_API_ENTRY_COUNT`, `CONJURE_NATIVE_API_CORE_ENTRY_COUNT`) and
+`ABI_MISMATCH` instead of calling the wrong function. The native table is at version 5
+(`CONJURE_NATIVE_API_VERSION`), so an SDK built for version 4 fails the handshake. The entry list is the X-macro
+table `native_api.inl`: 138 entries, the 21 core entries the scripting module implements, then the fourteen groups
+of the bindings, the last of them `time` (`time_set_scale`). `native_api_hash.h` is generated from it
+(`CONJURE_NATIVE_API_HASH`, `CONJURE_NATIVE_API_ENTRY_COUNT`, `CONJURE_NATIVE_API_CORE_ENTRY_COUNT`) and
 `tools/generate_native_api.py` regenerates it together with the C# `NativeApi.g.cs` and the manifest under
 `docs/generated/`. `native_entry_descriptors()`, `find_native_entry(fullName)`, `validate_native_api(api)` and
 `validate_managed_api(api)` let tools check a table.
 
 The records that cross the boundary are plain C structs with snake_case fields: `conjure_vec3`,
-`conjure_quat_xyzw`, `conjure_transform`, `conjure_uuid`, the `conjure_frame_block` (time and the input snapshot
-the engine writes before each phase; 64-byte aligned), `conjure_create_request`, `conjure_collision_record`,
-`conjure_script_class_desc` and `conjure_script_field_desc` (what a loading assembly registers), the DOD
-`conjure_chunk_view` / `conjure_query_scope`, and the query, asset and module records of the bindings.
+`conjure_quat_xyzw`, `conjure_transform`, `conjure_uuid`, the `conjure_frame_block` (the frame's time, the input
+snapshot, the game screen and the game UI's capture flags; below), `conjure_create_request`,
+`conjure_collision_record`, `conjure_script_class_desc` and `conjure_script_field_desc` (what a loading assembly
+registers), the DOD `conjure_chunk_view` / `conjure_query_scope`, and the query, asset and module records of the
+bindings.
+
+### The frame block
+
+`conjure_frame_block` is 512 bytes and 64-byte aligned, and C# reads it in place (`Time`, `Input`, `Screen`, `UI`).
+`static_assert`s in `native_api.h` pin its size and offsets, and the managed side checks the size and seven of the
+offsets again at the handshake, `ui_capture` and `unscaled_delta_time` among them. The engine's scripting subsystem
+writes it once per frame, before `FRAME_BEGIN`; each phase runner then rewrites `delta_time` and `fixed_step_index`
+for its phase, and `script_runtime` writes `current_phase` and `in_play_mode`.
+
+| Offset | Field | Holds |
+|---|---|---|
+| 0, 8 | `time_seconds`, `unscaled_time_seconds` (`double`) | `engine_time::time` and `unscaledTime` |
+| 16, 20, 24 | `delta_time`, `fixed_delta_time`, `time_scale` (`float`) | the scaled delta, the fixed delta and the time scale |
+| 32, 40 | `frame_index` (`uint64_t`), `fixed_step_index` (`uint32_t`) | the frame and the fixed step |
+| 44, 45 | `current_phase`, `in_play_mode` (`uint8_t`) | the running script phase (`script_phase::COUNT` outside one), and 1 in `PLAY` mode |
+| 48 | `input` (`conjure_input_block`, 392 bytes) | the input snapshot |
+| 440 to 456 | `screen_width`, `screen_height`, `content_scale_x`, `content_scale_y`, `ui_scale` | the game screen, `engine::game_screen_of(window)` |
+| 460 | `window_state` (`uint8_t`) | the `FRAME_WINDOW_*` bits |
+| 461 | `ui_capture` (`uint8_t`) | what the game UI holds this frame, `engine::application::ui_capture()`: `FRAME_UI_CAPTURES_POINTER` (1), `FRAME_UI_CAPTURES_KEYBOARD` (2), `FRAME_UI_CAPTURES_GAMEPAD` (4); 0 without a UI router |
+| 462 | `reserved[2]` | always 0: the gap before `unscaled_delta_time` made explicit, so the layout hash lists it |
+| 464 | `unscaled_delta_time` (`float`) | `engine_time::unscaledDeltaTime`, the delta before the time scale, which still moves at a scale of 0 |
+| 468 | `padding[44]` | explicit tail padding to 512 bytes |
+
+Version 5 placed `ui_capture`, `reserved` and `unscaled_delta_time` in what was tail padding, so the block kept its
+size. C# has no field for `reserved`: its sequential layout aligns `UnscaledDeltaTime` to 464 by itself.
 
 ## Hot reload
 

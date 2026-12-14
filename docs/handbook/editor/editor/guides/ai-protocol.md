@@ -303,16 +303,28 @@ stand still while paused except for a `play.step`, and `simulationFrame` counts 
 answers with the ended session's values, and `play.state` keeps reporting them until the next `play.start`.
 `play.stop` alone adds `fileChanges`, how many file edits the ended session made (0 when none), and what it did
 with the pinned values: `applied`, `skipped` and `undoLabel`. A script's anti-aliasing override
-(`Rendering.AntiAliasing`) ends with the session.
+(`Rendering.AntiAliasing`) ends with the session, and so does its time scale (`Time.TimeScale`): `play.start` and
+`play.stop` both ask for the configured scale (the project's `time.time_scale`) from the next frame on
+(`application::restore_configured_time_scale`), `play.start` before the scripts' `OnCreate`, so a scale set there
+wins, and `play.stop` after their `OnDestroy`.
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
 `project.open` restarts them. In a session with a renderer its `renderer` object holds the last frame's counters,
 `msaaSampleCount` among them (the MSAA sample count the frame's views rendered with, after any override and the
-device's fallback; 1 when no view rendered);
-`viewsSkipped`, `lightsDropped` and `spritesDropped` count what that frame left out, every frame, while the log
-warns only once when it starts. `managedAllocatedBytes` (the main thread's managed allocation in the latest frame),
-`managedHeapBytes`, `managedCollections` and `managedFullCollections` are the script host's figures, 0 without a
-ready script host.
+device's fallback; 1 when no view rendered). Three of them count the game UI's draw lists:
+
+- `uiListsDrawn`: the lists the frame drew.
+- `uiListsRefused`: the lists it did not draw, because their target is not display-referred (neither `RGBA8_UNORM`
+  nor `BGRA8_UNORM`), no view of the frame rendered into their target, adding them would bring a view's lists to
+  2^32 vertices or indices or more, or the device refused the UI pipeline or buffers.
+- `uiCommandsRefused`: the commands it refused inside the lists it drew, for an index range past the list, an index
+  past the list's vertices, an unknown material, or a text command's edge gain that is not finite, is negative or
+  is too large.
+
+`viewsSkipped`, `lightsDropped`, `spritesDropped`, `uiListsRefused` and `uiCommandsRefused` count what that frame
+left out, every frame, while the log warns only once when it starts. `managedAllocatedBytes` (the main thread's
+managed allocation in the latest frame), `managedHeapBytes`, `managedCollections` and `managedFullCollections` are
+the script host's figures, 0 without a ready script host.
 
 ```
 -> {"id":40,"cmd":"play.step","args":{"fixedSteps":3}}

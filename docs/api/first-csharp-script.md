@@ -152,6 +152,13 @@ game runs. The `deltaTime` parameter of `OnUpdate` is the length of this frame i
 `Time.DeltaTime` gives the same value, `Time.FixedDeltaTime` the length of a fixed step and `Time.TimeScale` how
 much faster or slower than real time the game runs.
 
+You can set `Time.TimeScale` too: `0.5` for slow motion, `0` to pause the game. At `0`, `deltaTime` is `0` and no
+fixed step runs, but `OnUpdate` still runs, so a pause menu keeps working. Time it with `Time.UnscaledDeltaTime`,
+the real length of the frame, which keeps moving while the game is paused. A new scale applies from the next frame;
+reading `Time.TimeScale` straight after setting it already gives the new value. In the editor, **Play** and
+**Stop** put the project's time scale back. A negative value, or one that is not a number or infinite, throws
+`ArgumentOutOfRangeException` and changes nothing.
+
 ### Moving the transform
 
 The `Transform` of a script is the transform of its entity:

@@ -279,7 +279,7 @@ its window; a panel drawn on its own (a test) keeps its title. The built-in pane
 | Panel (header) | Title | Shows and does |
 |---|---|---|
 | `viewport_panel` (`conjure/editor/ui/panels/viewport_panel.h`) | Scene | the scene through the editor camera, with picking, camera navigation, the gizmo and the editor's overlays ([below](#the-scene-game-and-project-settings-panels)) |
-| `game_panel` (`conjure/editor/ui/panels/game_panel.h`) | Game | what the player sees, through the game camera; while playing it hands the mouse and the keyboard to the game ([below](#the-scene-game-and-project-settings-panels)) |
+| `game_panel` (`conjure/editor/ui/panels/game_panel.h`) | Game | what the player sees, through the game camera; while playing it hands the mouse and the keyboard to the game, and playing or paused it is the game UI's surface ([below](#the-scene-game-and-project-settings-panels)) |
 | `hierarchy_panel` (`conjure/editor/ui/panels/hierarchy_panel.h`) | Hierarchy | the scene tree from `hierarchy_cache`; click, Ctrl+click and Shift+click (range) selection; drag onto a row to reparent, drop before or after a row to reorder among its siblings, or drop on the scene's row or below the rows to move to the root; inline rename with F2 or the context menu (`begin_rename`, `is_renaming`), committed by Enter or a click elsewhere and cancelled by Escape; a filter. A selection made elsewhere expands its ancestors and scrolls to its row. During play, a pin column and a change-dot column at each row's right edge |
 | `inspector_panel` (`conjure/editor/ui/panels/inspector_panel.h`) | Inspector | the entity block (enabled, name, and the settings button, whose Advanced is off at every launch; a prefab instance's root adds the prefab banner with Revert and Apply), the Entity section (Layer; in Advanced the guid, the parent link and the prefab markers), then one `component.get` document per component of the primary selection, drawn through the property drawers; edits go back through `component.set` with one coalesce key per component, so a drag is one undo entry; Add component. During play, the pins and change dots, and Alt+click pins a row |
 | `project_settings_panel` (`conjure/editor/ui/panels/project_settings_panel.h`) | Project settings | the open project's `project.json`, each member edited through `project.set_settings` ([below](#the-scene-game-and-project-settings-panels)) |
@@ -392,6 +392,27 @@ happens and not every frame.
 > Mouse positions reach the game in window coordinates, not relative to the Game panel: platform input knows
 > nothing of where the panel sits in the editor window. Mouse positions a game reads in the editor therefore differ
 > from the same game in the runtime unless the panel fills the window.
+
+**The game UI's surface.** While a game runs, playing or paused, every frame the panel draws it gives the application
+its picture as the surface the game UI lays out against and maps pointer events into
+(`engine::application::set_game_ui_surface`). That is a `game_ui_surface_mode::PICTURE` surface from
+`engine::make_game_ui_surface`: the picture's rectangle in window coordinates, the ones pointer events carry, and
+the map from there onto the pixels of the picture's target (`game_ui_surface::to_surface`; [the game UI
+surface](../../../engine/engine/guides/frame-layers-and-time.md#the-game-ui-surface)). Paused, the surface stays, so
+the game UI still draws and protocol input still reaches it; a person's input reaches the game only while playing.
+
+- The surface's pixel size is the size of the target the picture drew this frame (`target_size()` of the private
+  `scene_picture`). The target keeps its size while the left mouse button is down, so while a splitter is dragged
+  the picture stretches and the surface maps the new rectangle onto the unchanged pixels. In a frame whose picture
+  drew nothing (no scene, no camera, no renderer) it is the size the picture would give a target,
+  `scene_picture::pixel_size()`: the rectangle in framebuffer pixels, at least one a side.
+- With no game running, a panel that is not drawn or a panel with no area, the surface is empty
+  (`engine::game_ui_surface::hidden()`, mode `HIDDEN`): the game UI keeps its last layout and ignores the pointer.
+  `update()`, which runs every frame before the panels draw, empties it while editing, so the first `update()` after
+  `play.stop` empties it at once. It also empties it when the panel was not drawn since the last `update()`: a
+  hidden tab and a closed panel are not drawn, so their surface goes empty one frame after the last frame that drew
+  the panel. A panel with no area hands over the empty surface itself, in the frame it draws so.
+- A headless editor has no Game panel, so its surface stays the default, `WINDOW`: the game's whole picture.
 
 **Project settings** (`project_settings_panel`, registry name `project_settings`). The first section, Project, is
 the project itself (its folder, name, version, engine version, startup scene, asset and cooked roots), under a note

@@ -6,11 +6,11 @@
 <!-- doc-content:purpose:start -->
 The bindings module is the bridge between a C# script and the engine. The scripting module hosts the .NET
 runtime and owns the core of the native table (logging, entities, components, queries); the bindings fill the
-rest of it: transforms and the hierarchy, scenes and prefabs, physics, audio, input, assets, diagnostics and the
-module registry, and they ship the C# facades (`Transform`, `Rigidbody`, `Prefab`, `Scene`, `Physics`, `Audio`,
-`Input`, `Diagnostics`, `Modules`) and the `[NativeComponent]` mirrors through which a script reads and writes
-the engine's own components. Native code lives in `namespace conjure::bindings`; the C# side is
-`Conjure.Managed`, namespace `Conjure`.
+rest of it: transforms and the hierarchy, scenes and prefabs, physics, audio, input, assets, diagnostics, the
+module registry, cameras, the rendering settings and the time scale, and they ship the C# facades (`Transform`,
+`Rigidbody`, `Prefab`, `Scene`, `Physics`, `Audio`, `Input`, `Diagnostics`, `Modules`) and the `[NativeComponent]`
+mirrors through which a script reads and writes the engine's own components. Native code lives in
+`namespace conjure::bindings`; the C# side is `Conjure.Managed`, namespace `Conjure`.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -83,7 +83,7 @@ public sealed class Bouncer : ScriptBehaviour
 
 | Term | Meaning here |
 |---|---|
-| native table | the `conjure_native_api` struct of function pointers the managed side calls; filled by scripting (core entries) and bindings (the thirteen bindings groups) |
+| native table | the `conjure_native_api` struct of function pointers the managed side calls; filled by scripting (core entries) and bindings (the fourteen bindings groups) |
 | mirror | a C# struct with the exact layout of a native component (`[NativeComponent("conjure.scene.local_transform")]`) |
 | facade | a C# wrapper struct or static class over native entries (`Transform`, `Rigidbody`, `Physics`) |
 | DOD scope | a `ComponentQuery` between `Begin` and `Dispose`: the world is locked, spans are live, structural requests are deferred |

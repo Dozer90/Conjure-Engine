@@ -117,10 +117,12 @@ ignores it. When no backend has a software adapter, the start fails with `DEVICE
 `--software-adapter`; `project.json` has no key for it.
 
 `rendering.offscreenWidth` x `offscreenHeight` gives a headless runtime a picture to draw into. The engine draws the
-cameras a windowed run would show into an RGBA8 target of that size, and `application::read_back_offscreen()` returns
-it as a `core::image`. `rendering.offscreenDebugView` picks what those cameras show: `NONE` for the lit picture, or
-`AMBIENT_OCCLUSION` for the ambient occlusion as grey (white where nothing occludes), without shadows. The three
-off-screen fields are set in code only.
+cameras a windowed run would show into a target of that size, and `application::read_back_offscreen()` returns it as
+a `core::image`. The target stands in for the window's swapchain and has its format, `RGBA8_UNORM`: the scene
+reaches it through the same tonemap and blit, so the image holds the sRGB-encoded bytes the blit wrote, as the
+read-back of an `RGBA8_SRGB` target would. `rendering.offscreenDebugView` picks what those cameras show: `NONE`
+for the lit picture, or `AMBIENT_OCCLUSION` for the ambient occlusion as grey (white where nothing occludes),
+without shadows. The three off-screen fields are set in code only.
 
 `validate()` also refuses (`INVALID_CONFIG`):
 
@@ -286,7 +288,9 @@ The value survives `shutdown()`, and the next `initialise()` clears it.
 - `step_frame()` runs one frame; `step_frame(deltaSeconds)` forces this frame's delta (tests); the first frame
   always runs exactly `fixedDeltaSeconds`.
 - `set_time_scale(scale)` takes effect from the next frame; a negative or non-finite scale (NaN, infinity) is
-  stored as zero, which stops time while frames keep running.
+  stored as zero, which stops time while frames keep running. It also changes the configured scale; a game's own
+  scale goes through `request_time_scale` instead
+  ([Changing the time scale](frame-layers-and-time.md#changing-the-time-scale)).
 - `run()` loops `step_frame()` until `is_quit_requested()` or `engine_config::maxFrames`, then calls
   `shutdown()` and returns `current_exit_code()` as an `int`.
 - `request_quit(code)` stops `run()` after the current frame; the worst code wins (`OK` < `INIT_FAILURE` <

@@ -35,7 +35,7 @@ from them every frame. The renderer itself never includes the ECS.
 
 | Page | Read it when you want to... |
 |---|---|
-| [Rendering a frame](rendering-a-frame.md) | create the renderer, describe cameras, lights, instances, sprites and debug lines, render into targets, read pixels back, use the null device in tests, tune post-processing, shadows and ambient occlusion |
+| [Rendering a frame](rendering-a-frame.md) | create the renderer, describe cameras, lights, instances, sprites and debug lines, draw the game UI's lists, render into targets, read pixels back, use the null device in tests, tune post-processing, shadows and ambient occlusion |
 | [Renderer assets](renderer-assets.md) | build or import meshes, textures, materials, models and environments, understand the glTF importer, the cooked formats and the shader programs the renderer loads |
 | [JPEG XL images](jpeg-xl.md) | import `.jxl` textures and skies, know what colour profiles, bit depths, orientation and animation turn into, write JPEG XL files |
 
@@ -51,6 +51,7 @@ from them every frame. The renderer itself never includes the ECS.
 | `conjure/renderer/render_target.h` | `render_target_desc`, `render_target`, `is_render_target_colour_format()` |
 | `conjure/renderer/sprite_batch.h` | `sprite`, `sprite_space`, `sprite_batcher` |
 | `conjure/renderer/debug_draw.h` | `debug_draw_buffer`, `debug_draw` (timed shapes), `debug_depth` (TESTED / OVERLAY), `debug_vertex`, `pack_debug_colour()` |
+| `conjure/renderer/ui_draw_list.h` | `ui_draw_list`, `ui_draw_command`, `ui_vertex`, `ui_material`, `ui_command_scissor()`, `ui_target_is_display_referred()`, `UI_MAX_EDGE_GAIN` |
 | `conjure/renderer/gpu_ids.h` | `gpu_mesh_id`, `gpu_texture_id`, `gpu_material_id`, `gpu_environment_id`, `render_target_id` |
 | `conjure/renderer/limits.h` | the budgets: `MAX_VIEWS`, `MAX_LIGHTS_PER_VIEW`, `MAX_SHADOW_CASCADES`, `MAX_SPRITES_PER_FRAME`, `MAX_MATERIAL_SLOTS`,... |
 | `conjure/renderer/components.h` | the five reflected components and `register_components()` |

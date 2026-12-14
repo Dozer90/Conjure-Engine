@@ -10,7 +10,7 @@
 | Overview | [Bindings](../../bindings.md) |
 
 <!-- doc-content:purpose:start -->
-The native half of the bindings: how the 116 bindings-owned entries of the scripting table are filled, counted
+The native half of the bindings: how the 117 bindings-owned entries of the scripting table are filled, counted
 and marshalled. Headers: `conjure/bindings/bindings.h` (umbrella), `conjure/bindings/bindings_subsystem.h`,
 `conjure/bindings/native_api_entries.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h` and
 `conjure/bindings/bindings_error.h` with its `conjure/bindings/bindings_error.inl` status list. A game never
@@ -50,7 +50,7 @@ Its `startup` (step 16) builds a `binding_context` from the `engine_context` (wo
 audio, assets, input, window, checks, stats) and fills every bindings-owned slot of the runtime's table
 (`debugDraw` stays null: the engine does not publish its `renderer::debug_draw` yet, so `Diagnostics.Draw.*` is a
 silent success), wraps the filled slots in counting thunks (outside Distribution) and asks the scripting runtime to
-wrap its own 20 core entries the moment `script_runtime::initialise` fills them, before the table is validated and
+wrap its own 21 core entries the moment `script_runtime::initialise` fills them, before the table is validated and
 before the game assembly loads, so every call the load makes is counted. `begin_frame` re-wraps only if something
 refilled the core entries behind the runtime's back, and applies the deferred scene fix-ups; `shutdown` stops the
 wrapping and releases the assets scripts asked for (`script_residency`). Without the
@@ -76,7 +76,9 @@ CONJURE_TRY(app.initialise());                // every slot is non-null at the h
 
 `binding_context` is a struct of non-owning pointers (`world`, `components`, `scenes`, `physics`, `audio`,
 `assets`, `assetDatabase`, `input`, `window`, `renderer`, `debugDraw`, `checks`, `modules`, `scripting`, `stats`,
-`time`); `binding_context::from(engine_context)` fills it from an application. `fill_native_table(api,
+`time`, `renderDefaults`, `app`); `binding_context::from(engine_context)` fills it from an application. The `time`
+group's one entry, `time_set_scale`, needs `app`: it asks the application for the next frame's time scale
+(`application::request_time_scale`), so `group_available("time", context)` is false without one. `fill_native_table(api,
 context)` writes every bindings-owned slot of a `conjure_native_api`: the real entry when the group's services
 are present and compiled, `stubs::stub_thunk` otherwise, so the table is always complete and a call into a
 missing group answers `NOT_SUPPORTED` naming the entry. `wrap_with_counters(api)` is idempotent and installs the
@@ -106,8 +108,8 @@ protocol: a capacity of 0 asks for the count, a larger capacity fills the caller
 Outside Distribution each slot is a `counting_thunk<Id, Ret(Args...)>::invoke` that increments
 `call_counters()[Id]` and forwards. `native_function_id` has one enumerator per line of the native table
 (`NATIVE_FUNCTION_COUNT` of them), `native_entry_descriptors()` lists `{ id, group, name, signature, ownedByBindings }`,
-`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the thirteen
-bindings groups from scripting's 20 core entries. `Diagnostics.CallCount` reads the same span from C#.
+`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the fourteen
+bindings groups from scripting's 21 core entries. `Diagnostics.CallCount` reads the same span from C#.
 
 The counters show which entries the feature-test sample's scripts reach. A few entries no clean run can reach are
 listed, each with a one-line reason, in `tests/binding_exclusions.json`; the bindings tests check that every name in

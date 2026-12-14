@@ -6,17 +6,17 @@
 |---|---|
 | Name | Rendering a frame |
 | Module | Renderer |
-| `#include` | `conjure/renderer/camera.h`, `conjure/renderer/components.h`, `conjure/renderer/debug_draw.h`, `conjure/renderer/gpu_ids.h`, `conjure/renderer/imgui_renderer.h`, `conjure/renderer/light.h`, `conjure/renderer/limits.h`, `conjure/renderer/render_scene.h`, `conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`, `conjure/renderer/renderer.h`, `conjure/renderer/sprite_batch.h` |
+| `#include` | `conjure/renderer/camera.h`, `conjure/renderer/components.h`, `conjure/renderer/debug_draw.h`, `conjure/renderer/gpu_ids.h`, `conjure/renderer/imgui_renderer.h`, `conjure/renderer/light.h`, `conjure/renderer/limits.h`, `conjure/renderer/render_scene.h`, `conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`, `conjure/renderer/renderer.h`, `conjure/renderer/sprite_batch.h`, `conjure/renderer/ui_draw_list.h` |
 | Overview | [Renderer](../../renderer.md) |
 
 <!-- doc-content:purpose:start -->
 How to create the renderer, describe what a frame contains, render into the window or into a target, read
-pixels back, draw sprites and debug lines, and tune the look. Headers: `conjure/renderer/renderer.h`,
-`conjure/renderer/render_scene.h`, `conjure/renderer/camera.h`, `conjure/renderer/light.h`,
-`conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`, `conjure/renderer/sprite_batch.h`,
-`conjure/renderer/debug_draw.h`, `conjure/renderer/gpu_ids.h`, `conjure/renderer/limits.h`,
-`conjure/renderer/components.h` and `conjure/renderer/imgui_renderer.h`. Everything is in `namespace
-conjure::renderer`.
+pixels back, draw sprites, debug lines and the game UI's draw lists, and tune the look. Headers:
+`conjure/renderer/renderer.h`, `conjure/renderer/render_scene.h`, `conjure/renderer/camera.h`,
+`conjure/renderer/light.h`, `conjure/renderer/render_settings.h`, `conjure/renderer/render_target.h`,
+`conjure/renderer/sprite_batch.h`, `conjure/renderer/debug_draw.h`, `conjure/renderer/ui_draw_list.h`,
+`conjure/renderer/gpu_ids.h`, `conjure/renderer/limits.h`, `conjure/renderer/components.h` and
+`conjure/renderer/imgui_renderer.h`. Everything is in `namespace conjure::renderer`.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -78,6 +78,7 @@ rendered and the frame being extracted never share a buffer.
 | Know what happened | `stats()` (`render_stats`), `frame_count()`, `pending_upload_count()`, `is_lost()` |
 | Draw sprites | push `sprite` values into `render_scene::sprites` (world or screen space) |
 | Draw debug lines | `render_scene::debugDraw.line(...)`, `box`, `sphere`, `frustum`, `axes`, `grid`; `debug_draw` for timed shapes |
+| Draw game UI over a view's picture | `render_scene::add_ui_list()` into an `RGBA8_UNORM` target or the swapchain; `upload_glyph_page` for text ([The game UI's draw path](#the-game-uis-draw-path)) |
 | Project and unproject | `clip_from_view(camera, aspect)`, `frustum_from_clip(clipFromWorld)`, `ray_from_viewport(...)` |
 | Register the renderer's components for the ECS | `register_components(typeRegistry)` |
 <!-- doc-content:at_a_glance:end -->
@@ -98,7 +99,8 @@ resolution is clamped to [256, 16384] and rounded down to a power of two, with a
 becomes 2048); `desc()` still reports the value you passed.
 `renderer::create` builds every pipeline, binding layout, fallback resource and the BRDF lookup table up front;
 it fails with `SHADER_NOT_FOUND` (naming the shader key), `PIPELINE_CREATION_FAILED`, `RESOURCE_CREATION_FAILED`
-or `INVALID_ARGUMENT`. Nothing is created mid-frame afterwards.
+or `INVALID_ARGUMENT`. Nothing is created mid-frame afterwards, except the game UI's vertex and index buffers as
+they grow ([The game UI's draw path](#the-game-uis-draw-path)).
 
 ## Uploads and GPU ids
 
@@ -124,6 +126,7 @@ frame); `render_stats::uploadsPending` says how many wait.
 | `environment` | `environment_settings`: the environment id, intensity and rotation |
 | `postProcess`, `shadows`, `ssao` | `post_process_settings` (`exposure_mode::AUTOMATIC` or `MANUAL`, EV limits, bloom, `tonemap_operator::ACES_FITTED`, `REINHARD_EXTENDED`, `AGX` or `NONE`), `shadow_settings` (cascades, filtering), `ssao_settings` |
 | `debugDraw` | a `debug_draw_buffer` of lines for this frame |
+| `uiLists`, `uiListCount` | the game UI's `ui_draw_list`s; fill them through `add_ui_list()` and read them through `ui_lists()` ([The game UI's draw path](#the-game-uis-draw-path)) |
 | `frameIndex`, `deltaSeconds` | timing for exposure adaptation |
 
 `camera` is projection only (`PERSPECTIVE` with `verticalFovRadians` or `ORTHOGRAPHIC` with
@@ -216,12 +219,20 @@ A colour target stores one of three things:
 | `RGBA16_FLOAT`, `R11G11B10_FLOAT` | linear values | nobody: the values stay linear |
 | `RGBA8_UNORM`, `BGRA8_UNORM` | display values (sRGB-encoded) | the renderer's shaders, before writing |
 
-The game runtime presents through an `RGBA8_SRGB` swapchain: the renderer writes a view's linear values straight
-into the back buffer and the hardware encodes them. The editor presents through `RGBA8_UNORM`, so ImGui's colours
-land as authored and blend in sRGB space, the way ImGui and the editor's themes assume. There, and in any
-`RGBA8_UNORM` render target, the renderer finishes the view's image in an `RGBA8_SRGB` intermediate, and the final
-blit encodes sRGB in its shader on the way in. An `RGBA8_UNORM` image therefore never holds linear values: it holds
-the same display bytes that an `RGBA8_SRGB` image of the same view reads back as.
+The game runtime and the editor both present through an `RGBA8_UNORM` swapchain, so ImGui's colours and the game
+UI's land as authored and blend in sRGB space, the way ImGui, the editor's themes and UI authoring tools assume.
+The renderer therefore always finishes a view's image in an `RGBA8_SRGB` intermediate, and the final blit encodes
+sRGB in its shader on the way into the back buffer. A headless runtime's off-screen target
+(`rendering.offscreenWidth` x `offscreenHeight`,
+[Rendering without a window](../../engine/guides/running-the-engine.md#rendering-without-a-window)) stands in for
+the swapchain and does the same: it is `RGBA8_UNORM`, the scene reaches it through the same intermediate and blit,
+and its read-back holds the sRGB-encoded bytes the blit wrote. So does any other `RGBA8_UNORM` render target. An
+`RGBA8_UNORM` image therefore never holds linear values: it holds the same display bytes that an `RGBA8_SRGB` image
+of the same view reads back as.
+
+The renderer still accepts an `RGBA8_SRGB` swapchain from a host that creates its own: the view's linear values then
+go straight into the back buffer with no blit and the hardware encodes them, but no game UI can draw into it (see
+[The game UI's draw path](#the-game-uis-draw-path)).
 
 `BGRA8_UNORM` is the same kind of target in the other channel order, and only a swapchain has it. A Vulkan surface
 that does not offer the requested format gets a swapchain of the same class instead, with a WARN naming both:
@@ -373,6 +384,116 @@ Screen-space sprites draw after the tonemapper and keep their authored colours.
 > `false` (a hand-built view sets `view_flags::NO_POST_PROCESS`). The view then skips exposure and bloom and
 > tonemaps with `NONE`.
 
+## The game UI's draw path
+
+The renderer draws the game UI from draw lists that something else has laid out; it never lays out UI itself. A
+`ui_draw_list` (`conjure/renderer/ui_draw_list.h`) holds what one UI context draws into one target in one frame.
+`render_scene::add_ui_list()` returns the frame's next list, empty and aimed at the swapchain:
+
+```cpp
+#include "conjure/renderer/render_scene.h"
+#include "conjure/renderer/ui_draw_list.h"
+
+using namespace conjure;
+
+// A translucent 64 x 32 panel at (16, 16) of 'target': an RGBA8_UNORM render target, or invalid for the swapchain.
+void add_panel(renderer::render_scene &scene, renderer::render_target_id target) {
+    renderer::ui_draw_list &list = scene.add_ui_list();
+    list.target = target;
+    const u32 colour = 0xC0302820u;             // straight alpha, display-referred, red in the low byte
+    list.vertices.push_back({math::vec2(16.0f, 16.0f), math::vec2(0.0f), colour, 0});
+    list.vertices.push_back({math::vec2(80.0f, 16.0f), math::vec2(0.0f), colour, 0});
+    list.vertices.push_back({math::vec2(80.0f, 48.0f), math::vec2(0.0f), colour, 0});
+    list.vertices.push_back({math::vec2(16.0f, 48.0f), math::vec2(0.0f), colour, 0});
+    list.indices = {0, 1, 2, 0, 2, 3};
+    renderer::ui_draw_command command = {};     // SOLID: the vertex colour, no texture
+    command.clip = math::rect{math::vec2(16.0f, 16.0f), math::vec2(80.0f, 48.0f)};
+    command.indexCount = 6;
+    list.commands.push_back(command);
+}
+```
+
+| `ui_draw_list` member | Meaning |
+|---|---|
+| `target` | the `render_target_id` to draw into; invalid is the swapchain. A headless renderer has no swapchain, so its lists name a target, such as a headless runtime's off-screen target |
+| `viewport` | the pixels of the target that bound every scissor; empty is the whole target |
+| `vertices` | `ui_vertex` (24 bytes): `position` in pixels of the target, `uv` as a fraction of the command's texture, `colour` as straight-alpha RGBA8, display-referred as authored with red in the low byte, and `params`, which is reserved |
+| `indices` | `u32` indices into the list's own `vertices` |
+| `commands` | `ui_draw_command`: a `clip` rectangle in target pixels, a `texture`, `firstIndex` and `indexCount` (whole triangles; a remainder of one or two indices is ignored), the SDF `edgeGain` and a `material` |
+
+| `ui_material` | What the command covers is coloured with |
+|---|---|
+| `SOLID` | the vertex colour; no texture is read |
+| `IMAGE` | the vertex colour times the command's texture, which samples white while it is not ready or the id is invalid |
+| `SDF_TEXT` | the vertex colour, its alpha times the coverage of a signed distance field page; `edgeGain` is the coverage slope per byte of distance, `spreadPx * pxPerBakePx / (128 * softness)`. The command draws nothing until its page is ready |
+
+The scene keeps its lists from frame to frame. `render_scene::clear()`, which `begin_extract()` runs, empties each
+list in place and sets `uiListCount` back to 0, so a steady frame's lists do not allocate. `ui_lists()` returns this
+frame's lists, the first `uiListCount` elements of `uiLists`, in the order they were added.
+
+### Where the UI draws
+
+Each list draws in the pass `ui_pass`, after the `blit` of the last view of the frame that renders into the list's
+target. The UI therefore lands in display space above every 3D pass and every sprite, and below ImGui, which draws
+after every view. A view that no list names gets no `ui_pass`, so a frame without UI runs exactly the passes it ran
+before. Two views into one target, such as a split screen, draw the list once, after the second view's blit.
+
+`ui_pass` writes each list's vertices and indices once into its own buffers, then draws every command under its
+own scissor, with no depth test and a premultiplied blend that equals a straight-alpha blend on colour. The scissor
+is `ui_command_scissor(command.clip, bounds)`, where `bounds` is the list's viewport clamped to the target:
+
+- The clip is clamped to the bounds, its minimum truncated and its maximum rounded up to whole pixels, so a
+  fractional clip edge keeps the pixel it cuts through.
+- A clip outside the bounds, with no area, inverted or with a NaN edge gives the empty rectangle, and the command
+  draws nothing. An infinite edge only clamps to the bounds.
+- The ImGui backend and the CPU rasteriser of the UI's golden images use the same rule.
+
+### Display-referred targets and refusals
+
+> [!IMPORTANT]
+> A UI list's target must be display-referred: `RGBA8_UNORM`, or `BGRA8_UNORM`, a Vulkan swapchain's substitute
+> for it (`ui_target_is_display_referred(format)`). The engine's swapchain and a headless runtime's off-screen
+> target are. A `render_target_desc` is `RGBA8_SRGB` by default, so a target that carries UI sets
+> `colourFormat = rhi::texture_format::RGBA8_UNORM`.
+
+A list into any other target is refused instead of drawn. In an `RGBA8_SRGB` target the hardware would encode the
+display-referred colours a second time, and the UI would come out washed out. The renderer skips the list, counts
+it in `render_stats::uiListsRefused` and logs a WARN naming `renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED` and the
+target's format. The frame's other lists still draw.
+
+| Refused | When | Counted in |
+|---|---|---|
+| a list | its target is not display-referred | `uiListsRefused` |
+| a list | no view of the frame renders into its target, including the swapchain of a renderer created without one | `uiListsRefused` |
+| a list | it would give one view 2^32 UI vertices or indices or more | `uiListsRefused` |
+| every list of a view | the device refused the view's UI pipeline or `ui_pass`'s buffers | `uiListsRefused` |
+| a command | its index range runs past the list, one of its indices is past the list's vertices, its material is unknown, or it is `SDF_TEXT` with an `edgeGain` that is negative, not finite or `UI_MAX_EDGE_GAIN` (2^20) or more; the rest of the list still draws | `uiCommandsRefused` |
+
+Each kind of refusal logs its WARN in the frame in which it starts and not again until a frame without it, like the
+budget warnings under [Describing a frame](#describing-a-frame); the counters count every frame. A list with no
+command or no index can draw nothing and is skipped without a count. `uiListsDrawn` counts the lists drawn, and
+`drawCalls` and `trianglesDrawn` include the UI's draws. The editor's `profiler.frame_stats` reports the three UI
+counters.
+
+### Glyph pages
+
+`upload_glyph_page(assetId, width, height, pixels)` puts a page of the UI's glyphs on the GPU: `width` x `height`
+bytes, rows top to bottom, as an `R8_UNORM` texture with one mip, sampled bilinearly with clamped edges. It returns a
+`gpu_texture_id` at once, which an `SDF_TEXT` command names as its `texture`.
+
+- Like `upload_texture`, the page goes up whole at the start of a later frame, and text that names it draws nothing
+  until then.
+- Uploading again under the same asset id keeps the id. A page of the same size is written into the same texture,
+  so nothing is rebound; a new size replaces the texture. Under a null asset id every call makes a new entry.
+- The page is a texture entry like any other: `find_texture(assetId)` finds it and `release_texture` drops it.
+- A size of 0, a side past `texture_asset::MAX_DIMENSION` or a byte count other than `width * height` is refused
+  with a WARN and an invalid id.
+
+> [!WARNING]
+> `upload_glyph_page` may be called from any thread, like the other `upload_*` calls. `add_ui_list` belongs to the
+> thread that fills the scene: between `begin_extract()` and `end_extract()`, or before the scene goes to
+> `render(scene)`.
+
 ## Frames in flight and window resizes
 
 At most four frames are in flight, with or without a swapchain. Before it records, `render()` waits for the GPU to
@@ -425,11 +546,11 @@ core::result<void> render_to_window(
 `render_stats` is filled on every device: `viewsRendered`, `passesExecuted` and `passNames` (in order),
 `drawCalls`, `instancesDrawn`, `instancesCulled`, `trianglesDrawn`, `lightsRendered`, `shadowCascadesRendered`,
 `shadowTilesAllocated`, `spritesDrawn`, `uploadsCompleted`, `fallbacksUsed`, `transientTexturesLive`,
-`backBufferCleared`, `msaaSampleCount`, `swapchainOutOfDate` and more.
+`backBufferCleared`, `msaaSampleCount`, `swapchainOutOfDate`, `uiListsDrawn` and more.
 What a frame clamped is counted every frame, whether or not a WARN was logged for it: `viewsSkipped`,
-`lightsDropped` (summed over the views drawn), `spritesDropped` (once per frame, both sprite spaces) and
-`shadowTilesDropped`. A frame whose back buffer could not be acquired reports only `viewsSkipped`, the settings
-groups it clamped (`settingsClamped`) and `swapchainOutOfDate`.
+`lightsDropped` (summed over the views drawn), `spritesDropped` (once per frame, both sprite spaces),
+`shadowTilesDropped`, `uiListsRefused` and `uiCommandsRefused`. A frame whose back buffer could not be acquired
+reports only `viewsSkipped`, the settings groups it clamped (`settingsClamped`) and `swapchainOutOfDate`.
 `render_stats` also answers which passes ran:
 `executed("tonemap")` and `count(name)` query the pass list, which holds every executed pass of the largest frame
 (`MAX_VIEWS` views of `MAX_PASSES_PER_VIEW` passes each). On the null device the `rhi::device::null_stats()`
@@ -500,6 +621,9 @@ because the hardware encodes everything on write.
 | `void set_back_buffer_clear(std::optional<math::vec4>)`, `std::optional<math::vec4> back_buffer_clear() const` | clear the back buffer every frame to a display-referred colour, before every view and the ImGui pass; `std::nullopt` (the default) clears nothing |
 | `void imgui_renderer::attach_to_current_context()`, `rhi::texture_format imgui_renderer::target_format() const` | declare the ImGui backend in the current context; the format it draws into |
 | `result<core::image> read_back(render_target_id)` | pixels of a target |
+| `ui_draw_list &render_scene::add_ui_list()`, `span<const ui_draw_list> render_scene::ui_lists() const`, `void ui_draw_list::clear()` | the game UI's draw lists of a frame; kept from frame to frame and cleared in place |
+| `gpu_texture_id upload_glyph_page(const asset_id &, u32 width, u32 height, span<const std::byte> pixels)` | an `R8_UNORM` page of the game UI's glyphs; same size rewritten in place; any thread |
+| `math::urect ui_command_scissor(const math::rect &clip, const math::urect &bounds)`, `bool ui_target_is_display_referred(rhi::texture_format)` | `ui_draw_list.h`: a UI command's scissor, and whether UI may draw into a target format |
 | `const render_stats &stats() const`, `u64 frame_count() const`, `u32 pending_upload_count() const` | statistics |
 | `static result<void> register_asset_types(asset_type_registry &, importer_registry &, job_system * = nullptr)` | the renderer's asset types (see [Renderer assets](renderer-assets.md)) |
 | `mat4 clip_from_view(const camera &, f32 aspectRatio)`, `frustum frustum_from_clip(const mat4 &)`, `ray ray_from_viewport(...)` | `camera.h` |

@@ -282,6 +282,7 @@ struct engine_time {
     uint32_t fixedStepsThisFrame = 0;
     bool inFixedStep = false;           // True while FIXED_UPDATE, PHYSICS_STEP or FIXED_END runs.
     bool droppedFixedTime = false;      // Spiral-of-death guard fired this frame.
+    bool simulatedThisFrame = false;    // As built (U0): step 7 ran the simulation branch this frame (3.1).
 };
 ```
 
@@ -678,11 +679,15 @@ step_frame():
   0  module requests, before the frame opens      (application::run_frame) if any are queued: hold the component
                                                   registry, module_manager.apply_pending() (load/unload/reload;
                                                   R19); a refused hold leaves them queued for the next frame
-  1  time.begin_frame(clock | forced delta)       clamp to maxFrameDelta, apply timeScale, frameIndex++;
+  1  time.timeScale = a pending request           request_time_scale / restore_configured_time_scale (below), if any
+     time.begin_frame(clock | forced delta)       clamp to maxFrameDelta, apply timeScale, frameIndex++; clears the
+                                                  per-frame fields (simulatedThisFrame included);
                                                   a step_fixed(n) frame takes n * fixedDeltaTime, never clamped
   2  frameMemory.reset()                          safe: all scheduler jobs of frame N-1 completed at step 12
   3  window.pump_events()                         GLFW, main thread only
-       for each event: if layers.dispatch_event() -> consumed, else input.apply(event)
+       for each event: if layers.dispatch_event() -> consumed; else if a ui_event_router is installed (4.2),
+         router.route_event(event) and ui_may_consume(event) -> consumed (the game UI's seam: releases, level
+         events, gamepad connections and window events always go on); else input.apply(event)
        close requested             -> layers.dispatch_close_request(): a layer keeps the window open ->
                                       window.cancel_close(), the close_event goes to no layer; otherwise
                                       request_quit(exit_code::OK). A close_event is asked about before dispatch;
@@ -690,6 +695,10 @@ step_frame():
        framebuffer resized (w,h>0) -> the size is kept; the newest of the pump is applied after it (below)
        focus lost/gained           -> pacer.set_unfocused(flag)
      input.end_frame()                            publishes the immutable input snapshot for this frame
+     capture = router ? router.settle_capture_flags() : NONE
+                                                  every frame, after the pump (the router routes injected events
+                                                  there first); a router that removed or replaced itself there
+                                                  leaves NONE; application::ui_capture() reports it (4.2)
      one resize, after the pump: the newest size the pump brought (it replaces a queued retry), else a resize an
        earlier frame queued (a failed resize's retry, section 6; an OUT_OF_DATE answer, step 11)
        -> renderer.resize_swapchain(w, h)   (drops its back-buffer framebuffers, then swapchain.resize;
@@ -698,10 +707,11 @@ step_frame():
   5  subsystems.begin_frame(); layers.on_frame_begin()
        assets_subsystem:    asset_manager.begin_frame(frameIndex); asset_manager.update();
                             hot_reload_controller.update()  (editor/dev builds; R23)
-       scripting_subsystem: writes conjure_frame_block (time + input snapshot)
+       scripting_subsystem: writes conjure_frame_block (time + input snapshot + ui_capture)
        imgui_layer:         ImGui::NewFrame()
   6  run_phase(FRAME_BEGIN)
   7  if simulationMode != PAUSED or the frame runs a step_fixed(n) request (it overrides PAUSED):
+       time.simulatedThisFrame = true
        step_fixed(n): steps = floor(n * timeScale + carry), uncapped; carry = the fraction left over, shown
                       as time.interpolationAlpha; fixedClock.reset(); time.droppedFixedTime = false
        otherwise:     carry = 0; advanced = fixedClock.advance(time.deltaTime); steps = advanced.stepCount
@@ -770,6 +780,16 @@ fraction carries to the next step_fixed frame, so a run of them advances `fixedT
 `time` (2.1). At a scale of zero the frame runs no fixed step and the mode still ends PAUSED. A frame that runs the
 accumulator (RUNNING or STEP_ONCE), `cancel_fixed_steps()` and `initialise()` drop the carry, so the accumulator
 never owes it twice (amended 2026-12-11, code sweep F146).
+
+Step 1 applies a pending time scale before `begin_frame` reads it (as built, U0; 19_ui_system.md 4.6, D37).
+`application::request_time_scale` (a game's `time_set_scale`, `15_bindings.md` 2.3) and
+`restore_configured_time_scale()` (the editor's Play and Stop, `04_editor.md` 3.7) only record a scale, and the last
+request before a frame starts wins, so `engine_time` changes only between frames and the running frame keeps the
+scale it started with. A request leaves the configured scale (`engine_config::time.timeScale`) alone;
+`set_time_scale` still writes it and `engine_time` at once. `request_time_scale` refuses a negative or non-finite
+scale with core `INVALID_ARGUMENT` and changes nothing. `engine_time::simulatedThisFrame` is cleared by `begin_frame`
+and set at step 7 when the simulation branch runs (RUNNING, a STEP_ONCE frame, a step_fixed frame), also at a time
+scale of 0, where the branch runs with no fixed step; a game UI's clock reads it.
 
 Step 11's OUT_OF_DATE answer exists because the swapchain asks to be resized while the window may report no new
 size: when the surface changes at the same size (a display mode or output change) no resize event comes, and
@@ -842,6 +862,13 @@ target would run near 30 Hz (amended 2026-12-11, code sweep F230).
 
 State becomes `RUNNING`. Steps 11-14 compile only under their `CONJURE_WITH_*` option; the context pointer stays
 null otherwise.
+
+As built (U0; 19_ui_system.md 13.3, LD17): step 7 creates the swapchain `RGBA8_UNORM` for the editor and the runtime
+alike (`rhi_subsystem::swapchain_format()`, no argument), because the game UI's colours are display-referred. An
+exported game's frame therefore always takes the blit branch: the scene tonemaps into the renderer's `RGBA8_SRGB`
+intermediate and the blit encodes it into the back buffer (`02_renderer.md` 3.3, 3.11). For a headless runtime with an
+off-screen size (2.3) step 13 creates the off-screen target in the same format, with depth, so its frame goes through
+the same tonemap and blit; `read_back_offscreen` still returns sRGB-encoded bytes, because the blit encodes them.
 
 ### 3.5 Shutdown order (`application::shutdown()`)
 
@@ -924,6 +951,7 @@ which only a script names) are in the cooked manifest, runs the exported `conjur
 | `engine_error.h` / `exit_code.h` | `engine_error`, `make_error` / `exit_code` |
 | `engine_version.h` | `ENGINE_VERSION_MAJOR/MINOR/PATCH`, `engine_version_string()` |
 | `export.h` | `export_settings`, `export_report`, `export_pipeline` (3.6; R21) |
+| `ui_event_router.h` | `ui_event_router`, `ui_capture_flags`, `game_ui_surface`, `game_ui_surface_mode`, `make_game_ui_surface`, `ui_may_consume` (as built, U0: the game UI's seam, 3.1 step 3 and 4.2) |
 | `diagnostics/check_registry.h` | `check_record`, `check_registry` (thread-safe `report`, `records`, `all_passed`, `failed_count`; the `Conjure.Diagnostics.Check` binding writes here; area H 2.5) |
 | `log_category.h` | `CONJURE_DECLARE_LOG_CATEGORY(ENGINE)` |
 
@@ -947,7 +975,9 @@ namespace conjure::engine {
             // mDesc, mContext, mTime, mFixedClock, mLayers, mStats, mMainThreadQueue,
             // mSubsystems (startup order), mServices (owns every module object), mFrameLoop,
             // mOwnedClock / mClock, mState, mSimulationMode, mExitCode, mStartedSubsystemCount, mQuitRequested,
-            // mPendingFixedSteps / mFixedStepsPending (a step_fixed request), mForcedStepCarry (its carried fraction).
+            // mPendingFixedSteps / mFixedStepsPending (a step_fixed request), mForcedStepCarry (its carried fraction),
+            // mPendingTimeScale / mTimeScalePending (a time scale request), mUiRouter (not owned), mUiCapture,
+            // mGameUiSurface.
 
         public:
             explicit application(application_desc desc);
@@ -1006,9 +1036,24 @@ namespace conjure::engine {
             /// <summary>Executables and plugins add subsystems before initialise() only.</summary>
             void add_subsystem(std::unique_ptr<engine_subsystem> subsystem);
 
-            void set_time_scale(float timeScale) noexcept;
+            void set_time_scale(float timeScale) noexcept;    // engine_time and the configured scale at once
+
+            /// <summary>As built (U0): the scale of the frames from the next one on, applied at 3.1 step 1;
+            /// leaves the configured scale alone; INVALID_ARGUMENT for a negative or non-finite scale.</summary>
+            [[nodiscard]] core::result<void> request_time_scale(float timeScale);
+
+            /// <summary>Requests the configured scale again (the editor's Play and Stop).</summary>
+            void restore_configured_time_scale() noexcept;
+
             void set_simulation_mode(simulation_mode mode) noexcept;
             [[nodiscard]] simulation_mode current_simulation_mode() const noexcept { return mSimulationMode; }
+
+            // As built (U0): the game UI's seam and surface (below). Main thread only.
+            void set_ui_event_router(ui_event_router *router) noexcept;          // nullptr removes it
+            [[nodiscard]] ui_event_router *current_ui_event_router() const noexcept;
+            [[nodiscard]] ui_capture_flags ui_capture() const noexcept;          // settled at 3.1 step 3
+            void set_game_ui_surface(const game_ui_surface &surface) noexcept;
+            [[nodiscard]] const game_ui_surface &current_game_ui_surface() const noexcept;    // WINDOW by default
 
             [[nodiscard]] engine_context &context() noexcept { return mContext; }
             [[nodiscard]] const engine_time &time() const noexcept { return mTime; }
@@ -1026,6 +1071,27 @@ namespace conjure::engine {
 
 `step_fixed`, `cancel_fixed_steps` and `fixed_steps_pending` follow the time-scale rule of 3.1 step 7 (amended
 2026-12-11, code sweep F146).
+
+The game UI's seam (as built, U0; 19_ui_system.md 4.2, 6.5, 14.8, D34). `set_ui_event_router` installs the router 3.1
+step 3 offers every event the layers did not consume, before `input.apply`; it sits below every layer whatever the
+push order, and the pump honours its answer only where `ui_may_consume` allows it (presses, repeats, text, scroll),
+so a release, a level event (`mouse_move`, `gamepad_axis`, `cursor_enter`), a gamepad connection or a window event
+always reaches the input state. The application does not own the router: its installer removes it (`nullptr`, which
+also clears the flags) before destroying it, `current_ui_event_router()` lets the game UI runtime remove only its own,
+and a router may remove itself inside `route_event`. `ui_capture()` reports the `ui_capture_flags` (POINTER,
+KEYBOARD, GAMEPAD) the router settled at the end of step 3: NONE without a router, before the first frame and after
+`shutdown()`. `set_game_ui_surface` / `current_game_ui_surface()` hold the GAME surface the game UI lays out against
+and maps pointer events into, in one of three states:
+
+- WINDOW, the default, which a runtime and a headless editor keep: the game's whole picture, the window's
+  framebuffer or a headless runtime's off-screen target (2.3).
+- PICTURE: the editor's Game panel sets it every frame it draws while a game runs, playing or paused
+  (`04_editor.md` 3.14): the picture's rectangle in window coordinates, its target's size in pixels and the
+  window-to-surface transform (`make_game_ui_surface`).
+- HIDDEN (`game_ui_surface::hidden()`): the panel is hidden or closed, has no area, or no game runs. The surface is
+  empty; by contract the game UI (U1's runtime) keeps its last layout and ignores pointer events.
+
+`shutdown()` clears the router and the flags and restores WINDOW.
 
 `runtime/main.cpp` is: `application_desc::from_command_line(arguments, engine_config::defaults())` (on error
 return `BAD_ARGUMENTS`; on `showHelp` print `command_line_help()`), construct `application`, `add_subsystem(

@@ -141,6 +141,8 @@ citation it added against origin/main at `ef94795` in the main checkout, with th
 Revision 8's popups, pointer and lists drafts checked every citation they added against origin/main at `e4ae8f3`, and
 its painting draft against `88b3782`, in the main checkout, with the same `main:` prefix; the styles and library drafts
 add no repository citation.
+Passages amended on 2026-12-15, after the rest of U0 landed (origin/main `91bdd385`), name the code they describe by
+file and symbol, with no line numbers, and cite the lead's rulings for that work as LD1-LD18 (the rest-of-U0 plan).
 `owner_questions_3.md:n` is line n of that file, and `proposal_v0.2.md:n` a line of the proposal.
 
 Modules: `ui` and `text` (new; built after wave 5). Namespaces `conjure::ui`, `conjure::text`. Targets
@@ -1340,7 +1342,7 @@ Existing modules gain the adapters:
 | `conjure_editor_core` | `commands/commands_game_ui.cpp` (the `ui.*` family), `commands/commands_font.cpp` (`font.*`, `editor.font.*`), `font_library.{h,cpp}`, `game_ui/game_ui_codegen.{h,cpp}`, `game_ui/game_ui_preview_host.{h,cpp}`; the build, watch and reload of `GameUi.csproj` and `GameShared.csproj` (`script.shared.create`, 9.17); `ui.packages.review` and `ui.packages.admit` (9.18). |
 | `conjure_editor_ui` | `panels/game_ui_designer_panel`, `panels/game_ui_inspector_panel`, `panels/font_view_panel` (kit panels). |
 | `third_party` | FreeType 2.15.0 compiled from a fixed source list in Conjure's own target, pinned by the release archive's SHA-256 (the download approved in Q3a (a); 12.1.6), linked only by `conjure_freetype`. |
-| `conjure_renderer` (revision 8) | `ui_pass`'s two-texture binding sets for `IMAGE` masks (U4a, 13.3); `engine/src/renderer/ui/ui_offscreen.cpp`, built in U6 for panels (13.6.5); from U7 the `ui_layers` pass, `ui_filters.cpp` with the backdrop copy and blur, and `render_stage` with render preparation over spans (13.12-13.17); `MAX_PASSES_PER_VIEW` four larger (27). |
+| `conjure_renderer` (revision 8) | `ui_pass`'s two-texture binding sets for `IMAGE` masks (U4a, 13.3); `engine/src/renderer/ui/ui_offscreen.cpp`, built in U6 for panels (13.6.5); from U7 the `ui_layers` pass, `ui_filters.cpp` with the backdrop copy and blur, and `render_stage` with render preparation over spans (13.12-13.17); `MAX_PASSES_PER_VIEW` four larger (35 at U0 with `ui_pass`, 36 with U6's `ui_occlusion`, so 40; amended 2026-12-15). |
 | `conjure_rhi` (revision 8) | `swapchain::back_buffer_transfer_source()` beside `back_buffer_transfer_destination()` (U7, 13.13). |
 | `conjure_platform` (revision 8) | `window::set_text_input` and `text_input_kind`: the Imm32 placement on Windows, recorded calls in the null backend (U4a, 14.12). |
 | `conjure_core` (revision 8) | `conjure/core/local_time.h` with `utc_offset_minutes_at`, moved from a private seam header (U4a, 12.9). |
@@ -1520,7 +1522,7 @@ The frame is one main-thread `step_frame()` (06 3.1); the numbers in the third c
 
 | Step | Proposal phase | Frame step (06 3.1) | System or hook | Flags and order | Editor PAUSED | `timeScale == 0` |
 |---|---|---|---|---|---|---|
-| 1 | Frontend input to backend | 3 (event pump) and 5 (subsystem `begin_frame`) | `frame_loop::pump_events` calls `ui_subsystem::route_event` for every event the layer stack did not consume, before `input::apply`, then routes the events and interactions injected since the last pump (20.2); `ui_subsystem::begin_frame` calls `ui_runtime::route_tick` for held-direction repeat | Main thread, outside the scheduler | Runs on protocol and test input; a person's input stays with the editor (4.5) | Runs |
+| 1 | Frontend input to backend | 3 (event pump) and 5 (subsystem `begin_frame`) | `frame_loop::pump_events` calls the installed `engine::ui_event_router`'s `route_event` (`ui_subsystem` from U1, 4.2) for every event the layer stack did not consume, before `input::apply`; right after the pump the router's `settle_capture_flags` routes the events and interactions injected since the last pump (20.2) and settles the capture flags; `ui_subsystem::begin_frame` calls `ui_runtime::route_tick` for held-direction repeat | Main thread, outside the scheduler | Runs on protocol and test input; a person's input stays with the editor (4.5) | Runs |
 | 2a | Backend consumes interactions | 7, UPDATE | `scripting.ui_dispatch`: one batched `dispatch_ui_events` call | `EXCLUSIVE`, `before = scripting.update`; no `RUNS_WHILE_PAUSED` | Held; events stay queued | Runs (UPDATE runs at time scale 0, 06 2.1) |
 | 2b | Backend logic | 4 (main-thread posts), 6 FRAME_BEGIN, 7 FIXED_UPDATE x 0..8, UPDATE, `layers.update`, LATE_UPDATE, 12 FRAME_END | `scripting.frame_begin`, `scripting.fixed_update`, `scripting.update`, `scripting.late_update`, `scripting.frame_end` | Unchanged | Only FRAME_BEGIN and FRAME_END: `OnCreate`, `OnReload`, `OnDestroy` and the hot-reload tick still run; FIXED_UPDATE, UPDATE and LATE_UPDATE scripts do not (06 D10; `main:engine/src/engine/frame_loop.cpp:113,146-151,185`; `main:engine/src/scripting/script_system.cpp:32-39,70-74`) | No fixed steps; UPDATE and LATE_UPDATE run with `deltaTime == 0` |
 | 3 | Backend data to frontend | 9, SYNC | `engine.ui_publish` | `MAIN_THREAD \| RUNS_WHILE_PAUSED`; first in SYNC: `before = engine.render_sync, engine.audio_sync` | Runs (editor, agent and FRAME_BEGIN/FRAME_END script writes publish) | Runs |
@@ -1557,16 +1559,33 @@ capture them. The runtime pushes `game_layer` before `initialise()` (`main:runti
 the pump puts the UI below every layer whatever the push order:
 
 ```cpp
-// engine/src/engine/frame_loop.cpp, frame_loop::pump_events (main: lines 264-292), after this design
+// engine/src/engine/frame_loop.cpp, frame_loop::pump_events, as U0 built it (LD2, LD3)
 handle_window_event(event);
 bool consumed = app.mLayers.dispatch_event(app.mContext, event);
-if (!consumed && mServices->uiSubsystem != nullptr) {
-    consumed = mServices->uiSubsystem->route_event(event);      // step 1; never consumes a release or a level event
+if (!consumed && app.mUiRouter != nullptr) {
+    // The seam, not the router, keeps releases and level events flowing (19 D34).
+    const bool claimed = app.mUiRouter->route_event(event);    // step 1
+    consumed = claimed && ui_may_consume(event);
 }
 if (!consumed && mServices->input != nullptr) {
     mServices->input->apply(event);
 }
+
+// frame_loop::run_frame, frame step 3
+pump_events();
+settle_ui_capture();        // router->settle_capture_flags(), also on a frame that pumped no event
 ```
+
+The router is `engine::ui_event_router` (`conjure/engine/ui_event_router.h`), an interface `application` holds
+without owning it (`application::set_ui_event_router`; nullptr removes it, and `shutdown()` does too). U1's
+`ui_subsystem` installs itself there; until then there is none, and input behaves as it did before U0. The seam, not
+the router, decides what may be consumed: `ui_may_consume` is true only for key presses and repeats, text, mouse
+button presses, scroll and gamepad button presses, so a release, a level event, a gamepad connection or disconnection
+and every window event reach `input::apply` whatever the router answers. After the frame's last pumped event the
+router's `settle_capture_flags` routes the events it queued for injection (protocol, replay; below) and returns the
+frame's capture flags, which `application::ui_capture()` reports. They are NONE without a router, before the first
+frame, after shutdown, and for a frame in which the router removed or replaced itself while settling (amended
+2026-12-15).
 
 `game_layer` consumes only `close_event` (`main:engine/include/conjure/engine/game_layer.h:27-29`), which the pump has
 already routed through `handle_close_request`, so being below it changes nothing for any event the UI routes. In the
@@ -1611,14 +1630,16 @@ event on, and the UI sees it (`main:engine/src/engine/imgui_layer.cpp:307-309,32
   kinds, and go to the editing key table, not the action map; gamepad presses are mapped through the action map and
   consumed. While a trapped popup is open, its document captures navigation as a CAPTURE screen does (14.11).
 - **Text events** are consumed only while a text field edits in the focused context; **scroll** over a multi-line field
-  or a scroll view is consumed; focus, resize and close events are not consumed.
+  or a scroll view is consumed; focus, resize and close events, and gamepad connections and disconnections, are never
+  consumed.
 
-Gameplay that must ignore input meant for the UI reads per-frame capture flags, settled by `ui_subsystem` at the end of
-step 1 and copied into a new frame-block byte (in the tail padding beside `unscaled_delta_time`, 4.6) with the input
-snapshot. C# sees them as `UI.CapturesPointer` (the pointer is over an interactive element or under a blocking
-modal), `UI.CapturesKeyboard` and `UI.CapturesGamepad` (a capturing document holds focus). Named uses: Rolling Course's
-ball ignores the left stick while a CAPTURE menu is up, though the stick's level still reaches the snapshot; Corridor
-Stealth's aim ignores the cursor over a HUD button. About 0.2k lines with tests, in U0.
+Gameplay that must ignore input meant for the UI reads per-frame capture flags, settled by the router
+(`settle_capture_flags`) at the end of step 1, kept by `application::ui_capture()` and copied into the frame block's
+`ui_capture` byte (offset 461, 4.6) with the input snapshot at frame step 5 (amended 2026-12-15). C# sees them as
+`UI.CapturesPointer` (the pointer is over an interactive element or under a blocking modal), `UI.CapturesKeyboard`
+and `UI.CapturesGamepad` (a capturing document holds focus). Named uses: Rolling Course's ball ignores the left stick
+while a CAPTURE menu is up, though the stick's level still reaches the snapshot; Corridor Stealth's aim ignores the
+cursor over a HUD button. About 0.2k lines with tests, in U0.
 
 Revision 8: `UI.CapturesKeyboard` is also true while a text field edits or a trapped popup is open in the focused
 context; `UI.CapturesGamepad` while a trapped popup is open or a field edits in GAMEPAD mode; `UI.CapturesPointer` while
@@ -1639,8 +1660,9 @@ compares the final value with the last published one (D6). Its element events an
 the context's event queue for 2a and to the step-4 reaction queue, so an element-event reaction at 4.3 can follow a
 click with any action (`push`, `play_transition`, `call`; 10.4). The queues live outside `frame_memory` because they
 must outlive the frame (`engine/include/conjure/engine/frame_memory.h`, review MAP). Events and interactions injected
-by the protocol or a replay are queued by `ui_subsystem` and routed after the pumped events of the next step 1, in
-issue order; injected events the UI does not consume continue to `input::inject` there (20.2).
+by the protocol or a replay are queued by `ui_subsystem` and routed in its `settle_capture_flags`, after the pumped
+events of the next step 1 and before the flags settle, in issue order; injected events the UI does not consume
+continue to `input::inject` there (20.2; amended 2026-12-15).
 `ui_subsystem::begin_frame` then calls `route_tick(uiDelta)` for held-direction repeat (14.4), a held track press
 and a held key step, a page slide, and auto-scroll during a drag (14.13, 11.4).
 
@@ -1728,9 +1750,9 @@ would show no motion in the designer.
 
 | Addition | Detail | Size (estimate) |
 |---|---|---|
-| `time_set_scale(float scale) -> int32_t` | A `time` group appended at the end of the table, after `camera` (main's `native_api.inl` already appends `entity` and `camera` groups after `modules`, `main:engine/include/conjure/scripting/native_api.inl:185-202`). It never writes `engine_time` itself: `application::set_time_scale` writes `mTime.timeScale` at once and also overwrites `mDesc.config.time.timeScale` (`main:engine/src/engine/application.cpp:281-285`), which mid-UPDATE would break 06 5's "written only between phases" and leave the editor's next Play at the game's last scale. Instead it calls a new `application::request_time_scale`, which stores a pending scale; the frame loop applies it at frame step 1, before `begin_frame` reads the scale (`main:engine/src/engine/frame_loop.cpp:70-71`), and leaves the configured scale alone. `play.start` and `play.stop` set the scale back to the configured one. Negative or non-finite values return `INVALID_ARGUMENT`. | 0.15k |
+| `time_set_scale(float scale) -> int32_t` | A `time` group appended at the end of the table (main's `native_api.inl` already appends `entity` and `camera` groups after `modules`, `main:engine/include/conjure/scripting/native_api.inl:185-202`): entry 138, the bindings' fourteenth group, after the `render` and `rendering` entries wave 3 added, in native API version 5 (amended 2026-12-15). It never writes `engine_time` itself: `application::set_time_scale` writes `mTime.timeScale` at once and also overwrites `mDesc.config.time.timeScale` (`main:engine/src/engine/application.cpp:281-285`), which mid-UPDATE would break 06 5's "written only between phases" and leave the editor's next Play at the game's last scale. Instead it calls a new `application::request_time_scale`, which stores a pending scale; the frame loop applies it at frame step 1, before `begin_frame` reads the scale (`main:engine/src/engine/frame_loop.cpp:70-71`), and leaves the configured scale alone. `play.start` and `play.stop` set the scale back to the configured one. Negative or non-finite values return `INVALID_ARGUMENT`. | 0.15k |
 | `Time.TimeScale { get; set; }` | Today get-only, read from the frame block (`main:managed/Conjure.Managed/Api/Time.cs:26`), which is written once per frame. The setter keeps the pending value and the frame index it was set in; the getter returns that value while the frame index matches, so `if (Time.TimeScale == 0)` toggles read their own write. | 0.05k |
-| `Time.UnscaledDeltaTime` | A new frame-block field `unscaled_delta_time` (`engine_time::unscaledDeltaTime`, `main:engine/include/conjure/engine/engine_time.h:21`), placed in the 51-byte tail padding (`main:engine/include/conjure/scripting/native_api.h:148`) with the UI capture byte (4.2); the struct stays 512 bytes, the layout hash changes and the generator regenerates `NativeApi.g.cs`. | 0.1k |
+| `Time.UnscaledDeltaTime` | A new frame-block field `unscaled_delta_time` (`engine_time::unscaledDeltaTime`, `main:engine/include/conjure/engine/engine_time.h:21`), placed in what was the 51-byte tail padding (`main:engine/include/conjure/scripting/native_api.h:148`) with the UI capture byte (4.2): `uint8_t ui_capture` at 461, `uint8_t reserved[2]` at 462 (written as 0; it makes the float's alignment explicit, so the layout hash's text lists it), `float unscaled_delta_time` at 464 and `uint8_t padding[44]` (LD7). The struct stays 512 bytes, the layout hash changes and the generator regenerates `NativeApi.g.cs`. `FrameBlock.cs` has no reserved field: sequential layout puts `UnscaledDeltaTime` at 464 by itself, and the handshake checks both offsets (amended 2026-12-15). | 0.1k |
 | `engine_time::simulatedThisFrame` | Written by the frame loop at frame step 7: true in the simulation branch (RUNNING, STEP_ONCE, forced fixed steps), false under PAUSED. A GAME context's UI clock reads it (16.1); native only. | 0.05k |
 | Tests | CLR: time scale 0 gives no fixed steps while `UnscaledDeltaTime > 0`; a set inside UPDATE leaves this frame's `engine_time` unchanged and applies next frame; the getter reads its own write; `play.stop` restores the configured scale; ABI hash test. Native: `simulatedThisFrame` under RUNNING, PAUSED, STEP_ONCE and `play.step`. | 0.2k |
 
@@ -2090,7 +2112,7 @@ inline constexpr u8 PLAYER_ANY = 0xFF;
 
 struct context_desc {
     context_kind kind = context_kind::GAME;
-    math::rect surface = {};               // game-screen pixels; set by the runtime or the Game panel (14.8)
+    math::rect surface = {};               // game-screen pixels; GAME: from the application's game UI surface (14.8)
     u8 owningPlayer = PLAYER_ANY;          // 0-3 or PLAYER_ANY
     renderer_target_ref target = {};       // empty = the game view; a PREVIEW context names its own target
     math::vec2 referenceSize = {1920.0f, 1080.0f};
@@ -2101,9 +2123,19 @@ struct context_desc {
 
 `renderer_target_ref` is an opaque id the engine maps to a `renderer::render_target_id`, so `conjure_ui` stays free of
 renderer types. v1 creates one GAME context (id 1, player ANY, the whole game surface); the editor's previews are
-further contexts, the named v1 use. The GAME surface is the swapchain's framebuffer in the runtime, the Game panel's
-picture in the editor (14.8), and the null window's framebuffer in a headless or offscreen editor with no Game panel
-(the size `--width` and `--height` give), so `ui.locate` always reports pixels of a defined surface.
+further contexts, the named v1 use. The GAME surface is the `engine::game_ui_surface` the application holds
+(`application::current_game_ui_surface()`, `conjure/engine/ui_event_router.h`), in one of three modes:
+
+- **WINDOW**, the default, is the game's whole picture: the swapchain's framebuffer in the runtime, the headless
+  runtime's off-screen target (`rendering.offscreenWidth` x `offscreenHeight`), and the null window's framebuffer in a
+  headless or offscreen editor with no Game panel (the size `--width` and `--height` give). A runtime never sets the
+  surface, and `application::shutdown()` restores WINDOW.
+- **PICTURE** is the Game panel's picture while a game runs, PLAYING or PAUSED: its rectangle in window coordinates,
+  its size in surface pixels and the window-to-surface transform (14.8).
+- **HIDDEN** is empty: the Game panel is hidden or closed, its picture has no area, or no game runs. The panel sets it
+  with `game_ui_surface::hidden()`, never with the default, which is WINDOW.
+
+So `ui.locate` always reports pixels of a defined surface (amended 2026-12-15).
 
 Each in-world panel component creates one PANEL context (13.6.2, U6): its surface is the panel's pixel size, its
 reference size equals it, `UiScale` does not apply, its accessibility inputs (palette, text scale, reduced motion,
@@ -2114,11 +2146,16 @@ panel (13.6.8). A PREVIEW context may also draw into a panel texture: the editor
 **An empty surface.** A minimised window reports a 0 x 0 framebuffer
 (`origin/main:engine/include/conjure/engine/game_screen.h:23,96`; P10 delivers it as-is,
 `docs/design/11_platform.md:32`), and extraction keeps running while minimised
-(`engine/src/engine/frame_loop.cpp:164-171`); a hidden Game panel has no picture. MATCH_MIN would then give scale 0,
+(`engine/src/engine/frame_loop.cpp:164-171`); a hidden or closed Game panel, or one whose picture has no area, hands
+over a HIDDEN surface (14.8). MATCH_MIN would then give scale 0,
 collapse every rectangle, churn the text cache and divide by zero when mapping a pointer. So a context whose surface
 is empty keeps its last non-empty surface for layout and hit testing, skips layout and paint (extraction emits
 nothing for it), and ignores pointer events; its clock, transitions, reactions and backend events continue. On the
-way back the stored layout is still valid, so a restore at the same size relayouts nothing. Focus is held per (context, player). Gamepad N routes to the context owned by
+way back the stored layout is still valid, so a restore at the same size relayouts nothing. Open for U1: which
+surface a GAME context lays out against before its first non-empty one. In a non-headless `--offscreen` editor driven
+over the protocol, a play session whose Game tab is never drawn (it can sit behind the Scene tab) hands over only
+HIDDEN, so there is no last surface to keep and no layout for `ui.locate` (amended 2026-12-15).
+Focus is held per (context, player). Gamepad N routes to the context owned by
 player N; keyboard and mouse go to player 0's or the ANY context. Every backend-bound event record carries its context
 and player, and named access is per context (`UI.For(context).Instances.Gameplay`; `UI.Instances` is the default
 context; each context has at most one active profile, 16.6). Split-screen is one context per player with its own
@@ -7888,11 +7925,13 @@ Paint order is tree order within a presented document (painter's order); present
 OVER_MODALS overlays by order; contexts draw in id order. Commands are never reordered by texture; adjacent commands
 merge when texture or glyph page, clip, material and effect match. An SDF effect carries its run's `edgeGain` (13.3), so
 an effect entry belongs to one style and one scale: runs with equal effects still merge, but runs at different sizes no
-longer do. 9-slice is expanded into nine quads on the CPU, so the shader needs no 9-slice mode. Rounded rectangles,
-ellipses, arcs, lines and paths are `shape` primitives, triangles built on the CPU (13.9); 9-slice art still covers
-textured panels. Adjacent commands merge only when their masks are equal too. `layer_filter_set` is a fixed array of
-four filters with their parameters (blur radius, dilation width and colour, shadow offset, colour and blur), so a
-`draw_layer` holds no heap memory.
+longer do. The render side U0 built has no effect table yet: `renderer::ui_draw_command`
+(`conjure/renderer/ui_draw_list.h`) carries `edgeGain` itself, one per command, and `ui_pass` hands it to `ui.hlsl`
+as a push constant (amended 2026-12-15). 9-slice is expanded into nine quads on the CPU, so the shader needs no
+9-slice mode. Rounded rectangles, ellipses, arcs, lines and paths are `shape` primitives, triangles built on the CPU
+(13.9); 9-slice art still covers textured panels. Adjacent commands merge only when their masks are equal too.
+`layer_filter_set` is a fixed array of four filters with their parameters (blur radius, dilation width and colour,
+shadow offset, colour and blur), so a `draw_layer` holds no heap memory.
 
 Revision 8: within a presented document, popups paint after every other node of the document, nested widgets included,
 in tree order among themselves, a child popup after its parent (11.8). A popup's `draw_command.clip` is its own clip
@@ -7938,7 +7977,11 @@ and the importer warns once, naming the style and the family. About 0.3k-0.5k li
 an image through the renderer subsystem's texture lookup, as sprite extraction does; a `FONT_PAGE` glyph reference
 through the font-page map `renderer_subsystem` keeps (12.1); a `DYNAMIC_POOL` reference through a pool-page map it
 also keeps. Each dirty pool page is uploaded once per frame as a whole page (256 KB), after the ImGui renderer's
-precedent (`main:engine/src/renderer/imgui/imgui_renderer.cpp:209`: NVRHI writes whole subresources). The pool changes
+precedent (`main:engine/src/renderer/imgui/imgui_renderer.cpp:209`: NVRHI writes whole subresources). U0's
+`renderer::upload_glyph_page` uploads such an R8 page whole, one mip, sampled bilinearly with clamped edges. A page
+uploaded again under the same asset id keeps its id: a ready page of the same size is written into its texture in
+place (its resource state is tracked, not permanent), and a page of a new size replaces the texture (amended
+2026-12-15). The pool changes
 only during step 4's paint, so extraction in the same frame sees exactly the pages its commands name; a dirty-rectangle
 upload through a staging texture waits for measured need. The font-page uploads and the image-metrics provider (11.2)
 cost about 0.4k-0.6k lines with tests, in U0-U1 (estimate), including the `CONJURE_WITH_RENDERER=OFF` layout test; the
@@ -7956,42 +7999,55 @@ that redraws it, with a quad per in-world panel among the meshes; `engine.ui_ext
 
 ### 13.3 `ui_pass` and display-space blending
 
-Every architecture got this wrong in the same way. The runtime's swapchain is `RGBA8_SRGB`
-(`main:engine/src/engine/subsystems/rhi_subsystem.cpp:170-171`), and a view whose target is `RGBA8_SRGB` uses that
-target as its LDR target with no blit (`main:engine/src/renderer/renderer.cpp:1677,1740-1744`). Anything drawn into
-it, after the tonemap or after a "final encode", blends in linear space in hardware, while `soft_raster` blends
+Every architecture got this wrong in the same way. Before U0 the runtime's swapchain was `RGBA8_SRGB`
+(`main:engine/src/engine/subsystems/rhi_subsystem.cpp:170-171`, at `8f65dde`; U0 changed it, below), and a view whose
+target is `RGBA8_SRGB` uses that target as its LDR target with no blit
+(`main:engine/src/renderer/renderer.cpp:1677,1740-1744`). Anything drawn into it, after the tonemap or after a "final
+encode", blends in linear space in hardware, while `soft_raster` blends
 straight alpha on display values (`tests/support/engine/include/conjure/testing/soft_raster.h:10-19`). The CPU goldens
 would then not model the GPU, and translucent panels and text antialiasing would look thinner than in every authoring
 tool.
 
 The decision, accepted by the owner (Q2: "Runtime swapchain is correct"):
 
-- `rhi_subsystem::swapchain_format` returns `RGBA8_UNORM` for the runtime too, the editor's format today. The tonemapper
-  then writes its `RGBA8_SRGB` LDR target and the existing blit with `ENCODE_SRGB=1` writes display values to the
-  swapchain, exactly the editor's path (`main:docs/design/02_renderer.md:402-411`). The Game view's, every preview's and
+- `rhi_subsystem::swapchain_format` returns `RGBA8_UNORM` for the runtime too, the editor's format (since U0 it takes no
+  configuration: `swapchain_format()`). The tonemapper then writes its `RGBA8_SRGB` LDR target and the existing blit
+  with `ENCODE_SRGB=1` writes display values to the swapchain, exactly the editor's path
+  (`main:docs/design/02_renderer.md:402-411`). The headless runtime's off-screen target, the swapchain's stand-in, is
+  created with the same format (`renderer_subsystem::startup`), so a headless run draws the scene through the same
+  tonemap and blit and can draw UI; its read-back still holds the sRGB-encoded bytes the blit writes (LD17; amended
+  2026-12-15). The Game view's, every preview's and
   the screenshot service's render targets are created `RGBA8_UNORM`, which ImGui and `read_back` already show
   correctly (`main:engine/include/conjure/renderer/render_target.h:31-35`). `scene_view` creates its target with the
   default `RGBA8_SRGB` (`main:engine/src/editor/core/scene_view.cpp:308-313`,
   `main:engine/include/conjure/renderer/render_target.h:37`), which `ui_pass` would refuse, so `scene_view::ensure`
   gains a colour-format argument: the Game panel and the screenshot service ask for `RGBA8_UNORM`, and the Scene panel
   keeps `RGBA8_SRGB` because it draws no game UI. Without this change a screenshot taken in Play would show no game UI.
-- `ui_pass` is added to each view's graph after the blit, so it draws into a display-referred target and blends in
-  display space, as `soft_raster` and ImGui do. UI is therefore above every 3D pass, world sprite and SCREEN sprite,
+- `ui_pass` is added to a view's graph after the blit, so it draws into a display-referred target and blends in
+  display space, as `soft_raster` and ImGui do. It joins only the graph of the last view of the frame that renders into
+  a UI list's target, and only when that view has a list, so a frame without UI keeps its pass stream (LD5; amended
+  2026-12-15). UI is therefore above every 3D pass, world sprite and SCREEN sprite,
   and never post-processed. SCREEN sprites keep drawing into the LDR intermediate before the blit
   (`main:engine/src/renderer/renderer.cpp:1736-1739`), so their look does not change. A UI list naming an
-  `RGBA8_SRGB` target is refused at extraction with one WARN (`UI_TARGET_NOT_DISPLAY_REFERRED`). In-world panels draw
-  their UI into a transient `RGBA8_UNORM` target too and resolve it for sampling (13.6.5), so no UI list names an
-  `RGBA8_SRGB` target.
+  `RGBA8_SRGB` target is refused at extraction with one WARN (`UI_TARGET_NOT_DISPLAY_REFERRED`). The renderer refuses
+  it too, from U0, before extraction exists (LD6): a list into a target that is not `RGBA8_UNORM` or `BGRA8_UNORM`
+  (`renderer::ui_target_is_display_referred`), or one no view of the frame renders into, is not drawn, counts in
+  `render_stats::uiListsRefused` and is warned about once until a frame without one (amended 2026-12-15). In-world
+  panels draw their UI into a transient `RGBA8_UNORM` target too and resolve it for sampling (13.6.5), so no UI list
+  names an `RGBA8_SRGB` target.
 - Pipeline: one `ui.hlsl`, the material chosen by a push constant (no permutations, in R7's spirit); premultiplied
   output with blend `ONE, ONE_MINUS_SRC_ALPHA` (the `imgui_renderer` precedent, equal on colour to `soft_raster`'s
   straight blend); a scissor per command; no depth; the texel-encode flag `imgui.hlsl` uses for textures that sample
   as linear; `SDF_TEXT` coverage by the formula below,
   plus outline and shadow from the effect table; `COVERAGE_TEXT` as the vertex colour times the sampled R8 coverage,
   with a bilinear clamped sampler (at D53's 1:1 placement a sample lands on a texel centre and returns the texel); one
-  `writeBuffer` each for vertices and indices. The target size and material reach the shader as push constants, never
+  write of the vertices and one of the indices per list, every write before the view's first UI draw, so a view with
+  several lists writes several times. An `SDF_TEXT` command draws nothing until its page is ready, and an `IMAGE`
+  samples white until its image is. The target size and material reach the shader as push constants, never
   through the view constants, so the same pipeline draws a panel's UI outside any view without a view-constant write
   (13.6.6). `ui_pass` is counted in `MAX_PASSES_PER_VIEW`, as every pass of the view graph must be
-  (`main:engine/src/renderer/renderer.cpp:1647`; `main:engine/include/conjure/renderer/limits.h:46-55`).
+  (`main:engine/src/renderer/renderer.cpp:1647`; `main:engine/include/conjure/renderer/limits.h:46-55`); since U0 that
+  is 35, `ui_pass` included (amended 2026-12-15).
   Revision 8: `ui.hlsl` gains `ALPHA_TINT` (the vertex colour times the sampled alpha, for hard shadows of images,
   13.11) and a mask stage after every material: when the command has a mask, its `draw_mask` arrives in the push
   constants (52 bytes beside the target size and material, within the 128 bytes every backend guarantees) and the output
@@ -8000,7 +8056,8 @@ The decision, accepted by the owner (Q2: "Runtime swapchain is correct"):
   is today. From U7, `LAYER` samples a premultiplied texture times the vertex alpha, and `BACKDROP` samples the blurred
   copy and puts the tint over it (13.13). A view whose UI list has backdrops records `ui_pass` in segments, split at
   each backdrop: every backdrop adds two graph passes (`ui_backdrop` and the next segment), counted in
-  `MAX_PASSES_PER_VIEW` (27). The caret, the selection and the placeholder are style colours drawn through `ui_pass`
+  `MAX_PASSES_PER_VIEW` (four more for the two backdrops allowed: 35 at U0, 36 with U6's `ui_occlusion`, so 40 from
+  U7; amended 2026-12-15). The caret, the selection and the placeholder are style colours drawn through `ui_pass`
   like any other; popups add no colour path (revision 8; the HDR paper-white mapping covers them unchanged). Style
   colours, like every UI colour, are display-referred sRGB: when HDR output lands, the UI maps them through the UI
   paper-white level, the dependency the roadmap ruling of 2026-12-08 records; nothing in 15.1 changes for it, and lists
@@ -8031,12 +8088,14 @@ The decision, accepted by the owner (Q2: "Runtime swapchain is correct"):
 ### 13.4 Layering, views and split-screen
 
 Each `ui_draw_list` carries its viewport and target. The game context draws into the game view: the swapchain in the
-runtime, the Game panel's target in the editor, and in a headless or offscreen editor with no Game panel the view the
-screenshot service submits for the `game` camera at the GAME surface's size (6.5, 20.2). A PREVIEW context draws into
-its own target, which the designer shows with `kit::picture` (`docs/design/04b_editor_widget_kit.md:2022`). A preview
-target has no camera, and `ui_pass` runs only inside a camera view's graph after its blit
-(`main:engine/src/renderer/renderer.cpp:1736-1744`, tonemap then the blit branch), so the renderer gains a UI-only view kind: clear, then `ui_pass`, with
-no 3D, tonemap or blit (about 0.3k-0.5k lines with tests, U4b, estimate). Per-player contexts in split-screen are
+runtime, and in a headless runtime its off-screen target, `RGBA8_UNORM` like the swapchain it stands in for (13.3,
+LD17; amended 2026-12-15); the Game panel's target in the editor, and in a headless or offscreen editor with no Game
+panel the view the screenshot service submits for the `game` camera at the GAME surface's size (6.5, 20.2). A PREVIEW
+context draws into its own target, which the designer shows with `kit::picture`
+(`docs/design/04b_editor_widget_kit.md:2022`). A preview target has no camera, and `ui_pass` runs only inside a camera
+view's graph after its blit (`main:engine/src/renderer/renderer.cpp:1736-1744`, tonemap then the blit branch), so the
+renderer gains a UI-only view kind: clear, then `ui_pass`, with no 3D, tonemap or blit (about 0.3k-0.5k lines with
+tests, U4b, estimate). Per-player contexts in split-screen are
 lists with sub-rectangle viewports in one target. A PANEL context draws into its panel texture before every view and
 outside the view graphs, so in-world panels take no view slot (13.6.5, 13.6.6).
 
@@ -8061,7 +8120,10 @@ coverage of an R8 distance field), with the helpers `sdf_target_pixels_per_bake_
 A `raster_texture` carries a `raster_texture_format` (RGBA8 or R8) and its bytes as `pixels`. A command whose indices
 leave the list or name a vertex it does not hold, and an SDF command whose edge gain is not finite, is negative or is
 2^20 or more, is not drawn and counts in `raster_stats::rejectedCommands`; a texture that is missing or not in the
-material's format samples as opaque magenta and counts in `unknownTextures`. (amended 2026-12-11) UI goldens
+material's format samples as opaque magenta and counts in `unknownTextures`. (amended 2026-12-11) The GPU path
+refuses the same commands one by one: `ui_pass` skips a command whose index range leaves the list or names a vertex it
+does not hold, whose material it does not know, or whose SDF edge gain is out of that range, counts it in
+`render_stats::uiCommandsRefused` and draws the rest of the list (amended 2026-12-15). UI goldens
 convert `ui::draw_data` to a `raster_draw_list` directly, with no renderer. They follow the kit's golden policy
 (`docs/design/04b_editor_widget_kit.md:2252-2262`; `tests/editor/CMakeLists.txt:250-262`), not "exact on every CI
 run": layout, text layout and FreeType's SDF bake are no more portable across compilers than the kit's
@@ -8084,9 +8146,14 @@ SDF text (U0): the `soft_raster` core evaluates 13.3's SDF coverage formula with
 - It rounds coverage to the nearest 1/255 once, then multiplies it into the vertex alpha before its straight blend,
   which equals the GPU's premultiplied blend on colour (13.3).
 
-The CPU and GPU differ only in sub-texel filtering precision and texture-coordinate interpolation. They are expected to
-agree within 1/255 a channel where coverage is 0 or 1, and within 4/255 on edge pixels up to `pxPerBakePx` 4 (measured
-in U0, on the hand-built test font's SDF page). 08 D11's tolerance still gates.
+The CPU and GPU differ only in sub-texel filtering precision and texture-coordinate interpolation. They were expected to
+agree within 1/255 a channel where coverage is 0 or 1, and within 4/255 on edge pixels up to `pxPerBakePx` 4. Measured
+in U0 (`golden - ui_draw_list`, `tests/golden/test_golden_ui.cpp`) on WARP, on an SDF page the test bakes from the
+hand-built test font's outlines (64 x 32, 32 px to the em, a 6 px spread, in FreeType's encoding): 0/255 where
+coverage is 0 or 1 and 1/255 on edge pixels at `pxPerBakePx` 0.75, 1, 1.5, 2 and 4, and 1/255 over the whole picture,
+whose solid, translucent and 1:1 sRGB image commands are compared too. The case gates the 0-or-1 agreement per text
+quad (at most 1/255), and 08 D11's tolerance still gates the picture. Lavapipe's figures are still to be read: the case
+passed both gates there in the U0 check round's WSL leg, whose logs hold no figures (amended 2026-12-15).
 
 Coverage text (12.1): the `soft_raster` core samples R8 coverage times the colour. Its bilinear sampling at texel
 centres returns the texel exactly, so CPU and GPU coverage text are expected to agree within 1/255 on WARP and lavapipe
@@ -8852,7 +8919,8 @@ subtree as usual.
 
 - `UiSettings.BackdropBlur` is false (a game's Options can turn blur off on weak GPUs; 15.3);
 - the view already has `ui.effects.backdrops_per_view` backdrops this frame (default 2, at most 2: each backdrop adds
-  two graph passes, and `MAX_PASSES_PER_VIEW` grows by four, 27; 0 or 1 suits a weak GPU; a larger value is read as 2;
+  two graph passes, and `MAX_PASSES_PER_VIEW` grows by four, to 40 after U0's 35 and U6's `ui_occlusion` (amended
+  2026-12-15); 0 or 1 suits a weak GPU; a larger value is read as 2;
   `UI_BACKDROP_OVER_BUDGET`, WARN once per context);
 - the target cannot be a copy source: `rhi::swapchain::back_buffer_transfer_source()` is false for a swapchain target
   (`UI_BACKDROP_UNSUPPORTED`, INFO once). Render targets the renderer creates for the Game panel, previews, panels and
@@ -9310,14 +9378,22 @@ key names in KEYBOARD and POINTER modes. No platform choice is added (30).
 
 ### 14.8 The editor's Game view
 
-While PLAYING, `game_panel` sets the default game context's surface (the picture rectangle) and a window-to-surface
-transform every frame; the seam maps pointer events through it. This fixes the window-coordinate limit for the UI
-only; game C# mouse input stays window-relative until the viewport-relative mapping owed to the platform and
+While a game runs, PLAYING or PAUSED, `game_panel` sets the application's game UI surface every frame it draws
+(`application::set_game_ui_surface`, a PICTURE surface from `engine::make_game_ui_surface`; LD4 as amended): the
+picture's rectangle in window coordinates and the window-to-surface transform onto the pixels of the target the
+picture drew that frame, or of the size it would have when it drew none. The default GAME context lays out against
+it, and the seam maps pointer events through it. While the left button is down the target keeps its size and the
+picture is stretched (13.8, item 4), so the surface size stays frozen too. This fixes the window-coordinate limit for
+the UI only; game C# mouse input stays window-relative until the viewport-relative mapping owed to the platform and
 scripting layers lands (`main:docs/design/04_editor.md:872-876`; the `game_screen` comment says an override "must remap
 the input together with it", `origin/main:engine/include/conjure/engine/game_screen.h:14`). The first frame of a
-handoff is late; steady state is same-frame (4.1). Outside PLAYING the panel hands nothing over
+handoff is late; steady state is same-frame (4.1). Outside PLAYING the panel hands no person's input over
 (`main:engine/src/editor/ui/panels/game_panel.cpp:161-166`), so under editor PAUSED only protocol and test input reaches
-step 1 (4.5); when the panel is hidden or its picture has no area, the GAME surface is empty (6.5).
+step 1 (4.5), while the surface stays the picture and the game UI keeps drawing. The GAME surface is HIDDEN, empty
+(6.5), while no game runs (from Stop on), at once when the picture has no area, and one frame after the panel stops
+being drawn: `game_panel::update()` runs every frame, open or not, and sets HIDDEN when the panel was not drawn since
+the last update, so a closed panel counts as hidden. With no Game panel, in a runtime or a headless editor, the
+surface stays WINDOW, the game's whole picture (6.5; amended 2026-12-15).
 
 ### 14.9 Rejected
 
@@ -13806,7 +13882,7 @@ Evidence: `docs/design/08_testing.md:31,37`; `tests/support/engine/include/conju
 
 | Test | Proves | Where, wave |
 |---|---|---|
-| `every UI target is display-referred` | The runtime swapchain, Game panel, screenshot and preview targets are `RGBA8_UNORM`; the pass stream is tonemap, blit, `ui_pass` for runtime and editor configurations; an `RGBA8_SRGB` UI list is refused | Null device, pull requests, U0 (extends U0's exit tests) |
+| `every UI target is display-referred` | The runtime swapchain, the headless runtime's off-screen target, Game panel, screenshot and preview targets are `RGBA8_UNORM`; the pass stream is tonemap, blit, `ui_pass` for runtime and editor configurations; an `RGBA8_SRGB` UI list is refused | `tests/editor/test_ui_parity.cpp` (LD12), null device, pull requests, U0 (extends U0's exit tests). The runtime swapchain is checked by its format (`rhi_subsystem::swapchain_format()`) and the runtime configuration's pass stream through the headless runtime's off-screen target, the swapchain's stand-in (LD17); preview targets join in U4b (amended 2026-12-15) |
 | `editor and runtime configurations paint identical draw data` | One project state on `headless_engine` with an editor configuration and a runtime configuration gives byte-identical `ui::draw_data` | Pull requests, U1 |
 | `editor cache and exported pack hold identical UI payloads` | Every UI asset's payload hash in the pack equals the editor cache's | Pull requests, with the export test, U1 |
 | `preview and game contexts paint identical draw data` | One document, state, profile, size and clock value (`freezeClock` on both) in a PREVIEW and a GAME context | Pull requests, U4b |
@@ -14517,7 +14593,7 @@ group's row. Revision 5's renderer rows are U6's own pieces, counted in its figu
 | C# time scale: `time_set_scale` (pending until the next frame start), `Time.TimeScale` setter, `Time.UnscaledDeltaTime`, `engine_time::simulatedThisFrame`, Play/Stop restoring the configured scale | engine, scripting, bindings, `Conjure.Managed` | 0.55k | U0 | Game pause (FIT-05); Grid Sweeper's timer; the UI clock under STEP_ONCE (4.6, D37) |
 | UI capture flags: the frame-block byte, `UI.CapturesPointer`, `CapturesKeyboard`, `CapturesGamepad`, the seam tests of 21.2 | engine, scripting, `Conjure.Managed` | 0.2k | U0 | Level events never consumed (4.2, D34) |
 | Display-referred final targets: runtime swapchain `RGBA8_UNORM`; Game view, preview and screenshot-service targets `RGBA8_UNORM`; the `scene_view` colour-format argument (rev 2) | engine (`rhi_subsystem`), editor | 0.35k | U0 | Display-space blending (13.3; Q2 accepted); screenshots that show game UI; parity (13.8) |
-| UI draw path: `renderer::ui_draw_list`, `render_scene::uiLists`, `ui_pass`, `ui.hlsl`; a bounded scissor log in `null_device_stats` (kept like `markerNames`, `engine/include/conjure/rhi/null_device_stats.h:58-88`), which records only counters and marker names today (`docs/design/02_renderer.md:44`, R17) | renderer, rhi | 2.1k | U0 | Text and clipping in Distribution (FIT-01, FIT-02); a scissor per command checkable on the null device |
+| UI draw path: `renderer::ui_draw_list`, `render_scene::uiLists`, `ui_pass`, `ui.hlsl`. No scissor log in `null_device_stats` (LD18; amended 2026-12-15): AGENTS.md rule 12 lets nothing into `engine/` only to serve tests, so the null device still records only counters and marker names (`docs/design/02_renderer.md:44`, R17) | renderer | 2.1k | U0 | Text and clipping in Distribution (FIT-01, FIT-02); a scissor per command, shown on every pull request by `renderer::ui_command_scissor`'s unit tests and by one graphics-state change per drawn command (the null device's existing `graphicsStateChanges` counter), and on the GPU by the clipped command in the nightly comparison of `ui_pass` with `soft_raster` (21.4, 13.5) |
 | `soft_raster` ImGui-free core with an SDF mode | `tests/support/engine` | 1k | U0 | CI goldens in every tree |
 | The hand-built TrueType font moved into `conjure_test_support`, with outline glyphs and `kern` | `tests/support` | 0.3k | U0 | `conjure_text` unit tests in every tree (21.1) |
 | Input: the routing seam in `pump_events`; the Game panel's surface and transform | engine, editor | 0.8k | U0 | Step 1; in-editor play-testing (FIT-12) |
@@ -14591,7 +14667,7 @@ request and revision 8's answers and open questions moved the figures and what e
 
 | Wave | Scope | Size | Exit tests | Demo or fixture |
 |---|---|---|---|---|
-| **U0 Prerequisites** | Section 27's U0 rows: time scale (pending, restored at Play and Stop, `simulatedThisFrame`), UI capture flags, display-referred targets (the screenshot service's included, and the `scene_view` colour-format argument), the draw path with the null device's scissor log, `soft_raster` core, the hand-built test font in `conjure_test_support`, the routing seam (level events never consumed) and Game-panel mapping, module skeletons, the font check and OpenType reader moved into `conjure_text`, the 11 kit `ui::` names and 17 `text::` names, the first half of font pages and image metrics | 6.3k-7.9k | CLR time-scale tests (a set inside UPDATE leaves the frame's `engine_time` unchanged; the getter reads its write; Stop restores the scale); `ui_pass` null-backend tests (after the blit; a scissor per command, read from the scissor log; an `RGBA8_SRGB` target refused); with a runtime `engine_config`, the pass stream (`markerNames`) is tonemap, blit, `ui_pass`; the parity suite's first row (21.8); a hand-built `ui_draw_list` matching its `soft_raster` golden nightly on WARP; a nightly WARP golden showing the same scene through the `UNORM` swapchain and blit within D11's tolerance of the old `RGBA8_SRGB` path; the `soft_raster` core built and tested in a tree without ImGui; seam tests (ImGui-captured events never reach the UI, releases and level events never consumed, consumed events never reach `input`); Game-panel mapping test; kit tests and goldens green after the move; ABI hash and generator `--check` updated | None (every pause flow and Grid Sweeper's timer need the time scale) |
+| **U0 Prerequisites** | Section 27's U0 rows: time scale (pending, restored at Play and Stop, `simulatedThisFrame`), UI capture flags, display-referred targets (the screenshot service's included, and the `scene_view` colour-format argument), the draw path (no null-device scissor log, LD18), `soft_raster` core, the hand-built test font in `conjure_test_support`, the routing seam (level events never consumed) and Game-panel mapping, module skeletons, the font check and OpenType reader moved into `conjure_text`, the 11 kit `ui::` names and 17 `text::` names, the first half of font pages and image metrics | 6.3k-7.9k | CLR time-scale tests (a set inside UPDATE leaves the frame's `engine_time` unchanged; the getter reads its write; Stop restores the scale); `ui_pass` null-backend tests (after the blit; a scissor per command, shown by `ui_command_scissor`'s unit tests and one graphics-state change per drawn command in the null device's `graphicsStateChanges`; an `RGBA8_SRGB` target refused); with a runtime `engine_config`, the pass stream (`render_stats::passNames`) through the headless runtime's `RGBA8_UNORM` off-screen target is tonemap, blit, `ui_pass` (LD17); the parity suite's first row (21.8); a hand-built `ui_draw_list` matching the `soft_raster` picture of the same lists, drawn in the same case with no committed reference, nightly on WARP and lavapipe, its clipped command the GPU half of a scissor per command (LD18); every scene golden, now drawn through the headless runtime's `RGBA8_UNORM` target and the blit, within D11's tolerance of its reference from the old `RGBA8_SRGB` path (LD17); the `soft_raster` core built and tested in a tree without ImGui; seam tests (ImGui-captured events never reach the UI, releases and level events never consumed, consumed events never reach `input`); Game-panel mapping test; kit tests and goldens green after the move; ABI hash and generator `--check` updated (amended 2026-12-15) | None (every pause flow and Grid Sweeper's timer need the time scale) |
 | **U1 Thin end-to-end slice** (stages 1-3, minimally; `proposal_v0.2.md:494`) | `conjure_text`: the font document (`regular` face, render settings), cooked metrics with `kern` and GPOS kerning, the FreeType pin and wrapper in the runtime component `conjure_freetype` (its C interface with the engine's services, the component table and startup load, the identity check, the cook's component list, the export's copy, the notice fragment and its composition, `runtime_components` and the export notes; 12.1.15), the DYNAMIC pool for Latin (pool uploads, `COVERAGE_TEXT` in `ui.hlsl` and `soft_raster`), one-line measure; the default font (engine content folder and install in every tree, the read-only `engine` mount, `COOK_WHEN_REFERENCED`, `ui.default_font` with no implicit value (written by `ui.create`), the text-node table and the font-use analysis for documents without styles, `cook_settings::extendRoots`, `UI_NO_FONT` at export, the startup load of what the export wrote, the resolution order without the engine step, the tofu pinned fallback; 12.8). `conjure_ui`: one GAME context; slot_map instances; the store with staging (step-1 writes staged too), read-your-writes, publication with the dirty-instance list, equality, directions and origins; BOOL, INT, FLOAT, COLOUR, STRING, ASSET; panel, image, label and button (click); anchors-only layout; paint; hit list; minimal binding records (`fmt`, `ratio`, `select`) with the reverse index and dirty-binding bitset; an importer for a frozen subset of schema 1 (`kind: SCREEN` and the registry's `instances` key included). The minimum to present and to deliver: `UI.ShowScreen`, instant into the base screen slot (no transitions, no focus; about 0.3k lines), and the step-1 `route` with `emit` raising declared component events (about 0.5k lines). `ui_subsystem` with the three systems (step 4 as 4.1, 4.2, 4.7, 4.8); STARTUP creation ordered before scripting's first flush (17.3). `scripting.ui_dispatch`, the managed entry, `UiDispatcher`, `UiSubscription`; the `Conjure.Ui` split with its exceptions and SDK checks; the TSan leg's `text` and `ui` labels. About 20 `ui_*` entries. The generator for properties and events, `UiInstances.g.cs`, `GlobalUsings.g.cs`, the manifest; committed test facades; `ui.create`, `ui.get`, `ui.edit` (subset), `ui.generate`; `project.json`'s `ui` section and the registry (STARTUP) as a cook root. Capability-table baseline, link check, include rule | 19.16k-25.46k | Acceptance 3 (typed), 4 and 19, using exactly these pieces: `ShowScreen` presents the HUD, a button click's `route` `emit`s `PauseRequested`, a subscription's handler writes `Score` (the `null_script_host` fake, and real C# in a `dotnet` case), and the extracted `ui_draw_list` matches a reference store holding the new value, vertex for vertex, in the same frame, on `headless_engine` (4.1); the equality matrix with its step-1 rows; read-your-writes; acceptance 8's publication half; `world_hash` unchanged by UI activity; `ui_push - an idle frame evaluates nothing` (10.10); steady-frame allocation gate; element goldens at three surfaces (label `ui_visual`); metrics byte-equal across modes (the SDF and RASTER cases from U2); rasterised glyph hashes on every leg; pool placements equal at 0, 2 and 8 workers; parity rows 2 and 3 and two paths of row 5 (21.8); the export test of 21.4 ("Score 120" in DYNAMIC Inter from an exported pack with no font set on the label and `ui.default_font` naming Inter, and no loose engine files, on the Development leg and nightly in the Distribution tree); an export with a prebuilt SDK lacking `Conjure.Ui.dll` fails at the SDK check; the export test also asserts that the folder ships `conjure_freetype` and the FTL credit in `THIRD_PARTY_NOTICES.txt` and that the note names the label and `ui.default_font`; a default family no text uses is not cooked; a label with no font and an empty `ui.default_font` refuses the export with `UI_NO_FONT`; a cooked runtime whose listed component is missing stops at startup naming the file; a rasteriser library whose interface hash differs is refused; the component loads into a statically linked test executable, whose counters count its allocations; `conjure_text` includes no FreeType header and `conjure_shared` links no FreeType target; the `COMPONENT` notices probes; the export smoke boots the UI fixture in `conjure_runtime`; `scripting.ui_property_set_100k`; hosting tests resolve one `Conjure.Ui` | A `feature_test` UI probe; a Grid Sweeper-shaped HUD fixture |
 | **U2 Stages 1 and 2 complete** | All value kinds (ENUM, LOCALISED_TEXT, ID, ANCHOR storage, RECORD, LIST); exposed elements and the element write queue; `FindParam` over `IUiValue`, `FindListParam`, `FindElement`, `FindElements`, `FindWidget` with statuses, every finder exposed-only (`NOT_EXPOSED`, reachable `FindInstances`; 6.3), `UI.ActiveScreen`; facade `Status`; the WIDGET kind; widget inheritance (`extends`, `overrides`, `add` and `memberOverrides` in schema 1, chain import through side files, qualified ids, flattening, the contract chain in `ui_matches` and the finders, flattened facades with conversions and nested argument types, descendant regeneration, `ui.edit` on inherited targets with `force`, `ui.create {extends}`; 18.9); access levels (`members`, `memberOverrides`, `overridable`, the public hash and the access checks; 7.7, 18.9), `ui.edit` with access and the nesting rewrite; the reserved-name table over every generated identifier, named nodes included (6.8); registrations, `UI.Create` (a WIDGET refused), `Destroy`, `Register`; Span queries and `TryFrom`; contexts with players; schema 1 complete with the full layout model (per-axis placement, universal padding, the render transform with exact hit testing, containers, sizing, scale policies, safe area, clipping) and every form of 18.8 (profile, stack and script forms stored and refused until their wave); the canonical writer and migrations; `row_layout`'s arithmetic shared through `layout_axis.h`; text wrapping, ellipsis, shrink, fallback chains with the rules of 12.1.16, the cook's glyph scan with attribution through the chain and the `.glyphs.json` side files; font documents complete (faces, licence, origin, ranges, closure, fallback); RASTER and SDF (the SDF bake moved here from U1), prewarm with FreeType object lifetime (12.1.8), the pool's over-budget handling and the CJK stress, the export's font programs; the licence table with NOTICE files, the export inspector and `CONTENT_NOTICES.txt`; the export notes' referrers, the editor's export font set (fonts outside it draw the tofu family), `assets.always_include`, `UI_NO_FONT` in Problems and `ui.validate`, the engine font as global fallback (`ui.engine_font_fallback`) and the `includeAll` rule for engine fonts (12.8, 12.1.16); `font_file_importer`; the font library and `editor.font.*`; `font.*`, the asset browser's Create font asset item and the Add font dialog with its Render mode field; string tables with `{name}` and `{name, number}`; the full C# surface except functions, with generated `<Property>Changed` events; subscription lifetime and reload; status mapping; `ui.validate`, `ui.catalogue`, full `ui.edit`, `ui.registry.edit`; `--check` in CI, export closure and cross-check; the `world` block and `worldAnchor` with `offsetM` and `occlusion` stored in schema 1 and refused until their wave (18.8); `libraryPath` stored, validated, listed and edited (`set_library_path`), with its project warnings; the bindable STRETCH anchor end; contract names unique in a project; the empty text (18.8, 18.10, D82, D86) Revision 8 adds: the `popup`, `open`, `hover` and `text_input` forms and CONTEXT, stored and validated, and the glyph closure's filter sets with `UI_TEXT_INPUT_UNBOUNDED_FONT` (18.8, 12.1.13); the pointer forms stored and refused until their wave (`drag`, `raise`, `dragSource`, `dropTarget`, `paging`), the registry's `dragTypes`, the `split` container laid out at a fixed or bound ratio, and the bindable POINT anchor and STRETCH start (11.1, 11.2); DATETIME in the store, contracts, generator and `UiDateTime` (7.2), every list and date form stored and refused with `UI_NOT_YET_SUPPORTED` until its wave, and 18.8's RECORD, ENUM and LIST declaration rows; the style and option forms: entries by type and key, node `style` and `styleOverrides`, widget entries with `parts`, `border`, `richText`, `holdRepeat`, `showForInput`, the TWO_WAY bind object and `ui.default_style` (15.1, 18.8); `skew`, the opacity rule, and the `library` string table with its lookup (11.1, 12.6). | 26.62k-36.60k | Acceptance 2 (without functions), 3 (dynamic, one member of every kind), 5, 6, 7 (with `Status`) and 12 (with reload); the proposal's stage-2 condition: a small HUD (score, health bar, objective text) driven through typed and dynamic access with clear mismatch errors; placement tables and exact hit tests; `FindWidget` statuses; container goldens at three surfaces; text tests across the three modes; the mode-comparison sheet for the owner (13.5); byte-identical round trip; `ui.catalogue`'s JSON Schema accepts every form of 18.8; a string-table edit re-imports the font and the exported pack covers the new character; the export fails on a stale contract, on a document outside the closure, and on an undeclared or desktop-only font, and lists every font in `CONTENT_NOTICES.txt`; a DYNAMIC family ships its font programs while SDF and RASTER payloads hold none; an Apache-2.0 font's NOTICE text reaches `CONTENT_NOTICES.txt`; a font reloaded during prewarm keeps its faces until the join (TSan); CI catches a hand-edited `.g.cs` and an uncommitted test-facade change; the four `ui_lookup` cases (9.19); 18.9's model and runtime tests, a derived facade converting to its base, a base save regenerating descendants in one undo entry; an export whose families are SDF and RASTER, with `ui.default_font` naming one of them, ships no `conjure_freetype`, no FreeType notice and no Inter, and still draws its text; a DYNAMIC family reached only as a fallback ships FreeType; the engine-font closure cases (12.8), a UI project with no startup scene still cooking every asset among them; the fallback chain cases (12.1.16), editing a fallback's list included; every access diagnostic of 7.7; in Play, a font outside the export set draws the tofu family with one ERROR, and draws once `assets.always_include` names it; the engine fallback draws a character a RASTER primary lacks and ships Inter and FreeType; the stage-2 HUD's health bar is a panel whose fill follows `Health / MaximumHealth` through the anchor end; two documents with one contract name fail `ui.generate` Revision 8: every revision-8 form round-trips, and each refusal row fails with its code; a split lays out two panes at a bound ratio within its minimums; a handle's POINT anchor follows a member and lays out only the handle; a skewed button misses a click outside its slanted shape; a project override of `library.ok` wins. | Grid Sweeper-shaped fixture (mines and timer text) |
 | **U3 Stage 3: updates, layouts and input** | The full step-4 scheduler, reaction passes, limits and diagnostics; step-1 element events and UI actions reaching 4.3's element-event reactions; the value subset (10.2); functions with captured arguments, `UiCallId`, completion events; every v1 action; `counter` and `transition`; the UI clock; lifetime states and the four-layer presentation stack with the presentable kinds, input reach, openers, closing from the middle, `PopModal(expected)`, the Back debounce, focus restore, nested focus scopes, interruptions and `ui.explain_input`; the Back rule (`back` events, opt-in `closeOnBack`, `exit`); profiles (registry tree, override sets, composition, transitions, nested `UiProfiles.g.cs` with reserved segments and `UI_PROFILE_SHADOWED`, `UI.SetProfile` with `resetState`, `ui.profile.*`); `<Property>Changed` dispatch and `UiParam<T>.Changed`; button, toggle and slider with `value_changed` and `user_value_edited` and two-way bindings; the `ui.input` map, dead zone and repeat, CAPTURE and PASSIVE, spatial navigation, input mode, `glyph_set`; rich text and glyph tokens; coverage text effects, with RASTER's outline sets baked at import (12.1.7); style assets with tokens and state selectors; UI audio; PERSISTENT, SCENE and OWNER scopes with caps and the OWNER destroy observer; empty surfaces; `play.start` and `play.stop` in order, with the `startup` profile; soft-lock guards; runtime `ui.*` commands with `ui.call`, protocol input through the seam, `ui.screenshot`, and the on-demand semantic record; the change ring; overridable functions and `call_base` (18.9); type roles, profile overrides and visual states in the font-use analysis (12.8); from the review of revision 7, `emit` payloads with `args` and the `event.<field>` value form, and a `use` node as `defaultFocus` (9.2, 10.2, 14.5) Revision 8 adds: pointer capture with the drag threshold, axis arbitration and every cancel; VALUE drags (key steps, track paging, wheel steps); the split's divider drag; the bindable scroll position written back by every user scroll, with `UiScroller` and `UiSplit`; `ui.input.pointer`; `input.inject move`; `CAPTURED_BY` (14.13, 11.4); the change method and its cause rule (7.3); style entries, the default chain and the new precedence (15.1); fill and border (13.1); Rich text (12.3); Repeat while held (14.4); Show for input (14.7); their import refusals. | 26.13k-35.63k | Acceptance 2 (complete: UI functions with captured arguments, `UiCallId` and completion events), 8 (reaction half and the throwing-handler case), 9, 10, 11, 13 (with CANCEL on Pause restoring `TimeScale` to 1), 14 and 19 (complete); the demonstration (a `counter` replaces the score label, no C# change); Gameplay, Pause, Options and a confirmation with Back, the debounce and closing from the middle at `TimeScale = 0` on `headless_engine`, and under editor PAUSED (protocol input held, then delivered); the randomised stack test (24.3); `ui.explain_input` answers; a vehicle-shaped HUD switching `Full` and `Minimal` from C# with a transition; `ScoreChanged` once per published change; `UiParam.Changed` once per published change; the nested-constants compile test before and after a child is added; a RASTER label with an outline draws it from an exported pack with no `conjure_freetype`; the 18.1 HUD shown with `ShowScreen` leaves W and Space in the input snapshot; a loading screen animates and routes input while a REPLACE load is pending and survives it; `play.start` with `OnCreate` subscribing to every STARTUP entry logs no fault; minimise and restore; `input.inject` at `ui.locate`'s centre clicks the button and never reaches gameplay; `ui.screenshot` in Play shows the HUD; an agent drives the menus from a command file; navigation, dead-zone and repeat tables; soft-lock tests; animating-frame allocation gate; `ui.hud_idle` and `ui.hud_steady` budgets; a level restart: `UI.SetProfile(UiProfiles.Gameplay, resetState: true)` then fresh writes publish the fresh values, the HUD's run-time-hidden widgets are shown again, and a slide runs from the drawn state, while a write before the call publishes the default; a three-level `call_base` chain runs in order within one call Revision 8: a horizontal slider inside a vertical scroll view takes sideways drags and leaves vertical ones to the view; a released scroll drag stops where it is; a scroll view and a member follow each other both ways; 7.3's examples table passes as a test table. | Grid Sweeper and Barrage fixtures; the vehicle-shaped HUD; demos held as ruled (Q7a (a)) Revision 8: a scroll view with a bound position and a split. |

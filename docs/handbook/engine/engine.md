@@ -111,10 +111,14 @@ destructor (section 12).
 `application::run_frame()` first applies the module load, unload and reload requests queued since the last frame
 (`module_manager::apply_pending`), between frames, with the component registry held for redefinition; while the
 registry cannot be held (a reader is open on another thread) the requests wait for the next frame. It then calls
-`frame_loop::run_frame()`, which runs the frame sequence: `engine_time::begin_frame` (the first frame uses the fixed
+`frame_loop::run_frame()`, which runs the frame sequence: the pending time scale, when one was requested
+(`application::request_time_scale`), `engine_time::begin_frame` (the first frame uses the fixed
 delta, every later one the clock, the forced delta or the `step_frame(delta)` override, clamped to
-`maxFrameDeltaSeconds`), `frame_memory::reset`, the event pump with top-down layer dispatch and `input::end_frame`,
-the swapchain resize (`apply_pending_resize`, see [Swapchain resizes](#swapchain-resizes)), the main-thread queue,
+`maxFrameDeltaSeconds`), `frame_memory::reset`, the event pump (top-down layer dispatch, then the game UI's
+`ui_event_router` for every event the layers left, then `input::apply`; `input::end_frame` after the last event),
+the router's `settle_capture_flags`
+([The game UI's input seam](engine/guides/frame-layers-and-time.md#the-game-uis-input-seam)), the swapchain
+resize (`apply_pending_resize`, see [Swapchain resizes](#swapchain-resizes)), the main-thread queue,
 `subsystems.begin_frame` and `layers.on_frame_begin`, `FRAME_BEGIN`, the fixed loop (see
 [Time and the fixed step](#time-and-the-fixed-step)), `UPDATE`, `layers.on_update`, `LATE_UPDATE`, `TRANSFORM`,
 `SYNC`, `layers.on_imgui` / `on_imgui_end`, `EXTRACT` (only with a renderer), `render_frame` (skipped while the window
@@ -151,6 +155,16 @@ scale:
 
 So `fixedTime` keeps pace with `time`, to within one fixed step, while `RUNNING` and across a run of forced frames.
 `PAUSED` frames advance `time` and not `fixedTime`.
+
+A game's time scale is a request. `application::request_time_scale(scale)` (which the `time_set_scale` binding,
+and so C#'s `Time.TimeScale` setter, calls) stores the scale in `mPendingTimeScale`; frame step 1 of the next frame
+writes it into `engine_time::timeScale` before `begin_frame` reads it, so `engine_time` changes only between frames
+and `engine_config::time.timeScale` keeps the configured value. A negative or non-finite request fails with core
+`INVALID_ARGUMENT` and changes nothing. `restore_configured_time_scale()` requests the configured scale again; the
+editor's play.start calls it before the scripts' `OnCreate` and play.stop after their `OnDestroy`.
+`set_time_scale(scale)` still writes `engine_time::timeScale` and the configured scale at once, and leaves a pending
+request in place. `engine_time::simulatedThisFrame` is cleared by `begin_frame` and set at frame step 7 when the
+simulation branch runs (`RUNNING`, a `STEP_ONCE` frame or forced fixed steps), also at a scale of 0.
 
 #### Swapchain resizes
 
@@ -204,7 +218,7 @@ deferred to `layer_stack::apply_pending` like any other.
 | Adapter | Creates | Owns per frame |
 |---|---|---|
 | `platform_subsystem` | the window (`glfw` or `null`) and the `input` | the event pump, `skip_next_mouse_delta` after a cursor-mode change |
-| `rhi_subsystem` | the device (`AUTO` tries the platform default then the other compiled backend), the swapchain (not headless; `RGBA8_UNORM` for the editor, `RGBA8_SRGB` for the runtime: `swapchain_format`), the shader library | nothing per frame; the frame loop resizes the swapchain ([Swapchain resizes](#swapchain-resizes)) |
+| `rhi_subsystem` | the device (`AUTO` tries the platform default then the other compiled backend), the swapchain (not headless; `RGBA8_UNORM` for the editor and the runtime alike: `swapchain_format()`, which takes no argument), the shader library | nothing per frame; the frame loop resizes the swapchain ([Swapchain resizes](#swapchain-resizes)) |
 | `assets_subsystem` | importer registry, `asset_manager`, `asset_database` (development) or `pack_reader` (cooked), the file watcher and `hot_reload_controller` when `assets_settings::hotReload` is set (off in `headless_defaults()`: the watcher's stat pass allocates on a job thread) | `begin_frame` (manager begin + update + hot reload), `end_frame` |
 | `ecs_subsystem` | `component_registry`, `world`, `scheduler` | nothing per frame; the scheduler runs the phases |
 | `scene_subsystem` | `scene_manager`, the layer table from `project.json` | registers the four scene systems, loads the startup scene, `time.interpolatePhysics` -> `transform_system::set_interpolation_enabled` |

@@ -15,10 +15,10 @@ kind: module
 
 <!-- doc-content:purpose:start -->
 `conjure::bindings` (target `conjure_bindings`, alias `conjure::bindings`) is the module that fills the
-116 bindings-owned entries of the native scripting table (the groups `transform`, the hierarchy half of
-`entity`, `scene`, `prefab`, `physics`, `audio`, `input`, `asset`, `diagnostics`, `modules`, `camera`, `render`
-and `rendering`, after the bindings marker line of `native_api.inl`), wraps every slot in a counting thunk outside
-Distribution, routes structural requests made inside a DOD query scope into the runtime's command buffer 
+117 bindings-owned entries of the native scripting table (the groups `transform`, the hierarchy half of
+`entity`, `scene`, `prefab`, `physics`, `audio`, `input`, `asset`, `diagnostics`, `modules`, `camera`, `render`,
+`rendering` and `time`, after the bindings marker line of `native_api.inl`), wraps every slot in a counting thunk
+outside Distribution, routes structural requests made inside a DOD query scope into the runtime's command buffer 
 and ships the C# facades and `[NativeComponent]` mirrors of `managed/Conjure.Managed`. This chapter is for
 people adding an entry, a facade or a mirror.
 

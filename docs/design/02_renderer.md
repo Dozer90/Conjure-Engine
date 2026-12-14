@@ -31,7 +31,7 @@ rhi (wave 2): device / swapchain / shader_library over nvrhi backends null | d3d
 | R4 | **Double-buffered `render_scene` (AoS vectors) is the only ECS -> renderer bridge.** The renderer never touches the ECS. The engine module writes it; disjoint-range writes from jobs are supported through `allocate_meshes()`. | Clear ownership, trivially testable (tests build a `render_scene` by hand), and a render thread (area F) becomes a flip, not a redesign. |
 | R5 | **Render-thread ownership**: all NVRHI object creation, command recording and `render()` run on one thread (main thread in v1). Asset uploads are queued from any thread and flushed at the start of `render()`. Culling, sorting and instance-buffer filling are job-parallel over disjoint ranges. One command list per frame. | NVRHI permits concurrent recording of different command lists, but a single list in v1 removes ordering bugs; recording a few hundred draws is < 1 ms. Parallel recording is a v2 item. |
 | R6 | **All per-frame GPU data goes through `ICommandList::writeBuffer`** into persistent buffers (instances, lights, tile lists, sprites, debug lines) and volatile constant buffers for view/pass constants. No application-level ring buffers. | NVRHI's command-list upload manager recycles staging memory on fence completion and the copy executes in queue order before the frame's draws, so frame N's write cannot race frame N-1's reads. Removes an entire category of frames-in-flight bugs. |
-| R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The static shader permutation axes are `ALPHA_MASK` (forward PS, prepass PS, shadow VS/PS) and `ENCODE_SRGB` on the blit PS, which encodes the linear LDR sample for an `RGBA8_UNORM` target such as the editor's swapchain (as built 2026-11-17, code sweep F400 option B). Blend mode is pipeline state, not a shader permutation. Every permutation is enumerated in CMake and created at `renderer::create` ("fail at init, never mid-frame"); the C++ list of what is loaded is `shader_asset`'s table (R18). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
+| R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The static shader permutation axes are `ALPHA_MASK` (forward PS, prepass PS, shadow VS/PS) and `ENCODE_SRGB` on the blit PS, which encodes the linear LDR sample for an `RGBA8_UNORM` target such as every swapchain, the editor's and (since U0) the runtime's (as built 2026-11-17, code sweep F400 option B). Blend mode is pipeline state, not a shader permutation. Every permutation is enumerated in CMake and created at `renderer::create` ("fail at init, never mid-frame"); the C++ list of what is loaded is `shader_asset`'s table (R18). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
 | R8 | **Vertex layout: two streams.** Stream 0 = position `RGB32_FLOAT` (12 B). Stream 1 = normal `RGBA16_SNORM` (w = tangent sign), tangent `RGBA16_SNORM`, uv0 `RG32_FLOAT`, uv1 `RG16_FLOAT`, colour `RGBA8_UNORM` (32 B). Indices `R32_UINT`. | Shadow and depth-only passes bind stream 0 only (one third of the bandwidth of an interleaved layout) while keeping full-precision positions and UV0. Meshes without colours get white, without uv1 get zero, so no permutations. |
 | R9 | **Shadows**: directional = 4 stabilised cascades in a `D32_FLOAT` `Texture2DArray` (2048^2 per slice, tunable), practical split lambda 0.7, texel snapping; spot/point = one 4096^2 `D32_FLOAT` atlas with a quadtree tile allocator (1024 / 512 / 256 tiles), point lights take 6 tiles. Filter is **per light**: `HARD`, `PCF` (16-tap rotated Poisson), `PCSS`; `DEFAULT` resolves to `shadow_settings::defaultFilter` so the editor can flip all lights at once. | Two shadow SRVs for the whole scene; fixed budgets mean no in-frame allocation; per-light filter lets the sun use PCSS while cheap point lights stay hard. |
 | R10 | **SSAO = GTAO-style horizon search at half resolution** (2 slices x 4 steps), 4x4 interleaved rotation pattern, separable depth-aware 4-tap blur, bilateral upsample in the forward shader. The GTAO pass and the horizontal blur hold the unclamped visibility in `R16_FLOAT`; the vertical blur clamps the mean, applies the intensity and writes the `R8_UNORM` term the forward pass reads (as built 2026-12-09, 3.7). No temporal filter in v1. | Matches the brief; temporal filtering needs motion vectors and history, deferred to the TAA work item. A tilted unoccluded surface exceeds 1 in some rotations of the pattern and falls below it in others; only the mean over the 16 rotations is 1, so clamping each rotation before the blur would grey open surfaces. |
@@ -64,7 +64,7 @@ has a board ticket.
 | R23 | **No effect may require TAA.** MSAA and FXAA (on main), and later SMAA, always stay selectable, and every effect renders correctly with TAA off. | Developers and players who dislike temporal blur keep a working choice. |
 | R24 | **Materials control their own motion vectors.** When motion vectors and TAA arrive (roadmap Step 3), a material can switch off or scale the motion vectors of its own pixels. Screen-space effects such as bloom are unaffected, and objects moving in front of the material still write their own motion vectors. The work starts with a spike. | The owner's requirement: materials with their own motion, such as scrolling or animated surfaces, must not be smeared by temporal anti-aliasing. |
 | R25 | **Custom materials keep pipeline compiles out of recorded frames.** When custom materials arrive (roadmap Step 3), they come with a policy that creates their pipelines before any frame records them, and CI fails on a pipeline created while a frame records (roadmap Step 1's stutter guard). | Compile stutter is a common complaint about engines, and designing it out from the start is cheaper than retrofitting. |
-| R26 | **HDR display output depends on a paper-white mapping for UI.** The game UI module moves the runtime swapchain to `RGBA8_UNORM` (its prerequisite wave U0). HDR output, a wish-list item, must add a paper-white mapping so UI brightness stays right, and must not undo the UI's colour path. | Recorded so that the UI's colour path does not rule HDR out. |
+| R26 | **HDR display output depends on a paper-white mapping for UI.** The game UI module moves the runtime swapchain to `RGBA8_UNORM` (its prerequisite wave U0; as built 2026-12-15: `rhi_subsystem::swapchain_format()` is `RGBA8_UNORM` for the editor and the runtime, and so is a headless runtime's off-screen target, LD17). HDR output, a wish-list item, must add a paper-white mapping so UI brightness stays right, and must not undo the UI's colour path. | Recorded so that the UI's colour path does not rule HDR out. |
 
 ## 2. Data model
 
@@ -73,8 +73,9 @@ has a board ticket.
 `constexpr std::uint32_t` in `namespace conjure::renderer`: `MAX_VIEWS = 8`, `MAX_LIGHTS_PER_VIEW = 1024`,
 `MAX_LIGHTS_PER_TILE = 64`, `LIGHT_TILE_SIZE = 16`, `MAX_SHADOW_CASCADES = 4`,
 `MAX_SPRITES_PER_FRAME = 65536`, `MAX_DEBUG_VERTICES = 1 << 20`, `MAX_MATERIAL_SLOTS = 8`,
-`INVALID_INDEX = 0xFFFFFFFFu`, `MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 16`
-(CPU-only, not mirrored in `gpu_types.hlsli`; it sizes `render_stats::passNames`). The other values are
+`INVALID_INDEX = 0xFFFFFFFFu`, `MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 20`
+(35: the twenty single passes include the two MSAA resolves, `fxaa` and, since U0, `ui_pass`, 3.3; CPU-only, not
+mirrored in `gpu_types.hlsli`; it sizes `render_stats::passNames`). The other values are
 `#define`d in `gpu_types.hlsli` and compared by `test_gpu_types`.
 
 ### 2.2 GPU ids (`gpu_ids.h`)
@@ -297,7 +298,9 @@ the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
 2. `prepare`: resolve ids through `gpu_resource_cache`, write `gpu_instance` array (job-parallel
    fill of a CPU vector, one `writeBuffer`), build `gpu_light` array per view (clamp to
    `MAX_LIGHTS_PER_VIEW`, importance = `intensity * range^2 / distance^2`), allocate shadow atlas
-   tiles (3.4), compute cascades per view containing a directional shadow caster.
+   tiles (3.4), compute cascades per view containing a directional shadow caster, and give each of the scene's
+   game UI lists to the last prepared view that renders into its target (3.3 `ui_pass`; a list refused here is
+   counted, 6).
 3. For each view (max `MAX_VIEWS`): frustum-cull (3.2), build draw lists, build the graph (3.3),
    `compile()`, `execute()` into the frame command list.
 4. Editor builds: `imgui_renderer::render(drawData, swapchainFramebuffer)` with the `ImDrawData *` handed over
@@ -334,7 +337,8 @@ so casters behind the camera still cast. Layer masks are tested first.
 | `bloom_up[4..0]` | COMP | mip N+1, mip N | mip N | 3x3 tent, additive |
 | `tonemap` | GFX | `hdr`, `bloom_mip[0]`, `exposure_state` | `ldr` RGBA8_SRGB | operator by uniform; `NONE` = clamp; composites `render_view::background` by the HDR coverage and writes alpha 1 (an opaque image), or with `KEEP_COVERAGE_ALPHA` writes the coverage as alpha and composites nothing (as built, 3.8) |
 | `screen_sprites` | GFX | sprite vertices | `ldr` | pixel-space ortho, y down |
-| `blit` | GFX | `ldr` | swapchain or `render_target` colour | culled when `ldr` is the target texture itself |
+| `blit` | GFX | `ldr` | swapchain or `render_target` colour | culled when `ldr` is the target texture itself (an `RGBA8_SRGB` target); never for the swapchain or a headless runtime's off-screen target, both `RGBA8_UNORM` (the runtime's since U0), so a game's frame always blits (3.11, 7) |
+| `ui_pass` | GFX | the view's game UI lists (vertices, indices, glyph pages and textures) | the view's target colour (display-referred: `RGBA8_UNORM` or `BGRA8_UNORM`) | as built (U0, 19_ui_system.md 13.3): only in the last view of the frame into a list's target, and only when step 2 gave it lists, so a frame without UI keeps its pass stream; one vertex and one index write per list, then per command a scissor (`ui_command_scissor`) and one draw; no depth, premultiplied blend |
 
 A pure-2D scene (no meshes, no lights, no environment) allocates only `hdr`, `ldr` and the sprite
 buffer; everything else is culled. With `NO_POST_PROCESS`, `hdr` is still used (sprites may exceed
@@ -514,11 +518,13 @@ the viewport registered once follows every panel resize (sweep-2026-11-12 F385).
 Shutdown destroys everything in `ImGui::GetPlatformIO().Textures`. ImGuizmo needs nothing extra.
 
 As built (code sweep F400, decision B): the editor's swapchain is `RGBA8_UNORM`, so ImGui's display-referred
-vertex colours land as authored and blend in sRGB space. A draw whose resolved texture samples as linear values
-(`display_encoding.h` `texture_samples_linear`: an `*_SRGB` texture such as a render target's colour, decoded to
-linear by the sampler, or a float one such as an `RGBA16_FLOAT` target or an HDR texture) sets a flag in the push
-constants (now 32 bytes) and `imgui.hlsl` encodes the texel to sRGB; the font atlas and UNORM textures pass
-through, and on an sRGB target nothing is converted. An `RGBA8_UNORM` render target therefore holds display values:
+vertex colours land as authored and blend in sRGB space. Since U0 (19_ui_system.md 13.3) the runtime's swapchain and a
+headless runtime's off-screen target are `RGBA8_UNORM` too, so the game UI's colours land the same way. A draw whose
+resolved texture samples as linear values (`display_encoding.h` `texture_samples_linear`: an `*_SRGB` texture such
+as a render target's colour, decoded to linear by the sampler, or a float one such as an `RGBA16_FLOAT` target or an
+HDR texture) sets a flag in the push constants (now 32 bytes) and `imgui.hlsl` encodes the texel to sRGB; the font
+atlas and UNORM textures pass through, and on an sRGB target nothing is converted. An `RGBA8_UNORM` render target
+therefore holds display values:
 `read_back` and ImGui show it right, a sprite sampling it as linear colour would encode it twice, so a target meant
 for a sprite uses `RGBA8_SRGB` or a float format (`render_target_desc::colourFormat`). Everything else the renderer writes into an `RGBA8_UNORM` target goes through the `blit`
 pass's `ENCODE_SRGB=1` permutation (the tonemapper writes its `RGBA8_SRGB` LDR first), so the back buffer never
@@ -896,6 +902,7 @@ next compiled backend and finally `NULL_DEVICE` in headless mode.
 | `components.h` | `mesh_renderer_component`, `sprite_component`, `camera_component`, `light_component`, `environment_component`, `register_components()` |
 | `debug_draw.h` | `struct debug_vertex`, `class debug_draw_buffer`, `class debug_draw` (facade with timed entries) |
 | `sprite_batch.h` | `struct sprite_vertex`, `struct sprite_run`, `class sprite_batcher` |
+| `ui_draw_list.h` | as built (U0, 19_ui_system.md 13.1-13.3): `enum class ui_material`, `struct ui_vertex`, `struct ui_draw_command`, `struct ui_draw_list`, `UI_MAX_EDGE_GAIN`, `ui_target_is_display_referred`, `ui_command_scissor` (`render_scene::add_ui_list` / `ui_lists` fill and read the scene's lists) |
 | `imgui_renderer.h` | `class imgui_renderer` (`#if !CONJURE_DISTRIBUTION`; forward-declares `ImDrawData`) |
 
 ```cpp
@@ -933,6 +940,10 @@ namespace conjure::renderer {
     // instancesDrawn, instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, shadowTilesAllocated,
     // shadowTilesDropped, spritesDrawn, spritesDropped (R19), uploadsCompleted, fallbacksUsed,
     // transientTexturesLive, transientTexturesCreated;
+    // as built (U0, 19_ui_system.md 13.3): uiListsDrawn (lists ui_pass drew), uiListsRefused (6: a target that is
+    // not display-referred, no view into the target, 2^32 UI vertices or indices or more in one view, a UI pipeline
+    // or buffer the device refused), uiCommandsRefused (6); drawCalls counts every draw of the frame, the game UI's
+    // and ImGui's included, and trianglesDrawn includes the game UI's triangles (not ImGui's);
     // std::uint64_t uploadBytes;
     // core::small_vector<const char *, MAX_VIEWS * MAX_PASSES_PER_VIEW> passNames (executed, in order);
     // core::small_vector<pass_timing, 48> passTimings (name + GPU milliseconds, Development builds).
@@ -972,6 +983,15 @@ namespace conjure::renderer {
             [[nodiscard]] gpu_texture_id upload_texture(assets::asset_id id, const texture_asset &texture);
             [[nodiscard]] gpu_material_id upload_material(assets::asset_id id, const material_asset &material);
             [[nodiscard]] gpu_environment_id upload_environment(assets::asset_id id, const environment_asset &env);
+
+            /// <summary>As built (U0, 19_ui_system.md 13.2): a page of the game UI's glyphs, width x height bytes,
+            /// uploaded whole as an R8_UNORM texture with one mip (bilinear, clamped edges); an SDF_TEXT command
+            /// draws nothing until it is ready. Uploaded again under the same asset id it keeps the id: the same
+            /// size is rewritten in place, a new size replaces the texture. A size of 0, past
+            /// texture_asset::MAX_DIMENSION or not matching the bytes is refused with a WARN and an invalid id.
+            /// Any thread.</summary>
+            [[nodiscard]] gpu_texture_id upload_glyph_page(
+              const assets::asset_id &id, u32 width, u32 height, std::span<const std::byte> pixels);
             void release_mesh(gpu_mesh_id id);
             void release_texture(gpu_texture_id id);
             void release_material(gpu_material_id id);
@@ -1163,6 +1183,7 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | A view's camera is one `clip_from_view` would reject | Rendered with the camera clamped; `WARN` per view index until a view drawn at that index has a valid camera again (sweep-2026-11-12 F052; the per-index latch of R19). A view skipped for its target is not drawn, so it leaves the camera warning of its index as it was. |
 | `swapchain::acquire` refuses without device loss (`OUT_OF_DATE`, `PRESENT_FAILED`) | The frame is skipped: nothing is recorded or submitted (it takes no frames-in-flight slot and leaves the timer ring where it was), `viewsSkipped` is the scene's view count and `render()` succeeds. `OUT_OF_DATE` also sets `render_stats::swapchainOutOfDate`, which the engine answers with a resize in its next frame (`06_engine_loop.md` 6). `WARN` naming the frame and the error when it starts; the next acquire that succeeds arms it again (R19). A skipped frame looks at no other condition, so every other warning stays as it was. (Amended 2026-12-11, code sweep A6-1, L-port-1.) |
 | `swapchain::present` refuses without device loss | The frame was recorded and executed; `render()` succeeds. `OUT_OF_DATE` sets `render_stats::swapchainOutOfDate`, as at the acquire. `WARN` when it starts; the next present that succeeds arms it again (R19). A frame skipped at the acquire does not present and leaves this warning as it was. (Amended 2026-12-11, code sweep L-port-1.) |
+| A game UI list (`render_scene::add_ui_list`) whose target is not display-referred (`ui_target_is_display_referred`: not `RGBA8_UNORM` or `BGRA8_UNORM`), that no view of the frame renders into, or that would take one view past 2^32 UI vertices or indices; a UI pipeline or UI buffer the device refuses (as built, U0, 19_ui_system.md 13.3, 13.8) | The list is not drawn and counts in `render_stats::uiListsRefused` every frame; one `WARN` per condition when it starts, armed again by a frame without it (R19); the format warning names `renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED`, which is never returned. A command with an index range past its list, an index past the list's vertices, an unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused on its own and counted in `uiCommandsRefused` (the same latch rule), so the rest of the list draws; an `SDF_TEXT` command whose glyph page is not ready draws nothing. |
 | Shadow atlas exhausted | Least important lights render unshadowed; `shadowTilesDropped` counts them. |
 | Upload budget exceeded in a frame | Remaining uploads wait for the next frame; the asset keeps its fallback until then. |
 | Graph validation (read before write, write to an unknown resource, missing depth target for a depth-tested pass) | `CONJURE_ASSERT` in Debug; in Development/Distribution the pass is skipped and `ERROR` logged once. |
@@ -1178,7 +1199,11 @@ clamped and logged, so a bad scene never aborts a frame.
 
 - `renderer_desc::swapchain == nullptr`: no swapchain; every `render_view` must target a
   `render_target` (views targeting the swapchain are skipped with a `WARN`). With a real backend this
-  is the editor's `--headless --exec` screenshot path (`read_back`).
+  is the editor's `--headless --exec` screenshot path (`read_back`), and a headless runtime with an off-screen size
+  (`06_engine_loop.md` 2.3), whose cameras draw into its off-screen target. As built (U0, LD17): that target is
+  `RGBA8_UNORM` with depth, the swapchain's format, so the frame goes through the same tonemap and blit as on a
+  window and the game UI can draw into it; its read-back still holds sRGB-encoded bytes, because the blit encodes
+  them.
 - `graphics_backend::NULL_DEVICE`: `null_device` implements every `nvrhi::IDevice` method, storing
   descriptors and returning valid handles; `queryFeatureSupport` returns true for `ComputeQueue`,
   `CopyQueue`, `ConstantBufferRanges`, `DeferredCommandLists`, `VirtualResources` and

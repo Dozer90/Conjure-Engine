@@ -38,7 +38,7 @@ backends.
 | Page | Read it when you want to... |
 |---|---|
 | [Running the engine](running-the-engine.md) | build an `application` from a configuration or a command line, read `project.json`, understand the startup order, exit codes and the errors `initialise()` can return |
-| [The frame, layers and time](frame-layers-and-time.md) | hook into the frame with a `layer` or an `engine_subsystem`, read `engine_time` and `frame_stats`, use per-frame scratch memory, pause and step the simulation |
+| [The frame, layers and time](frame-layers-and-time.md) | hook into the frame with a `layer` or an `engine_subsystem`, route input to a game UI and tell it where the game's picture is, read `engine_time` and `frame_stats`, change the time scale, use per-frame scratch memory, pause and step the simulation |
 | [Export and diagnostics](export-and-diagnostics.md) | export a project into a standalone folder with `export_pipeline`, report self-checks through `check_registry` |
 
 ## Headers
@@ -54,6 +54,7 @@ backends.
 | `conjure/engine/engine_subsystem.h` | `engine_subsystem`, the adapter interface plugins and executables implement |
 | `conjure/engine/layer.h`, `conjure/engine/layer_stack.h` | `layer`, `layer_stack` |
 | `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`, `conjure/engine/debug_overlay_layer.h` | the three built-in layers |
+| `conjure/engine/ui_event_router.h` | `ui_event_router`, `ui_capture_flags`, `ui_may_consume()`, `game_ui_surface`, `game_ui_surface_mode`, `make_game_ui_surface()` |
 | `conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/engine_phase.h` | `engine_time`, `make_frame_info()`, `fixed_step_clock`, the phase helpers |
 | `conjure/engine/frame_stats.h`, `conjure/engine/frame_memory.h` | `frame_stats`, `frame_sample`, `frame_memory` |
 | `conjure/engine/game_screen.h` | `game_screen`, `game_screen_of()`, `monitor_ui_scale()` |

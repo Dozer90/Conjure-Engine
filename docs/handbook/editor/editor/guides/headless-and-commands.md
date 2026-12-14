@@ -416,6 +416,9 @@ script runtime in `EDIT` mode; `start()` snapshots the scene, freezes undo and r
 `step(fixedSteps, reply)` runs exactly `n` fixed steps and answers when they ran; `stop(mode)` restores the snapshot
 (guids preserved), remaps the selection and thaws undo, and with `play_stop_mode::APPLY_PINS` keeps the pinned
 values ([Play-mode persist](#play-mode-persist)). `state()`, `describe()`, `to_string(play_state)`.
+`start()` and `stop()` both call `application::restore_configured_time_scale()`, which asks for the configured time
+scale from the next frame on: `start()` before the scripts' `OnCreate`, so a scale they set there wins, and `stop()`
+after their `OnDestroy`, so a script's `Time.TimeScale` ends with the session.
 While the stack is frozen the dispatcher reports each recorded edit to the controller:
 `note_unrecorded_edit(touched)` for a scene edit (not recorded, discarded by the restore, warning
 `UNRECORDED_PLAY_EDIT` once per session; `touched_in_play(guid)` and `touched_entities()` answer the guids it named

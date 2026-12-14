@@ -77,6 +77,7 @@ so `index.json` exists before the renderer is used.
 | Components | `components.h` | `components.cpp` |
 | The frame | `renderer.h`, `render_target.h` | `renderer.cpp`, `renderer_impl.h`, `render_graph.*`, `transient_pool.*`, `framebuffer_cache.*`, `binding_layouts.*`, `pipeline_cache.*`, `shader_program_loader.*`, `frame_resources.*`, `timer_ring.*`, `warn_latch.h`, `gpu_types.*`, `culling.*`, `draw_list_builder.*`, `exposure_math.*`, `display_encoding.*`, `shadows/*`, `passes/*` |
 | ImGui | `imgui_renderer.h` | `imgui/imgui_renderer.cpp` |
+| Game UI | `ui_draw_list.h` (and `render_scene::uiLists`) | `ui_draw_list.cpp`, `passes/ui_pass.cpp` |
 
 Shaders live in `engine/shaders/` and are compiled by `conjure_add_shaders` (the permutation list in
 `engine/shaders/CMakeLists.txt`) into `<build>/bin/shaders/index.json`. The structs in `shared/gpu_types.hlsli` are
@@ -122,8 +123,10 @@ shader library, then one device shader per stage). No other renderer source name
 3. `render_view_graph`: one render graph per view, passes added only when they have work: `shadow_cascade_0..3`,
    `shadow_atlas`, `depth_prepass`, `light_cull`, `ssao_gtao`, `ssao_blur_h/v`, `forward_opaque`, `skybox`,
    `forward_blend`, `world_sprites`, `debug_draw`, `exposure_histogram`, `exposure_adapt`, `bloom_down_0..5`,
-   `bloom_up_4..0`, `tonemap`, `screen_sprites` and `blit` (only when the target is not `RGBA8_SRGB`; into an
-   `RGBA8_UNORM` target with the `ENCODE_SRGB=1` permutation, see [Display encoding](#display-encoding)). The graph
+   `bloom_up_4..0`, `tonemap`, `screen_sprites`, `blit` (only when the target is not `RGBA8_SRGB`; into an
+   `RGBA8_UNORM` target with the `ENCODE_SRGB=1` permutation, see [Display encoding](#display-encoding)) and
+   `ui_pass` (only in the last view into the target of a game UI list, after its blit; see
+   [The game UI's draw path](renderer/guides/rendering-a-frame.md#the-game-uis-draw-path)). The graph
    validates (a read before write asserts in Debug, logs an ERROR and skips the pass), culls backwards, computes
    lifetimes and takes its transients from the pool (no aliasing, NVRHI automatic barriers).
 4. ImGui into the swapchain (editor builds), after every view, so the panels cover the views of the back buffer.
@@ -220,9 +223,12 @@ wrong path.
 
 `display_encoding.h` holds the encoding decisions as pure functions, so they are tested without a GPU. A colour
 target stores linear values (the float formats), linear values the hardware encodes on write (the `*_SRGB`
-formats) or display values the hardware leaves alone (`RGBA8_UNORM`, the editor's swapchain, which the engine's
-`rhi_subsystem` picks so ImGui's display-referred colours blend in sRGB space). `shader_encodes_srgb(format)` names
-the last kind, and everything that writes linear values into such a target encodes in the shader:
+formats) or display values the hardware leaves alone (`RGBA8_UNORM`: every swapchain the engine's `rhi_subsystem`
+creates, the editor's and the runtime's alike, and the headless runtime's off-screen target, which stands in for the
+swapchain; the format is picked so ImGui's and the game UI's display-referred colours blend in sRGB space).
+`shader_encodes_srgb(format)` names the last kind (the same formats as `ui_target_is_display_referred`, so the blit,
+ImGui and `ui_pass` never disagree about a target), and everything that writes linear values into such a target
+encodes in the shader:
 
 - The view's final image. The LDR image (`pass_shared::ldr_output`, written by `tonemap`, or by `fxaa` when the
   view filters) is the target itself only when the target is `RGBA8_SRGB` (`ldrIsTarget`); for every other format
@@ -419,8 +425,11 @@ against the renderer's own face matrices; a step PCSS still shows past a cube-fa
 
 `renderer::create` fails at start-up with `SHADER_NOT_FOUND` (naming the shader key), `PIPELINE_CREATION_FAILED`
 or `RESOURCE_CREATION_FAILED` (also when the device refuses one of the event queries that bound the frames in
-flight), and with `DEVICE_LOST` on a lost device; nothing is created mid-frame except a blit pipeline the first time
-a new target format appears (outside frames). A program is validated whole before any of its shaders is created, so a
+flight), and with `DEVICE_LOST` on a lost device. `create` builds the blit pipeline of the swapchain's format, and
+its UI pipeline when that format is display-referred; `create_render_target` does the same for a new target format
+(outside frames). `ui_pass` grows its vertex and
+index buffers inside a frame to hold a view's UI; a buffer the device refuses refuses that view's UI lists, which
+the warnings below count and log. A program is validated whole before any of its shaders is created, so a
 stage missing from `index.json` stops creation at the program that needs it; a blob file the index lists but the
 directory lacks is found when that stage is loaded, with the same code. `render` fails only with
 `rhi_error::DEVICE_LOST`: on a device already lost, from the acquire, from the wait for a free frame, from the
@@ -446,13 +455,19 @@ starts, not again while it lasts, and is armed again once a frame has seen the c
 | clamped camera | `invalidCameraWarning`, per view index | every view that is drawn | none |
 | acquire refused, device not lost | `acquireFailureWarning` | every frame of a renderer with a swapchain, until the device is lost | `viewsSkipped` (all views) |
 | present refused, device not lost | `presentFailureWarning` | every frame that reaches the present | none |
+| a game UI list into a target that is not display-referred (the WARN names `UI_TARGET_NOT_DISPLAY_REFERRED` and the first such format) | `uiTargetFormatWarning` | every frame not skipped at the acquire, after the views are prepared (`prepare_ui_lists`) | `uiListsRefused` |
+| a game UI list into a target no view of the frame renders into | `uiWithoutViewWarning` | the same | `uiListsRefused` |
+| game UI lists that would take one view past 2^32 UI vertices or indices | `uiOversizedListWarning` | the same | `uiListsRefused` |
+| the device refused a view's UI pipeline or `ui_pass`'s buffers | `uiDeviceRefusalWarning` | every frame not skipped at the acquire, after every view's graph | `uiListsRefused` |
+| refused UI commands: an index range past the list, an index past its vertices, an unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more | `uiCommandWarning` | the same | `uiCommandsRefused` |
 
 A latch learns only from a frame that looks: a frame skipped at the acquire touches no other latch, a frame
 without views leaves the light and per-view latches alone, and a view index the scene does not have keeps its
 state. Three warnings are not latched and are never armed again: a view of the swapchain on a headless renderer
 (once per renderer, also when the scene stops and later resumes doing so), a stale gpu id (once per id, for the
 first 1024 ids) and the timer ring's refused query (once per ring). Debug vertices and shadow tiles over their
-budget are counted without a WARN. The rule is about WARNs: the render graph still logs an ERROR for each of its
+budget are counted without a WARN, and a UI list with no command or no index is skipped without a count or a WARN,
+because it can draw nothing. The rule is about WARNs: the render graph still logs an ERROR for each of its
 first 8 skipped passes, and the transient pool an ERROR for every texture or buffer the device refuses. A new
 frame-path warning takes a latch in `renderer_state`; do not compare counts. The two swapchain latches are tested
 headless: `null_fault::ACQUIRE_OUT_OF_DATE` and `null_fault::PRESENT_FAILED` make the null swapchain refuse one
@@ -512,9 +527,9 @@ events. `model_asset -> prefab` is the engine's job over
 `draw_list_builder`, `cascade_builder`, `shadow_atlas_allocator`, `render_graph`, `transient_pool`,
 `gpu_types`, `tonemap_reference`, `gtao_reference`, `shadow_lookup_reference`, `exposure_math`, `pipeline_cache`,
 `gpu_resource_cache`, `warn_latch`, `display_encoding`, `renderer_null_frame`, `renderer_failures`,
-`renderer_gpu`). Everything runs on the null device; the `[gpu]` cases use WARP and skip without
-`precondition::SOFTWARE_GPU_ADAPTER`, except the cases that name the software Vulkan adapter. Those draw on the
-CPU Vulkan driver (lavapipe) with the validation layer on and skip without
+`renderer_gpu`, `ui_pass`, `ui_coverage_reference`). Everything runs on the null device; the `[gpu]` cases use
+WARP and skip without `precondition::SOFTWARE_GPU_ADAPTER`, except the cases that name the software Vulkan
+adapter. Those draw on the CPU Vulkan driver (lavapipe) with the validation layer on and skip without
 `precondition::SOFTWARE_VULKAN_ADAPTER` (`make_software_vulkan_renderer`). They are compiled only where the Vulkan
 backend is (`CONJURE_RHI_VULKAN`), so a tree without it, such as the default Windows one, does not list them.
 

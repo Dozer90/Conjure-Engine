@@ -6,15 +6,16 @@
 |---|---|
 | Name | The frame, layers and time |
 | Module | Engine |
-| `#include` | `conjure/engine/debug_overlay_layer.h`, `conjure/engine/engine_phase.h`, `conjure/engine/engine_subsystem.h`, `conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/frame_memory.h`, `conjure/engine/frame_stats.h`, `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`, `conjure/engine/layer.h`, `conjure/engine/layer_stack.h` |
+| `#include` | `conjure/engine/debug_overlay_layer.h`, `conjure/engine/engine_phase.h`, `conjure/engine/engine_subsystem.h`, `conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/frame_memory.h`, `conjure/engine/frame_stats.h`, `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`, `conjure/engine/layer.h`, `conjure/engine/layer_stack.h`, `conjure/engine/ui_event_router.h` |
 | Overview | [Engine](../../engine.md) |
 
 <!-- doc-content:purpose:start -->
 What happens inside one `step_frame()` and how your code takes part: layers (`conjure/engine/layer.h`,
 `conjure/engine/layer_stack.h`, `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`,
-`conjure/engine/debug_overlay_layer.h`), subsystems (`conjure/engine/engine_subsystem.h`), time
-(`conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/engine_phase.h`) and the
-per-frame statistics and scratch memory (`conjure/engine/frame_stats.h`, `conjure/engine/frame_memory.h`).
+`conjure/engine/debug_overlay_layer.h`), the game UI's input seam and surface (`conjure/engine/ui_event_router.h`),
+subsystems (`conjure/engine/engine_subsystem.h`), time (`conjure/engine/engine_time.h`,
+`conjure/engine/fixed_step_clock.h`, `conjure/engine/engine_phase.h`) and the per-frame statistics and scratch
+memory (`conjure/engine/frame_stats.h`, `conjure/engine/frame_memory.h`).
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -36,6 +37,10 @@ Usage and complete examples are described in the reference sections below.
 | Allocate scratch memory that dies at the next frame | `context.frameMemory->allocate_span<T>(count)` |
 | Quit when the window closes | nothing: the engine quits with `exit_code::OK` unless a layer keeps the window open |
 | Ask the player before the window closes (unsaved work) | override `layer::on_close_request` and return `true` |
+| Let a game UI take presses before gameplay sees them | derive from `ui_event_router`, install it with `application::set_ui_event_router(&router)` ([The game UI's input seam](#the-game-uis-input-seam)) |
+| Know whether the game UI holds the pointer, keyboard or gamepad this frame | `application::ui_capture()` (`ui_capture_flags`) |
+| Tell the game UI where the game's picture is | `application::set_game_ui_surface(make_game_ui_surface(rect, pixels))`; `game_ui_surface::hidden()` for none |
+| Pause or slow a game's world from the next frame | `application::request_time_scale(scale)`; `restore_configured_time_scale()` to return ([Changing the time scale](#changing-the-time-scale)) |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -53,8 +58,9 @@ in the next, never in the same one.
 
 ```
 (before the frame opens: the queued module load, unload and reload requests)
-begin_frame (engine_time) -> frame_memory.reset -> pump events (a close: layers.on_close_request), layers.on_event,
-   input.end_frame -> the swapchain resize, when one is due
+the pending time scale -> begin_frame (engine_time) -> frame_memory.reset
+-> pump events (a close: layers.on_close_request), layers.on_event, ui_event_router.route_event, input.apply,
+   input.end_frame -> ui_event_router.settle_capture_flags -> the swapchain resize, when one is due
 -> main-thread queue -> subsystems.begin_frame, layers.on_frame_begin
 -> FRAME_BEGIN
 -> [FIXED_UPDATE, PHYSICS_STEP, FIXED_END] x fixed steps this frame   (skipped while PAUSED, unless step_fixed)
@@ -188,6 +194,115 @@ change): no resize event comes, and every later acquire would fail. Nothing is q
 minimised (0 x 0) or while another resize is already queued, and a failure of that resize counts towards the same
 two-failure quit. [Swapchain resizes](../../engine.md#swapchain-resizes) has the full rules.
 
+## The game UI's input seam
+
+A game UI gets the player's input before gameplay does through one seam in the event pump. A `ui_event_router`
+(`conjure/engine/ui_event_router.h`) installed on the application is offered every event the layers did not
+consume, in arrival order, before `input::apply`. It sits below every layer, whatever the push order, so in the
+editor ImGui decides first. Without a router, input behaves exactly as if the seam were not there.
+
+```cpp
+#include "conjure/engine/application.h"
+#include "conjure/engine/ui_event_router.h"
+
+using namespace conjure;
+
+// A HUD that takes the clicks over its button. The application never owns it.
+class hud_router final : public engine::ui_event_router {
+    public:
+        bool overButton = false;
+
+    public:
+        [[nodiscard]] bool route_event(const platform::event &event) override {
+            return overButton && platform::event_as<platform::mouse_button_event>(event) != nullptr;
+        }
+
+        [[nodiscard]] engine::ui_capture_flags settle_capture_flags() override {
+            return overButton ? engine::ui_capture_flags::POINTER : engine::ui_capture_flags::NONE;
+        }
+};
+
+void attach_hud(engine::application &app, hud_router &router) {
+    app.set_ui_event_router(&router);                       // main thread; the next pump offers it events
+}
+
+// Before 'router' is destroyed.
+void detach_hud(engine::application &app, hud_router &router) {
+    if (app.current_ui_event_router() == &router) {         // leave a router installed after this one alone
+        app.set_ui_event_router(nullptr);
+    }
+}
+```
+
+### Installing and removing a router
+
+- `application::set_ui_event_router(&router)` installs it, on the main thread, before `initialise()` or at any time
+  after. There is one router at a time; a second call replaces the first.
+- The application does not own the router. Whoever installs it removes it with `set_ui_event_router(nullptr)`
+  before destroying it. `current_ui_event_router()` returns the router installed now, so whoever installed a router
+  removes only that one and never one that a later installer put in its place.
+- Removing the router sets `ui_capture()` to `NONE` at once. `shutdown()` removes the router and clears the flags
+  too, so the application never calls a router after it shuts down.
+- A router may remove itself from inside its own `route_event`. It sees no later event; the rest of the pump's
+  events reach the input state, and that frame's flags stay `NONE`.
+
+### What a router may consume
+
+`route_event` returns `true` to consume an event, but the pump, not the router, decides what may be consumed
+(`ui_may_consume(event)`):
+
+| Event | A `true` answer |
+|---|---|
+| key presses and repeats, text, mouse button presses, scroll, gamepad button presses | consumes it: the input state never sees it |
+| key, mouse button and gamepad button releases; `mouse_move`, `gamepad_axis` and `cursor_enter`; gamepad connections; every window event | is ignored: the event still reaches the input state |
+
+So no key or button stays down after the UI took its press, and no cursor position or stick level freezes. The
+router is still offered those events, so it can follow the pointer and the releases.
+
+### The capture flags
+
+After the frame's last pumped event, and also on a frame that pumped none, the frame loop calls the router's
+`settle_capture_flags()` once. Its answer is this frame's `application::ui_capture()`, which gameplay reads to skip
+input meant for the UI:
+
+| Flag | The game UI holds... |
+|---|---|
+| `POINTER` | the pointer: it is over an interactive element, under a blocking modal or held by a drag the UI started |
+| `KEYBOARD` | the keyboard: a document that captures navigation, a text field or a trapped popup has focus |
+| `GAMEPAD` | the gamepad, for the same reasons as the keyboard |
+
+A router routes the events it queued itself (protocol or replay input) inside `settle_capture_flags`, so they
+follow the pumped events. The flags are `NONE` without a router, before the first frame and after `shutdown()`. The
+engine's scripting subsystem copies them into the frame block, where C# reads them as `UI.CapturesPointer`,
+`UI.CapturesKeyboard` and `UI.CapturesGamepad`.
+
+> [!WARNING]
+> A router that removes or replaces itself inside `settle_capture_flags` leaves that frame's flags `NONE`: what it
+> answered no longer describes the input of the router now installed.
+
+### The game UI surface
+
+The application also holds the `game_ui_surface`: where the game's picture is, which a game UI lays out against
+and maps pointer events into. `set_game_ui_surface(surface)` sets it on the main thread and
+`current_game_ui_surface()` reads it.
+
+| `game_ui_surface_mode` | Who sets it | The surface |
+|---|---|---|
+| `WINDOW`, the default | nobody: a runtime never sets it, and a headless editor has no Game panel | the game's whole picture: the window's framebuffer, or a headless runtime's off-screen target. Its size and scale come from that picture: the rectangle and size stay unset and the transform is the identity |
+| `PICTURE` | the editor's Game panel, every frame it draws while a game runs, playing or paused | the picture's rectangle in window coordinates (`windowRect`), the pixel size of its target (`surfaceSize`) and the map between the two |
+| `HIDDEN` | the editor's Game panel, while it is hidden or closed, has no area, or no game runs | empty (`is_empty()`): a game UI keeps its last layout and ignores pointer events |
+
+`make_game_ui_surface(windowRect, surfacePixels)` builds a `PICTURE` surface. Pointer events carry window
+coordinates; `to_surface(windowPoint)` turns one into surface pixels with the surface's 2 x 3 affine transform
+(`xAxis`, `yAxis`, `offset`), which maps `windowRect.min` to (0, 0) and `windowRect.max` to `surfacePixels`. A
+picture at (100, 50) drawn 400 x 300 in the window from a 600 x 450 target is at 150 %, so the window point
+(300, 200) is the surface pixel (300, 225). A rectangle or a size with no area, or one that is not finite, gives a
+`HIDDEN` surface instead. `shutdown()` restores `WINDOW`.
+
+> [!TIP]
+> A default `game_ui_surface` is `WINDOW`, the whole picture, not an empty surface. A host that shows no picture
+> sets `game_ui_surface::hidden()`.
+
 ## Subsystems
 
 `engine_subsystem` is the adapter interface the engine uses for its own modules and offers to plugins and
@@ -203,9 +318,12 @@ first user (C++ guide: [Scripting from C#](../../bindings/guides/index.md)).
 `engine_time` is written once per frame and read everywhere: `time` and `unscaledTime` (seconds since the first
 frame), `deltaTime` and `unscaledDeltaTime` (clamped to `maxFrameDeltaSeconds`), `fixedDeltaTime`, `fixedTime`,
 `timeScale`, `interpolationAlpha` (where the frame sits between the last two fixed steps, valid from UPDATE on),
-`frameIndex`, `fixedStepIndex`, `fixedStepsThisFrame`, `inFixedStep` and `droppedFixedTime` (the spiral-of-death
-guard fired). The first frame of an application uses the fixed delta whatever the clock says, so every run starts
-the same way. `make_frame_info(time)` builds the `ecs::frame_info` a system sees.
+`frameIndex`, `fixedStepIndex`, `fixedStepsThisFrame`, `inFixedStep`, `droppedFixedTime` (the spiral-of-death
+guard fired) and `simulatedThisFrame`. That last one says the frame ran the simulation branch (`RUNNING`, a
+`STEP_ONCE` frame or a `step_fixed` frame), not that time moved: it is true at a time scale of 0 too, false while
+`PAUSED`, and set only after `FRAME_BEGIN`, when that branch starts (`begin_frame` clears it). The first frame
+of an application uses the fixed delta whatever the clock says, so every run starts the same way.
+`make_frame_info(time)` builds the `ecs::frame_info` a system sees.
 
 The time scale is applied once, to the frame delta. The scaled delta advances `time` and decides how many fixed
 steps the frame runs; each step then adds the unscaled `fixedDeltaTime` to `fixedTime` (`advance_fixed_step`). At a
@@ -220,6 +338,45 @@ therefore advance together only while fixed steps run, and never exactly:
 
 Use `fixedTime` for simulation timing and do not expect it to equal `time`;
 [Time and the fixed step](../../engine.md#time-and-the-fixed-step) has the exact rules.
+
+### Changing the time scale
+
+A game changes its time scale with a request. `application::request_time_scale(scale)` asks for `scale` from the
+next frame on: the frame loop applies it in that frame's first step, before `begin_frame` reads the scale.
+
+- The frame that asked keeps the scale it started with, so `engine_time` changes only between frames.
+- The last request before a frame starts wins.
+- The configured scale (`engine_config::time.timeScale`) is left alone.
+- A negative or non-finite scale fails with core `INVALID_ARGUMENT` and changes nothing; an earlier valid request
+  still stands.
+- A scale of 0 is a pause: `deltaTime` is 0 and no fixed step runs while `unscaledDeltaTime` moves, and UPDATE
+  still runs.
+
+`restore_configured_time_scale()` requests the configured scale again, replacing any pending request. The editor's
+Play calls it before the scripts' `OnCreate` and Stop after their `OnDestroy`, so a game's scale never outlives its
+play session. C#'s `Time.TimeScale` setter goes through `request_time_scale`.
+
+`set_time_scale(scale)` is the other path, for tools and hosts. It writes `engine_time::timeScale` and the
+configured scale at once (the frame's delta follows from the next frame), stores a negative or non-finite scale as
+0, and leaves a pending request in place, which the next frame still applies.
+
+```cpp
+#include "conjure/engine/application.h"
+
+using namespace conjure;
+
+// A pause menu: the world stops from the next frame on, and resumes at the project's scale.
+core::result<void> set_paused(engine::application &app, bool paused) {
+    if (paused) {
+        return app.request_time_scale(0.0f);
+    }
+    app.restore_configured_time_scale();
+    return core::result<void>::success();
+}
+```
+
+> [!WARNING]
+> `request_time_scale` and `restore_configured_time_scale` belong to the main thread.
 
 `fixed_step_clock` is the accumulator behind the fixed loop: `advance(scaledDelta)` returns how many steps to
 run and the new alpha, caps the steps at `maxStepsPerFrame` (dropping the remainder and flagging it),
@@ -266,6 +423,12 @@ frame. Jobs of the scheduler may allocate from it; an overflow falls back to the
 | `bool is_fixed_phase(system_phase)` / `std::string_view to_string(system_phase)` | phase helpers |
 | `const frame_sample &frame_stats::latest()` / `span<const frame_sample> history()` | profiling |
 | `void *frame_memory::allocate(usize, usize)` / `span<T> allocate_span<T>(usize)` / `T *construct<T>(...)` | scratch memory |
+| `class ui_event_router { route_event, settle_capture_flags }` | the game UI's side of the event pump |
+| `void application::set_ui_event_router(ui_event_router *)` / `ui_event_router *current_ui_event_router() const` | install (`nullptr` removes) and read the router; not owned; main thread |
+| `ui_capture_flags application::ui_capture() const` / `bool ui_may_consume(const platform::event &)` | this frame's settled capture flags; which events a router may consume |
+| `void application::set_game_ui_surface(const game_ui_surface &)` / `const game_ui_surface &current_game_ui_surface() const` | where the game's picture is; main thread |
+| `game_ui_surface make_game_ui_surface(math::rect windowRect, math::vec2 surfacePixels)` / `game_ui_surface::hidden()` / `to_surface(math::vec2)` / `is_empty()` | build a `PICTURE` or `HIDDEN` surface, map a window point into surface pixels |
+| `result<void> application::request_time_scale(f32)` / `void restore_configured_time_scale()` | the time scale from the next frame on; main thread |
 <!-- doc-content:functions:end -->
 
 ------------------------------------------

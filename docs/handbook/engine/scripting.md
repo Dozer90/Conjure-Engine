@@ -81,20 +81,20 @@ depend on the SDK.
 | `scripting.h`, `scripting_error.h`, `log_category.h`, `native_api.inl` | umbrella, `script_error` and `status_of`, `LOG_SCRIPTING`, the X-macro table (an input of `native_api.h`, not a header that compiles alone) | not user-facing |
 
 Private: `hostfxr_api.h` (the only file that includes `nethost.h`, `hostfxr.h` and `coreclr_delegates.h`),
-`hostfxr_runtime.{h,cpp}` (the process-wide CLR), `native_api_core.cpp` (the 20 core entries: log, class
+`hostfxr_runtime.{h,cpp}` (the process-wide CLR), `native_api_core.cpp` (the 21 core entries: log, class
 registration, faults, entities, components, queries), and one `.cpp` per public header.
 
 ### The two tables and the handshake
 
 `conjure_native_api` is filled by the engine (the core entries by `fill_core_native_entries` inside
-`script_runtime::initialise`, the thirteen bindings groups by the `scripting_bindings_subsystem` before it);
+`script_runtime::initialise`, the fourteen bindings groups by the `scripting_bindings_subsystem` before it);
 `conjure_managed_api` is filled by `Conjure.Bootstrap.Initialize`. Right after the core fill, `initialise` runs
 `script_runtime::on_core_entries_filled` over the complete table, before it validates the table, before the
 handshake and before any game assembly loads; the bindings bind it to their counting wrap. It runs once per
 `initialise`, never on a load or a hot reload, which refill nothing. Both carry size, version and layout hash;
 `validate_native_api` / `validate_managed_api` and the managed side compare them, so any drift is
 `ABI_MISMATCH` at start-up. The entry list is the X-macro table `native_api.inl` (`CONJURE_NATIVE_FN(group,
-name, ret, (args))`, 20 core entries then the `// --- bindings ---` marker); `tools/generate_native_api.py`
+name, ret, (args))`, 21 core entries then the `// --- bindings ---` marker); `tools/generate_native_api.py`
 derives `native_api_hash.h`, `managed/Conjure.Managed/Generated/NativeApi.g.cs` and
 `docs/generated/native_api_manifest.json`, and the CTest entry `conjure_scripting_api_generated_up_to_date`
 fails when they are stale. The managed layouts (`LayoutHash.cs`) are the layouts `sizeof(T)` and `Span<T>` use:
