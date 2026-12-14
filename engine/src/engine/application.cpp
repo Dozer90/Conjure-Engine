@@ -388,6 +388,10 @@ void application::shutdown() {
     mFrameLoop.reset();
     stop_subsystems();
     stop_core();
+    // A router or surface left behind by its installer would outlive what it describes.
+    mUiRouter = nullptr;
+    mUiCapture = ui_capture_flags::NONE;
+    mGameUiSurface = {};
     mState = application_state::STOPPED;
 }
 
@@ -458,6 +462,18 @@ void application::set_time_scale(f32 timeScale) noexcept {
 
 void application::set_simulation_mode(simulation_mode mode) noexcept {
     mSimulationMode = mode;
+}
+
+void application::set_ui_event_router(ui_event_router *router) noexcept {
+    mUiRouter = router;
+    if (router == nullptr) {
+        // Flags a removed router settled describe input nobody holds any more.
+        mUiCapture = ui_capture_flags::NONE;
+    }
+}
+
+void application::set_game_ui_surface(const game_ui_surface &surface) noexcept {
+    mGameUiSurface = surface;
 }
 
 std::filesystem::path application::engine_directory() const {

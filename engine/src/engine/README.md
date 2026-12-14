@@ -10,7 +10,7 @@ go through `application::step_frame()`.
 
 | Area | Files | Design |
 |---|---|---|
-| Public types | `application`, `application_desc`, `command_line`, `engine_config`, `project`, `engine_context`, `engine_subsystem`, `layer`, `layer_stack`, `game_layer`, `imgui_layer` (editor), `debug_overlay_layer` (non-Distribution), `engine_time`, `fixed_step_clock`, `frame_memory`, `frame_stats`, `engine_phase`, `engine_error`, `exit_code`, `engine_version`, `export`, `diagnostics/check_registry` | 06 2, 4 |
+| Public types | `application`, `application_desc`, `command_line`, `engine_config`, `project`, `engine_context`, `engine_subsystem`, `layer`, `layer_stack`, `game_layer`, `imgui_layer` (editor), `debug_overlay_layer` (non-Distribution), `engine_time`, `fixed_step_clock`, `frame_memory`, `frame_stats`, `engine_phase`, `engine_error`, `exit_code`, `engine_version`, `export`, `diagnostics/check_registry`, `ui_event_router` (with `ui_capture_flags` and `game_ui_surface`) | 06 2, 4; 19 4.2 |
 | Frame loop | `frame_loop.{h,cpp}` (steps 1-16 of 06 3.1, the failure rules of 06 6), `frame_pacer.{h,cpp}` (06 3.3), `main_thread_queue.{h,cpp}` | 06 3.1, 3.3, 6 |
 | Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order), `executable_path.{h,cpp}` | 06 5 |
 | Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3 |
@@ -259,6 +259,21 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   quit, and the `close_event` is skipped; otherwise it calls `request_quit(exit_code::OK)` and the event goes on to
   the layers (`game_layer` counts it). Without such a layer (the runtime) a close quits with `exit_code::OK` as
   before. `test_layer_stack.cpp` and `test_application_headless.cpp` cover both paths and the close from code.
+- The game UI's routing seam (`docs/design/19_ui_system.md` 4.2, D34): `frame_loop::pump_events` offers every event
+  the layers did not consume to the `ui_event_router` installed with `application::set_ui_event_router`, before
+  `input::apply`. The router is an interface on `application` rather than a subsystem the pump names, so the seam
+  and its tests exist before the game UI runtime does; it sits below every layer whatever the push order, so ImGui
+  decides first in the editor. The pump honours a consumed answer only where `ui_may_consume` allows it (presses,
+  repeats, text, scroll): releases, level events (`mouse_move`, `gamepad_axis`, `cursor_enter`), gamepad
+  connections and window events always reach the input state, so no key stays down and no level freezes. After the
+  pump, `frame_loop::settle_ui_capture` asks the router for the frame's `ui_capture_flags` (NONE without a router),
+  which `application::ui_capture()` reports. `application` also holds the `game_ui_surface`: WINDOW (the game's
+  whole picture, which a runtime and a headless editor keep: the window's framebuffer, or in a headless runtime the
+  off-screen target of `rendering.offscreenWidth` x `offscreenHeight`), PICTURE (the editor's Game panel sets it
+  while a game runs, playing or paused) or HIDDEN (the panel is hidden or closed, has no area, or no game runs; the
+  game UI keeps its last layout and ignores pointer events). `shutdown()` clears the router and the flags and
+  restores WINDOW. `tests/engine/test_ui_event_router.cpp` covers the seam (the real `imgui_layer` in editor builds),
+  `test_application.cpp` the surface.
 - `engine_error` gained `NONE` and `EXPORT_FAILED`; `project_description` carries the raw `physicsSection`
   (R53) and the scene `layers` list.
 - The renderer and audio component types are registered into the ECS whenever the libraries are compiled,

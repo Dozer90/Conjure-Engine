@@ -57,6 +57,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">m<wbr>Fixed<wbr>Steps<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Forced<wbr>Step<wbr>Carry</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f64">f64</a></code></td><td><code class="signature"><span class="mi">0.0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameLoop</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>loop</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Game<wbr>Ui<wbr>Surface</code></td><td><code class="signature"><a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mInFrame</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLayers</code></td><td><code class="signature"><a href="../layer-stack/layer-stack.html">layer_stack</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Main<wbr>Thread<wbr>Queue</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">main_<wbr>thread_<wbr>queue</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -72,6 +73,8 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">mStats</code></td><td><code class="signature"><a href="../frame-stats/frame-stats.html">frame_stats</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSubsystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../engine-subsystem/engine-subsystem.html">engine_<wbr>subsystem</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTime</code></td><td><code class="signature"><a href="../engine-time/engine-time.html">engine_time</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUiCapture</code></td><td><code class="signature"><a href="../ui-event-router.html#symbol-ui-capture-flags">ui_capture_flags</a></code></td><td><code class="signature">ui_<wbr>capture_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUiRouter</code></td><td><code class="signature"><a href="../ui-event-router/ui-event-router.html">ui_event_router</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Subsystem<wbr>Begin</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Subsystem<wbr>Count</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Subsystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../engine-subsystem/engine-subsystem.html">engine_<wbr>subsystem</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -113,9 +116,21 @@ class CONJURE_API application
 
 <p>The exit code <code><a href="#function-run-1">run</a>()</code> will return (<code>OK</code> until a quit request or a failure).</p>
 
+#### `current_game_ui_surface` {#function-current-game-ui-surface}
+
+<div class="function-declaration" id="function-current-game-ui-surface-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a> &amp;current_game_ui_surface() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The surface <code>set_game_ui_surface</code> last set; <code>WINDOW</code> by default.</p>
+
 #### `current_simulation_mode` {#function-current-simulation-mode}
 
 <div class="function-declaration" id="function-current-simulation-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../application.html#symbol-simulation-mode">simulation_mode</a> current_simulation_mode() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `current_ui_event_router` {#function-current-ui-event-router}
+
+<div class="function-declaration" id="function-current-ui-event-router-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../ui-event-router/ui-event-router.html">ui_event_router</a> *current_ui_event_router() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The router <code>set_ui_event_router</code> installed; <code>nullptr</code> without one. The game UI runtime reads it when it shuts down, so it removes only its own router and never one a later installer put in its place.</p>
 
 #### `desc` {#function-desc}
 
@@ -195,6 +210,13 @@ class CONJURE_API application
 
 <p>Frames until quit or maxFrames, then <code><a href="#function-shutdown-1">shutdown</a>()</code>. Returns the process exit code; a <code>step_frame</code> failure logs, sets <code>RUNTIME_FAILURE</code> and stops. <code>INIT_FAILURE</code> when the <code><a href="application.html">application</a></code> was never initialised (the caller forgot <code><a href="#function-initialise-1">initialise</a>()</code>).</p>
 
+#### `set_game_ui_surface` {#function-set-game-ui-surface}
+
+<div class="function-declaration" id="function-set-game-ui-surface-1"><pre><code><span class="k">void</span> set_game_ui_surface(
+    <span class="k">const</span> <a href="../ui-event-router/game-ui-surface.html">game_ui_surface</a> &amp;surface) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Sets where the game&#x27;s picture sits in the window and how window coordinates map to its pixels: the editor&#x27;s Game panel sets a <code>PICTURE</code> surface every frame it draws while a game runs (<code>PLAYING</code> or <code>PAUSED</code>) and a <code>HIDDEN</code> one while it is hidden or closed, has no area, or no game runs (editing). A runtime never sets it and keeps the <code>WINDOW</code> surface, the game&#x27;s whole picture: the window&#x27;s framebuffer, or in a headless runtime the off-screen target (<code>rendering.offscreenWidth</code> x offscreenHeight); <code><a href="#function-shutdown-1">shutdown</a>()</code> restores <code>WINDOW</code>. Main thread only.</p>
+
 #### `set_simulation_mode` {#function-set-simulation-mode}
 
 <div class="function-declaration" id="function-set-simulation-mode-1"><pre><code><span class="k">void</span> set_simulation_mode(
@@ -206,6 +228,13 @@ class CONJURE_API application
     <a href="../../core/types.html#symbol-f32">f32</a> timeScale) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Sets <code>engine_time::timeScale</code> from the next frame on; negative and non-finite values (NaN, infinity) become zero.</p>
+
+#### `set_ui_event_router` {#function-set-ui-event-router}
+
+<div class="function-declaration" id="function-set-ui-event-router-1"><pre><code><span class="k">void</span> set_ui_event_router(
+    <a href="../ui-event-router/ui-event-router.html">ui_event_router</a> *router) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Installs the router frame step 3 offers every event the layer stack did not consume, before the input state sees it; <code>nullptr</code> removes it. Not owned: whoever installs a router removes it before destroying it, and <code><a href="#function-shutdown-1">shutdown</a>()</code> removes it too. Without a router no event is consumed after the layers and <code><a href="#function-ui-capture-1">ui_capture</a>()</code> is <code>NONE</code>. Main thread only; a router may remove itself from inside its own <code>route_event</code>.</p>
 
 #### `shutdown` {#function-shutdown}
 
@@ -254,6 +283,12 @@ class CONJURE_API application
 #### `time` {#function-time}
 
 <div class="function-declaration" id="function-time-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> <a href="../engine-time/engine-time.html">engine_time</a> &amp;time() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `ui_capture` {#function-ui-capture}
+
+<div class="function-declaration" id="function-ui-capture-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../ui-event-router.html#symbol-ui-capture-flags">ui_capture_flags</a> ui_capture() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The capture flags the router settled after this frame&#x27;s last pumped event (frame step 3); <code>NONE</code> without a router, before the first frame and after <code><a href="#function-shutdown-1">shutdown</a>()</code>. Gameplay reads them to skip input the game UI holds.</p>
 
 ### Private
 

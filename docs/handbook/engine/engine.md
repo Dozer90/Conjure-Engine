@@ -57,6 +57,7 @@ See `engine/src/engine/README.md` for additional implementation notes.
 | [log_category.h](engine/log-category.md) | The engine module&#x27;s log category (&quot;engine&quot;), defined in engine/src/engine/log_category.cpp. |  |
 | [main_camera.h](engine/main-camera.md) | The main-camera rule: which camera the game view shows. |  |
 | [project.h](engine/project.md) | <code><a href="engine/project/project.html">project</a>.json</code>: schema version 1, <code>snake_case</code> keys. | [`project`](engine/project/project.md)<br>[`project_description`](engine/project/project-description.md)<br>[`project_module_entry`](engine/project/project-module-entry.md) |
+| [ui_event_router.h](engine/ui-event-router.md) | The game UI&#x27;s side of frame step 3, on the main thread: <code>route_event</code> inside the pump, <code>settle_capture_flags</code> right after it. | [`game_ui_surface`](engine/ui-event-router/game-ui-surface.md)<br>[`ui_event_router`](engine/ui-event-router/ui-event-router.md) |
 
 ## Breakdown
 

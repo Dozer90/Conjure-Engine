@@ -52,6 +52,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_render_transform.cpp
     test_rhi_subsystem.cpp
     test_startup_order.cpp
+    test_ui_event_router.cpp
 )
 
 set(CONJURE_ENGINE_TEST_DEPS

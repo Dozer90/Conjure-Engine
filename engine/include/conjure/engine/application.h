@@ -9,6 +9,7 @@
 #include "conjure/engine/fixed_step_clock.h"
 #include "conjure/engine/frame_stats.h"
 #include "conjure/engine/layer_stack.h"
+#include "conjure/engine/ui_event_router.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/clock.h"
@@ -94,9 +95,12 @@ namespace conjure::engine {
             std::unique_ptr<core::clock> mOwnedClock = nullptr;
             core::clock *mClock = nullptr;
             std::optional<core::error> mStartupSceneFailure = std::nullopt;         // step 20 of the last start
+            ui_event_router *mUiRouter = nullptr;                       // not owned; frame step 3 offers it events
+            game_ui_surface mGameUiSurface = {};
             application_state mState = application_state::CREATED;
             simulation_mode mSimulationMode = simulation_mode::RUNNING;
             exit_code mExitCode = exit_code::OK;
+            ui_capture_flags mUiCapture = ui_capture_flags::NONE;      // settled after frame step 3's last event
             usize mStartedSubsystemCount = 0;
             usize mUserSubsystemBegin = 0;                              // first user subsystem in mSubsystems
             usize mUserSubsystemCount = 0;                              // user subsystems moved in at initialise()
@@ -236,6 +240,49 @@ namespace conjure::engine {
             void set_time_scale(f32 timeScale) noexcept;
 
             void set_simulation_mode(simulation_mode mode) noexcept;
+
+            /// <summary>
+            /// Installs the router frame step 3 offers every event the layer stack did not consume, before the input
+            /// state sees it (docs/design/19_ui_system.md 4.2); nullptr removes it. Not owned: whoever installs a
+            /// router removes it before destroying it, and shutdown() removes it too. Without a router no event is
+            /// consumed after the layers and ui_capture() is NONE. Main thread only; a router may remove itself
+            /// from inside its own route_event.
+            /// </summary>
+            void set_ui_event_router(ui_event_router *router) noexcept;
+
+            /// <summary>
+            /// The router set_ui_event_router installed; nullptr without one. The game UI runtime reads it when it
+            /// shuts down, so it removes only its own router and never one a later installer put in its place.
+            /// </summary>
+            [[nodiscard]] ui_event_router *current_ui_event_router() const noexcept {
+                return mUiRouter;
+            }
+
+            /// <summary>
+            /// The capture flags the router settled after this frame's last pumped event (frame step 3); NONE without
+            /// a router, before the first frame and after shutdown(). Gameplay reads them to skip input the game UI
+            /// holds.
+            /// </summary>
+            [[nodiscard]] ui_capture_flags ui_capture() const noexcept {
+                return mUiCapture;
+            }
+
+            /// <summary>
+            /// Sets where the game's picture sits in the window and how window coordinates map to its pixels (19
+            /// 14.8): the editor's Game panel sets a PICTURE surface every frame it draws while a game runs (PLAYING
+            /// or PAUSED) and a HIDDEN one while it is hidden or closed, has no area, or no game runs (editing). A
+            /// runtime never sets it and keeps the WINDOW surface, the game's whole picture: the window's framebuffer,
+            /// or in a headless runtime the off-screen target (rendering.offscreenWidth x offscreenHeight);
+            /// shutdown() restores WINDOW. Main thread only.
+            /// </summary>
+            void set_game_ui_surface(const game_ui_surface &surface) noexcept;
+
+            /// <summary>
+            /// The surface set_game_ui_surface last set; WINDOW by default.
+            /// </summary>
+            [[nodiscard]] const game_ui_surface &current_game_ui_surface() const noexcept {
+                return mGameUiSurface;
+            }
 
             [[nodiscard]] simulation_mode current_simulation_mode() const noexcept {
                 return mSimulationMode;

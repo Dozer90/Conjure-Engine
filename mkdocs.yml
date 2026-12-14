@@ -983,6 +983,10 @@ nav:
                   - "project": handbook/engine/engine/project/project.md
                   - "project_description": handbook/engine/engine/project/project-description.md
                   - "project_module_entry": handbook/engine/engine/project/project-module-entry.md
+              - "ui_event_router.h":
+                  - handbook/engine/engine/ui-event-router.md
+                  - "game_ui_surface": handbook/engine/engine/ui-event-router/game-ui-surface.md
+                  - "ui_event_router": handbook/engine/engine/ui-event-router/ui-event-router.md
               # END GENERATED HEADER NAV
           - Modules:
               - handbook/engine/modules.md

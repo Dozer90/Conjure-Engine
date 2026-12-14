@@ -6,6 +6,7 @@
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/engine_phase.h"
 #include "conjure/engine/log_category.h"
+#include "conjure/engine/ui_event_router.h"
 
 #include "conjure/core/clock.h"
 #include "conjure/core/jobs/main_thread.h"
@@ -121,6 +122,7 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
     // 3. Events and input. The swapchain is resized once, after the pump: to the newest size the events brought, or
     //    else to the size an earlier frame queued (a failed resize's one retry, an OUT_OF_DATE answer).
     pump_events();
+    settle_ui_capture();
     apply_pending_resize();
 
     // 4. Main-thread tasks. The core queue is drained only when something is queued: its drain builds a
@@ -306,7 +308,12 @@ void frame_loop::pump_events() {
             }
         }
         handle_window_event(event);
-        const bool consumed = app.mLayers.dispatch_event(app.mContext, event);
+        bool consumed = app.mLayers.dispatch_event(app.mContext, event);
+        if (!consumed && app.mUiRouter != nullptr) {
+            // The seam, not the router, keeps releases and level events flowing (19 D34).
+            const bool claimed = app.mUiRouter->route_event(event);
+            consumed = claimed && ui_may_consume(event);
+        }
         if (!consumed && mServices->input != nullptr) {
             mServices->input->apply(event);
         }
@@ -318,6 +325,14 @@ void frame_loop::pump_events() {
     if (!closeHandled && mServices->window->should_close()) {
         (void) handle_close_request();
     }
+}
+
+void frame_loop::settle_ui_capture() {
+    application &app = *mApp;
+    ui_event_router *router = app.mUiRouter;
+    const ui_capture_flags flags = router != nullptr ? router->settle_capture_flags() : ui_capture_flags::NONE;
+    // A router that removed or replaced itself while settling no longer describes this frame's input.
+    app.mUiCapture = app.mUiRouter == router ? flags : ui_capture_flags::NONE;
 }
 
 bool frame_loop::handle_close_request() {

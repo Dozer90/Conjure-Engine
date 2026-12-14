@@ -36,6 +36,7 @@ set(CONJURE_ENGINE_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/log_category.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/main_camera.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/project.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/engine/ui_event_router.h
 )
 
 set(CONJURE_ENGINE_SOURCES
@@ -76,6 +77,7 @@ set(CONJURE_ENGINE_SOURCES
     project.cpp
     scripting_request.cpp
     scripting_request.h
+    ui_event_router.cpp
     module_consumers/assets_module_consumer.cpp
     module_consumers/assets_module_consumer.h
     module_consumers/ecs_module_consumer.cpp

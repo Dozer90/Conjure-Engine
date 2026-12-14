@@ -33,6 +33,7 @@
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/ui_event_router.h"
 #include "conjure/modules/module_context.h"
 #include "conjure/modules/module_entry.h"
 #include "conjure/modules/module_manager.h"
@@ -456,6 +457,29 @@ TEST_SUITE("engine/application") {
             CHECK(std::isfinite(app.time().fixedTime));
             app.shutdown();
         }
+    }
+
+    TEST_CASE("application - the game UI surface holds what was set until shutdown restores the window") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CHECK(app.current_game_ui_surface() == game_ui_surface{});
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK(app.current_game_ui_surface().mode == game_ui_surface_mode::WINDOW);
+
+        const math::rect picture{math::vec2(20.0f, 40.0f), math::vec2(340.0f, 220.0f)};
+        const game_ui_surface surface = make_game_ui_surface(picture, math::vec2(480.0f, 270.0f));
+        REQUIRE(surface.mode == game_ui_surface_mode::PICTURE);
+        app.set_game_ui_surface(surface);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.current_game_ui_surface() == surface);
+
+        // A hidden surface replaces it (a hidden Game panel, Play stopped).
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        CHECK(app.current_game_ui_surface().mode == game_ui_surface_mode::HIDDEN);
+        CHECK(app.current_game_ui_surface().is_empty());
+
+        app.set_game_ui_surface(surface);
+        app.shutdown();
+        CHECK(app.current_game_ui_surface() == game_ui_surface{});
     }
 
     TEST_CASE("application - PAUSED skips the fixed loop, STEP_ONCE runs one frame then pauses") {
