@@ -10,6 +10,7 @@ Runs as the CTest entry `build.package_tool`; no third-party test framework is n
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import importlib.util
@@ -228,20 +229,191 @@ def machine_traces_found(tool) -> None:
         assert "<account>.txt: the account name at 1 place(s)" in tool.machine_findings(top, folders, names)
 
 
+def folder_prefix_found(tool) -> None:
+    # A folder is found as a prefix, in UTF-8 or UTF-16LE, with either separator and in any case, at every place it
+    # appears; a file that names another folder, or the folder's parent only, does not name it.
+    with tempfile.TemporaryDirectory() as scratch:
+        top = pathlib.Path(scratch)
+        folders = [("temp folder", pathlib.PureWindowsPath("C:/Users/someone/AppData/Local/Temp"))]
+        (top / "narrow.pdb").write_bytes(b"\x00c:/users/SOMEONE/appdata\\local\\temp\\lnk{1}.tmp\x00" * 2)
+        (top / "sub").mkdir()
+        wide = "C:\\Users\\someone\\AppData\\Local\\Temp\\x"
+        (top / "sub" / "wide.pdb").write_bytes(wide.encode("utf-16-le"))
+        (top / "clean.pdb").write_bytes(b"C:\\Users\\someone\\AppData\\Local\\Tmp D:\\build\\dev")
+        (top / "parent.pdb").write_bytes(b"C:\\Users\\someone\\AppData\\Local\\")
+        findings = tool.machine_findings(top, folders, [])
+        assert findings == [
+            "narrow.pdb: temp folder at 2 place(s)", "sub/wide.pdb: temp folder at 1 place(s)",
+        ], findings
+        # A folder that starts with a separator keeps it: /home/ab is found in /var/home/ab/x but not in
+        # /usr/xhome/ab. (A shared folder such as /tmp is no machine folder: machine_folders_chosen.)
+        posix = top / "posix"
+        posix.mkdir()
+        (posix / "named.o").write_bytes(b"/var/home/ab/x")
+        (posix / "other.o").write_bytes(b"/usr/xhome/ab")
+        findings = tool.machine_findings(posix, [("home folder", pathlib.PurePosixPath("/home/ab"))], [])
+        assert findings == ["named.o: home folder at 1 place(s)"], findings
+
+
+def machine_folders_chosen(tool) -> None:
+    # The home folder always; the temp folder only when it lies inside the home folder (a sibling whose name starts
+    # with the account's is not inside), since a shared one such as /tmp or C:\Windows\Temp names no one; the runner
+    # temp folder in an Actions job only.
+    home_variable = "USERPROFILE" if tool.WINDOWS else "HOME"
+    saved = {name: tool.os.environ.get(name) for name in (home_variable, "RUNNER_TEMP")}
+    saved_temp = tool.tempfile.tempdir
+    with tempfile.TemporaryDirectory() as scratch:
+        home = pathlib.Path(scratch) / "home" / "someone"
+        inside = home / "AppData" / "Local" / "Temp"
+        try:
+            tool.os.environ[home_variable] = str(home)
+            tool.os.environ.pop("RUNNER_TEMP", None)
+            tool.tempfile.tempdir = str(inside)
+            assert tool.machine_folders() == [("home folder", home), ("temp folder", inside)]
+            for shared in (pathlib.Path(scratch) / "tmp", pathlib.Path(scratch) / "home" / "someone2" / "tmp"):
+                tool.tempfile.tempdir = str(shared)
+                assert tool.machine_folders() == [("home folder", home)], shared
+            runner_temp = pathlib.Path(scratch) / "runner" / "_temp"
+            tool.os.environ["RUNNER_TEMP"] = str(runner_temp)
+            assert tool.machine_folders() == [("home folder", home), ("runner temp folder", runner_temp)]
+        finally:
+            tool.tempfile.tempdir = saved_temp
+            for name, value in saved.items():
+                if value is None:
+                    tool.os.environ.pop(name, None)
+                else:
+                    tool.os.environ[name] = value
+
+
+def package_files_read_unpacked(tool) -> None:
+    # Every file a release uploads is read as what it holds, never as compressed bytes: a .tar.gz as its tar stream
+    # (a member's name and its content), a .zip as its members (not its comment), the installer as its staged folder
+    # and the scripts beside it (not the .exe; the build roots' paths in the scripts are no finding, what else they
+    # name is), a .sha256 as it is; the symbols zip is left out.
+    with tempfile.TemporaryDirectory() as scratch:
+        dev = pathlib.Path(scratch) / "dev"
+        packages = dev / "packages"
+        packages.mkdir(parents=True)
+        folders = [("home folder", pathlib.PurePosixPath("/home/ab"))]
+        roots = [pathlib.PurePosixPath("/home/ab/checkout")]
+
+        def tar_member(bundle: tarfile.TarFile, name: str, content: bytes) -> None:
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            bundle.addfile(info, io.BytesIO(content))
+
+        with tarfile.open(packages / "Conjure-0.1.0-dev-linux-x64.tar.gz", "w:gz") as bundle:
+            tar_member(bundle, "Conjure/bin/clean", b"nothing")
+            tar_member(bundle, "Conjure/bin/named", b"x /home/ab/.cache y")
+        with tarfile.open(packages / "Conjure-0.1.0-dev-linux-x64-header.tar.gz", "w:gz") as bundle:
+            # A header names a folder where a link points into it.
+            link = tarfile.TarInfo("Conjure/libconjure_shared.so")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "/home/ab/build/libconjure_shared.so"
+            bundle.addfile(link)
+        with zipfile.ZipFile(packages / "Conjure-0.1.0-dev-windows-x64.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.comment = b"/home/ab in the comment is no file of the package"
+            bundle.writestr("Conjure/clean.dll", b"nothing")
+            bundle.writestr("Conjure/named.dll", "/home/ab/x".encode("utf-16-le"))
+        with zipfile.ZipFile(packages / "Conjure-0.1.0-dev-windows-x64-symbols.zip", "w") as bundle:
+            bundle.writestr("named.pdb", b"/home/ab")
+        (packages / "Conjure-0.1.0-dev-windows-x64-setup.exe").write_bytes(b"compressed /home/ab")
+        (packages / "Conjure-0.1.0-dev-windows-x64.zip.sha256").write_bytes(b"00  /home/ab/x.zip\n")
+        skipped = ("Conjure-0.1.0-dev-windows-x64-symbols.zip",)
+        expect_error(tool, lambda: tool.package_findings(packages, dev, folders, [], skipped, roots),
+                     "NSIS folders, not one")
+        nsis = dev / "_CPack_Packages" / "win64" / "NSIS"
+        staged = nsis / "Conjure-0.1.0-dev-windows-x64-setup"
+        (staged / "player").mkdir(parents=True)
+        expect_error(tool, lambda: tool.package_findings(packages, dev, folders, [], skipped, roots),
+                     "no project.nsi")
+        (staged / "player" / "conjure_runtime.exe").write_bytes(b"/home/ab/x /home/ab/y")
+        (nsis / "project.nsi").write_bytes(b'!define INST_DIR "/home/ab/checkout/build/NSIS"\n'
+                                           b'!define MUI_ICON "\\home\\AB\\checkout\\editor\\conjure_editor.ico"\n'
+                                           b'OutFile "/home/ab/out.exe"\n')
+        (nsis / "NSIS.InstallOptions.ini").write_bytes(b"clean")
+        (nsis / "Conjure-0.1.0-dev-windows-x64-setup.exe").write_bytes(b"compressed /home/ab")
+        findings = tool.package_findings(packages, dev, folders, [], skipped, roots)
+        assert findings == [
+            "Conjure-0.1.0-dev-linux-x64-header.tar.gz (its tar stream): home folder at 1 place(s)",
+            "Conjure-0.1.0-dev-linux-x64.tar.gz (its tar stream): home folder at 1 place(s)",
+            "Conjure-0.1.0-dev-windows-x64-setup.exe, staged: player/conjure_runtime.exe: home folder at 2 place(s)",
+            "Conjure-0.1.0-dev-windows-x64-setup.exe, built by project.nsi: home folder at 1 place(s)",
+            "Conjure-0.1.0-dev-windows-x64.zip: Conjure/named.dll: home folder at 1 place(s)",
+            "Conjure-0.1.0-dev-windows-x64.zip.sha256: home folder at 1 place(s)",
+        ], findings
+
+
+def local_symbols_kept_apart(tool) -> None:
+    # Clean symbols are zipped into packages/ under the name a release uploads; symbols that name the home folder are
+    # refused, unless --local-symbols, which writes them outside packages/ under a name that says so.
+    saved_run = tool.run
+    with tempfile.TemporaryDirectory() as scratch:
+        dev = pathlib.Path(scratch) / "dev"
+        packages = dev / "packages"
+        packages.mkdir(parents=True)
+        (dev / "CMakeCache.txt").write_text("CMAKE_COMMAND:INTERNAL=cmake\n", encoding="utf-8")
+        content = {"pdb": b"clean"}
+
+        def install(command, env=None, cwd=None, timeout=0.0):
+            prefix = pathlib.Path(command[command.index("--prefix") + 1])
+            prefix.mkdir(parents=True, exist_ok=True)
+            (prefix / "conjure_editor.pdb").write_bytes(content["pdb"])
+
+        base = "Conjure-0.1.0-dev-windows-x64"
+        try:
+            tool.run = install
+            archive = tool.write_symbols(dev, packages, base, {}, False)
+            assert archive == packages / f"{base}-symbols.zip"
+            with zipfile.ZipFile(archive) as bundle:
+                assert bundle.namelist() == [f"{base}-symbols/conjure_editor.pdb"]
+            archive.unlink()
+            pathlib.Path(f"{archive}.sha256").unlink()
+            content["pdb"] = str(pathlib.Path.home() / "build" / "x.obj").encode("utf-8")
+            expect_error(tool, lambda: tool.write_symbols(dev, packages, base, {}, False), "--local-symbols")
+            with contextlib.redirect_stdout(io.StringIO()):
+                archive = tool.write_symbols(dev, packages, base, {}, True)
+            assert archive == dev / "local_symbols" / f"{base}-symbols-LOCAL-ONLY.zip"
+            with zipfile.ZipFile(archive) as bundle:
+                assert bundle.namelist() == [f"{base}-symbols-LOCAL-ONLY/conjure_editor.pdb"]
+            assert sorted(path.name for path in packages.iterdir()) == [], list(packages.iterdir())
+        finally:
+            tool.run = saved_run
+
+
+def undo_printed_on_failure(tool) -> None:
+    # With --use-everyday-tree the undo command is printed also when a step fails after the tree was chosen.
+    saved = (tool.build_tree, sys.argv)
+    dist_preset, dev_preset = tool.presets()
+
+    def fail(*arguments, **keywords):
+        raise tool.PackagingError("the build failed")
+
+    try:
+        tool.build_tree = fail
+        sys.argv = ["package_editor.py", "--use-everyday-tree", "--dev-build-dir",
+                    str(tool.ROOT / "build" / dev_preset)]
+        output = io.StringIO()
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            result = tool.main()
+        assert result == 1, result
+        assert "the build failed" in errors.getvalue(), errors.getvalue()
+        assert "undo it with: python tools/build.py --preset " + dev_preset in output.getvalue(), output.getvalue()
+    finally:
+        tool.build_tree, sys.argv = saved
+
+
 def account_values_read(tool) -> None:
-    # The names come from USERNAME and USER at run time, once each and without blanks; the runner temp folder is a
-    # machine folder in an Actions job only; redact() hides a name in any case.
-    saved = {name: tool.os.environ.get(name) for name in ("USERNAME", "USER", "RUNNER_TEMP")}
+    # The names come from USERNAME and USER at run time, once each and without blanks; redact() hides a name in any
+    # case.
+    saved = {name: tool.os.environ.get(name) for name in ("USERNAME", "USER")}
     try:
         tool.os.environ["USERNAME"] = "Builder"
         tool.os.environ["USER"] = " Builder "
         assert tool.account_names() == ["Builder"]
         tool.os.environ["USER"] = "other"
         assert tool.account_names() == ["Builder", "other"]
-        tool.os.environ.pop("RUNNER_TEMP", None)
-        assert [label for label, _ in tool.machine_folders()] == ["home folder", "temp folder"]
-        tool.os.environ["RUNNER_TEMP"] = str(pathlib.Path(tempfile.gettempdir()) / "runner_temp")
-        assert tool.machine_folders()[-1] == ("runner temp folder", pathlib.Path(tool.os.environ["RUNNER_TEMP"]))
         assert tool.redact("A:/Users/BUILDER/x and builder", ["Builder"]) == "A:/Users/<account>/x and <account>"
     finally:
         for name, value in saved.items():
@@ -357,7 +529,15 @@ def main() -> int:
         ("package_editor - the Development tree links with its temporary files in the tree", link_temp_in_tree),
         ("package_editor - a file that names a machine folder or the account is found, never quoted",
          machine_traces_found),
-        ("package_editor - the account names and the runner temp folder are read at run time", account_values_read),
+        ("package_editor - a folder is found as a prefix at every place, its parent is not", folder_prefix_found),
+        ("package_editor - the account names are read at run time and redacted", account_values_read),
+        ("package_editor - the machine folders are the home, a temp folder inside it and the runner temp folder",
+         machine_folders_chosen),
+        ("package_editor - package files are read as what they hold, never as compressed bytes",
+         package_files_read_unpacked),
+        ("package_editor - --local-symbols writes its zip outside packages/ under a name that says so",
+         local_symbols_kept_apart),
+        ("package_editor - --use-everyday-tree prints its undo also when a step fails", undo_printed_on_failure),
         ("package_editor - the everyday Development tree is refused unless asked for", everyday_tree_refused),
         ("package_editor - the .tar.gz is rewritten so that no header names an owner", tar_owners_normalized),
         ("package_editor - the result of one --exec response is read past events", response_read),
