@@ -28,6 +28,8 @@
 
 include_guard(GLOBAL)
 
+include(ConjurePackagingChecks)
+
 if(NOT PROJECT_IS_TOP_LEVEL)
     return()
 endif()
@@ -150,8 +152,22 @@ conjure_package_install_engine_files(editor)
 if(TARGET conjure_thirdparty_editor_font_files)
     install(DIRECTORY "${conjurePackageBinDirectory}/fonts/" DESTINATION fonts COMPONENT editor)
 endif()
+# managed/ comes from the folder the SDK's build target names (CONJURE_MANAGED_OUTPUT_DIR), never from a path written
+# here. A tree whose binaries ship stops its configure when there is none (cmake/ConjurePackagingChecks.cmake).
+set(conjurePackageHasManagedExport OFF)
+set(conjurePackageManagedDirectory "")
 if(TARGET conjure_managed_sdk_export)
+    set(conjurePackageHasManagedExport ON)
     get_target_property(conjurePackageManagedDirectory conjure_managed_sdk_export CONJURE_MANAGED_OUTPUT_DIR)
+endif()
+conjure_package_managed_check(conjurePackageManagedProblem conjurePackageManagedFatal "${CONJURE_TRIM_BUILD_PATHS}"
+    "${CONJURE_WITH_SCRIPTING}" "${conjurePackageHasManagedExport}" "${conjurePackageManagedDirectory}")
+if(conjurePackageManagedFatal)
+    message(FATAL_ERROR "packaging: the editor package would have no managed/, so the installed editor could neither "
+                        "run nor export scripts: ${conjurePackageManagedProblem}")
+elseif(NOT conjurePackageManagedProblem STREQUAL "")
+    message(STATUS "packaging: the editor packages of this tree have no managed/: ${conjurePackageManagedProblem}")
+elseif(conjurePackageHasManagedExport)
     install(DIRECTORY "${conjurePackageManagedDirectory}/" DESTINATION managed COMPONENT editor)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/NOTICE" DESTINATION . COMPONENT editor)
@@ -195,8 +211,8 @@ set(CPACK_OUTPUT_FILE_PREFIX "${PROJECT_BINARY_DIR}/packages")
 set(CPACK_INSTALL_CMAKE_PROJECTS "${PROJECT_BINARY_DIR};Conjure;editor;/")
 if(CONJURE_PACKAGE_PLAYER_BUILD_DIR)
     if(NOT EXISTS "${CONJURE_PACKAGE_PLAYER_BUILD_DIR}/cmake_install.cmake")
-        message(FATAL_ERROR "packaging: CONJURE_PACKAGE_PLAYER_BUILD_DIR '${CONJURE_PACKAGE_PLAYER_BUILD_DIR}' is not a "
-                            "configured build directory")
+        message(FATAL_ERROR "packaging: CONJURE_PACKAGE_PLAYER_BUILD_DIR '${CONJURE_PACKAGE_PLAYER_BUILD_DIR}' is "
+                            "not a configured build directory")
     endif()
     list(APPEND CPACK_INSTALL_CMAKE_PROJECTS "${CONJURE_PACKAGE_PLAYER_BUILD_DIR};Conjure;player;/player")
 else()

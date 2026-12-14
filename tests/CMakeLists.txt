@@ -264,6 +264,16 @@ set_tests_properties(build.managed_project_references PROPERTIES
     PASS_REGULAR_EXPRESSION "managed build outputs in the source tree:.*/managed_reference_probe/Lib/obj"
 )
 
+# The managed/ rule of the editor package (cmake/ConjurePackagingChecks.cmake, ticket #101): a tree whose binaries ship
+# stops its configure when the package would have no managed SDK, any other tree only says so. The rule is string
+# handling, so its probe runs in script mode on every platform.
+add_test(NAME build.package_managed_rule
+    COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/cmake/ConjurePackagingChecksProbe.cmake"
+)
+set_tests_properties(build.package_managed_rule PROPERTIES
+    LABELS "build" TIMEOUT 60 PASS_REGULAR_EXPRESSION "packaging checks probe: passed"
+)
+
 # Configure probes: a throwaway project (LANGUAGES NONE, so no compiler is involved), configured afresh on every run,
 # that includes one list file of the build with a probe directory as its source directory. The missing-directory
 # entries pass only when the configure stops with the FATAL_ERROR naming the list or option and the missing path: the
