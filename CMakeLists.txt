@@ -176,4 +176,7 @@ if(CONJURE_BUILD_TESTS OR CONJURE_BUILD_BENCHMARKS)
     add_subdirectory(tests)
 endif()
 
+# The install rules and packages of the downloadable editor (ticket #101), once every target exists.
+include(ConjurePackaging)
+
 conjure_print_configuration_summary()

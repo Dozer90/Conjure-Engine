@@ -1,0 +1,325 @@
+; The Conjure editor's Windows installer (ticket #101). CPack's NSIS generator fills the @...@ values and compiles
+; this script with makensis (cmake/ConjurePackaging.cmake); it is this project's own template, not CPack's.
+;
+; The owner's choices (2026-12-11):
+;   - the installer asks: "Only for me" installs into %LOCALAPPDATA%\Programs\Conjure without administrator rights
+;     (HKCU); "Everyone" installs into Program Files (HKLM) and starts the installer again with administrator
+;     rights for that, so the UAC prompt appears only when it is needed;
+;   - it checks for a .NET 10 SDK, which compiling C# scripts needs, and offers to install Microsoft's with winget
+;     (or opens Microsoft's download page);
+;   - unsigned for the previews.
+;
+; Command line: /S silent, /AllUsers or /CurrentUser (silent default: /CurrentUser), /D=<folder> last. The
+; uninstaller takes /S and /AllUsers.
+
+Unicode true
+ManifestDPIAware true
+; The installer starts without administrator rights; "Everyone" asks for them (see InstallModeLeave).
+RequestExecutionLevel user
+
+!define INST_DIR "@CPACK_TEMPORARY_DIRECTORY@"
+!define APP_NAME "@CPACK_NSIS_DISPLAY_NAME@"
+!define APP_VERSION "@CPACK_PACKAGE_VERSION@"
+!define APP_PUBLISHER "@CPACK_PACKAGE_VENDOR@"
+!define APP_FOLDER "@CPACK_PACKAGE_INSTALL_DIRECTORY@"
+!define APP_EXE "conjure_editor.exe"
+!define UNINSTALLER "Uninstall.exe"
+!define SETTINGS_KEY "Software\Conjure"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Conjure"
+!define DOTNET_DOWNLOAD_URL "https://dotnet.microsoft.com/download/dotnet/10.0"
+!define DOTNET_WINGET_ID "Microsoft.DotNet.SDK.10"
+
+Name "@CPACK_NSIS_PACKAGE_NAME@"
+OutFile "@CPACK_TOPLEVEL_DIRECTORY@/@CPACK_OUTPUT_FILE_NAME@"
+SetCompressor @CPACK_NSIS_COMPRESSOR@
+BrandingText "${APP_NAME} ${APP_VERSION}"
+ShowInstDetails show
+ShowUninstDetails show
+
+!include "MUI2.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "x64.nsh"
+
+; "AllUsers" or "CurrentUser".
+Var InstallMode
+; True when the mode came from the command line, which skips the page.
+Var InstallModeGiven
+; True when /D= named the folder, which the mode then leaves alone.
+Var InstallDirectoryGiven
+Var InstallModeAllUsersButton
+Var InstallModeCurrentUserButton
+
+!define MUI_ICON "@CPACK_NSIS_MUI_ICON@"
+!define MUI_UNICON "@CPACK_NSIS_MUI_ICON@"
+!define MUI_ABORTWARNING
+
+!insertmacro MUI_PAGE_WELCOME
+Page custom InstallModeShow InstallModeLeave
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+; The editor runs with the rights of the signed-in user, never with the installer's administrator rights: Explorer
+; starts it.
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Start Conjure"
+!define MUI_FINISHPAGE_RUN_FUNCTION StartEditor
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "English"
+
+;------------------------------------------------------------------------------
+; Install mode
+;------------------------------------------------------------------------------
+
+!macro SELECT_INSTALL_MODE MODE
+    StrCpy $InstallMode "${MODE}"
+    ${If} $InstallMode == "AllUsers"
+        SetShellVarContext all
+    ${Else}
+        SetShellVarContext current
+    ${EndIf}
+!macroend
+
+; The folder of the selected mode: the one /D= named, else the previous install's of that mode, else the default.
+Function DefaultInstallDirectory
+    ${If} $InstallDirectoryGiven == "1"
+        Return
+    ${EndIf}
+    ${If} $InstallMode == "AllUsers"
+        ReadRegStr $0 HKLM "${SETTINGS_KEY}" "InstallDirectory"
+        StrCpy $1 "$PROGRAMFILES64\${APP_FOLDER}"
+    ${Else}
+        ReadRegStr $0 HKCU "${SETTINGS_KEY}" "InstallDirectory"
+        StrCpy $1 "$LOCALAPPDATA\Programs\${APP_FOLDER}"
+    ${EndIf}
+    ${If} $0 != ""
+        StrCpy $INSTDIR $0
+    ${Else}
+        StrCpy $INSTDIR $1
+    ${EndIf}
+FunctionEnd
+
+Function .onInit
+    ${IfNot} ${RunningX64}
+        MessageBox MB_OK|MB_ICONSTOP "Conjure needs 64-bit Windows." /SD IDOK
+        Abort
+    ${EndIf}
+    SetRegView 64
+
+    ${GetParameters} $R0
+    StrCpy $InstallModeGiven "0"
+    UserInfo::GetAccountType
+    Pop $R1
+    ClearErrors
+    ${GetOptions} $R0 "/AllUsers" $R2
+    ${IfNot} ${Errors}
+        ${If} $R1 != "Admin"
+            MessageBox MB_OK|MB_ICONSTOP "Installing Conjure for everyone needs administrator rights." /SD IDOK
+            Abort
+        ${EndIf}
+        !insertmacro SELECT_INSTALL_MODE "AllUsers"
+        StrCpy $InstallModeGiven "1"
+    ${Else}
+        ClearErrors
+        ${GetOptions} $R0 "/CurrentUser" $R2
+        ${IfNot} ${Errors}
+        ${OrIf} ${Silent}
+            !insertmacro SELECT_INSTALL_MODE "CurrentUser"
+            StrCpy $InstallModeGiven "1"
+        ${ElseIf} $R1 == "Admin"
+            ; Started with administrator rights already: everyone is the likely wish.
+            !insertmacro SELECT_INSTALL_MODE "AllUsers"
+        ${Else}
+            !insertmacro SELECT_INSTALL_MODE "CurrentUser"
+        ${EndIf}
+    ${EndIf}
+    ; /D= sets $INSTDIR before .onInit runs; only without it does the mode pick the folder.
+    ${If} $INSTDIR == ""
+        StrCpy $InstallDirectoryGiven "0"
+        Call DefaultInstallDirectory
+    ${Else}
+        StrCpy $InstallDirectoryGiven "1"
+    ${EndIf}
+FunctionEnd
+
+Function InstallModeShow
+    ${If} $InstallModeGiven == "1"
+        Abort
+    ${EndIf}
+    !insertmacro MUI_HEADER_TEXT "Choose who can use Conjure" "Install Conjure for your account only, or for everyone on this computer."
+    nsDialogs::Create 1018
+    Pop $0
+    ${NSD_CreateRadioButton} 0 10u 100% 12u "Only for me (no administrator rights needed)"
+    Pop $InstallModeCurrentUserButton
+    ${NSD_CreateLabel} 12u 24u 100% 20u "Installs into your own AppData folder. Other accounts on this computer do not see it."
+    Pop $0
+    ${NSD_CreateRadioButton} 0 52u 100% 12u "For everyone on this computer (needs administrator rights)"
+    Pop $InstallModeAllUsersButton
+    ${NSD_CreateLabel} 12u 66u 100% 20u "Installs into Program Files. Windows asks for administrator rights when you continue."
+    Pop $0
+    ${If} $InstallMode == "AllUsers"
+        ${NSD_Check} $InstallModeAllUsersButton
+    ${Else}
+        ${NSD_Check} $InstallModeCurrentUserButton
+    ${EndIf}
+    nsDialogs::Show
+FunctionEnd
+
+Function InstallModeLeave
+    ${NSD_GetState} $InstallModeAllUsersButton $0
+    ${If} $0 != ${BST_CHECKED}
+        !insertmacro SELECT_INSTALL_MODE "CurrentUser"
+        Call DefaultInstallDirectory
+        Return
+    ${EndIf}
+    UserInfo::GetAccountType
+    Pop $1
+    ${If} $1 == "Admin"
+        !insertmacro SELECT_INSTALL_MODE "AllUsers"
+        Call DefaultInstallDirectory
+        Return
+    ${EndIf}
+    ; Start this installer again with administrator rights, for everyone, and end this one. A declined UAC prompt
+    ; leaves the choice open.
+    ClearErrors
+    ExecShell "runas" "$EXEPATH" "/AllUsers"
+    ${If} ${Errors}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Installing for everyone needs administrator rights. Choose 'Only for me' to install without them."
+        Abort
+    ${EndIf}
+    Quit
+FunctionEnd
+
+;------------------------------------------------------------------------------
+; The .NET 10 SDK, which compiling C# scripts needs (the editor itself starts without it)
+;------------------------------------------------------------------------------
+
+; Pushes "1" when a .NET 10 SDK is installed, "0" otherwise.
+Function HasDotnet10Sdk
+    nsExec::ExecToStack '"$SYSDIR\cmd.exe" /c dotnet --list-sdks | "$SYSDIR\findstr.exe" /b /c:"10."'
+    Pop $0
+    Pop $1
+    ${If} $0 == "0"
+        Push "1"
+    ${Else}
+        Push "0"
+    ${EndIf}
+FunctionEnd
+
+Function OfferDotnet10Sdk
+    Call HasDotnet10Sdk
+    Pop $0
+    ${If} $0 == "1"
+        DetailPrint "A .NET 10 SDK is installed."
+        Return
+    ${EndIf}
+    DetailPrint "No .NET 10 SDK was found. Conjure runs without it, but cannot compile C# scripts."
+    MessageBox MB_YESNO|MB_ICONQUESTION "Conjure compiles C# scripts with the .NET 10 SDK, which is not installed.$\r$\n$\r$\nInstall Microsoft's .NET 10 SDK now? It downloads about 200 MB, and Windows may ask for administrator rights.$\r$\n$\r$\nYou can also install it later: the editor runs without it until you write a script." /SD IDNO IDYES install
+    Return
+install:
+    nsExec::Exec '"$SYSDIR\cmd.exe" /c winget --version'
+    Pop $0
+    ${If} $0 == "0"
+        DetailPrint "Installing the .NET 10 SDK with winget..."
+        ExecWait '"$SYSDIR\cmd.exe" /c winget install --id ${DOTNET_WINGET_ID} --exact --source winget' $0
+        Call HasDotnet10Sdk
+        Pop $1
+        ${If} $1 == "1"
+            DetailPrint "The .NET 10 SDK is installed."
+            Return
+        ${EndIf}
+        DetailPrint "winget did not install the .NET 10 SDK (exit code $0)."
+    ${EndIf}
+    MessageBox MB_YESNO|MB_ICONINFORMATION "The .NET 10 SDK could not be installed from here. Open Microsoft's download page to install it yourself?" /SD IDNO IDNO done
+    ExecShell "open" "${DOTNET_DOWNLOAD_URL}"
+done:
+FunctionEnd
+
+Function StartEditor
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_EXE}"'
+FunctionEnd
+
+;------------------------------------------------------------------------------
+; Install
+;------------------------------------------------------------------------------
+
+Section "Conjure" SectionConjure
+    SectionIn RO
+    ; An earlier install in this folder is removed first, so files a newer version no longer ships do not stay.
+    ${If} ${FileExists} "$INSTDIR\${UNINSTALLER}"
+        DetailPrint "Removing the earlier install in $INSTDIR..."
+        ExecWait '"$INSTDIR\${UNINSTALLER}" /S _?=$INSTDIR'
+        Delete "$INSTDIR\${UNINSTALLER}"
+    ${EndIf}
+
+    SetOutPath "$INSTDIR"
+    @CPACK_NSIS_FULL_INSTALL@
+
+    WriteUninstaller "$INSTDIR\${UNINSTALLER}"
+    CreateShortCut "$SMPROGRAMS\Conjure.lnk" "$INSTDIR\${APP_EXE}"
+
+    ${If} $InstallMode == "AllUsers"
+        StrCpy $0 '"$INSTDIR\${UNINSTALLER}" /AllUsers'
+    ${Else}
+        StrCpy $0 '"$INSTDIR\${UNINSTALLER}"'
+    ${EndIf}
+    ; SHCTX is HKLM for everyone and HKCU for one account (SetShellVarContext).
+    WriteRegStr SHCTX "${SETTINGS_KEY}" "InstallDirectory" "$INSTDIR"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "Publisher" "${APP_PUBLISHER}"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "URLInfoAbout" "@CPACK_NSIS_URL_INFO_ABOUT@"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "HelpLink" "@CPACK_NSIS_HELP_LINK@"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "UninstallString" "$0"
+    WriteRegStr SHCTX "${UNINSTALL_KEY}" "QuietUninstallString" "$0 /S"
+    WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "NoModify" 1
+    WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "NoRepair" 1
+    ${GetSize} "$INSTDIR" "/S=0K" $1 $2 $3
+    WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "EstimatedSize" $1
+
+    Call OfferDotnet10Sdk
+SectionEnd
+
+;------------------------------------------------------------------------------
+; Uninstall
+;------------------------------------------------------------------------------
+
+Function un.onInit
+    SetRegView 64
+    ${GetParameters} $R0
+    ClearErrors
+    ${GetOptions} $R0 "/AllUsers" $R1
+    ${If} ${Errors}
+        SetShellVarContext current
+        Return
+    ${EndIf}
+    SetShellVarContext all
+    UserInfo::GetAccountType
+    Pop $R2
+    ${If} $R2 == "Admin"
+        Return
+    ${EndIf}
+    ; An install for everyone is removed with administrator rights: this copy starts again with them.
+    ClearErrors
+    ExecShell "runas" "$EXEPATH" "/AllUsers _?=$INSTDIR"
+    ${If} ${Errors}
+        MessageBox MB_OK|MB_ICONSTOP "Removing Conjure for everyone needs administrator rights." /SD IDOK
+    ${EndIf}
+    Quit
+FunctionEnd
+
+Section "Uninstall"
+    @CPACK_NSIS_DELETE_FILES@
+    @CPACK_NSIS_DELETE_DIRECTORIES@
+    Delete "$INSTDIR\${UNINSTALLER}"
+    RMDir "$INSTDIR"
+    Delete "$SMPROGRAMS\Conjure.lnk"
+    DeleteRegKey SHCTX "${UNINSTALL_KEY}"
+    DeleteRegKey SHCTX "${SETTINGS_KEY}"
+SectionEnd
