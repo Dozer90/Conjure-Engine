@@ -100,9 +100,14 @@ def layout_checked(tool) -> None:
             make_package(top, windows)
             assert tool.layout_problems(top, windows) == [], tool.layout_problems(top, windows)
             (top / "managed" / "conjure_managed_sdk.json").unlink()
+            (top / "managed" / "Conjure.Managed.dll").unlink()
             (top / "player" / "shaders").rmdir()
             problems = tool.layout_problems(top, windows)
-            assert problems == ["missing managed/conjure_managed_sdk.json", "missing player/shaders/"], problems
+            assert problems == [
+                "missing managed/conjure_managed_sdk.json",
+                "missing managed/Conjure.Managed.dll",
+                "missing player/shaders/",
+            ], problems
     with tempfile.TemporaryDirectory() as scratch:
         top = pathlib.Path(scratch) / "Conjure"
         make_package(top, True)

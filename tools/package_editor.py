@@ -13,9 +13,9 @@
 4. Smoke-tests the archive: unpacks it into a scratch folder, checks its layout, runs
    tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
    sources they take from elsewhere as roots (code sweep F613: no file may name them), has the unpacked editor create
-   a project and export it with no distribution directory (so the export takes player/), and runs the exported game
-   headless for a few frames. Then, with the runtime taken out of player/, the export must fail and name it. The NSIS
-   installer is not run: installing changes the machine's registry.
+   a project and export it with no distribution directory (so the export takes player/ and the prebuilt SDK of
+   managed/), and runs the exported game headless for a few frames. Then, with the runtime taken out of player/, the
+   export must fail and name it. The NSIS installer is not run: installing changes the machine's registry.
 
 The version is the project's (CMakeLists.txt) with a pre-release label: --label preview.1 gives 0.1.0-preview.1, and
 --tag v0.1.0-preview.1 takes the label from a release tag after checking that its version is the project's. The
@@ -52,6 +52,11 @@ LABEL_PATTERN = re.compile(r"^[0-9A-Za-z.]+$")
 PROJECT_VERSION_PATTERN = re.compile(r"project\(\s*Conjure\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)")
 PACKAGE_NAME_PATTERN = re.compile(r'^set\(CPACK_PACKAGE_FILE_NAME "([^"]+)"\)$', re.MULTILINE)
 PROCESS_TIMEOUT_SECONDS = 600.0
+# The .NET host's files of the prebuilt SDK, which an export of a scripted project copies into the game's managed/
+# (MANAGED_SDK_FILES in engine/src/engine/export_pipeline.cpp). The install rules take the SDK from the
+# CONJURE_MANAGED_OUTPUT_DIR of conjure_managed_sdk_export (cmake/ConjurePackaging.cmake): a change of the managed
+# output that leaves any of them, or the manifest, out of the package fails the layout check and the smoke test.
+MANAGED_HOST_FILES = ("Conjure.Bootstrap.dll", "Conjure.Bootstrap.runtimeconfig.json", "Conjure.Managed.dll")
 SMOKE_FRAMES = "5"
 # Files per run of tools/check_distribution_paths.py: each is one --binary argument, and a Windows command line holds
 # at most 32767 characters.
@@ -206,7 +211,7 @@ def expected_layout(windows: bool) -> list[str]:
     shared = "conjure_shared.dll" if windows else "libconjure_shared.so"
     layout = [
         f"conjure_editor{executable}", shared, "THIRD_PARTY_NOTICES.txt", "LICENSE", "NOTICE",
-        "fonts/", "shaders/", "managed/conjure_managed_sdk.json",
+        "fonts/", "shaders/", "managed/conjure_managed_sdk.json", *(f"managed/{name}" for name in MANAGED_HOST_FILES),
         f"player/conjure_runtime{executable}", f"player/{shared}", "player/THIRD_PARTY_NOTICES.txt", "player/shaders/",
     ]
     if windows:
@@ -307,8 +312,14 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
         runtime = exported / f"conjure_runtime{executable}"
         if not runtime.is_file():
             raise PackagingError("the unpacked editor exported the game without the runtime of its player/ folder")
+        # A new project enables scripting, so the export copies the prebuilt SDK of managed/ into the game.
+        missing = [name for name in MANAGED_HOST_FILES if not (exported / "managed" / name).is_file()]
+        if missing:
+            raise PackagingError("the unpacked editor exported a scripted game without managed/"
+                                 + ", managed/".join(missing))
         run([str(runtime), "--headless", "--frames", SMOKE_FRAMES], cwd=exported, timeout=PROCESS_TIMEOUT_SECONDS)
-        print("smoke test: the unpacked editor exported a game with its player, and the game ran", flush=True)
+        print("smoke test: the unpacked editor exported a game with its player and managed code, and the game ran",
+              flush=True)
 
         # A player/ folder without its runtime is a broken install: the export fails before it writes anything and
         # names the missing file (support::default_distribution_directory).
