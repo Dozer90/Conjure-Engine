@@ -140,11 +140,11 @@ public readonly partial struct Entity : IEquatable<Entity>
     /// <summary>
     /// Queues a script of class T on the entity; the instance exists after the current phase's flush. On an entity
     /// Create reserved in the current ComponentQuery scope the script is recorded and the entity is created with it
-    /// when the scope closes (a later Destroy, or a removal of its scripts, drops it). Throws
-    /// EntityNotAliveException for a dead entity and InvalidOperationException when the entity cannot take
-    /// another script: it already carries the maximum (8, also counting the scripts recorded on a reserved
-    /// entity), or it is alive with none yet and a ComponentQuery scope holds the structure locked, or no script
-    /// runtime is running.
+    /// when the scope closes (a later Destroy, or a removal of its scripts, drops it). Inside a ComponentQuery scope
+    /// the first script of a live entity is recorded too and added when the scope closes, like the other structural
+    /// requests; until then GetScript does not see it. Throws EntityNotAliveException for a dead entity and
+    /// InvalidOperationException when the entity cannot take another script: it already carries the maximum (8,
+    /// also counting the scripts recorded on a reserved entity), or no script runtime is running.
     /// </summary>
     public unsafe void AddScript<T>() where T : ScriptBehaviour
     {
@@ -157,12 +157,12 @@ public readonly partial struct Entity : IEquatable<Entity>
         }
         throw ScriptAddFailure(
             status,
-            "cannot take " + typeof(T).Name + ": it carries the maximum of scripts, or it has none yet and a query "
-                + "scope holds the structure locked");
+            "cannot take " + typeof(T).Name + ": it carries the maximum of scripts");
     }
 
     /// <summary>
-    /// The first live script of type T on the entity, or null (also for a dead entity).
+    /// The first live script of type T on the entity, or null (also for a dead entity, and for a script AddScript
+    /// recorded inside a ComponentQuery scope until the scope closes and the phase's flush creates it).
     /// </summary>
     public unsafe T? GetScript<T>() where T : ScriptBehaviour
     {

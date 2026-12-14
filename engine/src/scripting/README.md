@@ -225,6 +225,15 @@ the requested ids is `INVALID_ARGUMENT` (`NOT_SUPPORTED` through the table).
   `begin_query_scope` reuses that state.
 - `mQueryScopes` and `mFreeQueryScopes` are reserved once in the constructor (`QUERY_SCOPE_RESERVE` = 4, the
   nesting depth scripts realistically reach); `erase` never releases capacity.
+- A first `add_script` on a live entity while the world is locked (`AddScript` inside a scope, code sweep F069)
+  makes the script set at once and records `script_component{set}` in `deferred_commands()` with the typed
+  `add`, so the flush moves the handle into the column without the component's copy op (which would clone the
+  set) and `on_component_added` adopts the set and queues its creations, as outside a scope; the returned id
+  stays valid. A further first script on that entity in the same scope finds the waiting set in
+  `mPendingLockedSets` (entity -> set, O(1)), which is cleared when the flush consumes the recorded adds or the
+  buffer is dropped with its world.
+  A destroy recorded in the same buffer wins over the add, and the skipped or cleared payload runs the
+  component's destruct op, which frees the set, so nothing leaks.
 - `component_set` (code sweep F160) keeps every field the reflection marks hidden (`CONJURE_FIELD_HIDDEN`,
   today `audio_source`'s playback request, playing flag and voice handle) from the live component and writes
   the rest: a script writing back a value it built from defaults no longer starts a second voice. Only a type

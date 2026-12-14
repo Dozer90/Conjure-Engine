@@ -89,7 +89,7 @@ public readonly struct Entity : IEquatable<Entity>
 <div class="function-declaration" id="function-addscript-1"><pre><code><span class="k">public</span> <span class="k">void</span> AddScript&lt;T&gt;()
     <span class="k">where</span> T : <a href="ScriptBehaviour.html">ScriptBehaviour</a></code></pre></div>
 
-<p>Queues a script of class T on the entity; the instance exists after the current phase's flush. On an entity <code><a href="Entity.html#function-create">Create</a></code> reserved in the current <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope the script is recorded and the entity is created with it when the scope closes (a later <code><a href="Entity.html#function-destroy">Destroy</a></code>, or a removal of its scripts, drops it). Throws <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity and <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> when the entity cannot take another script: it already carries the maximum (8, also counting the scripts recorded on a reserved entity), or it is alive with none yet and a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope holds the structure locked, or no script runtime is running.</p>
+<p>Queues a script of class T on the entity; the instance exists after the current phase's flush. On an entity <code><a href="Entity.html#function-create">Create</a></code> reserved in the current <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope the script is recorded and the entity is created with it when the scope closes (a later <code><a href="Entity.html#function-destroy">Destroy</a></code>, or a removal of its scripts, drops it). Inside a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope the first script of a live entity is recorded too and added when the scope closes, like the other structural requests; until then <code><a href="Entity.html#function-getscript">GetScript</a></code> does not see it. Throws <code><a href="../Conjure.Interop/EntityNotAliveException.html">EntityNotAliveException</a></code> for a dead entity and <code><a href="https://learn.microsoft.com/dotnet/api/system.invalidoperationexception">InvalidOperationException</a></code> when the entity cannot take another script: it already carries the maximum (8, also counting the scripts recorded on a reserved entity), or no script runtime is running.</p>
 
 #### `Create` {#function-create}
 
@@ -186,7 +186,7 @@ public readonly struct Entity : IEquatable<Entity>
 <div class="function-declaration" id="function-getscript-1"><pre><code><span class="k">public</span> T? GetScript&lt;T&gt;()
     <span class="k">where</span> T : <a href="ScriptBehaviour.html">ScriptBehaviour</a></code></pre></div>
 
-<p>The first live script of type T on the entity, or <code>null</code> (also for a dead entity).</p>
+<p>The first live script of type T on the entity, or <code>null</code> (also for a dead entity, and for a script <code><a href="Entity.html#function-addscript">AddScript</a></code> recorded inside a <code><a href="../Conjure.Dod/ComponentQuery.html">ComponentQuery</a></code> scope until the scope closes and the phase's flush creates it).</p>
 
 #### `HasComponent` {#function-hascomponent}
 

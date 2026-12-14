@@ -7841,7 +7841,7 @@
             }
           ],
           "doc": {
-            "summary": "Queues a script of class T on the entity; the instance exists after the current phase's flush. On an entity\nCreate reserved in the current ComponentQuery scope the script is recorded and the entity is created with it\nwhen the scope closes (a later Destroy, or a removal of its scripts, drops it). Throws\nEntityNotAliveException for a dead entity and InvalidOperationException when the entity cannot take\nanother script: it already carries the maximum (8, also counting the scripts recorded on a reserved\nentity), or it is alive with none yet and a ComponentQuery scope holds the structure locked, or no script\nruntime is running."
+            "summary": "Queues a script of class T on the entity; the instance exists after the current phase's flush. On an entity\nCreate reserved in the current ComponentQuery scope the script is recorded and the entity is created with it\nwhen the scope closes (a later Destroy, or a removal of its scripts, drops it). Inside a ComponentQuery scope\nthe first script of a live entity is recorded too and added when the scope closes, like the other structural\nrequests; until then GetScript does not see it. Throws EntityNotAliveException for a dead entity and\nInvalidOperationException when the entity cannot take another script: it already carries the maximum (8,\nalso counting the scripts recorded on a reserved entity), or no script runtime is running."
           }
         },
         {
@@ -7857,7 +7857,7 @@
             }
           ],
           "doc": {
-            "summary": "The first live script of type T on the entity, or null (also for a dead entity)."
+            "summary": "The first live script of type T on the entity, or null (also for a dead entity, and for a script AddScript\nrecorded inside a ComponentQuery scope until the scope closes and the phase's flush creates it)."
           }
         },
         {

@@ -956,7 +956,7 @@ public sealed class BindingIdleScript : ScriptBehaviour
 /// Drives every failure of the Entity component and script calls (code sweep F631): a dead entity throws
 /// EntityNotAliveException, a present or missing component InvalidOperationException, RemoveComponent and
 /// Destroy answer false, and a query scope defers an add instead of failing it (the flush then applies it like
-/// a set) while an AddScript that needs a structural change is refused.
+/// a set), and a first AddScript, which needs a structural change, is deferred to the scope's end (code sweep F069).
 /// </summary>
 public sealed class EntityFailureProbe : ScriptBehaviour
 {
@@ -1135,8 +1135,8 @@ public sealed class EntityFailureProbe : ScriptBehaviour
             });
             ScopeSpawnedTagInside = spawned.Tag;
             ScopeSpawnedLayerInside = spawned.Layer;
-            // A first script needs the script component, a structural change the locked world refuses; a further
-            // script only joins the set the entity already has.
+            // A first script needs the script component, a structural change the scope defers: the component is
+            // added when the scope closes (code sweep F069). A further script only joins the set the entity has.
             ScopeAddScriptFresh = ProbeSupport.Catch(() => fresh.AddScript<BindingIdleScript>());
             ScopeAddScriptHolder = ProbeSupport.Catch(() => holder.AddScript<BindingIdleScript>());
         }

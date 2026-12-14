@@ -307,7 +307,7 @@ TEST_SUITE("scripting/script_runtime") {
     }
 
     TEST_CASE(
-      "regression - sweep-2026-11-12 F631: add_script on a locked world refuses a first script without asserting"
+      "regression - sweep-2026-11-12 F631: add_script on a locked world defers a first script without asserting"
     ) {
         log_capture logs = {};
         loaded_fixture fixture = {};
@@ -315,17 +315,144 @@ TEST_SUITE("scripting/script_runtime") {
         const ecs::entity fresh = fixture.create_entity();
         const ecs::entity holder = fixture.create_entity();
         REQUIRE(fixture.runtime.add_script(holder, hash_of(PLAYER), {}).is_valid());
+        script_entry_id deferred = {};
         {
             const ecs::iteration_scope lock = fixture.world.lock_iteration();
-            // No script_component yet: adding one is structural, so the call is refused (an assert before).
-            CHECK_FALSE(fixture.runtime.add_script(fresh, hash_of(PLAYER), {}).is_valid());
-            CHECK(logs.contains(core::log_level::WARN, "the world is locked for iteration"));
+            // No script_component yet: adding one is structural, so the component is recorded for the flush (an
+            // assert before F631, a refusal with a WARN before code sweep F069).
+            deferred = fixture.runtime.add_script(fresh, hash_of(PLAYER), {});
+            CHECK(deferred.is_valid());
             CHECK_FALSE(fixture.world.has<script_component>(fresh));
             // The holder's set exists: a further script only joins it.
             CHECK(fixture.runtime.add_script(holder, hash_of(ENEMY), {}).is_valid());
         }
-        CHECK(fixture.runtime.add_script(fresh, hash_of(PLAYER), {}).is_valid());
-        CHECK(logs.count(core::log_level::WARN) == 1);
+        // The end of the next phase flushes the deferred requests and creates the instance.
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(fixture.world.has<script_component>(fresh));
+        CHECK(fixture.slot_of(deferred) != INVALID_SLOT);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("regression - code sweep F069: AddScript inside a query scope adds the script when the scope closes") {
+        log_capture logs = {};
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const conjure_native_api &api = fixture.runtime.native_api();
+        const ecs::entity holder = fixture.create_entity();
+        CONJURE_REQUIRE_OK(fixture.world.add<test_position>(holder));
+        const ecs::entity fresh = fixture.create_entity();
+        const ecs::entity other = fixture.create_entity();
+        const std::array<u32, 1> scoped = {fixture.registry.id_of<test_position>().value};
+        script_entry_id first = {};
+        script_entry_id second = {};
+        script_entry_id otherFirst = {};
+        script_entry_id otherSecond = {};
+        script_entry_id onReserved = {};
+        ecs::entity reserved = {};
+        bool opened = false;
+        bool componentInside = true;
+        fixture.null_host().set_phase_hook([&](script_phase phase, f32) {
+            if (phase != script_phase::UPDATE) {
+                return;
+            }
+            conjure_query_scope scope = {};
+            opened = api.query_begin(scoped.data(), 1, nullptr, 0, &scope) == 0;
+            // Two fresh entities, interleaved: each script joins its own entity's waiting set.
+            first = fixture.runtime.add_script(fresh, hash_of(PLAYER), {});
+            otherFirst = fixture.runtime.add_script(other, hash_of(ENEMY), {});
+            second = fixture.runtime.add_script(fresh, hash_of(ENEMY), {});
+            otherSecond = fixture.runtime.add_script(other, hash_of(PLAYER), {});
+            reserved = ecs::entity::from_u64(api.entity_create(nullptr, 0));
+            onReserved = fixture.runtime.add_script(reserved, hash_of(ENEMY), {});
+            componentInside = fixture.world.has<script_component>(fresh);
+            api.query_end(scope.scope_id);
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+
+        REQUIRE(opened);
+        CHECK_FALSE(componentInside);
+        REQUIRE(first.is_valid());
+        REQUIRE(second.is_valid());
+        REQUIRE(otherFirst.is_valid());
+        REQUIRE(otherSecond.is_valid());
+        REQUIRE(onReserved.is_valid());
+        // Both scripts of the scope share the one set the flush gave the entity, in call order.
+        CHECK(first.setHandle == second.setHandle);
+        CHECK(first.entryIndex == 0);
+        CHECK(second.entryIndex == 1);
+        const script_component &component =
+          CONJURE_REQUIRE_NOT_NULL(std::as_const(fixture.world).get<script_component>(fresh));
+        CHECK(component.setHandle == first.setHandle);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(first)).classHash == hash_of(PLAYER));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(second)).classHash == hash_of(ENEMY));
+        // The other entity has a set of its own, held by its own component, with its scripts in call order.
+        CHECK(otherFirst.setHandle != first.setHandle);
+        CHECK(otherFirst.setHandle == otherSecond.setHandle);
+        CHECK(otherFirst.entryIndex == 0);
+        CHECK(otherSecond.entryIndex == 1);
+        const script_component &otherComponent =
+          CONJURE_REQUIRE_NOT_NULL(std::as_const(fixture.world).get<script_component>(other));
+        CHECK(otherComponent.setHandle == otherFirst.setHandle);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(otherFirst)).classHash == hash_of(ENEMY));
+        CHECK(CONJURE_REQUIRE_NOT_NULL(fixture.runtime.entry(otherSecond)).classHash == hash_of(PLAYER));
+        // The end of the phase created the instances, as for a script added outside a scope.
+        CHECK(fixture.slot_of(first) != INVALID_SLOT);
+        CHECK(fixture.slot_of(second) != INVALID_SLOT);
+        CHECK(fixture.null_host().slot_entity(fixture.slot_of(first)) == fresh.to_u64());
+        CHECK(fixture.slot_of(otherFirst) != INVALID_SLOT);
+        CHECK(fixture.slot_of(otherSecond) != INVALID_SLOT);
+        CHECK(fixture.null_host().slot_entity(fixture.slot_of(otherFirst)) == other.to_u64());
+        CHECK(fixture.null_host().slot_entity(fixture.slot_of(otherSecond)) == other.to_u64());
+        // The entity entity_create reserved in the scope exists with its script, as before.
+        CHECK(fixture.world.is_alive(reserved));
+        CHECK(fixture.slot_of(onReserved) != INVALID_SLOT);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE(
+      "regression - code sweep F069: a deferred AddScript on an entity destroyed in the same scope leaks no set"
+    ) {
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        const conjure_native_api &api = fixture.runtime.native_api();
+        const ecs::entity holder = fixture.create_entity();
+        CONJURE_REQUIRE_OK(fixture.world.add<test_position>(holder));
+        const ecs::entity addedFirst = fixture.create_entity();
+        const ecs::entity destroyedFirst = fixture.create_entity();
+        const std::array<u32, 1> scoped = {fixture.registry.id_of<test_position>().value};
+        const auto count_sets = [&fixture]() {
+            u32 count = 0;
+            fixture.runtime.store().for_each_set([&count](u32, script_set &) {
+                ++count;
+            });
+            return count;
+        };
+        const u32 setsBefore = count_sets();
+        bool added = false;
+        fixture.null_host().set_phase_hook([&](script_phase phase, f32) {
+            if (phase != script_phase::UPDATE) {
+                return;
+            }
+            conjure_query_scope scope = {};
+            static_cast<void>(api.query_begin(scoped.data(), 1, nullptr, 0, &scope));
+            // Either order: the destroy wins over the recorded component, whose destruct frees the set.
+            added = fixture.runtime.add_script(addedFirst, hash_of(PLAYER), {}).is_valid();
+            CHECK(api.entity_destroy(addedFirst.to_u64()) == 1);
+            CHECK(api.entity_destroy(destroyedFirst.to_u64()) == 1);
+            added = fixture.runtime.add_script(destroyedFirst, hash_of(PLAYER), {}).is_valid() && added;
+            CHECK(count_sets() == setsBefore + 2);
+            api.query_end(scope.scope_id);
+        });
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        fixture.null_host().set_phase_hook({});
+
+        CHECK(added);
+        CHECK_FALSE(fixture.world.is_alive(addedFirst));
+        CHECK_FALSE(fixture.world.is_alive(destroyedFirst));
+        CHECK(count_sets() == setsBefore);
+        CHECK(fixture.runtime.stats().pendingCreates == 0);
+        CHECK(fixture.runtime.stats().liveInstances == 0);
     }
 
     TEST_CASE("script_runtime - OnCreate happens before the first phase and the start flag follows the phases") {

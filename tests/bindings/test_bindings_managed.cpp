@@ -1359,16 +1359,14 @@ TEST_SUITE("bindings/bindings_managed") {
             CHECK(fixture.field_i64(probe, "ScopeSpawnedLayer") == 9);
             CHECK(fixture.field_i64(probe, "ScopeSpawnedEnabled") == 0);
         }
-        SUBCASE("inside a query scope a first AddScript is refused, a further one joins the set") {
-            // The first script needs the script component, which the locked world cannot add: add_script keeps
-            // its WARN, the only reason its C++ callers get, and the managed caller gets the exception as well.
-            CHECK(fixture.field_string(probe, "ScopeAddScriptFresh") == "InvalidOperationException");
-            CHECK(logs.contains(core::log_level::WARN, "add_script: no script_component"));
+        SUBCASE("inside a query scope a first AddScript is deferred to the scope's end, a further one joins the set") {
+            // The first script needs the script component: add_script records it in the deferred commands and the
+            // scope's flush adds it (code sweep F069), so the managed caller sees no exception and no WARN.
+            CHECK(fixture.field_string(probe, "ScopeAddScriptFresh") == "none");
             CHECK(fixture.field_string(probe, "ScopeAddScriptHolder") == "none");
         }
-        // The three WARNs are the refused AddScripts' (past the maximum on a live and on a reserved entity, and a
-        // first script in a locked scope).
-        CHECK(logs.count(core::log_level::WARN) == 3);
+        // The two WARNs are the refused AddScripts' (past the maximum on a live and on a reserved entity).
+        CHECK(logs.count(core::log_level::WARN) == 2);
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

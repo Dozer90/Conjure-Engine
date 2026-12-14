@@ -220,6 +220,8 @@ namespace conjure::scripting {
             core::flat_map<query_cache_key, ecs::query> mQueryCache = {};      // one query per (with, without, writes)
             // Ids reserved in mDeferredCommands, kept until the flush; clear() keeps the table's capacity.
             core::flat_hash_map<ecs::entity, deferred_reservation> mDeferredReserved = {};
+            // add_script's locked first scripts: entity -> its waiting set, until the flush (code sweep F069).
+            core::flat_hash_map<ecs::entity, u32> mPendingLockedSets = {};
             core::memory::frame_allocator mScratch;                           // no default: sized by the constructor
             std::vector<u8> mBlobBuffer = {};
             script_mode mMode = script_mode::EDIT;
@@ -441,8 +443,9 @@ namespace conjure::scripting {
             /// Adds a script_component when missing, appends an entry with the given JSON fields (an object;
             /// invalid = defaults) and, in PLAY mode, queues its creation for the next flush. An invalid id
             /// when the entity is dead, the world detached or the entity already carries
-            /// MAX_SCRIPTS_PER_ENTITY scripts, and (with a WARN) when the entity has no script_component yet
-            /// while the world is locked for iteration: adding that component is a structural change.
+            /// MAX_SCRIPTS_PER_ENTITY scripts. A first script on a live entity while the world is locked is
+            /// deferred: the set is made now and the script_component is recorded in deferred_commands(), so the
+            /// flush adds it and queues the creation; the returned id stays valid (code sweep F069).
             /// An id is_deferred_reserved() answers true for takes the script anyway: the entry is staged in a
             /// set of its own and the script_component is recorded in deferred_commands() behind the earlier
             /// commands on the id, so the flush places the entity with the set and queues the creation (a

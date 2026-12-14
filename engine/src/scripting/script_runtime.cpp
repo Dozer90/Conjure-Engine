@@ -217,6 +217,7 @@ void script_runtime::attach_world(ecs::world *world) {
         mQueryScopes.clear();
         mQueryCache.clear();        // the cached queries point into the old world's archetypes
         drop_deferred_reservations();
+        mPendingLockedSets.clear();     // the buffer's destruct ops free the waiting sets
         mDeferredCommands.reset();
         mEntityNames.clear();
         mWarnedMirrorNames.clear();
@@ -601,14 +602,23 @@ script_entry_id script_runtime::add_script(
     if (component == nullptr) {
         if (mWorld->is_locked()) {
             // A first script needs the script_component, a structural change the iteration lock (a managed
-            // ComponentQuery scope) refuses; asking the world anyway would trip its check_structural assert.
-            CONJURE_LOG_WARN(
-              LOG_SCRIPTING,
-              "add_script: no script_component on {}: the world is locked for iteration; add the first script "
-              "after the scope closes",
-              entity
-            );
-            return {};
+            // ComponentQuery scope) refuses (code sweep F069). The set is made now and the component, holding
+            // its handle, is recorded in deferred_commands(): the flush adds it and the ADDED observer adopts
+            // the set and queues its creates, so the returned id stays valid. A destroy of the entity recorded
+            // in the same buffer, or a buffer cleared unflushed, destroys the recorded component, and its
+            // destruct op frees the set with it. A later first script in the same scope joins the same set,
+            // found in mPendingLockedSets (cleared when the flush consumes the recorded adds).
+            const auto waiting = mPendingLockedSets.find(entity);
+            u32 pending = waiting == mPendingLockedSets.end() ? INVALID_SET_HANDLE : waiting->second;
+            if (pending == INVALID_SET_HANDLE) {
+                pending = mStore.create_set(entity);
+                if (pending == INVALID_SET_HANDLE) {
+                    return {};
+                }
+                deferred_commands().add<script_component>(entity, script_component{pending});
+                mPendingLockedSets.insert_or_assign(entity, pending);
+            }
+            return mStore.add_entry(pending, std::move(entryValue));
         }
         core::result<script_component *> added = mWorld->add<script_component>(entity);
         if (!added.has_value()) {
@@ -1909,6 +1919,8 @@ void script_runtime::flush_deferred_commands() {
     if (mDeferredCommands == nullptr || mWorld == nullptr || mWorld->is_locked()) {
         return;
     }
+    // The flush consumes every recorded script_component add: a waiting set is adopted, or freed by its destruct op.
+    mPendingLockedSets.clear();
     if (!mDeferredCommands->empty()) {
         const ecs::flush_report report = mWorld->flush(*mDeferredCommands);
         if (report.skipped > 0) {

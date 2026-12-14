@@ -242,8 +242,8 @@ namespace {
             return static_cast<int32_t>(id.entryIndex);
         }
         // INSTANCE_NOT_FOUND only when there is no entity to take a script, so managed can tell a dead entity
-        // from one that refused (the script limit, or no script_component yet under the iteration lock) without
-        // asking entity_is_alive, which answers false for an id reserved in the scope.
+        // from one that refused (the script limit) without asking entity_is_alive, which answers false for an id
+        // reserved in the scope. A first script under the iteration lock is no refusal: add_script defers it.
         if (!runtime->world()->is_alive(target) && !runtime->is_deferred_reserved(target)) {
             return status_of(scripting_error::INSTANCE_NOT_FOUND);
         }

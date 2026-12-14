@@ -28,7 +28,8 @@ internal static class ScriptStatus
     public const int NotInitialised = -16;
 
     /// <summary>
-    /// -scripting_error::NOT_SUPPORTED: the request is not available (from script_add: the entity refused it).
+    /// -scripting_error::NOT_SUPPORTED: the request is not available (from script_add: the entity carries the
+    /// maximum of scripts, or refused the script component).
     /// </summary>
     public const int NotSupported = -17;
 }

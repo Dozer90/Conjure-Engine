@@ -513,7 +513,7 @@ TEST_SUITE("scripting/native_entries") {
             // The flush hands the id back without a destroyed observer: the runtime forgets the name itself.
             CHECK(fixture.runtime.entity_name_count() == namesBefore);
         }
-        SUBCASE("refusals keep their statuses: the script limit, a live entity without scripts, a dead id") {
+        SUBCASE("refusals keep their statuses: the script limit, a dead id; a live entity's first script is deferred") {
             const ecs::entity live = fixture.create_entity();
             const ecs::entity dead = fixture.create_entity();
             CONJURE_REQUIRE_OK(fixture.world.destroy_entity(dead));
@@ -524,7 +524,7 @@ TEST_SUITE("scripting/native_entries") {
                     CHECK(api.script_add(reserved, hash_of(PLAYER)) == static_cast<int32_t>(index));
                 }
                 CHECK(api.script_add(reserved, hash_of(PLAYER)) == status_of(scripting_error::NOT_SUPPORTED));
-                CHECK(api.script_add(live.to_u64(), hash_of(PLAYER)) == status_of(scripting_error::NOT_SUPPORTED));
+                CHECK(api.script_add(live.to_u64(), hash_of(PLAYER)) == 0);   // deferred to the scope's end (F069)
                 CHECK(api.script_add(dead.to_u64(), hash_of(PLAYER)) == status_of(scripting_error::INSTANCE_NOT_FOUND));
                 CHECK(api.component_add(dead.to_u64(), positionType, &first) == 0);
                 CHECK(api.component_set(dead.to_u64(), positionType, &first) == 0);
@@ -535,8 +535,8 @@ TEST_SUITE("scripting/native_entries") {
                 CHECK(api.component_remove(reserved, 0) == 0);
             });
             CHECK(fixture.runtime.scripts_of(ecs::entity::from_u64(reserved)).size() == MAX_SCRIPTS_PER_ENTITY);
-            CHECK(fixture.runtime.scripts_of(live).empty());
-            CHECK(logs.contains(core::log_level::WARN, "locked for iteration"));
+            CHECK(fixture.runtime.scripts_of(live).size() == 1);
+            CHECK_FALSE(logs.contains(core::log_level::WARN, "no script_component"));   // the deferral is silent
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
