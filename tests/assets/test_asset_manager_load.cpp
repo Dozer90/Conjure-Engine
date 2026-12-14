@@ -992,6 +992,43 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(types.size() == 3);
     }
 
+    TEST_CASE("regression - before-U0 W2 N4 a first load queued before its source knew the id keeps its type in use "
+              "while its job runs [parallel]") {
+        // load() asks the sources for the type; none knows the id yet, so the slot's type stays INVALID until the
+        // job's blob header names it. Meanwhile the job runs the type's loader, so the type must not be removable.
+        load_fixture fixture(4);
+        asset_type_registry &types = fixture.manager().types();
+        const asset_type_id testType = asset_type_traits<test_asset>::id();
+        const asset_type_id otherType = asset_type_traits<other_asset>::id();
+        asset_handle handle = fixture.manager().load(test_id(1));
+        REQUIRE(fixture.manager().type_of(test_id(1)) == std::nullopt);
+        fixture.add(test_id(1), "mounted late");
+        controls().blockLoadCpu = true;
+        fixture.manager().update();
+        REQUIRE(handle.state() == asset_state::LOADING);
+        REQUIRE(spin_until([]() {
+            return controls().loadCpuCalls.load() != 0;
+        }));
+
+        SUBCASE("a source now knows the id: its type is in use, the others are not") {
+            CHECK(types.is_in_use(testType));
+            CHECK_FALSE(types.is_in_use(otherType));
+            CONJURE_CHECK_ERROR(types.unregister_type(testType), core::error_code::INVALID_STATE);
+        }
+        SUBCASE("no source can tell the type any more: every type counts as in use") {
+            CHECK(fixture.source->remove(test_id(1)));
+            CHECK(types.is_in_use(testType));
+            CHECK(types.is_in_use(otherType));
+        }
+        CHECK(types.find(testType) != nullptr);
+
+        controls().blockLoadCpu = false;
+        fixture.manager().flush();
+        CHECK(handle.state() == asset_state::LOADED);
+        CHECK(types.is_in_use(testType));
+        CHECK_FALSE(types.is_in_use(otherType));
+    }
+
     TEST_CASE("cancel_load - a queued load and one waiting in FINALISING return to UNLOADED and publish nothing") {
         load_fixture fixture = {};
         conjure::testing::log_capture logs = {};

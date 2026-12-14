@@ -74,7 +74,10 @@ Payloads replaced by a publish or dropped by `collect()` live `RETIRE_FRAMES` (2
 pointer from `get()` is valid until the end of the next frame, except that `unregister_type` frees the retired
 payloads of the type it removes at once, because their deleter is the registering module's code (code sweep A9-1):
 `asset_type_registry::unregister_type` refuses (`INVALID_STATE`) while `is_in_use` reports a loaded or in-flight
-asset of the type, and otherwise runs the manager's `onUnregistering` hook before the description goes.
+asset of the type, and otherwise runs the manager's `onUnregistering` hook before the description goes. A first
+load queued before any source knew its id has no type until its blob header names one; while its job runs, the
+sources are asked again, and a job whose type no source can tell counts as a use of every type (its loader may be the
+one going).
 
 Cache validity is content based: `sourceHash` (source bytes plus side files, sorted by path),
 `settingsHash` (canonical JSON), importer version, type version and blob format version are all

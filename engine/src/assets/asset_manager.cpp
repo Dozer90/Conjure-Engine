@@ -1010,14 +1010,28 @@ struct asset_manager::state {
         return object;
     }
 
-    [[nodiscard]] bool type_in_use(asset_type_id type) const noexcept {
+    /// <summary>
+    /// True when a slot of the type is loaded or in flight. A first load whose type was unknown when it was asked
+    /// for (no source knew the id yet) learns it only from the blob header, after its job ran the loader; while that
+    /// job is outstanding the sources are asked for the type now, and a job whose type no source can tell counts as
+    /// a use of every type, since its loader may be the one being removed (before-U0 W2 review N4). Main thread.
+    /// </summary>
+    [[nodiscard]] bool type_in_use(asset_type_id type) const {
         for (u32 index = 0; index < slots.size(); ++index) {
             const asset_slot &slot = slots.at(index);
-            if (slot.type.load(std::memory_order_acquire) != type) {
+            const asset_state current = slot.state.load(std::memory_order_acquire);
+            if (current != asset_state::LOADED && !is_in_flight(current)) {
                 continue;
             }
-            const asset_state current = slot.state.load(std::memory_order_acquire);
-            if (current == asset_state::LOADED || is_in_flight(current)) {
+            const asset_type_id slotType = slot.type.load(std::memory_order_acquire);
+            if (slotType == type) {
+                return true;
+            }
+            if (slotType != asset_type_id::INVALID || !slots.data(slot).jobOutstanding) {
+                continue;
+            }
+            const std::optional<asset_type_id> known = source_type_of(slot.id);
+            if (!known.has_value() || *known == type) {
                 return true;
             }
         }
