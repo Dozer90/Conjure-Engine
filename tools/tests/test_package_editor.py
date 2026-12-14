@@ -10,8 +10,10 @@ Runs as the CTest entry `build.package_tool`; no third-party test framework is n
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import importlib.util
+import io
 import pathlib
 import sys
 import tarfile
@@ -241,6 +243,49 @@ def everyday_tree_refused(tool) -> None:
     assert not tool.check_everyday_tree(tool.ROOT / "build" / "dev", "windows-msvc-dev", False)
 
 
+def tar_owners_normalized(tool) -> None:
+    # CPack's .tar.gz names the account in every header; the rewrite keeps name, type, mode, mtime, link target and
+    # content, in order, and names no owner, and the gzip header names no file. The findings never quote a name.
+    with tempfile.TemporaryDirectory() as scratch:
+        archive = pathlib.Path(scratch) / "Conjure-0.1.0-dev-linux-x64.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            def add(name: str, kind: bytes, mode: int, data: bytes = b"", link: str = "") -> None:
+                member = tarfile.TarInfo(name)
+                member.type = kind
+                member.mode = mode
+                member.mtime = 1700000000
+                member.uid = 1000
+                member.gid = 1000
+                member.uname = "someone"
+                member.gname = "someone"
+                member.linkname = link
+                member.size = len(data) if kind == tarfile.REGTYPE else 0
+                bundle.addfile(member, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
+            add("Conjure", tarfile.DIRTYPE, 0o755)
+            add("Conjure/conjure_editor", tarfile.REGTYPE, 0o755, b"editor bytes")
+            add("Conjure/libconjure_shared.so", tarfile.SYMTYPE, 0o777, link="libconjure_shared.so.0")
+            add("Conjure/" + "n" * 120 + ".txt", tarfile.REGTYPE, 0o644, b"a long name")
+        before = tool.tar_owner_findings(archive)
+        assert len(before) == 4 and all("someone" not in line for line in before), before
+        assert "uid 1000, gid 1000; a user or group name" in before[1], before
+        tool.normalize_tar_owners(archive)
+        assert tool.tar_owner_findings(archive) == []
+        assert not (archive.parent / (archive.name + ".rewrite")).exists()
+        raw = archive.read_bytes()
+        assert raw[3] & 0x08 == 0, "the gzip header names a file"
+        assert b"someone" not in gzip.decompress(raw)
+        long_name = "Conjure/" + "n" * 120 + ".txt"
+        with tarfile.open(archive, "r:gz") as bundle:
+            members = bundle.getmembers()
+            names = [member.name for member in members]
+            assert names == ["Conjure", "Conjure/conjure_editor", "Conjure/libconjure_shared.so", long_name], names
+            assert [member.mode for member in members] == [0o755, 0o755, 0o777, 0o644]
+            assert all(member.mtime == 1700000000 for member in members)
+            assert members[0].isdir() and members[2].issym() and members[2].linkname == "libconjure_shared.so.0"
+            assert bundle.extractfile(members[1]).read() == b"editor bytes"
+            assert bundle.extractfile(members[3]).read() == b"a long name"
+
+
 tool_module = load_tool()
 
 
@@ -257,6 +302,7 @@ def main() -> int:
         ("package_editor - the Development tree links with its temporary files in the tree", link_temp_in_tree),
         ("package_editor - a file that names the temp folder is found in either encoding", folder_named),
         ("package_editor - the everyday Development tree is refused unless asked for", everyday_tree_refused),
+        ("package_editor - the .tar.gz is rewritten so that no header names an owner", tar_owners_normalized),
     ]
     failures: list[str] = []
     for title, case in cases:

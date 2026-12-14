@@ -10,10 +10,12 @@
    temporary files in the .pdb files, and the account's own temp folder names the account.
 2. Runs cpack in the Development tree (cmake/ConjurePackaging.cmake), which takes the Distribution tree's player
    component as player/: a .zip and an NSIS installer on Windows, a .tar.gz on Linux, each with a .sha256 file, in
-   <development tree>/packages.
+   <development tree>/packages. The .tar.gz is rewritten so that no header names the account that ran cpack
+   (owner uid and gid 0, no user or group name), and its .sha256 with it.
 3. On Windows zips the editor's .pdb files into Conjure-<version>-windows-x64-symbols.zip beside them, after checking
    that none of them names this machine's temp folder (they name the build tree by nature).
-4. Smoke-tests the archive: unpacks it into a scratch folder, checks its layout, runs
+4. Smoke-tests the archive: checks that no .tar.gz header names an owner, unpacks it into a scratch folder, checks
+   its layout, runs
    tools/check_distribution_paths.py over every file in it with the checkout, both build trees, the dependency
    sources they take from elsewhere and this machine's temp folder as roots (code sweep F613: no file may name
    them), has the unpacked editor create
@@ -40,6 +42,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -229,6 +232,50 @@ def write_checksum(path: pathlib.Path) -> pathlib.Path:
     return checksum
 
 
+def normalize_tar_owners(archive: pathlib.Path) -> None:
+    """Rewrites the .tar.gz <archive> so that no member names an owner: uid and gid 0, no user or group name. CPack's
+    archive generator writes the account that ran it into every header (policy CMP0206 OLD). Each member keeps its
+    name, type, mode, mtime, link target and content, in order; the gzip header names no file and no time."""
+    rewritten = archive.with_name(archive.name + ".rewrite")
+    with tarfile.open(archive, "r:gz") as source, rewritten.open("wb") as stream:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=stream, mtime=0) as compressed:
+            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as target:
+                for member in source:
+                    clean = tarfile.TarInfo(member.name)
+                    clean.type = member.type
+                    clean.mode = member.mode
+                    clean.mtime = member.mtime
+                    clean.linkname = member.linkname
+                    clean.devmajor = member.devmajor
+                    clean.devminor = member.devminor
+                    clean.uid = 0
+                    clean.gid = 0
+                    clean.uname = ""
+                    clean.gname = ""
+                    content = None
+                    if member.isreg():
+                        clean.size = member.size
+                        content = source.extractfile(member)
+                    target.addfile(clean, content)
+    os.replace(rewritten, archive)
+
+
+def tar_owner_findings(archive: pathlib.Path) -> list[str]:
+    """The members of the .tar.gz <archive> whose header names an owner: a uid or gid other than 0, or a user or
+    group name other than none or root. The lines never quote a name, which may be the account's."""
+    findings = []
+    with tarfile.open(archive, "r:gz") as bundle:
+        for member in bundle:
+            owners = []
+            if member.uid != 0 or member.gid != 0:
+                owners.append(f"uid {member.uid}, gid {member.gid}")
+            if member.uname not in ("", "root") or member.gname not in ("", "root"):
+                owners.append("a user or group name")
+            if owners:
+                findings.append(f"{member.name}: " + "; ".join(owners))
+    return findings
+
+
 def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str, env: dict[str, str]) -> pathlib.Path:
     """Installs the symbols component of the Development tree and zips it as <base_name>-symbols.zip."""
     cmake = cache_value(dev_dir, "CMAKE_COMMAND")
@@ -349,12 +396,17 @@ def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
 
 
 def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
-    """Unpacks the editor package, checks its layout and that no file in it names one of <roots>, and has the
-    unpacked editor create a project, export it with its player and run the exported game headless; then, with the
-    runtime taken out of player/, the export must fail and name it."""
+    """Checks that no header of a .tar.gz names an owner; unpacks the editor package, checks its layout and that no
+    file in it names one of <roots>, and has the unpacked editor create a project, export it with its player and run
+    the exported game headless; then, with the runtime taken out of player/, the export must fail and name it."""
     executable = ".exe" if WINDOWS else ""
     with tempfile.TemporaryDirectory(prefix="conjure_package_smoke_") as scratch:
         work = pathlib.Path(scratch)
+        if archive.name.endswith(".tar.gz"):
+            owners = tar_owner_findings(archive)
+            if owners:
+                raise PackagingError(f"{len(owners)} headers of {archive.name} name an owner:\n" + "\n".join(owners))
+            print(f"smoke test: no header of {archive.name} names an owner", flush=True)
         top = unpack(archive, work / "unpacked")
         problems = layout_problems(top, WINDOWS)
         if problems:
@@ -460,6 +512,9 @@ def main() -> int:
         archive = packages / (f"{base_name}.zip" if WINDOWS else f"{base_name}.tar.gz")
         if not archive.is_file():
             raise PackagingError(f"cpack wrote no {archive.name}")
+        if archive.name.endswith(".tar.gz"):
+            normalize_tar_owners(archive)
+            write_checksum(archive)
         if WINDOWS:
             installer = packages / f"{base_name}-setup.exe"
             if not installer.is_file():
