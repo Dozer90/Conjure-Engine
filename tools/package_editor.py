@@ -696,8 +696,8 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
 
         # The two ways past an incomplete player/, which project.export takes before it looks at that folder: a
         # distribution directory named (here a complete copy of player/), whose runtime the game gets, and
-        # copyRuntime false, which exports the game without a runtime. No editor test can reach them: player/ lies
-        # in the executable's folder (application::engine_directory()), which only an installed editor controls.
+        # copyRuntime false, which exports the game without a runtime. test_editor_process.cpp checks the same on a
+        # copy of the build's editor with stand-in files; here they run on the packaged editor and its real player.
         named = work / "exported_with_named_player"
         run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(named),
              "--distribution", str(complete_player)], timeout=PROCESS_TIMEOUT_SECONDS)

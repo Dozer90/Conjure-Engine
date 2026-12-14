@@ -5,6 +5,9 @@
 
 #include "editor_test_support.h"
 
+#include "editor/core/commands/command_support.h"
+
+#include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/process.h"
 #include "conjure/core/string_utils.h"
@@ -12,6 +15,7 @@
 #include "conjure/editor/headless_runner.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/engine/exit_code.h"
+#include "conjure/engine/export.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -52,13 +56,14 @@ namespace {
     }
 
     /// <summary>
-    /// Runs conjure_editor. The executable remembers trusted projects in the per-user trust store unless
-    /// --trust-store names another file, so every run that names none gets a store of its own in a scratch folder:
-    /// no case reads or writes the store of whoever runs the tests. A case that opens a project passes
+    /// Runs the conjure_editor at 'executable'. The executable remembers trusted projects in the per-user trust store
+    /// unless --trust-store names another file, so every run that names none gets a store of its own in a scratch
+    /// folder: no case reads or writes the store of whoever runs the tests. A case that opens a project passes
     /// --trust-project itself (04_editor.md D27). Every run also gets a --user-config folder of its own, so it never
     /// reads the user's real settings.
     /// </summary>
-    core::process_result run_editor(
+    core::process_result run_editor_at(
+      const std::string &executable,
       const std::vector<std::string> &arguments,
       f64 timeoutSeconds = 600.0,
       const std::filesystem::path &workingDirectory = {}
@@ -66,7 +71,7 @@ namespace {
         const testing::temp_directory trustStore = {};
         const testing::temp_directory userConfig = {};
         core::process_desc desc = {};
-        desc.executable = CONJURE_EDITOR_EXECUTABLE;
+        desc.executable = executable;
         desc.arguments = arguments;
         if (std::find(arguments.begin(), arguments.end(), TRUST_STORE_FLAG) == arguments.end()) {
             desc.arguments.emplace_back(TRUST_STORE_FLAG);
@@ -81,10 +86,62 @@ namespace {
         return std::move(result).value();
     }
 
+    /// <summary>
+    /// Runs the conjure_editor this build made (run_editor_at()).
+    /// </summary>
+    core::process_result run_editor(
+      const std::vector<std::string> &arguments,
+      f64 timeoutSeconds = 600.0,
+      const std::filesystem::path &workingDirectory = {}
+    ) {
+        return run_editor_at(CONJURE_EDITOR_EXECUTABLE, arguments, timeoutSeconds, workingDirectory);
+    }
+
+    /// <summary>
+    /// Copies the conjure_editor this build made into 'folder' with the libraries it loads (conjure_shared, and
+    /// nethost.dll where the build links it), as an installed editor lies, and returns the copy's path. The editor
+    /// takes player/ from its own folder (application::engine_directory()), so only a copy can have a player/ that
+    /// a case writes.
+    /// </summary>
+    std::filesystem::path copy_editor(const std::filesystem::path &folder) {
+        const std::filesystem::path built = std::filesystem::path(std::string_view(CONJURE_EDITOR_EXECUTABLE));
+        const std::filesystem::path source = built.parent_path();
+        std::vector<std::filesystem::path> names = {
+          built.filename(),
+          std::filesystem::path(core::dynamic_library::decorate_name("conjure_shared")),
+        };
+        std::error_code probe = {};
+        if (std::filesystem::is_regular_file(source / "nethost.dll", probe)) {
+            names.emplace_back("nethost.dll");
+        }
+        std::filesystem::create_directories(folder);
+        for (const std::filesystem::path &name : names) {
+            std::error_code copyError = {};
+            std::filesystem::copy_file(source / name, folder / name, copyError);
+            REQUIRE_MESSAGE(!copyError, "cannot copy " << path_argument(source / name) << ": " << copyError.message());
+        }
+        return folder / built.filename();
+    }
+
     void write_text(const std::filesystem::path &path, std::string_view text) {
         std::ofstream stream(path, std::ios::binary | std::ios::trunc);
         REQUIRE(stream.is_open());
         stream << text;
+    }
+
+    /// <summary>
+    /// A player folder at 'folder' that holds every entry support::player_entries() names, each file a stand-in: an
+    /// export only copies them.
+    /// </summary>
+    void write_player(const std::filesystem::path &folder) {
+        for (const std::string &entry : support::player_entries()) {
+            if (entry.ends_with('/')) {
+                std::filesystem::create_directories(folder / entry.substr(0, entry.size() - 1));
+            } else {
+                std::filesystem::create_directories(folder);
+                write_text(folder / entry, "stand-in");
+            }
+        }
     }
 
     /// <summary>
@@ -541,5 +598,71 @@ TEST_SUITE("editor/editor_process") {
         const core::process_result refused = run_editor(open);
         CHECK_MESSAGE(refused.exitCode == 2, refused.standardOutput << refused.standardError);
         CHECK(refused.standardError.find("PROJECT_NOT_TRUSTED") != std::string::npos);
+    }
+
+    TEST_CASE("regression - #101 editor_process an installed editor whose player/ lacks the runtime refuses the "
+      "export before writing, unless the export names a distribution directory or copies no runtime [process]") {
+        const std::string executable = CONJURE_EDITOR_EXECUTABLE;
+        REQUIRE_MESSAGE(!executable.empty(), "the conjure_editor executable path was not configured");
+        testing::temp_directory directory = {};
+        const std::filesystem::path installed = directory.path() / "installed";
+        const std::string installedEditor = path_argument(copy_editor(installed));
+        const std::string runtimeName = engine::export_pipeline::runtime_executable_name();
+        write_player(installed / "player");
+        REQUIRE(std::filesystem::remove(installed / "player" / runtimeName));
+        const std::filesystem::path complete = directory.path() / "complete_player";
+        write_player(complete);
+        const std::filesystem::path project = directory.path() / "project";
+        // Without scripting: a project that enables it gets its managed code published, which runs dotnet, and this
+        // case is about the player the export takes.
+        editor_test::write_project(project, "process_test", R"("scripting": {"enabled": false})");
+        const std::vector<std::string> opened = {
+          "--headless", "--project", path_argument(project), "--trust-project", "--ai-port", "0", "--log-level", "warn",
+        };
+
+        // The default player/ is incomplete: the export fails before anything is cooked and names the missing file.
+        const std::filesystem::path refusedDirectory = directory.path() / "refused";
+        std::vector<std::string> refuse = opened;
+        refuse.insert(refuse.end(), {"--export", path_argument(refusedDirectory)});
+        const core::process_result refused = run_editor_at(installedEditor, refuse);
+        CHECK_FALSE(refused.timedOut);
+        CHECK_MESSAGE(refused.exitCode != 0, refused.standardOutput << refused.standardError);
+        CHECK_MESSAGE(
+          refused.standardError.find("has no " + runtimeName) != std::string::npos,
+          refused.standardOutput << refused.standardError
+        );
+        CHECK_FALSE(std::filesystem::exists(refusedDirectory / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(refusedDirectory / runtimeName));
+
+        // A named distribution directory is taken instead of player/, and the game gets its runtime.
+        const std::filesystem::path namedDirectory = directory.path() / "named";
+        std::vector<std::string> named = opened;
+        named.insert(
+          named.end(),
+          {"--export", path_argument(namedDirectory), "--distribution", path_argument(complete)}
+        );
+        const core::process_result fromNamed = run_editor_at(installedEditor, named);
+        CHECK_FALSE(fromNamed.timedOut);
+        CHECK_MESSAGE(fromNamed.exitCode == 0, fromNamed.standardOutput << fromNamed.standardError);
+        CHECK(std::filesystem::is_regular_file(namedDirectory / "project.json"));
+        CHECK(std::filesystem::is_regular_file(namedDirectory / runtimeName));
+
+        // copyRuntime false never looks at player/: the game is exported without a runtime.
+        const std::filesystem::path bareDirectory = directory.path() / "bare";
+        const std::filesystem::path commands = directory.path() / "export_without_runtime.json";
+        write_text(
+          commands,
+          std::format(
+            R"([{{"cmd":"project.export","args":{{"directory":"{}","copyRuntime":false}}}}])",
+            path_argument(bareDirectory)
+          )
+        );
+        std::vector<std::string> bare = opened;
+        bare.insert(bare.end(), {"--exec", path_argument(commands)});
+        const core::process_result withoutRuntime = run_editor_at(installedEditor, bare);
+        CHECK_FALSE(withoutRuntime.timedOut);
+        CHECK_MESSAGE(withoutRuntime.exitCode == 0, withoutRuntime.standardOutput << withoutRuntime.standardError);
+        CHECK(std::filesystem::is_regular_file(bareDirectory / "project.json"));
+        CHECK_FALSE(std::filesystem::exists(bareDirectory / runtimeName));
     }
 }
