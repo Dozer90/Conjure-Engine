@@ -5,7 +5,8 @@
        write their output. ConjureManagedDir names the directory holding Conjure.Managed.dll: the editor's
        script.compile and project.export pass it, and a build by hand passes -p:ConjureManagedDir=<dir>. There is
        deliberately no default: where the engine lies is not knowable from here, and a wrong guess would surface as
-       an unrelated missing-reference error. -->
+       an unrelated missing-reference error. EnableDynamicLoading puts the assemblies of the NuGet packages a script
+       uses beside Game.dll, where the engine's script load context looks for them. -->
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -17,6 +18,7 @@
     <AssemblyName>Game</AssemblyName>
     <RootNamespace>Game</RootNamespace>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <Target Name="ConjureCheckManagedDir" BeforeTargets="ResolveAssemblyReferences"
           Condition="'$(ConjureManagedDir)' == '' Or !Exists('$(ConjureManagedDir)/Conjure.Managed.dll')">

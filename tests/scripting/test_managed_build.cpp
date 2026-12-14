@@ -361,22 +361,43 @@ TEST_SUITE("scripting/managed_build") {
     }
 
     TEST_CASE(
-      "regression - code sweep B3-DL3-SCRIPT-TEMPLATE-A tests/assets/projects/scripted/scripts/Game.csproj is a byte "
-      "copy of the game template"
+      "regression - code sweep B3-DL3-SCRIPT-TEMPLATE-A the game projects in the tree are byte copies of the game "
+      "template"
     ) {
         // The scripted project the nightly and the editor's FU-PDB case export holds scripts/Game.csproj as the
         // editor's script.create writes it, which is managed/Conjure.Templates/Game/Game.csproj byte for byte. It was
-        // a third hand-kept copy and had drifted from the template.
+        // a third hand-kept copy and had drifted from the template; the feature_test sample's project is the same
+        // kind of copy (code sweep F447 changed all three together).
         // read_file, not read_text_file, which would drop a byte order mark.
         core::vfs::native_file_system sources(scripting_test::source_root(), true);
         const core::result<std::vector<std::byte>> game =
           sources.read_file("managed/Conjure.Templates/Game/Game.csproj");
         CONJURE_REQUIRE_OK(game);
-        const core::result<std::vector<std::byte>> scripted =
-          sources.read_file("tests/assets/projects/scripted/scripts/Game.csproj");
-        CONJURE_REQUIRE_OK(scripted);
         REQUIRE_FALSE(game.value().empty());
-        CHECK(scripted.value() == game.value());
+        for (const std::string_view copy :
+             {"tests/assets/projects/scripted/scripts/Game.csproj", "samples/feature_test/scripts/Game.csproj"}) {
+            CAPTURE(copy);
+            const core::result<std::vector<std::byte>> bytes = sources.read_file(copy);
+            CONJURE_REQUIRE_OK(bytes);
+            CHECK(bytes.value() == game.value());
+        }
+    }
+
+    TEST_CASE("regression - code sweep F447 the game template and its copies enable dynamic loading") {
+        // Without EnableDynamicLoading a build does not copy the assemblies of a NuGet package beside Game.dll, where
+        // GameAssemblyLoadContext's AssemblyDependencyResolver looks, and a script using one fails at first use.
+        core::vfs::native_file_system sources(scripting_test::source_root(), true);
+        constexpr std::string_view PROJECTS[] = {
+          "managed/Conjure.Templates/Game/Game.csproj",
+          "tests/assets/projects/scripted/scripts/Game.csproj",
+          "samples/feature_test/scripts/Game.csproj",
+        };
+        for (const std::string_view project : PROJECTS) {
+            CAPTURE(project);
+            const core::result<std::string> text = sources.read_text_file(project);
+            CONJURE_REQUIRE_OK(text);
+            CHECK(project_property(text.value(), "EnableDynamicLoading") == "true");
+        }
     }
 
     TEST_CASE("managed_build_runner - a dotnet that cannot start yields a launch failure on the main thread") {
