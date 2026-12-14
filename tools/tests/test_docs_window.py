@@ -24,6 +24,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import unittest.mock
@@ -833,12 +834,22 @@ class FakeKernel32:
         self.lock_calls = []
         self.image = "C:\\Program Files (x86)\\Vendor\\USBLCD.exe"
         self.elevated = True
+        # GetTickCount reads the clock this many milliseconds past Windows' last input, one entry a read (the last one
+        # stays); 'on_clock' runs at each read, before it.
+        self.clock = [31]
+        self.on_clock = None
         self.opens = True
         self.token = True
         self.closed = []
 
     def GetCurrentThreadId(self):  # noqa: N802 (Windows' names, here and below)
         return 9
+
+    def GetTickCount(self):  # noqa: N802
+        if self.on_clock is not None:
+            self.on_clock()
+        ahead = self.clock.pop(0) if len(self.clock) > 1 else self.clock[0]
+        return (self.user32.tick + ahead) & 0xFFFFFFFF
 
     def CreateMutexW(self, attributes, owned, name):  # noqa: N802
         self.lock_calls.append(("create", attributes, owned, name))
@@ -1276,6 +1287,131 @@ class DesktopTests(unittest.TestCase):
         with self.assertRaisesRegex(docs_window.CaptureError, "input came after it"):
             self.desk_of(later).release_stale()
         self.assertEqual((later.user32.calls, self.marker.read_text(encoding="utf-8")), ([], written))
+
+    def test_someone_s_press_in_the_tick_of_the_run_s_input_is_never_vouched_for(self) -> None:
+        # Windows' input times move in timer steps: the owner's press within the step of the run's move carries the
+        # move's time, and the watch may see it only after the run read that time.
+        api = desktop_api()
+        desk = self.desk_of(api)
+        api.kernel32.clock = [0, 16, 31]  # the clock is still in the move's step when the run reads its time
+        reads = []
+
+        def owner_presses():
+            api.kernel32.on_clock = None
+            api.user32.down = {0x01}
+            api.user32.watch.saw_mouse(0x0201, False, 0)  # the time stays 1001, the move's
+
+        def at_the_second_read():
+            reads.append(api.user32.tick)
+            if len(reads) == 2:  # the press comes while the run waits, after its first read of the clock
+                owner_presses()
+
+        api.kernel32.on_clock = at_the_second_read
+        desk.move((300, 40))
+        if api.kernel32.on_clock is not None:  # a run that stops reading early: the press comes as its confirm ends
+            owner_presses()
+        self.assertEqual((api.user32.tick, desk.own_input), (1001, None))
+        desk.mark_press("left")  # the run marks before its checks, which then stop it
+        self.assertEqual(desk.record(), self.own_record(["left"], None))
+        # Killed here, before its finally: the next run finds the owner's press at the marker's time.
+        later = desktop_api()
+        later.user32.tick, later.user32.down = 1001, {0x01}
+        written = self.marker.read_text(encoding="utf-8")
+        with self.assertRaisesRegex(docs_window.CaptureError, "someone holds them"):
+            self.desk_of(later).release_stale()
+        self.assertEqual((later.user32.calls, self.marker.read_text(encoding="utf-8")), ([], written))
+
+    def test_the_run_s_input_time_is_its_own_once_the_clock_is_past_its_timer_step(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        reads = []
+        api.kernel32.clock = [0, 16, 31]
+        api.kernel32.on_clock = lambda: reads.append(api.user32.tick)
+        desk.move((300, 40))
+        self.assertEqual((reads, desk.own_input), ([1001, 1001, 1001], 1001))
+
+    def test_a_clock_that_does_not_get_past_the_run_s_input_leaves_its_time_unvouched(self) -> None:
+        for name, clock in (("never far enough", [19]), ("behind the input", [-1])):
+            with self.subTest(name):
+                api = desktop_api()
+                api.kernel32.clock = clock
+                desk = self.desk_of(api)
+                began = time.monotonic()
+                desk.move((300, 40))
+                self.assertGreaterEqual(time.monotonic() - began, docs_window.OWN_INPUT_WAIT_SECONDS)
+                self.assertIsNone(desk.own_input)
+        api = desktop_api()
+        api.user32.tick = 0xFFFFFFF0  # Windows' times wrap every 49.7 days
+        desk = self.desk_of(api)
+        desk.move((300, 40))  # the clock reads 0x10, 31 ms past the move's 0xFFFFFFF1
+        self.assertEqual(desk.own_input, 0xFFFFFFF1)
+
+    def test_input_the_watch_missed_while_the_clock_moved_on_leaves_the_run_s_time_unvouched(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+
+        def input_unseen():
+            api.kernel32.on_clock = None
+            api.user32.tick += 1
+
+        api.kernel32.on_clock = input_unseen
+        desk.move((300, 40))
+        self.assertEqual((api.user32.tick, desk.own_input, api.user32.watch.foreign), (1002, None, False))
+
+    def test_input_as_a_run_reads_the_buttons_down_stops_it_before_it_starts(self) -> None:
+        api = desktop_api()
+        api.user32.down = {0x01}
+        written = self.write_record(["left"])  # it vouches for the left button at Windows' time, 1000
+        keys = api.user32.GetAsyncKeyState
+
+        def someone_presses(key):
+            api.user32.tick = 1001  # someone's press, as the run reads the buttons
+            return keys(key)
+
+        api.user32.GetAsyncKeyState = someone_presses
+        with self.assertRaisesRegex(docs_window.CaptureError, "used the mouse or the keyboard as the run began"):
+            self.desk_of(api).release_stale()
+        self.assertEqual((api.user32.calls, self.marker.read_text(encoding="utf-8")), ([], written))
+        self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN + self.LOCK_LET_GO)
+
+    def test_two_threads_write_the_marker_one_at_a_time(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        desk.mark_press("left")
+        replace = os.replace
+        other = []
+
+        def renaming(source, target):
+            if not other:  # the run's write, at its rename: a console handler's write starts
+                other.append(threading.Thread(target=desk.write_marker))
+                other[0].start()
+                other[0].join(0.2)
+                self.assertTrue(other[0].is_alive())  # its write waits for this one to end
+                desk.held_names.discard("left")  # what it writes is the state once it may write
+            replace(source, target)
+
+        with unittest.mock.patch.object(docs_window.os, "replace", renaming):
+            desk.mark_press("right")
+            other[0].join(5)
+        self.assertFalse(other[0].is_alive())
+        self.assertEqual(desk.record(), self.own_record(["right"], None))  # the later write, whole
+        self.assertEqual(sorted(path.name for path in self.marker.parent.iterdir()), ["held.json"])
+
+    def test_a_marker_write_that_waits_too_long_for_another_fails_as_one_that_cannot_be_written(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        desk.marker_lock.acquire()  # a write that does not end, or a lock a Ctrl+C left taken
+        try:
+            with unittest.mock.patch.object(docs_window, "MARKER_LOCK_SECONDS", 0.05):
+                with self.assertRaisesRegex(docs_window.CaptureError,
+                                            "cannot be written: another write of the marker did not end"):
+                    desk.mark_press("left")
+                desk.unmark("left")  # passed over, as a marker that cannot be written is
+        finally:
+            desk.marker_lock.release()
+        self.assertFalse(self.marker.exists())
+        desk.mark_press("left")  # once the lock is free, the marker is written again
+        self.assertEqual(desk.record(), self.own_record(["left"], None))
 
     def test_the_run_s_input_after_someone_s_vouches_for_nothing(self) -> None:
         api = desktop_api()

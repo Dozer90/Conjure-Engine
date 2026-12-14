@@ -51,10 +51,12 @@ LOG = logging.getLogger("mkdocs.hooks.docs_pictures")
 # A <picture> or </picture> tag, or an <img> whose src names a .jxl file, as Python-Markdown writes it from
 # ![alt](path.jxl): in double or single quotes (the other may be part of the path, as in owner's.jxl), the path perhaps
 # followed by a query or a fragment ('suffix'), such as Material's #only-dark and #only-light, which show a picture in
-# one colour scheme alone.
+# one colour scheme alone. The attributes before src are read whole, so text in another attribute's value, such as
+# alt="Set src='icon.jxl' here", is never taken for the src.
 PICTURE_OR_IMAGE = re.compile(
     r'(?P<picture><(?P<closing>/?)picture\b)'
-    r'|<(?P<tag>img)\b(?P<before>[^>]*?)\ssrc=(?P<quote>["\'])(?P<src>(?:(?!(?P=quote))[^?#])+\.jxl)'
+    r'|<(?P<tag>img)\b(?P<before>(?:\s+[^\s"\'>/=]+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+))?)*?)'
+    r'\ssrc=(?P<quote>["\'])(?P<src>(?:(?!(?P=quote))[^?#])+\.jxl)'
     r'(?P<suffix>[?#](?:(?!(?P=quote))[^>])*)?(?P=quote)(?P<after>[^>]*)>',
     re.IGNORECASE)
 

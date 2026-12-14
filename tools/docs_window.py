@@ -66,6 +66,17 @@ RUN_LOCK_NAME = "Local\\conjure-docs-screenshots"
 # then releases them, and only them; a marker that cannot be read may name a button someone's run left down, so the
 # next run does not start.
 HELD_MARKER = pathlib.Path(tempfile.gettempdir()) / "conjure-docs-screenshots-held.json"
+# GetLastInputInfo and GetTickCount move in steps of the system timer (about 15.6 ms), so someone's input in the same
+# step as the run's carries the same time. The time of the run's input vouches only once the clock is this far past it
+# (more than one step after the input, whenever in its step the input came), so that anyone's input with that time
+# has reached the watch; the wait for it ends after OWN_INPUT_WAIT_SECONDS (two steps and the scheduler's slack), and
+# the time then vouches for nothing.
+OWN_INPUT_MARGIN_MS = 20
+OWN_INPUT_WAIT_SECONDS = 0.05
+OWN_INPUT_INTERVAL_SECONDS = 0.002
+# A write of the held-button marker waits this long for another thread's to end; past it, the write fails as one that
+# cannot reach the file would (a Ctrl+C between taking the lock and the block that lets it go could leave it held).
+MARKER_LOCK_SECONDS = 2.0
 WM_MOUSEMOVE = 0x0200
 # The keys a command file may press, by name, with their virtual-key codes. No modifiers: GLFW reads the state of Ctrl,
 # Shift and Alt from the real keyboard, which posted messages do not change.
@@ -575,6 +586,9 @@ class WindowsDesk:
         self.watch = watch
         self.marker = marker
         self.lock = threading.Lock()
+        # One write of the marker at a time: a console handler's let_go (under 'lock') and the run's own confirm may
+        # write it together, and both write through the same .part file.
+        self.marker_lock = threading.Lock()
         self.run_lock = None
         self.stopped = False
         self.held_names: set[str] = set()
@@ -746,6 +760,9 @@ class WindowsDesk:
         vouched = set(record["buttons"]) if record is not None and last is not None and record["input"] == last \
             else set()
         down = self.buttons_down()
+        if self.last_input() != last:
+            raise CaptureError("someone used the mouse or the keyboard as the run began (Windows took input while it "
+                               "read the buttons down), so the run did not start")
         unmarked = sorted(down - vouched)
         if unmarked:
             named = record is not None and bool(set(unmarked) & set(record["buttons"]))
@@ -802,15 +819,21 @@ class WindowsDesk:
 
     def write_marker(self) -> None:
         """Writes the run's marker, the buttons it holds and the time of its own last input, to a file beside it that
-        then replaces it whole: a run killed mid-write leaves the marker before it, never half of one."""
-        record = {"input": self.own_input, "buttons": sorted(self.held_names)}
-        partial = self.marker.with_name(f"{self.marker.name}.part")
+        then replaces it whole: a run killed mid-write leaves the marker before it, never half of one. One thread
+        writes at a time (MARKER_LOCK_SECONDS), each the state as it then stands."""
+        if not self.marker_lock.acquire(timeout=MARKER_LOCK_SECONDS):
+            raise OSError("another write of the marker did not end")
         try:
-            partial.write_text(json.dumps(record), encoding="utf-8")
-            os.replace(partial, self.marker)
+            record = {"input": self.own_input, "buttons": sorted(self.held_names)}
+            partial = self.marker.with_name(f"{self.marker.name}.part")
+            try:
+                partial.write_text(json.dumps(record), encoding="utf-8")
+                os.replace(partial, self.marker)
+            finally:
+                with contextlib.suppress(OSError):
+                    partial.unlink(missing_ok=True)
         finally:
-            with contextlib.suppress(OSError):
-                partial.unlink(missing_ok=True)
+            self.marker_lock.release()
 
     def mark_press(self, button: str) -> None:
         """Names 'button' in the marker before its press: CaptureError when the marker cannot be written."""
@@ -950,14 +973,30 @@ class WindowsDesk:
         if not self.watched(seen):
             raise Interrupted("the input watch did not see the run's own input, so it would not see the user's either: "
                               "the run stopped")
-        # Windows took the run's input: its time is the run's own, unless the watch saw someone else's by now.
-        last = self.last_input()
-        self.own_input = None if self.watch.foreign else last
+        # Windows took the run's input: its time is the run's own, once nobody else's can share it.
+        self.own_input = self.settled(self.last_input())
         if self.held_names:
             # The marker's time becomes this input's, so a run killed from here on leaves a marker the next run
             # trusts, as long as no one else's input comes after.
             with contextlib.suppress(OSError):
                 self.write_marker()
+
+    def settled(self, last: int | None) -> int | None:
+        """'last', the time Windows gives for the run's input just confirmed, once the clock is OWN_INPUT_MARGIN_MS past
+        it, so that anyone's input in the same timer step has reached the watch; None when the clock does not get
+        there within OWN_INPUT_WAIT_SECONDS, when the watch saw someone's input by then, or when Windows took any input
+        since (the times wrap every 49.7 days, as Windows' own do)."""
+        if last is None:
+            return None
+        deadline = time.monotonic() + OWN_INPUT_WAIT_SECONDS
+        # A clock that reads before 'last' (a difference past half the range) has not got there either.
+        while not OWN_INPUT_MARGIN_MS <= (self.api.kernel32.GetTickCount() - last) & 0xFFFFFFFF < 0x80000000:
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(OWN_INPUT_INTERVAL_SECONDS)
+        if self.watch.foreign or self.last_input() != last:
+            return None
+        return last
 
     def watched(self, seen: int) -> bool:
         """Whether the watch counts more of the run's own input than 'seen' within WATCH_SECONDS."""
@@ -1147,6 +1186,7 @@ def win32():
     declare(kernel32.GetModuleHandleW, [wintypes.LPCWSTR], wintypes.HMODULE)
     declare(kernel32.SetConsoleCtrlHandler, [api.HANDLER_ROUTINE, BOOL], BOOL)
     declare(kernel32.SetThreadExecutionState, [wintypes.DWORD], wintypes.DWORD)
+    declare(kernel32.GetTickCount, [], wintypes.DWORD)
     declare(user32.SystemParametersInfoW, [UINT, UINT, ctypes.c_void_p, UINT], BOOL)
     declare(user32.GetLastInputInfo, [ctypes.POINTER(kinds.LASTINPUTINFO)], BOOL)
     declare(kernel32.CreateMutexW, [ctypes.c_void_p, BOOL, wintypes.LPCWSTR], wintypes.HANDLE)

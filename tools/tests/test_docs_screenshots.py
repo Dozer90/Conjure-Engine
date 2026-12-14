@@ -1065,6 +1065,22 @@ class RunTests(TestCase):
         self.assertIn(f"New or changed, to review:\n  {self.images / 'main-window.jxl'}\n"
                       f"  {self.images / 'inspector.jxl'}\n", output)
 
+    def test_ctrl_c_as_a_picture_s_rename_ends_still_lists_it(self) -> None:
+        replace = os.replace
+        renamed = []
+
+        def interrupting_the_first_picture(source, target):
+            replace(source, target)
+            if pathlib.Path(target).parent == self.images and not renamed:
+                renamed.append(pathlib.Path(target))
+                raise KeyboardInterrupt  # Python takes a Ctrl+C as the rename returns
+
+        with unittest.mock.patch.object(shots.os, "replace", interrupting_the_first_picture):
+            output = self.take_interrupted()
+        self.assertEqual(renamed, [self.images / "main-window.jxl"])
+        self.assertIn(f"New or changed, to review:\n  {self.images / 'main-window.jxl'}\n", output)
+        self.assertNotIn("inspector", output)
+
     def picture(self, shot_id: str) -> docs_window.Picture:
         return docs_window.read_pnm(self.images / f"{shot_id}.jxl")
 
@@ -1552,6 +1568,23 @@ class RunTests(TestCase):
         self.assertIn("the disk is full", problems[0])
         self.assertEqual(review, [self.images / "main-window.jxl"])
         self.assertTrue((self.images / "main-window.jxl").is_file())
+        self.assertFalse((self.images / "inspector.jxl").exists())
+
+    def test_a_failed_rename_leaves_the_picture_off_the_review_list(self) -> None:
+        replace = os.replace
+        calls = []
+
+        def failing_second(source, target):
+            if pathlib.Path(target).parent == self.images:
+                calls.append(pathlib.Path(target))
+                if len(calls) == 2:
+                    raise PermissionError("the picture is open elsewhere")
+            return replace(source, target)
+
+        with unittest.mock.patch.object(shots.os, "replace", failing_second):
+            summary, problems, review = self.run_page()
+        self.assertIn("the picture is open elsewhere", problems[0])
+        self.assertEqual(review, [self.images / "main-window.jxl"])
         self.assertFalse((self.images / "inspector.jxl").exists())
 
     def test_a_failed_copy_leaves_the_old_picture_whole(self) -> None:

@@ -1208,7 +1208,7 @@ def store(page: Page, run: pathlib.Path, tools: JxlTools,
     picture is compared and encoded before the first is copied, so a failed conversion leaves the folder as it was.
     Each copy goes to a .part file beside its picture, which then replaces it whole, so a failed copy leaves the old
     picture as it was; StoreError when a copy fails. Each picture joins 'review', the run's list of pictures to review,
-    as soon as it replaces the old one, so the list holds it however the run ends, Ctrl+C included."""
+    as it replaces the old one, so the list holds it however the run ends, Ctrl+C included."""
     new, altered, unchanged = [], [], []
     (run / "old").mkdir()
     for shot in page.commands.shots:
@@ -1232,8 +1232,14 @@ def store(page: Page, run: pathlib.Path, tools: JxlTools,
             partial = target.with_name(f"{target.name}.part")
             try:
                 shutil.copyfile(run / "pictures" / f"{shot_id}.jxl", partial)
-                os.replace(partial, target)
+                # Listed before the rename, so that a Ctrl+C coming as it ends cannot leave the new picture unlisted;
+                # a rename that fails takes it off again.
                 review.append(target)
+                try:
+                    os.replace(partial, target)
+                except OSError:
+                    review.pop()
+                    raise
             finally:
                 partial.unlink(missing_ok=True)
     except OSError as error:
