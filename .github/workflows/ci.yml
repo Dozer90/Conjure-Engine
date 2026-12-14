@@ -395,6 +395,8 @@ jobs:
           python tools/regenerate_docs.py --check || exit /b 1
           python -m pip install -r tools/docs_requirements.txt || exit /b 1
           python tools/tests/test_docs_site.py || exit /b 1
+          rem Checked, never published: no djxl here, so the .jxl pictures get no PNG copies (tools/docs_pictures.py).
+          set CONJURE_DOCS_CHECK_ONLY=1
           python -m mkdocs build --strict || exit /b 1
 
       - name: Cache dependency sources

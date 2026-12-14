@@ -41,28 +41,32 @@ pictures and the session are the tool's. "vars", optional too, names values that
 says what it shows once: a text that is only "${heroRow}" becomes the value itself, of whatever type, and inside a
 longer text the value must be text or a number. Values are used as written, and "work" is not a variable's name.
 
-What the protocol cannot do (open a menu, hover, drag, type in a field) is input. The editor (GLFW) takes the
-pointer from the real one only, so {"click": [x, y]} ("button": "right" for a context menu), {"move": [x, y]} (hover)
-and {"drag": [[x, y], [x, y]]} ("button" too) move and press the REAL pointer, in window pixels: the editor's window
-comes to the front first, and nobody may touch the mouse while a page runs. The run stops at once, releasing any
-button, when the pointer is not where it was put or another window comes to the front or under it
-(docs_window.Pointer). {"text": "My Game"} and {"key": "enter"} (one of docs_window.KEYS) are posted to the editor's
-window alone, so they cannot reach another window; there are no modifier keys, which GLFW reads from the real
-keyboard. Each input waits "waitFrames" frames after (default DEFAULT_INPUT_WAIT_FRAMES). A shot whose last input
-since the shot before is a click, move or drag shows the pointer; "cursor": true or false says otherwise.
+What the protocol cannot do (open a menu, hover, drag, type in a field) is input. The editor (GLFW) takes the pointer
+from the real one only, so {"click": [x, y]} ("button": "right" for a context menu), {"move": [x, y]} (hover) and
+{"drag": [[x, y], [x, y]]} ("button" too) move and press the REAL pointer, in window pixels: the editor's window comes
+to the front first, and nobody may touch the mouse or keyboard while a run goes. From its start the run watches both,
+and it stops at its next step, releasing any button and ending the editor, once anyone else uses them, the pointer is
+not where the run left it, another window comes to the front or under the pointer, or a mouse button is down before a
+press (docs_window.Guard and Pointer, across pages too). Each page first parks the pointer on the editor's title bar,
+off every picture. Ctrl+C, Ctrl+Break and closing the console let go and end the editor too. {"text": "My Game"} and
+{"key": "enter"} (one of docs_window.KEYS) are posted to the editor's window alone, so they cannot reach another window;
+there are no modifier keys, which GLFW reads from the real keyboard. Each input waits "waitFrames" frames after (default
+DEFAULT_INPUT_WAIT_FRAMES). A shot whose last input since the shot before is a click, move or drag shows the pointer;
+"cursor": true or false says otherwise.
 
-Every path a picture may show (the start screen's folders, Recent projects, the Console's lines) is under the run
-root, --run-root, by default DEFAULT_RUN_ROOT. The pages are public, so the tool refuses a root whose path holds the
-Windows user name. Every page empties the root first and removes it after, so the tool takes only a new or empty
-folder, or one it made. The run's own files (the user configuration, the trust store, the editor's log) are in its
-TOOL_FOLDER. A page whose editor logged the user name gets a note: the Console shows the log. The log names the
-editor's own folder too, so a real run takes an editor copied to a folder whose path holds no user name, passed as
---editor: from its build tree's bin, the conjure_* programs and libraries, nethost.dll and the core_system_libraries,
-fonts, managed, managed_export, samples and shaders folders. A build tree under the user's folder would put the name
-in every picture's Console. The samples folder holds the game assembly the build made for each sample
-(samples/<sample>/managed, from its conjure_managed_*_scripts target); the tool stages it into the project's copy, as
-the engine's tests do, so the sample's scripts run in the pictures, and notes a page whose sample has scripts and no
-built assembly.
+Every path a picture may show (the start screen's folders, Recent projects, the Console's lines) is under the run root,
+--run-root, by default DEFAULT_RUN_ROOT. The pages are public, so the tool refuses a root whose path holds the Windows
+user name. Every page empties the root first and removes it after, so the tool also refuses a root that holds or lies in
+the repository, the editor's folder or the JPEG XL tools' folder, and it deletes only what it made: it lists what it
+puts there in its TOOL_FOLDER, and a root holding anything else (such as what the editor of a killed run wrote) is
+refused. The run's own files (the user configuration, the trust store, the editor's log) are in its TOOL_FOLDER. A page
+whose editor logged the user name gets a note: the Console shows the log. The log names the editor's own folder too, so
+a real run takes an editor copied to a folder whose path holds no user name, passed as --editor: from its build tree's
+bin, the conjure_* programs and libraries, nethost.dll and the core_system_libraries, fonts, managed, managed_export,
+samples and shaders folders. A build tree under the user's folder would put the name in every picture's Console. The
+samples folder holds the game assembly the build made for each sample (samples/<sample>/managed, from its
+conjure_managed_*_scripts target); the tool stages it into the project's copy, as the engine's tests do, so the sample's
+scripts run in the pictures, and notes a page whose sample has scripts and no built assembly.
 
 Every run is the same editor in the same state: a window on the primary monitor whose client area is WINDOW_SIZE, at
 100 % UI scale in the Midnight theme, a fixed frame delta, a fresh user configuration (no user theme, font, setting or
@@ -103,6 +107,7 @@ import pathlib
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -131,6 +136,9 @@ DEFAULT_WAIT_FRAMES = 10
 SETTLE_FRAMES = 5
 EDITOR_START_SECONDS = 120
 REQUEST_TIMEOUT_SECONDS = 300
+# How long a wait may take while a button is held (a drag): a stalled editor must not keep the button down for
+# REQUEST_TIMEOUT_SECONDS.
+HELD_WAIT_SECONDS = 10
 QUIT_TIMEOUT_SECONDS = 60
 CONVERT_TIMEOUT_SECONDS = 120
 DEFAULT_INPUT_WAIT_FRAMES = 5
@@ -146,6 +154,8 @@ JXL_TOOLS_VARIABLE = "CONJURE_JXL_TOOLS"
 CJXL_LOSSLESS = ("-d", "0", "-e", "7")
 DEFAULT_RUN_ROOT = pathlib.Path("C:/ConjureDocs")
 TOOL_FOLDER = ".docs-screenshots"
+# In TOOL_FOLDER: the run root's entries the tool made (TOOL_FOLDER aside), which a page may delete.
+MADE_FILE = "made.json"
 USER_MASK = "<user>"
 WORK_PLACEHOLDER = "${work}"
 WORK_NAME = "work"
@@ -292,8 +302,7 @@ def load_command_file(path: pathlib.Path, root: pathlib.Path = ROOT) -> tuple[Co
     project = None
     if "project" in document:
         named = document["project"]
-        if not isinstance(named, str) or not named or pathlib.PurePosixPath(named).is_absolute() or ".." in \
-                pathlib.PurePosixPath(named).parts:
+        if not isinstance(named, str) or not named or not stays_inside(root, named):
             problems.append(f"{COMMAND_FILE_NAME}: project must name a folder of the repository (got {named!r})")
         elif not (root / named / "project.json").is_file():
             problems.append(f"{COMMAND_FILE_NAME}: project {named} holds no project.json")
@@ -583,6 +592,21 @@ def find_jxl_tools(folder: pathlib.Path | None) -> JxlTools:
     return tools
 
 
+def stays_inside(folder: pathlib.Path, relative: str) -> bool:
+    """Whether the path a file names, relative to 'folder', stays in it: read as Windows and as POSIX read it, it has
+    no drive, root or '..' part, and resolved (links followed) it lies in the folder."""
+    windows, posix = pathlib.PureWindowsPath(relative), pathlib.PurePosixPath(relative)
+    if windows.anchor or posix.is_absolute() or ".." in windows.parts or ".." in posix.parts:
+        return False
+    return (folder / relative).resolve().is_relative_to(folder.resolve())
+
+
+def overlaps(one: pathlib.Path, other: pathlib.Path) -> bool:
+    """Whether one folder is the other or lies in it, either way, once both are resolved."""
+    one, other = one.resolve(), other.resolve()
+    return one.is_relative_to(other) or other.is_relative_to(one)
+
+
 def user_names() -> list[str]:
     """The Windows user name and the user profile folder's name (they can differ), longest first."""
     names = {os.environ.get("USERNAME", ""), pathlib.PureWindowsPath(os.environ.get("USERPROFILE", "")).name}
@@ -596,27 +620,86 @@ def mask_user_names(text: str, names: list[str]) -> str:
     return text
 
 
-def check_run_root(root: pathlib.Path, names: list[str]) -> pathlib.Path:
+def check_run_root(root: pathlib.Path, names: list[str], protected: list[pathlib.Path]) -> pathlib.Path:
     """'root' made absolute, once the pictures may show it (it holds none of 'names', nor does the folder it links
-    to) and the tool may empty it (it is new, empty or holds TOOL_FOLDER)."""
+    to), it neither holds nor lies in a folder of 'protected', and the tool may empty it (it holds only what the tool
+    made, or nothing)."""
     root = root.absolute()
     shown = mask_user_names(str(root), names)
     if shown != str(root) or mask_user_names(str(root.resolve()), names) != str(root.resolve()):
         raise UsageError(f"--run-root {shown} holds the Windows user name, which the pictures would show: pick a "
                          f"folder outside the user profile, such as {DEFAULT_RUN_ROOT}")
-    if root.is_file() or (root.is_dir() and any(root.iterdir()) and not (root / TOOL_FOLDER).is_dir()):
-        raise UsageError(f"--run-root {root} is neither empty nor made by this tool, and every page empties it: pick a "
-                         f"new or empty folder")
+    for folder in protected:
+        if overlaps(root, folder):
+            raise UsageError(f"--run-root {root} holds or lies in {folder}, and every page empties the run root: pick "
+                             f"a folder apart from the repository, the editor and the JPEG XL tools, such as "
+                             f"{DEFAULT_RUN_ROOT}")
+    if root.is_file():
+        raise UsageError(f"--run-root {root} is a file: pick a new or empty folder")
+    unknown = not_made(root)
+    if unknown:
+        raise UsageError(f"--run-root {root} holds {', '.join(unknown)}, which this tool did not make, and every page "
+                         f"empties it: pick a new or empty folder")
     return root
 
 
+def made(root: pathlib.Path) -> list[str]:
+    """The run root's entries the tool made, as its MADE_FILE lists them, with TOOL_FOLDER; none without the file or
+    with a malformed one. A listed name only ever matches an entry of the root by name, so no name can lead the tool
+    out of it."""
+    try:
+        names = json.loads((root / TOOL_FOLDER / MADE_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        return []
+    return [TOOL_FOLDER, *names]
+
+
+def not_made(root: pathlib.Path) -> list[str]:
+    """The run root's entries the tool did not make, by name."""
+    if not root.is_dir():
+        return []
+    known = set(made(root))
+    return sorted(entry.name for entry in root.iterdir() if entry.name not in known)
+
+
+def note_made(root: pathlib.Path, name: str) -> None:
+    """Adds an entry of the run root to what the tool made, before it is made."""
+    names = made(root)[1:]
+    if name not in names:
+        names.append(name)
+    (root / TOOL_FOLDER / MADE_FILE).write_text(json.dumps(names), encoding="utf-8")
+
+
 def fresh_root(root: pathlib.Path) -> pathlib.Path:
-    """Empties the run root (made when missing) and returns the folder of the run's own files in it."""
-    if root.exists():
-        shutil.rmtree(root)
+    """Empties the run root of what the tool made, made when missing, and returns the folder of the run's own files in
+    it. OSError when it holds anything else."""
+    unknown = not_made(root)
+    if unknown:
+        raise OSError(f"it holds {', '.join(unknown)}, which this tool did not make")
+    clear_root(root, keep=True)
     run = root / TOOL_FOLDER
     run.mkdir(parents=True)
+    (run / MADE_FILE).write_text("[]", encoding="utf-8")
     return run
+
+
+def clear_root(root: pathlib.Path, keep: bool = False) -> None:
+    """Deletes what the tool made in the run root: every entry when it holds only that (a page's own start checked it
+    held nothing else, so what the page's editor wrote through ${work} goes too), then the root itself unless 'keep'.
+    Errors are passed over: a page ends with what it could remove."""
+    if not root.is_dir():
+        return
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            with contextlib.suppress(OSError):
+                entry.unlink()
+    if not keep:
+        with contextlib.suppress(OSError):
+            root.rmdir()
 
 
 def user_name_notes(log: pathlib.Path, names: list[str]) -> list[str]:
@@ -694,6 +777,7 @@ def prepare_run(page: Page, root: pathlib.Path, editor: pathlib.Path | None = No
     project = None
     if page.commands.project is not None:
         project = root / page.commands.project.name
+        note_made(root, project.name)
         shutil.copytree(page.commands.project, project, ignore=shutil.ignore_patterns(*PROJECT_COPY_IGNORED))
         stage_downloaded(page.commands.project, project,
                          pathlib.Path(os.environ.get(DOWNLOADED_ROOT_VARIABLE) or DOWNLOADED_ROOT))
@@ -733,10 +817,13 @@ def stage_downloaded(sample: pathlib.Path, project: pathlib.Path, downloaded: pa
                                                 all(isinstance(entry.get(key), str) for key in keys)
                                                 for entry in entries):
         raise ValueError(f"{listing}: \"assets\" must list objects with a source, a destination and a meta path")
-    assets = project / json.loads((project / "project.json").read_text(encoding="utf-8")).get("assets_root", "assets")
+    assets_root = json.loads((project / "project.json").read_text(encoding="utf-8")).get("assets_root", "assets")
+    if not isinstance(assets_root, str) or not stays_inside(project, assets_root):
+        raise ValueError(f"{sample.name}'s assets_root must be a folder of the project (got {assets_root!r})")
+    assets = project / assets_root
     for entry in entries:
-        relative = [pathlib.PurePosixPath(entry[key]) for key in keys]
-        if any(path.is_absolute() or ".." in path.parts for path in relative):
+        if not all(stays_inside(folder, entry[key]) for folder, key in
+                   ((downloaded, "source"), (assets, "destination"), (sample, "meta"))):
             raise ValueError(f"{listing}: an asset's paths must stay inside their folders ({entry})")
         source = downloaded / entry["source"]
         if not source.is_file():
@@ -750,6 +837,10 @@ def stage_downloaded(sample: pathlib.Path, project: pathlib.Path, downloaded: pa
 
 class SessionError(Exception):
     """The editor did not answer a request, or quit."""
+
+
+# The editors running now, which a console event ends at once (stop_at_once).
+SESSIONS: set[EditorSession] = set()
 
 
 class EditorSession:
@@ -769,6 +860,7 @@ class EditorSession:
         except OSError:
             self.log.close()
             raise
+        SESSIONS.add(self)
         self.lines: queue.Queue[str | None] = queue.Queue()
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
@@ -808,11 +900,12 @@ class EditorSession:
             if isinstance(message, dict) and "ok" in message and message.get("id") == request["id"]:
                 return message
 
-    def wait_frames(self, frames: int) -> None:
-        """Lets the editor draw 'frames' frames (none for 0)."""
+    def wait_frames(self, frames: int, timeout: float = REQUEST_TIMEOUT_SECONDS) -> None:
+        """Lets the editor draw 'frames' frames (none for 0), within 'timeout' seconds."""
         if frames <= 0:
             return
-        answer = self.request({"id": "docs-screenshots:wait", "cmd": "editor.wait_frames", "args": {"frames": frames}})
+        answer = self.request({"id": "docs-screenshots:wait", "cmd": "editor.wait_frames", "args": {"frames": frames}},
+                              timeout)
         if not answer["ok"]:
             raise SessionError(f"editor.wait_frames failed: {failure(answer)}")
 
@@ -830,6 +923,12 @@ class EditorSession:
             self.process.wait()
         self.reader.join(QUIT_TIMEOUT_SECONDS)
         self.log.close()
+        SESSIONS.discard(self)
+
+    def kill(self) -> None:
+        """Ends the editor at once, from any thread."""
+        with contextlib.suppress(OSError):
+            self.process.kill()
 
     def log_tail(self) -> str:
         """The last lines of the editor's log, as a clause to add to a problem; read once the session is closed."""
@@ -845,7 +944,8 @@ def failure(answer: dict) -> str:
 
 def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple[list[str], list[str]]:
     """Replays a page's command file in the editor and writes each shot to pictures/<id>.ppm in the run root's
-    TOOL_FOLDER; the problems and the notes. Exposure settles before the first shot (settle). 'capture' finds and
+    TOOL_FOLDER; the problems and the notes. The pointer is parked first, off the pictures; exposure settles before the
+    first shot or input (settle), so every input's wait before a shot is the same from run to run. 'capture' finds and
     captures the window, moves the real pointer on it and posts text and keys to it (docs_window.WindowsCapture, or a
     stand-in in the tests). docs_window.Interrupted goes up to stop the run, after the editor is closed and any held
     button released."""
@@ -862,14 +962,16 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
     try:
         window = capture.attach(session.process.pid, WINDOW_SIZE, EDITOR_START_SECONDS)
         pointer = capture.pointer(window)
+        pointer.park()
         session.wait_frames(SETTLE_FRAMES)
         last_input = None
         for step in steps:
             pointer.check()
+            if not settled and isinstance(step, (Shot, Input)):
+                notes += settle(window, capture, session)
+                settled = True
+                pointer.check()
             if isinstance(step, Shot):
-                if not settled:
-                    notes += settle(window, capture, session)
-                    settled = True
                 session.wait_frames(step.wait_frames)
                 pointer.check()
                 cursor = step.cursor if step.cursor is not None else last_input in POINTER_KINDS
@@ -899,6 +1001,8 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
                 pointer.let_go()
         finally:
             session.close()
+            if pointer is not None:
+                pointer.leave()
     if problem is None:
         return [], notes
     return [problem + (session.log_tail() if with_log else "")], notes
@@ -934,11 +1038,11 @@ def give_input(step: Input, window: int, capture, pointer, session: EditorSessio
         (from_x, from_y), (to_x, to_y) = step.value
         pointer.move(from_x, from_y)
         pointer.press(step.button)
-        session.wait_frames(DRAG_HOLD_FRAMES)
+        session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS)
         for index in range(1, DRAG_STEPS + 1):
             pointer.move(from_x + (to_x - from_x) * index // DRAG_STEPS, from_y + (to_y - from_y) * index // DRAG_STEPS)
-            session.wait_frames(1)
-        session.wait_frames(DRAG_HOLD_FRAMES)
+            session.wait_frames(1, HELD_WAIT_SECONDS)
+        session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS)
         pointer.release(step.button)
     elif step.kind == "text":
         capture.type(window, step.value)
@@ -948,6 +1052,14 @@ def give_input(step: Input, window: int, capture, pointer, session: EditorSessio
 
 class ConvertError(Exception):
     """cjxl or djxl failed."""
+
+
+class StoreError(Exception):
+    """The pictures could not all be copied into the page's folder; 'stored' holds those that were."""
+
+    def __init__(self, message: str, stored: list[pathlib.Path]):
+        super().__init__(message)
+        self.stored = stored
 
 
 def convert(tool: pathlib.Path, source: pathlib.Path, target: pathlib.Path, *options: str) -> None:
@@ -975,7 +1087,9 @@ def ignored_areas(shot: Shot) -> list[docs_window.Rect]:
 
 def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], list[str], list[str]]:
     """Writes the run's pictures that changed into the page's folder as JPEG XL; the ids of the new, the changed and
-    the unchanged pictures. A picture changed when a pixel outside its ignored areas differs from the one there."""
+    the unchanged pictures. A picture changed when a pixel outside its ignored areas differs from the one there. Every
+    picture is compared and encoded before the first is copied, so a failed conversion leaves the folder as it was;
+    StoreError, naming those already copied, when a copy fails."""
     new, altered, unchanged = [], [], []
     (run / "old").mkdir()
     for shot in page.commands.shots:
@@ -991,17 +1105,22 @@ def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], li
             altered.append(shot.id)
         else:
             new.append(shot.id)
-        encoded = run / "pictures" / f"{shot.id}.jxl"
-        convert(tools.cjxl, taken, encoded, *CJXL_LOSSLESS)
-        page.images.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(encoded, kept)
+        convert(tools.cjxl, taken, run / "pictures" / f"{shot.id}.jxl", *CJXL_LOSSLESS)
+    stored = []
+    try:
+        for shot_id in new + altered:
+            page.images.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(run / "pictures" / f"{shot_id}.jxl", page.images / f"{shot_id}.jxl")
+            stored.append(page.images / f"{shot_id}.jxl")
+    except OSError as error:
+        raise StoreError(f"the pictures could not all be copied into {page.images}: {error}", stored) from error
     return new, altered, unchanged
 
 
 def process(page: Page, editor: pathlib.Path, tools: JxlTools, capture,
             root: pathlib.Path) -> tuple[str, list[str], list[pathlib.Path], list[str]]:
-    """Takes one page's pictures in the emptied run root, and removes the root after; a line on what happened, the
-    problems, the pictures to review and the notes for their review."""
+    """Takes one page's pictures in the emptied run root, and removes what it made there after; a line on what
+    happened, the problems, the pictures to review and the notes for their review."""
     try:
         run = fresh_root(root)
     except OSError as error:
@@ -1013,13 +1132,38 @@ def process(page: Page, editor: pathlib.Path, tools: JxlTools, capture,
         if problems:
             return "", problems, [], notes
         new, altered, unchanged = store(page, run, tools)
+    except StoreError as error:
+        return "", [str(error)], error.stored, notes
     except (ConvertError, ValueError, OSError) as error:
         return "", [str(error)], [], notes
     finally:
-        shutil.rmtree(root, ignore_errors=True)
+        clear_root(root)
     review = [page.images / f"{shot_id}.jxl" for shot_id in new + altered]
     return (f"{len(page.commands.shots)} picture(s): {len(new)} new, {len(altered)} changed, "
             f"{len(unchanged)} unchanged"), [], review, notes
+
+
+def start_capture() -> docs_window.WindowsCapture:
+    """Windows' capture for a real run. The console's Ctrl+C, Ctrl+Break and closing let go of the pointer and end the
+    editor at once, before Python's own handling; Ctrl+Break then stops the run as Ctrl+C does (KeyboardInterrupt),
+    through every finally, where by default it would end the process past them."""
+    capture = docs_window.WindowsCapture()
+    docs_window.on_console_end(lambda: stop_at_once(capture))
+    signal.signal(signal.SIGBREAK, interrupt)
+    for button in capture.released:
+        print(f"docs_screenshots: released the {button} mouse button, still down when the run began")
+    return capture
+
+
+def stop_at_once(capture) -> None:
+    """Releases what the pointer holds and ends every editor running, from any thread."""
+    capture.let_go()
+    for session in list(SESSIONS):
+        session.kill()
+
+
+def interrupt(signal_number: int, frame) -> None:
+    raise KeyboardInterrupt(f"signal {signal_number}")
 
 
 def main(argv: list[str] | None = None, capture=None) -> int:
@@ -1038,6 +1182,7 @@ def main(argv: list[str] | None = None, capture=None) -> int:
     parser.add_argument("--markers", action="store_true", help="check markers and command files; start no editor")
     options = parser.parse_args(argv)
 
+    owned = None  # the capture this call started, and stops
     try:
         sources = find_pages(options.pages)
         editor = tools = run_root = None
@@ -1051,16 +1196,27 @@ def main(argv: list[str] | None = None, capture=None) -> int:
             else:
                 raise UsageError("pass --build-dir or --editor (or --markers to check the pages alone)")
             tools = find_jxl_tools(options.jxl_tools)
-            run_root = check_run_root(options.run_root, user_names())
+            run_root = check_run_root(options.run_root, user_names(),
+                                      [ROOT, editor.parent, tools.cjxl.parent, tools.djxl.parent])
             if capture is None:
                 if os.name != "nt":
                     raise UsageError("taking pictures needs Windows, whose capture this tool uses; --markers works "
                                      "everywhere")
-                capture = docs_window.WindowsCapture()
-    except UsageError as error:
+                capture = owned = start_capture()
+    except (UsageError, docs_window.CaptureError) as error:
         print(f"docs_screenshots: {error}", file=sys.stderr)
         return 2
+    try:
+        return take_pages(sources, options.markers, editor, tools, capture, run_root)
+    finally:
+        if owned is not None:
+            owned.close()
 
+
+def take_pages(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path | None, tools: JxlTools | None,
+               capture, run_root: pathlib.Path | None) -> int:
+    """Checks each page and, unless 'markers', takes its pictures; stops at the first page a guard stopped. The exit
+    code."""
     if not sources:
         print("docs_screenshots: no page has a screenshot marker or a command file")
         return 0
@@ -1071,7 +1227,7 @@ def main(argv: list[str] | None = None, capture=None) -> int:
         summary = (f"{len(page.markers)} marker(s), {len(page.commands.shots)} shot(s)" if page.commands is not None
                    else f"{len(page.markers)} marker(s), no command file")
         notes = []
-        if not problems and not options.markers and page.commands is not None:
+        if not problems and not markers and page.commands is not None:
             try:
                 summary, problems, to_review, notes = process(page, editor.resolve(), tools, capture, run_root)
             except docs_window.Interrupted as error:

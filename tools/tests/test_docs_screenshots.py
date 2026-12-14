@@ -65,7 +65,7 @@ FAKE_EDITOR = textwrap.dedent("""\
 
 FAKE_JXL = textwrap.dedent("""\
     import os, pathlib, shutil, sys
-    if os.environ.get("FAKE_JXL_FAIL"):
+    if os.environ.get("FAKE_JXL_FAIL") in ("1", pathlib.Path(sys.argv[1]).stem):
         print("the fake failed", file=sys.stderr)
         sys.exit(1)
     source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -138,6 +138,8 @@ class FakeCapture:
         self.attached = None
         self.posted = []
         self.cursors = []
+        self.parked = 0
+        self.left = 0
 
     def attach(self, process_id: int, size: tuple[int, int], timeout: float) -> str:
         if self.fail:
@@ -178,7 +180,8 @@ def write_bytes(path: pathlib.Path, data: bytes) -> None:
 class FakePointer:
     """Records the pointer's moves, presses and releases in its capture's 'posted'; with 'interrupt_at', its n-th move
     or press stops the run as docs_window.Pointer's guards would, and with 'check_interrupt_at' its n-th check does.
-    let_go records the release of what it held."""
+    let_go records the release of what it held; park and leave are counted in the capture, park only before any
+    input."""
 
     def __init__(self, capture: FakeCapture):
         self.capture = capture
@@ -212,6 +215,13 @@ class FakePointer:
     def let_go(self) -> None:
         while self.held:
             self.capture.posted.append(("let go", self.held.pop()))
+
+    def park(self) -> None:
+        assert not self.capture.posted, "the pointer is parked before the page's first input"
+        self.capture.parked += 1
+
+    def leave(self) -> None:
+        self.capture.left += 1
 
 
 class Tree:
@@ -390,7 +400,10 @@ class CommandFileTests(TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(commands.project, self.tree.root / "samples" / "demo")
         for project, expected in (("samples/empty", "holds no project.json"), ("../outside", "must name a folder"),
-                                  ("/abs", "must name a folder"), ("", "must name a folder"), (3, "must name")):
+                                  ("/abs", "must name a folder"), ("", "must name a folder"), (3, "must name"),
+                                  ("..\\..\\x", "must name a folder"), ("C:/x", "must name a folder"),
+                                  ("C:\\x", "must name a folder"), ("C:x", "must name a folder"),
+                                  ("\\x", "must name a folder"), ("samples\\..\\..\\x", "must name a folder")):
             with self.subTest(project=project):
                 commands, problems = self.load({"project": project, "requests": []})
                 self.assertIsNone(commands)
@@ -492,6 +505,7 @@ class PlanTests(TestCase):
         run = root / shots.TOOL_FOLDER
         steps, copy, notes = shots.prepare_run(page, root)
         self.assertEqual(notes, [])
+        self.assertEqual(shots.made(root), [shots.TOOL_FOLDER, "demo"])
         self.assertEqual(steps[0], {"id": "docs-screenshots:layout", "cmd": "editor.layout.reset", "args": {}})
         self.assertEqual(copy, root / "demo")
         self.assertTrue((copy / "scripts" / "Game.cs").is_file())
@@ -545,10 +559,36 @@ class StagingTests(TestCase):
             shots.stage_downloaded(sample, copy, downloaded)
 
     def test_a_path_leaving_its_folder_is_refused(self) -> None:
-        for key, value in (("source", "../secret.glb"), ("destination", "../../out.glb"), ("meta", "/abs.meta")):
-            with self.subTest(key=key):
+        for key, value in (("source", "../secret.glb"), ("destination", "../../out.glb"), ("meta", "/abs.meta"),
+                           ("source", "..\\..\\secret.glb"), ("destination", "C:/out.glb"),
+                           ("destination", "C:\\out.glb"), ("meta", "C:x.meta"), ("source", "\\abs.glb")):
+            with self.subTest(key=key, value=value):
                 sample, copy, downloaded = self.sample([{**self.HELMET, key: value}])
                 with self.assertRaisesRegex(ValueError, "must stay inside"):
+                    shots.stage_downloaded(sample, copy, downloaded)
+                self.assertFalse((copy / "content").exists())
+
+    def test_a_link_leading_out_of_its_folder_is_refused(self) -> None:
+        sample, copy, downloaded = self.sample([{**self.HELMET, "source": "linked/Helmet.glb"}])
+        outside = pathlib.Path(self.folder.name) / "outside"
+        (outside / "Helmet.glb").parent.mkdir(parents=True)
+        (outside / "Helmet.glb").write_bytes(b"not the pinned asset")
+        try:
+            (downloaded / "linked").symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            if os.name != "nt":
+                self.skipTest(f"no folder link here: {error}")
+            import _winapi  # a junction, which needs no privilege
+            _winapi.CreateJunction(str(outside), str(downloaded / "linked"))
+        with self.assertRaisesRegex(ValueError, "must stay inside"):
+            shots.stage_downloaded(sample, copy, downloaded)
+
+    def test_an_assets_root_leaving_the_project_is_refused(self) -> None:
+        for assets_root in ("../out", "C:/out", "..\\out", 3):
+            with self.subTest(assets_root=assets_root):
+                sample, copy, downloaded = self.sample([self.HELMET])
+                write_json(copy / "project.json", {"name": "demo", "assets_root": assets_root})
+                with self.assertRaisesRegex(ValueError, "assets_root must be a folder of the project"):
                     shots.stage_downloaded(sample, copy, downloaded)
 
     def test_a_malformed_list_is_a_problem_not_a_crash(self) -> None:
@@ -634,32 +674,79 @@ class RunRootTests(TestCase):
 
     def test_a_root_the_pictures_may_show_and_the_tool_may_empty_is_taken(self) -> None:
         folder = pathlib.Path(self.folder.name)
-        self.assertEqual(shots.check_run_root(folder / "new", self.NAMES), (folder / "new").absolute())
+        self.assertEqual(shots.check_run_root(folder / "new", self.NAMES, []), (folder / "new").absolute())
         (folder / "empty").mkdir()
-        self.assertEqual(shots.check_run_root(folder / "empty", self.NAMES), (folder / "empty").absolute())
+        self.assertEqual(shots.check_run_root(folder / "empty", self.NAMES, []), (folder / "empty").absolute())
         (folder / "earlier" / shots.TOOL_FOLDER).mkdir(parents=True)
+        write_json(folder / "earlier" / shots.TOOL_FOLDER / shots.MADE_FILE, ["feature_test"])
         (folder / "earlier" / "feature_test").mkdir()
-        self.assertEqual(shots.check_run_root(folder / "earlier", self.NAMES), (folder / "earlier").absolute())
+        self.assertEqual(shots.check_run_root(folder / "earlier", self.NAMES, []), (folder / "earlier").absolute())
 
     def test_a_root_holding_the_user_name_or_someone_else_s_files_is_refused(self) -> None:
         folder = pathlib.Path(self.folder.name)
         with self.assertRaisesRegex(shots.UsageError, "<user>-shots holds the Windows user name"):
-            shots.check_run_root(folder / "Tester-shots", self.NAMES)
+            shots.check_run_root(folder / "Tester-shots", self.NAMES, [])
         (folder / "full").mkdir()
         (folder / "full" / "notes.txt").write_text("mine", encoding="utf-8")
         (folder / "file").write_text("mine", encoding="utf-8")
-        for name in ("full", "file"):
-            with self.subTest(name=name), self.assertRaisesRegex(shots.UsageError, "neither empty nor made by this"):
-                shots.check_run_root(folder / name, self.NAMES)
+        # The tool's folder name, with no list of what the tool made.
+        (folder / "tool" / shots.TOOL_FOLDER).mkdir(parents=True)
+        (folder / "listed" / shots.TOOL_FOLDER).mkdir(parents=True)
+        (folder / "listed" / "x").mkdir()
+        for listing in (["../x"], ["x/z"], "x", [3], ["y"]):  # never a name that matches the entry x
+            write_json(folder / "listed" / shots.TOOL_FOLDER / shots.MADE_FILE, listing)
+            with self.subTest(listing=listing), \
+                    self.assertRaisesRegex(shots.UsageError, "which this tool did not make"):
+                shots.check_run_root(folder / "listed", self.NAMES, [])
+        for name, expected in (("full", "holds notes.txt, which this tool did not make"), ("file", "is a file"),
+                               ("tool", f"holds {shots.TOOL_FOLDER}, which this tool did not make")):
+            with self.subTest(name=name), self.assertRaisesRegex(shots.UsageError, expected):
+                shots.check_run_root(folder / name, self.NAMES, [])
         self.assertTrue((folder / "full" / "notes.txt").is_file())
 
-    def test_a_fresh_root_holds_only_the_tool_s_folder(self) -> None:
+    def test_a_root_holding_or_lying_in_a_protected_folder_is_refused(self) -> None:
+        folder = pathlib.Path(self.folder.name)
+        repository = folder / "repo"
+        (repository / "tools").mkdir(parents=True)
+        for root in (repository, repository / "tools", repository / "new", folder, folder / "repo" / ".." / "repo"):
+            with self.subTest(root=root), self.assertRaisesRegex(shots.UsageError, "holds or lies in"):
+                shots.check_run_root(root, self.NAMES, [folder / "elsewhere", repository])
+        self.assertEqual(shots.check_run_root(folder / "apart", self.NAMES, [repository]),
+                         (folder / "apart").absolute())
+
+    def test_a_fresh_root_holds_only_the_tool_s_folder_and_its_list(self) -> None:
         root = pathlib.Path(self.folder.name) / "root"
         (root / shots.TOOL_FOLDER / "user").mkdir(parents=True)
+        write_json(root / shots.TOOL_FOLDER / shots.MADE_FILE, ["feature_test"])
         (root / "feature_test").mkdir()
         run = shots.fresh_root(root)
         self.assertEqual(run, root / shots.TOOL_FOLDER)
-        self.assertEqual([path.name for path in root.rglob("*")], [shots.TOOL_FOLDER])
+        self.assertEqual(sorted(path.relative_to(root).as_posix() for path in root.rglob("*")),
+                         [shots.TOOL_FOLDER, f"{shots.TOOL_FOLDER}/{shots.MADE_FILE}"])
+        shots.note_made(root, "demo")
+        shots.note_made(root, "demo")
+        self.assertEqual(shots.made(root), [shots.TOOL_FOLDER, "demo"])
+
+    def test_a_fresh_root_refuses_what_the_tool_did_not_make_and_keeps_it(self) -> None:
+        root = pathlib.Path(self.folder.name) / "root"
+        (root / shots.TOOL_FOLDER).mkdir(parents=True)
+        write_json(root / shots.TOOL_FOLDER / shots.MADE_FILE, ["feature_test"])
+        (root / "feature_test").mkdir()
+        (root / "notes.txt").write_text("mine", encoding="utf-8")
+        with self.assertRaisesRegex(OSError, "holds notes.txt, which this tool did not make"):
+            shots.fresh_root(root)
+        self.assertTrue((root / "feature_test").is_dir())
+        self.assertTrue((root / "notes.txt").is_file())
+
+    def test_clearing_the_root_removes_it_unless_kept(self) -> None:
+        root = pathlib.Path(self.folder.name) / "root"
+        for keep in (True, False):
+            (root / "a" / "b").mkdir(parents=True)
+            (root / "c.txt").write_text("c", encoding="utf-8")
+            shots.clear_root(root, keep=keep)
+            with self.subTest(keep=keep):
+                self.assertEqual(root.is_dir(), keep)
+                self.assertEqual(list(root.glob("*")) if keep else [], [])
 
     def test_a_log_holding_the_user_name_gives_one_note(self) -> None:
         log = pathlib.Path(self.folder.name) / "editor.log"
@@ -831,8 +918,40 @@ class RunTests(TestCase):
         self.assertEqual(moves[shots.DRAG_STEPS // 2], ("move", 160, 170))
         frames = [request["args"]["frames"] for request in self.tree.recorded()["requests"]
                   if request["cmd"] == "editor.wait_frames"]
-        self.assertEqual(frames[1:3 + shots.DRAG_STEPS],
-                         [shots.DRAG_HOLD_FRAMES] + [1] * shots.DRAG_STEPS + [shots.DRAG_HOLD_FRAMES])
+        # The exposure settle comes first, before the first input.
+        self.assertEqual(frames[1:4 + shots.DRAG_STEPS], [shots.EXPOSURE_CHECK_FRAMES, shots.DRAG_HOLD_FRAMES]
+                         + [1] * shots.DRAG_STEPS + [shots.DRAG_HOLD_FRAMES])
+
+    def test_waits_while_a_button_is_held_are_short(self) -> None:
+        waits = []
+        wait_frames = shots.EditorSession.wait_frames
+
+        def recording(session, frames, timeout=shots.REQUEST_TIMEOUT_SECONDS):
+            waits.append((frames, timeout))
+            return wait_frames(session, frames, timeout)
+
+        with unittest.mock.patch.object(shots.EditorSession, "wait_frames", recording):
+            summary, problems, _ = self.run_commands([{"drag": [[100, 50], [220, 290]]}, {"shot": "main-window"},
+                                                      {"shot": "inspector", "crop": INSPECTOR_CROP}], FakeCapture())
+        self.assertEqual(problems, [])
+        held = waits[2:4 + shots.DRAG_STEPS]  # after the start's settle and the exposure check
+        self.assertEqual(held, [(shots.DRAG_HOLD_FRAMES, shots.HELD_WAIT_SECONDS)]
+                         + [(1, shots.HELD_WAIT_SECONDS)] * shots.DRAG_STEPS
+                         + [(shots.DRAG_HOLD_FRAMES, shots.HELD_WAIT_SECONDS)])
+        others = waits[:2] + waits[4 + shots.DRAG_STEPS:]
+        self.assertTrue(all(timeout == shots.REQUEST_TIMEOUT_SECONDS for _, timeout in others), others)
+
+    def test_exposure_settles_before_the_first_input_and_the_pointer_is_parked_first(self) -> None:
+        capture = FakeCapture()
+        summary, problems, _ = self.run_commands([{"move": [5, 5]}, {"shot": "main-window"},
+                                                  {"shot": "inspector", "crop": INSPECTOR_CROP}], capture)
+        self.assertEqual(problems, [])
+        self.assertEqual((capture.parked, capture.left), (1, 1))
+        frames = [request["args"]["frames"] for request in self.tree.recorded()["requests"]
+                  if request["cmd"] == "editor.wait_frames"]
+        self.assertEqual(frames[:3],
+                         [shots.SETTLE_FRAMES, shots.EXPOSURE_CHECK_FRAMES, shots.DEFAULT_INPUT_WAIT_FRAMES])
+        self.assertEqual(shots.SESSIONS, set())
 
     def test_an_interrupted_page_lets_go_closes_the_editor_and_stops(self) -> None:
         capture = FakeCapture(interrupt_at=4)  # the drag's third move, with the button held
@@ -844,14 +963,16 @@ class RunTests(TestCase):
             with self.assertRaisesRegex(docs_window.Interrupted, "the pointer was moved"):
                 shots.process(page, self.tree.editor, self.tree.tools, capture, self.root)
         self.assertEqual(capture.posted[-1], ("let go", "left"))
+        self.assertEqual((capture.parked, capture.left), (1, 1))
         self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
         self.assertFalse(self.root.exists())
         self.assertFalse((self.images / "main-window.jxl").exists())
 
     def test_the_guards_are_checked_before_every_step_and_every_capture(self) -> None:
         requests = [{"shot": "main-window"}, {"key": "escape"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]
-        # Check 1 comes before the first shot's exposure settle, 2 after it and before the capture, 3 before the key.
-        for at, captured in ((1, 0), (2, 2), (3, 3)):
+        # Check 1 comes before the exposure settle, 2 right after it, 3 before the first shot's capture, 4 before the
+        # key.
+        for at, captured in ((1, 0), (2, 2), (3, 2), (4, 3)):
             with self.subTest(at=at):
                 capture = FakeCapture(check_interrupt_at=at)
                 page, problems = self.tree.load(self.tree.page("tour", commands={"requests": requests}))
@@ -881,13 +1002,43 @@ class RunTests(TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(capture.posted, [("type", f"{self.root.as_posix()}/My Game")])
 
-    def test_the_run_root_is_emptied_first_and_removed_after(self) -> None:
+    def test_the_run_root_is_emptied_of_what_the_tool_made_first_and_removed_after(self) -> None:
         (self.root / shots.TOOL_FOLDER / "pictures").mkdir(parents=True)
         (self.root / shots.TOOL_FOLDER / "pictures" / "main-window.png").write_bytes(b"from an earlier run")
+        write_json(self.root / shots.TOOL_FOLDER / shots.MADE_FILE, ["My Game"])
         (self.root / "My Game").mkdir()
         summary, problems, review = self.run_page()
         self.assertEqual(problems, [])
         self.assertEqual(self.tree.recorded()["root"], [shots.TOOL_FOLDER])
+        self.assertFalse(self.root.exists())
+
+    def test_a_run_root_holding_what_the_tool_did_not_make_is_left_alone(self) -> None:
+        (self.root / shots.TOOL_FOLDER).mkdir(parents=True)
+        write_json(self.root / shots.TOOL_FOLDER / shots.MADE_FILE, [])
+        (self.root / "notes.txt").write_text("mine", encoding="utf-8")
+        summary, problems, review = self.run_page()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("holds notes.txt, which this tool did not make", problems[0])
+        self.assertEqual((self.root / "notes.txt").read_text(encoding="utf-8"), "mine")
+        self.assertFalse(self.tree.record.exists())  # no editor started
+
+    def test_what_the_editor_wrote_in_the_run_root_goes_with_the_page(self) -> None:
+        project = self.tree.root / "samples" / "demo"
+        write_json(project / "project.json", {"name": "demo"})
+        self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
+            {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
+        made = []
+        take = shots.take
+
+        def writing(page, editor, root, capture):
+            made.extend(shots.made(root))
+            (root / "My Game").mkdir()  # as the editor would through ${work}
+            return take(page, editor, root, capture)
+
+        with unittest.mock.patch.object(shots, "take", writing):
+            summary, problems, review = self.run_page()
+        self.assertEqual(problems, [])
+        self.assertEqual(made, [shots.TOOL_FOLDER])  # the project's copy is noted when it is made, below take
         self.assertFalse(self.root.exists())
 
     def test_a_logged_user_name_gives_the_page_a_note(self) -> None:
@@ -955,9 +1106,34 @@ class RunTests(TestCase):
         self.assertEqual(self.tree.recorded()["requests"], [
             {"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {}}])
 
+    def test_a_failed_copy_still_lists_the_pictures_already_copied(self) -> None:
+        copyfile = shutil.copyfile
+        calls = []
+
+        def failing_second(source, target, *rest, **named):
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError("the disk is full")
+            return copyfile(source, target, *rest, **named)
+
+        with unittest.mock.patch.object(shots.shutil, "copyfile", failing_second):
+            summary, problems, review = self.run_page()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("could not all be copied", problems[0])
+        self.assertIn("the disk is full", problems[0])
+        self.assertEqual(review, [self.images / "main-window.jxl"])
+        self.assertTrue((self.images / "main-window.jxl").is_file())
+        self.assertFalse((self.images / "inspector.jxl").exists())
+
     def test_a_failed_conversion_is_named(self) -> None:
         summary, problems, review = self.run_page(FAKE_JXL_FAIL="1")
         self.assertEqual(problems, ["cjxl could not convert main-window.ppm: the fake failed"])
+        self.assertEqual(list(self.images.glob("*.jxl")), [])
+
+    def test_a_failed_conversion_after_a_good_one_stores_neither(self) -> None:
+        summary, problems, review = self.run_page(FAKE_JXL_FAIL="inspector")
+        self.assertEqual(problems, ["cjxl could not convert inspector.ppm: the fake failed"])
+        self.assertEqual(review, [])
         self.assertEqual(list(self.images.glob("*.jxl")), [])
 
     def test_a_picture_no_shot_takes_is_reported(self) -> None:
@@ -975,7 +1151,7 @@ class MainTests(TestCase):
         alone.parent.mkdir()
         alone.write_text("", encoding="utf-8")
         cases = {
-            "": [],
+            "pass --build-dir or --editor (or --markers to check the pages alone)": [],
             "no editor at": ["--editor", str(missing)],
             "no page": ["no-such-page"],
             "pass --jxl-tools or set": ["--editor", str(alone)],
@@ -997,7 +1173,9 @@ class MainTests(TestCase):
         (full / "notes.txt").write_text("mine", encoding="utf-8")
         user = EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester")
         for root, expected in ((pathlib.Path(self.folder.name) / "tester", "holds the Windows user name"),
-                               (full, "neither empty nor made by this tool")):
+                               (full, "holds notes.txt, which this tool did not make"),
+                               (alone.parent / "root", "holds or lies in"), (jxl, "holds or lies in"),
+                               (shots.ROOT / "build" / "docs-root", "holds or lies in")):
             with self.subTest(root=root), contextlib.redirect_stderr(io.StringIO()) as error, \
                     contextlib.redirect_stdout(io.StringIO()), user:
                 arguments = ["--editor", str(alone), "--jxl-tools", str(jxl), "--run-root", str(root)]
@@ -1005,7 +1183,8 @@ class MainTests(TestCase):
                 self.assertIn(expected, error.getvalue())
 
     def test_a_stopped_page_ends_the_run_before_the_next_page(self) -> None:
-        editor = pathlib.Path(self.folder.name) / "conjure_editor.exe"
+        editor = pathlib.Path(self.folder.name) / "editor" / "conjure_editor.exe"
+        editor.parent.mkdir()
         editor.write_text("", encoding="utf-8")
         jxl = pathlib.Path(self.folder.name) / "jxl"
         jxl.mkdir()
@@ -1031,6 +1210,60 @@ class MainTests(TestCase):
         self.assertIn("no other page was taken", output.getvalue())
         self.assertNotIn("third", output.getvalue())
         self.assertIn(f"New or changed, to review:\n  {written}", output.getvalue())
+
+
+    def test_a_capture_main_starts_is_closed_however_the_run_ends(self) -> None:
+        editor = pathlib.Path(self.folder.name) / "editor" / "conjure_editor.exe"
+        editor.parent.mkdir()
+        editor.write_text("", encoding="utf-8")
+        jxl = pathlib.Path(self.folder.name) / "jxl"
+        jxl.mkdir()
+        for name in ("cjxl", "djxl"):
+            (jxl / (name + (".exe" if os.name == "nt" else ""))).write_text("", encoding="utf-8")
+        arguments = ["--editor", str(editor), "--jxl-tools", str(jxl),
+                     "--run-root", str(pathlib.Path(self.folder.name) / "ConjureDocs")]
+        for outcome in (0, KeyboardInterrupt("Ctrl+Break")):
+            with self.subTest(outcome=outcome):
+                started = unittest.mock.Mock()
+                with unittest.mock.patch.object(shots, "start_capture", return_value=started), \
+                        unittest.mock.patch.object(shots.os, "name", "nt"), \
+                        unittest.mock.patch.object(shots, "take_pages", side_effect=[outcome]), \
+                        EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester"):
+                    if isinstance(outcome, BaseException):
+                        with self.assertRaises(KeyboardInterrupt):
+                            shots.main(arguments)
+                    else:
+                        self.assertEqual(shots.main(arguments), 0)
+                started.close.assert_called_once_with()
+
+    @unittest.skipUnless(os.name == "nt", "Ctrl+Break (SIGBREAK) is Windows'")
+    def test_a_real_run_s_capture_takes_ctrl_break_and_the_console_s_events(self) -> None:
+        capture = unittest.mock.Mock(released=["left"])
+        with unittest.mock.patch.object(shots.docs_window, "WindowsCapture", return_value=capture), \
+                unittest.mock.patch.object(shots.docs_window, "on_console_end") as on_end, \
+                unittest.mock.patch.object(shots.signal, "signal") as handled, \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertIs(shots.start_capture(), capture)
+        handled.assert_called_once_with(shots.signal.SIGBREAK, shots.interrupt)
+        on_end.call_args.args[0]()
+        capture.let_go.assert_called_once_with()
+        self.assertIn("released the left mouse button", output.getvalue())
+
+    def test_a_console_event_lets_go_and_ends_every_editor_at_once(self) -> None:
+        capture = unittest.mock.Mock()
+        run = pathlib.Path(self.folder.name) / "run"
+        run.mkdir()
+        session = shots.EditorSession([str(self.tree.editor)], run)
+        try:
+            self.assertIn(session, shots.SESSIONS)
+            shots.stop_at_once(capture)
+            capture.let_go.assert_called_once_with()
+            session.process.wait(timeout=30)
+        finally:
+            session.close()
+        self.assertNotIn(session, shots.SESSIONS)
+        with self.assertRaises(KeyboardInterrupt):
+            shots.interrupt(21, None)
 
 
 if __name__ == "__main__":

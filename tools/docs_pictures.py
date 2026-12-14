@@ -10,10 +10,12 @@ yet, so the site build adds a PNG copy of every .jxl file and each page offers b
 
 The copies are decoded by libjxl's own djxl, in the folder that the environment variable CONJURE_JXL_TOOLS names
 (built once outside the engine; tools/docs_screenshots.py says how). djxl writes a PAM file, and this hook turns it
-into the PNG copy with tools/docs_window.py. Without the variable the pages keep their plain .jxl pictures and the
-build says that the copies were left out: the documentation job of CI has no djxl, and its strict build checks the
-pages, not the pictures. A build for the live site sets CONJURE_DOCS_DEPLOY=1; it then stops when djxl is missing or
-a conversion fails, so the site never lacks a copy.
+into the PNG copy with tools/docs_window.py. A build whose site holds .jxl pictures fails without djxl, so no site
+goes out with pictures many browsers cannot show, unless CONJURE_DOCS_CHECK_ONLY=1 says that the build is only
+checked and never published: CI's documentation job, which has no djxl and whose strict build checks the pages, not
+the pictures. Such a build keeps the plain .jxl pictures and says that the copies were left out. A build for the live
+site sets CONJURE_DOCS_DEPLOY=1 (never with CONJURE_DOCS_CHECK_ONLY); it stops when djxl is missing, even before the
+site has a picture, and when a conversion fails.
 
 The hook also leaves the screenshot command files (docs/api/images/<page>/commands.json) out of the site.
 
@@ -37,6 +39,7 @@ import docs_window  # noqa: E402
 
 TOOL_VARIABLE = "CONJURE_JXL_TOOLS"
 DEPLOY_VARIABLE = "CONJURE_DOCS_DEPLOY"
+CHECK_VARIABLE = "CONJURE_DOCS_CHECK_ONLY"
 COMMAND_FILE_NAME = "commands.json"
 PICTURE_FOLDER = "api/images/"
 TOOL_TIMEOUT_SECONDS = 120
@@ -59,11 +62,31 @@ def deploying(environment: dict[str, str]) -> bool:
     return environment.get(DEPLOY_VARIABLE, "") not in ("", "0")
 
 
+def checking_only(environment: dict[str, str]) -> bool:
+    """True when the build is only checked, never published (CONJURE_DOCS_CHECK_ONLY set to anything but empty or
+    0)."""
+    return environment.get(CHECK_VARIABLE, "") not in ("", "0")
+
+
+def missing_copies(environment: dict[str, str], count: int) -> str | None:
+    """Why a build whose site holds 'count' .jxl pictures and no djxl must fail; None when it has no picture or is
+    only checked."""
+    if not count or checking_only(environment):
+        return None
+    return (f"the site holds {count} .jxl picture(s) and no djxl to make their PNG copies, which many browsers need: "
+            f"set {TOOL_VARIABLE} to the folder of libjxl's djxl, or {CHECK_VARIABLE}=1 for a build that is only "
+            f"checked and never published")
+
+
 def resolve_tool(environment: dict[str, str]) -> pathlib.Path | None:
     """djxl in the folder CONJURE_JXL_TOOLS names, or None when it names none.
 
-    Raises ValueError when the folder holds no djxl, and when a deploy build has no djxl at all.
+    Raises ValueError when the folder holds no djxl, when a deploy build has no djxl at all, and when a build says it
+    is both for the live site and only checked.
     """
+    if deploying(environment) and checking_only(environment):
+        raise ValueError(f"{DEPLOY_VARIABLE} and {CHECK_VARIABLE} are both set: a build is for the live site or only "
+                         "checked, not both")
     named = environment.get(TOOL_VARIABLE, "").strip()
     if not named:
         if deploying(environment):
@@ -172,9 +195,12 @@ def on_post_build(*, config):
     tool = BUILD["tool"]
     if tool is None:
         count = len(jpeg_xl_files(site))
+        problem = missing_copies(dict(os.environ), count)
+        if problem:
+            raise plugin_error(problem)
         if count:
-            LOG.info("PNG copies of %d .jxl picture(s) left out: set %s to the folder of djxl to make them",
-                     count, TOOL_VARIABLE)
+            LOG.info("PNG copies of %d .jxl picture(s) left out, as %s asks: this site is not for publishing",
+                     count, CHECK_VARIABLE)
         return
     converted, failures = write_png_copies(tool, site)
     if failures:

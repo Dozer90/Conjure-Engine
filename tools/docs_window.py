@@ -2,18 +2,21 @@
 """Pictures of the editor window for tools/docs_screenshots.py.
 
 Windows' own capture of a window's client area (with the pointer drawn in when a shot asks), the real pointer moved
-and pressed on the window under guards that stop a run at its next step once the user takes the pointer back, text
-and keys posted to the window, picture files written and read with the standard library (PPM for cjxl, PAM and PPM
-from djxl, PNG for the site), and the comparison that decides whether a picture taken again changed. The picture
-functions work on every OS; the window functions call user32, gdi32 and kernel32 through ctypes and need Windows.
+and pressed on the window under guards that stop a run before its next touch of the desktop once anyone else uses the
+mouse or keyboard (a low-level input watch) or moves the pointer or the foreground, text and keys posted to the window,
+picture files written and read with the standard library (PPM for cjxl, PAM and PPM from djxl, PNG for the site), and
+the comparison that decides whether a picture taken again changed. The picture functions work on every OS; the window
+functions call user32, gdi32 and kernel32 through ctypes and need Windows.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import pathlib
 import re
 import struct
+import threading
 import time
 import zlib
 
@@ -30,6 +33,16 @@ FRONT_INTERVAL_SECONDS = 0.05
 # SendInput queues its input: the pointer may reach the point a moment after the call returns.
 MOVE_SECONDS = 0.25
 MOVE_INTERVAL_SECONDS = 0.005
+# The dwExtraInfo of every input this tool sends through SendInput, by which the input watch counts its own input.
+RUN_TAG = 0x434E4A44
+# The input watch must see each input this tool sends within WATCH_SECONDS, or the run stops: Windows removes a
+# low-level hook that answers too slowly, without telling, and a watch without its hooks would see no user either.
+WATCH_SECONDS = 1.0
+WATCH_START_SECONDS = 5.0
+# The mouse buttons GetAsyncKeyState reads, by virtual-key code: the physical buttons.
+BUTTON_KEYS = {"left": 0x01, "right": 0x02, "middle": 0x04, "x1": 0x05, "x2": 0x06}
+# Fewer pixels than this between a window's top and its client area are a border, not a title bar.
+TITLE_BAR_PIXELS = 8
 # The keys a command file may press, by name, with their virtual-key codes. No modifiers: GLFW reads the state of Ctrl,
 # Shift and Alt from the real keyboard, which posted messages do not change.
 KEYS = {"enter": 0x0D, "escape": 0x1B, "tab": 0x09, "backspace": 0x08, "delete": 0x2E, "space": 0x20, "left": 0x25,
@@ -45,7 +58,8 @@ class CaptureError(Exception):
 
 
 class Interrupted(CaptureError):
-    """The user took the pointer back, or another window came between it and the editor: the run stops at once."""
+    """Someone else used the mouse or keyboard, took the pointer back, or brought another window between it and the
+    editor: the run stops at once."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -169,7 +183,27 @@ def kept_spans(row: int, width: int, ignored: list[Rect]) -> list[tuple[int, int
 class WindowsCapture:
     """The capture of tools/docs_screenshots.py on Windows: the editor's window found by its process, placed at the top
     left of the primary monitor's work area with an exact client size, its client area captured, the real pointer
-    moved on it, and text and keys posted to it."""
+    moved on it, and text and keys posted to it. One serves a whole run: from its creation to close it watches the
+    mouse and keyboard (InputWatch), and it holds the run's Guard, which every page's Pointer shares. It first releases
+    a left or right button still down, which a run killed past its finally can leave pressed ('released' names them).
+    CaptureError when the input watch cannot start."""
+
+    def __init__(self):
+        api = win32()
+        self.watch = InputWatch(api)
+        self.desk = WindowsDesk(api, self.watch)
+        self.released = self.desk.release_stale()
+        self.guard = Guard(self.desk)
+        self.live: Pointer | None = None  # the pointer of the page in progress
+
+    def close(self) -> None:
+        """Stops watching the mouse and keyboard."""
+        self.watch.stop()
+
+    def let_go(self) -> None:
+        """Releases what the page in progress holds; safe from another thread, such as a console handler's."""
+        if self.live is not None:
+            self.live.let_go()
 
     def attach(self, process_id: int, size: tuple[int, int], timeout: float) -> int:
         """The window of the process, placed with a client area of 'size'. CaptureError when it does not appear
@@ -191,8 +225,9 @@ class WindowsCapture:
         return capture(win32(), window, cursor)
 
     def pointer(self, window: int) -> Pointer:
-        """The real pointer on the window, under Pointer's guards."""
-        return Pointer(WindowsDesk(win32()), window)
+        """The real pointer on one page's window, under the run's guard."""
+        self.live = Pointer(self.desk, window, self.guard)
+        return self.live
 
     def type(self, window: int, text: str) -> None:
         """Posts 'text' to the window, one character message per UTF-16 unit, as the keyboard's would come."""
@@ -203,50 +238,74 @@ class WindowsCapture:
         post_key(win32(), window, KEYS[key])
 
 
-class Pointer:
-    """The real pointer moved and pressed on the editor's window, in client pixels, for hover, clicks and drags,
-    which the editor (GLFW) only takes from the real pointer. The first move brings the window to the front. Every
-    point must lie inside the client area and every press must land on the editor's window. Before every step the
-    pointer must still be where it was put and the editor still in front, or Interrupted ends the run: the user took
-    the pointer back. let_go releases any button still held, whatever happened."""
+class Guard:
+    """The run's hold on the desktop, shared by the Pointer of every page. The run touches the desktop only while it is
+    as the run left it: no input came but the run's own (the input watch), the pointer is where the run last put it
+    (where it was when the run began, at first), and the window in front is the page's editor or, before the page
+    brought that to the front, a window of the editor's process, none, or the window the run last left in front (the
+    one in front when the run began, then the one Windows chose as each page's editor closed). Anything else is the
+    user, or another program, taking the desktop back: Interrupted."""
 
-    def __init__(self, desk, window: int):
+    def __init__(self, desk):
         self.desk = desk
-        self.window = window
-        self.placed: tuple[int, int] | None = None  # where this pointer last put the real one, in screen pixels
-        self.held: list[str] = []
+        self.placed = desk.cursor()
+        self.front = desk.foreground()
 
-    def check(self) -> None:
-        """Interrupted unless the pointer is where it was put and the editor is in front; nothing before the first
-        move."""
-        if self.placed is None:
-            return
-        if self.desk.foreground() != self.window:
+    def check(self, window: int, fronted: bool) -> None:
+        if self.desk.foreign_input():
+            raise Interrupted("someone used the mouse or the keyboard: the run stopped and released the pointer")
+        front = self.desk.foreground()
+        expected = front in (self.front, 0) or self.desk.same_process(front, window)
+        if front != window and (fronted or not expected):
             raise Interrupted("another window came to the front: the run stopped and released the pointer")
         if self.desk.cursor() != self.placed:
             raise Interrupted("the pointer was moved: the run stopped and released it")
+
+    def leave(self) -> None:
+        """Notes the window in front once a page's editor closed: Windows chose it, not the user."""
+        self.front = self.desk.settled_foreground()
+
+
+class Pointer:
+    """The real pointer moved and pressed on one page's editor window, in client pixels, for hover, clicks and drags,
+    which the editor (GLFW) only takes from the real pointer. The run's Guard must hold before every step. The first
+    step brings the window to the front, and it must come there. Every point must lie inside the client area, and
+    every press must land on the editor's window with no mouse button down. park puts the pointer on the window's title
+    bar, off the pictures; let_go releases any button still held, whatever happened."""
+
+    def __init__(self, desk, window: int, guard: Guard):
+        self.desk = desk
+        self.window = window
+        self.guard = guard
+        self.fronted = False
+        self.moved = False
+        self.held: list[str] = []
+
+    def check(self) -> None:
+        """Interrupted unless the desktop is as the run left it (Guard.check)."""
+        self.guard.check(self.window, self.fronted)
+
+    def park(self) -> None:
+        """Brings the editor to the front and puts the pointer on its title bar: outside every picture and widget, so
+        the page's first pictures show nothing under the pointer, wherever an earlier page left it."""
+        self.front()
+        self.put(self.desk.title_point(self.window))
 
     def move(self, x: int, y: int) -> None:
         width, height = self.desk.client_size(self.window)
         if not (0 <= x < width and 0 <= y < height):
             raise CaptureError(f"({x}, {y}) lies outside the editor's {width}x{height} client area")
-        if self.placed is None:
-            self.desk.bring_to_front(self.window)
-            if self.desk.foreground() != self.window:
-                raise CaptureError("the editor's window could not be brought to the front")
-        else:
-            self.check()
-        point = self.desk.to_screen(self.window, x, y)
-        self.desk.move(point)
-        if self.desk.cursor() != point:
-            raise Interrupted("the pointer did not stay where it was put: the run stopped and released it")
-        self.placed = point
+        self.front()
+        self.put(self.desk.to_screen(self.window, x, y))
+        self.moved = True
 
     def press(self, button: str) -> None:
-        if self.placed is None:
+        if not self.moved:
             raise CaptureError("a press before the pointer was moved onto the editor")
         self.check()
-        if self.desk.window_at(self.placed) != self.window:
+        if self.desk.buttons_down() - set(self.held):
+            raise Interrupted("a mouse button is held down: the run stopped and released the pointer")
+        if self.desk.window_at(self.guard.placed) != self.window:
             raise Interrupted("another window lies under the pointer: the run stopped and released it")
         # Held before it is sent: should the press fail half way, let_go still releases it.
         self.held.append(button)
@@ -259,12 +318,114 @@ class Pointer:
 
     def let_go(self) -> None:
         """Releases every button still held. A release Windows refuses (another desktop, such as the sign-in screen,
-        has the input) is passed over: Windows resets the buttons when it switches desktops."""
-        while self.held:
+        has the input) is passed over: Windows resets the buttons when it switches desktops. A console handler's thread
+        may let go at the same time as the run's: each button is taken from 'held' once."""
+        while True:
             try:
-                self.desk.button(self.held.pop(), False)
-            except CaptureError:
+                button = self.held.pop()
+            except IndexError:
+                return
+            with contextlib.suppress(CaptureError):
+                self.desk.button(button, False)
+
+    def leave(self) -> None:
+        """For the end of the page, once its editor closed: the guard notes the window Windows put in front."""
+        self.guard.leave()
+
+    def front(self) -> None:
+        """Checks the guard, then brings the editor to the front once a page; Interrupted when it does not come."""
+        self.check()
+        if self.fronted:
+            return
+        self.desk.bring_to_front(self.window)
+        if self.desk.foreground() != self.window:
+            raise Interrupted("the editor's window could not be brought to the front: the run stopped")
+        self.fronted = True
+
+    def put(self, point: tuple[int, int]) -> None:
+        self.desk.move(point)
+        if self.desk.cursor() != point:
+            raise Interrupted("the pointer did not stay where it was put: the run stopped and released it")
+        self.guard.placed = point
+
+
+class InputLedger:
+    """What the input watch saw. 'foreign' turns on at the first mouse or keyboard input that no program sent through
+    SendInput (a person's hands), and stays on; 'ours' counts the input this tool sent (tagged RUN_TAG), which shows
+    the watch still sees input. Input another program sent through SendInput counts as neither: the guard sees it move
+    the pointer."""
+
+    def __init__(self):
+        self.foreign = False
+        self.ours = 0
+
+    def saw(self, injected: bool, extra: int) -> None:
+        if not injected:
+            self.foreign = True
+        elif extra == RUN_TAG:
+            self.ours += 1
+
+
+class InputWatch(InputLedger):
+    """Windows' low-level mouse and keyboard hooks, on a thread of their own with its message loop, reporting every
+    input to the ledger. A hook procedure must answer at once, so it only notes the input and passes it on."""
+
+    def __init__(self, api):
+        super().__init__()
+        self.api = api
+        self.thread_id = 0
+        self.problem = ""
+        self.procedures = ()
+        self.ready = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="docs-input-watch", daemon=True)
+        self.thread.start()
+        if not self.ready.wait(WATCH_START_SECONDS) or self.problem:
+            raise CaptureError(f"the mouse and keyboard cannot be watched: {self.problem or 'the hooks did not start'}")
+
+    def run(self) -> None:
+        api = self.api
+        LLMHF_INJECTED, LLKHF_INJECTED = 0x01, 0x10
+        WH_KEYBOARD_LL, WH_MOUSE_LL = 13, 14
+
+        def mouse(code, wparam, lparam):
+            if code >= 0:
+                info = api.ctypes.cast(lparam, api.ctypes.POINTER(api.MSLLHOOKSTRUCT)).contents
+                self.saw(bool(info.flags & LLMHF_INJECTED), info.dwExtraInfo)
+            return api.user32.CallNextHookEx(None, code, wparam, lparam)
+
+        def keyboard(code, wparam, lparam):
+            if code >= 0:
+                info = api.ctypes.cast(lparam, api.ctypes.POINTER(api.KBDLLHOOKSTRUCT)).contents
+                self.saw(bool(info.flags & LLKHF_INJECTED), info.dwExtraInfo)
+            return api.user32.CallNextHookEx(None, code, wparam, lparam)
+
+        hooks = []
+        try:
+            self.procedures = (api.HOOKPROC(mouse), api.HOOKPROC(keyboard))  # alive while hooked
+            self.thread_id = api.kernel32.GetCurrentThreadId()
+            module = api.kernel32.GetModuleHandleW(None)
+            for kind, procedure in zip((WH_MOUSE_LL, WH_KEYBOARD_LL), self.procedures):
+                hooks.append(api.user32.SetWindowsHookExW(kind, procedure, module, 0))
+            if not all(hooks):
+                self.problem = f"SetWindowsHookExW failed (error {api.ctypes.get_last_error()})"
+                return
+            self.ready.set()
+            message = api.wintypes.MSG()
+            while api.user32.GetMessageW(api.ctypes.byref(message), None, 0, 0) > 0:
                 pass
+        except Exception as error:  # noqa: BLE001 (reported to the constructor, which waits on 'ready')
+            self.problem = str(error)
+        finally:
+            for hook in hooks:
+                if hook:
+                    api.user32.UnhookWindowsHookEx(hook)
+            self.ready.set()
+
+    def stop(self) -> None:
+        WM_QUIT = 0x0012
+        if self.thread.is_alive():
+            self.api.user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
+            self.thread.join(WATCH_START_SECONDS)
 
 
 def absolute(coordinate: int, origin: int, size: int) -> int:
@@ -274,11 +435,15 @@ def absolute(coordinate: int, origin: int, size: int) -> int:
 
 
 class WindowsDesk:
-    """The desktop as Pointer uses it: the real pointer through SendInput, the foreground and the window under a
-    point."""
+    """The desktop as Pointer and Guard use it: the real pointer through SendInput, the input watch, the foreground,
+    the window under a point and the buttons down."""
 
-    def __init__(self, api):
+    def __init__(self, api, watch: InputLedger):
         self.api = api
+        self.watch = watch
+
+    def foreign_input(self) -> bool:
+        return self.watch.foreign
 
     def client_size(self, window: int) -> tuple[int, int]:
         return rect_of(self.api, self.api.user32.GetClientRect, window)[2:]
@@ -304,6 +469,48 @@ class WindowsDesk:
         while self.foreground() != window and time.monotonic() < deadline:
             time.sleep(FRONT_INTERVAL_SECONDS)
 
+    def settled_foreground(self) -> int:
+        """The window in front once Windows chose one after a window closed (it may hold none for a moment)."""
+        deadline = time.monotonic() + FRONT_SECONDS
+        while not self.foreground() and time.monotonic() < deadline:
+            time.sleep(FRONT_INTERVAL_SECONDS)
+        return self.foreground()
+
+    def same_process(self, one: int, other: int) -> bool:
+        processes = []
+        for window in (one, other):
+            process = self.api.wintypes.DWORD()
+            if window:
+                self.api.user32.GetWindowThreadProcessId(window, self.api.ctypes.byref(process))
+            processes.append(process.value)
+        return processes[0] == processes[1] != 0
+
+    def buttons_down(self) -> set[str]:
+        """The mouse buttons down now, by what Windows' settings make them mean (GetAsyncKeyState reads the physical
+        buttons)."""
+        SM_SWAPBUTTON = 23
+        down = {name for name, key in BUTTON_KEYS.items() if self.api.user32.GetAsyncKeyState(key) & 0x8000}
+        if self.api.user32.GetSystemMetrics(SM_SWAPBUTTON):
+            down = {{"left": "right", "right": "left"}.get(name, name) for name in down}
+        return down
+
+    def release_stale(self) -> list[str]:
+        """Releases the left and right buttons down when a run begins; their names."""
+        stale = sorted(self.buttons_down() & {"left", "right"})
+        for button in stale:
+            self.button(button, False)
+        return stale
+
+    def title_point(self, window: int) -> tuple[int, int]:
+        """A point on the window's title bar, a quarter of the way along: off the client area every picture shows, and
+        clear of the window's own buttons."""
+        top = rect_of(self.api, self.api.user32.GetWindowRect, window)[1]
+        left, client_top = self.to_screen(window, 0, 0)
+        title = client_top - top
+        if title < TITLE_BAR_PIXELS:
+            raise CaptureError("the editor's window has no title bar to park the pointer on")
+        return left + self.client_size(window)[0] // 4, top + title // 2
+
     def cursor(self) -> tuple[int, int]:
         point = self.api.wintypes.POINT()
         self.api.user32.GetCursorPos(self.api.ctypes.byref(point))
@@ -320,15 +527,21 @@ class WindowsDesk:
         return (self.api.user32.GetAncestor(found, GA_ROOT) or 0) if found else 0
 
     def move(self, point: tuple[int, int]) -> None:
-        """An absolute move through SendInput; should its rounding miss the pixel, SetCursorPos puts it there."""
+        """An absolute move through SendInput. Should its rounding leave the pointer a pixel off, SetCursorPos puts it
+        there; anywhere farther, someone else moved it: Interrupted."""
         MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_ABSOLUTE = 0x0001, 0x4000, 0x8000
         metrics = self.api.user32.GetSystemMetrics
         x = absolute(point[0], metrics(76), metrics(78))  # SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN
         y = absolute(point[1], metrics(77), metrics(79))
         self.send(x, y, MOUSEEVENTF_MOVE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_ABSOLUTE)
         # Waiting for the queued move first keeps it from landing after SetCursorPos and moving the pointer again.
-        if not self.reaches(point):
-            self.api.user32.SetCursorPos(*point)
+        if self.reaches(point):
+            return
+        x, y = self.cursor()
+        if max(abs(x - point[0]), abs(y - point[1])) > 1:
+            raise Interrupted(f"the pointer went to ({x}, {y}), not ({point[0]}, {point[1]}): someone moved it; the "
+                              "run stopped and released it")
+        self.api.user32.SetCursorPos(*point)
 
     def reaches(self, point: tuple[int, int]) -> bool:
         """Whether the pointer is at 'point' within MOVE_SECONDS."""
@@ -346,18 +559,35 @@ class WindowsDesk:
         if self.api.user32.GetSystemMetrics(SM_SWAPBUTTON):
             physical = {"left": "right", "right": "left"}[button]
         flags = {("left", True): 0x0002, ("left", False): 0x0004, ("right", True): 0x0008, ("right", False): 0x0010}
-        self.send(0, 0, flags[(physical, down)])
+        self.send(0, 0, flags[(physical, down)], checked=down)
 
-    def send(self, dx: int, dy: int, flags: int) -> None:
+    def send(self, dx: int, dy: int, flags: int, checked: bool = True) -> None:
+        """One mouse input through SendInput, tagged RUN_TAG. A checked input goes only while the watch has seen no one
+        else's input, and the watch must then see it. A release is never held back: it only lets go."""
         INPUT_MOUSE = 0
+        if checked and self.watch.foreign:
+            raise Interrupted("someone used the mouse or the keyboard: the run stopped and released the pointer")
+        seen = self.watch.ours
         entry = self.api.INPUT()
         entry.type = INPUT_MOUSE
-        entry.mi.dx, entry.mi.dy, entry.mi.dwFlags = dx, dy, flags
+        entry.mi.dx, entry.mi.dy, entry.mi.dwFlags, entry.mi.dwExtraInfo = dx, dy, flags, RUN_TAG
         # Windows refuses input while another desktop has it (the sign-in screen, an elevation prompt) or the window
         # in front runs elevated: the user's, so the run stops.
         if self.api.user32.SendInput(1, self.api.ctypes.byref(entry), self.api.ctypes.sizeof(entry)) != 1:
             raise Interrupted(f"Windows refused the pointer input (error {self.api.ctypes.get_last_error()}): the run "
                               "stopped")
+        if checked and not self.watched(seen):
+            raise Interrupted("the input watch did not see the run's own input, so it would not see the user's either: "
+                              "the run stopped")
+
+    def watched(self, seen: int) -> bool:
+        """Whether the watch counts more of the run's own input than 'seen' within WATCH_SECONDS."""
+        deadline = time.monotonic() + WATCH_SECONDS
+        while self.watch.ours <= seen:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(MOVE_INTERVAL_SECONDS)
+        return True
 
 
 _API = None
@@ -418,6 +648,14 @@ def win32():
         _anonymous_ = ("u",)
         _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
+    class MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("pt", wintypes.POINT), ("mouseData", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
     class CURSORINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hCursor", wintypes.HANDLE),
                     ("ptScreenPos", wintypes.POINT)]
@@ -431,7 +669,11 @@ def win32():
     api.INPUT = INPUT
     api.CURSORINFO = CURSORINFO
     api.ICONINFO = ICONINFO
+    api.MSLLHOOKSTRUCT = MSLLHOOKSTRUCT
+    api.KBDLLHOOKSTRUCT = KBDLLHOOKSTRUCT
     api.WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    api.HOOKPROC = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+    api.HANDLER_ROUTINE = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
 
     def declare(function, arguments, result):
         function.argtypes = arguments
@@ -480,11 +722,36 @@ def win32():
     declare(user32.GetCursorInfo, [ctypes.POINTER(CURSORINFO)], BOOL)
     declare(user32.GetIconInfo, [wintypes.HANDLE, ctypes.POINTER(ICONINFO)], BOOL)
     declare(user32.DrawIconEx, [HDC, INT, INT, wintypes.HANDLE, INT, INT, UINT, wintypes.HBRUSH, UINT], BOOL)
+    declare(user32.GetAsyncKeyState, [INT], ctypes.c_short)
+    declare(user32.SetWindowsHookExW, [INT, api.HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD], wintypes.HHOOK)
+    declare(user32.UnhookWindowsHookEx, [wintypes.HHOOK], BOOL)
+    declare(user32.CallNextHookEx, [wintypes.HHOOK, INT, wintypes.WPARAM, wintypes.LPARAM], wintypes.LPARAM)
+    declare(user32.GetMessageW, [ctypes.POINTER(wintypes.MSG), HWND, UINT, UINT], BOOL)
+    declare(user32.PostThreadMessageW, [wintypes.DWORD, UINT, wintypes.WPARAM, wintypes.LPARAM], BOOL)
+    declare(kernel32.GetModuleHandleW, [wintypes.LPCWSTR], wintypes.HMODULE)
+    declare(kernel32.SetConsoleCtrlHandler, [api.HANDLER_ROUTINE, BOOL], BOOL)
 
     # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2. It fails when the process already chose; that choice stands.
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     _API = api
     return api
+
+
+def on_console_end(callback) -> bool:
+    """Runs 'callback' when Ctrl+C, Ctrl+Break or the console's closing reaches the process: at once, on the thread
+    Windows starts for it, before Python's own handling (KeyboardInterrupt for Ctrl+C) or the end of the process (a
+    closed console, or Ctrl+Break unless a SIGBREAK handler takes it), which would skip every finally. Windows calls no
+    console handler at log-off or shutdown in a process that loads user32, but those end the desktop session, and with
+    it every held button and program. Whether Windows took the handler."""
+    api = win32()
+
+    def handler(event):
+        with contextlib.suppress(Exception):
+            callback()
+        return False  # the next handler, Python's, goes on
+
+    api.console_handler = api.HANDLER_ROUTINE(handler)  # alive for the process
+    return bool(api.kernel32.SetConsoleCtrlHandler(api.console_handler, True))
 
 
 def find_window(api, process_id: int, timeout: float) -> int:

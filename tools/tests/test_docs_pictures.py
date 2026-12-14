@@ -19,6 +19,7 @@ import tempfile
 import textwrap
 import types
 import unittest
+import unittest.mock
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -166,13 +167,36 @@ class ToolTests(unittest.TestCase):
         finally:
             pictures.BUILD["tool"] = None
 
-    def test_a_build_without_a_converter_writes_no_copies(self) -> None:
+    def test_a_check_only_build_without_a_converter_writes_no_copies(self) -> None:
         site = self.root / "site"
         site.mkdir()
         (site / "a.jxl").write_bytes(b"a")
         pictures.BUILD["tool"] = None
-        pictures.on_post_build(config=types.SimpleNamespace(site_dir=str(site)))
+        with unittest.mock.patch.dict(os.environ, {pictures.CHECK_VARIABLE: "1"}):
+            pictures.on_post_build(config=types.SimpleNamespace(site_dir=str(site)))
         self.assertFalse((site / "a.png").exists())
+
+    def test_a_build_with_pictures_and_no_converter_fails_unless_only_checked(self) -> None:
+        site = self.root / "site"
+        site.mkdir()
+        (site / "a.jxl").write_bytes(b"a")
+        pictures.BUILD["tool"] = None
+        with unittest.mock.patch.dict(os.environ, {pictures.CHECK_VARIABLE: "", pictures.TOOL_VARIABLE: ""}), \
+                unittest.mock.patch.object(pictures, "plugin_error", RuntimeError), \
+                self.assertRaisesRegex(RuntimeError, "holds 1 .jxl picture\\(s\\) and no djxl"):
+            pictures.on_post_build(config=types.SimpleNamespace(site_dir=str(site)))
+        self.assertFalse((site / "a.png").exists())
+
+    def test_only_a_check_only_build_or_one_without_pictures_may_lack_copies(self) -> None:
+        self.assertIsNone(pictures.missing_copies({}, 0))
+        self.assertIsNone(pictures.missing_copies({pictures.CHECK_VARIABLE: "1"}, 3))
+        for environment in ({}, {pictures.CHECK_VARIABLE: "0"}, {pictures.CHECK_VARIABLE: ""}):
+            with self.subTest(environment=environment):
+                self.assertIn(f"or {pictures.CHECK_VARIABLE}=1", pictures.missing_copies(environment, 3))
+
+    def test_a_build_both_deployed_and_only_checked_is_refused(self) -> None:
+        with self.assertRaisesRegex(ValueError, "are both set"):
+            pictures.resolve_tool({pictures.DEPLOY_VARIABLE: "1", pictures.CHECK_VARIABLE: "1"})
 
 
 if __name__ == "__main__":
