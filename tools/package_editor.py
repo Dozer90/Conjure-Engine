@@ -5,14 +5,18 @@
    editor (conjure_editor, the shaders, the export-flavoured managed SDK), each with tools/build.py and its preset:
    windows-msvc-dist and windows-msvc-dev on Windows, linux-gcc-dist and linux-gcc-dev on Linux. The Development
    tree is configured with CONJURE_TRIM_BUILD_PATHS, so the editor's binaries and shaders name no path of this
-   machine (the Distribution player never does), and with CONJURE_VERSION_LABEL, the version the editor shows.
+   machine (the Distribution player never does), and with CONJURE_VERSION_LABEL, the version the editor shows. On
+   Windows it is built with TEMP and TMP in <development tree>/link_temp: the linker records the paths of its
+   temporary files in the .pdb files, and the account's own temp folder names the account.
 2. Runs cpack in the Development tree (cmake/ConjurePackaging.cmake), which takes the Distribution tree's player
    component as player/: a .zip and an NSIS installer on Windows, a .tar.gz on Linux, each with a .sha256 file, in
    <development tree>/packages.
-3. On Windows zips the editor's .pdb files into Conjure-<version>-windows-x64-symbols.zip beside them.
+3. On Windows zips the editor's .pdb files into Conjure-<version>-windows-x64-symbols.zip beside them, after checking
+   that none of them names this machine's temp folder (they name the build tree by nature).
 4. Smoke-tests the archive: unpacks it into a scratch folder, checks its layout, runs
-   tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
-   sources they take from elsewhere as roots (code sweep F613: no file may name them), has the unpacked editor create
+   tools/check_distribution_paths.py over every file in it with the checkout, both build trees, the dependency
+   sources they take from elsewhere and this machine's temp folder as roots (code sweep F613: no file may name
+   them), has the unpacked editor create
    a project and export it with no distribution directory (so the export takes player/ and the prebuilt SDK of
    managed/), and runs the exported game headless for a few frames. Then, with the runtime taken out of player/, the
    export must fail and name it. The NSIS installer is not run: installing changes the machine's registry.
@@ -118,14 +122,30 @@ def run(command: list[str], env: dict[str, str] | None = None, cwd: pathlib.Path
     return result
 
 
-def build_tree(preset: str, build_dir: pathlib.Path, targets: list[str], cmake_args: list[str]) -> None:
-    """Configures and builds <targets> of the tree <build_dir> with tools/build.py."""
+def build_tree(preset: str, build_dir: pathlib.Path, targets: list[str], cmake_args: list[str],
+               env: dict[str, str] | None = None) -> None:
+    """Configures and builds <targets> of the tree <build_dir> with tools/build.py, in <env> (default: this one)."""
     command = [sys.executable, str(ROOT / "tools" / "build.py"), "--preset", preset, "--build-dir", str(build_dir)]
     for target in targets:
         command += ["--target", target]
     if cmake_args:
         command += ["--", *cmake_args]
-    run(command)
+    run(command, env=env)
+
+
+def link_environment(dev_dir: pathlib.Path) -> dict[str, str] | None:
+    """The environment the Development tree is built in. The MSVC linker writes temporary files (lnk{GUID}.tmp) into
+    TEMP and records their paths in the .pdb files the symbols download carries, and the user's own temp folder names
+    the account: on Windows TEMP and TMP point into the tree (<dev_dir>/link_temp). Elsewhere None, this
+    environment."""
+    if not WINDOWS:
+        return None
+    folder = dev_dir / "link_temp"
+    folder.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["TEMP"] = str(folder)
+    env["TMP"] = str(folder)
+    return env
 
 
 def cache_value(build_dir: pathlib.Path, name: str) -> str:
@@ -198,6 +218,13 @@ def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str,
         files = sorted(path for path in staging.rglob("*") if path.is_file())
         if not files:
             raise PackagingError("the symbols component installed no file: the tree wrote no .pdb files")
+        # The .pdb files name the build tree by nature, but never this machine's temp folder (link_environment()).
+        findings = folder_findings(staging, pathlib.Path(tempfile.gettempdir()))
+        if findings:
+            raise PackagingError(f"the symbols of {dev_dir} name this machine's temp folder, where the linker kept its "
+                                 "temporary files: the binaries were linked outside this script. Delete "
+                                 "conjure_editor and conjure_shared from its bin/ and run this script without "
+                                 "--skip-build, which links them with TEMP in the tree:\n" + "\n".join(findings))
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
             for path in files:
                 bundle.write(path, f"{base_name}-symbols/{path.relative_to(staging).as_posix()}")
@@ -263,6 +290,29 @@ def build_path_findings(top: pathlib.Path, roots: list[pathlib.Path]) -> list[st
     return findings
 
 
+def folder_findings(top: pathlib.Path, folder: pathlib.PurePath) -> list[str]:
+    """The files under <top> that name <folder>, one line per file with the number of places: in UTF-8 and UTF-16LE,
+    with '/' or '\\' between its components and ASCII letters in either case, as Windows compares paths. A sibling
+    whose name starts with the folder's last component counts too (the check errs on the side of a finding).
+    tools/check_distribution_paths.py always looks for the checkout as well, which the .pdb files of a tree inside
+    it name by nature, so the symbols are read here."""
+    components = [component for component in re.split(r"[\\/]+", str(folder)) if component]
+    patterns = []
+    for encoding in ("utf-8", "utf-16-le"):
+        separator = b"(?:" + re.escape("\\".encode(encoding)) + b"|" + re.escape("/".encode(encoding)) + b")+"
+        # A POSIX or UNC folder starts with a separator, which the pattern keeps: /tmp is not atmp.
+        leading = separator if str(folder)[:1] in ("/", "\\") else b""
+        body = separator.join(re.escape(part.encode(encoding)) for part in components)
+        patterns.append(re.compile(leading + body, re.IGNORECASE))
+    findings = []
+    for path in sorted(path for path in top.rglob("*") if path.is_file()):
+        data = path.read_bytes()
+        places = sum(len(pattern.findall(data)) for pattern in patterns)
+        if places:
+            findings.append(f"{path.relative_to(top).as_posix()}: {places} place(s)")
+    return findings
+
+
 def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
     """Unpacks <archive> (.zip or .tar.gz) into <destination> and returns its single top folder."""
     if archive.name.endswith(".zip"):
@@ -291,9 +341,9 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
         print(f"smoke test: {archive.name} holds the editor, its folders and player/", flush=True)
         findings = build_path_findings(top, roots)
         if findings:
-            raise PackagingError(f"{len(findings)} strings in {archive.name} name the checkout or a build tree (code "
-                                 "sweep F613):\n" + "\n".join(findings))
-        print(f"smoke test: no file of {archive.name} names the checkout or a build tree", flush=True)
+            raise PackagingError(f"{len(findings)} strings in {archive.name} name the checkout, a build tree or the "
+                                 "temp folder (code sweep F613):\n" + "\n".join(findings))
+        print(f"smoke test: no file of {archive.name} names the checkout, a build tree or the temp folder", flush=True)
 
         editor = top / f"conjure_editor{executable}"
         config = work / "user_config"
@@ -369,7 +419,7 @@ def main() -> int:
                 f"-DCONJURE_VERSION_LABEL={label}",
                 "-DCONJURE_TRIM_BUILD_PATHS=ON",
                 f"-DCONJURE_PACKAGE_PLAYER_BUILD_DIR={dist_dir.as_posix()}",
-            ])
+            ], link_environment(dev_dir))
         env = tool_environment()
         base_name = package_file_name(dev_dir)
         if not base_name.startswith(f"Conjure-{version}-{label}-"):
@@ -392,7 +442,8 @@ def main() -> int:
                 raise PackagingError(f"cpack wrote no {installer.name}: is NSIS 3.03 or newer installed?")
             write_symbols(dev_dir, packages, base_name, env)
         if not args.skip_smoke_test:
-            smoke_test(archive, [ROOT, dist_dir, dev_dir, *dependency_roots(dist_dir), *dependency_roots(dev_dir)])
+            smoke_test(archive, [ROOT, dist_dir, dev_dir, *dependency_roots(dist_dir), *dependency_roots(dev_dir),
+                                 pathlib.Path(tempfile.gettempdir())])
     except PackagingError as error:
         print(f"package_editor: {error}", file=sys.stderr)
         return 1

@@ -187,6 +187,47 @@ def dependency_roots_read(tool) -> None:
         expect_error(tool, lambda: tool.dependency_roots(tree / "missing"), "no CMakeCache.txt")
 
 
+def folder_named(tool) -> None:
+    # A file names the temp folder in UTF-8 or UTF-16LE, with either separator and in any case; a file that names
+    # another folder, or the folder's parent only, does not.
+    with tempfile.TemporaryDirectory() as scratch:
+        top = pathlib.Path(scratch)
+        folder = pathlib.Path("C:/Users/someone/AppData/Local/Temp")
+        (top / "narrow.pdb").write_bytes(b"\x00c:/users/SOMEONE/appdata\\local\\temp\\lnk{1}.tmp\x00" * 2)
+        (top / "sub").mkdir()
+        (top / "sub" / "wide.pdb").write_bytes("C:\\Users\\someone\\AppData\\Local\\Temp\\x".encode("utf-16-le"))
+        (top / "clean.pdb").write_bytes(b"C:\\Users\\someone\\AppData\\Local\\Tmp D:\\build\\dev")
+        (top / "parent.pdb").write_bytes(b"C:\\Users\\someone\\AppData\\Local\\")
+        findings = tool.folder_findings(top, folder)
+        assert findings == ["narrow.pdb: 2 place(s)", "sub/wide.pdb: 1 place(s)"], findings
+        # A folder that starts with a separator keeps it: /tmp is found in /var/tmp/x but not in /usr/atmp.
+        posix = top / "posix"
+        posix.mkdir()
+        (posix / "named.o").write_bytes(b"/var/tmp/x")
+        (posix / "other.o").write_bytes(b"/usr/atmp")
+        findings = tool.folder_findings(posix, pathlib.PurePosixPath("/tmp"))
+        assert findings == ["named.o: 1 place(s)"], findings
+
+
+def link_temp_in_tree(tool) -> None:
+    # On Windows the Development tree links with TEMP and TMP in the tree, so its .pdb files name no temp folder of
+    # the account; elsewhere the build keeps this environment.
+    windows = tool.WINDOWS
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            tree = pathlib.Path(scratch) / "dev"
+            tool.WINDOWS = True
+            env = tool.link_environment(tree)
+            assert env is not None
+            assert env["TEMP"] == env["TMP"] == str(tree / "link_temp"), env["TEMP"]
+            assert (tree / "link_temp").is_dir()
+            assert "PATH" in env or "Path" in env
+            tool.WINDOWS = False
+            assert tool.link_environment(tree) is None
+    finally:
+        tool.WINDOWS = windows
+
+
 tool_module = load_tool()
 
 
@@ -200,6 +241,8 @@ def main() -> int:
         ("package_editor - a .zip and a .tar.gz unpack into their one top folder", archives_unpacked),
         ("package_editor - a file that names a root is found, past the first batch", path_findings_reported),
         ("package_editor - the dependency sources outside a tree are roots of the path check", dependency_roots_read),
+        ("package_editor - the Development tree links with its temporary files in the tree", link_temp_in_tree),
+        ("package_editor - a file that names the temp folder is found in either encoding", folder_named),
     ]
     failures: list[str] = []
     for title, case in cases:

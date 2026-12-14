@@ -5,9 +5,10 @@
 # A tag v<project version>-<label> (v0.1.0-preview.1) starts it, or a manual run with a label (preview.1), which
 # names the draft v<project version>-<label> on the commit it ran on. tools/package_editor.py builds the Distribution
 # player and the Development editor with the presets, runs cpack (cmake/ConjurePackaging.cmake) and smoke-tests the
-# unpacked archive: no file names the checkout or a build tree, the editor exports a game with its player/ folder and
-# the game runs headless. The NSIS installer is built but not run here: installing writes to the registry of the
-# runner's machine, the owner's PC.
+# unpacked archive: no file names the checkout, a build tree or the temp folder, the editor exports a game with its
+# player/ folder and the game runs headless; the symbols zip may name the build tree under the runner's work folder,
+# never the temp folder of the account the runner runs as. The NSIS installer is built but not run here: installing
+# writes to the registry of the runner's machine, the owner's PC.
 #
 # preflight decides whether anything runs, from the repository's tags and releases alone:
 #   - a manual run refuses a tag v<version>-<label> that exists already (the draft a manual run makes has no tag
