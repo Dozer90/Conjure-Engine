@@ -102,6 +102,25 @@ if(CONJURE_IS_MULTI_CONFIG AND CONJURE_BUILD_EDITOR)
         "(Distribution needs -DCONJURE_BUILD_EDITOR=OFF or a single-config *-dist preset)")
 endif()
 
+# The engine, the runtime and the editor need the renderer: without CONJURE_WITH_RENDERER the rhi module is skipped, and
+# conjure_engine, the runtime, the editor and the bindings go with it, so a configure that asks for an executable would
+# build none and say so only in a STATUS line (code sweep F038). It stops here, before any dependency is fetched. A
+# renderer-off tree builds the modules that do not need it (core, assets, text and the others) and runs their tests;
+# the nightly workflow's renderer-off-linux job is that tree.
+if(NOT CONJURE_WITH_RENDERER AND (CONJURE_BUILD_RUNTIME OR CONJURE_BUILD_EDITOR))
+    set(conjureRendererOffOptions "")
+    if(CONJURE_BUILD_RUNTIME)
+        string(APPEND conjureRendererOffOptions " -DCONJURE_BUILD_RUNTIME=OFF")
+    endif()
+    if(CONJURE_BUILD_EDITOR)
+        string(APPEND conjureRendererOffOptions " -DCONJURE_BUILD_EDITOR=OFF")
+    endif()
+    message(FATAL_ERROR
+        "CONJURE_WITH_RENDERER is OFF, which removes the engine library the runtime and the editor are built from, so "
+        "no executable would be built. Configure with${conjureRendererOffOptions} as well, or turn the renderer on."
+    )
+endif()
+
 # Scripting needs the .NET host pack (nethost.h and libnethost, cmake/FindNetHost.cmake). A machine without
 # the SDK configures with scripting and the managed build off instead of failing every preset; the configure
 # summary shows the result, and -DCONJURE_WITH_SCRIPTING=OFF makes the choice explicit and silent.

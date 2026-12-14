@@ -6,7 +6,8 @@
 # (CONJURE_BUILD_EDITOR, never Distribution); debug_overlay_layer.cpp outside Distribution.
 
 if(NOT TARGET conjure::scene OR NOT TARGET conjure::modules OR NOT TARGET conjure::rhi)
-    message(STATUS "engine: scene, modules or rhi is not available, module skipped")
+    message(STATUS "engine: scene, modules or rhi is not available, module skipped (with CONJURE_WITH_RENDERER=OFF "
+        "this is a modules-only tree: no engine, runtime or editor, see the root CMakeLists.txt)")
     return()
 endif()
 

@@ -3,7 +3,8 @@
 # target exists (the directory's own CMakeLists.txt checks that), so disabling a subsystem also disables its
 # tests. The root enters this directory for CONJURE_BUILD_TESTS or CONJURE_BUILD_BENCHMARKS: the support library
 # serves both, the test modules, the style, documentation and tool entries and the build entries need the first,
-# the benchmarks the second. third_party/ holds the configure probes of the third-party pins (no engine module).
+# the benchmarks the second. third_party/ holds the configure probes of the third-party pins and cmake/ those of the
+# root CMakeLists.txt (no engine module).
 
 add_subdirectory(support)
 
@@ -69,6 +70,10 @@ add_subdirectory(downloaded)
 
 # The configure probes of the third-party pins (third_party/jxl_checks.cmake, jxl.cmake): no compiler, no download.
 add_subdirectory(third_party)
+
+# The configure probes of the engine's own root CMakeLists.txt (cmake/renderer_off_configure.cmake, code sweep F038):
+# nested configures that never download, but need the compilers' environment at test time.
+add_subdirectory(cmake)
 
 # Style check (docs/design/08_testing.md 7.3 style-and-headers job): tools/check_style.py over every
 # C++ file of the repository plus the test-mirrors-header rule, registered as the CTest entry
