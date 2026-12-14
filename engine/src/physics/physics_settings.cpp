@@ -8,6 +8,7 @@
 
 #include <bit>
 #include <cmath>
+#include <format>
 #include <string_view>
 
 namespace conjure::physics {
@@ -126,6 +127,9 @@ core::result<void> physics_settings::validate() const {
     }
     if (!std::isfinite(gravity.x) || !std::isfinite(gravity.y) || !std::isfinite(gravity.z)) {
         return setting_error("gravity", "must be finite");
+    }
+    if (!(glm::length(gravity) <= MAX_GRAVITY_MAGNITUDE)) {
+        return setting_error("gravity", std::format("must be at most {} m/s^2 long", MAX_GRAVITY_MAGNITUDE));
     }
     return layers.validate();
 }

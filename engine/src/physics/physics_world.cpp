@@ -534,6 +534,16 @@ core::result<void> physics_world::move_kinematic(ecs::entity target, const math:
 }
 
 core::result<void> physics_world::set_gravity(const math::vec3 &value) {
+    // A finite gravity past the bound would still reach PhysicsSystem::SetGravity (code sweep G1-2); a NaN is
+    // left to queue(), which refuses every non-finite command value. A call off the owner thread goes straight to
+    // queue(), so its thread check answers first, as for every other command.
+    const f32 magnitude = glm::length(value);
+    if (mState->is_owner_thread() && magnitude > MAX_GRAVITY_MAGNITUDE) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          std::format("a gravity of {} m/s^2 is longer than the {} m/s^2 bound", magnitude, MAX_GRAVITY_MAGNITUDE)
+        );
+    }
     body_command command = {};
     command.type = body_command::kind::SET_GRAVITY;
     command.vectorA = value;

@@ -241,7 +241,8 @@ namespace conjure::physics {
             [[nodiscard]] core::result<void> move_kinematic(ecs::entity target, const math::transform &pose);
 
             /// <summary>
-            /// Queued PhysicsSystem::SetGravity at the next push (R49).
+            /// Queued PhysicsSystem::SetGravity at the next push (R49). INVALID_ARGUMENT for a vector longer than
+            /// MAX_GRAVITY_MAGNITUDE; the gravity stays.
             /// </summary>
             [[nodiscard]] core::result<void> set_gravity(const math::vec3 &gravity);
 

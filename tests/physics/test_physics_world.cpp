@@ -737,6 +737,26 @@ TEST_SUITE("physics/physics_world") {
         CHECK(fixture.position_of(box).y > 9.0f);
     }
 
+    TEST_CASE("regression - code sweep G1-2: set_gravity refuses a gravity past the bound and keeps its own") {
+        core::jobs::job_system jobs = {};
+        physics_fixture fixture(jobs);
+        const ecs::entity box = fixture.spawn_box(math::vec3(0.0f, 10.0f, 0.0f));
+        fixture.run_step();
+        for (const math::vec3 &tooLong : {math::vec3(0.0f, -1000.5f, 0.0f), math::vec3(800.0f, -800.0f, 0.0f),
+               math::vec3(0.0f, -1.0e30f, 0.0f), math::vec3(1.0e20f, 1.0e20f, 1.0e20f)}) {
+            CONJURE_CHECK_ERROR(fixture.physics.set_gravity(tooLong), core::error_code::INVALID_ARGUMENT);
+        }
+        fixture.run_step();
+        CHECK(fixture.physics.gravity() == math::vec3(0.0f, -9.81f, 0.0f));
+        CHECK(std::isfinite(fixture.position_of(box).y));
+        CHECK(fixture.physics.stats().droppedCommands == 0);
+
+        // The bound itself is accepted.
+        CONJURE_CHECK_OK(fixture.physics.set_gravity(math::vec3(0.0f, -physics::MAX_GRAVITY_MAGNITUDE, 0.0f)));
+        fixture.run_step();
+        CHECK(fixture.physics.gravity() == math::vec3(0.0f, -physics::MAX_GRAVITY_MAGNITUDE, 0.0f));
+    }
+
     TEST_CASE("physics_world - collect_shapes drops cached shapes nobody references") {
         core::jobs::job_system jobs = {};
         physics_fixture fixture(jobs);

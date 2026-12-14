@@ -16,7 +16,7 @@ or cgltf symbol is reachable from a public header.
 | `log_category.h` | `LOG_PHYSICS` (`"physics"`) |
 | `physics_error.h` | `physics_error` (22 codes), `physics_error_name`, category `"physics"` |
 | `physics_layers.h` | `MAX_PHYSICS_LAYERS` (32), `physics_layer_mask` (`all`, `none`, `only`, `with`, `without`, `includes`), `physics_layer_table` (`from_json`, `to_json`, `add_layer`, `set_collides`, `collides`, `collision_mask`, `find`, `name`, `count`, `validate`) |
-| `physics_settings.h` | `physics_settings` (Jolt sizing, solver, sleeping, contact and command budgets, `layers`), `validate`, `from_json(physicsSection, layersSection)` |
+| `physics_settings.h` | `MAX_GRAVITY_MAGNITUDE`, `physics_settings` (Jolt sizing, solver, sleeping, contact and command budgets, `layers`), `validate`, `from_json(physicsSection, layersSection)` |
 | `components.h` | `motion_type`, `rigid_body_flags`, `rigid_body`, `box_collider`, `sphere_collider`, `capsule_collider`, `convex_collider`, `mesh_collider`, `physics_material` (reflected, registered as `conjure.physics.<struct name>`) |
 | `character_controller.h` | `ground_state`, `character_flags`, `character_controller` (68 bytes) |
 | `contact_events.h` | `contact_kind`, `to_string`, `contact_event` (48 bytes) |
@@ -160,6 +160,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `step`, so the push never writes `character_controller` (its system declares the component as a read). A
   `teleport` of a row the pull never visits (static, `KINEMATIC_MOVES_WITH_TRANSFORM`) writes the entity's
   `local_transform` at once so later edits of it are measured against the teleported pose.
+- **Gravity bound (code sweep G1-2).** `set_gravity` refuses a gravity longer than `MAX_GRAVITY_MAGNITUDE`
+  (1000 m/s^2, about 100 g) with core `INVALID_ARGUMENT` and keeps the one in effect, and
+  `physics_settings::validate` rejects such a settings gravity (a project.json `physics.gravity` included):
+  Jolt's `SetGravity` takes any finite vector, and a huge one aborts the runtime.
 - **Characters.** `JPH::CharacterVirtual` with an inner kinematic body (so raycasts hit it and it shows
   up in contact events); `step()` runs `ExtendedUpdate` per character in table order before the Jolt
   update: horizontal velocity from the component, gravity integrated in the air, the vertical component

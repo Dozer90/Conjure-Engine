@@ -171,6 +171,27 @@ TEST_SUITE("physics/physics_settings") {
         CONJURE_CHECK_ERROR(physics_settings::from_json({}, empty.root()), physics_error::LAYER_CONFIG_INVALID);
     }
 
+    TEST_CASE("regression - code sweep G1-2: a gravity longer than MAX_GRAVITY_MAGNITUDE is rejected") {
+        physics_settings settings = {};
+        settings.gravity = math::vec3(0.0f, -physics::MAX_GRAVITY_MAGNITUDE, 0.0f);
+        CONJURE_CHECK_OK(settings.validate());
+        settings.gravity = math::vec3(0.0f, -1000.5f, 0.0f);
+        check_rejected(settings, "gravity");
+        // The bound is on the length, not on each component: 800 along two axes is about 1131 m/s^2.
+        settings.gravity = math::vec3(800.0f, -800.0f, 0.0f);
+        check_rejected(settings, "gravity");
+        // Components whose squares overflow a float are still refused, not accepted as an infinite length.
+        settings.gravity = math::vec3(0.0f, -1.0e30f, 0.0f);
+        check_rejected(settings, "gravity");
+
+        // A project.json gravity reads as given and is refused by the validation the physics subsystem runs
+        // (code sweep L-hands-5).
+        const core::json::document section = parse(R"({"gravity": [0.0, -5000.0, 0.0]})");
+        const core::result<physics_settings> read = physics_settings::from_json(section.root(), {});
+        CONJURE_REQUIRE_OK(read);
+        check_rejected(read.value(), "gravity");
+    }
+
     TEST_CASE("physics_settings - from_json reads the engine loop sample") {
         const core::json::document project = parse(R"({
             "physics": { "gravity": [0.0, -9.81, 0.0], "max_bodies": 65536 },

@@ -29,7 +29,7 @@ public static class Physics
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-gravity"><td><code class="signature"><span class="k">static</span> <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Gravity { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td><p>The world gravity (m/s^2); setting it takes effect at the next fixed step.</p></td></tr>
+<tr id="property-gravity"><td><code class="signature"><span class="k">static</span> <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> Gravity { <span class="k">get</span>; <span class="k">set</span>; }</code></td><td><p>The world gravity (m/s^2); setting it takes effect at the next fixed step. Setting a vector longer than 1000 m/s^2 (about 100 g), or one with a NaN or infinite component, throws <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> and keeps the gravity in effect.</p></td></tr>
 </tbody>
 </table>
 

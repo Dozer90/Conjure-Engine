@@ -19,6 +19,12 @@ kind: header
 |---|---|
 | [`physics_settings`](physics-settings/physics-settings.md) |  |
 
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-MAX_GRAVITY_MAGNITUDE"></a><code>MAX_GRAVITY_MAGNITUDE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-f32">f32</a></code> | <code class="signature"><span class="mi">1000.0</span>f</code> | The largest gravity magnitude a world accepts, in m/s^2 (about 100 g): <code>physics_settings::validate</code> rejects a larger <code>settings.gravity</code> (so does a <code>project.json</code> &quot;<code>physics.gravity</code>&quot;), and <code>physics_world::set_gravity</code> (C# <code>Physics.Gravity</code>) refuses one with <code>INVALID_ARGUMENT</code> and keeps the gravity it had. Far above what a game needs and far below the magnitudes that abort Jolt&#x27;s solver. |
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

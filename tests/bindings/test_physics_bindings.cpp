@@ -963,6 +963,17 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(api.physics_set_gravity(nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
     }
 
+    TEST_CASE("regression - code sweep G1-2: physics_set_gravity refuses a gravity past the bound") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const conjure_vec3 crushing = {0.0f, -1.0e20f, 0.0f};
+        CHECK(api.physics_set_gravity(&crushing) == to_status(bindings_error::INVALID_ARGUMENT));
+        fixture.run_steps(1);
+        conjure_vec3 gravity = {};
+        CHECK(api.physics_get_gravity(&gravity) == 0);
+        CHECK(gravity.y == doctest::Approx(-9.81f));
+    }
+
     TEST_CASE("physics - layer index, name and collide come from the layer table") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();

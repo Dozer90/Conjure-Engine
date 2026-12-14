@@ -313,7 +313,9 @@ public static unsafe class Physics
     }
 
     /// <summary>
-    /// The world gravity (m/s^2); setting it takes effect at the next fixed step.
+    /// The world gravity (m/s^2); setting it takes effect at the next fixed step. Setting a vector longer than
+    /// 1000 m/s^2 (about 100 g), or one with a NaN or infinite component, throws ArgumentException and keeps the
+    /// gravity in effect.
     /// </summary>
     public static Vector3 Gravity
     {

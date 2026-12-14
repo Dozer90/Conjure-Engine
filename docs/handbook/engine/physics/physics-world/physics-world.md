@@ -295,7 +295,7 @@ class CONJURE_API physics_world
 <div class="function-declaration" id="function-set-gravity-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; set_gravity(
     <span class="k">const</span> <a href="../../core/math/glm-types.html#symbol-vec3">math::vec3</a> &amp;gravity);</code></pre></div>
 
-<p>Queued <code>PhysicsSystem::SetGravity</code> at the next push.</p>
+<p>Queued <code>PhysicsSystem::SetGravity</code> at the next push. <code>INVALID_ARGUMENT</code> for a vector longer than <code>MAX_GRAVITY_MAGNITUDE</code>; the gravity stays.</p>
 
 #### `set_linear_velocity` {#function-set-linear-velocity}
 

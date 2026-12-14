@@ -14,6 +14,14 @@
 
 namespace conjure::physics {
 
+    /// <summary>
+    /// The largest gravity magnitude a world accepts, in m/s^2 (about 100 g): physics_settings::validate rejects a
+    /// larger settings.gravity (so does a project.json "physics.gravity"), and physics_world::set_gravity (C#
+    /// Physics.Gravity) refuses one with INVALID_ARGUMENT and keeps the gravity it had. Far above what a game
+    /// needs and far below the magnitudes that abort Jolt's solver (code sweep G1-2).
+    /// </summary>
+    inline constexpr f32 MAX_GRAVITY_MAGNITUDE = 1000.0f;
+
     struct CONJURE_API physics_settings {
         math::vec3 gravity = math::vec3(0.0f, -9.81f, 0.0f);
         u32 maxBodies = 65536;                  // JPH::PhysicsSystem::Init inMaxBodies; also sizes the record table
@@ -48,7 +56,8 @@ namespace conjure::physics {
         /// or not a power of two, maxBarriers == 0, maxContactEventsPerStep == 0, maxQueuedCommands == 0,
         /// maxCharacters == 0, numVelocitySteps == 0, numPositionSteps == 0, a negative
         /// timeBeforeSleepSeconds, pointVelocitySleepThreshold, speculativeContactDistance or
-        /// penetrationSlop, a non-finite gravity, and whatever layers.validate() rejects. The
+        /// penetrationSlop, a non-finite gravity or one longer than MAX_GRAVITY_MAGNITUDE, and whatever
+        /// layers.validate() rejects. The
         /// INVALID_SETTINGS message names the field.
         /// </summary>
         [[nodiscard]] core::result<void> validate() const;
