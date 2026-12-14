@@ -315,6 +315,21 @@ def tar_owners_normalized(tool) -> None:
             assert bundle.extractfile(members[3]).read() == b"a long name"
 
 
+def response_read(tool) -> None:
+    # The result of one request among the --out lines, past events and blank lines; a failed or missing response is
+    # refused.
+    lines = "\n".join([
+        '{"event":"log.message","payload":{}}',
+        '{"id":1,"ok":true,"result":{"path":"x"}}',
+        "",
+        '{"id":2,"ok":true,"result":{"engineVersion":"0.1.0-dev","protocolVersion":1}}',
+        '{"id":3,"ok":false,"error":{"code":"NOT_AVAILABLE","message":"no"}}',
+    ])
+    assert tool.response_result(lines, 2)["engineVersion"] == "0.1.0-dev"
+    expect_error(tool, lambda: tool.response_result(lines, 3), "NOT_AVAILABLE")
+    expect_error(tool, lambda: tool.response_result(lines, 4), "no response to request 4")
+
+
 tool_module = load_tool()
 
 
@@ -334,6 +349,7 @@ def main() -> int:
         ("package_editor - the account names and the runner temp folder are read at run time", account_values_read),
         ("package_editor - the everyday Development tree is refused unless asked for", everyday_tree_refused),
         ("package_editor - the .tar.gz is rewritten so that no header names an owner", tar_owners_normalized),
+        ("package_editor - the result of one --exec response is read past events", response_read),
     ]
     failures: list[str] = []
     for title, case in cases:

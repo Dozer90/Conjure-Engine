@@ -21,7 +21,8 @@
    its layout, runs
    tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
    sources they take from elsewhere as roots (code sweep F613: no file may name them), reads every file for this
-   machine's account and folders as in 3, has the unpacked editor create
+   machine's account and folders as in 3, asks the unpacked editor for session.hello (its engineVersion must be
+   <version>-<label>), has the unpacked editor create
    a project and export it with no distribution directory (so the export takes player/ and the prebuilt SDK of
    managed/), and runs the exported game headless for a few frames. Then, with the runtime taken out of player/, the
    export must fail and name it. The NSIS installer is not run: installing changes the machine's registry.
@@ -451,6 +452,20 @@ def machine_findings(top: pathlib.Path, folders: list[tuple[str, pathlib.PurePat
     return findings
 
 
+def response_result(ndjson: str, request_id: int) -> dict:
+    """The result of the response to request <request_id> among the lines an --exec run wrote with --out (events
+    have no id); refuses a missing or failed response."""
+    for line in ndjson.splitlines():
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        if isinstance(message, dict) and message.get("id") == request_id:
+            if message.get("ok") is not True:
+                raise PackagingError(f"request {request_id} failed: {json.dumps(message.get('error'))}")
+            return message.get("result", {})
+    raise PackagingError(f"the editor wrote no response to request {request_id}")
+
+
 def scratch_parent(dev_dir: pathlib.Path) -> pathlib.Path:
     """The folder of this script's scratch folders, in the Development tree: a scratch folder in the temp folder
     would put the account's temp path into the log of every command that names it."""
@@ -473,7 +488,8 @@ def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
     return tops[0]
 
 
-def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder: pathlib.Path) -> None:
+def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder: pathlib.Path,
+               release_version: str) -> None:
     """Checks that no header of a .tar.gz names an owner; unpacks the editor package, checks its layout and that no
     file in it names one of <roots>, and has the unpacked editor create a project, export it with its player and run
     the exported game headless; then, with the runtime taken out of player/, the export must fail and name it."""
@@ -509,10 +525,17 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         requests = work / "create.json"
         requests.write_text(json.dumps([
             {"id": 1, "cmd": "project.create", "args": {"path": game.as_posix(), "name": "SmokeGame"}},
+            {"id": 2, "cmd": "session.hello", "args": {"clientName": "package_editor"}},
         ]), encoding="utf-8")
         common = ["--headless", "--user-config", str(config), "--trust-store", str(trust)]
-        run([str(editor), *common, "--exec", str(requests), "--out", str(work / "create.ndjson")],
-            timeout=PROCESS_TIMEOUT_SECONDS)
+        answers = work / "create.ndjson"
+        run([str(editor), *common, "--exec", str(requests), "--out", str(answers)], timeout=PROCESS_TIMEOUT_SECONDS)
+        # The editor reports the version it was built with (CONJURE_VERSION_LABEL): a tree configured without the
+        # label would package an editor that calls itself the bare version.
+        shown = response_result(answers.read_text(encoding="utf-8"), 2).get("engineVersion")
+        if shown != release_version:
+            raise PackagingError(f"the unpacked editor reports engine version {shown!r}, not {release_version!r}")
+        print(f"smoke test: the unpacked editor reports version {release_version}", flush=True)
         exported = work / "exported"
         run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(exported)],
             timeout=PROCESS_TIMEOUT_SECONDS)
@@ -615,7 +638,7 @@ def main() -> int:
                                  + "\n".join(traces))
         if not args.skip_smoke_test:
             smoke_test(archive, [ROOT, dist_dir, dev_dir, *dependency_roots(dist_dir), *dependency_roots(dev_dir)],
-                       scratch_parent(dev_dir))
+                       scratch_parent(dev_dir), f"{version}-{label}")
     except PackagingError as error:
         print(f"package_editor: {redact(str(error), account_names())}", file=sys.stderr)
         return 1
