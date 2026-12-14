@@ -167,6 +167,14 @@ class FakeCapture:
         return docs_window.Picture(width, height, bytes(pixels))
 
 
+GAME_FILES = ("Game.dll", "Game.pdb", "Game.deps.json")
+
+
+def write_bytes(path: pathlib.Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
 class FakePointer:
     """Records the pointer's moves, presses and releases in its capture's 'posted'; with 'interrupt_at', its n-th move
     or press stops the run as docs_window.Pointer's guards would, and with 'check_interrupt_at' its n-th check does.
@@ -482,7 +490,8 @@ class PlanTests(TestCase):
         self.assertEqual(problems, [])
         root = pathlib.Path(self.folder.name) / "root"
         run = root / shots.TOOL_FOLDER
-        steps, copy = shots.prepare_run(page, root)
+        steps, copy, notes = shots.prepare_run(page, root)
+        self.assertEqual(notes, [])
         self.assertEqual(steps[0], {"id": "docs-screenshots:layout", "cmd": "editor.layout.reset", "args": {}})
         self.assertEqual(copy, root / "demo")
         self.assertTrue((copy / "scripts" / "Game.cs").is_file())
@@ -565,8 +574,49 @@ class StagingTests(TestCase):
         page, problems = self.tree.load(source)
         self.assertEqual(problems, [])
         with unittest.mock.patch.dict(os.environ, {shots.DOWNLOADED_ROOT_VARIABLE: str(downloaded)}):
-            _, copy = shots.prepare_run(page, pathlib.Path(self.folder.name) / "root")
+            _, copy, _ = shots.prepare_run(page, pathlib.Path(self.folder.name) / "root")
         self.assertTrue((copy / "content" / "downloaded" / "Helmet.glb").is_file())
+
+
+class GameAssemblyTests(TestCase):
+    """The game assembly an editor's build made for a sample is staged into the sample's copy, as the engine's tests
+    stage it, so the sample's scripts run in the pictures."""
+
+    def stage(self, built: tuple = GAME_FILES, scripts: bool = True) -> tuple[pathlib.Path, list[str]]:
+        base = pathlib.Path(tempfile.mkdtemp(dir=self.folder.name))
+        editor = base / "bin" / "conjure_editor.exe"
+        (base / "bin").mkdir()
+        editor.write_text("", encoding="utf-8")
+        for name in built:
+            write_bytes(base / "bin" / "samples" / "demo" / "managed" / name, name.encode())
+        sample = base / "samples" / "demo"
+        sample.mkdir(parents=True)
+        if scripts:
+            (sample / "scripts").mkdir()
+        copy = base / "root" / "demo"
+        copy.mkdir(parents=True)
+        return copy, shots.stage_game_assembly(editor, sample, copy)
+
+    def test_the_built_assembly_and_its_companions_go_to_the_copy_s_managed_folder(self) -> None:
+        copy, notes = self.stage()
+        self.assertEqual(notes, [])
+        self.assertEqual(sorted(path.name for path in (copy / "managed").iterdir()), sorted(GAME_FILES))
+        self.assertEqual((copy / "managed" / "Game.dll").read_bytes(), b"Game.dll")
+
+    def test_a_missing_companion_is_passed_over(self) -> None:
+        copy, notes = self.stage(built=("Game.dll",))
+        self.assertEqual(notes, [])
+        self.assertEqual([path.name for path in (copy / "managed").iterdir()], ["Game.dll"])
+
+    def test_a_sample_with_scripts_and_no_built_assembly_gets_a_note(self) -> None:
+        copy, notes = self.stage(built=())
+        self.assertEqual(len(notes), 1)
+        self.assertIn("holds no samples/demo/managed/Game.dll, so the scripts of demo do not run", notes[0])
+        self.assertFalse((copy / "managed").exists())
+
+    def test_a_sample_without_scripts_needs_no_assembly(self) -> None:
+        copy, notes = self.stage(built=(), scripts=False)
+        self.assertEqual(notes, [])
 
 
 class RunRootTests(TestCase):
@@ -812,6 +862,17 @@ class RunTests(TestCase):
                 self.assertEqual(len(capture.cursors), captured)
                 self.assertEqual(capture.posted, [])
                 self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
+
+    def test_a_project_page_stages_the_editor_build_s_game_assembly(self) -> None:
+        project = self.tree.root / "samples" / "demo"
+        (project / "scripts").mkdir(parents=True)
+        write_json(project / "project.json", {"name": "demo"})
+        self.source = self.tree.page("tour", commands={"project": "samples/demo", "requests": [
+            {"shot": "main-window"}, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
+        summary, problems, _ = self.run_page()
+        self.assertEqual(problems, [])
+        self.assertTrue(any("so the scripts of demo do not run in the pictures" in note for note in self.notes),
+                        self.notes)
 
     def test_typed_text_gets_the_run_root_for_work(self) -> None:
         capture = FakeCapture()
