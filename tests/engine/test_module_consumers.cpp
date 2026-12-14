@@ -4,8 +4,13 @@
 
 #include "conjure/assets/asset_extension_desc.h"
 #include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_source.h"
 #include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/asset_types.h"
+#include "conjure/assets/cooked_blob.h"
 #include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/reflect/reflect.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/types.h"
@@ -14,7 +19,9 @@
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/component_type_desc.h"
 #include "conjure/ecs/ecs_error.h"
+#include "conjure/ecs/entity_archive.h"
 #include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/serialization.h"
 #include "conjure/ecs/system.h"
 #include "conjure/ecs/world.h"
 #include "conjure/modules/module_consumer.h"
@@ -26,6 +33,9 @@
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_service.h"
 #include "conjure/modules/module_types.h"
+#include "conjure/scene/prefab.h"
+#include "conjure/scene/register.h"
+#include "conjure/scene/scene_serializer.h"
 #include "engine/module_consumers/assets_module_consumer.h"
 #include "engine/module_consumers/ecs_module_consumer.h"
 #include "engine/module_consumers/module_content_file_system.h"
@@ -43,7 +53,9 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // The module consumers (docs/design/07_modules.md D3, D6, 9; R2, R19, R24): the ECS consumer turns
@@ -180,6 +192,39 @@ namespace {
         return manifest;
     }
 
+    /// <summary>
+    /// A cooked scene or prefab blob whose one entity carries a module_label read from the file.
+    /// </summary>
+    [[nodiscard]] assets::cooked_blob labelled_blob(assets::asset_id id, assets::asset_type_id type, bool prefab) {
+        const std::string components = "{\"conjure.scene.guid\":{\"value\":\"7d1c6a52-9a4e-4f0e-8a51-0c3c0d6a1b2e\"},"
+          "\"conjure.scene.name\":{\"value\":\"holder\"},\"test.module.label\":{\"text\":\"from the file\"}}";
+        const std::string text = prefab
+          ? "{\"format\":\"conjure.prefab\",\"version\":1,\"name\":\"labelled\",\"archive\":{\"entities\":"
+            "[{\"components\":" + components + "}]}}"
+          : "{\"format\":\"conjure.scene\",\"version\":1,\"name\":\"labelled\",\"settings\":{},\"roots\":"
+            "[\"7d1c6a52-9a4e-4f0e-8a51-0c3c0d6a1b2e\"],\"archive\":{\"entities\":[{\"components\":" + components
+            + "}]}}";
+        assets::cooked_blob_header header = {};
+        header.type = type;
+        header.typeVersion = 1;
+        header.importerVersion = 1;
+        header.id = id;
+        const std::span<const std::byte> bytes = std::as_bytes(std::span<const char>(text.data(), text.size()));
+        return assets::make_cooked_blob(header, {}, std::vector<std::byte>(bytes.begin(), bytes.end()));
+    }
+
+    /// <summary>
+    /// The archive of a loaded scene or prefab asset; nullptr while nothing is published.
+    /// </summary>
+    [[nodiscard]] const ecs::entity_archive *published_archive(const assets::asset_handle &handle, bool prefab) {
+        if (prefab) {
+            const scene::prefab_asset *asset = handle.get<scene::prefab_asset>();
+            return asset == nullptr ? nullptr : asset->archive.get();
+        }
+        const scene::scene_asset *asset = handle.get<scene::scene_asset>();
+        return asset == nullptr ? nullptr : asset->archive.get();
+    }
+
     struct consumer_fixture {
         ecs::component_registry registry = {};
         ecs::world world;                               // no default: built on the registry
@@ -224,6 +269,103 @@ namespace {
             system.writeCount = 1;
             system.run = &spin;
             registrar.register_extension(system);
+        }
+    };
+
+    /// <summary>
+    /// A scene or prefab asset, loaded through a real asset_manager and the scene loaders, whose one entity holds a
+    /// module_label made by label_binary<0>; the module is attached to an ecs_module_consumer whose archive-release
+    /// hook calls the asset manager with the given reason, as modules_subsystem wires it (before-U0 W1 S3).
+    /// </summary>
+    struct cached_label_fixture {
+        consumer_fixture fixture = {};
+        core::jobs::job_system jobs = {};
+        assets::importer_registry importers = {};
+        std::unique_ptr<assets::asset_manager> manager = nullptr;
+        ecs_module_consumer consumer;
+        assets::asset_id id = assets::asset_id(0x5300000000000001ull, 0x4000000000000001ull);
+        bool prefab = false;
+        bool attached = false;
+        bool closed = false;
+        ecs::component_id label = {};
+        assets::asset_handle handle = {};
+        u32 decodeCalls = 0;   // label_binary<0>'s calls during the first decode
+
+        cached_label_fixture(bool isPrefab, assets::component_release_reason reason) :
+            consumer(fixture.registry, fixture.world, fixture.scheduler),
+            prefab(isPrefab) {
+            CONJURE_REQUIRE_OK(scene::register_components(fixture.registry));
+            CONJURE_REQUIRE_OK(jobs.start(core::jobs::job_system_desc{}));
+            const assets::asset_type_id type = prefab
+              ? assets::asset_type_traits<scene::prefab_asset>::id()
+              : assets::asset_type_traits<scene::scene_asset>::id();
+            assets::asset_manager_desc desc = {};
+            desc.jobs = &jobs;
+            std::unique_ptr<assets::memory_asset_source> source = std::make_unique<assets::memory_asset_source>();
+            source->add(labelled_blob(id, type, prefab));
+            desc.source = std::move(source);
+            manager = std::make_unique<assets::asset_manager>(std::move(desc));
+            CONJURE_REQUIRE_OK(scene::register_asset_types(manager->types(), importers, fixture.registry));
+
+            label_binary<0>::register_into(fixture.set);
+            assets::asset_manager *assetManager = manager.get();
+            consumer.set_archive_release_hook([assetManager, reason](std::span<const ecs::component_id> components) {
+                std::vector<u16> ids = {};
+                for (const ecs::component_id component : components) {
+                    ids.push_back(component.value);
+                }
+                static_cast<void>(assetManager->release_component_values(ids, reason));
+            });
+            CONJURE_REQUIRE_OK(consumer.validate(fixture.id, fixture.set, fixture.moduleRegistry));
+            consumer.attach(fixture.id, *fixture.context, fixture.set);
+            attached = true;
+            label = consumer.components_of(fixture.id).at(0);
+
+            sLabelOpsCalls = {};
+            core::result<assets::asset_handle> loaded = manager->load_blocking(id);
+            CONJURE_REQUIRE_OK(loaded);
+            handle = std::move(loaded).value();
+            const ecs::entity_archive &decoded = CONJURE_REQUIRE_NOT_NULL(archive());
+            CHECK(decoded.entries()[0].mask.test(label));
+            CHECK(sLabelOpsCalls[0] > 0);
+            CHECK(sLabelOpsCalls[1] == 0);
+            decodeCalls = sLabelOpsCalls[0];
+        }
+
+        cached_label_fixture(const cached_label_fixture &) = delete;
+        cached_label_fixture &operator=(const cached_label_fixture &) = delete;
+
+        ~cached_label_fixture() {
+            close();
+        }
+
+        /// <summary>
+        /// The asset's published archive; nullptr while nothing is published.
+        /// </summary>
+        [[nodiscard]] const ecs::entity_archive *archive() const {
+            return published_archive(handle, prefab);
+        }
+
+        void detach(modules::reload_context *reload) {
+            consumer.detach(fixture.id, reload);
+            attached = false;
+        }
+
+        /// <summary>
+        /// Unloads the module if it is attached, then shuts the asset manager and the jobs down.
+        /// </summary>
+        void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            if (attached) {
+                detach(nullptr);
+            }
+            handle.reset();
+            manager->shutdown();
+            manager.reset();
+            jobs.stop();
         }
     };
 }
@@ -756,6 +898,118 @@ TEST_SUITE("engine/module_consumers") {
         CHECK(sLabelOpsCalls[0] == 0);
         CHECK(sLabelOpsCalls[1] == 1);
         consumer.detach(otherId, nullptr);
+    }
+
+    TEST_CASE("regression - before-U0 W1 S3 a FULL reload destroys a cached archive's module values with the old "
+              "binary and decodes them again with the new one") {
+        // A scene or prefab asset decoded with a module component keeps values that module's binary made. Before
+        // the binary closes, detach has the payload drop them, by the old binary's code; once the rebuilt binary
+        // attached, the asset decodes again and its values are the new binary's.
+        bool prefab = false;
+        SUBCASE("a cached prefab") {
+            prefab = true;
+        }
+        SUBCASE("a cached scene") {
+            prefab = false;
+        }
+        log_capture logs = {};
+        cached_label_fixture cached(prefab, assets::component_release_reason::MODULE_CHANGE);
+        const ecs::component_id label = cached.label;
+
+        // The FULL reload's detach: the archived value is destroyed by the old binary (one destruct), and the asset
+        // goes back to its blob, with one WARN.
+        modules::reload_context snapshot = {};
+        CONJURE_REQUIRE_OK(cached.consumer.can_detach(cached.fixture.id, modules::unload_policy::REMOVE_INSTANCES));
+        cached.detach(&snapshot);
+        CHECK(sLabelOpsCalls[0] == cached.decodeCalls + 1);
+        CHECK(cached.manager->state_of(cached.id) == assets::asset_state::RELOADING);
+        const ecs::entity_archive &stripped = CONJURE_REQUIRE_NOT_NULL(cached.archive());
+        CHECK_FALSE(stripped.entries()[0].mask.test(label));
+        CHECK(stripped.entity_count() == 1);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "decodes again"));
+        const u32 oldBinaryCalls = sLabelOpsCalls[0];
+
+        // The rebuilt binary attaches; the next update decodes the asset with its code.
+        cached.fixture.set = {};
+        label_binary<1>::register_into(cached.fixture.set);
+        CONJURE_REQUIRE_OK(
+          cached.consumer.validate(cached.fixture.id, cached.fixture.set, cached.fixture.moduleRegistry)
+        );
+        cached.consumer.attach(cached.fixture.id, *cached.fixture.context, cached.fixture.set);
+        cached.attached = true;
+        cached.consumer.restore(cached.fixture.id, snapshot);
+        cached.manager->flush();
+        CHECK(cached.manager->state_of(cached.id) == assets::asset_state::LOADED);
+        const ecs::entity_archive &redecoded = CONJURE_REQUIRE_NOT_NULL(cached.archive());
+        REQUIRE(redecoded.entries()[0].mask.test(label));
+        const std::span<const std::byte> bytes = redecoded.component_bytes(0, label);
+        REQUIRE(bytes.size() == sizeof(module_label));
+        const module_label *value = reinterpret_cast<const module_label *>(bytes.data());
+        CHECK(CONJURE_REQUIRE_NOT_NULL(value).text == "from the file");
+        CHECK(sLabelOpsCalls[1] > 0);
+
+        // Whatever happens to the asset from here on, the old binary's code is never called again.
+        cached.close();
+        CHECK(sLabelOpsCalls[0] == oldBinaryCalls);
+    }
+
+    TEST_CASE("regression - before-U0 W1 S3 an unload destroys a cached archive's module values and the asset keeps "
+              "the data unresolved, while at shutdown nothing decodes again or warns") {
+        bool prefab = false;
+        bool shutdown = false;
+        SUBCASE("a cached prefab, unloaded") {
+            prefab = true;
+        }
+        SUBCASE("a cached scene, unloaded") {
+            prefab = false;
+        }
+        SUBCASE("a cached prefab, at shutdown") {
+            prefab = true;
+            shutdown = true;
+        }
+        SUBCASE("a cached scene, at shutdown") {
+            prefab = false;
+            shutdown = true;
+        }
+        CAPTURE(prefab);
+        CAPTURE(shutdown);
+        log_capture logs = {};
+        cached_label_fixture cached(
+          prefab,
+          shutdown ? assets::component_release_reason::SHUTDOWN : assets::component_release_reason::MODULE_CHANGE
+        );
+        const ecs::component_id label = cached.label;
+
+        // A plain unload: no rebuilt binary follows. The archived value is destroyed by the binary's own code.
+        cached.detach(nullptr);
+        CHECK(sLabelOpsCalls[0] == cached.decodeCalls + 1);
+        const ecs::entity_archive &stripped = CONJURE_REQUIRE_NOT_NULL(cached.archive());
+        CHECK_FALSE(stripped.entries()[0].mask.test(label));
+        if (shutdown) {
+            CHECK(cached.manager->state_of(cached.id) == assets::asset_state::LOADED);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        } else {
+            CHECK(cached.manager->state_of(cached.id) == assets::asset_state::RELOADING);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            // Decoded again with the type unavailable, the label is kept as unresolved data, not a failure.
+            cached.manager->flush();
+            CHECK(cached.manager->state_of(cached.id) == assets::asset_state::LOADED);
+            const ecs::entity_archive &kept = CONJURE_REQUIRE_NOT_NULL(cached.archive());
+            CHECK_FALSE(kept.entries()[0].mask.test(label));
+            const std::span<const std::byte> bytes = kept.component_bytes(0, ecs::component_id{0});
+            REQUIRE(bytes.size() == sizeof(ecs::unresolved_components));
+            const ecs::unresolved_components *unresolved =
+              reinterpret_cast<const ecs::unresolved_components *>(bytes.data());
+            REQUIRE(CONJURE_REQUIRE_NOT_NULL(unresolved).entries.size() == 1);
+            CHECK(unresolved->entries[0].name == "test.module.label");
+        }
+        CHECK(logs.count(core::log_level::ERR) == 0);
+
+        // No binary's code runs on the asset again.
+        cached.close();
+        CHECK(sLabelOpsCalls[0] == cached.decodeCalls + 1);
+        CHECK(sLabelOpsCalls[1] == 0);
     }
 
     TEST_CASE("ecs_module_consumer - an unload hands a shared component's code to the module still loaded") {

@@ -6,9 +6,12 @@
 #include "conjure/core/jobs/dedicated_thread.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -79,6 +82,117 @@ namespace {
         register_test_types(manager->types());
         return manager;
     }
+}
+
+namespace {
+
+    /// <summary>
+    /// The component id holding_loader treats as one its payloads hold values of.
+    /// </summary>
+    constexpr u16 HELD_COMPONENT = 7;
+
+    u32 sHeldValuesDestroyed = 0;            // held_value destructors run
+    std::array<u32, 2> sHeldReleases = {};   // per asset_payload_stage, releases that destroyed a value
+    u32 sHoldingLoads = 0;
+    u32 sHoldingFinalises = 0;
+
+    /// <summary>
+    /// Stands for a component value a module's code made: counts its destruction.
+    /// </summary>
+    struct held_value {
+        held_value() = default;
+        held_value(const held_value &) = delete;
+        held_value &operator=(const held_value &) = delete;
+        ~held_value() {
+            ++sHeldValuesDestroyed;
+        }
+    };
+
+    /// <summary>
+    /// A payload (intermediate and published) that holds one such value until it is released.
+    /// </summary>
+    struct holding_asset {
+        std::string content = {};
+        std::unique_ptr<held_value> held = nullptr;
+    };
+
+    void reset_holding_counters() {
+        sHeldValuesDestroyed = 0;
+        sHeldReleases = {};
+        sHoldingLoads = 0;
+        sHoldingFinalises = 0;
+    }
+}
+
+CONJURE_DECLARE_ASSET_TYPE(holding_asset, "conjure.test.holding");
+
+namespace {
+
+    /// <summary>
+    /// Loader of holding_asset: every output, published payload and fallback holds a value of HELD_COMPONENT, which
+    /// release_component_values destroys (as the scene loaders do with a module's component values).
+    /// </summary>
+    class holding_loader final : public typed_asset_loader<holding_asset, holding_asset> {
+        public:
+            [[nodiscard]] bool release_component_values(
+              asset_payload &object,
+              asset_payload_stage stage,
+              std::span<const u16> componentIds
+            ) const override {
+                holding_asset *asset = payload_as<holding_asset>(object);
+                const bool named =
+                  std::find(componentIds.begin(), componentIds.end(), HELD_COMPONENT) != componentIds.end();
+                if (asset == nullptr || asset->held == nullptr || !named) {
+                    return false;
+                }
+                asset->held.reset();
+                ++sHeldReleases.at(static_cast<usize>(stage));
+                return true;
+            }
+
+        protected:
+            [[nodiscard]] core::result<holding_asset> load_cpu_typed(
+              const load_context &,
+              std::span<const std::byte> payloadBytes
+            ) const override {
+                ++sHoldingLoads;
+                return holding_asset{text_of(payloadBytes), std::make_unique<held_value>()};
+            }
+
+            [[nodiscard]] core::result<holding_asset> finalise_typed(
+              const finalise_context &,
+              holding_asset &&intermediate
+            ) const override {
+                ++sHoldingFinalises;
+                return std::move(intermediate);
+            }
+
+            [[nodiscard]] std::optional<holding_asset> create_fallback_typed() const override {
+                return holding_asset{"fallback", std::make_unique<held_value>()};
+            }
+    };
+
+    /// <summary>
+    /// A manager on the fixture's inline job system that finalises one slot per update, with holding_asset blobs
+    /// "one" (test_id(1)) and "two" (test_id(2)).
+    /// </summary>
+    std::unique_ptr<asset_manager> make_holding_manager(load_fixture &fixture) {
+        asset_manager_desc desc = {};
+        desc.jobs = &fixture.pipeline.jobs;
+        desc.finaliseBudgetSeconds = 0.0;
+        auto source = std::make_unique<memory_asset_source>();
+        source->add(make_test_blob(test_id(1), "one", {}, asset_type_traits<holding_asset>::id()));
+        source->add(make_test_blob(test_id(2), "two", {}, asset_type_traits<holding_asset>::id()));
+        desc.source = std::move(source);
+        auto manager = std::make_unique<asset_manager>(std::move(desc));
+        CONJURE_REQUIRE_OK(manager->types().register_type(
+          make_asset_type_desc<holding_asset>(std::make_unique<holding_loader>(), 1)
+        ));
+        return manager;
+    }
+
+    constexpr usize INTERMEDIATE_STAGE = static_cast<usize>(asset_payload_stage::INTERMEDIATE);
+    constexpr usize PUBLISHED_STAGE = static_cast<usize>(asset_payload_stage::PUBLISHED);
 }
 
 TEST_SUITE("assets/asset_manager_load") {
@@ -1227,5 +1341,119 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(fixture.manager().stats().jobsInFlight == 0);
         CHECK(fixture.manager().stats().pending == 0);
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+    TEST_CASE("asset_manager - release_component_values restarts a first load waiting for finalise and reloads a "
+              "loaded asset (before-U0 W1 S3)") {
+        component_release_reason reason = component_release_reason::MODULE_CHANGE;
+        SUBCASE("for a module change") {
+            reason = component_release_reason::MODULE_CHANGE;
+        }
+        SUBCASE("at shutdown") {
+            reason = component_release_reason::SHUTDOWN;
+        }
+        const bool decodeAgain = reason == component_release_reason::MODULE_CHANGE;
+        CAPTURE(decodeAgain);
+        conjure::testing::log_capture logs = {};
+        load_fixture fixture = {};
+        std::unique_ptr<asset_manager> manager = make_holding_manager(fixture);
+        reset_holding_counters();
+
+        // One update finalises the HIGH load; the LOW one waits for finalise with its load_cpu output.
+        asset_handle first = manager->load(test_id(1), asset_load_priority::HIGH);
+        asset_handle second = manager->load(test_id(2), asset_load_priority::LOW);
+        manager->update();
+        REQUIRE(first.state() == asset_state::LOADED);
+        REQUIRE(second.state() == asset_state::FINALISING);
+
+        const std::array<u16, 1> unrelated = {HELD_COMPONENT + 1};
+        CHECK(manager->release_component_values(unrelated, reason) == 0);
+        CHECK(sHeldValuesDestroyed == 0);
+        CHECK(first.state() == asset_state::LOADED);
+
+        const std::array<u16, 1> held = {HELD_COMPONENT};
+        CHECK(manager->release_component_values(held, reason) == 2);
+        CHECK(sHeldValuesDestroyed == 2);
+        CHECK(sHeldReleases[INTERMEDIATE_STAGE] == 1);
+        CHECK(sHeldReleases[PUBLISHED_STAGE] == 1);
+        // The output waiting for finalise was dropped: the first load goes back to its blob, out of the finalise list.
+        CHECK(second.state() == asset_state::QUEUED);
+        const holding_asset &stripped = CONJURE_REQUIRE_NOT_NULL(first.get<holding_asset>());
+        CHECK(stripped.held == nullptr);
+        if (decodeAgain) {
+            CHECK(first.state() == asset_state::RELOADING);
+            CHECK(logs.count(core::log_level::WARN) == 2);
+            CHECK(logs.contains(core::log_level::WARN, "decodes again"));
+        } else {
+            CHECK(first.state() == asset_state::LOADED);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+
+        manager->flush();
+        CHECK(second.state() == asset_state::LOADED);
+        const holding_asset &redecoded = CONJURE_REQUIRE_NOT_NULL(second.get<holding_asset>());
+        CHECK(redecoded.content == "two");
+        CHECK(redecoded.held != nullptr);
+        CHECK(first.state() == asset_state::LOADED);
+        const holding_asset &published = CONJURE_REQUIRE_NOT_NULL(first.get<holding_asset>());
+        CHECK((published.held != nullptr) == decodeAgain);
+        // The dropped output was finalised never, the second load once; a module change reloads the first.
+        CHECK(sHoldingLoads == (decodeAgain ? 4u : 3u));
+        CHECK(sHoldingFinalises == (decodeAgain ? 3u : 2u));
+        // Each released value died once, by the release; nothing destroyed it again.
+        CHECK(sHeldValuesDestroyed == 2);
+        CHECK(manager->stats().pending == 0);
+        first.reset();
+        second.reset();
+        manager->shutdown();
+    }
+
+    TEST_CASE("asset_manager - release_component_values restarts a reload waiting for finalise and reaches retired "
+              "and fallback payloads (before-U0 W1 S3)") {
+        conjure::testing::log_capture logs = {};
+        load_fixture fixture = {};
+        std::unique_ptr<asset_manager> manager = make_holding_manager(fixture);
+        reset_holding_counters();
+        asset_handle first = manager->load(test_id(1), asset_load_priority::HIGH);
+        asset_handle second = manager->load(test_id(2), asset_load_priority::LOW);
+        manager->flush();
+        REQUIRE(first.state() == asset_state::LOADED);
+        REQUIRE(second.state() == asset_state::LOADED);
+        const holding_asset &fallback = CONJURE_REQUIRE_NOT_NULL(manager->fallback<holding_asset>());
+        REQUIRE(fallback.held != nullptr);
+
+        // Both reload; one update publishes the HIGH one (its old payload retires) and leaves the LOW one waiting for
+        // finalise, its old payload still published.
+        manager->reload(test_id(1));
+        manager->reload(test_id(2));
+        manager->update();
+        REQUIRE(first.state() == asset_state::LOADED);
+        REQUIRE(second.state() == asset_state::RELOADING);
+        const u32 loadsBefore = sHoldingLoads;
+
+        const std::array<u16, 1> held = {HELD_COMPONENT};
+        CHECK(manager->release_component_values(held, component_release_reason::MODULE_CHANGE) == 2);
+        // The second's waiting output and published payload, the first's published and retired payloads, the fallback.
+        CHECK(sHeldValuesDestroyed == 5);
+        CHECK(sHeldReleases[INTERMEDIATE_STAGE] == 1);
+        CHECK(sHeldReleases[PUBLISHED_STAGE] == 4);
+        CHECK(fallback.held == nullptr);
+        // The second stays a reload with its old payload published; the first reloads.
+        CHECK(second.state() == asset_state::RELOADING);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(second.get<holding_asset>()).held == nullptr);
+        CHECK(first.state() == asset_state::RELOADING);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+
+        manager->flush();
+        CHECK(first.state() == asset_state::LOADED);
+        CHECK(second.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(first.get<holding_asset>()).held != nullptr);
+        const holding_asset &reloaded = CONJURE_REQUIRE_NOT_NULL(second.get<holding_asset>());
+        CHECK(reloaded.held != nullptr);
+        CHECK(reloaded.content == "two");
+        CHECK(sHoldingLoads == loadsBefore + 2);
+        CHECK(sHeldValuesDestroyed == 5);
+        first.reset();
+        second.reset();
+        manager->shutdown();
     }
 }

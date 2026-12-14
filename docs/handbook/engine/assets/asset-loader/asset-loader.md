@@ -81,6 +81,15 @@ class CONJURE_API asset_loader
 
 <p>Worker thread. Decodes the payload bytes into an intermediate that owns its data; the bytes are valid only for the duration of the call.</p>
 
+#### `release_component_values` {#function-release-component-values}
+
+<div class="function-declaration" id="function-release-component-values-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <span class="k">bool</span> release_component_values(
+    <a href="../asset-payload.html#symbol-asset-payload">asset_payload</a> &amp;object,
+    <a href="../asset-loader.html#symbol-asset-payload-stage">asset_payload_stage</a> stage,
+    std::span&lt;<span class="k">const</span> <a href="../../core/types.html#symbol-u16">u16</a>&gt; componentIds) <span class="k">const</span>;</code></pre></div>
+
+<p>Main thread, while no load job can be decoding component values (no loader is inside the component registry&#x27;s read scope; a module&#x27;s binary is about to close): destroys, inside <code>object</code>, every value of the components <code>componentIds</code> names (the values of <code><a href="../../ecs/component/component-id.html">ecs::component_id</a></code>, which the asset system passes through without reading), so the values that binary&#x27;s code made are destroyed while it is still mapped. True when it destroyed any: the asset manager then decodes the asset again (<code>asset_manager::release_component_values</code>). A loader whose payloads hold no component values keeps the default, which changes nothing and answers <code>false</code>.</p>
+
 #### `type` {#function-type}
 
 <div class="function-declaration" id="function-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../asset-types.html#symbol-asset-type-id">asset_type_id</a> type() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>

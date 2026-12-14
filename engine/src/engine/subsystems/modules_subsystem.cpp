@@ -11,6 +11,7 @@
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
 
+#include "conjure/assets/asset_manager.h"
 #include "conjure/core/log.h"
 #include "conjure/core/runtime_loading.h"
 #include "conjure/ecs/component_registry.h"
@@ -19,7 +20,9 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <mutex>
+#include <span>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -59,6 +62,28 @@ namespace {
         return std::any_of(sInsideFrameOwners.begin(), sInsideFrameOwners.end(), [](const application *owner) {
             return owner->is_inside_frame();
         });
+    }
+
+    /// <summary>
+    /// The ecs consumer's archive-release hook (before-U0 review W1 S3): before a module's binary closes, the scene
+    /// and prefab payloads drop the values its code made. The asset manager is read at the call: it outlives this
+    /// subsystem, which shuts down first.
+    /// </summary>
+    [[nodiscard]] std::function<void(std::span<const ecs::component_id>)> modules_subsystem_release_hook(
+      engine_services *services,
+      assets::component_release_reason reason
+    ) {
+        return [services, reason](std::span<const ecs::component_id> components) {
+            if (services->assetManager == nullptr) {
+                return;
+            }
+            std::vector<u16> ids = {};
+            ids.reserve(components.size());
+            for (const ecs::component_id component : components) {
+                ids.push_back(component.value);
+            }
+            static_cast<void>(services->assetManager->release_component_values(ids, reason));
+        };
     }
 }
 
@@ -105,6 +130,9 @@ core::result<void> modules_subsystem::startup(engine_context &context) {
     // Consumers in attach order (ecs first so the components exist when assets or scripting look them up).
     mServices->ecsConsumer =
       std::make_unique<ecs_module_consumer>(*mServices->components, *mServices->world, *mServices->scheduler);
+    mServices->ecsConsumer->set_archive_release_hook(
+      modules_subsystem_release_hook(mServices, assets::component_release_reason::MODULE_CHANGE)
+    );
     mServices->assetsConsumer = std::make_unique<assets_module_consumer>(
       mServices->assetManager->types(),
       mServices->importers,
@@ -288,6 +316,12 @@ void modules_subsystem::shutdown(engine_context &context) {
                   held.get_error().message()
                 );
             }
+        }
+        // The engine is closing: the payloads still drop the closing binaries' values, but nothing decodes again.
+        if (mServices->ecsConsumer != nullptr) {
+            mServices->ecsConsumer->set_archive_release_hook(
+              modules_subsystem_release_hook(mServices, assets::component_release_reason::SHUTDOWN)
+            );
         }
         mServices->modules->unload_all();
     }

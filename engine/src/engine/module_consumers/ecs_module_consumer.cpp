@@ -168,6 +168,10 @@ core::string_id ecs_module_consumer::name() const noexcept {
     return mName;
 }
 
+void ecs_module_consumer::set_archive_release_hook(std::function<void(std::span<const ecs::component_id>)> hook) {
+    mReleaseArchived = std::move(hook);
+}
+
 core::result<void> ecs_module_consumer::validate(
   modules::module_id id,
   const modules::module_registration_set &set,
@@ -389,6 +393,20 @@ void ecs_module_consumer::detach(modules::module_id id, modules::reload_context 
         }
         const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(names.data()), names.size());
         reload->store(core::string_id(std::string_view("ecs.snapshot")), bytes);
+    }
+
+    // Decoded archives drop the values this binary's code made while it is still mapped (before-U0 review W1 S3);
+    // only a type whose values can carry code pointers (not trivially copyable) needs it.
+    if (mReleaseArchived) {
+        std::vector<ecs::component_id> released = {};
+        for (const ecs::component_id component : record->supplied) {
+            if (!mRegistry->info(component).is_trivial()) {
+                released.push_back(component);
+            }
+        }
+        if (!released.empty()) {
+            mReleaseArchived(released);
+        }
     }
 
     // The binary closes after detach (code sweep A14-3). A type whose code it supplied is handed to another

@@ -29,7 +29,7 @@ phases and the module extension records follow `docs/design/09_cross_area_resolu
 | `component_type_desc.h` | `component_type_desc`, `system_extension_desc`, `describe_component<T>()` |
 | `world_hash.h` | `world_hash(const world &)` |
 | `scheduler.h` | `scheduler`, `scheduler_desc`, `system_id`, `stage_info`, `system_timing` |
-| `entity_archive.h` | `entity_archive`, `archive_entry`, `archive_component`, `archive_options` |
+| `entity_archive.h` | `entity_archive` (`without_components` for a module's unload), `archive_entry`, `archive_component`, `archive_options` |
 | `serialization.h` | `unresolved_components`, `make_default_serializer<T>`, `write_component_json` / `read_component_json`, `write_archive_json` / `read_archive_json`, `component_to_json` / `component_from_json` |
 
 Private files: `entity_allocator.{h,cpp}` (id reservation, the module's only mutex), `chunk.{h,cpp}`
@@ -334,7 +334,9 @@ reused, so a stale id can never alias another type and every world on the same r
   place, so they need the same quiescent point as `redefine_dynamic`. `is_available` and `first_unavailable`
   answer lock-free while no type is unavailable. A world refuses to place an entity in an archetype that holds an
   unavailable type (`UNKNOWN_COMPONENT`; a move refuses only an unavailable type it adds), and
-  `read_archive_json` keeps such a type's data as an unresolved component.
+  `read_archive_json` keeps such a type's data as an unresolved component. Before a binary closes,
+  `entity_archive::without_components` gives the holder of an archive a copy without that module's values, so
+  dropping the old archive destroys them with the module's own ops (the engine's asset payloads, before-U0 W1 S3).
 - **`world_hash`** visits archetypes in ascending order of their mask hash, entities in chunk order,
   and hashes the entity id plus every component (name hash combined with the bytes of every reflected
   field for trivial types, nested structs walked, so padding never takes part, and an `ASSET_REF` field

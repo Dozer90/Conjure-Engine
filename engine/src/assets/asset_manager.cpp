@@ -724,6 +724,95 @@ struct asset_manager::state {
         enqueue(*slot, data, data.priority);
     }
 
+    /// <summary>
+    /// A load_cpu output waiting for finalise was given up (release_component_values): it is destroyed now and
+    /// the stage runs again from the blob. A first load goes back to QUEUED; a reload stays RELOADING with its
+    /// published payload's dependency list back, as when it is abandoned.
+    /// </summary>
+    void restart_stage(asset_slot &slot, slot_data &data) {
+        data.cpuOutput = make_null_payload();
+        data.pendingDependencyHandles.clear();
+        data.awaitingFinalise = false;
+        std::erase(finalising, slot.index);
+        if (data.isReload) {
+            restore_published_dependencies(data);
+        } else {
+            data.dependencyIds.clear();
+            set_state(slot, asset_state::QUEUED);
+        }
+        enqueue(slot, data, data.priority);
+    }
+
+    u32 release_component_values(std::span<const u16> componentIds, component_release_reason reason) {
+        if (shutDown || componentIds.empty()) {
+            return 0;
+        }
+        // A finished job's output lands in its slot first, so the loaders see it; a stale one is destroyed here,
+        // while the module's binary is still mapped.
+        drain_completions();
+        const bool decodeAgain = reason == component_release_reason::MODULE_CHANGE;
+        u32 released = 0;
+        for (u32 index = 0; index < slots.size(); ++index) {
+            asset_slot &slot = slots.at(index);
+            slot_data &data = slots.data(slot);
+            const asset_loader *loader = types.find_loader(slot.type.load(std::memory_order_acquire));
+            if (loader == nullptr) {
+                continue;
+            }
+            const asset_state current = slot.state.load(std::memory_order_acquire);
+            bool held = false;
+            if (data.cpuOutput != nullptr &&
+                loader->release_component_values(data.cpuOutput, asset_payload_stage::INTERMEDIATE, componentIds)) {
+                restart_stage(slot, data);
+                held = true;
+            }
+            if (data.payload != nullptr &&
+                loader->release_component_values(data.payload, asset_payload_stage::PUBLISHED, componentIds)) {
+                // A RELOADING asset decodes again already (its job has not run, or its stage restarted above).
+                if (decodeAgain && current == asset_state::LOADED) {
+                    reload(slot.id);
+                }
+                held = true;
+            }
+            if (!held) {
+                continue;
+            }
+            ++released;
+            if (decodeAgain) {
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "asset {} held component values made by a module that is unloading; they were destroyed and the "
+                  "asset decodes again",
+                  slot.id
+                );
+            }
+        }
+        for (retired_payload &item : retired) {
+            const asset_loader *loader = types.find_loader(item.type);
+            if (loader != nullptr && item.payload != nullptr) {
+                static_cast<void>(
+                  loader->release_component_values(item.payload, asset_payload_stage::PUBLISHED, componentIds)
+                );
+            }
+        }
+        for (auto &fallback : fallbacks) {
+            const asset_loader *loader = types.find_loader(fallback.first);
+            if (loader != nullptr && fallback.second != nullptr) {
+                static_cast<void>(
+                  loader->release_component_values(fallback.second, asset_payload_stage::PUBLISHED, componentIds)
+                );
+            }
+        }
+        if (!decodeAgain && released > 0) {
+            CONJURE_LOG_DEBUG(
+              LOG_ASSETS,
+              "{} assets dropped component values made by a module that is unloading at shutdown",
+              released
+            );
+        }
+        return released;
+    }
+
     [[nodiscard]] core::result<asset_handle> load_blocking(const asset_id &id, blocking_load_warning warning) {
         if (shutDown) {
             return core::make_error(assets_error::SHUTTING_DOWN, "the asset manager is shut down");
@@ -1272,6 +1361,11 @@ void asset_manager::reload(const asset_id &id) {
 void asset_manager::retry_failed(const asset_id &id) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::retry_failed is main-thread only");
     mState->retry_failed(id);
+}
+
+u32 asset_manager::release_component_values(std::span<const u16> componentIds, component_release_reason reason) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::release_component_values is main-thread only");
+    return mState->release_component_values(componentIds, reason);
 }
 
 void asset_manager::pin(const asset_id &id, bool pinned) {

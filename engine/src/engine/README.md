@@ -314,7 +314,14 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
 - `ecs_module_consumer` tracks the component types each module supplies. Detach hands a type's code to another
   loaded module that supplies it (`rebind_ops`) or takes it out (`detach_ops`), and attaching a module that
   supplies an unavailable type rebinds it; a refusal keeps the binary resident, and `can_detach` answers
-  `UNLOAD_BLOCKED` while the registry is busy (code sweep A14-3).
+  `UNLOAD_BLOCKED` while the registry is busy (code sweep A14-3). Before that, detach passes the non-trivial types
+  the module supplies to its archive-release hook, which `modules_subsystem` points at
+  `asset_manager::release_component_values`: loaded scene and prefab payloads swap their archives for copies
+  without those values, so the old binary's code destroys them while it is mapped, and decode again from their
+  blobs at the next asset update, after the rebuilt binary attached (before-U0 review W1 S3). At shutdown
+  `modules_subsystem` passes `component_release_reason::SHUTDOWN` instead, so the values still die with their binary
+  but nothing decodes again or warns. Archives outside the asset manager (the editor's undo history) are not reached,
+  and a load job between its registry read scope and its completion escapes the drain (LATER items).
 - Extraction is serial on the main thread (R8 v1: job-parallel preparation lives inside the renderer).
 - `frame_memory` warns about overflow once per `OVERFLOW_WARNING_INTERVAL` (60) resets rather than once per
   wall-clock second, so the rule holds under a manual clock.

@@ -17,6 +17,7 @@
 #include <cstring>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -639,6 +640,60 @@ TEST_SUITE("ecs/entity_archive") {
             CHECK(moved.entity_count() == 0);
             CHECK(tracked::live() == 2);
         }
+        CHECK(tracked::live() == 1);
+    }
+
+    TEST_CASE("entity_archive - without_components copies the rest and leaves the named values to this archive") {
+        tracked::reset_counters();
+        ecs_fixture fixture = {};
+        world &world = fixture.world;
+        const linked_set set = make_linked_set(fixture);
+        const core::result<entity> extra = world.create_entity(fixture.mask<name_component, tracked, player_tag>());
+        CONJURE_REQUIRE_OK(extra);
+        CONJURE_REQUIRE_OK(world.set(extra.value(), name_component{"kept name that is long enough for the heap"}));
+        CONJURE_REQUIRE_OK(world.set(extra.value(), tracked(7)));
+        const std::array<entity, 4> captured = {set.root, set.child, set.grandchild, extra.value()};
+        core::result<entity_archive> source = entity_archive::capture(world, captured);
+        CONJURE_REQUIRE_OK(source);
+        std::optional<entity_archive> held(std::move(source).value());
+        const entity_archive &archive = *held;
+        CHECK(tracked::live() == 2);
+
+        // Nothing named is held: no copy.
+        const component_id velocityId = fixture.id<velocity>();
+        CHECK_FALSE(archive.without_components(std::span<const component_id>(&velocityId, 1)).has_value());
+        CHECK_FALSE(archive.without_components({}).has_value());
+
+        // tracked and the player_tag tag are left out; every other value is a copy of its own.
+        const std::array<component_id, 2> left = {fixture.id<tracked>(), fixture.id<player_tag>()};
+        std::optional<entity_archive> copy = archive.without_components(left);
+        REQUIRE(copy.has_value());
+        CONJURE_CHECK_OK(copy->validate());
+        CHECK(tracked::live() == 2);
+        REQUIRE(copy->entity_count() == 4);
+        const std::span<const archive_entry> entries = copy->entries();
+        CHECK(entries[0].mask == fixture.mask<entity_link, position, name_component>());
+        CHECK(entries[2].mask == fixture.mask<entity_link>());
+        CHECK(entries[3].mask == fixture.mask<name_component>());
+        CHECK(copy->component_bytes(3, left[0]).empty());
+        const std::span<const std::byte> name = copy->component_bytes(3, fixture.id<name_component>());
+        REQUIRE(name.size() == sizeof(name_component));
+        const std::span<const std::byte> original = archive.component_bytes(3, fixture.id<name_component>());
+        const name_component &copiedName =
+          CONJURE_REQUIRE_NOT_NULL(reinterpret_cast<const name_component *>(name.data()));
+        const name_component &originalName =
+          CONJURE_REQUIRE_NOT_NULL(reinterpret_cast<const name_component *>(original.data()));
+        CHECK(copiedName.value == originalName.value);
+        CHECK(copiedName.value.data() != originalName.value.data());
+        // Archive-local references keep their indices.
+        const u32 linkOffset = fixture.registry.info(fixture.id<entity_link>()).entityFieldOffsets[0];
+        CHECK(read_entity(copy->component_bytes(0, fixture.id<entity_link>()), linkOffset)
+              == read_entity(archive.component_bytes(0, fixture.id<entity_link>()), linkOffset));
+
+        // The left-out value dies with the source archive, by the source's ops.
+        held.reset();
+        CHECK(tracked::live() == 1);
+        copy.reset();
         CHECK(tracked::live() == 1);
     }
 

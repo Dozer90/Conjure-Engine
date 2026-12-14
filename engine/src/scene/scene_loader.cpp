@@ -4,10 +4,14 @@
 #include "scene/scene_json.h"
 
 #include "conjure/assets/assets_error.h"
+#include "conjure/ecs/entity_archive.h"
 
 #include <algorithm>
+#include <memory>
+#include <optional>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace conjure::scene::detail {
 
@@ -19,6 +23,31 @@ namespace {
 
     [[nodiscard]] core::error load_failure(const core::error &inner) {
         return core::make_error(assets::assets_error::LOAD_FAILED, inner.to_string());
+    }
+
+    /// <summary>
+    /// Swaps 'archive' for a copy without the components 'componentIds' names; true when it held any. The archive
+    /// was made const, so it is replaced rather than changed: dropping this reference destroys it, and the values
+    /// with it, now, unless something else still shares it.
+    /// </summary>
+    [[nodiscard]] bool scene_loader_release(
+      std::shared_ptr<const ecs::entity_archive> &archive,
+      std::span<const u16> componentIds
+    ) {
+        if (archive == nullptr) {
+            return false;
+        }
+        std::vector<ecs::component_id> components = {};
+        components.reserve(componentIds.size());
+        for (const u16 value : componentIds) {
+            components.push_back(ecs::component_id{value});
+        }
+        std::optional<ecs::entity_archive> kept = archive->without_components(components);
+        if (!kept.has_value()) {
+            return false;
+        }
+        archive = std::make_shared<const ecs::entity_archive>(std::move(*kept));
+        return true;
     }
 }
 
@@ -52,6 +81,16 @@ core::result<scene_asset> scene_asset_loader::finalise_typed(
 ) const {
     CONJURE_UNUSED(context);
     return std::move(intermediate);
+}
+
+bool scene_asset_loader::release_component_values(
+  assets::asset_payload &object,
+  assets::asset_payload_stage stage,
+  std::span<const u16> componentIds
+) const {
+    CONJURE_UNUSED(stage);
+    scene_document *document = assets::payload_as<scene_document>(object);
+    return document != nullptr && scene_loader_release(document->archive, componentIds);
 }
 
 
@@ -92,5 +131,15 @@ core::result<prefab_asset> prefab_asset_loader::finalise_typed(
 ) const {
     CONJURE_UNUSED(context);
     return std::move(intermediate);
+}
+
+bool prefab_asset_loader::release_component_values(
+  assets::asset_payload &object,
+  assets::asset_payload_stage stage,
+  std::span<const u16> componentIds
+) const {
+    CONJURE_UNUSED(stage);
+    prefab_asset *asset = assets::payload_as<prefab_asset>(object);
+    return asset != nullptr && scene_loader_release(asset->archive, componentIds);
 }
 }

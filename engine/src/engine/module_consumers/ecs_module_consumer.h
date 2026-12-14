@@ -14,6 +14,8 @@
 #include "conjure/modules/module_registry.h"
 #include "conjure/modules/module_types.h"
 
+#include <functional>
+#include <span>
 #include <vector>
 
 // The ECS module consumer (docs/design/07_modules.md D3, D6, 3.6, 9; R2, R19): turns the trivially
@@ -49,12 +51,19 @@
 // can_detach and those steps waits instead of making them fail. A caller that drives the module_manager directly
 // (tests, tools) gets can_detach's snapshot check only.
 //
-// Known limit (code sweep A14-3 review S3, a LATER item): an entity_archive decoded before a FULL reload (a loaded
-// scene or prefab asset) keeps values the old binary made. Once attach rebinds the type, the new binary's copy and
-// destroy run on them. The layout is the same, but a member that carries a code pointer into the old binary (a
-// std::function, a shared_ptr control block's deleter, a polymorphic member) then calls unmapped code. Worlds are
-// safe (non-trivial instances are stripped before the binary closes); cached archives are not until the asset
-// manager drops or re-decodes the archives holding a reloaded module's non-trivial types.
+// Decoded archives (before-U0 review W1 S3): an entity_archive decoded from a scene or prefab asset holds values
+// the supplying binary's code made, and a member that carries a code pointer into that binary (a std::function, a
+// shared_ptr control block's deleter, a polymorphic member) would call unmapped code once another binary's copy or
+// destroy ran on it. So detach, before it hands the module's types on or takes their code out, passes every
+// non-trivial type the module supplies to the archive-release hook (set_archive_release_hook; the engine's calls
+// asset_manager::release_component_values): the asset payloads swap their archives for copies without those
+// values, destroyed by the binary's own code while it is still mapped, and decode again once the module is back
+// (a FULL reload) or keep the data unresolved (an unload). Worlds are stripped as before. Two gaps remain (LATER
+// items). Archives held outside the asset manager are not reached by the hook: their values are copied or destroyed
+// by the next binary's code and can call unmapped code. The editor's undo history is the live case (Play is stopped,
+// and its snapshot restored, before a module request). And a load job that has left its loader's registry read
+// scope but not yet queued its completion escapes the asset manager's drain, so its decoded output can still hold
+// the closing binary's values when it lands.
 
 namespace conjure::engine {
 
@@ -74,6 +83,7 @@ namespace conjure::engine {
             ecs::scheduler *mScheduler = nullptr;
             core::string_id mName = {};
             std::vector<module_record> mRecords = {};
+            std::function<void(std::span<const ecs::component_id>)> mReleaseArchived = {};   // see the header comment
 
         public:
             ecs_module_consumer(ecs::component_registry &registry, ecs::world &world, ecs::scheduler &scheduler);
@@ -84,6 +94,13 @@ namespace conjure::engine {
             /// "ecs".
             /// </summary>
             [[nodiscard]] core::string_id name() const noexcept override;
+
+            /// <summary>
+            /// The hook detach calls, with the binary still mapped, with the non-trivial component types whose code
+            /// the module supplies, so decoded archives drop the values that code made (see the header comment).
+            /// Empty (the default): nothing outside the world is released.
+            /// </summary>
+            void set_archive_release_hook(std::function<void(std::span<const ecs::component_id>)> hook);
 
             /// <summary>
             /// REGISTRATION_CONFLICT for a component record without a name or with a size beyond
@@ -131,7 +148,8 @@ namespace conjure::engine {
 
             /// <summary>
             /// Removes the systems; strips every instance of the module's components (all of them on a plain
-            /// unload, the non-trivial ones on a reload); then hands each type whose code the module supplied
+            /// unload, the non-trivial ones on a reload); passes the non-trivial types whose code the module
+            /// supplies to the archive-release hook; then hands each type whose code the module supplied
             /// to another loaded module that registered it, or takes the code out of it (see the header
             /// comment). A type the registry refuses keeps the record, counted by live_use_count.
             /// </summary>

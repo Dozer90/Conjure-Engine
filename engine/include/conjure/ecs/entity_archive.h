@@ -9,6 +9,7 @@
 #include "conjure/core/types.h"
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -119,6 +120,17 @@ namespace conjure::ecs {
             /// The component payload of one entry, or an empty span when absent (or a tag).
             /// </summary>
             [[nodiscard]] std::span<const std::byte> component_bytes(u32 entryIndex, component_id id) const noexcept;
+
+            /// <summary>
+            /// A copy of the archive without the components 'components' names: their mask bits and payloads are
+            /// left out of every entry, and every other component is copied (ops.copy, or memcpy) with its entity
+            /// fields as they are. nullopt when no entry holds any of them, so the caller keeps this archive.
+            /// Used before a module's binary closes (07_modules.md 3.6): the caller swaps the copy in and drops this
+            /// archive while the binary is still mapped, so the values it made are destroyed by its own code.
+            /// </summary>
+            [[nodiscard]] std::optional<entity_archive> without_components(
+              std::span<const component_id> components
+            ) const;
 
         private:
             void destroy_payloads() noexcept;

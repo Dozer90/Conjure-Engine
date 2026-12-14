@@ -295,7 +295,10 @@ built with `parallelChunks = false` (the flag has no accessor, requested from ec
 `system_context::parallel_chunks()`; every caller that disables it today also runs without a job
 system). The asset loaders and importers run on workers and touch only their inputs and
 `component_registry` lookups. Observers run synchronously inside structural calls on the owner thread
-and only enqueue into the deferred buffer or push into scene-side queues.
+and only enqueue into the deferred buffer or push into scene-side queues. The scene and prefab loaders
+override `asset_loader::release_component_values` (before-U0 W1 S3): on the main thread, when a module's
+component types go, the payload's const archive is swapped for `entity_archive::without_components`'s copy,
+so dropping the old archive destroys the module's values while its binary is still mapped.
 
 ## Testing
 

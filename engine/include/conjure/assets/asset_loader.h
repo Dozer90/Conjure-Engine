@@ -40,6 +40,15 @@ namespace conjure::assets {
     };
 
     /// <summary>
+    /// Which object asset_loader::release_component_values is handed: a load_cpu output still waiting for
+    /// finalise, or a payload finalise produced (published, retired or the fallback).
+    /// </summary>
+    enum class asset_payload_stage : u8 {
+        INTERMEDIATE,
+        PUBLISHED
+    };
+
+    /// <summary>
     /// Type-erased loader interface. One instance per registered type, owned by the registry,
     /// stateless with respect to individual loads.
     /// </summary>
@@ -79,6 +88,26 @@ namespace conjure::assets {
             /// default returns a null payload, meaning "no fallback".
             /// </summary>
             [[nodiscard]] virtual core::result<asset_payload> create_fallback() const;
+
+            /// <summary>
+            /// Main thread, while no load job can be decoding component values (no loader is inside the component
+            /// registry's read scope; a module's binary is about to close): destroys,
+            /// inside 'object', every value of the components 'componentIds' names (the values of
+            /// ecs::component_id, which the asset system passes through without reading), so the values that
+            /// binary's code made are destroyed while it is still mapped. True when it destroyed any: the asset
+            /// manager then decodes the asset again (asset_manager::release_component_values). A loader whose
+            /// payloads hold no component values keeps the default, which changes nothing and answers false.
+            /// </summary>
+            [[nodiscard]] virtual bool release_component_values(
+              asset_payload &object,
+              asset_payload_stage stage,
+              std::span<const u16> componentIds
+            ) const {
+                static_cast<void>(object);
+                static_cast<void>(stage);
+                static_cast<void>(componentIds);
+                return false;
+            }
     };
 
     /// <summary>

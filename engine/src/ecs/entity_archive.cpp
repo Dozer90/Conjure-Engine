@@ -5,6 +5,7 @@
 
 #include "conjure/core/assert.h"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
 #include <unordered_map>
@@ -195,6 +196,51 @@ std::span<const std::byte> entity_archive::component_bytes(u32 entryIndex, compo
         }
     }
     return {};
+}
+
+
+std::optional<entity_archive> entity_archive::without_components(std::span<const component_id> components) const {
+    component_mask left = {};
+    for (const component_id id : components) {
+        if (mRegistry->is_registered(id)) {
+            left.set(id);
+        }
+    }
+    const bool holds = std::any_of(mEntries.begin(), mEntries.end(), [&left](const archive_entry &entry) {
+        return entry.mask.contains_any(left);
+    });
+    if (!holds) {
+        return std::nullopt;
+    }
+
+    entity_archive copy(*mRegistry);
+    copy.mEntries.reserve(mEntries.size());
+    for (const archive_entry &entry : mEntries) {
+        archive_entry kept = {};
+        kept.mask = entry.mask & ~left;
+        kept.components.reserve(entry.components.size());
+        for (const archive_component &component : entry.components) {
+            if (left.test(component.id)) {
+                continue;
+            }
+            archive_component value = {};
+            value.id = component.id;
+            if (!component.bytes.empty()) {
+                // Guarded as destroy_payloads is: an id the registry does not know has no ops to run.
+                const component_info *info =
+                  mRegistry->is_registered(component.id) ? &mRegistry->info(component.id) : nullptr;
+                value.bytes.assign(component.bytes.size(), std::byte{0});
+                if (info != nullptr && info->ops.copy != nullptr) {
+                    info->ops.copy(value.bytes.data(), component.bytes.data(), 1);
+                } else {
+                    std::memcpy(value.bytes.data(), component.bytes.data(), component.bytes.size());
+                }
+            }
+            kept.components.push_back(std::move(value));
+        }
+        copy.mEntries.push_back(std::move(kept));
+    }
+    return copy;
 }
 
 

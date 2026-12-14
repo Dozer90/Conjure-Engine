@@ -27,6 +27,19 @@ kind: header
 | [`asset_loader`](asset-loader/asset-loader.md) | Type-erased loader interface. One instance per registered type, owned by the registry, stateless with respect to individual loads. |
 | [`typed_asset_loader`](asset-loader/typed-asset-loader.md) | Typed convenience base: implements <code>type()</code>, <code>load_cpu()</code>, <code>finalise()</code> and <code>create_fallback()</code> as final overrides that erase through <code>make_payload()</code>; implementers write the typed functions. |
 
+## Enumerations
+
+### `asset_payload_stage` {#symbol-asset-payload-stage}
+
+```cpp
+enum class asset_payload_stage : u8 {
+    INTERMEDIATE,
+    PUBLISHED
+};
+```
+
+Which object <code>asset_loader::release_component_values</code> is handed: a <code>load_cpu</code> output still waiting for finalise, or a payload finalise produced (published, retired or the fallback).
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

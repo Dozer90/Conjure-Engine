@@ -56,6 +56,17 @@ enum class blocking_load_warning : u8 {
 
 Whether <code>asset_manager::load_blocking</code> logs its once-per-frame hitch <code>WARN</code> when it is called inside a frame. <code>WARN_INSIDE_FRAME</code> is the default and the right choice for game code, where a blocking load is a mistake worth seeing. <code>EXPECTED</code> is for a tool whose contract is to finish inside the call (the editor&#x27;s prefab commands inside <code>editor.batch</code> and in undo and redo replays): the load still blocks the frame, it is only not reported. Outside a frame neither logs anything.
 
+### `component_release_reason` {#symbol-component-release-reason}
+
+```cpp
+enum class component_release_reason : u8 {
+    MODULE_CHANGE = 0,
+    SHUTDOWN
+};
+```
+
+Why <code>asset_manager::release_component_values</code> is called. <code>MODULE_CHANGE</code>: a module is reloading or unloading while the engine runs on, so each <code>LOADED</code> asset that held values decodes again and logs one <code>WARN</code>. <code>SHUTDOWN</code>: the engine is closing, so the values are destroyed and nothing decodes again or warns.
+
 ## Type Aliases
 
 ### `asset_event_callback` {#symbol-asset-event-callback}
