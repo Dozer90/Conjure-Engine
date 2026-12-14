@@ -2,8 +2,10 @@
 
 The GPU golden-image tests of `docs/design/08_testing.md` 6.2 (the comparison is 3.5): `conjure_golden_tests` renders
 ten engine scenes, one Dear ImGui frame and one editor screenshot on a software adapter and compares each picture with
-a committed reference image. The handbook chapter is `docs/handbook/development/testing-and-benchmarks.md`, section
-"GPU golden images"; the comparison itself is `golden_image` (`tests/support/engine/README.md`).
+a committed reference image. It also draws two hand-built game UI lists through the renderer's `ui_pass` and compares
+the picture with the one `soft_raster` draws from the same lists in the same case, with no committed reference
+(`docs/design/19_ui_system.md` 13.5). The handbook chapter is `docs/handbook/development/testing-and-benchmarks.md`,
+section "GPU golden images"; the comparison itself is `golden_image` (`tests/support/engine/README.md`).
 
 The executable is built in every test build that has the renderer and `conjure::test_support_engine`, so a change that
 breaks it fails the build. It is registered with CTest (label `golden`, timeout 600 s) only in a tree configured with
@@ -20,8 +22,9 @@ allocations.
 | `golden_test_support.{h,cpp}` | `stage_project`, `committed_metas`, `scene_uuid`, `check_scene`, `scene_expectation`, `require_golden_run`, `golden_backend`, `shader_directory`, `unresolved_assets`, `CONJURE_GOLDEN_BACKEND`, and the executable's `SOFTWARE_GPU_ADAPTER` probe |
 | `test_golden_scenes.cpp` | `golden_project` and the ten engine scenes |
 | `test_golden_editor.cpp` | `imgui_frame` and `ai_screenshot` |
+| `test_golden_ui.cpp` | `ui_draw_list`: the game UI's `ui_pass` against `soft_raster`, with the test font's SDF page baked in the case |
 | `project/` | the golden project: `project.json` (assets root `assets`, scripting off), the ten scenes in `assets/scenes/` and the committed `.meta` file of every asset; no payload is committed |
-| `reference/<name>/<backend>.jxl` | the references of the 12 image cases: `d3d12.jxl` rendered on WARP and `vulkan.jxl` on Mesa's lavapipe |
+| `reference/<name>/<backend>.jxl` | the references of the 12 image cases that have one (`ui_draw_list` has none): `d3d12.jxl` rendered on WARP and `vulkan.jxl` on Mesa's lavapipe |
 
 ## Backends
 
@@ -123,6 +126,34 @@ difference of 8 and 2 % mismatching pixels.
   meshes and 1 light with no asset missing, and the image must be 640 x 360.
 
 Both compare with the default limits.
+
+### The game UI's draw path
+
+`test_golden_ui.cpp` (`docs/design/19_ui_system.md` 13.3, 13.5) needs no editor. `golden - ui_draw_list on <backend>
+matches soft_raster within D11's tolerance` creates a device on the golden backend's software adapter, without a debug
+layer, a renderer without a swapchain and a 384 x 224 `RGBA8_UNORM` target, the format of the runtime's swapchain. One
+view of an empty scene draws the background into it (`render_view::background`, read back as one colour), then two UI
+lists draw after the view's blit:
+
+| List | Commands |
+|---|---|
+| shapes | an opaque and a translucent solid quad, a translucent quad under a clip with fractional edges, an opaque quad after it outside that clip, a triangle with slanted edges and corners off the pixel grid, and a 32 x 32 `RGBA8_SRGB` image drawn 1:1 (texel centres on pixel centres, so the shader's encode flag is all that separates it from `soft_raster`'s RGBA8 texels) |
+| text | eight `SDF_TEXT` quads of the hand-built test font's ring and triangle (`truetype_builder`, `outlineGlyphs`) at 0.75, 1, 1.5, 2 and 4 target pixels per bake pixel, one at a fractional position; as the second list its draws start past the first list's vertices and indices |
+
+The SDF page (64 x 32, two cells, 32 pixels to the em, a 6-pixel spread) is baked in the case: the glyph outlines are
+read from the font's `glyf` table, their quadratic curves flattened, and each texel holds 128 plus its signed distance
+(positive inside by the nonzero rule) in 128 steps per spread, FreeType's `sdf` encoding. The page is uploaded as zeros
+first and drawn from, then uploaded again at the same size, so the measured frame reads a page rewritten in place.
+
+The case checks that both lists drew and no command was refused, that `ui_pass` is the frame's last pass, that the
+clipped quad is cut at its clip while the quad after it draws in full (a scissor per command), and that every text
+quad drew on both sides. It converts the lists to `raster_draw_list`s, draws them with `soft_raster` over the same
+background and compares the two pictures with `golden_image::compare_images` at the default limits. Per text quad it
+measures the largest channel difference where the CPU's coverage is 0 or 1, which must be at most 1 (13.5's agreement;
+the default limits over the whole picture cannot see one small wrong quad), and on edge pixels, which it reports with
+the largest difference over the picture (13.5's measurement). On a failure `actual.png` (the GPU picture),
+`soft_raster.png` and `diff.png` land in `<build>/test_output/conjure_golden_tests/golden/ui_draw_list/<backend>/`.
+Update mode does not apply: nothing is read from or written to `reference/`.
 
 ## Running
 

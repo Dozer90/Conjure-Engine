@@ -5,6 +5,7 @@
 #   golden_test_support.{h,cpp}   the staged project and its .meta list, the SOFTWARE_GPU_ADAPTER probe, check_scene
 #   test_golden_scenes.cpp        golden_project and the ten engine scenes
 #   test_golden_editor.cpp        imgui_frame (with the editor and Dear ImGui) and ai_screenshot (with the editor core)
+#   test_golden_ui.cpp            the game UI's ui_pass against soft_raster in the same case (no committed reference)
 #
 # conjure_golden_tests is built in every build with the renderer, so a change that breaks it shows there. Only with
 # CONJURE_TEST_GOLDEN_IMAGES ON (the nightly golden jobs) are its cases registered with CTest (label golden); with the
@@ -24,6 +25,7 @@ set(goldenSources
     golden_test_support.h
     test_golden_editor.cpp
     test_golden_scenes.cpp
+    test_golden_ui.cpp
 )
 set(goldenDeps
     conjure::test_support_engine

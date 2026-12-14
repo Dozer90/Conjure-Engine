@@ -647,7 +647,8 @@ jobs:
         run: cmake --build --preset windows-msvc-dev --parallel
       # The cases of tests/golden (08_testing.md 6.2), label golden: the ten engine scenes and, in this editor build,
       # imgui_frame and ai_screenshot, each rendered on the WARP adapter and compared with its
-      # reference/<name>/d3d12.jxl, and golden_project, which checks the staged project's payloads. --no-tests=error
+      # reference/<name>/d3d12.jxl; ui_draw_list, which compares ui_pass with soft_raster in the same case (no
+      # reference); and golden_project, which checks the staged project's payloads. --no-tests=error
       # makes a configure that registered no golden case red instead of green with zero image comparisons. The run
       # stays serial: WARP already spreads each frame over the machine's cores. A case without its software adapter
       # exits 77, which ctest reports as Not Run (Skipped) without failing the run, so the run writes junit_golden.xml
@@ -707,10 +708,10 @@ jobs:
         run: cmake --preset linux-gcc-dev -DCONJURE_TEST_GOLDEN_IMAGES=ON
       - name: Build
         run: cmake --build --preset linux-gcc-dev
-      # The cases of golden-d3d12-warp, rendered on lavapipe and compared with their reference/<name>/vulkan.jxl;
-      # --no-tests=error and the report for the skip check as there. The Vulkan loader takes lavapipe alone: Mesa on
-      # Ubuntu 26.04 names its manifest lvp_icd.json, without the architecture suffix of older releases
-      # (mesa-vulkan-drivers is installed on the runner).
+      # The cases of golden-d3d12-warp, rendered on lavapipe and compared with their reference/<name>/vulkan.jxl
+      # (ui_draw_list with soft_raster, as there); --no-tests=error and the report for the skip check as there. The
+      # Vulkan loader takes lavapipe alone: Mesa on Ubuntu 26.04 names its manifest lvp_icd.json, without the
+      # architecture suffix of older releases (mesa-vulkan-drivers is installed on the runner).
       - name: Golden images
         id: golden
         env:

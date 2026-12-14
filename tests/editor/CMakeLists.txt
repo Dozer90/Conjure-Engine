@@ -2,7 +2,8 @@
 # header of conjure/editor (and conjure/editor/ui) plus the topic files the design names: the command
 # catalogue fixtures under data/commands/, the batch command, the per-area command files, the protocol
 # robustness and golden cases, the loopback end-to-end session, the headless runner and the Grid Sweeper
-# command file. test_editor_test_support tests the paced wait of the shared fixtures (code sweep FT2).
+# command file. test_editor_test_support tests the paced wait of the shared fixtures (code sweep FT2), and
+# test_ui_parity the parity suite's first row (docs/design/19_ui_system.md 21.8).
 # Everything runs headless over the null platform, rhi and audio backends, except the [gpu]
 # screenshot case of test_scene_view, which draws on WARP and skips (exit 77) without
 # precondition::SOFTWARE_GPU_ADAPTER; the UI cases build an ImGui frame without a renderer backend
@@ -103,7 +104,10 @@ if(TARGET conjure::bindings)
     list(APPEND CONJURE_EDITOR_TEST_DEPS conjure::bindings)
 endif()
 if(TARGET conjure::editor_ui)
+    # test_ui_parity checks the Game and Scene panels' targets (docs/design/19_ui_system.md 21.8), so it needs the
+    # panels and the picture fixture.
     list(APPEND CONJURE_EDITOR_TEST_SOURCES
+        test_ui_parity.cpp
         ui/test_default_layout.cpp
         ui/test_display_text.cpp
         ui/test_editor_icon.cpp
