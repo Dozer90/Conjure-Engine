@@ -866,7 +866,7 @@
             "? position = null,\n    float volume = 1f,\n    float pitch = 1f,\n    string? group = null)"
           ],
           "doc": {
-            "summary": "Plays a resident clip once on a fire-and-forget voice (AssetNotLoadedException otherwise), spatial\nat 'position' when given, on the named mix group (null = master; KeyNotFoundException for an unknown\ngroup)."
+            "summary": "Plays a resident clip once on a fire-and-forget voice (AssetNotLoadedException otherwise), spatial\nat 'position' when given, on the named mix group (null = master; KeyNotFoundException for an unknown\ngroup). ArgumentException for a non-finite position, volume or pitch; a refused call starts no voice."
           }
         },
         {

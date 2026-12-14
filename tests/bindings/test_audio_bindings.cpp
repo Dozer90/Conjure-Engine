@@ -22,6 +22,7 @@
 #include "conjure/scene/scene_manager.h"
 #include "engine/subsystems/audio_components.h"
 
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -158,6 +159,14 @@ TEST_SUITE("bindings/audio_bindings") {
         CHECK(fixture.base.audio->active_voice_count() == 1);
         const conjure_vec3 position = {1.0f, 0.0f, 0.0f};
         CHECK(api.audio_play_one_shot(&clip, &position, 1.0f, 1.0f, core::hash::fnv1a64("music")) == 0);
+        CHECK(fixture.base.audio->active_voice_count() == 2);
+        // A position with a NaN or infinite part is refused before any voice starts.
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float infinity = std::numeric_limits<float>::infinity();
+        for (const conjure_vec3 &bad : {conjure_vec3{nan, 0.0f, 0.0f}, conjure_vec3{0.0f, infinity, 0.0f},
+                                        conjure_vec3{0.0f, 0.0f, -infinity}}) {
+            CHECK(api.audio_play_one_shot(&clip, &bad, 1.0f, 1.0f, 0) == to_status(bindings_error::INVALID_ARGUMENT));
+        }
         CHECK(fixture.base.audio->active_voice_count() == 2);
         CHECK(
           api.audio_play_one_shot(&clip, nullptr, 1.0f, 1.0f, core::hash::fnv1a64("nope"))

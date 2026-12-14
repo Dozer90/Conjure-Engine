@@ -60,7 +60,7 @@ public static class Audio
     <span class="k">float</span> pitch = <span class="mi">1f</span>,
     <span class="k">string</span>? group = <span class="k">null</span>)</code></pre></div>
 
-<p>Plays a resident clip once on a fire-and-forget voice (<code><a href="../Conjure.Interop/AssetNotLoadedException.html">AssetNotLoadedException</a></code> otherwise), spatial at <code>position</code> when given, on the named mix group (<code>null</code> = master; <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> for an unknown group).</p>
+<p>Plays a resident clip once on a fire-and-forget voice (<code><a href="../Conjure.Interop/AssetNotLoadedException.html">AssetNotLoadedException</a></code> otherwise), spatial at <code>position</code> when given, on the named mix group (<code>null</code> = master; <code><a href="https://learn.microsoft.com/dotnet/api/system.collections.generic.keynotfoundexception">KeyNotFoundException</a></code> for an unknown group). <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> for a non-finite position, volume or pitch; a refused call starts no voice.</p>
 
 #### `SetGroupGain` {#function-setgroupgain}
 

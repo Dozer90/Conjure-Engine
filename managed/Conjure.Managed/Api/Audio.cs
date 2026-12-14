@@ -13,7 +13,7 @@ public static unsafe class Audio
     /// <summary>
     /// Plays a resident clip once on a fire-and-forget voice (AssetNotLoadedException otherwise), spatial
     /// at 'position' when given, on the named mix group (null = master; KeyNotFoundException for an unknown
-    /// group).
+    /// group). ArgumentException for a non-finite position, volume or pitch; a refused call starts no voice.
     /// </summary>
     public static void PlayOneShot(
         AssetRef<AudioClipAsset> clip,

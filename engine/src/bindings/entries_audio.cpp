@@ -176,6 +176,13 @@ int32_t conjure::bindings::entries::audio_play_one_shot(
     if (!std::isfinite(volume) || !std::isfinite(pitch)) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "volume and pitch must be finite");
     }
+    // Checked before play(), so a refused position starts no voice.
+    if (positionOrNull != nullptr) {
+        const conjure_vec3 &at = *positionOrNull;
+        if (!(std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z))) {
+            return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "position must be finite");
+        }
+    }
     int32_t status = 0;
     assets::asset_ref<audio::audio_clip> reference = {};
     if (!resolve_clip(ID, clip, reference, status)) {
