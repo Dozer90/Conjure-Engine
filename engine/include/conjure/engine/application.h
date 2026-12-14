@@ -246,8 +246,9 @@ namespace conjure::engine {
             [[nodiscard]] core::result<core::image> read_back_offscreen();
 
             /// <summary>
-            /// Sets engine_time::timeScale from the next frame on; negative and non-finite values (NaN, infinity)
-            /// become zero.
+            /// Sets engine_time::timeScale from the next frame on, and the configured scale with it; negative and
+            /// non-finite values (NaN, infinity) become zero. The call wins over a request_time_scale or
+            /// restore_configured_time_scale made before it that no frame has applied yet: that request is dropped.
             /// </summary>
             void set_time_scale(f32 timeScale) noexcept;
 

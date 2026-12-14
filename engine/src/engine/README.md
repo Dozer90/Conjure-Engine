@@ -99,7 +99,8 @@ running fixed step inside `OnFixedUpdate` (code sweep F459). EXTRACT runs only w
 A game's time scale (`docs/design/19_ui_system.md` 4.6, D37) goes through `application::request_time_scale`, which
 `time_set_scale` and so C#'s `Time.TimeScale` call: the request waits until frame step 1 of the next frame, which
 applies it before `begin_frame` reads the scale, so `engine_time` changes only between frames and the configured
-scale (`engine_config::time.timeScale`) is left as it was. `set_time_scale` still writes both at once.
+scale (`engine_config::time.timeScale`) is left as it was. `set_time_scale` still writes both at once, and it drops
+a request or restore no frame has applied yet, so the call made last wins (exit sweep ES3).
 `restore_configured_time_scale()` requests the configured scale again; the editor's Play and Stop call it.
 `engine_time::simulatedThisFrame` is cleared by `begin_frame` and set at frame step 7 when the simulation branch runs
 (RUNNING, a STEP_ONCE frame, forced fixed steps), so a game UI clock can tell a stepped frame under PAUSED, which

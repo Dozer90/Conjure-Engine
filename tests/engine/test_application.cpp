@@ -546,6 +546,51 @@ TEST_SUITE("engine/application") {
         app.shutdown();
     }
 
+    TEST_CASE("regression - exit sweep ES3 set_time_scale wins over a request or restore no frame has applied") {
+        engine_config config = engine_test::inline_config();
+        config.time.timeScale = 2.0f;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().timeScale == 2.0f);
+
+        SUBCASE("a request, then set_time_scale") {
+            CONJURE_REQUIRE_OK(app.request_time_scale(0.25f));
+            app.set_time_scale(0.5f);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(app.time().timeScale == 0.5f);
+            CHECK(app.desc().config.time.timeScale == 0.5f);
+        }
+        SUBCASE("a restore (Play or Stop), then set_time_scale") {
+            CONJURE_REQUIRE_OK(app.request_time_scale(0.25f));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            REQUIRE(app.time().timeScale == 0.25f);
+            app.restore_configured_time_scale();
+            app.set_time_scale(0.5f);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(app.time().timeScale == 0.5f);
+            CHECK(app.desc().config.time.timeScale == 0.5f);
+        }
+        SUBCASE("set_time_scale, then a request: the later call wins") {
+            app.set_time_scale(0.5f);
+            CONJURE_REQUIRE_OK(app.request_time_scale(0.25f));
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(app.time().timeScale == 0.25f);
+            CHECK(app.desc().config.time.timeScale == 0.5f);
+        }
+        SUBCASE("set_time_scale, then a restore: the later call wins, to the scale just set") {
+            app.set_time_scale(0.5f);
+            app.restore_configured_time_scale();
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(app.time().timeScale == 0.5f);
+        }
+
+        // Later frames keep the scale: nothing pending is left behind.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale != 2.0f);
+        app.shutdown();
+    }
+
     TEST_CASE("application - at a requested time scale of 0 no fixed step runs while the unscaled delta moves") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());

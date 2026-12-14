@@ -242,7 +242,7 @@ class CONJURE_API application
 <div class="function-declaration" id="function-set-time-scale-1"><pre><code><span class="k">void</span> set_time_scale(
     <a href="../../core/types.html#symbol-f32">f32</a> timeScale) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Sets <code>engine_time::timeScale</code> from the next frame on; negative and non-finite values (NaN, infinity) become zero.</p>
+<p>Sets <code>engine_time::timeScale</code> from the next frame on, and the configured scale with it; negative and non-finite values (NaN, infinity) become zero. The call wins over a <code>request_time_scale</code> or <code>restore_configured_time_scale</code> made before it that no frame has applied yet: that request is dropped.</p>
 
 #### `set_ui_event_router` {#function-set-ui-event-router}
 

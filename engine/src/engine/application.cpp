@@ -459,6 +459,9 @@ void application::set_time_scale(f32 timeScale) noexcept {
     const f32 sanitised = std::isfinite(timeScale) && timeScale > 0.0f ? timeScale : 0.0f;
     mTime.timeScale = sanitised;
     mDesc.config.time.timeScale = sanitised;
+    // The call wins (exit sweep ES3): a request or restore still pending would replace this scale at frame step 1.
+    mPendingTimeScale = sanitised;
+    mTimeScalePending = false;
 }
 
 core::result<void> application::request_time_scale(f32 timeScale) {
