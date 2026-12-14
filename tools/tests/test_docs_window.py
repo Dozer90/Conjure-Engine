@@ -14,7 +14,9 @@ Documentation step.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import io
 import json
 import os
 import pathlib
@@ -150,9 +152,12 @@ class FakeDesk:
     desktop; a case moves 'pointer', 'front' or 'under' (the window at every point), sets 'foreign' or holds
     'physical' buttons down to act as the user or another program. 'lock' and 'stopped' are WindowsDesk's. 'marks'
     holds what reached the held-button marker, which cannot be written while 'unmarkable'; 'blind' keeps the watch from
-    seeing the run's input."""
+    seeing the run's input. 'hidden' names the windows nobody can see, with why; window 5 is a window of another
+    program, 'program' (its name and elevation), and 'fronted_by_click' makes a press on the title bar's point bring
+    the editor to the front. 'said' holds the lines for the run's log; 'move_refused' makes Windows refuse moves."""
 
-    PROCESSES = {3: 300, 4: 400, 7: 700, 8: 700}
+    PROCESSES = {3: 300, 4: 400, 5: 500, 7: 700, 8: 700}
+    TITLE = (1025, 185)
 
     def __init__(self):
         self.front = 3
@@ -171,6 +176,11 @@ class FakeDesk:
         self.unmarkable = False
         self.blind = False
         self.pressed_at = []
+        self.hidden = {}
+        self.program = ("USBLCD.exe", True)
+        self.fronted_by_click = False
+        self.said = []
+        self.move_refused = False
 
     def client_size(self, window: int) -> tuple[int, int]:
         return 100, 50
@@ -194,6 +204,18 @@ class FakeDesk:
             self.actions.append(("front", window))
             self.front = window
 
+    def reaches_front(self, window: int) -> bool:
+        return self.front == window
+
+    def unseen(self, window: int) -> str:
+        return self.hidden.get(window, "")
+
+    def program_of(self, window: int) -> tuple[str, bool | None]:
+        return self.program
+
+    def say(self, line: str) -> None:
+        self.said.append(line)
+
     def cursor(self) -> tuple[int, int]:
         return self.pointer
 
@@ -201,7 +223,7 @@ class FakeDesk:
         return 1000 + x, 200 + y
 
     def title_point(self, window: int) -> tuple[int, int]:
-        return 1025, 185
+        return self.TITLE
 
     def window_at(self, point: tuple[int, int]) -> int:
         return self.under
@@ -210,6 +232,8 @@ class FakeDesk:
         return self.physical | self.pressed
 
     def move(self, point: tuple[int, int]) -> None:
+        if self.move_refused:
+            raise docs_window.Refused("Windows refused the pointer input (error 5): the run stopped")
         self.actions.append(("move", point))
         if not self.stuck:
             self.pointer = point
@@ -227,16 +251,18 @@ class FakeDesk:
         if reason:
             raise docs_window.Interrupted(f"{reason}: the run stopped and released the pointer")
         if button in self.refused:
-            raise docs_window.Interrupted("Windows refused the pointer input (error 5): the run stopped")
+            raise docs_window.Refused("Windows refused the pointer input (error 5): the run stopped")
         self.actions.append((button, True))
         self.pressed_at.append(point)
         self.pressed.add(button)
+        if self.fronted_by_click and point == self.TITLE:
+            self.front = 7
         return 0
 
     def release(self, button: str) -> None:
         try:
             if button in self.refused:
-                raise docs_window.Interrupted("Windows refused the pointer input (error 5): the run stopped")
+                raise docs_window.Refused("Windows refused the pointer input (error 5): the run stopped")
             self.actions.append((button, False))
             self.pressed.discard(button)
         finally:
@@ -274,6 +300,108 @@ class PointerTests(unittest.TestCase):
         with self.assertRaisesRegex(docs_window.Interrupted, "could not be brought to the front"):
             self.pointer.move(1, 1)
         self.assertEqual(self.desk.actions, [])
+
+    def hidden_front(self, **settings) -> docs_window.Pointer:
+        """A page's pointer while window 5, another program's that nobody can see, holds the front, which Windows will
+        not hand to the editor, as when the run began with it in front."""
+        self.desk = FakeDesk()
+        self.desk.front, self.desk.comes_to_front, self.desk.fronted_by_click = 5, False, True
+        self.desk.hidden = {5: "it has no client area"}
+        for name, value in settings.items():
+            setattr(self.desk, name, value)
+        self.guard = docs_window.Guard(self.desk)
+        return docs_window.Pointer(self.desk, 7, self.guard)
+
+    def test_a_hidden_window_in_front_is_clicked_past_once_on_the_editor_s_title_bar(self) -> None:
+        pointer = self.hidden_front()
+        pointer.park()
+        title = FakeDesk.TITLE
+        self.assertEqual(self.desk.actions, [("move", title), ("left", True), ("left", False), ("move", title)])
+        self.assertEqual(self.desk.pressed_at, [title])
+        self.assertEqual(self.desk.marks, [("mark", "left"), ("unmark", "left")])
+        self.assertEqual((pointer.held, self.desk.front, pointer.fronted), ([], 7, True))
+        self.assertEqual(self.desk.said, ["a window of USBLCD.exe that nobody can see (it has no client area; running "
+                                          "elevated) holds the front: one click on the editor's title bar brings the "
+                                          "editor there"])
+        with self.assertRaisesRegex(docs_window.CaptureError, "before the pointer was moved"):
+            pointer.press("left")  # the click put the pointer on the title bar, which is still no move onto the editor
+        pointer.move(10, 20)
+        pointer.park()
+        self.assertEqual(self.desk.actions[4:], [("move", (1010, 220)), ("move", title)])  # no second click
+
+    def test_the_log_says_whether_the_hidden_window_s_program_runs_elevated(self) -> None:
+        for elevated, state in ((True, "running elevated"), (False, "not elevated"), (None, "elevation unknown")):
+            with self.subTest(elevated=elevated):
+                pointer = self.hidden_front(program=("tray.exe", elevated), hidden={5: "it lies off every monitor"})
+                pointer.park()
+                self.assertIn(f"a window of tray.exe that nobody can see (it lies off every monitor; {state})",
+                              self.desk.said[0])
+
+    def test_only_a_hidden_window_of_another_program_is_clicked_past(self) -> None:
+        for name, front, hidden in (("a window anyone can see", 5, {}), ("the editor's own hidden dialog", 8,
+                                                                         {8: "it has no client area"}),
+                                    ("no window", 0, {0: "it has no client area"})):  # as Windows measures none
+            with self.subTest(name):
+                pointer = self.hidden_front(front=front, hidden=hidden)
+                with self.assertRaisesRegex(docs_window.Interrupted, "^the editor's window could not be brought to "
+                                            "the front: the run stopped$"):
+                    pointer.park()
+                self.assertEqual((self.desk.actions, self.desk.marks, self.desk.said), ([], [], []))
+
+    def test_a_click_windows_refuses_holds_nothing_and_names_the_program_alone(self) -> None:
+        for name, settings in (("the press", {"refused": {"left"}}), ("the move", {"move_refused": True})):
+            with self.subTest(name):
+                pointer = self.hidden_front(**settings)
+                with self.assertRaisesRegex(docs_window.Interrupted, "^Windows refused the click on the editor's title "
+                                            "bar while a hidden window of USBLCD.exe held the front: the run "
+                                            "stopped$") as caught:
+                    pointer.park()
+                self.assertIsInstance(caught.exception.__cause__, docs_window.Refused)
+                self.assertNotIsInstance(caught.exception, docs_window.Refused)
+                self.assertEqual(pointer.held, [])
+                before = list(self.desk.actions)
+                pointer.let_go()
+                self.assertEqual(self.desk.actions, before)  # no release: nothing was pressed
+                self.assertNotIn(("left", False), self.desk.actions)
+                self.assertNotIn(("left", True), self.desk.actions)
+                self.assertEqual(self.desk.marks, [("mark", "left"), ("unmark", "left")] if name == "the press" else [])
+
+    def test_an_editor_not_in_front_after_the_click_stops_the_run_without_another(self) -> None:
+        pointer = self.hidden_front(fronted_by_click=False)
+        with self.assertRaisesRegex(docs_window.Interrupted, "^the editor did not come to the front after one click on "
+                                    "its title bar \\(a hidden window of USBLCD.exe held it\\): the run stopped$"):
+            pointer.park()
+        title = FakeDesk.TITLE
+        self.assertEqual(self.desk.actions, [("move", title), ("left", True), ("left", False)])
+        self.assertFalse(pointer.fronted)
+        with self.assertRaisesRegex(docs_window.Interrupted, "did not come to the front"):
+            pointer.park()  # a later step tries once more, never twice in one go
+        self.assertEqual(self.desk.actions.count(("left", True)), 2)
+
+    def test_the_click_keeps_every_guard_of_a_press(self) -> None:
+        cases = (("someone's input", {"foreign": True}, docs_window.Interrupted, "someone used the mouse", []),
+                 ("a button held", {"physical": {"middle"}}, docs_window.Interrupted, "a mouse button is held down",
+                  [("move", FakeDesk.TITLE)]),
+                 ("another window over the title bar", {"under": 4}, docs_window.Interrupted,
+                  "another window lies over the editor", []),
+                 ("the marker", {"unmarkable": True}, docs_window.CaptureError, "cannot be written",
+                  [("move", FakeDesk.TITLE)]),
+                 ("a pointer moved", {"stuck": True}, docs_window.Interrupted, "did not stay where it was put",
+                  [("move", FakeDesk.TITLE)]))
+        for name, settings, error, message, actions in cases:
+            with self.subTest(name):
+                pointer = self.hidden_front(**settings)
+                with self.assertRaisesRegex(error, message):
+                    pointer.park()
+                self.assertEqual((self.desk.actions, pointer.held), (actions, []))
+
+    def test_a_click_the_watch_does_not_see_stops_the_run_and_is_let_go(self) -> None:
+        pointer = self.hidden_front(blind=True)
+        with self.assertRaisesRegex(docs_window.Interrupted, "the input watch did not see the run's own input"):
+            pointer.park()
+        self.assertEqual(pointer.held, ["left"])  # Windows took the press
+        pointer.let_go()
+        self.assertEqual(self.desk.actions[-1], ("left", False))
 
     def test_a_pointer_the_user_moved_stops_every_next_step(self) -> None:
         self.pointer.move(10, 20)
@@ -579,6 +707,10 @@ class FakeDesktop32:
         self.cursor = (0, 0)
         self.front = 3
         self.calls = []
+        self.window_rects = {}
+        self.client_rects = {}
+        self.gone = set()
+        self.closing = set()  # windows gone between the measure of their client area and that of the whole window
 
     def GetSystemMetrics(self, index):  # noqa: N802 (Windows' names, here and below)
         return {76: -1920, 77: 0, 78: 3840, 79: 1080, 23: int(self.swapped)}[index]
@@ -627,16 +759,25 @@ class FakeDesktop32:
 
     def GetWindowThreadProcessId(self, window, process):  # noqa: N802
         if process is not None:
-            process.value = {3: 300, 7: 700, 8: 700}[window]
-        return {3: 40, 7: 41, 8: 41}[window]
+            process.value = {3: 300, 5: 500, 7: 700, 8: 700}[window]
+        return {3: 40, 5: 50, 7: 41, 8: 41}[window]
 
     def GetWindowRect(self, window, rect):  # noqa: N802
-        rect.left, rect.top, rect.right, rect.bottom = 992, self.top, 1108, 258
+        if window in self.gone or window in self.closing:
+            return 0
+        rect.left, rect.top, rect.right, rect.bottom = self.window_rects.get(window, (992, self.top, 1108, 258))
         return 1
 
     def GetClientRect(self, window, rect):  # noqa: N802
-        rect.left, rect.top, rect.right, rect.bottom = 0, 0, 100, 50
+        if window in self.gone:
+            return 0
+        rect.left, rect.top, rect.right, rect.bottom = self.client_rects.get(window, (0, 0, 100, 50))
         return 1
+
+    def MonitorFromRect(self, rect, flags):  # noqa: N802
+        assert flags == 0  # MONITOR_DEFAULTTONULL: no monitor when none holds a part of it
+        left, top, right, bottom = -1920, 0, 1920, 1080  # the two monitors
+        return int(rect.left < right and rect.right > left and rect.top < bottom and rect.bottom > top)
 
     def AttachThreadInput(self, own, other, attach):  # noqa: N802
         self.calls.append(("attach", own, other, attach))
@@ -677,9 +818,11 @@ class FakeDesktop32:
 
 
 class FakeKernel32:
-    """kernel32 as WindowsDesk uses it for the run lock, a named mutex: 'wait' is what WaitForSingleObject answers (0:
-    taken; 0x80: taken, its last holder having ended without letting go; 0x102: another run holds it), and 'no_mutex'
-    makes CreateMutexW fail. 'lock_calls' records the lock's calls in order."""
+    """kernel32 and advapi32 as WindowsDesk uses them. The run lock is a named mutex: 'wait' is what
+    WaitForSingleObject answers (0: taken; 0x80: taken, its last holder having ended without letting go; 0x102: another
+    run holds it), 'no_mutex' makes CreateMutexW fail, and 'lock_calls' records the lock's calls in order. For
+    program_of, process 500 is 'image' (None: Windows will not name it), elevated as 'elevated' says (None: Windows
+    will not say); 'closed' holds the process and token handles closed."""
 
     MUTEX = 61
 
@@ -688,6 +831,11 @@ class FakeKernel32:
         self.wait = 0
         self.no_mutex = False
         self.lock_calls = []
+        self.image = "C:\\Program Files (x86)\\Vendor\\USBLCD.exe"
+        self.elevated = True
+        self.opens = True
+        self.token = True
+        self.closed = []
 
     def GetCurrentThreadId(self):  # noqa: N802 (Windows' names, here and below)
         return 9
@@ -708,20 +856,54 @@ class FakeKernel32:
         return 1
 
     def CloseHandle(self, handle):  # noqa: N802
-        self.lock_calls.append(("close", handle))
+        value = getattr(handle, "value", handle)  # a HANDLE object, as ctypes passes one, or a number
+        if value == self.MUTEX:
+            self.lock_calls.append(("close", value))
+        else:
+            self.closed.append(value)
         return 1
+
+    def OpenProcess(self, access, inherit, process):  # noqa: N802
+        assert (access, inherit) == (0x1000, False)
+        return 5000 + process if self.opens else 0
+
+    def QueryFullProcessImageNameW(self, handle, flags, image, size):  # noqa: N802
+        assert (handle, flags, size.value) == (5500, 0, 32768)
+        if self.image is None:
+            return 0
+        image.value = self.image
+        return 1
+
+    def OpenProcessToken(self, handle, access, token):  # noqa: N802
+        assert (handle, access) == (5500, 0x0008)
+        token.value = 77
+        return int(self.token)
+
+    def GetTokenInformation(self, token, kind, value, size, returned):  # noqa: N802
+        assert (token.value, kind, size) == (77, 20, 4)
+        if self.elevated is None:
+            return 0
+        value.value = int(self.elevated)
+        return 1
+
+
+class Buffer:
+    def __init__(self, size):
+        self.size = size
+        self.value = ""
 
 
 def desktop_api(**options):
     user32 = FakeDesktop32(**options)
     user32.cursor_shown = 1
     deleted = []
+    kernel32 = FakeKernel32(user32)
     return types.SimpleNamespace(
-        user32=user32, kernel32=FakeKernel32(user32),
+        user32=user32, kernel32=kernel32, advapi32=kernel32,
         gdi32=types.SimpleNamespace(DeleteObject=deleted.append, deleted=deleted),
         ctypes=types.SimpleNamespace(byref=lambda value: value, sizeof=lambda value: 40,
-                                     get_last_error=lambda: user32.last_error),
-        wintypes=types.SimpleNamespace(POINT=Point, RECT=Rect, DWORD=Dword), INPUT=FakeInput,
+                                     get_last_error=lambda: user32.last_error, create_unicode_buffer=Buffer),
+        wintypes=types.SimpleNamespace(POINT=Point, RECT=Rect, DWORD=Dword, HANDLE=Dword), INPUT=FakeInput,
         LASTINPUTINFO=lambda: types.SimpleNamespace(cbSize=0, dwTime=0),
         CURSORINFO=lambda: types.SimpleNamespace(cbSize=0, flags=0, hCursor=None, ptScreenPos=Point()),
         ICONINFO=lambda: types.SimpleNamespace(xHotspot=0, yHotspot=0, hbmMask=None, hbmColor=None))
@@ -1226,6 +1408,63 @@ class DesktopTests(unittest.TestCase):
         self.desk_of(api).bring_to_front(7)
         self.assertEqual(api.user32.calls,
                          [("attach", 9, 40, True), ("top", 7), ("front", 7), ("attach", 9, 40, False)])
+
+    def test_a_window_without_a_client_area_or_off_every_monitor_is_unseen(self) -> None:
+        cases = (("an ordinary window", {}, {}, set(), ""),
+                 ("no client area", {5: (0, 0, 0, 0)}, {5: (-100, -100, -100, -100)}, set(), "it has no client area"),
+                 ("no height", {5: (0, 0, 300, 0)}, {}, set(), "it has no client area"),
+                 ("no width", {5: (0, 0, 0, 300)}, {}, set(), "it has no client area"),
+                 ("off every monitor", {}, {5: (-32000, -32000, -31800, -31900)}, set(), "it lies off every monitor"),
+                 ("right of the monitors", {}, {5: (1920, 0, 2100, 200)}, set(), "it lies off every monitor"),
+                 ("a sliver on a monitor", {}, {5: (1919, 0, 2100, 200)}, set(), ""),
+                 ("gone", {}, {}, {5}, "it has no client area"))
+        for name, clients, windows, gone, expected in cases:
+            with self.subTest(name):
+                api = desktop_api()
+                api.user32.client_rects, api.user32.window_rects, api.user32.gone = clients, windows, gone
+                self.assertEqual(self.desk_of(api).unseen(5), expected)
+        api = desktop_api()
+        api.user32.closing = {5}
+        self.assertEqual(self.desk_of(api).unseen(5), "it has no client area")  # gone between the two measures
+
+    def test_a_window_s_program_is_named_by_its_file_alone_with_its_elevation(self) -> None:
+        for name, settings, expected in (
+                ("elevated", {}, ("USBLCD.exe", True)), ("not elevated", {"elevated": False}, ("USBLCD.exe", False)),
+                ("elevation unknown", {"elevated": None}, ("USBLCD.exe", None)),
+                ("no token", {"token": False}, ("USBLCD.exe", None)),
+                ("no name", {"image": None}, ("an unnamed program", True)),
+                ("an empty name", {"image": ""}, ("an unnamed program", True)),
+                ("a forward-slash path", {"image": "D:/tools/tray.exe"}, ("tray.exe", True)),
+                ("not opened", {"opens": False}, ("an unnamed program", None))):
+            with self.subTest(name):
+                api = desktop_api()
+                for key, value in settings.items():
+                    setattr(api.kernel32, key, value)
+                self.assertEqual(self.desk_of(api).program_of(5), expected)
+                closed = [] if not api.kernel32.opens else [5500] if not api.kernel32.token else [77, 5500]
+                self.assertEqual(api.kernel32.closed, closed)
+
+    def test_the_run_s_log_lines_are_printed_at_once(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.desk_of(desktop_api()).say("a line")
+        self.assertEqual(output.getvalue(), "docs_screenshots: a line\n")
+
+    def test_the_editor_reaching_the_front_is_waited_for(self) -> None:
+        api = desktop_api()
+        fronts = [5, 5, 7]
+        api.user32.GetForegroundWindow = lambda: fronts.pop(0) if len(fronts) > 1 else fronts[0]
+        with unittest.mock.patch.object(docs_window, "FRONT_INTERVAL_SECONDS", 0.001):
+            self.assertTrue(self.desk_of(api).reaches_front(7))
+        api.user32.GetForegroundWindow = lambda: 5
+        with unittest.mock.patch.object(docs_window, "FRONT_SECONDS", 0.01), \
+                unittest.mock.patch.object(docs_window, "FRONT_INTERVAL_SECONDS", 0.001):
+            self.assertFalse(self.desk_of(api).reaches_front(7))
+
+    def test_a_refused_input_is_told_apart_from_other_stops(self) -> None:
+        with self.assertRaises(docs_window.Refused):
+            self.desk_of(desktop_api(sent=0)).press("left", (300, 40))
+        with self.assertRaises(docs_window.Refused):
+            self.desk_of(desktop_api(sent=0)).move((300, 40))
 
     def test_the_window_under_a_point_is_its_top_level_window(self) -> None:
         api = desktop_api()

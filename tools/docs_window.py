@@ -17,6 +17,7 @@ import contextlib
 import dataclasses
 import functools
 import json
+import ntpath
 import os
 import pathlib
 import re
@@ -83,6 +84,11 @@ class CaptureError(Exception):
 class Interrupted(CaptureError):
     """Someone else used the mouse or keyboard, took the pointer back, or brought another window between it and the
     editor: the run stops at once."""
+
+
+class Refused(Interrupted):
+    """Windows did not insert all of a SendInput call's input (another desktop has the input, or a program running as
+    administrator is in front): what it did not insert never went, a press last in the call included."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -353,12 +359,16 @@ class Pointer:
         self.moved = True
 
     def press(self, button: str) -> None:
+        """Presses 'button' where the pointer is, once a move put it onto the editor (press_here)."""
+        if not self.moved:
+            raise CaptureError("a press before the pointer was moved onto the editor")
+        self.press_here(button)
+
+    def press_here(self, button: str) -> None:
         """Presses 'button' where the pointer is. The marker names it first, so that nothing slow (a file write an
         antivirus may scan) lies between the last check and the press. A press refused before it went (the guard,
         someone's input, a stopped run, the marker or Windows refusing it) holds nothing and drops its marker: let_go
         never releases a button the run did not press, which may be the user's own."""
-        if not self.moved:
-            raise CaptureError("a press before the pointer was moved onto the editor")
         self.desk.mark_press(button)
         pressed = False
         try:
@@ -401,14 +411,41 @@ class Pointer:
         self.guard.leave()
 
     def front(self) -> None:
-        """Checks the guard, then brings the editor to the front once a page; Interrupted when it does not come."""
+        """Checks the guard, then brings the editor to the front once a page; when a window nobody can see keeps the
+        front, one click on the editor's title bar (front_by_click). Interrupted when the editor does not come."""
         self.check()
         if self.fronted:
             return
         self.desk.bring_to_front(self.window)
         if self.desk.foreground() != self.window:
-            raise Interrupted("the editor's window could not be brought to the front: the run stopped")
+            self.front_by_click()
         self.fronted = True
+
+    def front_by_click(self) -> None:
+        """Windows will not hand the front over from a program running as administrator to a run that does not, and a
+        hidden window of such a program may get the front when the window before closes. When the window in front is
+        one nobody can see (WindowsDesk.unseen) and not the editor's process's, the run clicks the editor's title bar
+        once, as the user would, under every guard of a press, and the editor must then come to the front. Any other
+        window in front is someone's: Interrupted, as is a click Windows refuses (nothing is then held, so no release
+        follows) and an editor still not in front after it. Never more than this one click: the run does not retry."""
+        front = self.desk.foreground()
+        why = self.desk.unseen(front) if front and not self.desk.same_process(front, self.window) else ""
+        if not why:
+            raise Interrupted("the editor's window could not be brought to the front: the run stopped")
+        name, elevated = self.desk.program_of(front)
+        state = {True: "running elevated", False: "not elevated", None: "elevation unknown"}[elevated]
+        self.desk.say(f"a window of {name} that nobody can see ({why}; {state}) holds the front: one click on the "
+                      "editor's title bar brings the editor there")
+        try:
+            self.put(self.desk.title_point(self.window))
+            self.press_here("left")
+            self.release("left")
+        except Refused as error:
+            raise Interrupted(f"Windows refused the click on the editor's title bar while a hidden window of {name} "
+                              "held the front: the run stopped") from error
+        if not self.desk.reaches_front(self.window):
+            raise Interrupted(f"the editor did not come to the front after one click on its title bar (a hidden "
+                              f"window of {name} held it): the run stopped")
 
     def put(self, point: tuple[int, int]) -> None:
         if self.desk.window_at(point) != self.window:
@@ -575,9 +612,63 @@ class WindowsDesk:
         finally:
             if joined:
                 user32.AttachThreadInput(own, other, False)
+        self.reaches_front(window)
+
+    def reaches_front(self, window: int) -> bool:
+        """Whether 'window' is in front within FRONT_SECONDS."""
         deadline = time.monotonic() + FRONT_SECONDS
-        while self.foreground() != window and time.monotonic() < deadline:
+        while self.foreground() != window:
+            if time.monotonic() >= deadline:
+                return False
             time.sleep(FRONT_INTERVAL_SECONDS)
+        return True
+
+    def unseen(self, window: int) -> str:
+        """Why nobody can see 'window': it has no client area, or no part of it lies on a monitor; empty when someone
+        may see it."""
+        MONITOR_DEFAULTTONULL = 0
+        rect = self.api.wintypes.RECT()
+        if not self.api.user32.GetClientRect(window, self.api.ctypes.byref(rect)) \
+                or rect.right - rect.left <= 0 or rect.bottom - rect.top <= 0:
+            return "it has no client area"
+        if not self.api.user32.GetWindowRect(window, self.api.ctypes.byref(rect)):
+            return "it has no client area"  # gone since
+        if not self.api.user32.MonitorFromRect(self.api.ctypes.byref(rect), MONITOR_DEFAULTTONULL):
+            return "it lies off every monitor"
+        return ""
+
+    def program_of(self, window: int) -> tuple[str, bool | None]:
+        """The file name of the program whose process owns 'window' (its image name alone, never its folder), and
+        whether it runs elevated (None when Windows does not say)."""
+        PROCESS_QUERY_LIMITED_INFORMATION, TOKEN_QUERY, TOKEN_ELEVATION = 0x1000, 0x0008, 20
+        api = self.api
+        process = api.wintypes.DWORD()
+        api.user32.GetWindowThreadProcessId(window, api.ctypes.byref(process))
+        handle = api.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process.value)
+        if not handle:
+            return "an unnamed program", None
+        try:
+            image = api.ctypes.create_unicode_buffer(32768)
+            size = api.wintypes.DWORD(32768)
+            named = api.kernel32.QueryFullProcessImageNameW(handle, 0, image, api.ctypes.byref(size))
+            name = ntpath.basename(image.value) if named and image.value else "an unnamed program"
+            token = api.wintypes.HANDLE()
+            if not api.advapi32.OpenProcessToken(handle, TOKEN_QUERY, api.ctypes.byref(token)):
+                return name, None
+            try:
+                value, returned = api.wintypes.DWORD(), api.wintypes.DWORD()
+                if not api.advapi32.GetTokenInformation(token, TOKEN_ELEVATION, api.ctypes.byref(value), 4,
+                                                        api.ctypes.byref(returned)):
+                    return name, None
+                return name, bool(value.value)
+            finally:
+                api.kernel32.CloseHandle(token)
+        finally:
+            api.kernel32.CloseHandle(handle)
+
+    def say(self, line: str) -> None:
+        """A line for the run's log, printed at once."""
+        print(f"docs_screenshots: {line}", flush=True)
 
     def settled_foreground(self) -> int:
         """The window in front once Windows chose one after a window closed (it may hold none for a moment)."""
@@ -850,8 +941,8 @@ class WindowsDesk:
         # Windows refuses input while another desktop has it (the sign-in screen, an elevation prompt) or the window
         # in front runs elevated: the user's, so the run stops.
         if self.api.user32.SendInput(len(inputs), entries, self.api.ctypes.sizeof(self.api.INPUT)) != len(inputs):
-            raise Interrupted(f"Windows refused the pointer input (error {self.api.ctypes.get_last_error()}): the run "
-                              "stopped")
+            raise Refused(f"Windows refused the pointer input (error {self.api.ctypes.get_last_error()}): the run "
+                          "stopped")
 
     def confirm(self, seen: int) -> None:
         """Interrupted unless the watch counts more of the run's own input than 'seen' within WATCH_SECONDS: a watch
@@ -949,9 +1040,11 @@ def win32():
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     api.user32 = user32
     api.gdi32 = gdi32
     api.kernel32 = kernel32
+    api.advapi32 = advapi32
 
     class MONITORINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
@@ -1009,6 +1102,13 @@ def win32():
     declare(user32.GetClientRect, [HWND, ctypes.POINTER(wintypes.RECT)], BOOL)
     declare(user32.SetWindowPos, [HWND, HWND, INT, INT, INT, INT, UINT], BOOL)
     declare(user32.MonitorFromPoint, [wintypes.POINT, wintypes.DWORD], wintypes.HMONITOR)
+    declare(user32.MonitorFromRect, [ctypes.POINTER(wintypes.RECT), wintypes.DWORD], wintypes.HMONITOR)
+    declare(kernel32.OpenProcess, [wintypes.DWORD, BOOL, wintypes.DWORD], wintypes.HANDLE)
+    declare(kernel32.QueryFullProcessImageNameW,
+            [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)], BOOL)
+    declare(advapi32.OpenProcessToken, [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)], BOOL)
+    declare(advapi32.GetTokenInformation,
+            [wintypes.HANDLE, INT, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)], BOOL)
     declare(user32.GetMonitorInfoW, [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)], BOOL)
     declare(user32.GetDC, [HWND], HDC)
     declare(user32.ReleaseDC, [HWND, HDC], INT)

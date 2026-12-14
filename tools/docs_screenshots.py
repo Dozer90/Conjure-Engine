@@ -49,7 +49,9 @@ longer text the value must be text or a number. Values are used as written, and 
 What the protocol cannot do (open a menu, hover, drag, type in a field) is input. The editor (GLFW) takes the pointer
 from the real one only, so {"click": [x, y]} ("button": "right" for a context menu), {"move": [x, y]} (hover) and
 {"drag": [[x, y], [x, y]]} ("button" too) move and press the REAL pointer, in window pixels: the editor's window comes
-to the front first, and nobody may touch the mouse or keyboard while a run goes. From its start the run watches both,
+to the front first (when a window nobody can see keeps the front, such as a hidden one of a program running as
+administrator, from which Windows will not hand it over, one click on the editor's title bar brings it, under every
+guard of a press), and nobody may touch the mouse or keyboard while a run goes. From its start the run watches both,
 and it stops at its next step, releasing any button and ending the editor, once anyone else uses them (a person, or
 another program's keys, clicks or wheel), the pointer is not where the run left it, another window comes to the front
 or over the editor where the pointer goes, or a mouse button is down before a press (docs_window.Guard and Pointer,
