@@ -197,7 +197,7 @@ TEST_SUITE("renderer/render_settings") {
     TEST_CASE("post_process_settings - defaults are automatic exposure, bloom and the fitted ACES") {
         const post_process_settings settings = {};
         CHECK(settings.exposure == exposure_mode::AUTOMATIC);
-        CHECK(settings.manualEv100 == doctest::Approx(12.0f));
+        CHECK(settings.manualEv100 == doctest::Approx(0.0f));     // the EV 0 content scale (#264)
         CHECK(settings.exposureCompensation == doctest::Approx(0.0f));
         CHECK(settings.adaptationSpeedUp == doctest::Approx(3.0f));
         CHECK(settings.adaptationSpeedDown == doctest::Approx(1.0f));

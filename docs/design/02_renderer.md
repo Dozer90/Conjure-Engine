@@ -478,6 +478,13 @@ are pure functions in `tonemap.hlsli` restricted to `float`, `float3`, `float3x3
 `pow`, `exp2`, `log2`, `max`, `min`, `dot`, `mul`, `lerp`; `tests/renderer/hlsl_shim.h` maps those to
 glm so the same file compiles natively.
 
+**Content scale and the manual default (#264).** Lights are lux (directional) and candela (point, spot) by name,
+but every scene the engine makes is lit at an EV 0 scale: the default light is 10 lux, the golden scenes' Suns are
+3.0 at an explicit manual EV100 of 0, and feature_test's Sun is 3.0. `post_process_settings::manualEv100` defaults
+to 0 to match, so a MANUAL camera or settings override that leaves it alone shows such a scene as authored (at the
+old default of 12 it drew black). A physically scaled scene, such as a sun of about 100000 lux, uses AUTOMATIC
+exposure or a manual EV100 of about 12; at the default it blows out to white.
+
 ### 3.9 Sprites (`sprite_batcher`, pure CPU, public for tests)
 Sorts by `(space, layer, order, texture)`, emits 4 vertices + 6 indices per sprite into a CPU array
 uploaded with one `writeBuffer`, and yields `sprite_run { space, texture, firstIndex, indexCount }`;

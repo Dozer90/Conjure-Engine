@@ -4880,7 +4880,7 @@
             " Default { get; }"
           ],
           "doc": {
-            "summary": "The engine's defaults: automatic exposure between EV100 -10 and 16 (manual 12), no compensation, adaptation\n3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4."
+            "summary": "The engine's defaults: automatic exposure between EV100 -10 and 16 (manual 0, the EV 0 scale every scene the\nengine makes is lit at: a physically scaled scene, a ~100000 lux sun, sets about 12), no compensation,\nadaptation 3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4."
           }
         }
       ]

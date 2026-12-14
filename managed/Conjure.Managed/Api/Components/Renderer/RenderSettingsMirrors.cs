@@ -79,12 +79,13 @@ public struct PostProcessSettings
     public NativeBool BloomEnabled;
 
     /// <summary>
-    /// The engine's defaults: automatic exposure between EV100 -10 and 16 (manual 12), no compensation, adaptation
-    /// 3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4.
+    /// The engine's defaults: automatic exposure between EV100 -10 and 16 (manual 0, the EV 0 scale every scene the
+    /// engine makes is lit at: a physically scaled scene, a ~100000 lux sun, sets about 12), no compensation,
+    /// adaptation 3 per second up and 1 down, bloom on at 0.04, ACES fitted, the default AgX look, white point 4.
     /// </summary>
     public static PostProcessSettings Default => new PostProcessSettings
     {
-        ManualEv100 = 12.0f,
+        ManualEv100 = 0.0f,
         ExposureCompensation = 0.0f,
         AdaptationSpeedUp = 3.0f,
         AdaptationSpeedDown = 1.0f,

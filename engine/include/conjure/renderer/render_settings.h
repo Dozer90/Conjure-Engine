@@ -110,7 +110,10 @@ namespace conjure::renderer {
     /// HDR chain settings: exposure, bloom and the tonemap operator (R11). 36 bytes.
     /// </summary>
     struct post_process_settings {
-        f32 manualEv100 = 12.0f;                        // EV100 of the scene, MANUAL only    [-16, 24]
+        // The default matches the engine's content scale (02_renderer.md 3.8, #264): every scene the engine makes is
+        // lit at an EV 0 scale (default light 10 lux, Suns of about 3), so MANUAL exposure shows it as authored; a
+        // physically scaled scene (a ~100000 lux sun) uses AUTOMATIC exposure or sets an EV100 of about 12.
+        f32 manualEv100 = 0.0f;                         // EV100 of the scene, MANUAL only    [-16, 24]
         f32 exposureCompensation = 0.0f;                // EV added in both modes             [-10, 10]
         f32 adaptationSpeedUp = 3.0f;                   // per second, brightening            [0, 100]
         f32 adaptationSpeedDown = 1.0f;                 // per second, darkening              [0, 100]
