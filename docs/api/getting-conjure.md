@@ -1,0 +1,203 @@
+[Create with Conjure](index.md)
+
+# Getting Conjure
+<!-- doc-template:chapter -->
+
+<!-- doc-content:purpose:start -->
+This page gets the Conjure editor onto your computer. It covers which file to download, installing it on Windows or
+unpacking it on Linux, the .NET 10 SDK that your C# scripts need, and starting the editor for the first time. It ends
+with updating, uninstalling, and what to do when an export says the editor is missing a file. You need no build tools
+and no source code.
+<!-- doc-content:purpose:end -->
+
+<!-- doc-content:body:start -->
+## Downloading Conjure
+
+Conjure is downloaded from the [Releases page](https://github.com/Dozer90/Conjure-Engine/releases) of its GitHub
+repository. Every release is named after its version, for example **Conjure 0.1.0-preview.1**. Open the newest one and
+download the file for your computer from its **Assets** list:
+
+| Your computer | Download | What it is |
+|---|---|---|
+| Windows, 64-bit | `Conjure-<version>-windows-x64-setup.exe` | The installer. It installs Conjure for you only or for everyone on the computer, adds Conjure to the Start menu and offers the .NET 10 SDK. Most people want this one. |
+| Windows, 64-bit | `Conjure-<version>-windows-x64.zip` | The same editor in a folder that runs from wherever you unpack it. Nothing is installed. |
+| Linux, 64-bit | `Conjure-<version>-linux-x64.tar.gz` | The editor in a folder that runs from wherever you unpack it, for Ubuntu 26.04 and newer. |
+
+You can leave the other files in the list:
+
+- **The `.sha256` files.** Each download has one beside it, holding its checksum.
+  [Checking a download](#checking-a-download) shows how to use it.
+- **The `-symbols.zip` file.** It holds the Windows editor's debug symbols, which help a developer read a crash report.
+  The editor does not need it.
+
+> [!NOTE]
+> A version with a label such as `preview.1` is a preview: an early build of the editor that is still changing. Its
+> projects may need small changes to open in a later version.
+
+### Checking a download
+
+The checksum file proves that the download arrived whole and unchanged. The check takes a few seconds.
+
+**On Windows**, open PowerShell in the folder of the download and run:
+
+```powershell
+Get-FileHash .\Conjure-0.1.0-preview.1-windows-x64-setup.exe
+```
+
+Then open the matching `.sha256` file in Notepad. Its first word must be the same as the **Hash** that PowerShell
+printed. Capital and small letters count as the same.
+
+**On Linux**, keep the `.sha256` file in the same folder as the download and run:
+
+```bash
+sha256sum -c Conjure-0.1.0-preview.1-linux-x64.tar.gz.sha256
+```
+
+It prints `OK` after the file name when the download is good.
+
+## Installing on Windows
+
+### With the installer
+
+1. Run `Conjure-<version>-windows-x64-setup.exe`.
+
+   If Windows shows **Windows protected your PC**, read [Windows SmartScreen](#windows-smartscreen) first.
+2. The installer opens on its welcome page. Select **Next**.
+3. On **Choose who can use Conjure**, pick one:
+
+   | Choice | Where Conjure goes | Administrator rights |
+   |---|---|---|
+   | **Only for me** | Your own AppData folder, `%LOCALAPPDATA%\Programs\Conjure`. Other accounts on the computer do not see it. | Not needed. |
+   | **For everyone on this computer** | `Program Files\Conjure`, for every account. | Windows asks for them when you continue. If you decline, the installer says so and stays on this page, so you can pick **Only for me** instead. |
+
+4. Choose the folder, or keep the one the installer suggests, and select **Install**.
+5. When the files are in place, the installer looks for the .NET 10 SDK. If it is missing, the installer offers to
+   install it for you. [The .NET 10 SDK](#the-net-10-sdk) explains the choice.
+6. On the last page, leave **Start Conjure** ticked to open the editor straight away, and select **Finish**.
+
+The installer adds **Conjure** to the Start menu, and Conjure appears under **Settings > Apps > Installed apps**.
+
+### From the zip
+
+1. Unpack `Conjure-<version>-windows-x64.zip` into any folder you can write to. It holds one folder, named like the
+   download.
+2. Run `conjure_editor.exe` in that folder.
+
+Keep the folder whole. The editor uses the folders that sit beside it: `fonts`, `shaders`, `managed` (what your C#
+scripts are built against) and `player` (the game player that every export copies). Move the folder as a whole, or
+not at all.
+
+The zip installs nothing, so it does not install the .NET 10 SDK either. Install that yourself if you are going to
+write scripts ([The .NET 10 SDK](#the-net-10-sdk)).
+
+### Windows SmartScreen
+
+The preview downloads are not signed yet. Windows does not know who made them, so the first time you start the
+installer, or `conjure_editor.exe` from the zip, SmartScreen may stop it with **Windows protected your PC**.
+
+1. Select **More info**.
+2. Check that the app is the file you downloaded from the Releases page.
+3. Select **Run anyway**.
+
+> [!IMPORTANT]
+> Only run a Conjure download that came from the Releases page and whose checksum matches
+> ([Checking a download](#checking-a-download)). An unsigned file from anywhere else could be anything.
+
+## Installing on Linux
+
+1. Unpack the download into any folder you can write to:
+
+   ```bash
+   tar -xzf Conjure-0.1.0-preview.1-linux-x64.tar.gz
+   ```
+
+2. Start the editor from the folder it made:
+
+   ```bash
+   cd Conjure-0.1.0-preview.1-linux-x64
+   ./conjure_editor
+   ```
+
+As on Windows, keep the folder whole: the editor needs the `fonts`, `shaders`, `managed` and `player` folders beside
+it. The editor draws with Vulkan 1.3, so your graphics driver must support it
+([What you need](start-here.md#what-you-need)).
+
+The download installs nothing, so the .NET 10 SDK comes from your distribution or from Microsoft
+([The .NET 10 SDK](#the-net-10-sdk)).
+
+## The .NET 10 SDK
+
+Conjure builds your C# scripts with the .NET 10 SDK, which comes from Microsoft. The editor itself starts and works
+without it: you can make scenes, import assets and play them. You need the SDK once you write your first script.
+
+- **The Windows installer** looks for it after installing Conjure. When it is missing, it asks whether to install it
+  now. It is about a 200 MB download, and Windows may ask for administrator rights. **Yes** installs it with `winget`,
+  Windows' own package manager. If that does not work, the installer offers to open Microsoft's download page, so you
+  can install it yourself. **No** leaves it for later.
+- **The zip and the Linux download** do not install it. Get it from Microsoft's .NET download page, or on Linux from
+  your distribution's packages.
+
+[Your first C# script](first-csharp-script.md) shows how to install the SDK and check that the editor found it.
+
+## Your first start
+
+The editor opens on its start screen, with the version at the top. [Start here](start-here.md) takes you from there
+to your first project.
+
+Your preferences, themes and fonts are kept in your user configuration folder, and each project keeps its own panel
+layout. Neither is in the folder you installed Conjure into, so both stay when you update or uninstall the editor.
+[What follows you and what follows the project](make-it-yours.md#what-follows-you-and-what-follows-the-project) has
+the details.
+
+## Updating
+
+**Installed with the installer:** download the new installer and run it. Pick the same choice as before (**Only for
+me** or **For everyone on this computer**). The installer removes the earlier version first, then installs the new
+one. If you pick the other choice, you end up with two copies of Conjure, one of each kind.
+
+**From the zip or the Linux download:** unpack the new version into a new folder and start it from there. When you
+no longer need the old folder, delete it.
+
+Either way, your projects stay where they are. Open them from the new editor's start screen.
+
+## Uninstalling
+
+**Installed with the installer:** open **Settings > Apps > Installed apps**, find **Conjure**, and select
+**Uninstall**. You can also run `Uninstall.exe` in the folder Conjure was installed into. Removing an install that is
+for everyone asks for administrator rights.
+
+**From the zip or the Linux download:** delete the folder.
+
+Uninstalling never touches your projects, which live in their own folders.
+
+## Exporting your game
+
+The downloaded editor carries the player that runs your exported game: its `player` folder. **File > Export...**
+copies it into the game for you, so an export needs nothing but the output folder.
+
+If the export fails with a message that says *the editor's player folder* has no file that it names, part of your
+Conjure install is missing. It may have been deleted, or a security program may have removed it. Reinstall Conjure
+with the installer, or unpack the zip or the Linux download again, then export again.
+
+## Installing from the command line
+
+The Windows installer also runs without its pages, for example in a script that sets up many computers:
+
+| Option | What it does |
+|---|---|
+| `/S` | Installs silently, with no pages and no questions. Without `/AllUsers` it installs for the current account only, and it never installs the .NET 10 SDK. |
+| `/CurrentUser` | Installs for the current account only. |
+| `/AllUsers` | Installs for everyone on the computer. It needs administrator rights. |
+| `/D=<folder>` | Installs into this folder. It must come last, and the folder is written without quotes, even with spaces in it. |
+
+```powershell
+.\Conjure-0.1.0-preview.1-windows-x64-setup.exe /S /AllUsers /D=C:\Tools\Conjure
+```
+
+`Uninstall.exe` takes `/S` too, and `/AllUsers` for an install that is for everyone.
+
+## Building Conjure from its source
+
+If you would rather build the editor yourself, or you want to change the engine,
+[Setup and First Run](../handbook/getting-started/setup-and-first-run.md) in Learn the Source shows how.
+<!-- doc-content:body:end -->

@@ -37,7 +37,9 @@ The root `CMakeLists.txt` (CMake 3.28+) runs in this order:
    `editor`, `runtime`, `samples`, and `tests` (after `enable_testing()`), each behind its option. `samples` comes
    before `tests` because the tests look for the samples' targets with `if(TARGET ...)`, which cannot see a target
    declared later.
-8. `conjure_print_configuration_summary()` prints the resulting matrix.
+8. `include(ConjurePackaging)` adds the install rules and packages of the downloadable editor once every target exists
+   ([Packaging and Releases](packaging-and-releases.md)), then `conjure_print_configuration_summary()` prints the
+   resulting matrix.
 
 `engine/CMakeLists.txt` walks `CONJURE_ENGINE_MODULES` in dependency order and adds every module directory, as do
 `engine/src/core/CMakeLists.txt` for `CONJURE_CORE_AREAS`, `tests/CMakeLists.txt` for `CONJURE_TEST_MODULES` and
@@ -457,7 +459,8 @@ To bump a pin, take the commit the new tag points to, put it in the URL, the tag
 writing `${PROJECT_BINARY_DIR}/generated/include/conjure/core/build_info.h`. The directory is a public include directory
 of every module and of the `conjure::core` umbrella, so the header is included as `conjure/core/build_info.h`. It
 defines the macros `CONJURE_VERSION_MAJOR`, `CONJURE_VERSION_MINOR`, `CONJURE_VERSION_PATCH`, `CONJURE_VERSION_STRING`,
-`CONJURE_ENGINE_NAME` and the constants in `namespace conjure::core::build_info`:
+`CONJURE_VERSION_LABEL`, `CONJURE_RELEASE_VERSION_STRING` (both from the option `CONJURE_VERSION_LABEL`,
+[Build options](#7-build-options)), `CONJURE_ENGINE_NAME` and the constants in `namespace conjure::core::build_info`:
 
 ```cpp
 #include "conjure/core/build_info.h"
@@ -527,7 +530,7 @@ commands they start the same two variables (`engine/src/engine/dotnet_sdk.cpp`, 
 
 - [Setup and First Run](../getting-started/setup-and-first-run.md), [Repository Tour](../getting-started/repository-tour.md), [Testing and Benchmarks](testing-and-benchmarks.md),
   [Modules module](../engine/modules.md) 7 (umbrella library, exports), [RHI module](../engine/rhi.md) 5 (shader pipeline),
-  [Creating a module](../extensions/creating-a-module.md)
+  [Creating a module](../extensions/creating-a-module.md), [Packaging and Releases](packaging-and-releases.md)
 
 <a id="3-presets"></a>
 
@@ -663,6 +666,8 @@ Options are declared in the root `CMakeLists.txt` (`CONJURE_ENABLE_TSAN` in `cma
 | `CONJURE_TEST_GOLDEN_IMAGES` | OFF | enables the golden-image test configuration |
 | `CONJURE_PRECOMPILED_HEADERS` | OFF | precompiles, privately, the standard headers of `CONJURE_PRECOMPILED_HEADER_LIST` (in `cmake/ConjureModule.cmake`) for each engine library, and those plus `conjure/testing/doctest.h` for each test program; the header self-check never uses one ([Faster local builds](#faster-local-builds)) |
 | `CONJURE_UNITY_BUILD` | OFF | compiles each engine library as batched unity translation units; the nightly `unity-build-windows` job keeps the Windows batches clean, and on Linux and macOS the configure warns while it is ON ([Faster local builds](#faster-local-builds)) |
+| `CONJURE_TRIM_BUILD_PATHS` | OFF | for a tree whose binaries ship, which `tools/package_editor.py` configures ([Packaging builds](#packaging-builds)): removes the source and build directories from what the binaries and shaders of every configuration embed, as Distribution always does. `__FILE__` and `std::source_location` lose those roots (`/d1trimfile` on MSVC, `-fmacro-prefix-map` on GCC and Clang, which map macros only, so debug information keeps its absolute paths); each MSVC binary names its `.pdb` by file name alone (`/PDBALTPATH:%_PDB%`); shaders compile as in Distribution, without debug information; and the editor is not told where the engine source's `Conjure.Bootstrap` project lies. The roots are the top-level and Conjure's own source and build directories, and the dependency sources outside them: a `FETCHCONTENT_BASE_DIR` moved out of the build tree and every absolute `FETCHCONTENT_SOURCE_DIR_<NAME>`, on a Windows host one given with backslashes too. Log records, assert messages and test failures then name relative paths and stop being clickable in an IDE, and the editor tests that publish managed code from the engine source are not compiled |
+| `CONJURE_VERSION_LABEL` | empty | the pre-release label of a released build: letters, digits and dots only (`preview.1`, `rc.2`); anything else stops the configure. `build_info.h` defines it as `CONJURE_VERSION_LABEL`, and `CONJURE_RELEASE_VERSION_STRING` as the version with it (`0.1.0-preview.1`, or the bare version while the label is empty). `engine_release_version_string()` (`conjure/engine/engine_version.h`) returns that string, which the editor's About box and start screen and the protocol's `engineVersion` show, and the packages are named after it (`Conjure-0.1.0-preview.1-windows-x64.zip`, [Packaging and Releases](packaging-and-releases.md#packages)). `CONJURE_VERSION_STRING`, `engine_version_string()`, `project.json` and the module manifests keep the bare version, by which versions are compared |
 
 ### Faster local builds
 
@@ -714,6 +719,34 @@ source out of a unity batch. A future module target turns the scan back on for i
 with `lld-link`; no preset sets it. It relinked everything 22% to 25% faster; the effect on a one-`.cpp` change was
 inconclusive, and Debug and Distribution builds are not measured yet. Set `CMAKE_LINKER_TYPE`, not `CMAKE_LINKER`: a
 `-DCMAKE_LINKER=` on an already configured tree is ignored.
+
+## Packaging builds
+
+`tools/package_editor.py` builds the downloadable editor in trees of its own, `build/package-<preset>`:
+`build/package-windows-msvc-dist` and `build/package-windows-msvc-dev` on Windows, `build/package-linux-gcc-dist`
+and `build/package-linux-gcc-dev` on Linux. Their first run fetches every pinned dependency, and later runs reuse
+them. [Packaging and Releases](packaging-and-releases.md) documents the script, the packages and their checks.
+
+A packaging run leaves `CONJURE_TRIM_BUILD_PATHS=ON`, the version label and `CONJURE_PACKAGE_PLAYER_BUILD_DIR` in its
+Development tree's cache, and with them an editor that does not know the engine source's `Conjure.Bootstrap` project.
+The script therefore refuses a `--dev-build-dir` that is the everyday `build/<dev preset>` tree. `--use-everyday-tree`
+lets it through, and the script then prints the command that turns the tree back, at the end of the run and also
+when a step failed. For the everyday Windows tree it is the following, printed on one line with the tree's full path:
+
+```bash
+python tools/build.py --preset windows-msvc-dev --build-dir "build/windows-msvc-dev" --configure-only -- \
+    -DCONJURE_TRIM_BUILD_PATHS=OFF -DCONJURE_VERSION_LABEL= -DCONJURE_PACKAGE_PLAYER_BUILD_DIR=
+```
+
+`--skip-build` changes no cache, so the script neither refuses the everyday tree with it nor prints the command.
+
+> [!IMPORTANT]
+> A tree configured with `CONJURE_TRIM_BUILD_PATHS` is one whose editor ships, so with `CONJURE_WITH_SCRIPTING` on it
+> needs the managed SDK, or its configure stops with a `FATAL_ERROR`: the installed editor could neither run nor
+> export scripts without it. The configure stops when the target `conjure_managed_sdk_export` does not exist (as with
+> `CONJURE_BUILD_MANAGED` off) or names no `CONJURE_MANAGED_OUTPUT_DIR`. Any other single-config tree only says so in a
+> `STATUS` line, so a contributor without a .NET SDK still configures. The CTest entry `build.package_managed_rule`
+> holds the rule.
 
 <a id="contents"></a>
 <!-- doc-content:body:end -->

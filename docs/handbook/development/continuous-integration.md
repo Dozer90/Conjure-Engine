@@ -6,8 +6,10 @@
 <!-- doc-content:purpose:start -->
 `.github/workflows/ci.yml` builds and tests every push to `main` and every pull request on Windows and Linux
 with the same presets developers use locally, plus one `style-and-headers` job;
-`.github/workflows/nightly.yml` runs the expensive and noisy checks once a night. This chapter lists the runners,
-both matrices, what each job proves, the sanitizer settings, and how to reproduce a red leg on your machine.
+`.github/workflows/nightly.yml` runs the expensive and noisy checks once a night; and
+`.github/workflows/release.yml` builds the downloadable editor into a draft release. This chapter lists the runners,
+both matrices, what each job proves, the sanitizer settings, how to reproduce a red leg on your machine, and how the
+release workflow drafts a release.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -27,9 +29,9 @@ both matrices, what each job proves, the sanitizer settings, and how to reproduc
 - `CONJURE_TEST_ALLOWED_SKIPS: golden` at workflow level: the only label a pull request may skip wholesale; the
   case-name tags a leg may skip (`skip-tags` in the matrix) are `window`, `downloaded` and `audio_device` on
   every leg plus `gpu` on the Linux legs (section 3, "Check skips").
-- `DOTNET_CLI_TELEMETRY_OPTOUT: "1"` and `DOTNET_NOLOGO: "1"` at workflow level (nightly too): every dotnet command
-  of every step (`dotnet format`, the `actions/setup-dotnet` step, the dotnet commands the tests start) sends no
-  .NET CLI usage data and prints no first-run banner. The build sets the same two variables on its own dotnet
+- `DOTNET_CLI_TELEMETRY_OPTOUT: "1"` and `DOTNET_NOLOGO: "1"` at workflow level (nightly and release too): every
+  dotnet command of every step (`dotnet format`, the `actions/setup-dotnet` step, the dotnet commands the tests start)
+  sends no .NET CLI usage data and prints no first-run banner. The build sets the same two variables on its own dotnet
   commands ([The .NET SDK](building-and-configuration.md#the-net-sdk)), and
   [`check_dotnet_telemetry.py`](#repository-checks) fails `style-and-headers` when a workflow that runs dotnet
   lacks them.
@@ -39,12 +41,14 @@ Every job runs on one of two self-hosted runners that share one PC; no job uses 
 
 | Runner | Labels | Runs | Notes |
 |---|---|---|---|
-| Windows | `self-hosted`, `Windows`, `X64` | `build-test`, `style-and-headers`, the Windows nightly jobs | Steps use PowerShell or `cmd`, never `bash`: on this runner `bash` starts WSL. |
-| Linux | `self-hosted`, `Linux`, `X64` | `build-test-linux`, the Linux nightly jobs | Ubuntu 26.04 under WSL with 15 GB of memory; every step uses `bash`. Its user has no `sudo`, so no step installs a package: the compilers, CMake, Ninja, git-lfs and the libraries are installed on the machine. Builds and tests run 12 jobs wide (`CMAKE_BUILD_PARALLEL_LEVEL: 12`, `ctest -j 12`), which fits that memory. |
+| Windows | `self-hosted`, `Windows`, `X64` | `build-test`, `style-and-headers`, the Windows nightly jobs, and `preflight`, `package-windows` and `draft-release` of the release workflow | Steps use PowerShell or `cmd`, never `bash`: on this runner `bash` starts WSL. |
+| Linux | `self-hosted`, `Linux`, `X64` | `build-test-linux`, the Linux nightly jobs, and `package-linux` of the release workflow | Ubuntu 26.04 under WSL with 15 GB of memory; every step uses `bash`. Its user has no `sudo`, so no step installs a package: the compilers, CMake, Ninja, git-lfs and the libraries are installed on the machine. Builds and tests run 12 jobs wide (`CMAKE_BUILD_PARALLEL_LEVEL: 12`, `ctest -j 12`), which fits that memory. |
 
-Each runner runs its jobs one after another, and every job starts from a clean checkout, so no job reuses an
-earlier job's build state; every job has a 120-minute timeout. There is no macOS leg: it returns when a macOS
-runner exists.
+Each runner runs its jobs one after another. Every job that checks out the repository starts from a clean checkout
+([What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps)), so no job reuses an earlier
+job's build state. Every job of `ci.yml` and `nightly.yml` has a 120-minute timeout, except `unity-build-windows`
+with 90 minutes; the release jobs have their own ([The release workflow](#the-release-workflow)). There is no macOS
+leg: it returns when a macOS runner exists.
 
 <a id="2-the-matrix"></a>
 
@@ -140,7 +144,7 @@ version beside it is the release that SHA tags.
 
 | Step | Action | Notes |
 |---|---|---|
-| Checkout | `actions/checkout` (`v4.4.0`) with `lfs: true` | the repository tracks no file in Git LFS (`.gitattributes` has no `filter=lfs` rule), so the option fetches nothing: the binary fixtures and the golden references are committed directly; checkout cleans the workspace |
+| Checkout | `actions/checkout` (`v4.4.0`) with `lfs: true` | the repository tracks no file in Git LFS (`.gitattributes` has no `filter=lfs` rule), so the option fetches nothing: the binary fixtures and the golden references are committed directly; checkout cleans the workspace ([What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps)) |
 | .NET | `actions/setup-dotnet` (`v4.3.1`) with `dotnet-version: "10.0.x"`, installed into the runner's tool cache (`DOTNET_INSTALL_DIR`) | `cmake/FindNetHost.cmake`, the managed build and the `[dotnet]` cases; the runners' users cannot write the default install directories, and the tool cache persists between jobs |
 | Python | `actions/setup-python` (`v5.6.0`) with `3.12` | the `tools/*.py` checks and `download_test_assets.py`; the Linux runner's own `python3` has no `python` command |
 | MSVC | Windows only: `ilammy/msvc-dev-cmd` (`v1.13.0`) with `arch: x64` | the equivalent of `vcvars64.bat`, which `tools/build.py` does locally |
@@ -208,6 +212,9 @@ nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_de
    | `linux-clang-sanitize` | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 python tools/build.py --preset linux-clang-sanitize --clean --test -- -DCONJURE_WITH_SCRIPTING=OFF` |
    | `style-and-headers` | `python tools/check_style.py --tests-mirror-headers && python tools/check_exports.py && python -I tools/check_dotnet_telemetry.py && python -I tools/check_portability.py && python tools/check_docs.py && python tools/docs.py build`, then `dotnet format --verify-no-changes managed/<project>/<project>.csproj` for `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts` |
    | nightly `distribution-export` | `python tools/build.py --preset windows-msvc-dist --clean --test` (the unit suite without asserts), then `python tools/check_distribution_symbols.py --build-dir build/windows-msvc-dist` |
+
+   For a red `package-windows` or `package-linux` job of the release workflow, run the packaging locally as
+   [Packaging and Releases](packaging-and-releases.md) describes.
 
    Compilers on the runners: MSVC on the Windows runner, set up by `ilammy/msvc-dev-cmd`; the GCC (`g++`) and
    Clang (`clang++`) installed on the Linux runner (Ubuntu 26.04). A warning that only one compiler emits is
@@ -305,13 +312,131 @@ The configure presets no workflow uses are for local work only: `windows-msvc-as
 > comparisons. Every `ctest -L` run in both workflows carries the flag for the same reason: a label that matches
 > nothing is a broken registration, not a pass.
 
+## The release workflow
+
+`.github/workflows/release.yml` builds the downloadable editor for Windows and Linux and leaves it in a draft GitHub
+release, marked as a pre-release. It never publishes anything: only people who can push to the repository see a
+draft, and a maintainer reviews the draft and publishes it by hand on the repository's Releases page, which creates
+its tag. Nothing in the workflow gates a pull request.
+
+- Triggers: `push` of a tag that matches `v*`, and `workflow_dispatch` with one input, `label` (required, default
+  `preview.1`), the pre-release label of the version, as in `0.1.0-<label>`. A release tag is `v<version>-<label>`,
+  such as `v0.1.0-preview.1`, where `<version>` is the project's (`project(Conjure VERSION ...)` in
+  `CMakeLists.txt`); the package jobs refuse a tag of another version. A manual run builds the commit it runs on and
+  names its draft `v<version>-<label>`; that tag does not exist until a maintainer publishes the draft.
+- `permissions: contents: read` at workflow level. `draft-release` alone has `contents: write`, and it runs no code
+  of the repository: it checks nothing out. No job reads a repository secret; `preflight` and `draft-release` pass
+  the job's own token (`github.token`) to their steps as `GH_TOKEN`.
+- `concurrency: release-${{ github.ref }}` with `cancel-in-progress: false`: a run for a tag or branch that already
+  has one running waits for it, and a running release is never cancelled.
+- `DOTNET_CLI_TELEMETRY_OPTOUT: "1"` and `DOTNET_NOLOGO: "1"` at workflow level, as in `ci.yml`
+  ([Workflow](#1-workflow)).
+
+| Job | Runner | Needs | Timeout | What it runs |
+|---|---|---|---|---|
+| `preflight` | Windows | none | 10 minutes | one step, `Decide`, which applies [the preflight rules](#the-preflight-rules) to the repository's tags and releases through the GitHub REST API and sets the job output `skip`; it checks nothing out |
+| `package-windows` | Windows | `preflight` | 180 minutes | [the package steps](#the-package-jobs) with `windows-msvc-dist` and `windows-msvc-dev`; uploads `build/package-windows-msvc-dev/packages/Conjure-*` (the `.zip`, the NSIS installer `-setup.exe`, the `-symbols.zip` and a `.sha256` beside each) as the artefact `packages-windows` |
+| `package-linux` | Linux | `preflight` | 180 minutes | the same steps in `bash`, without the MSVC step and with `CMAKE_BUILD_PARALLEL_LEVEL: 12`, with `linux-gcc-dist` and `linux-gcc-dev`; uploads `build/package-linux-gcc-dev/packages/Conjure-*` (the `.tar.gz` and its `.sha256`) as the artefact `packages-linux` |
+| `draft-release` | Windows | `preflight`, `package-windows`, `package-linux` | 30 minutes | [creates the draft](#the-draft) from both artefacts |
+
+`package-windows`, `package-linux` and `draft-release` run only when the `skip` output of `preflight` is not `true`.
+The release jobs run on the same self-hosted runners as `ci.yml` and `nightly.yml` ([Workflow](#1-workflow)); their
+isolation from the jobs of pull requests from forks is an open decision.
+
+### The preflight rules
+
+`preflight` decides whether anything runs, from the repository's tags and releases alone. It follows an annotated
+tag to the commit it names.
+
+1. **A manual run refuses an existing tag.** The run fails when the tag `v<version>-<label>` exists already: a manual
+   run makes the draft of a new version only. It also fails on a label that holds anything but letters, digits and
+   dots (`preview.1`, `rc.2`).
+2. **A push of a tag whose release is published runs nothing.** Publishing a draft that a manual run made creates its
+   tag, and that push starts the workflow again. `preflight` finds the published release, sets `skip` to `true` and
+   passes, and every other job is skipped.
+3. **Any other tag push builds only the commit its tag names.** The run fails unless the tag names the commit the
+   run is for.
+
+`preflight` checks nothing out. On a manual run it reads the project's version through the GitHub API instead: the
+file `CMakeLists.txt` at the run's commit (`contents/CMakeLists.txt?ref=<commit>`, decoded from base64), from which
+it takes `project(Conjure VERSION x.y.z)`.
+
+### The package jobs
+
+`package-windows` and `package-linux` run the same steps, each written for its runner's shell:
+
+| Step | Action | Notes |
+|---|---|---|
+| Checkout | `actions/checkout` (`v4.4.0`) with `clean: true` | [What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps); the jobs have no dependency cache, so their build trees fetch every pinned dependency on every run |
+| .NET | `actions/setup-dotnet` (`v4.3.1`) with `dotnet-version: "10.0.x"`, and `DOTNET_INSTALL_DIR` set to the checkout's `build/release-dotnet` (`${{ github.workspace }}\build\release-dotnet` on Windows, `${{ github.workspace }}/build/release-dotnet` on Linux) | the SDK is installed anew on every run, inside the checkout rather than in the runner's temp folder: the `.pdb` files name the folder of the .NET host headers, and the symbols may name no temp folder of the runner; the next clean checkout removes it with the rest of `build/` |
+| Python | `actions/setup-python` (`v5.6.0`) with `3.12` | runs `tools/package_editor.py` |
+| Set up MSVC | `package-windows` only: `ilammy/msvc-dev-cmd` (`v1.13.0`) with `arch: x64` | the equivalent of `vcvars64.bat`, as in `ci.yml` |
+| Build, package and smoke-test | `python tools/package_editor.py --tag <tag>` on a tag push, `--label <label>` on a manual run | the tag or the label reaches the script as an argument, through the step's `RELEASE_TAG` and `RELEASE_LABEL` variables, never as text of the script; on Windows the step runs in `shell: powershell` and exits with the script's exit code |
+| Upload the packages | `actions/upload-artifact` (`v4.6.2`) with `if-no-files-found: error` | `packages-windows` or `packages-linux`; a job that wrote no package fails here |
+
+`tools/package_editor.py` builds the Distribution player and the Development editor in their own trees
+(`build/package-<preset>`), runs cpack, writes the symbols zip on Windows and a `.sha256` beside every package, and
+smoke-tests the unpacked archive ([Packaging and Releases](packaging-and-releases.md)). A package file or a `.pdb` of
+the symbols zip that names the account the runner runs as, or one of its folders, fails the job, since the jobs never
+pass `--local-symbols`
+([What packages and symbols may name](packaging-and-releases.md#what-packages-and-symbols-may-name)).
+
+### What a clean checkout removes and keeps
+
+Every checkout of the three workflows uses `actions/checkout` with `clean: true`, the action's default, which the
+package jobs also set explicitly. When a job starts in a workspace that already holds a clone of the repository, the
+action prepares it before it fetches the run's commit:
+
+- it deletes stale `index.lock` and `shallow.lock` files from `.git`, and every local branch;
+- `git clean -ffdx` removes every untracked file and folder, the ignored ones such as `build/` included, and any
+  nested repository;
+- `git reset --hard HEAD` returns every tracked file to the commit last checked out.
+
+The workspace's `.git` directory stays, with everything in it apart from those lock files and branches, its config
+included. The action deletes the workspace's contents and clones the repository anew only when the clean or the
+reset fails, or when the workspace has no `.git` directory or one that fetches from another URL.
+
+### The draft
+
+`draft-release` downloads both artefacts and creates the draft with Windows PowerShell and the GitHub REST API alone:
+
+| Step | Action | Notes |
+|---|---|---|
+| Empty the package folder | removes `release-packages` in the runner's temp folder (`runner.temp`) and makes it anew | no file of an earlier run is uploaded |
+| Download the packages | `actions/download-artifact` (`v4.3.0`) with `merge-multiple: true` into that folder | `packages-windows` and `packages-linux` side by side |
+| Create the draft release | `Invoke-RestMethod` against the REST API with `GH_TOKEN` | takes the release version from the installer's name, `Conjure-<version>-<label>-windows-x64-setup.exe`, and checks the tag `v<version>-<label>` again: on a tag push it must still name the run's commit, on a manual run it must still not exist, because GitHub attaches a new release to an existing tag wherever that tag points, whatever the release's `target_commitish` says; refuses a release or a draft of that tag that exists already; creates the release `Conjure <version>-<label>` with `draft` and `prerelease` set, the run's commit as `target_commitish` and notes that describe each download; uploads every file of the folder and prints the draft's address |
+
+> [!IMPORTANT]
+> A run for a tag that already has a draft fails instead of making a second one. To build a draft again, delete the
+> earlier draft on the repository's Releases page first, then rerun the workflow.
+
+### The jobs that hold the token
+
+`preflight` and `draft-release` hold the token, and `draft-release` can write to the repository. Both run Windows
+PowerShell without the profile of the account the runner runs as, so a step that holds the token runs no script of
+that account. Their job `defaults` set the shell; the runner writes each step's script to a `.ps1` file and passes
+its path as `{0}`:
+
+```yaml
+defaults:
+  run:
+    shell: powershell -NoProfile -NonInteractive -Command ". '{0}'"
+```
+
+> [!WARNING]
+> A custom shell gets none of the lines the runner adds around a script of the built-in `powershell` shell: neither
+> `$ErrorActionPreference = 'stop'` before it nor the exit with `$LASTEXITCODE` after it. Every script of these two
+> jobs sets `$ErrorActionPreference = "Stop"` itself, so a failing command fails the step; a step added to either job
+> must do the same, and must exit with the exit code of any program it runs.
+
 ## Related
 
 - Architecture: build and configuration matrix
-- `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `CMakePresets.json`, `cmake/ConjureSanitizers.cmake`,
-  `tools/ctest_check_skips.py`, `tools/check_distribution_symbols.py`, `tools/check_dotnet_telemetry.py`,
-  `tools/check_portability.py`, `tools/portability/`
-- [Setup and First Run](../getting-started/setup-and-first-run.md), [Testing and Benchmarks](testing-and-benchmarks.md), [Building and Configuration](building-and-configuration.md)
+- `.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `.github/workflows/release.yml`, `CMakePresets.json`,
+  `cmake/ConjureSanitizers.cmake`, `tools/ctest_check_skips.py`, `tools/check_distribution_symbols.py`,
+  `tools/check_dotnet_telemetry.py`, `tools/check_portability.py`, `tools/portability/`, `tools/package_editor.py`
+- [Setup and First Run](../getting-started/setup-and-first-run.md), [Testing and Benchmarks](testing-and-benchmarks.md),
+  [Building and Configuration](building-and-configuration.md), [Packaging and Releases](packaging-and-releases.md)
 
 <a id="contents"></a>
 <!-- doc-content:body:end -->

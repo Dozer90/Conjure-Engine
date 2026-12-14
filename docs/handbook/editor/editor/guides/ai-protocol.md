@@ -104,7 +104,7 @@ line still parses.
 | `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE` | the line is not JSON, not a request, or too long; `id` is null, except that `INVALID_REQUEST` echoes an integer or string `id` the object carried. A line that is too long disconnects the client, and so do the first two when the line is the client's first |
 | `UNKNOWN_COMMAND` (`details.didYouMean`, empty for a name over 128 bytes; the message quotes at most 128 bytes of it), `INVALID_ARGS` (names `args.<path>`) | the request |
 | `ENTITY_NOT_FOUND`, `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `ASSET_NOT_FOUND` | a reference did not resolve; `ASSET_NOT_FOUND` is an asset reference (uuid or asset path) that names no asset in the database |
-| `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`) |
+| `PATH_NOT_FOUND` | a reflection path does not resolve, or a file or folder a command needs does not exist: the `asset.import` source, the `scene.open` file, the `project.open` directory or its `project.json`, the `editor.exec_file` file, a script, the `module.discover` directory, the `distributionDirectory` of a `project.export` that copies the runtime, or the editor's own `player/` folder when it lacks a file and no `distributionDirectory` is given, the source file of a registered asset (`asset.set`, `asset.delete`, `asset.reimport`, `prefab.apply`) |
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build. `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
 | `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` while one runs, and `play.start` while a `project.open` waits for its restart) |
@@ -531,6 +531,15 @@ restores the file with the same uuid.
 produces a Distribution export; `distributionDirectory` names the Distribution build whose runtime is copied.
 When the runtime is copied from it (`copyRuntime` is not `false`), a `distributionDirectory` that does not exist
 answers `PATH_NOT_FOUND` (`IO_ERROR` when it is not a folder) before anything is cooked.
+
+Without a `distributionDirectory`, the editor looks for the player it carries: the `player/` folder beside
+`conjure_editor`, which the downloadable editor's packages hold ([Packaging and
+Releases](../../../development/packaging-and-releases.md)). A complete `player/` is copied like a named directory.
+One that lacks the runtime executable, `conjure_shared`, `nethost.dll` (where the build links it), `shaders/` or
+`THIRD_PARTY_NOTICES.txt` answers `PATH_NOT_FOUND` naming the first missing entry, before anything is cooked, so an
+installed editor never exports a game that cannot start; `copyRuntime: false` exports without the runtime instead,
+and a named `distributionDirectory` still wins. An editor built from source has no `player/`: its export copies no
+runtime and its warning names the folder where the player was looked for.
 
 > [!NOTE]
 > `project.export` no longer takes `config` and `project.create` no longer takes `template`: neither ever selected

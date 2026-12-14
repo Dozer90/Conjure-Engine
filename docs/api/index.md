@@ -13,7 +13,7 @@ the engine itself.
 
 These pages are being written, with a screenshot of the editor wherever one helps. The first to arrive:
 
-- **Start here**, and how to get Conjure on your computer.
+- **Start here**, and **Getting Conjure**: downloading and installing the editor.
 - **The editor tour**: the panels, the viewport and the toolbar, and what each is for.
 - **Your first C# script**: from an empty project to something moving on screen.
 - **Make it yours**: themes, layouts and the settings you can change.

@@ -16,4 +16,5 @@ Build, configure, change, and verify Conjure.
 | [Coding Standards](coding-standards.md) |
 | [Testing and Benchmarks](testing-and-benchmarks.md) |
 | [Continuous Integration](continuous-integration.md) |
+| [Packaging and Releases](packaging-and-releases.md) |
 <!-- doc-content:body:end -->

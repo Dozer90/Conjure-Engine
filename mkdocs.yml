@@ -75,6 +75,7 @@ nav:
   - Create with Conjure:
       - api/index.md
       - api/start-here.md
+      - api/getting-conjure.md
       - api/editor-tour.md
       - api/first-csharp-script.md
       - api/make-it-yours.md
@@ -243,6 +244,7 @@ nav:
               - Coding Standards: handbook/development/coding-standards.md
               - Testing and Benchmarks: handbook/development/testing-and-benchmarks.md
               - Continuous Integration: handbook/development/continuous-integration.md
+              - Packaging and Releases: handbook/development/packaging-and-releases.md
           - Extensions:
               - handbook/extensions/index.md
               - Module System: handbook/extensions/module-system.md
