@@ -635,6 +635,29 @@ namespace {
     }
 
     /// <summary>
+    /// The game assembly the exported project.json names once step 3 published managed code (code sweep F080 (d)):
+    /// the file the project's scripting.assembly names, or, when it names none, the one its scripts project builds by
+    /// default (the project file's stem, as Game.csproj builds Game.dll), in the managed/ folder, where step 3 puts
+    /// both; empty when there is neither. A project's own path (scripts/bin/Release/Game.dll, a CMake output) lies
+    /// outside the export, and an exported runtime would look for it there. Step 6 names the default only when step 3
+    /// published that file.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path shipped_game_assembly(
+      const std::filesystem::path &projectAssembly,
+      const std::filesystem::path &scriptsProject
+    ) {
+        std::filesystem::path name = projectAssembly.filename();
+        if (name.empty() && !scriptsProject.empty()) {
+            name = scriptsProject.stem();
+            name += ".dll";
+        }
+        if (name.empty()) {
+            return {};
+        }
+        return std::filesystem::path(MANAGED_DIRECTORY) / name;
+    }
+
+    /// <summary>
     /// The runtime components the exported game may load (docs/CONVENTIONS.md section 9, doc 19 D64), which step 6
     /// writes into project.json as "runtime_components": each native module binary step 4 shipped ('moduleBinaries',
     /// relative to 'output') with its file_identity(); the C# runtime when step 3 published managed code, as the
@@ -958,6 +981,14 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         }
         CONJURE_LOG_INFO(LOG_ENGINE, "export: {} ({}/{})", STEP_NAMES[index], index + 1, STEP_NAMES.size());
     };
+    // Code sweep F080 (e): a step that the settings or the project left nothing to do is reported as skipped.
+    const auto finish = [&report](usize index, bool didWork) {
+        if (didWork) {
+            report.steps.emplace_back(STEP_NAMES[index]);
+        } else {
+            report.skippedSteps.emplace_back(STEP_NAMES[index]);
+        }
+    };
 
     // 1. Native game module.
     announce(0);
@@ -986,7 +1017,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
                 report.nativeModuleBuilt = true;
             }
         }
-        report.steps.emplace_back(STEP_NAMES[0]);
+        finish(0, report.nativeModuleBuilt);
     }
 
     // 2. Cook.
@@ -1036,7 +1067,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             report.warnings.push_back(warning);
         }
         report.copiedFiles.push_back(std::string(COOKED_DIRECTORY) + "/content.cpak");
-        report.steps.emplace_back(STEP_NAMES[1]);
+        finish(1, true);
     }
 
     // 3. Managed. With scripting disabled in the configuration the step publishes nothing: the check before step 1
@@ -1075,7 +1106,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             report.copiedFiles.emplace_back(MANAGED_DIRECTORY);
         }
     }
-    report.steps.emplace_back(STEP_NAMES[2]);
+    finish(2, report.managedPublished);
 
     // 4. Modules. The binaries it ships are runtime components step 6 lists.
     announce(3);
@@ -1105,7 +1136,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             }
         }
     }
-    report.steps.emplace_back(STEP_NAMES[3]);
+    finish(3, mContext->modules != nullptr);
 
     // 5. Runtime.
     announce(4);
@@ -1167,17 +1198,47 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             }
         }
     }
-    report.steps.emplace_back(STEP_NAMES[4]);
+    finish(4, settings.copyRuntime && !settings.distributionDirectory.empty());
 
     // 6. project.json. An export is a Distribution export (04_editor D19), which never enables GPU validation
     // (code sweep F458): the shipped file says "off" whatever the project names, so project::apply_to cannot raise
     // the runtime's OFF default for players. --gpu-validation on the shipped runtime still sets a level for one run.
     // "runtime_components" lists what the game may load at run time; the runtime loads nothing else
-    // (docs/CONVENTIONS.md section 9).
+    // (docs/CONVENTIONS.md section 9). scripting.assembly names the game assembly where step 3 put it (code sweep
+    // F080 (d)).
     announce(5);
     {
         project shipped = *loaded;
         shipped.description().rendering.gpuValidation = gpu_validation_level::OFF;
+        if (report.managedPublished) {
+            const std::filesystem::path &named = loaded->description().scripting.gameAssembly;
+            const std::filesystem::path assembly = shipped_game_assembly(named, settings.scriptsProject);
+            std::error_code probe = {};
+            const bool published = !assembly.empty() && std::filesystem::is_regular_file(output / assembly, probe);
+            if (!named.empty()) {
+                // The project's own path lies outside the export, so the managed/ one is never worse.
+                shipped.description().scripting.gameAssembly = assembly;
+                if (!published) {
+                    report.warnings.push_back(std::format(
+                      "the exported project.json names the game assembly '{}', which step 3 did not publish; the "
+                      "exported game runs without its scripts until scripting.assembly in project.json names the "
+                      "assembly the game's scripts project builds",
+                      display_utf8(assembly)
+                    ));
+                }
+            } else if (published) {
+                shipped.description().scripting.gameAssembly = assembly;
+            } else if (!assembly.empty()) {
+                // Named but missing, the assembly would fail the game's start when scripting.required is true (its
+                // default), where a project naming none starts without scripts.
+                report.warnings.push_back(std::format(
+                  "the project names no scripting.assembly and step 3 did not publish '{}', the assembly its scripts "
+                  "project builds by default; the exported project.json names none, so the exported game runs "
+                  "without its scripts until scripting.assembly names the assembly the scripts project builds",
+                  display_utf8(assembly)
+                ));
+            }
+        }
         CONJURE_TRY_ASSIGN(
           shipped.description().runtimeComponents,
           exported_runtime_components(output, moduleBinaries, report.managedPublished, loaded->description())
@@ -1190,7 +1251,7 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             return export_error(STEP_NAMES[5], written.get_error());
         }
         report.copiedFiles.emplace_back(PROJECT_FILE_NAME);
-        report.steps.emplace_back(STEP_NAMES[5]);
+        finish(5, true);
     }
 
     if (progress) {

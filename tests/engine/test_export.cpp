@@ -175,6 +175,26 @@ namespace {
         return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
     }
 
+    /// <summary>
+    /// Checks that the report accounts for every step of export_pipeline::STEP_NAMES once (code sweep F080 (e)):
+    /// 'skipped' in skippedSteps and every other step in steps, both in step order.
+    /// </summary>
+    void check_steps(const export_report &report, const std::vector<std::string_view> &skipped) {
+        std::vector<std::string> expectedSteps = {};
+        std::vector<std::string> expectedSkipped = {};
+        for (const std::string_view name : export_pipeline::STEP_NAMES) {
+            if (std::find(skipped.begin(), skipped.end(), name) != skipped.end()) {
+                expectedSkipped.emplace_back(name);
+            } else {
+                expectedSteps.emplace_back(name);
+            }
+        }
+        REQUIRE(expectedSkipped.size() == skipped.size());
+        CHECK(report.steps.size() + report.skippedSteps.size() == export_pipeline::STEP_NAMES.size());
+        CHECK(report.steps == expectedSteps);
+        CHECK(report.skippedSteps == expectedSkipped);
+    }
+
     [[nodiscard]] usize count_warnings(const export_report &report, std::string_view needle) {
         const auto names = [needle](const std::string &warning) {
             return warning.find(needle) != std::string::npos;
@@ -652,7 +672,7 @@ TEST_SUITE("engine/export") {
             app.shutdown();
         }
 
-        CHECK(report.steps.size() == 6);
+        check_steps(report, {"build_game_module", "publish_managed", "copy_runtime"});
         CHECK(report.assetCount >= 2);
         CHECK(report.packBytes > 0);
         CHECK_FALSE(report.nativeModuleBuilt);
@@ -1127,7 +1147,7 @@ TEST_SUITE("engine/export") {
         app.shutdown();
 
         CONJURE_REQUIRE_OK(ran);
-        CHECK(ran.value().steps.size() == export_pipeline::STEP_NAMES.size());
+        check_steps(ran.value(), {"build_game_module", "publish_managed", "copy_runtime"});
         CHECK_FALSE(ran.value().managedPublished);
         CHECK(count_warnings(ran.value(), "managed") == 0);
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
@@ -1193,6 +1213,7 @@ TEST_SUITE("engine/export") {
         if (expected.empty()) {
             CONJURE_REQUIRE_OK(ran);
             CHECK(ran.value().nativeModuleBuilt);
+            check_steps(ran.value(), {"publish_managed", "copy_runtime"});
             CHECK(count_warnings(ran.value(), "extensions.build") == 0);
             CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
             return;
@@ -1225,6 +1246,7 @@ TEST_SUITE("engine/export") {
 
         CONJURE_REQUIRE_OK(ran);
         CHECK_FALSE(ran.value().nativeModuleBuilt);
+        check_steps(ran.value(), {"build_game_module", "publish_managed", "copy_runtime"});
         CHECK(count_warnings(ran.value(), "no extensions.build preset") == 1);
         CHECK_FALSE(std::filesystem::exists(projectDir / STUB_CALLS_FILE));
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
@@ -2481,7 +2503,7 @@ TEST_SUITE("engine/export") {
         CHECK(std::filesystem::equivalent(copied.front(), prebuilt, same));
         CHECK_FALSE(same);
         CHECK(ran.value().managedPublished);
-        CHECK(ran.value().steps.size() == export_pipeline::STEP_NAMES.size());
+        check_steps(ran.value(), {"build_game_module", "copy_runtime"});
         const std::filesystem::path managed = outputDir / "managed";
         for (const std::string_view name : PREBUILT_FILES) {
             CAPTURE(name);
@@ -2498,6 +2520,107 @@ TEST_SUITE("engine/export") {
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
         // No staging directory: nothing was built.
         CHECK(logged_paths(logs, STAGING_LINE).empty());
+    }
+
+    TEST_CASE("regression - code sweep F080 the exported project.json points scripting.assembly at the published "
+      "managed folder") {
+        // Step 6 shipped scripting.assembly as the project had it, so a project naming its scripts' build output
+        // (scripts/bin/Release/Game.dll) exported a game that looked for its scripts outside the export, and one naming
+        // none exported a game that never loaded the Game.dll step 3 built. The fake dotnet answers --version with the
+        // SDK global.json names and builds nothing, so the case puts the Game.dll the build would write into the
+        // output's managed folder itself, except where the build is to have written none. A project that names no
+        // assembly gets the default name only when that file is there: named and missing, it would fail the game's
+        // start (scripting.required is true by default), where naming none starts the game without scripts.
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_assembly");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const core::result<std::filesystem::path> dotnet = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "fake_dotnet",
+          std::format("when --version echo {}\nexit 0\n", required_dotnet_sdk_version())
+        );
+        CONJURE_REQUIRE_OK(dotnet);
+        std::string scripting = R"("scripting": {"enabled": true})";
+        bool built = true;
+        std::string expected = "managed/Game.dll";
+        SUBCASE("the project names its scripts' build output, outside the export") {
+            scripting = R"("scripting": {"enabled": true, "assembly": "scripts/bin/Release/Game.dll"})";
+        }
+        SUBCASE("the project names the managed folder already") {
+            scripting = R"("scripting": {"enabled": true, "assembly": "managed/Game.dll"})";
+        }
+        SUBCASE("the project names no assembly, and its scripts project builds Game.dll") {}
+        SUBCASE("the assembly the project names was not built") {
+            scripting = R"("scripting": {"enabled": true, "assembly": "scripts/bin/Release/Game.dll"})";
+            built = false;
+        }
+        SUBCASE("the project names no assembly and its scripts project built another one") {
+            built = false;
+            expected = {};
+        }
+        CAPTURE(scripting);
+        project loaded = engine_test::write_project(directory.path() / "project", "game_assembly", {}, scripting);
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        if (built) {
+            CONJURE_REQUIRE_OK(directory.write_text("out/managed/Game.dll", "game"));
+        }
+
+        const core::result<export_report> ran = export_prebuilt(
+          loaded,
+          scripting_settings{},
+          prebuilt,
+          outputDir,
+          dotnet.value(),
+          directory.path() / "project" / "scripts" / "Game.csproj"
+        );
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().managedPublished);
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        const std::filesystem::path assembly = exported.value().description().scripting.gameAssembly;
+        CHECK(assembly.generic_string() == expected);
+        CHECK(std::filesystem::is_regular_file(outputDir / "managed" / "Game.dll") == built);
+        CHECK(count_warnings(ran.value(), "did not publish") == (built ? 0u : 1u));
+        CHECK(count_warnings(ran.value(), "names no scripting.assembly") == (expected.empty() ? 1u : 0u));
+    }
+
+    TEST_CASE("export_pipeline - without managed code the exported project.json keeps the project's "
+      "scripting.assembly") {
+        // Step 3 published nothing, so there is no managed folder to point at: the assembly the project names ships as
+        // it is (an export that leaves the managed code to its caller).
+        log_capture logs = {};
+        temp_directory directory("engine_export_game_assembly_unpublished");
+        project loaded = engine_test::write_project(
+          directory.path() / "project",
+          "game_assembly_unpublished",
+          {},
+          R"("scripting": {"enabled": true, "assembly": "scripts/bin/Release/Game.dll"})"
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::filesystem::path outputDir = directory.path() / "out";
+        application app(scripted_desc(loaded, false));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK_FALSE(ran.value().managedPublished);
+        check_steps(ran.value(), {"build_game_module", "publish_managed", "copy_runtime"});
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        const std::filesystem::path assembly = exported.value().description().scripting.gameAssembly;
+        CHECK(assembly.generic_string() == "scripts/bin/Release/Game.dll");
+        CHECK(count_warnings(ran.value(), "did not publish") == 0);
     }
 
     TEST_CASE("regression - code sweep B3-DL1-EXPORT-XML a prebuilt SDK export without game scripts removes the "

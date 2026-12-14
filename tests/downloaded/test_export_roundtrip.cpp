@@ -201,7 +201,9 @@ TEST_SUITE("downloaded/export_roundtrip") {
         CHECK(report.packBytes > 0);
         CHECK_FALSE(report.nativeModuleBuilt);
         CHECK_FALSE(report.managedPublished);
-        CHECK(report.steps.size() == engine::export_pipeline::STEP_NAMES.size());
+        // Code sweep F080 (e): every step is accounted for, and the two this export gives nothing to do are skipped.
+        CHECK(report.steps.size() + report.skippedSteps.size() == engine::export_pipeline::STEP_NAMES.size());
+        CHECK(report.skippedSteps == std::vector<std::string>{"build_game_module", "publish_managed"});
         REQUIRE(std::filesystem::is_regular_file(outputDirectory / "project.json"));
         REQUIRE(std::filesystem::is_regular_file(outputDirectory / "cooked" / "content.cpak"));
         REQUIRE(std::filesystem::is_regular_file(outputDirectory / "cooked" / "manifest.json"));

@@ -197,6 +197,9 @@ through `modules::ABI_SIGNATURE_RUNTIME_FLAGS`; a static-runtime build imports n
 warning that the game needs the Microsoft Visual C++ Redistributable. Nothing is ever removed from the output
 folder, so libraries of an earlier export stay.
 
+`export_report::steps` lists the steps that did work and `skippedSteps` the rest (code sweep F080 (e)), and step 6
+points `scripting.assembly` at `managed/` once step 3 published the game's assembly (F080 (d)).
+
 Step 5 also ships the licence notices (06 D15, code sweep F200): `THIRD_PARTY_NOTICES.txt`
 (`export_pipeline::NOTICES_FILE_NAME`), which every build writes next to `conjure_runtime` with Conjure's own
 notice and licence and the licence text of what that build links (`cmake/ConjureNotices.cmake`,

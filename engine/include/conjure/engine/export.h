@@ -37,6 +37,9 @@
 //      and the Visual C++ runtime DLLs (every vcruntime140*.dll and msvcp140*.dll but those of the debug runtime)
 //   6  write <dir>/project.json with "cooked": true, cooked_root "cooked" and rendering.gpu_validation "off" (a
 //      Distribution build never enables GPU validation, code sweep F458; --gpu-validation still sets it for a run);
+//      when step 3 published managed code, scripting.assembly names the game assembly in <dir>/managed: the file
+//      name the project's scripting.assembly ends in (a report warning says when that file is not there), or, when
+//      it names none, <stem>.dll of scriptsProject once step 3 published that file (otherwise none, and a warning);
 //      every other key of the project's "rendering" section, rendering.defaults included, ships as the project has
 //      it, and defaults the runtime would refuse (renderer::render_settings_from_json) refuse the export before
 //      step 1 (EXPORT_FAILED naming this step), so nothing is written
@@ -161,7 +164,13 @@ namespace conjure::engine {
         u32 modulesExported = 0;
         bool nativeModuleBuilt = false;
         bool managedPublished = false;
-        std::vector<std::string> steps = {};                    // completed steps in order
+        // The names of the steps that did work, in order (export_pipeline::STEP_NAMES), and of those that had none to
+        // do: build_game_module when it built no module (no binary declared, no preset, buildNativeModule false),
+        // publish_managed when it published nothing, export_modules without a module manager and copy_runtime when
+        // copyRuntime is false or no distribution directory was given. Every step is in one of the two lists.
+        // export_modules runs even when the project ships no module, and cook_assets and write_project always run.
+        std::vector<std::string> steps = {};
+        std::vector<std::string> skippedSteps = {};
         std::vector<std::string> copiedFiles = {};              // paths relative to the output directory
         std::vector<std::string> warnings = {};
         f64 elapsedSeconds = 0.0;
@@ -170,7 +179,7 @@ namespace conjure::engine {
     class CONJURE_API export_pipeline {
         public:
             /// <summary>
-            /// The step names reported through progress_fn and export_report::steps, in order.
+            /// The step names reported through progress_fn and export_report::steps or skippedSteps, in order.
             /// </summary>
             static constexpr std::array<std::string_view, 6> STEP_NAMES = {
                 "build_game_module",
