@@ -1,5 +1,7 @@
 #pragma once
 
+#include "conjure/renderer/ui_draw_list.h"
+
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
 #include "conjure/rhi/texture_format.h"
@@ -19,10 +21,11 @@ namespace conjure::renderer {
     /// True when a colour target of this format stores display-referred (sRGB-encoded) values that the
     /// hardware does not encode on write: RGBA8_UNORM, or BGRA8_UNORM (a Vulkan swapchain's substitute for it).
     /// A shader writing linear values into one encodes them itself. The *_SRGB formats are encoded by the
-    /// hardware and the float formats hold linear values.
+    /// hardware and the float formats hold linear values. The same formats as ui_target_is_display_referred, the
+    /// targets the game UI draws into, so the blit, ImGui and ui_pass cannot disagree about a target.
     /// </summary>
     [[nodiscard]] constexpr bool shader_encodes_srgb(rhi::texture_format target) noexcept {
-        return target == rhi::texture_format::RGBA8_UNORM || target == rhi::texture_format::BGRA8_UNORM;
+        return ui_target_is_display_referred(target);
     }
 
     /// <summary>

@@ -42,6 +42,8 @@ struct CONJURE_API render_scene
 <tr><td>public</td><td><code class="signature">shadows</code></td><td><code class="signature"><a href="../render-settings/shadow-settings.html">shadow_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">sprites</code></td><td><code class="signature">std::vector&lt;<a href="../sprite-batch/sprite.html">sprite</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">ssao</code></td><td><code class="signature"><a href="../render-settings/ssao-settings.html">ssao_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">uiListCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">uiLists</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../ui-draw-list/ui-draw-list.html">ui_<wbr>draw_<wbr>list</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">views</code></td><td><code class="signature">std::vector&lt;<a href="render-view.html">render_view</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>
 </table>
@@ -49,6 +51,12 @@ struct CONJURE_API render_scene
 ## Functions
 
 ### Public
+
+#### `add_ui_list` {#function-add-ui-list}
+
+<div class="function-declaration" id="function-add-ui-list-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../ui-draw-list/ui-draw-list.html">ui_draw_list</a> &amp;add_ui_list();</code></pre></div>
+
+<p>The next UI list of this frame, empty and for the swapchain: a kept element of <code>uiLists</code> when one is left (its arrays keep their capacity), otherwise a new one. <code>uiListCount</code> counts it.</p>
 
 #### `allocate_meshes` {#function-allocate-meshes}
 
@@ -61,7 +69,13 @@ struct CONJURE_API render_scene
 
 <div class="function-declaration" id="function-clear-1"><pre><code><span class="k">void</span> clear() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Clears every array but keeps capacity so steady-state frames do not allocate. Settings return to their defaults.</p>
+<p>Clears every array but keeps capacity so steady-state frames do not allocate. Settings return to their defaults. The UI lists are not destroyed: <code>uiListCount</code> returns to 0 and each kept list is cleared (<code>ui_draw_list::clear</code>), so its own arrays keep their capacity too.</p>
+
+#### `ui_lists` {#function-ui-lists}
+
+<div class="function-declaration" id="function-ui-lists-1"><pre><code>[[<span class="na">nodiscard</span>]] std::span&lt;<span class="k">const</span> <a href="../ui-draw-list/ui-draw-list.html">ui_draw_list</a>&gt; ui_lists() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>This frame&#x27;s UI lists: the first <code>uiListCount</code> elements of <code>uiLists</code>, in the order they were added.</p>
 
 <!-- doc-content:notes:start -->
 

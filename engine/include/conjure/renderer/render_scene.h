@@ -7,6 +7,7 @@
 #include "conjure/renderer/limits.h"
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/sprite_batch.h"
+#include "conjure/renderer/ui_draw_list.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/enum_flags.h"
@@ -136,6 +137,12 @@ namespace conjure::renderer {
         ssao_settings ssao = {};
         anti_aliasing_settings antiAliasing = {};
         debug_draw_buffer debugDraw = {};
+        // The game UI's draw lists (docs/design/19_ui_system.md 13.2), drawn by ui_pass after the blit of the last
+        // view of the frame into each list's target. Every element made so far is kept, so its arrays keep their
+        // capacity from frame to frame: the first uiListCount are this frame's, the rest wait cleared for a later
+        // one. Fill them through add_ui_list and read them through ui_lists.
+        std::vector<ui_draw_list> uiLists = {};
+        u32 uiListCount = 0;
 
         /// <summary>
         /// Resizes the mesh array once and returns the whole span so jobs can fill disjoint ranges.
@@ -144,8 +151,20 @@ namespace conjure::renderer {
         [[nodiscard]] std::span<mesh_instance> allocate_meshes(u32 count);
 
         /// <summary>
+        /// The next UI list of this frame, empty and for the swapchain: a kept element of uiLists when one is
+        /// left (its arrays keep their capacity), otherwise a new one. uiListCount counts it.
+        /// </summary>
+        [[nodiscard]] ui_draw_list &add_ui_list();
+
+        /// <summary>
+        /// This frame's UI lists: the first uiListCount elements of uiLists, in the order they were added.
+        /// </summary>
+        [[nodiscard]] std::span<const ui_draw_list> ui_lists() const noexcept;
+
+        /// <summary>
         /// Clears every array but keeps capacity so steady-state frames do not allocate. Settings
-        /// return to their defaults.
+        /// return to their defaults. The UI lists are not destroyed: uiListCount returns to 0 and each kept
+        /// list is cleared (ui_draw_list::clear), so its own arrays keep their capacity too.
         /// </summary>
         void clear() noexcept;
     };

@@ -127,6 +127,14 @@ namespace conjure::renderer {
         warn_latch presentFailureWarning = {};                    // swapchain::present refused, device not lost
         view_warn_latch invalidCameraWarning = {};                // per view index: the camera was clamped
         view_warn_latch unknownTargetWarning = {};                // per view index: the render target is unknown
+        // Game UI (docs/design/19_ui_system.md 13.3): a list names a target that is not display-referred, a list
+        // names a target no view rendered into, a view's lists hold 2^32 vertices or indices or more, the device
+        // refused a view's UI pipeline or buffers, a command was refused.
+        warn_latch uiTargetFormatWarning = {};
+        warn_latch uiWithoutViewWarning = {};
+        warn_latch uiOversizedListWarning = {};
+        warn_latch uiDeviceRefusalWarning = {};
+        warn_latch uiCommandWarning = {};
         // Filled by renderer::render before the views are prepared; the frame path reads the scene's
         // settings groups only from here, never from the render_scene. Holds the clamp warnings of R19.
         frame_settings frameSettings = {};
@@ -167,6 +175,7 @@ namespace conjure::renderer {
         std::unique_ptr<fxaa_pass> fxaa = nullptr;
         std::unique_ptr<sprite_pass> screenSprites = nullptr;
         std::unique_ptr<blit_pass> blit = nullptr;
+        std::unique_ptr<ui_pass> ui = nullptr;
 
         ImDrawData *imguiDrawData = nullptr;
         std::optional<math::vec4> backBufferClear = std::nullopt;     // set_back_buffer_clear(), display-referred

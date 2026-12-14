@@ -29,6 +29,7 @@ conjure_add_shaders(
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/shadow_lookup.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/shadows.hlsli"
         "${CMAKE_CURRENT_SOURCE_DIR}/shared/tonemap.hlsli"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shared/ui_coverage.hlsli"
     SHADERS
         "fullscreen_triangle.hlsl;vs_main;vertex;"
         "fullscreen_triangle.hlsl;ps_main;pixel;"
@@ -54,6 +55,8 @@ conjure_add_shaders(
         "ibl_brdf_lut.hlsl;ps_main;pixel;"
         "imgui.hlsl;vs_main;vertex;"
         "imgui.hlsl;ps_main;pixel;"
+        "ui.hlsl;vs_main;vertex;"
+        "ui.hlsl;ps_main;pixel;"
         "light_cull.hlsl;cs_main;compute;"
         "ssao_gtao.hlsl;cs_main;compute;"
         "ssao_blur.hlsl;cs_main;compute;"

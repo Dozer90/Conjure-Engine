@@ -38,6 +38,7 @@ set(CONJURE_RENDERER_PUBLIC_HEADERS
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/shader_asset.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/sprite_batch.h
     ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/texture_asset.h
+    ${PROJECT_SOURCE_DIR}/engine/include/conjure/renderer/ui_draw_list.h
 )
 
 set(CONJURE_RENDERER_SOURCES
@@ -86,6 +87,7 @@ set(CONJURE_RENDERER_SOURCES
     timer_ring.h
     transient_pool.cpp
     transient_pool.h
+    ui_draw_list.cpp
     warn_latch.h
     assets/asset_registration.cpp
     assets/blob_io.h
@@ -126,6 +128,7 @@ set(CONJURE_RENDERER_SOURCES
     passes/sprite_pass.cpp
     passes/ssao_pass.cpp
     passes/tonemap_pass.cpp
+    passes/ui_pass.cpp
     shadows/cascade_builder.cpp
     shadows/cascade_builder.h
     shadows/local_light_projection.cpp

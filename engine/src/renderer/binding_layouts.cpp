@@ -169,6 +169,8 @@ core::result<binding_layouts> binding_layouts::create(nvrhi::IDevice &device) {
     imgui.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
     imgui.addItem(nvrhi::BindingLayoutItem::Sampler(0));
     CONJURE_TRY_ASSIGN(layouts.imgui, make_layout(device, imgui, "imgui"));
+    static_assert(gpu::UI_CONSTANTS_SIZE == gpu::IMGUI_CONSTANTS_SIZE, "ui.hlsl shares the imgui binding layout");
+    layouts.ui = layouts.imgui;
 
     nvrhi::BindingLayoutDesc clear = base_layout(0);
     clear.addItem(nvrhi::BindingLayoutItem::PushConstants(1, gpu::DRAW_CONSTANTS_SIZE));

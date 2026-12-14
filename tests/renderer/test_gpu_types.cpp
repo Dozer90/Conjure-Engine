@@ -8,6 +8,7 @@
 #include "conjure/renderer/debug_draw.h"
 #include "conjure/renderer/limits.h"
 #include "conjure/renderer/sprite_batch.h"
+#include "conjure/renderer/ui_draw_list.h"
 
 #include "conjure/core/math.h"
 #include "conjure/core/string_utils.h"
@@ -390,6 +391,26 @@ TEST_SUITE("renderer/gpu_types") {
         CHECK(value_of(defines, "CONJURE_IMGUI_FLAG_ENCODE_SRGB") == gpu::IMGUI_FLAG_ENCODE_SRGB);
         CHECK(offsetof(gpu::imgui_constants, flags) == 16);
         CHECK(std::is_trivially_copyable_v<gpu::imgui_constants>);
+    }
+
+    TEST_CASE("gpu_types - ui.hlsl defines the push-constant size, materials and flags the C++ side pushes") {
+        // ui.hlsl declares its own push-constant block for imgui.hlsl's reason (docs/design/19_ui_system.md 13.3).
+        const std::filesystem::path path = renderer_support::shader_source_directory() / "ui.hlsl";
+        REQUIRE(std::filesystem::exists(path));
+        const std::map<std::string, std::string> defines = read_defines(path);
+        CHECK(value_of(defines, "CONJURE_UI_CONSTANTS_SIZE") == gpu::UI_CONSTANTS_SIZE);
+        CHECK(value_of(defines, "CONJURE_UI_CONSTANTS_SIZE") == sizeof(gpu::ui_constants));
+        CHECK(value_of(defines, "CONJURE_UI_MATERIAL_SOLID") == gpu::UI_MATERIAL_SOLID);
+        CHECK(value_of(defines, "CONJURE_UI_MATERIAL_IMAGE") == gpu::UI_MATERIAL_IMAGE);
+        CHECK(value_of(defines, "CONJURE_UI_MATERIAL_SDF_TEXT") == gpu::UI_MATERIAL_SDF_TEXT);
+        CHECK(value_of(defines, "CONJURE_UI_FLAG_ENCODE_SRGB") == gpu::UI_FLAG_ENCODE_SRGB);
+        CHECK(gpu::UI_MATERIAL_SOLID == static_cast<u32>(ui_material::SOLID));
+        CHECK(gpu::UI_MATERIAL_IMAGE == static_cast<u32>(ui_material::IMAGE));
+        CHECK(gpu::UI_MATERIAL_SDF_TEXT == static_cast<u32>(ui_material::SDF_TEXT));
+        CHECK(offsetof(gpu::ui_constants, material) == 8);
+        CHECK(offsetof(gpu::ui_constants, flags) == 12);
+        CHECK(offsetof(gpu::ui_constants, edgeGain) == 16);
+        CHECK(std::is_trivially_copyable_v<gpu::ui_constants>);
     }
 
     TEST_CASE("gpu_types - the local shadow near plane define equals the C++ constant") {

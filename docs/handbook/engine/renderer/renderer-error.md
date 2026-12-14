@@ -25,6 +25,7 @@ enum class renderer_error : u16 {
     DECODE_FAILED,                  // an image or HDR file did not decode
     INVALID_ASSET,                  // a cooked blob failed validation
     INVALID_SETTINGS,               // a rendering settings value (project.json "rendering.defaults") is invalid
+    UI_TARGET_NOT_DISPLAY_REFERRED, // a UI draw list names a target that is not RGBA8_UNORM or BGRA8_UNORM
     COUNT
 };
 ```

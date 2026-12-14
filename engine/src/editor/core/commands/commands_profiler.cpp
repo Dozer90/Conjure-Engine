@@ -135,6 +135,11 @@ namespace conjure::editor::support {
                     {"lightsDropped", render.lightsDropped},
                     {"spritesDropped", render.spritesDropped},
                     {"msaaSampleCount", render.msaaSampleCount},
+                    // Game UI lists drawn and refused, and commands refused: where a HUD that does not show went
+                    // (for example a target that is not display-referred).
+                    {"uiListsDrawn", render.uiListsDrawn},
+                    {"uiListsRefused", render.uiListsRefused},
+                    {"uiCommandsRefused", render.uiCommandsRefused},
                   })
                 );
             }
@@ -171,10 +176,13 @@ namespace conjure::editor::support {
             R"("description":"generation 2 collections in the latest frame"},)"
             R"("renderer":{"type":"object","description":"the last frame's renderer counters, in a session with )"
             R"(a renderer: viewsRendered, viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, )"
-            R"(instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, spritesDropped and msaaSampleCount; )"
-            R"(viewsSkipped, lightsDropped and spritesDropped count what the frame left out, every frame, while the )"
-            R"(log warns once when that starts; msaaSampleCount is the MSAA sample count the frame's views rendered )"
-            R"(with after the device's fallback, 1 when no view rendered"},)"
+            R"(instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, spritesDropped, msaaSampleCount, )"
+            R"(uiListsDrawn, uiListsRefused and uiCommandsRefused; viewsSkipped, lightsDropped, spritesDropped, )"
+            R"(uiListsRefused and uiCommandsRefused count what the frame left out, every frame, while the log warns )"
+            R"(once when that starts; msaaSampleCount is the MSAA sample count the frame's views rendered with after )"
+            R"(the device's fallback, 1 when no view rendered; uiListsDrawn and uiListsRefused count the game UI )"
+            R"(lists drawn and not drawn, uiCommandsRefused the commands refused inside them; the log names the )"
+            R"(reason"},)"
             R"("simulationTime":{"type":"number",)"
             R"("description":"the engine's scaled seconds since it started, which project.open restarts"},)"
             R"("fixedStepIndex":{"type":"integer",)"

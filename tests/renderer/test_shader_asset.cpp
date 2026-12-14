@@ -229,7 +229,7 @@ TEST_SUITE("renderer/shader_asset") {
 
     TEST_CASE("shader_asset - built_in_programs lists every pass program once") {
         const std::span<const shader_program_desc> programs = shader_asset::built_in_programs();
-        CHECK(programs.size() == 26);
+        CHECK(programs.size() == 27);   // ui joined the table with the game UI (docs/design/19_ui_system.md 13.3)
         std::set<std::string> keys = {};
         for (const shader_program_desc &program : programs) {
             CHECK_FALSE(program.name.empty());

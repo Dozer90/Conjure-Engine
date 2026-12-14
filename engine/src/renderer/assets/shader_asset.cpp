@@ -18,10 +18,11 @@ namespace {
     /// build compiles: test_shader_asset holds the two against each other. The last four are the
     /// anti-aliasing programs: the programs of the DEPTH_RESOLVE and FXAA graphics variants and of the
     /// LIGHT_CULL_MSAA and MSAA_HDR_RESOLVE compute variants, which pipeline_cache creates at
-    /// renderer::create.
+    /// renderer::create. "ui" is the game UI's program (docs/design/19_ui_system.md 13.3): pipeline_cache
+    /// resolves it at create and builds one pipeline per display-referred target format.
     /// </summary>
-    const std::array<shader_program_desc, 26> &program_table() {
-        static const std::array<shader_program_desc, 26> table = {{
+    const std::array<shader_program_desc, 27> &program_table() {
+        static const std::array<shader_program_desc, 27> table = {{
           {"shadow_depth", "vs_main", "", "", "", "ALPHA_MASK=0"},
           {"shadow_depth", "vs_main", "ps_main", "", "ALPHA_MASK=1", "ALPHA_MASK=1"},
           {"depth_prepass", "vs_main", "ps_main", "", "ALPHA_MASK=0", ""},
@@ -48,6 +49,7 @@ namespace {
           {"msaa_depth_resolve", "vs_main", "ps_main", "", "", ""},
           {"msaa_hdr_resolve", "", "", "cs_main", "", ""},
           {"fxaa", "vs_main", "ps_main", "", "", ""},
+          {"ui", "vs_main", "ps_main", "", "", ""},
         }};
         return table;
     }

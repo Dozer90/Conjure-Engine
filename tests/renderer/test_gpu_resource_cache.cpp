@@ -784,6 +784,51 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK((rebound.data.flags.x & 1u) == 0);
     }
 
+    TEST_CASE("gpu_resource_cache - a glyph page is an R8 texture written in place at its size, replaced at another") {
+        cache_fixture fixture(3);
+        const std::vector<std::byte> pixels(16 * 8, std::byte{128});
+        const gpu_texture_id page = fixture.cache->enqueue_glyph_page(test_asset_id(60), 16, 8, pixels);
+        CHECK(page.is_valid());
+        CHECK(fixture.cache->find_texture(test_asset_id(60)) == page);
+        CHECK(fixture.flush().completed == 1);
+        REQUIRE(fixture.cache->is_texture_ready(page));
+        const gpu_texture &first = fixture.cache->resolve_texture(page);
+        CHECK(first.format == rhi::texture_format::R8_UNORM);
+        CHECK(first.width == 16);
+        CHECK(first.height == 8);
+        CHECK(first.mipCount == 1);
+        CHECK(first.filter == sampler_filter::LINEAR);
+        CHECK(first.wrap == texture_wrap::CLAMP);
+        CHECK(first.glyphPage);
+        REQUIRE(first.texture != nullptr);
+        CHECK(first.texture->getDesc().format == nvrhi::Format::R8_UNORM);
+        CHECK(first.texture->getDesc().mipLevels == 1);
+        nvrhi::ITexture *firstTexture = first.texture.Get();
+
+        // The same size again: the same id and the same texture, written in place.
+        fixture.device->reset_null_stats();
+        CHECK(fixture.cache->enqueue_glyph_page(test_asset_id(60), 16, 8, pixels) == page);
+        CHECK(fixture.flush().completed == 1);
+        CHECK(fixture.cache->resolve_texture(page).texture.Get() == firstTexture);
+        CHECK(fixture.device->null_stats()->texturesCreated == 0);
+
+        // Another size: the same id, a new texture.
+        const std::vector<std::byte> larger(32 * 8, std::byte{64});
+        CHECK(fixture.cache->enqueue_glyph_page(test_asset_id(60), 32, 8, larger) == page);
+        CHECK(fixture.flush().completed == 1);
+        CHECK(fixture.cache->resolve_texture(page).width == 32);
+        CHECK(fixture.cache->resolve_texture(page).texture.Get() != firstTexture);
+        CHECK(fixture.device->null_stats()->texturesCreated == 1);
+
+        // A page with no asset makes a new entry each time.
+        const gpu_texture_id loose = fixture.cache->enqueue_glyph_page(assets::asset_id(), 16, 8, pixels);
+        const gpu_texture_id other = fixture.cache->enqueue_glyph_page(assets::asset_id(), 16, 8, pixels);
+        CHECK(loose.is_valid());
+        CHECK(other.is_valid());
+        CHECK(loose != other);
+        CHECK(fixture.flush().completed == 2);
+    }
+
     TEST_CASE("gpu_resource_cache - the fallback environment matches the loader fallback") {
         cache_fixture fixture(3);
         const environment_loader loader = {};

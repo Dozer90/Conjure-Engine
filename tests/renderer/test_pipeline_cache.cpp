@@ -250,7 +250,9 @@ TEST_SUITE("renderer/pipeline_cache") {
         REQUIRE(stats.has_value());
         CHECK(stats->graphicsPipelinesCreated == 23);
         CHECK(stats->computePipelinesCreated == 9);
-        CHECK(stats->inputLayoutsCreated == 4);
+        // The mesh, position, sprite and debug layouts, and the game UI's (ui pipelines are built per target format,
+        // not by create).
+        CHECK(stats->inputLayoutsCreated == 5);
         // create builds no multisampled pipeline: only one sample exists until ensure_sample_count.
         CHECK(fixture.pipelines->has_sample_count(1));
         for (const u32 sampleCount : {2u, 4u, 8u}) {
@@ -485,10 +487,12 @@ TEST_SUITE("renderer/pipeline_cache") {
     }
 
     TEST_CASE(
-      "pipeline_cache - the variants, the blits, the clear and the ImGui backend use every built-in program"
+      "pipeline_cache - the variants, the blits, the clear, the ImGui backend and the game UI use every built-in "
+      "program"
     ) {
         // The table lists what the renderer loads: every entry is the program of a variant, one of the two blits,
-        // the back-buffer clear, or the one program imgui_renderer.cpp resolves by name in editor builds. The
+        // the back-buffer clear, the game UI's (the cache resolves it by name for its ui pipelines) or the one
+        // program imgui_renderer.cpp resolves by name in editor builds. The
         // anti-aliasing programs are the programs of the DEPTH_RESOLVE and FXAA graphics variants and of the
         // LIGHT_CULL_MSAA and MSAA_HDR_RESOLVE compute variants.
         std::vector<shader_program_desc> used = {};
@@ -513,9 +517,12 @@ TEST_SUITE("renderer/pipeline_cache") {
             CONJURE_REQUIRE_OK(program);
             used.push_back(program.value().desc());
         }
-        const core::result<shader_asset> imgui = shader_asset::find_built_in("imgui");
-        CONJURE_REQUIRE_OK(imgui);
-        used.push_back(imgui.value().desc());
+        for (const char *name : {"imgui", "ui"}) {
+            CAPTURE(name);
+            const core::result<shader_asset> program = shader_asset::find_built_in(name);
+            CONJURE_REQUIRE_OK(program);
+            used.push_back(program.value().desc());
+        }
         for (const shader_program_desc &program : shader_asset::built_in_programs()) {
             CAPTURE(program.name);
             CAPTURE(program.pixelDefines);
@@ -720,6 +727,49 @@ TEST_SUITE("renderer/pipeline_cache") {
         if (exercised == 0) {
             MESSAGE("the software adapter reports no MSAA sample count above 1; nothing was exercised");
         }
+    }
+
+    TEST_CASE("pipeline_cache - a ui pipeline is created once per display-referred format and refused for any other") {
+        cache_fixture fixture = {};
+        fixture.device->reset_null_stats();
+        const u32 before = fixture.pipelines->pipeline_count();
+        for (const rhi::texture_format format : {rhi::texture_format::RGBA8_SRGB, rhi::texture_format::RGBA16_FLOAT}) {
+            CAPTURE(rhi::to_string(format));
+            CONJURE_CHECK_ERROR(fixture.pipelines->ui(format), core::error_code::INVALID_ARGUMENT);
+        }
+        CHECK(fixture.pipelines->pipeline_count() == before);
+
+        const core::result<nvrhi::IGraphicsPipeline *> unorm = fixture.pipelines->ui(rhi::texture_format::RGBA8_UNORM);
+        const core::result<nvrhi::IGraphicsPipeline *> bgra = fixture.pipelines->ui(rhi::texture_format::BGRA8_UNORM);
+        CONJURE_REQUIRE_OK(unorm);
+        CONJURE_REQUIRE_OK(bgra);
+        CHECK(unorm.value() != bgra.value());
+        CHECK(fixture.pipelines->pipeline_count() == before + 2);
+        // A second request for a format returns its pipeline and creates nothing.
+        const core::result<nvrhi::IGraphicsPipeline *> again = fixture.pipelines->ui(rhi::texture_format::RGBA8_UNORM);
+        CONJURE_REQUIRE_OK(again);
+        CHECK(again.value() == unorm.value());
+        CHECK(fixture.pipelines->pipeline_count() == before + 2);
+        const std::optional<rhi::null_device_stats> stats = fixture.device->null_stats();
+        REQUIRE(stats.has_value());
+        CHECK(stats->graphicsPipelinesCreated == 2);
+
+        // Premultiplied output over the target, a scissor, no depth, both windings (19_ui_system.md 13.3).
+        const nvrhi::GraphicsPipelineDesc &desc = unorm.value()->getDesc();
+        CHECK(desc.renderState.rasterState.scissorEnable);
+        CHECK(desc.renderState.rasterState.cullMode == nvrhi::RasterCullMode::None);
+        CHECK_FALSE(desc.renderState.depthStencilState.depthTestEnable);
+        CHECK_FALSE(desc.renderState.depthStencilState.depthWriteEnable);
+        const nvrhi::BlendState::RenderTarget &blend = desc.renderState.blendState.targets[0];
+        CHECK(blend.blendEnable);
+        CHECK(blend.srcBlend == nvrhi::BlendFactor::One);
+        CHECK(blend.destBlend == nvrhi::BlendFactor::InvSrcAlpha);
+        CHECK(blend.srcBlendAlpha == nvrhi::BlendFactor::One);
+        CHECK(blend.destBlendAlpha == nvrhi::BlendFactor::InvSrcAlpha);
+        REQUIRE(desc.VS != nullptr);
+        REQUIRE(desc.PS != nullptr);
+        CHECK(desc.VS->getDesc().debugName == stage_name("ui", "vs_main", ""));
+        CHECK(desc.PS->getDesc().debugName == stage_name("ui", "ps_main", ""));
     }
 
     TEST_CASE("pipeline_cache - one sample always exists and counts other than 1, 2, 4 and 8 are refused") {

@@ -27,6 +27,7 @@ Radiance `.hdr` files have the engine's own reader, see "Image decoding and JPEG
 | Components | `components.h` | `components.cpp` |
 | The frame | `renderer.h`, `render_target.h` | `renderer.cpp`, `renderer_impl.h`, `render_graph.*`, `transient_pool.*`, `framebuffer_cache.*`, `binding_layouts.*`, `pipeline_cache.*`, `shader_program_loader.*`, `frame_resources.*`, `timer_ring.*`, `warn_latch.h`, `gpu_types.*`, `culling.*`, `draw_list_builder.*`, `exposure_math.*`, `display_encoding.*`, `shadows/*`, `passes/*` |
 | ImGui | `imgui_renderer.h` | `imgui/imgui_renderer.cpp` |
+| Game UI | `ui_draw_list.h` (and `render_scene::uiLists`) | `ui_draw_list.cpp`, `passes/ui_pass.cpp` |
 
 Shaders live in `engine/shaders/` and are compiled by `conjure_add_shaders` into
 `<build>/bin/shaders/index.json`. The structs in `shared/gpu_types.hlsli` are mirrored in `gpu_types.h`
@@ -42,13 +43,13 @@ There are two lists and no third (design R18, code sweep F395):
   pixel and vertex define strings).
 
 No other source names a shader blob. `pipeline_cache.cpp` maps every `graphics_variant` and
-`compute_variant` to the identity of a table entry (`key_of`), and the blits and the clear to three fixed ones
-(`blit` with `ENCODE_SRGB=0`, `blit` with `ENCODE_SRGB=1`, `clear`). The tests look them up through
-`pipeline_cache::program_of` (graphics and compute variants), `blit_program()` (`ENCODE_SRGB=0`, the blit into an
-`*_SRGB` or float target; every blit pipeline takes its vertex stage from it), `encoding_blit_program()`
-(`ENCODE_SRGB=1`, the pixel stage of the blit into an `RGBA8_UNORM` target, see "Display encoding") and
-`clear_program()` (`clear.hlsl`, the back-buffer clear's render pass); `imgui/imgui_renderer.cpp` asks for the
-`imgui` program.
+`compute_variant` to the identity of a table entry (`key_of`), the blits and the clear to three fixed ones
+(`blit` with `ENCODE_SRGB=0`, `blit` with `ENCODE_SRGB=1`, `clear`) and the game UI's pipelines to `ui` (`ui.hlsl`,
+see "Game UI"). The tests look them up through `pipeline_cache::program_of` (graphics and compute variants),
+`blit_program()` (`ENCODE_SRGB=0`, the blit into an `*_SRGB` or float target; every blit pipeline takes its vertex
+stage from it), `encoding_blit_program()` (`ENCODE_SRGB=1`, the pixel stage of the blit into an `RGBA8_UNORM` target,
+see "Display encoding") and `clear_program()` (`clear.hlsl`, the back-buffer clear's render pass), and the `ui` and
+`imgui` programs by name (`shader_asset::find_built_in`); `imgui/imgui_renderer.cpp` asks for the `imgui` program.
 Both go through `shader_program_loader.h`: `resolve_built_in_program` is `shader_asset::find_built_in`
 plus `validate` against the shader library, so a program is refused whole, before any of its device
 shaders exists, when the table lacks it or the index lacks one of its stages; `create_program_shader`
@@ -129,10 +130,11 @@ past the f32 range and non-finite vectors or transforms.
 3. `render_view_graph`: one render graph per view, passes added only when they have work:
    `shadow_cascade_0..3`, `shadow_atlas`, `depth_prepass`, `light_cull`, `ssao_gtao`, `ssao_blur_h/v`,
    `forward_opaque`, `skybox`, `forward_blend`, `world_sprites`, `debug_draw`, `exposure_histogram`,
-   `exposure_adapt`, `bloom_down_0..5`, `bloom_up_4..0`, `tonemap`, `screen_sprites` and `blit` (only
+   `exposure_adapt`, `bloom_down_0..5`, `bloom_up_4..0`, `tonemap`, `screen_sprites`, `blit` (only
    when the target is not `RGBA8_SRGB`; the `ENCODE_SRGB=1` permutation for `RGBA8_UNORM`, see "Display
-   encoding"). The graph validates (read before write asserts in Debug,
-   logs an ERROR and skips the pass), culls backwards, computes lifetimes and takes its transients
+   encoding") and `ui_pass` (only in a view that was given UI lists, see "Game UI"). The graph validates
+   (read before write asserts in Debug, logs an ERROR and skips the pass), culls backwards, computes
+   lifetimes and takes its transients
    from the pool (no aliasing, NVRHI automatic barriers). The shadow passes bind 1x1 stand-ins in place
    of the shadow maps they render into (`pass_shared::shadow_view_set`), since a subresource cannot be
    the depth target and a bound shader resource at once. `world_sprites` and `debug_draw` write `hdr`
@@ -209,8 +211,9 @@ The null device the gates measure through is allocation-free in steady state as 
 
 Conventions: reverse-Z everywhere (near = 1, far = 0, `GreaterOrEqual`), classic NVRHI binding sets
 with `registerSpaceIsDescriptorSet`, a volatile constant buffer at `b0` and 16 bytes of push constants
-at `b1` in space 0 (32 for `imgui.hlsl`: `gpu::imgui_constants`, the display rectangle and a flags word,
-compared with the shader by `test_gpu_types.cpp`), the material set in space 1, matrices uploaded verbatim
+at `b1` in space 0 (32 for `imgui.hlsl`: `gpu::imgui_constants`, the display rectangle and a flags word, and 32
+for `ui.hlsl`: `gpu::ui_constants`, which shares the `imgui` binding layout; both compared with the shaders by
+`test_gpu_types.cpp`), the material set in space 1, matrices uploaded verbatim
 from glm and consumed with `mul(vector, matrix)`.
 
 ### Matrix layout and the SPIR-V build
@@ -278,6 +281,36 @@ a UNORM target. The ImGui backend declares itself in its context with `attach_to
 `create()` for a context current then, `engine::imgui_layer::on_attach` for the context it creates after
 the renderer, and `render()` for a context that has no renderer backend yet; the destructor withdraws the
 declaration from a context that outlives it.
+
+### Game UI
+
+The renderer's side of the game UI (docs/design/19_ui_system.md 13.2-13.4, 13.8). Extraction fills
+`render_scene::uiLists` through `add_ui_list` (the lists are kept from frame to frame, `clear` empties each in place);
+each `ui_draw_list` names a target (invalid: the swapchain), an optional viewport bounding its scissors, pixel-space
+vertices with straight-alpha display-referred RGBA8 colours, indices and commands (clip, texture, index range,
+material, SDF edge gain). `prepare_ui_lists` (renderer.cpp, after the views are prepared) gives each list to the last
+prepared view that renders into its target and refuses, counts (`render_stats::uiListsRefused`) and warns once (R19)
+about a list whose target is not display-referred (`ui_target_is_display_referred`: `RGBA8_UNORM` or `BGRA8_UNORM`;
+the WARN names `renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED`), whose target no view renders into, or that would take
+the view past 2^32 UI vertices or indices; a list with no command or no index is skipped. `ui_pass` then joins only
+that view's graph, after the blit (it is counted in `MAX_PASSES_PER_VIEW`), once the renderer has its pipeline and has
+grown its buffers (`ui_pass::reserve`); when the device refuses either, the view's lists are refused, counted and
+warned about the same way. The pass writes each list's vertices and indices once into its own buffers, and per command
+sets the graphics state once with the scissor `ui_command_scissor` gives (the clip clamped to the list's bounds in
+floating point, minimum truncated, maximum rounded up: the rule of the ImGui backend and of the goldens' CPU
+rasteriser), pushes `gpu::ui_constants` (target size, material, `UI_FLAG_ENCODE_SRGB` for an `IMAGE` whose texture
+samples linear, edge gain) and draws. A command with an index range past its list, an index past the list's vertices,
+an unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused and
+counted (`uiCommandsRefused`), as `soft_raster` refuses it, so both draw the rest of the list. An `SDF_TEXT` command
+whose page is not ready (its texture resolves to the white fallback) draws nothing until it is.
+`ui.hlsl` outputs premultiplied colour for the `ONE, ONE_MINUS_SRC_ALPHA` blend of `pipeline_cache::ui` (one pipeline
+per display-referred format, built with the blit at `create` and `create_render_target`); `SDF_TEXT` multiplies the
+vertex alpha by `ui_sdf_coverage` of `shared/ui_coverage.hlsli`, which `test_ui_coverage_reference.cpp` compiles
+through `hlsl_shim.h` and holds to `tests/support/engine`'s `soft_raster` within one step. Glyph pages are R8
+textures `renderer::upload_glyph_page` uploads whole (`gpu_resource_cache::enqueue_glyph_page`, a texture entry
+sampled bilinearly with clamped edges). A page's state is tracked rather than permanent, so a page uploaded again at
+the same size is written into its texture (the ImGui atlas precedent: no new texture, no rebinding); a new size
+replaces the texture.
 
 ### The tonemap pass and the view's background
 
@@ -426,16 +459,18 @@ using a refused texture rebind that slot to its fallback (white, flat normal or 
 `draw_list_builder`, `cascade_builder`, `shadow_atlas_allocator`, `render_graph`, `transient_pool`,
 `gpu_types`, `tonemap_reference`, `gtao_reference`, `shadow_lookup_reference`, `exposure_math`,
 `pipeline_cache`, `gpu_resource_cache`, `warn_latch`, `display_encoding`, `renderer_null_frame`,
-`renderer_failures`, `renderer_gpu`). Everything runs on the null device; the `[gpu]` cases use WARP and skip
-without `precondition::SOFTWARE_GPU_ADAPTER`, except those that name the software Vulkan adapter, which draw on
-the CPU Vulkan driver under the validation layer, skip without `precondition::SOFTWARE_VULKAN_ADAPTER` and are
-compiled only where the Vulkan backend is (`CONJURE_RHI_VULKAN`). The
-`*_reference` files compile the shared shader headers natively through `hlsl_shim.h`. Test glTF, PNG, HDR,
-JPEG XL and ICC inputs are generated in the tests (no binary assets): `test_jpeg_xl.cpp` writes every JPEG XL
-layout through the private encoder, a 16-bit PNG and ICC v2 profiles by hand. The allocation gates
-(`CONJURE_CHECK_NO_ALLOCATIONS`) live next to the code they pin: the whole frame and extraction plus
-culling in `test_renderer_null_frame.cpp`, the warm `cull_scratch` in `test_culling.cpp`, the rebuilt
-graph in `test_render_graph.cpp` and the repeated atlas allocation in `test_shadow_atlas_allocator.cpp`.
+`renderer_failures`, `renderer_gpu`, `ui_pass`, `ui_coverage_reference`). Everything runs on the null
+device; the `[gpu]` cases use WARP and skip without `precondition::SOFTWARE_GPU_ADAPTER`, except those that
+name the software Vulkan adapter, which draw on the CPU Vulkan driver under the validation layer, skip
+without `precondition::SOFTWARE_VULKAN_ADAPTER` and are compiled only where the Vulkan backend is
+(`CONJURE_RHI_VULKAN`). The `*_reference` files compile the shared shader headers natively through
+`hlsl_shim.h`; `test_ui_coverage_reference.cpp` also compiles `tests/support/engine/src/soft_raster.cpp` into
+the binary, which links no engine test support otherwise. Test glTF, PNG, HDR, JPEG XL and ICC inputs are
+generated in the tests (no binary assets): `test_jpeg_xl.cpp` writes every JPEG XL layout through the private
+encoder, a 16-bit PNG and ICC v2 profiles by hand. The allocation gates (`CONJURE_CHECK_NO_ALLOCATIONS`) live
+next to the code they pin: the whole frame and extraction plus culling in `test_renderer_null_frame.cpp`, a
+frame with UI in `test_ui_pass.cpp`, the warm `cull_scratch` in `test_culling.cpp`, the rebuilt graph in
+`test_render_graph.cpp` and the repeated atlas allocation in `test_shadow_atlas_allocator.cpp`.
 Their benchmark counterparts are `renderer.extract_10k` and `renderer.null_frame_10k`
 (`tests/benchmarks/bench_render_null_frame.cpp`, thresholds `allocs: 0`). Every other case gets its
 null device from `renderer_test_support` with NVRHI's validation layer on (`enableDebugLayer`), so

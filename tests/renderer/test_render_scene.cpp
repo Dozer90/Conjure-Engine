@@ -5,6 +5,7 @@
 
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
+#include "conjure/renderer/ui_draw_list.h"
 
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/math.h"
@@ -151,6 +152,45 @@ TEST_SUITE("renderer/render_scene") {
         CHECK(scene.antiAliasing == anti_aliasing_settings());
         CHECK(scene.debugDraw.empty());
         CHECK(scene.meshes.capacity() == meshCapacity);
+    }
+
+    TEST_CASE("render_scene - UI lists are kept by clear, emptied in place and reused by add_ui_list") {
+        render_scene scene = {};
+        CHECK(scene.ui_lists().empty());
+        ui_draw_list &first = scene.add_ui_list();
+        first.vertices.resize(40);
+        first.indices.resize(60);
+        first.commands.resize(3);
+        first.target = render_target_id::from_u64((u64{1} << 32) | 2u);
+        ui_draw_list &second = scene.add_ui_list();
+        second.indices.resize(6);
+        CHECK(scene.uiListCount == 2);
+        REQUIRE(scene.ui_lists().size() == 2);
+        CHECK(scene.ui_lists()[0].indices.size() == 60);
+        CHECK(scene.ui_lists()[1].indices.size() == 6);
+        const usize vertexCapacity = scene.uiLists[0].vertices.capacity();
+        const usize indexCapacity = scene.uiLists[0].indices.capacity();
+
+        scene.clear();
+        CHECK(scene.uiListCount == 0);
+        CHECK(scene.ui_lists().empty());
+        REQUIRE(scene.uiLists.size() == 2);   // kept, not destroyed
+        CHECK(scene.uiLists[0].vertices.empty());
+        CHECK(scene.uiLists[0].vertices.capacity() == vertexCapacity);
+        CHECK(scene.uiLists[0].indices.capacity() == indexCapacity);
+        CHECK(scene.uiLists[1].indices.empty());
+
+        // The next frame's first list is the kept first element, emptied and back on the swapchain.
+        ui_draw_list &reused = scene.add_ui_list();
+        CHECK(&reused == scene.uiLists.data());
+        CHECK_FALSE(reused.target.is_valid());
+        CHECK(reused.indices.capacity() == indexCapacity);
+        CHECK(scene.uiListCount == 1);
+        CHECK(scene.uiLists.size() == 2);
+        static_cast<void>(scene.add_ui_list());
+        static_cast<void>(scene.add_ui_list());
+        CHECK(scene.uiLists.size() == 3);
+        CHECK(scene.ui_lists().size() == 3);
     }
 
     TEST_CASE("render_scene_pair - begin_extract clears the write slot and end_extract swaps") {

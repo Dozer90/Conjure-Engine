@@ -303,6 +303,16 @@ class CONJURE_API renderer
     <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id,
     <span class="k">const</span> <a href="../environment-asset/environment-asset.html">environment_asset</a> &amp;env);</code></pre></div>
 
+#### `upload_glyph_page` {#function-upload-glyph-page}
+
+<div class="function-declaration" id="function-upload-glyph-page-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../gpu-ids.html#symbol-gpu-texture-id">gpu_texture_id</a> upload_glyph_page(
+    <span class="k">const</span> <a href="../../assets/asset-types.html#symbol-asset-id">assets::asset_id</a> &amp;id,
+    <a href="../../core/types.html#symbol-u32">u32</a> width,
+    <a href="../../core/types.html#symbol-u32">u32</a> height,
+    std::span&lt;<span class="k">const</span> std::byte&gt; pixels);</code></pre></div>
+
+<p>Queues a page of the game UI&#x27;s glyphs: width x height bytes, rows top to bottom, as an <code>R8_UNORM</code> texture with one mip, sampled bilinearly with clamped edges; a UI command names it as its texture, and an <code>SDF_TEXT</code> command draws nothing until the page is ready. The page goes up whole, like <code>upload_texture</code>. A page uploaded again under the same asset id keeps the id: one of the same size is rewritten in place, a new size replaces the texture. A size of 0, past <code>texture_asset::MAX_DIMENSION</code> or not matching the bytes is refused with a <code>WARN</code> and an invalid id. Safe from any thread, like the other <code>upload_</code>* calls.</p>
+
 #### `upload_material` {#function-upload-material}
 
 <div class="function-declaration" id="function-upload-material-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../gpu-ids.html#symbol-gpu-material-id">gpu_material_id</a> upload_material(

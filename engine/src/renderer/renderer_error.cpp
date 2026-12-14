@@ -23,6 +23,9 @@ std::string_view conjure::renderer::renderer_error_name(renderer_error code) noe
         case renderer_error::INVALID_SETTINGS: {
             return "INVALID_SETTINGS";
         }
+        case renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED: {
+            return "UI_TARGET_NOT_DISPLAY_REFERRED";
+        }
         case renderer_error::COUNT: {
             return "";
         }

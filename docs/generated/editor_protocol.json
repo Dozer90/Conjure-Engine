@@ -3185,7 +3185,7 @@
                     },
                     "renderer": {
                         "type": "object",
-                        "description": "the last frame's renderer counters, in a session with a renderer: viewsRendered, viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, spritesDropped and msaaSampleCount; viewsSkipped, lightsDropped and spritesDropped count what the frame left out, every frame, while the log warns once when that starts; msaaSampleCount is the MSAA sample count the frame's views rendered with after the device's fallback, 1 when no view rendered"
+                        "description": "the last frame's renderer counters, in a session with a renderer: viewsRendered, viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, spritesDropped, msaaSampleCount, uiListsDrawn, uiListsRefused and uiCommandsRefused; viewsSkipped, lightsDropped, spritesDropped, uiListsRefused and uiCommandsRefused count what the frame left out, every frame, while the log warns once when that starts; msaaSampleCount is the MSAA sample count the frame's views rendered with after the device's fallback, 1 when no view rendered; uiListsDrawn and uiListsRefused count the game UI lists drawn and not drawn, uiCommandsRefused the commands refused inside them; the log names the reason"
                     },
                     "simulationTime": {
                         "type": "number",
@@ -4994,5 +4994,5 @@
         "STALE_STATE",
         "INTERNAL"
     ],
-    "schemaHash": "843c0bbce6e69372"
+    "schemaHash": "85fdf1539ecd72e6"
 }

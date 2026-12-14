@@ -31,6 +31,8 @@
 #include <limits>
 #include <mutex>
 #include <numeric>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -187,6 +189,9 @@ namespace {
         return record;
     }
 
+    // The back buffer's format, or RGBA8_SRGB when the renderer has no swapchain, where it only picks the ImGui and
+    // swapchain UI pipelines' format and the back buffer's clear value. Not the engine's swapchain format
+    // (rhi_subsystem::swapchain_format, RGBA8_UNORM): the two are separate contracts.
     [[nodiscard]] rhi::texture_format swapchain_format(const rhi::swapchain *swapchain) noexcept {
         return swapchain != nullptr ? swapchain->desc().format : rhi::texture_format::RGBA8_SRGB;
     }
@@ -392,6 +397,10 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     if (desc.swapchain != nullptr) {
         const rhi::texture_format backBufferFormat = swapchain_format(desc.swapchain);
         CONJURE_TRY(state.pipelines->blit(backBufferFormat));
+        // The game UI's pipeline where UI can draw into the back buffer (docs/design/19_ui_system.md 13.3).
+        if (ui_target_is_display_referred(backBufferFormat)) {
+            CONJURE_TRY(state.pipelines->ui(backBufferFormat));
+        }
         // The back-buffer clear through a render pass, for back buffers that cannot be transfer destinations.
         // Built for every swapchain: the capability is read each frame, and a Vulkan resize may change it.
         CONJURE_TRY_ASSIGN(state.backBufferClearPipeline, state.pipelines->clear(backBufferFormat));
@@ -458,6 +467,7 @@ core::result<std::unique_ptr<renderer>> renderer::create(const renderer_desc &de
     state.fxaa = std::make_unique<fxaa_pass>(shared);
     state.screenSprites = std::make_unique<sprite_pass>(shared, sprite_space::SCREEN);
     state.blit = std::make_unique<blit_pass>(shared);
+    state.ui = std::make_unique<ui_pass>(shared);
 
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
     if (desc.enableImGui && desc.swapchain != nullptr) {
@@ -506,6 +516,28 @@ gpu_material_id renderer::upload_material(const assets::asset_id &id, const mate
 
 gpu_environment_id renderer::upload_environment(const assets::asset_id &id, const environment_asset &env) {
     return mImpl->resources->enqueue_environment(id, env);
+}
+
+gpu_texture_id renderer::upload_glyph_page(
+  const assets::asset_id &id,
+  u32 width,
+  u32 height,
+  std::span<const std::byte> pixels
+) {
+    const bool sized = width > 0 && height > 0 && width <= texture_asset::MAX_DIMENSION
+      && height <= texture_asset::MAX_DIMENSION;
+    if (!sized || pixels.size() != usize{width} * height) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "upload_glyph_page: a {} x {} page of {} bytes is refused (each side 1 to {}, one byte per pixel)",
+          width,
+          height,
+          pixels.size(),
+          texture_asset::MAX_DIMENSION
+        );
+        return gpu_texture_id();
+    }
+    return mImpl->resources->enqueue_glyph_page(id, width, height, pixels);
 }
 
 // The release_* calls never read frameIndex, which render() increments on the render thread: the cache buries at the
@@ -562,6 +594,9 @@ core::result<render_target_id> renderer::create_render_target(const render_targe
         return device_lost_error();
     }
     CONJURE_TRY(mImpl->pipelines->blit(desc.colourFormat));
+    if (ui_target_is_display_referred(desc.colourFormat)) {
+        CONJURE_TRY(mImpl->pipelines->ui(desc.colourFormat));
+    }
 
     std::unique_ptr<render_target> target = std::make_unique<render_target>();
     render_target::impl &targetState = renderer_access::state(*target);
@@ -882,6 +917,7 @@ namespace {
 namespace {
 
 void prepare_view(renderer_state &state, frame_view_state &stateOfView, const render_scene &scene);
+void prepare_ui_lists(renderer_state &state, const render_scene &scene);
 
 /// <summary>
 /// Copies the scene's settings groups into the frame's (renderer_state::frameSettings) and sanitises each one
@@ -1266,6 +1302,7 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         prepare_view(state, stateOfView, scene);
         ++state.preparedViewCount;
     }
+    prepare_ui_lists(state, scene);
 
     // One instance upload for every region of every view.
     const u32 instanceCount = static_cast<u32>(state.instanceData.size());
@@ -1274,6 +1311,97 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
           state.frame.instances(),
           state.instanceData.data(),
           state.instanceData.size() * sizeof(gpu::instance)
+        );
+    }
+}
+
+/// <summary>
+/// Gives each of the frame's UI lists (render_scene::ui_lists) to the last prepared view that renders into its
+/// target (docs/design/19_ui_system.md 13.2-13.4), which draws it after its blit (ui_pass). A list is refused,
+/// counted in render_stats::uiListsRefused and warned about once until a frame without the condition, when its
+/// target is not display-referred (renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED: an RGBA8_SRGB target would
+/// encode the display-referred colours a second time, 13.8), when no view of the frame renders into its target, or
+/// when the view's lists together hold 2^32 vertices or indices or more. A list with no command or no index draws
+/// nothing and is skipped silently; ui_pass checks each command's indices (a bad one refuses that command only).
+/// </summary>
+void prepare_ui_lists(renderer_state &state, const render_scene &scene) {
+    u32 wrongFormat = 0;
+    u32 withoutView = 0;
+    u32 oversized = 0;
+    rhi::texture_format firstWrongFormat = rhi::texture_format::UNKNOWN;
+    const std::span<frame_view_state> views = state.prepared_views();
+    for (const ui_draw_list &list : scene.ui_lists()) {
+        if (list.commands.empty() || list.indices.empty()) {
+            continue;
+        }
+        frame_view_state *owner = nullptr;
+        for (usize index = views.size(); index > 0; --index) {
+            frame_view_state &candidate = views[index - 1];
+            if (candidate.view != nullptr && candidate.view->target == list.target) {
+                owner = &candidate;
+                break;
+            }
+        }
+        if (owner == nullptr) {
+            ++withoutView;
+            continue;
+        }
+        if (!ui_target_is_display_referred(owner->targetFormat)) {
+            if (wrongFormat == 0) {
+                firstWrongFormat = owner->targetFormat;
+            }
+            ++wrongFormat;
+            continue;
+        }
+        const u64 vertexTotal = u64{owner->uiVertexCount} + list.vertices.size();
+        const u64 indexTotal = u64{owner->uiIndexCount} + list.indices.size();
+        if (vertexTotal > 0xFFFFFFFFull || indexTotal > 0xFFFFFFFFull) {
+            ++oversized;
+            continue;
+        }
+        const math::uvec2 size = owner->targetSize;
+        math::urect bounds = list.viewport;
+        if (bounds.is_empty()) {
+            bounds = math::urect{0, 0, size.x, size.y};
+        }
+        bounds.x = std::min(bounds.x, size.x);
+        bounds.y = std::min(bounds.y, size.y);
+        bounds.width = std::min(bounds.width, size.x - bounds.x);
+        bounds.height = std::min(bounds.height, size.y - bounds.y);
+        ui_list_draw draw = {};
+        draw.list = &list;
+        draw.bounds = bounds;
+        draw.firstVertex = owner->uiVertexCount;
+        draw.firstIndex = owner->uiIndexCount;
+        owner->uiDraws.push_back(draw);
+        owner->uiVertexCount = static_cast<u32>(vertexTotal);
+        owner->uiIndexCount = static_cast<u32>(indexTotal);
+    }
+    state.stats.uiListsRefused += wrongFormat + withoutView + oversized;
+    if (state.uiTargetFormatWarning.update(wrongFormat > 0)) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "{}: {} UI list(s) name a {} target; UI draws only into RGBA8_UNORM or BGRA8_UNORM, so they are refused "
+          "(logged once until a frame without such a list, render_stats::uiListsRefused counts every frame)",
+          renderer_error_name(renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED),
+          wrongFormat,
+          rhi::to_string(firstWrongFormat)
+        );
+    }
+    if (state.uiWithoutViewWarning.update(withoutView > 0)) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "{} UI list(s) name a target no view renders into this frame; not drawn (logged once until a frame "
+          "without such a list, render_stats::uiListsRefused counts every frame)",
+          withoutView
+        );
+    }
+    if (state.uiOversizedListWarning.update(oversized > 0)) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "{} UI list(s) would take one view past 2^32 UI vertices or indices; not drawn (logged once until a frame "
+          "without such a list, render_stats::uiListsRefused counts every frame)",
+          oversized
         );
     }
 }
@@ -1899,6 +2027,22 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
         state.blit->set_pipeline(blitPipeline.has_value() ? blitPipeline.value() : nullptr);
         graph.add_pass(*state.blit);
     }
+    // The game UI after the blit, only in a view prepare_ui_lists gave lists to (19_ui_system.md 13.3): their
+    // targets are display-referred, so never the LDR the tonemap wrote directly. Lists the device cannot draw (no
+    // pipeline, no buffers) are refused and counted like the others, never dropped silently (13.8).
+    if (!stateOfView.uiDraws.empty()) {
+        nvrhi::IGraphicsPipeline *uiPipeline = nullptr;
+        if (!shared.graph.ldrIsTarget) {
+            core::result<nvrhi::IGraphicsPipeline *> found = state.pipelines->ui(stateOfView.targetFormat);
+            uiPipeline = found.has_value() ? found.value() : nullptr;
+        }
+        if (uiPipeline != nullptr && state.ui->reserve(stateOfView.uiVertexCount, stateOfView.uiIndexCount)) {
+            state.ui->set_pipeline(uiPipeline);
+            graph.add_pass(*state.ui);
+        } else {
+            state.stats.uiListsRefused += static_cast<u32>(stateOfView.uiDraws.size());
+        }
+    }
 
     graph.compile(*state.pool, state.frameIndex);
     refuse_unavailable_msaa_targets(state, stateOfView);
@@ -2083,8 +2227,27 @@ core::result<void> renderer::render(const render_scene &scene) {
     //    references they return live until the next collect(), so jobs the render thread helps with
     //    inside parallel_for may call upload_* / release_* without deadlocking (design 5).
     prepare_frame(state, scene, backBuffer);
+    const u32 uiListsRefusedBeforeGraphs = state.stats.uiListsRefused;
     for (frame_view_state &view : state.prepared_views()) {
         render_view_graph(state, view, scene);
+    }
+    const u32 uiListsUndrawable = state.stats.uiListsRefused - uiListsRefusedBeforeGraphs;
+    if (state.uiDeviceRefusalWarning.update(uiListsUndrawable > 0)) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "{} UI list(s) not drawn: the device refused the UI pipeline of their target or the UI buffers (logged "
+          "once until a frame without such a list, render_stats::uiListsRefused counts every frame)",
+          uiListsUndrawable
+        );
+    }
+    if (state.uiCommandWarning.update(state.stats.uiCommandsRefused > 0)) {
+        CONJURE_LOG_WARN(
+          LOG_RENDERER,
+          "{} UI command(s) refused: an index range past the list, an index past its vertices, an unknown material "
+          "or an SDF edge gain that is negative, not finite or 2^20 or more (logged once until a frame without one, "
+          "render_stats::uiCommandsRefused counts every frame)",
+          state.stats.uiCommandsRefused
+        );
     }
     state.stats.msaaSampleCount = state.stats.viewsRendered > 0 ? state.frameMsaaSampleCount : 1u;
 

@@ -2,6 +2,8 @@
 
 #include "conjure/core/assert.h"
 
+#include <algorithm>
+
 using namespace conjure;
 using namespace conjure::renderer;
 
@@ -32,6 +34,22 @@ std::span<mesh_instance> conjure::renderer::render_scene::allocate_meshes(u32 co
     return std::span<mesh_instance>(meshes.data(), meshes.size());
 }
 
+ui_draw_list &conjure::renderer::render_scene::add_ui_list() {
+    // A count past the kept lists (set by hand) continues after the last of them.
+    if (uiListCount >= uiLists.size()) {
+        uiListCount = static_cast<u32>(uiLists.size());
+        uiLists.emplace_back();
+    }
+    ui_draw_list &list = uiLists[uiListCount];
+    ++uiListCount;
+    list.clear();
+    return list;
+}
+
+std::span<const ui_draw_list> conjure::renderer::render_scene::ui_lists() const noexcept {
+    return std::span<const ui_draw_list>(uiLists.data(), std::min<usize>(uiListCount, uiLists.size()));
+}
+
 void conjure::renderer::render_scene::clear() noexcept {
     frameIndex = 0;
     deltaSeconds = 0.0f;
@@ -45,6 +63,11 @@ void conjure::renderer::render_scene::clear() noexcept {
     ssao = ssao_settings();
     antiAliasing = anti_aliasing_settings();
     debugDraw.clear();
+    // The lists themselves stay: vector::clear would destroy them and free the arrays they own.
+    uiListCount = 0;
+    for (ui_draw_list &list : uiLists) {
+        list.clear();
+    }
 }
 
 /*===========================================================================*/

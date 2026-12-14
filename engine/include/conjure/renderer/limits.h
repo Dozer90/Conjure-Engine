@@ -45,14 +45,14 @@ namespace conjure::renderer {
 
     /// <summary>
     /// Passes one view's render graph executes at most: a pass per shadow cascade, the bloom chain
-    /// (BLOOM_MIP_COUNT down passes, one up pass fewer) and nineteen single passes (shadow_atlas,
+    /// (BLOOM_MIP_COUNT down passes, one up pass fewer) and twenty single passes (shadow_atlas,
     /// depth_prepass, msaa_depth_resolve, light_cull, ssao_gtao, ssao_blur_h, ssao_blur_v, forward_opaque,
     /// skybox, forward_blend, world_sprites, debug_draw, msaa_hdr_resolve, exposure_histogram,
-    /// exposure_adapt, tonemap, fxaa, screen_sprites, blit). The two resolves belong to MSAA and fxaa to the
-    /// FXAA filter. render_stats::passNames holds MAX_VIEWS times this many. CPU-only: not mirrored in
-    /// gpu_types.hlsli.
+    /// exposure_adapt, tonemap, fxaa, screen_sprites, blit, ui_pass). The two resolves belong to MSAA, fxaa to
+    /// the FXAA filter and ui_pass to a view that draws game UI (docs/design/19_ui_system.md 13.3).
+    /// render_stats::passNames holds MAX_VIEWS times this many. CPU-only: not mirrored in gpu_types.hlsli.
     /// </summary>
-    inline constexpr u32 MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 19;
+    inline constexpr u32 MAX_PASSES_PER_VIEW = MAX_SHADOW_CASCADES + (2 * BLOOM_MIP_COUNT - 1) + 20;
 
     /// <summary>
     /// Frames a single-sample transient texture, and every transient buffer, may stay pooled without use: it

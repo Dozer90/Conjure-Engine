@@ -54,6 +54,14 @@ namespace conjure::renderer::gpu {
     inline constexpr u32 IMGUI_CONSTANTS_SIZE = 32;
     inline constexpr u32 IMGUI_FLAG_ENCODE_SRGB = 1;
 
+    // ui.hlsl declares its own push-constant block for the same reason (CONJURE_UI_CONSTANTS_SIZE,
+    // CONJURE_UI_MATERIAL_*, CONJURE_UI_FLAG_*). The material values are those of renderer::ui_material.
+    inline constexpr u32 UI_CONSTANTS_SIZE = 32;
+    inline constexpr u32 UI_MATERIAL_SOLID = 0;
+    inline constexpr u32 UI_MATERIAL_IMAGE = 1;
+    inline constexpr u32 UI_MATERIAL_SDF_TEXT = 2;
+    inline constexpr u32 UI_FLAG_ENCODE_SRGB = 1;
+
     /// <summary>
     /// Near plane of every local-light shadow projection (CONJURE_LOCAL_SHADOW_NEAR_PLANE in the HLSL
     /// header): the shaders linearise the reverse-Z atlas depths with it for the PCSS penumbra.
@@ -144,6 +152,24 @@ namespace conjure::renderer::gpu {
         u32 padding2 = 0;
     };
 
+    /// <summary>
+    /// The push constants of ui.hlsl (docs/design/19_ui_system.md 13.3): the target's size in pixels, which the
+    /// vertices are projected from, the command's material (UI_MATERIAL_*), its flags (UI_FLAG_ENCODE_SRGB for an
+    /// IMAGE whose texture samples linear) and its SDF edge gain. They reach the shader as push constants, never
+    /// through the view constants, so the same pipeline can draw UI outside any view. Scalars only, so the D3D12
+    /// and Vulkan layouts agree.
+    /// </summary>
+    struct ui_constants {
+        f32 targetWidth = 1.0f;
+        f32 targetHeight = 1.0f;
+        u32 material = UI_MATERIAL_SOLID;
+        u32 flags = 0;
+        f32 edgeGain = 0.0f;
+        u32 padding0 = 0;
+        u32 padding1 = 0;
+        u32 padding2 = 0;
+    };
+
     static_assert(sizeof(view_constants) == VIEW_CONSTANTS_SIZE, "gpu_view_constants is 1024 bytes");
     static_assert(offsetof(view_constants, cameraPosition) == 320, "gpu_view_constants::cameraPosition offset");
     static_assert(offsetof(view_constants, counts) == 368, "gpu_view_constants::counts offset");
@@ -168,6 +194,9 @@ namespace conjure::renderer::gpu {
     static_assert(sizeof(draw_constants) == DRAW_CONSTANTS_SIZE, "gpu_draw_constants is 16 bytes");
     static_assert(sizeof(exposure_state) == EXPOSURE_STATE_SIZE, "gpu_exposure_state is 16 bytes");
     static_assert(sizeof(imgui_constants) == IMGUI_CONSTANTS_SIZE, "imgui_constants is 32 bytes");
+    static_assert(sizeof(ui_constants) == UI_CONSTANTS_SIZE, "ui_constants is 32 bytes");
+    static_assert(offsetof(ui_constants, material) == 8, "ui_constants::material offset");
+    static_assert(offsetof(ui_constants, edgeGain) == 16, "ui_constants::edgeGain offset");
     static_assert(std::is_trivially_copyable_v<view_constants>, "view constants are uploaded verbatim");
     static_assert(std::is_trivially_copyable_v<instance>, "instances are uploaded verbatim");
 

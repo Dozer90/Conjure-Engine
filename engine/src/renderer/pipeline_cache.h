@@ -25,6 +25,9 @@
 //   ENCODE_SRGB=1 pixel shader.
 // - Clear pipelines (clear.hlsl: the back-buffer clear when the back buffers are not transfer destinations):
 //   per format too; renderer::create builds the swapchain's.
+// - UI pipelines (ui.hlsl, docs/design/19_ui_system.md 13.3): per display-referred target format
+//   (ui_target_is_display_referred), created beside the blit of such a format at create (swapchain) and at
+//   create_render_target. Their shaders and input layout are created by create, so a missing ui program fails there.
 // - Multisampled pipelines: ensure_sample_count(n) creates, for one MSAA sample count, the variants that
 //   draw into the multisampled targets (is_multisampled_variant), both cull modes of the mesh ones:
 //   multisampled_pipeline_count() pipelines per count. renderer::create creates its configured count (a refusal
@@ -33,8 +36,9 @@
 //
 // The cache names no shader blob of its own (R18, code sweep F395): every variant maps to one program
 // of shader_asset's built-in table (program_of), the blits to blit_program() and encoding_blit_program(),
-// the clears to clear_program(), and create() resolves each through renderer/shader_program_loader.h,
-// which validates the whole program against the shader library before a stage of it is created.
+// the clears to clear_program(), the UI pipelines to the "ui" program, and create() resolves each through
+// renderer/shader_program_loader.h, which validates the whole program against the shader library before a stage of
+// it is created.
 
 namespace conjure::renderer {
 
@@ -133,15 +137,19 @@ namespace conjure::renderer {
             std::array<nvrhi::ComputePipelineHandle, COMPUTE_COUNT> mCompute = {};
             std::unordered_map<u8, nvrhi::GraphicsPipelineHandle> mBlit = {};
             std::unordered_map<u8, nvrhi::GraphicsPipelineHandle> mClear = {};
+            std::unordered_map<u8, nvrhi::GraphicsPipelineHandle> mUi = {};
             nvrhi::InputLayoutHandle mMeshLayout = nullptr;
             nvrhi::InputLayoutHandle mPositionLayout = nullptr;
             nvrhi::InputLayoutHandle mSpriteLayout = nullptr;
             nvrhi::InputLayoutHandle mDebugLayout = nullptr;
+            nvrhi::InputLayoutHandle mUiLayout = nullptr;
             nvrhi::ShaderHandle mBlitVertex = nullptr;
             nvrhi::ShaderHandle mBlitPixel = nullptr;               // ENCODE_SRGB=0
             nvrhi::ShaderHandle mBlitPixelEncode = nullptr;         // ENCODE_SRGB=1
             nvrhi::ShaderHandle mClearVertex = nullptr;
             nvrhi::ShaderHandle mClearPixel = nullptr;
+            nvrhi::ShaderHandle mUiVertex = nullptr;
+            nvrhi::ShaderHandle mUiPixel = nullptr;
             u32 mPipelinesCreated = 0;
 
         public:
@@ -219,7 +227,16 @@ namespace conjure::renderer {
             [[nodiscard]] core::result<nvrhi::IGraphicsPipeline *> clear(rhi::texture_format targetFormat);
 
             /// <summary>
-            /// Pipelines created so far (graphics, both cull modes, compute, multisampled, blits, clears).
+            /// The game UI's pipeline for a target colour format, created on first request (outside frames): ui.hlsl
+            /// with the premultiplied blend ONE, ONE_MINUS_SRC_ALPHA on colour and alpha, a scissor, no depth and no
+            /// culling (layout 'ui', input ui_vertex). Fails with core::error_code::INVALID_ARGUMENT for a format UI
+            /// does not draw into (not ui_target_is_display_referred) and with renderer_error::PIPELINE_CREATION_FAILED
+            /// when the device refuses.
+            /// </summary>
+            [[nodiscard]] core::result<nvrhi::IGraphicsPipeline *> ui(rhi::texture_format targetFormat);
+
+            /// <summary>
+            /// Pipelines created so far (graphics, both cull modes, compute, multisampled, blits, clears, UI).
             /// </summary>
             [[nodiscard]] u32 pipeline_count() const noexcept {
                 return mPipelinesCreated;
@@ -308,6 +325,7 @@ namespace conjure::renderer {
         private:
             [[nodiscard]] core::result<nvrhi::ShaderHandle> create_vertex_shader(graphics_variant variant);
             [[nodiscard]] core::result<void> create_input_layouts();
+            [[nodiscard]] core::result<void> create_ui_shaders();
             [[nodiscard]] core::result<void> create_graphics(graphics_variant variant);
             [[nodiscard]] core::result<void> create_compute(compute_variant variant);
 

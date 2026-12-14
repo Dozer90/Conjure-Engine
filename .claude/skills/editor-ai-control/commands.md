@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `843c0bbce6e69372`
+- schemaHash: `85fdf1539ecd72e6`
 - commands: 123
 
 ## `asset.create_folder`
@@ -1589,9 +1589,12 @@ Notes: other keys: `any`
 - `managedFullCollections`: `integer`; generation 2 collections in the latest frame
 - `renderer`: `object`; the last frame's renderer counters, in a session with a renderer: viewsRendered,
   viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, instancesCulled, trianglesDrawn,
-  lightsRendered, lightsDropped, spritesDropped and msaaSampleCount; viewsSkipped, lightsDropped and spritesDropped
-  count what the frame left out, every frame, while the log warns once when that starts; msaaSampleCount is the MSAA
-  sample count the frame's views rendered with after the device's fallback, 1 when no view rendered
+  lightsRendered, lightsDropped, spritesDropped, msaaSampleCount, uiListsDrawn, uiListsRefused and
+  uiCommandsRefused; viewsSkipped, lightsDropped, spritesDropped, uiListsRefused and uiCommandsRefused count what
+  the frame left out, every frame, while the log warns once when that starts; msaaSampleCount is the MSAA sample
+  count the frame's views rendered with after the device's fallback, 1 when no view rendered; uiListsDrawn and
+  uiListsRefused count the game UI lists drawn and not drawn, uiCommandsRefused the commands refused inside them;
+  the log names the reason
 - `simulationTime`: `number`; the engine's scaled seconds since it started, which project.open restarts
 - `fixedStepIndex`: `integer`; the engine's fixed steps since it started, which project.open restarts
 

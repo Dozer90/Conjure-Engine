@@ -1312,6 +1312,11 @@ nav:
                   - "texture_importer": handbook/engine/renderer/texture-asset/texture-importer.md
                   - "texture_loader": handbook/engine/renderer/texture-asset/texture-loader.md
                   - "texture_mip": handbook/engine/renderer/texture-asset/texture-mip.md
+              - "ui_draw_list.h":
+                  - handbook/engine/renderer/ui-draw-list.md
+                  - "ui_draw_command": handbook/engine/renderer/ui-draw-list/ui-draw-command.md
+                  - "ui_draw_list": handbook/engine/renderer/ui-draw-list/ui-draw-list.md
+                  - "ui_vertex": handbook/engine/renderer/ui-draw-list/ui-vertex.md
               # END GENERATED HEADER NAV
           - RHI:
               - handbook/engine/rhi.md

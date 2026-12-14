@@ -6,6 +6,7 @@
 #include "conjure/renderer/mesh_asset.h"
 #include "conjure/renderer/renderer_error.h"
 #include "conjure/renderer/sprite_batch.h"
+#include "conjure/renderer/ui_draw_list.h"
 
 #include "rhi/texture_format_mapping.h"
 #include "conjure/core/assert.h"
@@ -73,6 +74,7 @@ namespace {
     constexpr program_key BLIT_PROGRAM = {"blit", "ENCODE_SRGB=0", ""};
     constexpr program_key ENCODING_BLIT_PROGRAM = {"blit", "ENCODE_SRGB=1", ""};
     constexpr program_key CLEAR_PROGRAM = {"clear", "", ""};
+    constexpr program_key UI_PROGRAM = {"ui", "", ""};
 
     [[nodiscard]] program_key key_of(graphics_variant variant) noexcept {
         switch (variant) {
@@ -311,6 +313,7 @@ core::result<std::unique_ptr<pipeline_cache>> pipeline_cache::create(
       cache->mClearPixel,
       create_program_shader(device, shaders, clearProgram, nvrhi::ShaderType::Pixel)
     );
+    CONJURE_TRY(cache->create_ui_shaders());
     cache->mSampleCounts = 1;
     return cache;
 }
@@ -333,6 +336,37 @@ core::result<shader_asset> pipeline_cache::encoding_blit_program() {
 
 core::result<shader_asset> pipeline_cache::clear_program() {
     return find_program(CLEAR_PROGRAM);
+}
+
+core::result<void> pipeline_cache::create_ui_shaders() {
+    CONJURE_TRY_ASSIGN(const shader_asset program, resolve(*mShaders, UI_PROGRAM));
+    CONJURE_TRY_ASSIGN(mUiVertex, create_program_shader(*mDevice, *mShaders, program, nvrhi::ShaderType::Vertex));
+    CONJURE_TRY_ASSIGN(mUiPixel, create_program_shader(*mDevice, *mShaders, program, nvrhi::ShaderType::Pixel));
+    const std::array<nvrhi::VertexAttributeDesc, 3> attributes = {
+      nvrhi::VertexAttributeDesc()
+        .setName("POSITION")
+        .setFormat(nvrhi::Format::RG32_FLOAT)
+        .setOffset(offsetof(ui_vertex, position))
+        .setElementStride(sizeof(ui_vertex)),
+      nvrhi::VertexAttributeDesc()
+        .setName("TEXCOORD")
+        .setFormat(nvrhi::Format::RG32_FLOAT)
+        .setOffset(offsetof(ui_vertex, uv))
+        .setElementStride(sizeof(ui_vertex)),
+      nvrhi::VertexAttributeDesc()
+        .setName("COLOR")
+        .setFormat(nvrhi::Format::R32_UINT)
+        .setOffset(offsetof(ui_vertex, colour))
+        .setElementStride(sizeof(ui_vertex)),
+    };
+    mUiLayout = mDevice->createInputLayout(attributes.data(), static_cast<u32>(attributes.size()), mUiVertex.Get());
+    if (mUiLayout == nullptr) {
+        return core::make_error(
+          renderer_error::PIPELINE_CREATION_FAILED,
+          "the ui input layout was refused by the device"
+        );
+    }
+    return core::result<void>();
 }
 
 core::result<nvrhi::ShaderHandle> pipeline_cache::create_vertex_shader(graphics_variant variant) {
@@ -794,6 +828,51 @@ core::result<nvrhi::IGraphicsPipeline *> pipeline_cache::blit(rhi::texture_forma
     ++mPipelinesCreated;
     nvrhi::IGraphicsPipeline *raw = pipeline.Get();
     mBlit.emplace(static_cast<u8>(targetFormat), std::move(pipeline));
+    return raw;
+}
+
+core::result<nvrhi::IGraphicsPipeline *> pipeline_cache::ui(rhi::texture_format targetFormat) {
+    if (!ui_target_is_display_referred(targetFormat)) {
+        return core::make_error(
+          core::error_code::INVALID_ARGUMENT,
+          "no ui pipeline for {}: UI draws only into a display-referred target (RGBA8_UNORM or BGRA8_UNORM)",
+          rhi::to_string(targetFormat)
+        );
+    }
+    const auto found = mUi.find(static_cast<u8>(targetFormat));
+    if (found != mUi.end()) {
+        return found->second.Get();
+    }
+    // Premultiplied output (ui.hlsl), the imgui_renderer precedent: equal on colour to a straight blend, which is
+    // what the CPU goldens draw. Two-dimensional pixel-space triangles of either winding, no depth.
+    nvrhi::GraphicsPipelineDesc desc = {};
+    desc.VS = mUiVertex;
+    desc.PS = mUiPixel;
+    desc.inputLayout = mUiLayout;
+    desc.primType = nvrhi::PrimitiveType::TriangleList;
+    desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+    desc.renderState.rasterState.scissorEnable = true;
+    desc.renderState.depthStencilState = depth_state(false, false, nvrhi::ComparisonFunc::Always);
+    nvrhi::BlendState::RenderTarget &blend = desc.renderState.blendState.targets[0];
+    blend.blendEnable = true;
+    blend.srcBlend = nvrhi::BlendFactor::One;
+    blend.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
+    blend.srcBlendAlpha = nvrhi::BlendFactor::One;
+    blend.destBlendAlpha = nvrhi::BlendFactor::InvSrcAlpha;
+    desc.bindingLayouts.push_back(mLayouts->ui);
+    nvrhi::FramebufferInfo info = {};
+    info.addColorFormat(rhi::to_nvrhi_format(targetFormat));
+    nvrhi::GraphicsPipelineHandle pipeline = mDevice->createGraphicsPipeline(desc, info);
+    if (pipeline == nullptr) {
+        return core::make_error(
+          renderer_error::PIPELINE_CREATION_FAILED,
+          "ui pipeline for {} was refused by the device",
+          rhi::to_string(targetFormat)
+        );
+    }
+    ++mPipelinesCreated;
+    nvrhi::IGraphicsPipeline *raw = pipeline.Get();
+    mUi.emplace(static_cast<u8>(targetFormat), std::move(pipeline));
     return raw;
 }
 

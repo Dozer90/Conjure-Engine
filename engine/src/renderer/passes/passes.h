@@ -11,6 +11,7 @@
 #include "conjure/renderer/render_scene.h"
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/sprite_batch.h"
+#include "conjure/renderer/ui_draw_list.h"
 
 #include "conjure/core/types.h"
 
@@ -67,6 +68,19 @@ namespace conjure::renderer {
     };
 
     /// <summary>
+    /// A UI list the renderer gave to a view (docs/design/19_ui_system.md 13.2, 13.3): ui_pass draws it after the
+    /// view's blit. 'bounds' is the list's viewport resolved against the target (an empty viewport is the whole
+    /// target), every command's scissor bound; the list's vertices and indices sit at firstVertex and firstIndex of
+    /// ui_pass's buffers this frame.
+    /// </summary>
+    struct ui_list_draw {
+        const ui_draw_list *list = nullptr;
+        math::urect bounds = {};
+        u32 firstVertex = 0;
+        u32 firstIndex = 0;
+    };
+
+    /// <summary>
     /// What the renderer resolved for one view before building its graph. The renderer keeps these
     /// objects alive across frames and resets them in place (reset()), so the draw regions and the
     /// atlas tile lists keep their capacity and a steady-state frame allocates nothing.
@@ -119,6 +133,11 @@ namespace conjure::renderer {
         // whether FXAA filters the tonemapped image (the post filter is FXAA and the view post-processes).
         u32 msaaSampleCount = 1;
         bool fxaa = false;
+        // The UI lists drawn after this view's blit: those whose target is this view's and for which no later view
+        // of the frame renders into it. uiVertexCount and uiIndexCount are their sums, which ui_pass uploads.
+        std::vector<ui_list_draw> uiDraws = {};
+        u32 uiVertexCount = 0;
+        u32 uiIndexCount = 0;
 
         // Whether the HDR and depth attachments the scene passes bind (the multisampled ones under MSAA) have been
         // cleared this frame, and, under MSAA, whether msaa_depth_resolve wrote the single-sample depth.
@@ -187,6 +206,9 @@ namespace conjure::renderer {
             debugOverlayVertices = 0;
             msaaSampleCount = 1;
             fxaa = false;
+            uiDraws.clear();
+            uiVertexCount = 0;
+            uiIndexCount = 0;
             hdrCleared = false;
             depthCleared = false;
             resolvedDepthWritten = false;
@@ -673,6 +695,50 @@ namespace conjure::renderer {
             [[nodiscard]] const char *name() const noexcept override;
             void setup(pass_builder &builder) override;
             void execute(pass_context &context) override;
+    };
+
+    /// <summary>
+    /// The game UI (docs/design/19_ui_system.md 13.3): after the blit, into the view's display-referred target, the
+    /// UI lists the renderer gave the view (frame_view_state::uiDraws). It uploads them into its own vertex and index
+    /// buffers (one write of each per list), then per command sets the graphics state once with the command's
+    /// scissor (ui_command_scissor), pushes ui_constants and draws. A command with a bad index range, an index past
+    /// the list's vertices, an unknown material or an SDF edge gain out of range is refused and counted
+    /// (render_stats::uiCommandsRefused); an SDF_TEXT command whose page is not ready draws nothing until it is.
+    /// </summary>
+    class ui_pass final : public render_pass {
+        private:
+            pass_shared &mShared;
+            nvrhi::IGraphicsPipeline *mPipeline = nullptr;
+            nvrhi::BufferHandle mVertices = nullptr;
+            nvrhi::BufferHandle mIndices = nullptr;
+            u32 mVertexCapacity = 0;
+            u32 mIndexCapacity = 0;
+
+        public:
+            explicit ui_pass(pass_shared &shared);
+            ~ui_pass() override;
+
+        public:
+            [[nodiscard]] const char *name() const noexcept override;
+            void setup(pass_builder &builder) override;
+            void execute(pass_context &context) override;
+
+            /// <summary>
+            /// The UI pipeline of the view's target format, chosen by the renderer per view (null: nothing draws).
+            /// </summary>
+            void set_pipeline(nvrhi::IGraphicsPipeline *pipeline) noexcept {
+                mPipeline = pipeline;
+            }
+
+            /// <summary>
+            /// Grows the pass's vertex and index buffers to hold a view's UI (frame_view_state::uiVertexCount and
+            /// uiIndexCount); the renderer calls it before it adds the pass to a graph. False when the device refuses
+            /// a buffer: the view's lists are then not drawn, and the renderer counts them as refused.
+            /// </summary>
+            [[nodiscard]] bool reserve(u32 vertexCount, u32 indexCount);
+
+        private:
+            void draw_list(pass_context &context, nvrhi::IFramebuffer &framebuffer, const ui_list_draw &draw);
     };
 
     class blit_pass final : public render_pass {

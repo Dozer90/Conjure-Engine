@@ -10,8 +10,10 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 
 using namespace conjure;
 using namespace conjure::renderer;
@@ -95,7 +97,9 @@ gpu_resource_cache::gpu_resource_cache(create_tag) {}
 gpu_resource_cache::~gpu_resource_cache() {}
 
 u64 gpu_resource_cache::upload_record::key() const noexcept {
-    return (static_cast<u64>(payload.index()) << 56) | ((index & 0xFFFFFFFFu) << 16) | generation;
+    const u64 kind = std::holds_alternative<glyph_page>(payload) ? u64{2} : static_cast<u64>(payload.index());
+    static_assert(std::is_same_v<std::variant_alternative_t<2, decltype(payload)>, texture_asset>, "texture kind is 2");
+    return (kind << 56) | ((index & 0xFFFFFFFFu) << 16) | generation;
 }
 
 core::result<std::unique_ptr<gpu_resource_cache>> gpu_resource_cache::create(
@@ -261,6 +265,43 @@ bool gpu_resource_cache::build_texture(
     mirror.mipCount = texture.mip_count();
     mirror.filter = texture.filter();
     mirror.wrap = texture.wrap();
+    return true;
+}
+
+bool gpu_resource_cache::build_glyph_page(
+  gpu_texture &mirror,
+  const glyph_page &page,
+  nvrhi::ICommandList &commandList
+) {
+    if (page.width == 0 || page.height == 0 || page.pixels.size() != usize{page.width} * page.height) {
+        return false;
+    }
+    nvrhi::TextureDesc desc = {};
+    desc.width = page.width;
+    desc.height = page.height;
+    desc.mipLevels = 1;
+    desc.format = rhi::to_nvrhi_format(rhi::texture_format::R8_UNORM);
+    desc.dimension = nvrhi::TextureDimension::Texture2D;
+    desc.debugName = "ui.glyph_page";
+    desc.isShaderResource = true;
+    desc.initialState = nvrhi::ResourceStates::ShaderResource;
+    desc.keepInitialState = true;
+    nvrhi::TextureHandle created = mDevice->createTexture(desc);
+    if (created == nullptr) {
+        return false;
+    }
+    // NVRHI writes whole subresources: the page goes up whole, as the ImGui atlas does. Its state stays tracked
+    // (no permanent state), so a later page of the same size can be written into it (flush_uploads).
+    commandList.writeTexture(created, 0, 0, page.pixels.data(), page.width, usize{page.width} * page.height);
+    mirror.texture = created;
+    mirror.format = rhi::texture_format::R8_UNORM;
+    mirror.width = page.width;
+    mirror.height = page.height;
+    mirror.mipCount = 1;
+    // 19_ui_system.md 13.3: the coverage and distance pages are sampled bilinearly with clamped edges.
+    mirror.filter = sampler_filter::LINEAR;
+    mirror.wrap = texture_wrap::CLAMP;
+    mirror.glyphPage = true;
     return true;
 }
 
@@ -492,6 +533,38 @@ gpu_texture_id gpu_resource_cache::enqueue_texture(const assets::asset_id &asset
     upload.index = id.index;
     upload.generation = id.generation;
     upload.bytes = texture.gpu_byte_size();
+    mPending.push_back(std::move(upload));
+    return id;
+}
+
+gpu_texture_id gpu_resource_cache::enqueue_glyph_page(
+  const assets::asset_id &asset,
+  u32 width,
+  u32 height,
+  std::span<const std::byte> pixels
+) {
+    glyph_page page = {};
+    page.width = width;
+    page.height = height;
+    page.pixels.assign(pixels.begin(), pixels.end());
+    const std::scoped_lock lock(mMutex);
+    gpu_texture_id id = {};
+    const auto found = asset.is_null() ? mTextureByAsset.end() : mTextureByAsset.find(asset);
+    if (found != mTextureByAsset.end() && mTextures.contains(found->second)) {
+        id = found->second;
+    } else {
+        entry_ptr<gpu_texture> record = std::make_unique<entry<gpu_texture>>();
+        record->asset = asset;
+        id = mTextures.emplace(std::move(record));
+        if (!asset.is_null()) {
+            mTextureByAsset[asset] = id;
+        }
+    }
+    upload_record upload = {};
+    upload.bytes = page.pixels.size();
+    upload.payload = std::move(page);
+    upload.index = id.index;
+    upload.generation = id.generation;
     mPending.push_back(std::move(upload));
     return id;
 }
@@ -798,6 +871,33 @@ upload_report gpu_resource_cache::flush_uploads(nvrhi::ICommandList &commandList
                     report_build_failure(report, "texture", name, record->asset);
                 }
                 // A failed replacement rebinds too: its materials drop the buried texture for the fallback.
+                if (!record->asset.is_null()) {
+                    report.materialsRebound += rebind_materials_using(record->asset, frameIndex);
+                }
+            }
+        } else if (const glyph_page *page = std::get_if<glyph_page>(&upload.payload); page != nullptr) {
+            gpu_texture_id id = {};
+            id.index = static_cast<u32>(upload.index);
+            id.generation = upload.generation;
+            entry<gpu_texture> *record = live_entry(mTextures, id);
+            const usize pageBytes = usize{page->width} * page->height;
+            const bool rewrite = record != nullptr && record->ready && record->mirror.glyphPage
+              && record->mirror.width == page->width && record->mirror.height == page->height
+              && page->pixels.size() == pageBytes;
+            if (rewrite) {
+                // A ready page of the same size is written into its texture, as the ImGui atlas is: the texture,
+                // and every binding set naming it, stay (19_ui_system.md 13.2's whole-page uploads).
+                commandList.writeTexture(record->mirror.texture, 0, 0, page->pixels.data(), page->width, pageBytes);
+                done = true;
+            } else if (record != nullptr) {
+                bury(record->mirror, frameIndex);
+                record->mirror = gpu_texture();
+                record->ready = build_glyph_page(record->mirror, *page, commandList);
+                done = true;
+                if (!record->ready) {
+                    report_build_failure(report, "glyph page", "ui.glyph_page", record->asset);
+                }
+                // The asset's texture entry changed: a material that names the same asset drops the buried texture.
                 if (!record->asset.is_null()) {
                     report.materialsRebound += rebind_materials_using(record->asset, frameIndex);
                 }

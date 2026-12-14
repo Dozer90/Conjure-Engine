@@ -24,8 +24,10 @@
 #include "conjure/rhi/shader_library.h"
 #include "conjure/rhi/swapchain.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 
 // The renderer (docs/design/02_renderer.md 1, 3, 4.2, 5, 6, 7): a render graph over the rhi that
 // turns a render_scene into one command list per frame. Owns the render_scene_pair (R8), every GPU
@@ -102,12 +104,12 @@ namespace conjure::renderer {
         u32 viewsSkipped = 0;
         u32 passesExecuted = 0;
         u32 passesCulled = 0;
-        u32 drawCalls = 0;
+        u32 drawCalls = 0;                  // every draw of the frame, the game UI's and ImGui's included
         u32 dispatches = 0;
         // instance records referenced by draws (summed over every pass, view and shadow map)
         u32 instancesDrawn = 0;
         u32 instancesCulled = 0;            // instances rejected by frustum or layer tests (sum over views)
-        u32 trianglesDrawn = 0;
+        u32 trianglesDrawn = 0;             // the game UI's triangles included
         u32 lightsRendered = 0;
         u32 lightsDropped = 0;              // lights beyond MAX_LIGHTS_PER_VIEW (sum over the prepared views)
         u32 shadowCascadesRendered = 0;
@@ -121,6 +123,14 @@ namespace conjure::renderer {
         // sprites of the scene beyond MAX_SPRITES_PER_FRAME (both spaces, counted once per frame, not per view)
         u32 spritesDropped = 0;
         u32 debugVerticesDrawn = 0;
+        // Game UI (docs/design/19_ui_system.md 13.3). Lists ui_pass drew; lists not drawn: a target that is not
+        // display-referred (renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED), a target no view of the frame rendered
+        // into, 2^32 vertices or indices or more in one view, or a UI pipeline or buffer the device refused; commands
+        // refused for an index range past the list, an index past its vertices, an unknown material or an SDF edge
+        // gain out of range. Each refusal WARNs once until a frame without it.
+        u32 uiListsDrawn = 0;
+        u32 uiListsRefused = 0;
+        u32 uiCommandsRefused = 0;
         u32 uploadsCompleted = 0;
         u32 uploadsPending = 0;
         u32 fallbacksUsed = 0;
@@ -206,6 +216,22 @@ namespace conjure::renderer {
             [[nodiscard]] gpu_environment_id upload_environment(
               const assets::asset_id &id,
               const environment_asset &env
+            );
+
+            /// <summary>
+            /// Queues a page of the game UI's glyphs (docs/design/19_ui_system.md 13.2): width x height bytes, rows
+            /// top to bottom, as an R8_UNORM texture with one mip, sampled bilinearly with clamped edges; a UI
+            /// command names it as its texture, and an SDF_TEXT command draws nothing until the page is ready. The page
+            /// goes up whole, like upload_texture. A page uploaded again under the same asset id keeps the id: one of
+            /// the same size is rewritten in place, a new size replaces the texture. A size of 0, past
+            /// texture_asset::MAX_DIMENSION or not matching the bytes is refused with a WARN and an invalid id. Safe
+            /// from any thread, like the other upload_* calls.
+            /// </summary>
+            [[nodiscard]] gpu_texture_id upload_glyph_page(
+              const assets::asset_id &id,
+              u32 width,
+              u32 height,
+              std::span<const std::byte> pixels
             );
 
             /// <summary>

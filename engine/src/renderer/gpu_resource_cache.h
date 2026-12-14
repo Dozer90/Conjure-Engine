@@ -18,8 +18,10 @@
 #include <nvrhi/nvrhi.h>
 
 #include <array>
+#include <cstddef>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_set>
 #include <variant>
 #include <vector>
@@ -56,6 +58,9 @@ namespace conjure::renderer {
         u32 mipCount = 0;
         sampler_filter filter = sampler_filter::LINEAR;
         texture_wrap wrap = texture_wrap::REPEAT;
+        // A game UI glyph page (enqueue_glyph_page): its resource state is tracked rather than permanent, so a page
+        // of the same size is rewritten in place.
+        bool glyphPage = false;
     };
 
     struct gpu_material {
@@ -105,15 +110,25 @@ namespace conjure::renderer {
             template <typename Mirror>
             using entry_ptr = std::unique_ptr<entry<Mirror>>;
 
+            /// <summary>
+            /// An R8 page of the game UI's glyphs, uploaded whole into a texture entry (enqueue_glyph_page).
+            /// </summary>
+            struct glyph_page {
+                u32 width = 0;
+                u32 height = 0;
+                std::vector<std::byte> pixels = {};
+            };
+
             struct upload_record {
-                std::variant<std::monostate, mesh_asset, texture_asset, material_asset, environment_asset> payload = {};
+                std::variant<std::monostate, mesh_asset, texture_asset, material_asset, environment_asset, glyph_page>
+                  payload = {};
                 u64 index = 0;              // slot index of the target entry
                 u16 generation = 0;
                 u64 bytes = 0;
 
                 /// <summary>
-                /// Identity of the target entry (payload kind, slot, generation): records with equal keys
-                /// must flush in queue order.
+                /// Identity of the target entry (the kind of mirror it fills, slot, generation): records with equal
+                /// keys must flush in queue order. A glyph page fills a texture entry, so it shares the texture kind.
                 /// </summary>
                 [[nodiscard]] u64 key() const noexcept;
             };
@@ -182,6 +197,21 @@ namespace conjure::renderer {
             [[nodiscard]] gpu_environment_id enqueue_environment(
               const assets::asset_id &asset,
               const environment_asset &environment
+            );
+
+            /// <summary>
+            /// Queues an R8 page of width x height bytes, rows top to bottom, as a texture entry (the game UI's
+            /// glyph pages, docs/design/19_ui_system.md 13.2): one mip, R8_UNORM, sampled bilinearly with clamped
+            /// edges, created and uploaded whole by the next flush. A page queued again under the same asset keeps the
+            /// id: the flush rewrites a ready page of the same size in its texture (no new texture, no rebinding) and
+            /// replaces the texture of any other; a null asset makes a new entry each time. The caller has checked
+            /// the size (renderer::upload_glyph_page).
+            /// </summary>
+            [[nodiscard]] gpu_texture_id enqueue_glyph_page(
+              const assets::asset_id &asset,
+              u32 width,
+              u32 height,
+              std::span<const std::byte> pixels
             );
 
             /// <summary>
@@ -330,6 +360,11 @@ namespace conjure::renderer {
               const texture_asset &texture,
               nvrhi::ICommandList &commandList,
               const char *name
+            );
+            [[nodiscard]] bool build_glyph_page(
+              gpu_texture &mirror,
+              const glyph_page &page,
+              nvrhi::ICommandList &commandList
             );
             [[nodiscard]] bool build_material(
               gpu_material &mirror,
