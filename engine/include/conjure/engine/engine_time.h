@@ -26,7 +26,9 @@ namespace conjure::engine {
         u64 fixedStepIndex = 0;             // total fixed steps since startup
         u32 fixedStepsThisFrame = 0;
         bool inFixedStep = false;           // true while FIXED_UPDATE, PHYSICS_STEP or FIXED_END runs
-        bool droppedFixedTime = false;      // the spiral-of-death guard fired this frame
+        // The accumulator's step cap (the spiral-of-death guard) fired this frame, or a forced Step above a time scale
+        // of one stopped at MAX_SCALED_FIXED_STEPS.
+        bool droppedFixedTime = false;
         // The frame ran the simulation branch of frame step 7 (RUNNING, a STEP_ONCE frame, forced fixed steps);
         // false under PAUSED. It says the branch ran, not that time advanced: at time scale 0 the branch runs with
         // a zero scaled delta and no fixed step, forced steps included. Set from step 7 on; a game UI's clock reads

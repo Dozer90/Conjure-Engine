@@ -85,8 +85,11 @@ PAUSED runs UPDATE / LATE_UPDATE through `run_phase_filtered(RUNS_WHILE_PAUSED)`
 `cancel_fixed_steps()` drops one the next frame has not consumed (the editor's `play.stop`), and
 `fixed_steps_pending()` says whether the request still waits for its frame. A forced frame honours the time scale
 (code sweep F146): its unscaled delta is n fixed steps, it runs
-`floor(n * timeScale + carry)` fixed steps without the step cap and carries the fraction of a step to the next
-forced frame (`interpolationAlpha` shows it), so at a time scale of zero it advances nothing. A fixed step adds the
+`floor(n * timeScale + carry)` fixed steps without the accumulator's per-frame step cap and carries the fraction of a step to the next
+forced frame (`interpolationAlpha` shows it), so at a time scale of zero it advances nothing. Above a scale of one
+the count stops at the larger of n and `MAX_SCALED_FIXED_STEPS` (100000, play.step's bound; exit sweep ES2): a game's
+huge `Time.TimeScale` cannot turn one Step into billions of steps, and a frame cut short there drops the rest and the
+carried fraction, sets `droppedFixedTime` and logs one WARN. A fixed step adds the
 unscaled `fixedDeltaTime` to `fixedTime`, which therefore keeps pace with `time` at any scale while RUNNING and
 across a run of forced frames; PAUSED frames still advance `time` and not `fixedTime`. `frame_info` carries
 `fixedStepIndex`, the running step's index inside a fixed phase, and the scripting systems copy it and the step's

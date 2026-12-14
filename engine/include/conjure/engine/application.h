@@ -73,6 +73,13 @@ namespace conjure::engine {
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(simulation_mode mode) noexcept;
 
+    /// <summary>
+    /// The most fixed steps a step_fixed frame runs when the time scale is above one and the request asked for no
+    /// more than this: the editor's play.step bound, so a game's huge time scale cannot turn one Step into billions of
+    /// steps on the main thread.
+    /// </summary>
+    inline constexpr u32 MAX_SCALED_FIXED_STEPS = 100000;
+
     class CONJURE_API application {
         public:
             CONJURE_MODULE_SERVICE(conjure::engine::application);
@@ -153,10 +160,13 @@ namespace conjure::engine {
             /// <summary>
             /// Editor play.step: the next frame ignores the clock, takes fixedSteps * fixedDeltaTime as its unscaled
             /// delta (never clamped) and leaves the mode PAUSED afterwards (R13). The step honours the time scale: the
-            /// frame runs floor(fixedSteps * timeScale + carry) fixed steps, with no step cap, and carries the fraction
-            /// of a step left over to the next forced frame, so a run of forced frames advances fixedTime by the same
-            /// scaled time as time, to within one fixed step. Paused frames still advance time and not fixedTime. At a
-            /// time scale of zero the frame advances nothing.
+            /// frame runs floor(fixedSteps * timeScale + carry) fixed steps, and carries the fraction of a step left
+            /// over to the next forced frame, so a run of forced frames advances fixedTime by the same scaled time as
+            /// time, to within one fixed step. Paused frames still advance time and not fixedTime. At a time scale of
+            /// zero the frame advances nothing. At a scale of one or less the count is exact, with no step cap. Above
+            /// one it stops at the larger of fixedSteps and MAX_SCALED_FIXED_STEPS: a frame cut short there drops the
+            /// rest and the carried fraction, sets engine_time::droppedFixedTime and logs a WARN, so fixedTime falls
+            /// behind time by what it dropped.
             /// </summary>
             void step_fixed(u32 fixedSteps) noexcept;
 

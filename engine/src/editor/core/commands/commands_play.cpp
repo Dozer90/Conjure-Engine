@@ -6,6 +6,8 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/reflection_path.h"
 
+#include "conjure/engine/application.h"
+
 #include <format>
 #include <optional>
 #include <string>
@@ -56,8 +58,10 @@ namespace conjure::editor::support {
 
         core::result<command_outcome> play_step(command_invocation &invocation) {
             CONJURE_TRY_ASSIGN(const u32 fixedSteps, u32_or(invocation.args, "fixedSteps", 1));
-            if (fixedSteps == 0 || fixedSteps > 100000) {
-                return invalid_args("args.fixedSteps: expected 1..100000");
+            if (fixedSteps == 0 || fixedSteps > engine::MAX_SCALED_FIXED_STEPS) {
+                return invalid_args(
+                  std::format("args.fixedSteps: expected 1..{}", engine::MAX_SCALED_FIXED_STEPS)
+                );
             }
             CONJURE_TRY(invocation.context.play().step(fixedSteps, invocation.reply));
             return command_outcome{};
@@ -293,7 +297,10 @@ namespace conjure::editor::support {
             "PAUSED only: the next frame advances fixedSteps fixed steps of unscaled time at the time scale (at "
             "TimeScale 0.5 four steps run two, a fraction carries to the next play.step, at 0 none run) and answers "
             "once that frame ran.",
-            R"({"type":"object","properties":{"fixedSteps":{"type":"integer","minimum":1,"maximum":100000}}})",
+            std::format(
+              R"({{"type":"object","properties":{{"fixedSteps":{{"type":"integer","minimum":1,"maximum":{}}}}}}})",
+              engine::MAX_SCALED_FIXED_STEPS
+            ),
             stateSchema,
             command_flags::ASYNC | command_flags::REQUIRES_SCENE | command_flags::PLAYING_ONLY,
             &play_step

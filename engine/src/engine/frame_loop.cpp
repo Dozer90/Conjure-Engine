@@ -40,6 +40,7 @@ namespace {
     struct forced_steps {
         u32 stepCount = 0;
         f64 carry = 0.0;
+        bool capped = false;            // above a scale of one, the count stopped at its cap and the rest was dropped
     };
 
     [[nodiscard]] f32 to_milliseconds(f64 seconds) noexcept {
@@ -49,15 +50,25 @@ namespace {
     // A forced step honours the time scale (code sweep F146 'scaled'): fixedSteps at
     // scale s simulate fixedSteps * s steps' worth of time. The whole steps run now and the fraction carries to the
     // next forced frame, so a run of forced frames at any scale advances fixedTime by the same scaled time as time,
-    // to within one step; paused frames still advance time. The count is not capped (R13: the editor asked for
-    // exactly this much simulation).
+    // to within one step; paused frames still advance time. At a scale of one or less the count is exact and never
+    // above the request (R13: the editor asked for exactly this much simulation). Above one it stops at the larger
+    // of the request and MAX_SCALED_FIXED_STEPS (exit sweep ES2): a game's huge time scale must not turn one editor
+    // Step into billions of steps on the main thread; the steps past the cap and the carried fraction are dropped.
+    // This cap is not the accumulator's per-frame step cap, which a forced frame never applies.
     [[nodiscard]] forced_steps scale_forced_steps(u32 requested, f32 timeScale, f64 carry) noexcept {
         const f64 exact = static_cast<f64>(requested) * static_cast<f64>(timeScale) + carry;
         const f64 whole = std::floor(exact + FORCED_STEP_EPSILON);
+        const u32 cap = timeScale > 1.0f
+          ? std::max(requested, MAX_SCALED_FIXED_STEPS)
+          : std::numeric_limits<u32>::max();
         forced_steps result = {};
-        result.stepCount = whole >= static_cast<f64>(std::numeric_limits<u32>::max())
-          ? std::numeric_limits<u32>::max()
-          : static_cast<u32>(whole);
+        if (whole > static_cast<f64>(cap)) {
+            // At a scale of one or less the count never exceeds the request, so only the cap above one is reached.
+            result.stepCount = cap;
+            result.capped = true;
+            return result;
+        }
+        result.stepCount = static_cast<u32>(whole);
         result.carry = std::clamp(exact - whole, 0.0, 1.0 - FORCED_STEP_EPSILON);
         return result;
     }
@@ -159,7 +170,7 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
             app.mForcedStepCarry = scaled.carry;
             app.mFixedClock.reset();
             app.mTime.interpolationAlpha = static_cast<f32>(scaled.carry);
-            app.mTime.droppedFixedTime = false;
+            app.mTime.droppedFixedTime = scaled.capped;
         } else {
             // Resuming drops the carried fraction of a forced step: the accumulator restarts from zero.
             app.mForcedStepCarry = 0.0;
@@ -170,7 +181,17 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
         }
         app.mTime.fixedStepsThisFrame = steps;
         run_fixed_steps(steps);
-        if (app.mTime.droppedFixedTime) {
+        if (app.mTime.droppedFixedTime && fixedStepsForced) {
+            // One per request: a capped Step is the user's own action, never a per-frame stream.
+            CONJURE_LOG_WARN(
+              LOG_ENGINE,
+              "frame {}: a step of {} fixed steps at time scale {} stopped at {} steps; the rest was dropped",
+              app.mTime.frameIndex,
+              forcedSteps,
+              app.mTime.timeScale,
+              steps
+            );
+        } else if (app.mTime.droppedFixedTime) {
             const f64 now = app.mClock->now_seconds();
             if (now - mLastDroppedWarningSeconds >= DROPPED_TIME_WARNING_INTERVAL_SECONDS) {
                 mLastDroppedWarningSeconds = now;

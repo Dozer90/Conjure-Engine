@@ -792,6 +792,66 @@ TEST_SUITE("engine/application") {
         app.shutdown();
     }
 
+    TEST_CASE("regression - exit sweep ES2 step_fixed at a huge time scale stops at MAX_SCALED_FIXED_STEPS [slow]") {
+        // Time.TimeScale = 1e9, then Pause and Step: one forced frame used to run about 1e9 fixed steps.
+        log_capture logs = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        // 150000.5 (exact in f32) asks for a whole number and a half: the cap must drop that half too.
+        for (const f32 scale : {1.0e9f, std::numeric_limits<f32>::max(), 150000.5f}) {
+            CAPTURE(scale);
+            CONJURE_REQUIRE_OK(app.request_time_scale(scale));
+            const u64 steps = app.time().fixedStepIndex;
+            const u32 warnings = logs.count(core::log_level::WARN);
+            app.step_fixed(1);
+            CONJURE_REQUIRE_OK(app.step_frame());
+            CHECK(app.time().timeScale == scale);
+            CHECK(app.time().fixedStepsThisFrame == MAX_SCALED_FIXED_STEPS);
+            CHECK(app.time().fixedStepIndex == steps + MAX_SCALED_FIXED_STEPS);
+            CHECK(app.time().droppedFixedTime);
+            CHECK(app.time().interpolationAlpha == 0.0f);
+            CHECK(std::isfinite(app.time().time));
+            CHECK(logs.count(core::log_level::WARN) == warnings + 1);
+            CHECK(logs.contains(core::log_level::WARN, "stopped at 100000 steps"));
+            CHECK(app.current_simulation_mode() == simulation_mode::PAUSED);
+        }
+
+        // The cap dropped the carried half: the next request of half a step starts from zero (a kept carry of 0.5
+        // would make it one whole step).
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.5f));
+        app.step_fixed(1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == 0);
+        CHECK(app.time().interpolationAlpha == 0.5f);
+        CHECK_FALSE(app.time().droppedFixedTime);
+        app.shutdown();
+    }
+
+    TEST_CASE(
+      "regression - exit sweep ES2 step_fixed above a time scale of one keeps a request past the cap whole [slow]"
+    ) {
+        // The cap never runs fewer steps than the same request at a scale of one would: a request above
+        // MAX_SCALED_FIXED_STEPS keeps its own count, and below the cap a scale above one stays exact.
+        log_capture logs = {};
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        app.set_time_scale(1.5f);
+        app.step_fixed(MAX_SCALED_FIXED_STEPS / 2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == MAX_SCALED_FIXED_STEPS / 4 * 3);
+        CHECK_FALSE(app.time().droppedFixedTime);
+        app.step_fixed(MAX_SCALED_FIXED_STEPS + 1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().fixedStepsThisFrame == MAX_SCALED_FIXED_STEPS + 1);
+        CHECK(app.time().droppedFixedTime);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        app.shutdown();
+    }
+
     TEST_CASE("regression - review finding 15: step_frame with a negative or NaN delta is a zero-length frame") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());

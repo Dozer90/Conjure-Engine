@@ -73,6 +73,12 @@ class frame_pacer;
 class main_thread_queue;
 ```
 
+## Constants
+
+| Name | Type | Value | Description |
+|---|---|---|---|
+| <a id="variable-MAX_SCALED_FIXED_STEPS"></a><code>MAX_SCALED_FIXED_STEPS</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">100000</span></code> | The most fixed steps a <code>step_fixed</code> frame runs when the time scale is above one and the request asked for no more than this: the editor&#x27;s <code>play.step</code> bound, so a game&#x27;s huge time scale cannot turn one Step into billions of steps on the main thread. |
+
 ## Macros
 
 ### `application::CONJURE_MODULE_SERVICE` {#symbol-application-conjure-module-service}
