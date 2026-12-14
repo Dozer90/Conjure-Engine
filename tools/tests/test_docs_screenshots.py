@@ -19,11 +19,13 @@ import io
 import json
 import os
 import pathlib
+import queue
 import shutil
 import stat
 import sys
 import tempfile
 import textwrap
+import time
 import types
 import unittest
 import unittest.mock
@@ -956,13 +958,15 @@ class RunTests(TestCase):
         self.assertEqual(frames[1:4 + shots.DRAG_STEPS], [shots.EXPOSURE_CHECK_FRAMES, shots.DRAG_HOLD_FRAMES]
                          + [1] * shots.DRAG_STEPS + [shots.DRAG_HOLD_FRAMES])
 
-    def test_waits_while_a_button_is_held_are_short(self) -> None:
+    def test_waits_while_a_button_is_held_are_short_and_check_the_guard(self) -> None:
         waits = []
+        checks = []
         wait_frames = shots.EditorSession.wait_frames
 
-        def recording(session, frames, timeout=shots.REQUEST_TIMEOUT_SECONDS):
+        def recording(session, frames, timeout=shots.REQUEST_TIMEOUT_SECONDS, check=None):
             waits.append((frames, timeout))
-            return wait_frames(session, frames, timeout)
+            checks.append(check)
+            return wait_frames(session, frames, timeout, check)
 
         with unittest.mock.patch.object(shots.EditorSession, "wait_frames", recording):
             summary, problems, _ = self.run_commands([{"drag": [[100, 50], [220, 290]]}, {"shot": "main-window"},
@@ -974,6 +978,58 @@ class RunTests(TestCase):
                          + [(shots.DRAG_HOLD_FRAMES, shots.HELD_WAIT_SECONDS)])
         others = waits[:2] + waits[4 + shots.DRAG_STEPS:]
         self.assertTrue(all(timeout == shots.REQUEST_TIMEOUT_SECONDS for _, timeout in others), others)
+        held_checks = checks[2:4 + shots.DRAG_STEPS]
+        self.assertTrue(all(getattr(check, "__func__", None) is FakePointer.check for check in held_checks),
+                        held_checks)
+        self.assertEqual(checks[:2] + checks[4 + shots.DRAG_STEPS:], [None] * len(others))
+
+    def session_waiting(self, *lines: str) -> shots.EditorSession:
+        """An editor session whose editor sends 'lines' and then nothing more."""
+        session = shots.EditorSession.__new__(shots.EditorSession)
+        session.process = types.SimpleNamespace(stdin=io.StringIO())
+        session.lines = queue.Queue()
+        for line in lines:
+            session.lines.put(line)
+        return session
+
+    def test_a_held_wait_checks_the_guard_in_short_slices_and_stops_at_once(self) -> None:
+        checks = []
+
+        def check() -> None:
+            checks.append(time.monotonic())
+            if len(checks) == 4:
+                raise docs_window.Interrupted("someone used the mouse or the keyboard: the run stopped")
+
+        session = self.session_waiting()
+        started = time.monotonic()
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse"):
+            session.wait_frames(5, shots.HELD_WAIT_SECONDS, check)
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertLessEqual(shots.HELD_CHECK_SECONDS, 0.05)
+        gaps = [later - earlier for earlier, later in zip(checks, checks[1:])]
+        self.assertTrue(all(gap < 0.3 for gap in gaps), gaps)
+
+    def test_a_held_wait_still_takes_the_answer_and_checks_between_lines(self) -> None:
+        checks = []
+        session = self.session_waiting('{"event": "frame"}\n',
+                                       '{"id": "docs-screenshots:wait", "ok": true, "result": {}}\n')
+        session.wait_frames(5, shots.HELD_WAIT_SECONDS, lambda: checks.append(1))
+        self.assertEqual(len(checks), 2)
+        self.assertIn('"cmd": "editor.wait_frames"', session.process.stdin.getvalue())
+
+    def test_a_wait_without_a_check_waits_whole(self) -> None:
+        session = self.session_waiting()
+        gets = []
+        get = session.lines.get
+
+        def recording(timeout):
+            gets.append(timeout)
+            return get(timeout=0.001)
+
+        session.lines.get = recording
+        with self.assertRaisesRegex(shots.SessionError, "got no answer within 1 seconds"):
+            session.wait_frames(5, 1)
+        self.assertGreater(gets[0], shots.HELD_CHECK_SECONDS)
 
     def test_exposure_settles_before_the_first_input_and_the_pointer_is_parked_first(self) -> None:
         capture = FakeCapture()

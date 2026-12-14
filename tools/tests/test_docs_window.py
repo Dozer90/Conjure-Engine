@@ -145,7 +145,9 @@ class FakeDesk:
     bar's point at (1025, 185); window 8 is a dialog of the editor's process. Another window, 3, is in front until the
     editor is brought there. The pointer goes where it is moved unless 'stuck'. 'actions' holds what reached the
     desktop; a case moves 'pointer', 'front' or 'under' (the window at every point), sets 'foreign' or holds
-    'physical' buttons down to act as the user or another program. 'lock' and 'stopped' are WindowsDesk's."""
+    'physical' buttons down to act as the user or another program. 'lock' and 'stopped' are WindowsDesk's. 'marks'
+    holds what reached the held-button marker, which cannot be written while 'unmarkable'; 'blind' keeps the watch from
+    seeing the run's input."""
 
     PROCESSES = {3: 300, 4: 400, 7: 700, 8: 700}
 
@@ -162,6 +164,10 @@ class FakeDesk:
         self.actions = []
         self.lock = threading.Lock()
         self.stopped = False
+        self.marks = []
+        self.unmarkable = False
+        self.blind = False
+        self.pressed_at = []
 
     def client_size(self, window: int) -> tuple[int, int]:
         return 100, 50
@@ -205,11 +211,38 @@ class FakeDesk:
         if not self.stuck:
             self.pointer = point
 
-    def button(self, button: str, down: bool) -> None:
+    def mark_press(self, button: str) -> None:
+        if self.unmarkable:
+            raise docs_window.CaptureError("the held-button marker held.json cannot be written: access denied")
+        self.marks.append(("mark", button))
+
+    def unmark(self, button: str) -> None:
+        self.marks.append(("unmark", button))
+
+    def press(self, button: str, point: tuple[int, int]) -> int:
+        reason = self.interruption()
+        if reason:
+            raise docs_window.Interrupted(f"{reason}: the run stopped and released the pointer")
         if button in self.refused:
             raise docs_window.Interrupted("Windows refused the pointer input (error 5): the run stopped")
-        self.actions.append((button, down))
-        (self.pressed.add if down else self.pressed.discard)(button)
+        self.actions.append((button, True))
+        self.pressed_at.append(point)
+        self.pressed.add(button)
+        return 0
+
+    def release(self, button: str) -> None:
+        try:
+            if button in self.refused:
+                raise docs_window.Interrupted("Windows refused the pointer input (error 5): the run stopped")
+            self.actions.append((button, False))
+            self.pressed.discard(button)
+        finally:
+            self.unmark(button)
+
+    def confirm(self, seen: int) -> None:
+        if self.blind:
+            raise docs_window.Interrupted("the input watch did not see the run's own input, so it would not see the "
+                                          "user's either: the run stopped")
 
 
 class PointerTests(unittest.TestCase):
@@ -355,14 +388,58 @@ class PointerTests(unittest.TestCase):
         self.pointer.let_go()
         self.assertEqual(self.desk.actions[-2:], [("left", True), ("left", False)])
 
-    def test_a_refused_press_is_still_released_by_let_go(self) -> None:
+    def test_a_press_refused_before_it_went_holds_nothing_and_is_never_released(self) -> None:
+        cases = (("someone's input", lambda desk: setattr(desk, "foreign", True), docs_window.Interrupted,
+                  "someone used the mouse or the keyboard"),
+                 ("a stopped run", lambda desk: setattr(desk, "stopped", True), docs_window.Interrupted,
+                  "^a console event"),
+                 ("Windows refusing the press", lambda desk: desk.refused.add("left"), docs_window.Interrupted,
+                  "Windows refused"),
+                 ("the marker", None, docs_window.CaptureError, "cannot be written"))
+        for name, change, error, message in cases:
+            with self.subTest(name):
+                desk = FakeDesk()
+                pointer = docs_window.Pointer(desk, 7, docs_window.Guard(desk))
+                pointer.move(10, 20)
+                if change is None:
+                    desk.unmarkable = True
+                else:  # the change comes after the press's last check, just before its sending
+                    window_at = desk.window_at
+                    desk.window_at = lambda point, change=change, desk=desk, window_at=window_at: (
+                        window_at(point), change(desk))[0]
+                with self.assertRaisesRegex(error, message):
+                    pointer.press("left")
+                self.assertEqual(pointer.held, [])
+                desk.foreign = desk.stopped = False
+                desk.refused = set()
+                pointer.let_go()
+                self.assertEqual(desk.actions, [("front", 7), ("move", (1010, 220))])
+                self.assertEqual(desk.marks, [] if change is None else [("mark", "left"), ("unmark", "left")])
+
+    def test_the_marker_is_written_before_the_press_s_last_checks_and_the_press_goes_where_they_found_it(self) -> None:
+        order = []
+        for name in ("mark_press", "cursor", "buttons_down", "window_at", "press"):
+            method = getattr(self.desk, name)
+            setattr(self.desk, name, lambda *arguments, method=method, name=name: (order.append(name),
+                                                                                    method(*arguments))[1])
         self.pointer.move(10, 20)
-        self.desk.refused = {"left"}
-        with self.assertRaises(docs_window.Interrupted):
+        order.clear()
+        self.pointer.press("left")
+        self.assertEqual(order[0], "mark_press")
+        self.assertEqual(order[-2:], ["window_at", "press"])
+        self.assertIn("cursor", order[1:-2])
+        self.assertEqual(self.desk.pressed_at, [(1010, 220)])
+        self.assertEqual(self.desk.marks, [("mark", "left")])
+
+    def test_a_press_the_watch_did_not_see_went_so_let_go_releases_it(self) -> None:
+        self.pointer.move(10, 20)
+        self.desk.blind = True
+        with self.assertRaisesRegex(docs_window.Interrupted, "did not see the run's own input"):
             self.pointer.press("left")
-        self.desk.refused = set()
+        self.assertEqual(self.pointer.held, ["left"])
         self.pointer.let_go()
-        self.assertEqual(self.desk.actions[-1], ("left", False))
+        self.assertEqual(self.desk.actions[-2:], [("left", True), ("left", False)])
+        self.assertEqual(self.desk.marks, [("mark", "left"), ("unmark", "left")])
 
     def test_let_go_tries_every_button_when_one_is_refused(self) -> None:
         self.pointer.move(10, 20)
@@ -419,15 +496,14 @@ class PointerTests(unittest.TestCase):
     def race(self, stopper) -> None:
         """Presses on one thread, and while the press is being sent, calls stopper(capture) on another."""
         entered, proceed = threading.Event(), threading.Event()
-        button = self.desk.button
+        press = self.desk.press
 
-        def slow_button(name: str, down: bool) -> None:
-            if down:
-                entered.set()
-                proceed.wait(10)  # the press is being sent
-            button(name, down)
+        def slow_press(name: str, point: tuple[int, int]) -> int:
+            entered.set()
+            proceed.wait(10)  # the press is being sent
+            return press(name, point)
 
-        self.desk.button = slow_button
+        self.desk.press = slow_press
         self.pointer.move(10, 20)
         capture = docs_window.WindowsCapture.__new__(docs_window.WindowsCapture)
         capture.desk, capture.live = self.desk, self.pointer
@@ -451,7 +527,13 @@ class Point:
         self.x, self.y = x, y
 
 
-class FakeInput:
+class FakeInputType(type):
+    def __mul__(cls, count: int):
+        """As a ctypes array type: called, the inputs of one SendInput call."""
+        return lambda: [cls() for _ in range(count)]
+
+
+class FakeInput(metaclass=FakeInputType):
     def __init__(self):
         self.type = None
         self.mi = types.SimpleNamespace(dx=0, dy=0, dwFlags=0, dwExtraInfo=0)
@@ -469,13 +551,14 @@ class Dword:
 
 class FakeDesktop32:
     """user32 as WindowsDesk and draw_cursor use it. The virtual screen spans 3840x1080 from (-1920, 0), and SendInput
-    puts the pointer where Windows would, 'off' pixels away, or leaves it unless it 'lands'; the input watch's ledger
-    sees each sent input unless it is 'blind'. Window 7 lies under every point, as child 70; its client area, 100x50,
-    starts at screen (1000, 200) below a title bar from y 'top'. The foreground, window 3, belongs to thread 40 of
+    puts the pointer where Windows would, 'off' pixels away, or leaves it unless it 'lands'; it inserts all of a call's
+    inputs, or the first 'sent' of them; the input watch's ledger sees each inserted input unless it is 'blind'. Window
+    7 lies under every point, as child 70; its client area, 100x50, starts at screen (1000, 200) below a title bar from
+    y 'top'. The foreground, window 3, belongs to thread 40 of
     process 300, and window 7 to thread 41 of process 700, as does window 8. 'down' holds the virtual-key codes of
     the buttons down."""
 
-    def __init__(self, swapped: bool = False, sent: int = 1, lands: bool = True, late: int = 0,
+    def __init__(self, swapped: bool = False, sent: int | None = None, lands: bool = True, late: int = 0,
                  off: tuple[int, int] = (0, 0), blind: bool = False, top: int = 169):
         self.swapped = swapped
         self.sent = sent
@@ -494,15 +577,20 @@ class FakeDesktop32:
     def GetSystemMetrics(self, index):  # noqa: N802 (Windows' names, here and below)
         return {76: -1920, 77: 0, 78: 3840, 79: 1080, 23: int(self.swapped)}[index]
 
-    def SendInput(self, count, entry, size):  # noqa: N802
-        self.calls.append(("send", count, entry.type, entry.mi.dx, entry.mi.dy, entry.mi.dwFlags, entry.mi.dwExtraInfo))
-        if self.sent and not self.blind:
-            message = docs_window.WM_MOUSEMOVE if entry.mi.dwFlags & 0x0001 else 0x0201
-            self.watch.saw_mouse(message, True, entry.mi.dwExtraInfo)
-        if self.sent and entry.mi.dwFlags & 0x8000 and self.lands:
-            self.pending = [(-1920 + entry.mi.dx * 3840 // 65536 + self.off[0],
-                             entry.mi.dy * 1080 // 65536 + self.off[1]), self.late]
-        return self.sent
+    def SendInput(self, count, entries, size):  # noqa: N802
+        assert len(entries) == count and size == 40
+        inserted = count if self.sent is None else min(self.sent, count)
+        for entry in entries:
+            self.calls.append(("send", count, entry.type, entry.mi.dx, entry.mi.dy, entry.mi.dwFlags,
+                               entry.mi.dwExtraInfo))
+        for entry in entries[:inserted]:
+            if not self.blind:
+                message = docs_window.WM_MOUSEMOVE if entry.mi.dwFlags & 0x0001 else 0x0201
+                self.watch.saw_mouse(message, True, entry.mi.dwExtraInfo)
+            if entry.mi.dwFlags & 0x8000 and self.lands:
+                self.pending = [(-1920 + entry.mi.dx * 3840 // 65536 + self.off[0],
+                                 entry.mi.dy * 1080 // 65536 + self.off[1]), self.late]
+        return inserted
 
     def GetAsyncKeyState(self, key):  # noqa: N802
         return -32768 if key in self.down else 0
@@ -636,43 +724,69 @@ class DesktopTests(unittest.TestCase):
         api = desktop_api()
         desk = self.desk_of(api)
         desk.move((300, 40))
-        desk.button("left", True)
-        desk.button("left", False)
-        self.assertEqual([call[6] for call in api.user32.calls], [docs_window.RUN_TAG] * 3)
-        self.assertEqual(api.user32.watch.ours, 3)
+        desk.confirm(desk.press("left", (300, 40)))
+        desk.release("left")
+        self.assertEqual([call[6] for call in api.user32.calls], [docs_window.RUN_TAG] * 4)
+        self.assertEqual(api.user32.watch.ours, 4)
+
+    def test_a_press_goes_with_a_move_to_its_point_in_one_send_input_call(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        seen = desk.press("left", (-5, 1079))
+        x, y = docs_window.absolute(-5, -1920, 3840), docs_window.absolute(1079, 0, 1080)
+        self.assertEqual(api.user32.calls, [("send", 2, 0, x, y, 0x0001 | 0x4000 | 0x8000, docs_window.RUN_TAG),
+                                            ("send", 2, 0, 0, 0, 0x0002, docs_window.RUN_TAG)])
+        self.assertEqual((seen, api.user32.watch.ours), (0, 2))
+        desk.confirm(seen)
+
+    def test_a_press_windows_takes_only_in_part_did_not_go(self) -> None:
+        with self.assertRaisesRegex(docs_window.Interrupted, "refused the pointer input"):
+            self.desk_of(desktop_api(sent=1)).press("left", (300, 40))  # the move went, the press did not
 
     def test_after_someone_s_input_no_move_or_press_goes_but_a_release_does(self) -> None:
         api = desktop_api()
         api.user32.watch.foreign = True
         desk = self.desk_of(api)
-        for step in (lambda: desk.move((300, 40)), lambda: desk.button("left", True)):
+        for step in (lambda: desk.move((300, 40)), lambda: desk.press("left", (300, 40))):
             with self.subTest(step=step), \
                     self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse or the keyboard"):
                 step()
         self.assertEqual(api.user32.calls, [])
-        desk.button("left", False)
+        desk.release("left")
         self.assertEqual([call[5] for call in api.user32.calls], [0x0004])
 
     def test_after_a_console_event_no_move_or_press_goes_but_a_release_does(self) -> None:
         api = desktop_api()
         desk = self.desk_of(api)
         desk.stopped = True
-        for step in (lambda: desk.move((300, 40)), lambda: desk.button("left", True)):
+        for step in (lambda: desk.move((300, 40)), lambda: desk.press("left", (300, 40))):
             with self.subTest(step=step), self.assertRaisesRegex(docs_window.Interrupted, "^a console event"):
                 step()
         self.assertEqual(api.user32.calls, [])
-        desk.button("left", False)
+        desk.release("left")
+        self.assertEqual([call[5] for call in api.user32.calls], [0x0004])
+
+    def test_after_the_input_watch_stopped_no_move_or_press_goes_but_a_release_does(self) -> None:
+        api = desktop_api()
+        api.user32.watch.alive = lambda: False
+        desk = self.desk_of(api)
+        for step in (lambda: desk.move((300, 40)), lambda: desk.press("left", (300, 40))):
+            with self.subTest(step=step), \
+                    self.assertRaisesRegex(docs_window.Interrupted, "^the input watch stopped, so the run would not"):
+                step()
+        self.assertEqual(api.user32.calls, [])
+        desk.release("left")
         self.assertEqual([call[5] for call in api.user32.calls], [0x0004])
 
     def test_input_the_watch_does_not_see_stops_the_run_but_a_release_goes(self) -> None:
         api = desktop_api(blind=True)
         desk = self.desk_of(api)
         with unittest.mock.patch.object(docs_window, "WATCH_SECONDS", 0.05):
-            for step in (lambda: desk.move((300, 40)), lambda: desk.button("left", True)):
+            for step in (lambda: desk.move((300, 40)), lambda: desk.confirm(desk.press("left", (300, 40)))):
                 with self.subTest(step=step), \
                         self.assertRaisesRegex(docs_window.Interrupted, "did not see the run's own input"):
                     step()
-            desk.button("left", False)
+            desk.release("left")
 
     def test_the_ledger_counts_the_run_s_input_and_leaves_another_program_s_moves_to_the_guard(self) -> None:
         ledger = docs_window.InputLedger()
@@ -734,24 +848,59 @@ class DesktopTests(unittest.TestCase):
 
         names = []
         api.user32.SendInput = sending
-        desk.button("right", True)
-        desk.button("left", True)
-        desk.button("right", False)
+        desk.mark_press("right")
+        desk.press("right", (300, 40))
+        desk.mark_press("left")
+        desk.press("left", (300, 40))
+        desk.release("right")
         self.assertEqual(names, [{"right"}, {"left", "right"}, {"left", "right"}])
         self.assertEqual(desk.marked(), {"left"})
         api.user32.sent = 0  # a refused release still drops the name
         with self.assertRaises(docs_window.Interrupted):
-            desk.button("left", False)
+            desk.release("left")
+        self.assertEqual(desk.marked(), set())
+        desk.mark_press("left")
+        desk.unmark("left")
         self.assertEqual(desk.marked(), set())
 
-    def test_a_press_whose_marker_cannot_be_written_is_not_sent(self) -> None:
+    def test_a_marker_that_cannot_be_written_refuses_the_press_and_never_the_release(self) -> None:
         api = desktop_api()
         desk = docs_window.WindowsDesk(api, api.user32.watch, self.marker.parent / "missing" / "held.json")
         with self.assertRaisesRegex(docs_window.CaptureError, "the held-button marker .* cannot be written"):
-            desk.button("left", True)
-        self.assertEqual(api.user32.calls, [])
-        desk.button("left", False)  # a release goes whatever the marker
+            desk.mark_press("left")
+        desk.unmark("left")  # passed over
+        desk.release("left")  # a release goes whatever the marker
         self.assertEqual([call[5] for call in api.user32.calls], [0x0004])
+
+    def test_a_press_refused_on_the_real_desk_sends_no_release_ever(self) -> None:
+        def broken_marker(desk, api):
+            desk.marker = self.marker.parent / "missing" / "held.json"
+
+        cases = (("someone's input", lambda desk, api: setattr(api.user32.watch, "foreign", True), "someone used"),
+                 ("a stopped run", lambda desk, api: setattr(desk, "stopped", True), "^a console event"),
+                 ("a stopped watch", lambda desk, api: setattr(api.user32.watch, "alive", lambda: False),
+                  "^the input watch stopped"),
+                 ("Windows refusing the press", lambda desk, api: setattr(api.user32, "sent", 0), "Windows refused"),
+                 ("the marker", broken_marker, "cannot be written"))
+        for name, refuse, message in cases:
+            with self.subTest(name):
+                api = desktop_api()
+                desk = self.desk_of(api)
+                pointer = docs_window.Pointer(desk, 7, docs_window.Guard(desk))
+                pointer.move(10, 20)
+                if name == "the marker":
+                    refuse(desk, api)
+                else:
+                    window_at = desk.window_at
+                    desk.window_at = lambda point: (window_at(point), refuse(desk, api))[0]  # just before the press
+                with self.assertRaisesRegex(docs_window.CaptureError, message):
+                    pointer.press("left")
+                api.user32.sent = None
+                pointer.let_go()
+                flags = [call[5] for call in api.user32.calls if call[0] == "send"]
+                self.assertNotIn(0x0004, flags)
+                self.assertEqual(pointer.held, [])
+                self.assertEqual(desk.marked(), set())
 
     def test_the_title_bar_s_point_lies_off_the_client_area(self) -> None:
         api = desktop_api()
@@ -779,14 +928,14 @@ class DesktopTests(unittest.TestCase):
                 api = desktop_api(swapped=swapped)
                 desk = self.desk_of(api)
                 for button in ("left", "right"):
-                    desk.button(button, True)
-                    desk.button(button, False)
-                self.assertEqual([call[5] for call in api.user32.calls], expected)
+                    desk.press(button, (300, 40))
+                    desk.release(button)
+                self.assertEqual([call[5] for call in api.user32.calls if not call[5] & 0x8000], expected)
 
     def test_input_windows_refuses_stops_the_run(self) -> None:
         with self.assertRaisesRegex(docs_window.Interrupted,
                                     "refused the pointer input \\(error 5\\): the run stopped"):
-            self.desk_of(desktop_api(sent=0)).button("left", True)
+            self.desk_of(desktop_api(sent=0)).press("left", (300, 40))
 
     def test_the_editor_comes_to_the_front_through_the_foreground_s_input_queue(self) -> None:
         api = desktop_api()
@@ -845,6 +994,10 @@ class CaptureTests(unittest.TestCase):
         capture.check()
         capture.watch.foreign = True
         with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse or the keyboard: the run stopped"):
+            capture.check()
+        capture.watch.foreign = False
+        capture.watch.alive = lambda: False  # the hooks' thread ended
+        with self.assertRaisesRegex(docs_window.Interrupted, "^the input watch stopped, so the run would not see"):
             capture.check()
         capture.close()
         self.assertTrue(capture.watch.stopped)
@@ -990,8 +1143,10 @@ class InputWatchTests(unittest.TestCase):
         self.assertEqual(self.api.user32.passed, [(-1, 0x0201), (-1, 0x0100)])
 
     def test_stopping_the_watch_unhooks_both_hooks(self) -> None:
+        self.assertTrue(self.watch.alive())
         self.watch.stop()
         self.assertFalse(self.watch.thread.is_alive())
+        self.assertFalse(self.watch.alive())
         self.assertEqual(sorted(self.api.user32.unhooked), [113, 114])
 
 

@@ -143,6 +143,8 @@ REQUEST_TIMEOUT_SECONDS = 300
 # How long a wait may take while a button is held (a drag): a stalled editor must not keep the button down for
 # REQUEST_TIMEOUT_SECONDS.
 HELD_WAIT_SECONDS = 10
+# How often a wait while a button is held checks the guard, so someone taking the mouse ends the drag at once.
+HELD_CHECK_SECONDS = 0.05
 QUIT_TIMEOUT_SECONDS = 60
 CONVERT_TIMEOUT_SECONDS = 120
 DEFAULT_INPUT_WAIT_FRAMES = 5
@@ -880,8 +882,10 @@ class EditorSession:
             self.process.stdout.close()
             self.lines.put(None)
 
-    def request(self, request: dict, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict:
-        """Sends 'request' and returns its answer, skipping events and any other line."""
+    def request(self, request: dict, timeout: float = REQUEST_TIMEOUT_SECONDS, check=None) -> dict:
+        """Sends 'request' and returns its answer, skipping events and any other line. With 'check' (the pointer's
+        guard, while a button is held), calls it at least every HELD_CHECK_SECONDS while it waits, so whatever it raises
+        ends the wait at once."""
         what = f"request {request['id']} ({request['cmd']})"
         try:
             self.process.stdin.write(json.dumps(request) + "\n")
@@ -893,6 +897,9 @@ class EditorSession:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise SessionError(f"{what} got no answer within {timeout:.0f} seconds")
+            if check is not None:
+                check()
+                remaining = min(remaining, HELD_CHECK_SECONDS)
             try:
                 line = self.lines.get(timeout=remaining)
             except queue.Empty:
@@ -906,12 +913,13 @@ class EditorSession:
             if isinstance(message, dict) and "ok" in message and message.get("id") == request["id"]:
                 return message
 
-    def wait_frames(self, frames: int, timeout: float = REQUEST_TIMEOUT_SECONDS) -> None:
-        """Lets the editor draw 'frames' frames (none for 0), within 'timeout' seconds."""
+    def wait_frames(self, frames: int, timeout: float = REQUEST_TIMEOUT_SECONDS, check=None) -> None:
+        """Lets the editor draw 'frames' frames (none for 0), within 'timeout' seconds, calling 'check' as request
+        does."""
         if frames <= 0:
             return
         answer = self.request({"id": "docs-screenshots:wait", "cmd": "editor.wait_frames", "args": {"frames": frames}},
-                              timeout)
+                              timeout, check)
         if not answer["ok"]:
             raise SessionError(f"editor.wait_frames failed: {failure(answer)}")
 
@@ -1045,11 +1053,11 @@ def give_input(step: Input, window: int, capture, pointer, session: EditorSessio
         (from_x, from_y), (to_x, to_y) = step.value
         pointer.move(from_x, from_y)
         pointer.press(step.button)
-        session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS)
+        session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS, pointer.check)
         for index in range(1, DRAG_STEPS + 1):
             pointer.move(from_x + (to_x - from_x) * index // DRAG_STEPS, from_y + (to_y - from_y) * index // DRAG_STEPS)
-            session.wait_frames(1, HELD_WAIT_SECONDS)
-        session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS)
+            session.wait_frames(1, HELD_WAIT_SECONDS, pointer.check)
+        session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS, pointer.check)
         pointer.release(step.button)
     elif step.kind == "text":
         capture.type(window, step.value)
