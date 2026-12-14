@@ -149,8 +149,9 @@ if(Python3_Interpreter_FOUND)
     )
     set_tests_properties(docs.generated_up_to_date PROPERTIES LABELS "docs;generated" TIMEOUT 300)
 
-    # Self-tests of the build driver's preset resolution, the build-tree pruner (a fake build/ folder), the
-    # test-asset downloader (fake transfers, never the network) and the native API generator's table parser.
+    # Self-tests of the build driver's preset resolution, the build-tree pruner (a fake build/ folder), the editor
+    # packager's helpers (fake packages, no build), the test-asset downloader (fake transfers, never the network) and
+    # the native API generator's table parser.
     add_test(NAME build.driver_tool
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_build.py"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
@@ -161,6 +162,11 @@ if(Python3_Interpreter_FOUND)
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     )
     set_tests_properties(build.prune_tool PROPERTIES LABELS "tools" TIMEOUT 120)
+    add_test(NAME build.package_tool
+        COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_package_editor.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(build.package_tool PROPERTIES LABELS "tools" TIMEOUT 120)
     add_test(NAME test_assets.downloader_tool
         COMMAND Python3::Interpreter -I "${PROJECT_SOURCE_DIR}/tools/tests/test_download_test_assets.py"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

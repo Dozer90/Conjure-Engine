@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Self-test for the helpers of tools/package_editor.py that need no build.
+
+Asserts that a release tag gives its label only when its version is the project's, that a label CMake would refuse is
+refused, that the package name is read from a CPack configuration, that the checksum file has the format CPack writes,
+that the layout check names what an unpacked package lacks and every debug Visual C++ runtime it carries (fake
+folders, for both platforms), and that unpacking a .zip and a .tar.gz gives their single top folder.
+Runs as the CTest entry `build.package_tool`; no third-party test framework is needed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import pathlib
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+TOOL = HERE.parent / "package_editor.py"
+
+
+def load_tool():
+    specification = importlib.util.spec_from_file_location("package_editor", TOOL)
+    module = importlib.util.module_from_spec(specification)
+    assert specification.loader is not None
+    specification.loader.exec_module(module)
+    return module
+
+
+def expect_error(tool, call, fragment: str) -> None:
+    try:
+        call()
+    except tool.PackagingError as error:
+        assert fragment in str(error), f"'{fragment}' not in '{error}'"
+        return
+    raise AssertionError(f"no PackagingError mentioning '{fragment}'")
+
+
+def tag_gives_label(tool) -> None:
+    assert tool.label_from_tag("v0.1.0-preview.1", "0.1.0") == "preview.1"
+    assert tool.label_from_tag("v1.2.3-rc.2", "1.2.3") == "rc.2"
+    expect_error(tool, lambda: tool.label_from_tag("v0.2.0-preview.1", "0.1.0"), "the project's version is 0.1.0")
+    expect_error(tool, lambda: tool.label_from_tag("v0.1.0", "0.1.0"), "is not v0.1.0-<label>")
+    expect_error(tool, lambda: tool.label_from_tag("0.1.0-preview.1", "0.1.0"), "is not v0.1.0-<label>")
+    expect_error(tool, lambda: tool.label_from_tag("v0.1.0-", "0.1.0"), "letters, digits and dots")
+    expect_error(tool, lambda: tool.label_from_tag("v0.1.0-preview-1", "0.1.0"), "letters, digits and dots")
+
+
+def project_version_read(tool) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        root = pathlib.Path(scratch)
+        (root / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.28)\nproject(Conjure VERSION 2.5.1 LANGUAGES C CXX)\n", encoding="utf-8")
+        assert tool.project_version(root) == "2.5.1"
+        (root / "CMakeLists.txt").write_text("project(Other VERSION 1.0.0)\n", encoding="utf-8")
+        expect_error(tool, lambda: tool.project_version(root), "names no project(Conjure VERSION")
+    # The real file names one.
+    assert tool.PROJECT_VERSION_PATTERN.search((HERE.parent.parent / "CMakeLists.txt").read_text(encoding="utf-8"))
+
+
+def package_name_read(tool) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = pathlib.Path(scratch)
+        expect_error(tool, lambda: tool.package_file_name(tree), "has no CPackConfig.cmake")
+        (tree / "CPackConfig.cmake").write_text(
+            'set(CPACK_PACKAGE_NAME "Conjure")\n'
+            'set(CPACK_PACKAGE_FILE_NAME "Conjure-0.1.0-preview.1-windows-x64")\n', encoding="utf-8")
+        assert tool.package_file_name(tree) == "Conjure-0.1.0-preview.1-windows-x64"
+        (tree / "CPackConfig.cmake").write_text('set(CPACK_PACKAGE_NAME "Conjure")\n', encoding="utf-8")
+        expect_error(tool, lambda: tool.package_file_name(tree), "sets no CPACK_PACKAGE_FILE_NAME")
+
+
+def checksum_format(tool) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        package = pathlib.Path(scratch) / "Conjure-x.zip"
+        package.write_bytes(b"conjure")
+        checksum = tool.write_checksum(package)
+        assert checksum.name == "Conjure-x.zip.sha256", checksum.name
+        expected = f"{hashlib.sha256(b'conjure').hexdigest()}  Conjure-x.zip\n"
+        assert checksum.read_bytes() == expected.encode("ascii"), checksum.read_bytes()
+
+
+def make_package(top: pathlib.Path, windows: bool) -> None:
+    for entry in tool_module.expected_layout(windows):
+        path = top / entry.rstrip("/")
+        if entry.endswith("/"):
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+
+
+def layout_checked(tool) -> None:
+    for windows in (True, False):
+        with tempfile.TemporaryDirectory() as scratch:
+            top = pathlib.Path(scratch) / "Conjure"
+            make_package(top, windows)
+            assert tool.layout_problems(top, windows) == [], tool.layout_problems(top, windows)
+            (top / "managed" / "conjure_managed_sdk.json").unlink()
+            (top / "player" / "shaders").rmdir()
+            problems = tool.layout_problems(top, windows)
+            assert problems == ["missing managed/conjure_managed_sdk.json", "missing player/shaders/"], problems
+    with tempfile.TemporaryDirectory() as scratch:
+        top = pathlib.Path(scratch) / "Conjure"
+        make_package(top, True)
+        for name in ("vcruntime140d.dll", "player/MSVCP140D_ATOMIC_WAIT.dll", "vcruntime140_1d.dll"):
+            (top / name).write_bytes(b"x")
+        (top / "msvcp140_2.dll").write_bytes(b"x")
+        problems = tool.layout_problems(top, True)
+        assert problems == [
+            "the debug Visual C++ runtime player/MSVCP140D_ATOMIC_WAIT.dll",
+            "the debug Visual C++ runtime vcruntime140_1d.dll",
+            "the debug Visual C++ runtime vcruntime140d.dll",
+        ], problems
+
+
+def archives_unpacked(tool) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        work = pathlib.Path(scratch)
+        source = work / "Conjure-0.1.0-dev-linux-x64"
+        make_package(source, False)
+        zipped = work / "package.zip"
+        with zipfile.ZipFile(zipped, "w") as bundle:
+            for path in sorted(source.rglob("*")):
+                bundle.write(path, path.relative_to(work).as_posix())
+        tarred = work / "package.tar.gz"
+        with tarfile.open(tarred, "w:gz") as bundle:
+            bundle.add(source, arcname=source.name)
+        for archive in (zipped, tarred):
+            top = tool.unpack(archive, work / f"out_{archive.suffix}")
+            assert top.name == source.name, top
+            assert tool.layout_problems(top, False) == []
+        twice = work / "two.zip"
+        with zipfile.ZipFile(twice, "w") as bundle:
+            bundle.writestr("a/x.txt", "x")
+            bundle.writestr("b/y.txt", "y")
+        expect_error(tool, lambda: tool.unpack(twice, work / "out_two"), "unpacks into 2 top folders, not one")
+
+
+tool_module = load_tool()
+
+
+def main() -> int:
+    cases = [
+        ("package_editor - a release tag gives its label only for the project's version", tag_gives_label),
+        ("package_editor - the project's version is read from CMakeLists.txt", project_version_read),
+        ("package_editor - the package name is read from the CPack configuration", package_name_read),
+        ("package_editor - the checksum file has CPack's format", checksum_format),
+        ("package_editor - the layout check names what is missing and every debug runtime", layout_checked),
+        ("package_editor - a .zip and a .tar.gz unpack into their one top folder", archives_unpacked),
+    ]
+    failures: list[str] = []
+    for title, case in cases:
+        try:
+            case(tool_module)
+        except (Exception, SystemExit) as failure:
+            failures.append(f"{title}: {type(failure).__name__}: {failure}")
+            continue
+        print(f"ok: {title}")
+
+    if failures:
+        print("\n".join(f"FAIL: {failure}" for failure in failures))
+        return 1
+    print(f"build.package_tool: {len(cases)} case(s) passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

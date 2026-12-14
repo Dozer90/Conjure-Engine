@@ -1,0 +1,165 @@
+# Release (ticket #101, docs/handbook/development/continuous-integration.md): builds the downloadable editor and
+# leaves it in a DRAFT GitHub Release, marked as a pre-release, which the owner reads and publishes. Nothing here
+# publishes: a draft is visible to the repository's collaborators only, and publishing it creates its tag.
+#
+# A tag v<project version>-<label> (v0.1.0-preview.1) starts it, or a manual run with a label (preview.1), which
+# names the draft v<project version>-<label> on the commit it ran on. tools/package_editor.py builds the Distribution
+# player and the Development editor with the presets, runs cpack (cmake/ConjurePackaging.cmake) and smoke-tests the
+# unpacked archive: the editor exports a game with its player/ folder and the game runs headless. The NSIS installer
+# is built but not run here: installing writes to the registry of the runner's machine, the owner's PC.
+#
+# The jobs run on the owner's two self-hosted runners (ci.yml says more): package-windows and draft-release on the
+# Windows runner, where no step uses bash, package-linux on the Linux runner (Ubuntu 26.04 in WSL), where every step
+# uses bash and no step installs a package. Each package job builds from a clean checkout, so its trees fetch every
+# pinned dependency. Only draft-release can write to the repository, and it runs no build code.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Pre-release label of the version, as in 0.1.0-<label>"
+        required: true
+        default: "preview.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package-windows:
+    name: package-windows
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # The runner's user cannot write C:\Program Files\dotnet, and the tool cache persists between jobs.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}\dotnet
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      # The tag or the label reaches the script as an argument, never as text of the script.
+      - name: Build, package and smoke-test
+        shell: powershell
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          RELEASE_LABEL: ${{ inputs.label }}
+        run: |
+          if ($env:RELEASE_TAG) {
+            python tools/package_editor.py --tag $env:RELEASE_TAG
+          } else {
+            python tools/package_editor.py --label $env:RELEASE_LABEL
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload the packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages-windows
+          path: build/windows-msvc-dev/packages/Conjure-*
+          if-no-files-found: error
+
+  package-linux:
+    name: package-linux
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: "10.0.x"
+        env:
+          # /usr/share/dotnet is not writable without sudo; the tool cache persists between jobs.
+          DOTNET_INSTALL_DIR: ${{ runner.tool_cache }}/dotnet
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Build, package and smoke-test
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+          RELEASE_LABEL: ${{ inputs.label }}
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            python tools/package_editor.py --tag "$RELEASE_TAG"
+          else
+            python tools/package_editor.py --label "$RELEASE_LABEL"
+          fi
+      - name: Upload the packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages-linux
+          path: build/linux-gcc-dev/packages/Conjure-*
+          if-no-files-found: error
+
+  # Creates the draft with GitHub's REST API (no tool beyond PowerShell) and uploads every package and checksum. An
+  # earlier draft of the same tag is refused, so a rerun never leaves two: delete it on the Releases page first.
+  draft-release:
+    name: draft-release
+    needs: [package-windows, package-linux]
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: release
+          merge-multiple: true
+      - name: Create the draft release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+          API: ${{ github.api_url }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $files = Get-ChildItem -Path release -File | Sort-Object Name
+          $pattern = '^Conjure-(.+)-windows-x64-setup\.exe$'
+          $setup = $files | Where-Object { $_.Name -match $pattern } | Select-Object -First 1
+          if (-not $setup -or -not ($setup.Name -match $pattern)) { throw "no Conjure-<version>-windows-x64-setup.exe among the packages" }
+          $version = $Matches[1]
+          $tag = "v$version"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
+          $existing = Invoke-RestMethod -Headers $headers -Uri "$env:API/repos/$env:REPOSITORY/releases?per_page=100"
+          if ($existing | Where-Object { $_.tag_name -eq $tag }) {
+            throw "a release or draft named $tag exists already; delete the draft on the Releases page and run this again"
+          }
+          $notes = @(
+            "Conjure $version, a preview of the editor for game makers.",
+            "",
+            "- Windows: Conjure-$version-windows-x64-setup.exe installs for you only or for everyone; the .zip runs from any folder. The files are not signed yet, so Windows SmartScreen asks before the first start (More info, then Run anyway).",
+            "- Linux: Conjure-$version-linux-x64.tar.gz, for Ubuntu 26.04 and newer.",
+            "- Compiling C# scripts needs the .NET 10 SDK; the installer offers to install it.",
+            "- Every file has a .sha256 checksum beside it; the -symbols.zip holds the debug symbols of the Windows editor.",
+            "",
+            "Getting started: https://docs.conjure-engine.com"
+          ) -join "`n"
+          $body = @{ tag_name = $tag; target_commitish = $env:COMMIT; name = "Conjure $version"; body = $notes; draft = $true; prerelease = $true } | ConvertTo-Json
+          $release = Invoke-RestMethod -Method Post -Headers $headers -Uri "$env:API/repos/$env:REPOSITORY/releases" -Body $body -ContentType "application/json"
+          $uploadBase = $release.upload_url -replace '\{.*\}$', ''
+          foreach ($file in $files) {
+            $name = [uri]::EscapeDataString($file.Name)
+            Invoke-RestMethod -Method Post -Headers $headers -Uri "$($uploadBase)?name=$name" -InFile $file.FullName -ContentType "application/octet-stream" | Out-Null
+            Write-Output "uploaded $($file.Name)"
+          }
+          Write-Output "Draft release $tag is ready for the owner: $($release.html_url)"

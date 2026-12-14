@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Builds the downloadable Conjure editor (ticket #101) and checks what it built.
+
+1. Builds the Distribution tree's player (conjure_runtime, conjure_shared, the shaders) and the Development tree's
+   editor (conjure_editor, the shaders, the export-flavoured managed SDK), each with tools/build.py and its preset:
+   windows-msvc-dist and windows-msvc-dev on Windows, linux-gcc-dist and linux-gcc-dev on Linux.
+2. Runs cpack in the Development tree (cmake/ConjurePackaging.cmake), which takes the Distribution tree's player
+   component as player/: a .zip and an NSIS installer on Windows, a .tar.gz on Linux, each with a .sha256 file, in
+   <development tree>/packages.
+3. On Windows zips the editor's .pdb files into Conjure-<version>-windows-x64-symbols.zip beside them.
+4. Smoke-tests the archive: unpacks it into a scratch folder, checks its layout, has the unpacked editor create a
+   project and export it with no distribution directory (so the export takes player/), and runs the exported game
+   headless for a few frames. The NSIS installer is not run: installing changes the machine's registry.
+
+The version is the project's (CMakeLists.txt) with a pre-release label: --label preview.1 gives 0.1.0-preview.1, and
+--tag v0.1.0-preview.1 takes the label from a release tag after checking that its version is the project's. The
+default label is "dev".
+
+A fresh build tree fetches every pinned dependency: point --dist-build-dir and --dev-build-dir at configured trees
+to reuse theirs.
+
+Examples:
+    python tools/package_editor.py --label preview.1
+    python tools/package_editor.py --tag v0.1.0-preview.1
+    python tools/package_editor.py --skip-build --dev-build-dir build/windows-msvc-dev
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+WINDOWS = os.name == "nt"
+LABEL_PATTERN = re.compile(r"^[0-9A-Za-z.]+$")
+PROJECT_VERSION_PATTERN = re.compile(r"project\(\s*Conjure\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)")
+PACKAGE_NAME_PATTERN = re.compile(r'^set\(CPACK_PACKAGE_FILE_NAME "([^"]+)"\)$', re.MULTILINE)
+PROCESS_TIMEOUT_SECONDS = 600.0
+SMOKE_FRAMES = "5"
+
+
+class PackagingError(Exception):
+    """A step that failed; the message names it."""
+
+
+def project_version(root: pathlib.Path = ROOT) -> str:
+    """The VERSION of project(Conjure ...) in <root>/CMakeLists.txt."""
+    match = PROJECT_VERSION_PATTERN.search((root / "CMakeLists.txt").read_text(encoding="utf-8"))
+    if match is None:
+        raise PackagingError(f"{root / 'CMakeLists.txt'} names no project(Conjure VERSION x.y.z)")
+    return match.group(1)
+
+
+def label_from_tag(tag: str, version: str) -> str:
+    """The pre-release label of a release tag v<version>-<label>; refuses a tag of another version or without a
+    label, and a label CMake would refuse (cmake/ConjurePackaging.cmake)."""
+    prefix = f"v{version}-"
+    if not tag.startswith(prefix):
+        raise PackagingError(f"the tag '{tag}' is not v{version}-<label>: the project's version is {version}")
+    label = tag[len(prefix):]
+    check_label(label)
+    return label
+
+
+def check_label(label: str) -> None:
+    """Refuses a label that is not letters, digits and dots."""
+    if not LABEL_PATTERN.match(label):
+        raise PackagingError(f"the label '{label}' may hold only letters, digits and dots (preview.1, rc.2)")
+
+
+def presets() -> tuple[str, str]:
+    """The Distribution and Development configure presets of this platform."""
+    if WINDOWS:
+        return "windows-msvc-dist", "windows-msvc-dev"
+    if sys.platform.startswith("linux"):
+        return "linux-gcc-dist", "linux-gcc-dev"
+    raise PackagingError(f"no editor package is built on {platform.system()} yet")
+
+
+def run(command: list[str], env: dict[str, str] | None = None, cwd: pathlib.Path | None = None,
+        timeout: float | None = None) -> subprocess.CompletedProcess:
+    """Runs <command>, echoing it, and raises PackagingError when it fails or times out."""
+    print("+", " ".join(command), flush=True)
+    try:
+        result = subprocess.run(command, env=env, cwd=cwd, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise PackagingError(f"'{command[0]}' did not finish within {timeout:.0f} seconds") from error
+    if result.returncode != 0:
+        raise PackagingError(f"'{' '.join(command)}' exited with {result.returncode}")
+    return result
+
+
+def build_tree(preset: str, build_dir: pathlib.Path, targets: list[str], cmake_args: list[str]) -> None:
+    """Configures and builds <targets> of the tree <build_dir> with tools/build.py."""
+    command = [sys.executable, str(ROOT / "tools" / "build.py"), "--preset", preset, "--build-dir", str(build_dir)]
+    for target in targets:
+        command += ["--target", target]
+    if cmake_args:
+        command += ["--", *cmake_args]
+    run(command)
+
+
+def cache_value(build_dir: pathlib.Path, name: str) -> str:
+    """The value of the cache entry <name> of the configured tree <build_dir>."""
+    cache = build_dir / "CMakeCache.txt"
+    if not cache.is_file():
+        raise PackagingError(f"{build_dir} is not a configured build directory (no CMakeCache.txt)")
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key.split(":", 1)[0] == name:
+            return value
+    raise PackagingError(f"{cache} has no {name}")
+
+
+def tool_environment() -> dict[str, str]:
+    """The environment cpack and cmake --install run in: on Windows the MSVC one, whose dumpbin reads the imports of
+    the installed binaries."""
+    if not WINDOWS:
+        return dict(os.environ)
+    sys.path.insert(0, str(ROOT / "tools"))
+    import build  # noqa: E402  (tools/build.py, the build driver)
+    return build.msvc_environment()
+
+
+def package_file_name(dev_dir: pathlib.Path) -> str:
+    """CPACK_PACKAGE_FILE_NAME of the Development tree's CPack configuration (Conjure-<version>-<platform>-<arch>)."""
+    config = dev_dir / "CPackConfig.cmake"
+    if not config.is_file():
+        raise PackagingError(f"{dev_dir} has no CPackConfig.cmake: its configure did not reach the packaging rules")
+    match = PACKAGE_NAME_PATTERN.search(config.read_text(encoding="utf-8"))
+    if match is None:
+        raise PackagingError(f"{config} sets no CPACK_PACKAGE_FILE_NAME")
+    return match.group(1)
+
+
+def write_checksum(path: pathlib.Path) -> pathlib.Path:
+    """Writes <path>.sha256 as CPack does ("<hex>  <file name>") and returns its path."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    checksum = path.with_name(path.name + ".sha256")
+    checksum.write_text(f"{digest.hexdigest()}  {path.name}\n", encoding="utf-8", newline="\n")
+    return checksum
+
+
+def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str, env: dict[str, str]) -> pathlib.Path:
+    """Installs the symbols component of the Development tree and zips it as <base_name>-symbols.zip."""
+    cmake = cache_value(dev_dir, "CMAKE_COMMAND")
+    archive = packages / f"{base_name}-symbols.zip"
+    with tempfile.TemporaryDirectory(prefix="conjure_symbols_") as scratch:
+        staging = pathlib.Path(scratch) / "symbols"
+        run([cmake, "--install", str(dev_dir), "--component", "symbols", "--prefix", str(staging)], env=env)
+        files = sorted(path for path in staging.rglob("*") if path.is_file())
+        if not files:
+            raise PackagingError("the symbols component installed no file: the tree wrote no .pdb files")
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            for path in files:
+                bundle.write(path, f"{base_name}-symbols/{path.relative_to(staging).as_posix()}")
+    write_checksum(archive)
+    return archive
+
+
+def expected_layout(windows: bool) -> list[str]:
+    """The files and folders every editor package holds, relative to its top folder."""
+    executable = ".exe" if windows else ""
+    shared = "conjure_shared.dll" if windows else "libconjure_shared.so"
+    layout = [
+        f"conjure_editor{executable}", shared, "THIRD_PARTY_NOTICES.txt", "LICENSE", "NOTICE",
+        "fonts/", "shaders/", "managed/conjure_managed_sdk.json",
+        f"player/conjure_runtime{executable}", f"player/{shared}", "player/THIRD_PARTY_NOTICES.txt", "player/shaders/",
+    ]
+    if windows:
+        layout += ["nethost.dll", "vcruntime140.dll", "player/nethost.dll", "player/vcruntime140.dll"]
+    return layout
+
+
+def layout_problems(top: pathlib.Path, windows: bool) -> list[str]:
+    """What the unpacked package <top> lacks, and any debug Visual C++ runtime it carries (never redistributable)."""
+    problems = []
+    for entry in expected_layout(windows):
+        path = top / entry.rstrip("/")
+        present = path.is_dir() if entry.endswith("/") else path.is_file()
+        if not present:
+            problems.append(f"missing {entry}")
+    debug_runtime = re.compile(r"^(vcruntime140|msvcp140)(d.*|.*d)\.dll$", re.IGNORECASE)
+    for path in sorted(top.rglob("*.dll")):
+        if debug_runtime.match(path.name):
+            problems.append(f"the debug Visual C++ runtime {path.relative_to(top).as_posix()}")
+    return problems
+
+
+def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
+    """Unpacks <archive> (.zip or .tar.gz) into <destination> and returns its single top folder."""
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(destination)
+    else:
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(destination, filter="data")
+    tops = [path for path in destination.iterdir() if path.is_dir()]
+    if len(tops) != 1:
+        raise PackagingError(f"{archive.name} unpacks into {len(tops)} top folders, not one")
+    return tops[0]
+
+
+def smoke_test(archive: pathlib.Path) -> None:
+    """Unpacks the editor package, checks its layout, and has the unpacked editor create a project, export it with
+    its player and run the exported game headless; then, with the runtime taken out of player/, export again and
+    find nothing of the player copied."""
+    executable = ".exe" if WINDOWS else ""
+    with tempfile.TemporaryDirectory(prefix="conjure_package_smoke_") as scratch:
+        work = pathlib.Path(scratch)
+        top = unpack(archive, work / "unpacked")
+        problems = layout_problems(top, WINDOWS)
+        if problems:
+            raise PackagingError(f"{archive.name}: " + "; ".join(problems))
+        print(f"smoke test: {archive.name} holds the editor, its folders and player/", flush=True)
+
+        editor = top / f"conjure_editor{executable}"
+        config = work / "user_config"
+        trust = work / "trust.json"
+        game = work / "SmokeGame"
+        requests = work / "create.json"
+        requests.write_text(json.dumps([
+            {"id": 1, "cmd": "project.create", "args": {"path": game.as_posix(), "name": "SmokeGame"}},
+        ]), encoding="utf-8")
+        common = ["--headless", "--user-config", str(config), "--trust-store", str(trust)]
+        run([str(editor), *common, "--exec", str(requests), "--out", str(work / "create.ndjson")],
+            timeout=PROCESS_TIMEOUT_SECONDS)
+        exported = work / "exported"
+        run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(exported)],
+            timeout=PROCESS_TIMEOUT_SECONDS)
+        runtime = exported / f"conjure_runtime{executable}"
+        if not runtime.is_file():
+            raise PackagingError("the unpacked editor exported the game without the runtime of its player/ folder")
+        run([str(runtime), "--headless", "--frames", SMOKE_FRAMES], cwd=exported, timeout=PROCESS_TIMEOUT_SECONDS)
+        print("smoke test: the unpacked editor exported a game with its player, and the game ran", flush=True)
+
+        # A player/ folder without its runtime is no player: the export copies nothing from it and still succeeds.
+        (top / "player" / f"conjure_runtime{executable}").unlink()
+        partial = work / "exported_without_runtime"
+        run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(partial)],
+            timeout=PROCESS_TIMEOUT_SECONDS)
+        shared = "conjure_shared.dll" if WINDOWS else "libconjure_shared.so"
+        copied = [name for name in (f"conjure_runtime{executable}", shared) if (partial / name).exists()]
+        if copied:
+            raise PackagingError(f"the unpacked editor copied {', '.join(copied)} from a player/ folder without the "
+                                 "runtime")
+        print("smoke test: a player/ folder without the runtime is not copied", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    naming = parser.add_mutually_exclusive_group()
+    naming.add_argument("--label", default="dev", help="pre-release label of the version (default: %(default)s)")
+    naming.add_argument("--tag", help="a release tag v<project version>-<label>, which gives the label")
+    dist_preset, dev_preset = presets()
+    parser.add_argument("--dist-build-dir", type=pathlib.Path, default=ROOT / "build" / dist_preset,
+                        help=f"the Distribution tree (default: build/{dist_preset})")
+    parser.add_argument("--dev-build-dir", type=pathlib.Path, default=ROOT / "build" / dev_preset,
+                        help=f"the Development tree (default: build/{dev_preset})")
+    parser.add_argument("--skip-build", action="store_true",
+                        help="package trees that are configured and built already")
+    parser.add_argument("--skip-smoke-test", action="store_true", help="do not unpack and run the archive")
+    args = parser.parse_args()
+
+    try:
+        version = project_version()
+        label = label_from_tag(args.tag, version) if args.tag else args.label
+        check_label(label)
+        dist_dir = args.dist_build_dir.resolve()
+        dev_dir = args.dev_build_dir.resolve()
+        if not args.skip_build:
+            build_tree(dist_preset, dist_dir, ["conjure_runtime", "conjure_shaders"], [])
+            build_tree(dev_preset, dev_dir, ["conjure_editor", "conjure_shaders", "conjure_managed_sdk_export"], [
+                f"-DCONJURE_PACKAGE_VERSION_LABEL={label}",
+                f"-DCONJURE_PACKAGE_PLAYER_BUILD_DIR={dist_dir.as_posix()}",
+            ])
+        env = tool_environment()
+        base_name = package_file_name(dev_dir)
+        if not base_name.startswith(f"Conjure-{version}-{label}-"):
+            raise PackagingError(f"{dev_dir} packages {base_name}, not version {version}-{label}: configure it with "
+                                 f"-DCONJURE_PACKAGE_VERSION_LABEL={label}, or build it here")
+        cpack = pathlib.Path(cache_value(dev_dir, "CMAKE_COMMAND")).with_name("cpack" + (".exe" if WINDOWS else ""))
+        packages = dev_dir / "packages"
+        if packages.exists():
+            shutil.rmtree(packages)
+        run([str(cpack), "--config", str(dev_dir / "CPackConfig.cmake")], env=env, cwd=dev_dir)
+        archive = packages / (f"{base_name}.zip" if WINDOWS else f"{base_name}.tar.gz")
+        if not archive.is_file():
+            raise PackagingError(f"cpack wrote no {archive.name}")
+        if WINDOWS:
+            installer = packages / f"{base_name}-setup.exe"
+            if not installer.is_file():
+                raise PackagingError(f"cpack wrote no {installer.name}: is NSIS 3.03 or newer installed?")
+            write_symbols(dev_dir, packages, base_name, env)
+        if not args.skip_smoke_test:
+            smoke_test(archive)
+    except PackagingError as error:
+        print(f"package_editor: {error}", file=sys.stderr)
+        return 1
+
+    for path in sorted(packages.iterdir()):
+        if path.is_file():
+            print(f"{path.stat().st_size:>14,}  {path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
