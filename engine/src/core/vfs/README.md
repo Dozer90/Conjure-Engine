@@ -12,6 +12,7 @@ umbrella. The binding contract is `docs/design/10_core.md` section 2.9.
 | `native_file_system` | `native_file_system.h` | a directory on disk; `root()`, `to_native()` (checked: `result<path>`); rejects root escapes |
 | `write_private_file`, `is_private_file` | `native_file_system.h` | free functions over an on-disk path: a file only the user the process runs as may open, and the check for it |
 | `write_native_file_atomic` | `native_file_system.h` | free function over an on-disk path: the durable replace of `write_file_atomic` without any VFS rule (no normalising, no root, no portable-name check); `json::document::write_file` saves through it |
+| `native_entry`, `native_entry_kind`, `list_native_directory`, `remove_native_entry` | `native_file_system.h` | free functions over an on-disk path, no VFS rule: a folder's entries with each one's own kind (file, directory, link, other; a link is never followed), and the removal of one entry, a link as a link and a folder deepest first without following links in it, failing at the first entry it cannot remove and naming it; the export clears an earlier export through them |
 | `memory_file_system` | `memory_file_system.h` | an in-memory tree; `set_read_only()`, `write_counter()` |
 | `mount_table` | `mount_table.h` | routes `scheme://path` to backends; `mount`, `unmount`, `find_mount`, `schemes`, `split` |
 | `path_utils` | `path_utils.h` | `normalize`, `join`, `parent`, `filename`, `stem`, `extension`, `has_extension`, `is_absolute`, `relative_to`, `is_portable_name` |

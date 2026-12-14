@@ -1,6 +1,7 @@
 #include "conjure/core/vfs/native_file_system.h"
 
 #include "conjure/core/log.h"
+#include "conjure/core/platform_detect.h"
 #include "conjure/core/uuid.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "core/vfs/native_platform.h"
@@ -582,6 +583,85 @@ result<void> conjure::core::vfs::write_native_file_atomic(
     // No std::filesystem::absolute here: a path already in the extended-length form (\\?\) must reach
     // extend_native_path as it is, which keeps that literal form and only normalises it.
     return internal::replace_native_file_durably(internal::extend_native_path(located), data, displayPath);
+}
+
+namespace {
+    // What list_native_directory reports for an entry whose own status (symlink_status) is 'status'.
+    native_entry_kind native_entry_kind_of(const std::filesystem::file_status &status) noexcept {
+        const std::filesystem::file_type type = status.type();
+        if (type == std::filesystem::file_type::regular) {
+            return native_entry_kind::REGULAR_FILE;
+        }
+        if (type == std::filesystem::file_type::directory) {
+            return native_entry_kind::DIRECTORY;
+        }
+        if (type == std::filesystem::file_type::symlink) {
+            return native_entry_kind::LINK;
+        }
+#if CONJURE_STDLIB_MSVC
+        // Microsoft's library gives a junction, the folder link any Windows account can make, a type of its own.
+        if (type == std::filesystem::file_type::junction) {
+            return native_entry_kind::LINK;
+        }
+#endif
+        return native_entry_kind::OTHER;
+    }
+}
+
+result<std::vector<native_entry>> conjure::core::vfs::list_native_directory(const std::filesystem::path &directory) {
+    const std::string displayPath = internal::path_to_utf8(directory);
+    std::vector<native_entry> entries = {};
+    std::error_code code = {};
+    // The explicit iterator: the range-for increments with the throwing operator++ (CONVENTIONS 3).
+    std::filesystem::directory_iterator walker(internal::extend_native_path(directory), code);
+    const std::filesystem::directory_iterator end = {};
+    while (!code && walker != end) {
+        // An entry whose own status cannot be read stays OTHER; removing it reports why.
+        std::error_code ignored = {};
+        const std::filesystem::file_status status = walker->symlink_status(ignored);
+        entries.push_back({.path = directory / walker->path().filename(), .kind = native_entry_kind_of(status)});
+        walker.increment(code);
+    }
+    if (code == std::errc::no_such_file_or_directory) {
+        return not_found(displayPath);
+    }
+    if (code) {
+        return internal::io_error("list", displayPath, code);
+    }
+    return entries;
+}
+
+result<void> conjure::core::vfs::remove_native_entry(const std::filesystem::path &path) {
+    const std::string displayPath = internal::path_to_utf8(path);
+    const std::filesystem::path name = path.filename();
+    if (name.empty() || name == std::filesystem::path(".") || name == std::filesystem::path("..")) {
+        // No entry is named: an empty path, one that ends in a separator ("folder/" would mean the folder), or a
+        // last "." or ".." (which Windows resolves by the spelling and POSIX through the folders on disk).
+        return make_error(error_code::INVALID_ARGUMENT, std::format("'{}' does not name an entry", displayPath));
+    }
+    const std::filesystem::path nativePath = internal::extend_native_path(path);
+    std::error_code code = {};
+    // The entry's own status: a link is never followed, so only a real folder is walked into.
+    const std::filesystem::file_status status = std::filesystem::symlink_status(nativePath, code);
+    if (status.type() == std::filesystem::file_type::not_found) {
+        return result<void>::success();
+    }
+    if (code) {
+        return internal::io_error("remove", displayPath, code);
+    }
+    if (status.type() == std::filesystem::file_type::directory) {
+        CONJURE_TRY_ASSIGN(const std::vector<native_entry> children, list_native_directory(path));
+        for (const native_entry &child : children) {
+            CONJURE_TRY(remove_native_entry(child.path));
+        }
+    }
+    // std::filesystem::remove deletes a link itself (a junction on Windows included), never what it names.
+    code.clear();
+    std::filesystem::remove(nativePath, code);
+    if (code) {
+        return internal::io_error("remove", displayPath, code);
+    }
+    return result<void>::success();
 }
 
 

@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
@@ -1371,5 +1372,186 @@ TEST_SUITE("core/native_file_system") {
         CHECK_FALSE(std::filesystem::is_symlink(std::filesystem::symlink_status(link, ignored)));
         CHECK(read_native(link) == "in place of the link");
         CHECK(read_native(victim) == "untouched");
+    }
+
+    TEST_CASE("list_native_directory - each entry comes with its own kind and a link is never followed") {
+        const testing::temp_directory directory("core_vfs_list_native");
+        CONJURE_REQUIRE_OK(directory.write_text("listed/file.txt", "file"));
+        CONJURE_REQUIRE_OK(directory.write_text("listed/folder/inner.txt", "inner"));
+        CONJURE_REQUIRE_OK(directory.write_text("target/keep.txt", "target"));
+        const std::filesystem::path listed = directory.file("listed");
+        const std::string failure = testing::link_folder(directory.file("target"), listed / "link");
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+
+        const result<std::vector<native_entry>> entries = list_native_directory(listed);
+
+        CONJURE_REQUIRE_OK(entries);
+        REQUIRE(entries->size() == 3);
+        const auto kind_of = [&entries](const std::filesystem::path &path) {
+            const auto same = [&path](const native_entry &entry) {
+                return entry.path == path;
+            };
+            const auto found = std::find_if(entries->begin(), entries->end(), same);
+            REQUIRE(found != entries->end());
+            return found->kind;
+        };
+        CHECK(kind_of(listed / "file.txt") == native_entry_kind::REGULAR_FILE);
+        CHECK(kind_of(listed / "folder") == native_entry_kind::DIRECTORY);
+        CHECK(kind_of(listed / "link") == native_entry_kind::LINK);
+    }
+
+    TEST_CASE("list_native_directory - a missing folder is NOT_FOUND and a file is IO_FAILURE naming it") {
+        const testing::temp_directory directory("core_vfs_list_native_refused");
+        CONJURE_REQUIRE_OK(directory.write_text("file.txt", "file"));
+
+        CHECK(code_of(list_native_directory(directory.file("missing"))) == error_code::NOT_FOUND);
+        const result<std::vector<native_entry>> file = list_native_directory(directory.file("file.txt"));
+        CONJURE_CHECK_ERROR(file, error_code::IO_FAILURE);
+        if (!file.has_value()) {
+            CHECK(file.get_error().message().find("file.txt") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("remove_native_entry - a link to a folder is removed as a link and what it points at stays") {
+        const testing::temp_directory directory("core_vfs_remove_link");
+        CONJURE_REQUIRE_OK(directory.write_text("target/keep.txt", "kept"));
+        CONJURE_REQUIRE_OK(directory.write_text("removed/file.txt", "removed"));
+        const std::filesystem::path target = directory.file("target");
+        const std::filesystem::path topLink = directory.file("top_link");
+        const std::filesystem::path removed = directory.file("removed");
+        const std::string top = testing::link_folder(target, topLink);
+        REQUIRE_MESSAGE(top.empty(), "cannot link a folder: " << top);
+        const std::string nested = testing::link_folder(target, removed / "nested_link");
+        REQUIRE_MESSAGE(nested.empty(), "cannot link a folder: " << nested);
+
+        // The link itself, then a folder that holds one: neither walks into the target.
+        CONJURE_REQUIRE_OK(remove_native_entry(topLink));
+        CONJURE_REQUIRE_OK(remove_native_entry(removed));
+
+        std::error_code ignored = {};
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(topLink, ignored)));
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(removed, ignored)));
+        CHECK(read_native(target / "keep.txt") == "kept");
+    }
+
+    TEST_CASE("remove_native_entry - a broken link is listed as a link and removed") {
+        const testing::temp_directory directory("core_vfs_remove_broken_link");
+        CONJURE_REQUIRE_OK(directory.write_text("target/gone.txt", "gone"));
+        CONJURE_REQUIRE_OK(directory.write_text("holder/file.txt", "file"));
+        const std::filesystem::path holder = directory.file("holder");
+        const std::filesystem::path link = holder / "broken";
+        const std::string failure = testing::link_folder(directory.file("target"), link);
+        REQUIRE_MESSAGE(failure.empty(), "cannot link a folder: " << failure);
+        std::error_code error = {};
+        std::filesystem::remove_all(directory.file("target"), error);
+        REQUIRE_FALSE(error);
+
+        const result<std::vector<native_entry>> entries = list_native_directory(holder);
+        CONJURE_REQUIRE_OK(entries);
+        const auto isLink = [&link](const native_entry &entry) {
+            return entry.path == link && entry.kind == native_entry_kind::LINK;
+        };
+        CHECK(std::any_of(entries->begin(), entries->end(), isLink));
+
+        CONJURE_REQUIRE_OK(remove_native_entry(link));
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(link, error)));
+        CHECK(read_native(holder / "file.txt") == "file");
+    }
+
+    TEST_CASE("remove_native_entry - a nested folder goes whole, nothing there is success, no name is refused") {
+        const testing::temp_directory directory("core_vfs_remove_nested");
+        CONJURE_REQUIRE_OK(directory.write_text("tree/a.txt", "a"));
+        CONJURE_REQUIRE_OK(directory.write_text("tree/one/b.txt", "b"));
+        CONJURE_REQUIRE_OK(directory.write_text("tree/one/two/three/c.txt", "c"));
+        CONJURE_REQUIRE_OK(directory.write_text("tree/empty/.keep", ""));
+        CONJURE_REQUIRE_OK(directory.write_text("beside.txt", "beside"));
+        CONJURE_REQUIRE_OK(directory.write_text("file.txt", "file"));
+        CONJURE_REQUIRE_OK(directory.write_text("dotdot/x/inner.txt", "inner"));
+        const std::filesystem::path tree = directory.file("tree");
+        const std::filesystem::path dotdot = directory.file("dotdot");
+
+        CONJURE_REQUIRE_OK(remove_native_entry(tree));
+        CONJURE_REQUIRE_OK(remove_native_entry(directory.file("file.txt")));
+
+        std::error_code ignored = {};
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(tree, ignored)));
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(directory.file("file.txt"), ignored)));
+        CHECK(read_native(directory.file("beside.txt")) == "beside");
+        CONJURE_CHECK_OK(remove_native_entry(tree));
+        CHECK(code_of(remove_native_entry(std::filesystem::path())) == error_code::INVALID_ARGUMENT);
+        CHECK(code_of(remove_native_entry(directory.path() / "")) == error_code::INVALID_ARGUMENT);
+        // A last "." or ".." names no entry of its own: refused, and nothing under it goes.
+        CHECK(code_of(remove_native_entry(dotdot / "x" / "..")) == error_code::INVALID_ARGUMENT);
+        CHECK(code_of(remove_native_entry(dotdot / ".")) == error_code::INVALID_ARGUMENT);
+        CHECK(read_native(dotdot / "x" / "inner.txt") == "inner");
+        CHECK(std::filesystem::is_directory(directory.path()));
+    }
+
+    TEST_CASE("list_native_directory and remove_native_entry - entries beyond the classic Windows limit") {
+        // Four nested 60-character folders put the deepest folder and its file past 260 characters wherever the
+        // temporary root lives; the listing and the removal take the extended-length form for such paths.
+        const testing::temp_directory directory("core_vfs_native_entry_long");
+        native_file_system fileSystem(directory.path());
+        const std::string name(60, 'e');
+        REQUIRE(fileSystem.write_file(name + "/" + name + "/" + name + "/" + name + "/deep.bin", to_bytes("deep")));
+        const std::filesystem::path top = directory.path() / name;
+        const std::filesystem::path deepFolder = top / name / name / name;
+        CHECK(deepFolder.native().size() > 260);
+
+        const result<std::vector<native_entry>> entries = list_native_directory(deepFolder);
+        CONJURE_CHECK_OK(entries);
+        const bool listed = entries.has_value() && entries->size() == 1;
+        CHECK(listed);
+        if (listed) {
+            CHECK(entries->front().path == deepFolder / "deep.bin");
+            CHECK(entries->front().kind == native_entry_kind::REGULAR_FILE);
+        }
+
+        CONJURE_CHECK_OK(remove_native_entry(top));
+        CHECK_FALSE(fileSystem.exists(name));
+    }
+
+    TEST_CASE("remove_native_entry - an entry that cannot be removed ends the removal, named in the error") {
+        // Windows: a reader that does not share deletion holds the file. POSIX: its folder is read and execute only,
+        // which stops the removal of a name for every account but root.
+        const testing::temp_directory directory("core_vfs_remove_locked");
+        CONJURE_REQUIRE_OK(directory.write_text("tree/inner/held.bin", "held"));
+        const std::filesystem::path tree = directory.file("tree");
+        const std::filesystem::path held = tree / "inner" / "held.bin";
+        result<void> removed = result<void>::success();
+        std::error_code error = {};
+        if constexpr (CONJURE_PLATFORM_WINDOWS != 0) {
+            // A stream of Microsoft's standard library shares its file for reading and writing, never for deletion.
+            std::ifstream holder(held, std::ios::binary);
+            REQUIRE(holder.is_open());
+            removed = remove_native_entry(tree);
+        } else {
+            const std::filesystem::perm_options replace = std::filesystem::perm_options::replace;
+            const std::filesystem::perms readOnly =
+              std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec;
+            std::filesystem::permissions(held.parent_path(), readOnly, replace, error);
+            REQUIRE_FALSE(error);
+            removed = remove_native_entry(tree);
+            // Restored before anything can stop the case, so the temporary folder can be removed again.
+            std::filesystem::permissions(held.parent_path(), std::filesystem::perms::owner_all, replace, error);
+            REQUIRE_FALSE(error);
+            if (removed.has_value()) {
+                MESSAGE("this process removes files from a folder without write permission (root): the failure of a "
+                        "removal is not exercised");
+                return;
+            }
+        }
+
+        CONJURE_CHECK_ERROR(removed, error_code::IO_FAILURE);
+        REQUIRE_FALSE(removed.has_value());
+        const std::string message = removed.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("remove '" + internal::path_to_utf8(held) + "'") != std::string::npos);
+        CHECK(read_native(held) == "held");
+        CHECK(std::filesystem::is_directory(tree, error));
+
+        // Once nothing holds it, the same call removes the rest.
+        CONJURE_REQUIRE_OK(remove_native_entry(tree));
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::symlink_status(tree, error)));
     }
 }

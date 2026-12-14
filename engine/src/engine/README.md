@@ -194,11 +194,17 @@ the exception (`msvc_library_kind_of`: a `d` directly after the `140` or at the 
 warning. The copy runs on every platform; a directory without a library to copy is complete everywhere except for
 a pipeline built against Microsoft's standard library and its DLL runtime (`CONJURE_ABI_RUNTIME_DYNAMIC_CRT`
 through `modules::ABI_SIGNATURE_RUNTIME_FLAGS`; a static-runtime build imports none), where the report gains a
-warning that the game needs the Microsoft Visual C++ Redistributable. Nothing is ever removed from the output
-folder, so libraries of an earlier export stay.
+warning that the game needs the Microsoft Visual C++ Redistributable.
 
-`export_report::steps` lists the steps that did work and `skippedSteps` the rest (code sweep F080 (e)), and step 6
-points `scripting.assembly` at `managed/` once step 3 published the game's assembly (F080 (d)).
+An earlier export into the same folder is cleared at the start of step 2 (code sweep F461, `clear_earlier_export`):
+only when the folder's `project.json` says `"cooked": true`, and only what an export writes there (`cooked/`,
+`managed/`, `modules/`, `shaders/` and step 5's files, links removed as links), never `project.json`, which step 6
+replaces, so an export that fails later leaves a folder the next one still clears. A folder that is no earlier
+export, or that is or holds one the export reads from (the distribution directory, the prebuilt SDK, the project,
+the running program's folder), keeps everything and the report warns. A file that cannot be removed (a running
+exported game on Windows) is `EXPORT_FAILED` naming it. `export_report::steps` lists the steps that did work and
+`skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at `managed/` once step 3
+published the game's assembly (F080 (d)).
 
 Step 5 also ships the licence notices (06 D15, code sweep F200): `THIRD_PARTY_NOTICES.txt`
 (`export_pipeline::NOTICES_FILE_NAME`), which every build writes next to `conjure_runtime` with Conjure's own

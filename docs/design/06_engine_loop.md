@@ -189,8 +189,9 @@ Limits, stated where the files are listed
 (`docs/handbook/engine/engine/guides/export-and-diagnostics.md`): the Universal CRT is
 part of Windows 10 and later and is not copied; `concrt140.dll`, `vccorlib140.dll` and the OpenMP runtime are
 not copied, so a native game module that imports one ships it itself; app-local copies are not serviced by
-Windows Update, so a fixed runtime reaches players only with a new export; the export never removes a file from
-the output folder, so libraries of an earlier export stay until the folder is emptied. Each export grows by about
+Windows Update, so a fixed runtime reaches players only with a new export; an export into the folder of an earlier
+export removes that export's runtime files first (code sweep F461), but in any other folder it removes nothing, so
+libraries found there stay until the folder is emptied. Each export grows by about
 1.3 MB (eight files with the 14.51 toolset; the four the engine imports are 0.9 MB of it, and the other four are
 there for a native game module that uses them).
 

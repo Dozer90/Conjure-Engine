@@ -666,6 +666,7 @@ nav:
                   - "vfs::mount_table::route_target": handbook/engine/core/vfs/mount-table/vfs-mount-table-route-target.md
               - "native_file_system.h":
                   - handbook/engine/core/vfs/native-file-system.md
+                  - "vfs::native_entry": handbook/engine/core/vfs/native-file-system/vfs-native-entry.md
                   - "vfs::native_file_system": handbook/engine/core/vfs/native-file-system/vfs-native-file-system.md
               - "parallel_for.h": handbook/engine/core/jobs/parallel-for.md
               - "path_utils.h": handbook/engine/core/vfs/path-utils.md

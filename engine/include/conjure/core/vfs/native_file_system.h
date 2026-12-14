@@ -1,6 +1,7 @@
 #pragma once
 
 #include "conjure/core/api.h"
+#include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
 
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace conjure::core::vfs {
 
@@ -125,6 +127,59 @@ namespace conjure::core::vfs {
       const std::filesystem::path &path,
       std::span<const std::byte> data
     );
+
+    /// <summary>
+    /// What an entry on disk is by itself, a link not followed: list_native_directory reports it.
+    /// </summary>
+    enum class native_entry_kind : u8 {
+        REGULAR_FILE,
+        DIRECTORY,
+        // A symbolic link (to a file or a folder, whether or not that still exists) or, on Windows, a junction.
+        LINK,
+        // Anything else: a device, a pipe, a socket, or an entry whose kind could not be read.
+        OTHER,
+    };
+
+    /// <summary>
+    /// One entry of an on-disk folder: its path (the folder as given to list_native_directory, then the
+    /// entry's name) and its kind.
+    /// </summary>
+    struct native_entry {
+        std::filesystem::path path = {};
+        native_entry_kind kind = native_entry_kind::OTHER;
+    };
+
+    /// <summary>
+    /// The entries directly in the folder at the on-disk path 'directory', in the order the operating system
+    /// lists them, without "." and "..", each with its own kind: a link is reported as LINK and never
+    /// followed, so a link to a folder is not listed as a folder. 'directory' itself may be a link to a
+    /// folder, whose entries are listed. No VFS rule applies: the path is not normalised or confined to a
+    /// root; the caller owns it. On Windows a path beyond the classic length limit is read in the
+    /// extended-length form, and the entries still carry the form given. NOT_FOUND when nothing is at
+    /// 'directory'; IO_FAILURE naming it when it is not a folder or cannot be read. A path that goes through
+    /// a file (a file where one of its folders should be) is reported as each system reports it: NOT_FOUND on
+    /// Windows, IO_FAILURE on POSIX.
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<std::vector<native_entry>> list_native_directory(
+      const std::filesystem::path &directory
+    );
+
+    /// <summary>
+    /// Removes the entry at the on-disk path 'path' and, for a folder, everything in it, deepest first. A link
+    /// (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at
+    /// stays, and a link met inside a folder is never followed either. Nothing at 'path' is success. The first
+    /// entry that cannot be removed (on Windows, a file another program holds open without sharing deletion;
+    /// on POSIX, one in a folder without write permission) ends the removal with IO_FAILURE whose message names
+    /// that entry and the operating system's reason ("remove '&lt;entry&gt;': ..."; "list '&lt;folder&gt;': ..."
+    /// for a folder that cannot be read); what was removed before it stays removed, nothing after it is
+    /// touched. Messages name entries in the form given (the path, then the names below it; never the
+    /// extended-length form), with '/' separators. Each link is judged when the walk reaches it, so the
+    /// removal is not safe against another program that replaces a folder in the tree with a link while it
+    /// runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised
+    /// or confined to a root; the caller owns it. INVALID_ARGUMENT, with nothing removed, for a path that
+    /// names no entry: an empty one, one that ends in a separator, and one whose last part is "." or "..".
+    /// </summary>
+    [[nodiscard]] CONJURE_API result<void> remove_native_entry(const std::filesystem::path &path);
 
     /// <summary>
     /// Writes 'data' to the file at the on-disk path 'path' so that only the user the process runs as may

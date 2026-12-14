@@ -13,13 +13,34 @@ kind: header
 
 <p>Declarations for <code><a href="native-file-system/vfs-native-file-system.html">native_file_system</a>.h</code>.</p>
 
+## Structs
 
+| File | Description |
+|---|---|
+| [`vfs::native_entry`](native-file-system/vfs-native-entry.md) | One entry of an on-disk folder: its path (the folder as given to <code>list_native_directory</code>, then the entry&#x27;s name) and its kind. |
 
 ## Classes
 
 | File | Description |
 |---|---|
 | [`vfs::native_file_system`](native-file-system/vfs-native-file-system.md) | A directory on disk exposed as a <code><a href="file-system/vfs-file-system.html">file_system</a></code>. Every path is resolved under the root; anything that would escape it (&quot;../x&quot;, &quot;/../x&quot;, &quot;C:/x&quot;, &quot;//server/x&quot;) is <code>PERMISSION_DENIED</code>. Stateless apart from the root, so one instance may be used from any number of threads. Files are read through handles that share deletion, so an open reader never makes a <code>write_file_atomic</code>, rename or remove of the same file fail. <code>write_file_atomic</code> is durable: the new contents are flushed to the storage device (FlushFileBuffers, fsync) before they replace the old ones, at the cost of one device flush per call. Two limits: a volume whose driver has no flush at all still takes the write, without this guarantee, and logs one warning per process; on macOS the flush is fsync, which hands the data to the drive without waiting for the drive&#x27;s own write cache, so the guarantee there is only as strong as that cache. Neither <code>write_file_atomic</code> nor a rename onto an existing file replaces a read-only file (<code>IO_FAILURE</code>, as <code>write_native_file_atomic</code> describes). |
+
+## Enumerations
+
+### `vfs::native_entry_kind` {#symbol-vfs-native-entry-kind}
+
+```cpp
+enum class native_entry_kind : u8 {
+    REGULAR_FILE,
+    DIRECTORY,
+    // A symbolic link (to a file or a folder, whether or not that still exists) or, on Windows, a junction.
+    LINK,
+    // Anything else: a device, a pipe, a socket, or an entry whose kind could not be read.
+    OTHER,
+};
+```
+
+What an entry on disk is by itself, a link not followed: <code>list_native_directory</code> reports it.
 
 ## Functions
 
@@ -30,6 +51,18 @@ kind: header
 <div class="function-declaration" id="function-vfs-is-private-file-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">bool</span>&gt; is_private_file(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
 
 <p>Whether the entry at the on-disk path <code>path</code> is a regular file that only the user the process runs as may open, by the rule <code>write_private_file</code> establishes. POSIX: a regular file (a symbolic link is not followed and is never private) owned by the effective user with no permission bit for its group or for others. Windows: a file that is not a reparse point, on a volume that keeps access control lists, owned by the process user, whose list is protected from inheritance and holds nothing but entries allowing that user. The limits of <code>write_private_file</code> apply (privileged accounts, access control lists on POSIX). <code>NOT_FOUND</code> when nothing is at <code>path</code>, <code>IO_FAILURE</code> when the entry cannot be inspected. A file another user made private is <code>IO_FAILURE</code> on Windows, where it cannot be opened to look, and <code>false</code> on POSIX.</p>
+
+#### `vfs::list_native_directory` {#function-vfs-list-native-directory}
+
+<div class="function-declaration" id="function-vfs-list-native-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;std::vector&lt;<a href="native-file-system/vfs-native-entry.html">native_entry</a>&gt;&gt; list_native_directory( <span class="k">const</span> std::filesystem::path &amp;directory );</code></pre></div>
+
+<p>The entries directly in the folder at the on-disk path <code>directory</code>, in the order the operating system lists them, without &quot;.&quot; and &quot;..&quot;, each with its own kind: a link is reported as <code>LINK</code> and never followed, so a link to a folder is not listed as a folder. <code>directory</code> itself may be a link to a folder, whose entries are listed. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. On Windows a path beyond the classic length limit is read in the extended-length form, and the entries still carry the form given. <code>NOT_FOUND</code> when nothing is at <code>directory</code>; <code>IO_FAILURE</code> naming it when it is not a folder or cannot be read. A path that goes through a file (a file where one of its folders should be) is reported as each system reports it: <code>NOT_FOUND</code> on Windows, <code>IO_FAILURE</code> on POSIX.</p>
+
+#### `vfs::remove_native_entry` {#function-vfs-remove-native-entry}
+
+<div class="function-declaration" id="function-vfs-remove-native-entry-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../result/result.html">result</a>&lt;<span class="k">void</span>&gt; remove_native_entry(<span class="k">const</span> std::filesystem::path &amp;path);</code></pre></div>
+
+<p>Removes the entry at the on-disk path <code>path</code> and, for a folder, everything in it, deepest first. A link (a symbolic link, a junction on Windows, a broken one too) is removed as a link: what it points at stays, and a link met inside a folder is never followed either. Nothing at <code>path</code> is success. The first entry that cannot be removed (on Windows, a file another program holds open without sharing deletion; on POSIX, one in a folder without write permission) ends the removal with <code>IO_FAILURE</code> whose message names that entry and the operating system&#x27;s reason (&quot;remove &#x27;&lt;entry&gt;&#x27;: ...&quot;; &quot;list &#x27;&lt;folder&gt;&#x27;: ...&quot; for a folder that cannot be read); what was removed before it stays removed, nothing after it is touched. Messages name entries in the form given (the path, then the names below it; never the extended-length form), with &#x27;/&#x27; separators. Each link is judged when the walk reaches it, so the removal is not safe against another program that replaces a folder in the tree with a link while it runs: what that link points at would then be removed. No VFS rule applies: the path is not normalised or confined to a root; the caller owns it. <code>INVALID_ARGUMENT</code>, with nothing removed, for a path that names no entry: an empty one, one that ends in a separator, and one whose last part is &quot;.&quot; or &quot;..&quot;.</p>
 
 #### `vfs::write_native_file_atomic` {#function-vfs-write-native-file-atomic}
 
@@ -90,7 +123,6 @@ kind: header
 <a id="native_file_systemwrite_bytes"></a>
 <a id="native_file_systemwrite_file"></a>
 <a id="native_file_systemwrite_file_atomic"></a>
-<a id="structs"></a>
 <a id="structs-and-types"></a>
 <a id="tests"></a>
 <a id="threading-model"></a>

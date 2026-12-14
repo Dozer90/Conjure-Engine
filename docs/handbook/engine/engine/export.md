@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/export.h` |
 | C++ guides | [Export and diagnostics](guides/export-and-diagnostics.md), [Engine: the application and the frame](guides/index.md) |
 
-<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. Synchronous, main thread, outside a frame. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>, the steps before it keep their output, and step 5 (a copy file by file) keeps the files it had copied:</p>
+<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. Synchronous, main thread, outside a frame. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>, the steps before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave &lt;dir&gt; partly cleared and partly written.</p>
 
 ## Structs
 

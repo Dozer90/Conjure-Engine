@@ -16,10 +16,19 @@
 // The export pipeline (docs/design/06_engine_loop.md 3.6, ARCHITECTURE.md 8, R21): the one owner of
 // `conjure_editor --export <dir>` and the editor's project.export command. Synchronous, main thread,
 // outside a frame. Steps, each logged; the first that fails ends the export with EXPORT_FAILED, the steps
-// before it keep their output, and step 5 (a copy file by file) keeps the files it had copied:
+// before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not
+// all-or-nothing: a failed export can leave <dir> partly cleared and partly written.
 //
 //   1  build the native game module in Distribution (when <project>/module.json declares a binary)
-//   2  assets::asset_cooker::cook -> <dir>/cooked/content.cpak + manifest.json
+//   2  remove what an earlier export left in <dir>, then assets::asset_cooker::cook -> <dir>/cooked/content.cpak +
+//      manifest.json. Only a <dir> whose project.json says "cooked": true (step 6 writes it) is an earlier export,
+//      and only what an export writes there goes: cooked/, managed/, modules/, shaders/ and the files step 5 copies
+//      (a link is removed as a link and what it points at stays; a link named like one of those folders is not the
+//      export's); project.json stays until step 6 replaces it, and any other file stays. A <dir> without such a
+//      project.json, and one that is or holds a folder the export reads from (the distribution directory, the
+//      prebuilt SDK, the project, the running program's folder), loses nothing: the report warns when it holds any
+//      of those names, which then ship with the export where it does not write them again. The report also warns
+//      when the earlier export's runtime went and step 5 copies none
 //   3  dotnet publish Conjure.Bootstrap + dotnet build the game scripts -> <dir>/managed (scripting enabled), both
 //      compiling in export_settings::artifactsDirectory, by default a folder the step removes when it ends. An
 //      installed editor has no Conjure.Bootstrap project: it names the prebuilt SDK of its install layout instead
@@ -117,7 +126,9 @@ namespace conjure::engine {
     using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 
     struct export_settings {
-        std::filesystem::path outputDirectory = {};             // created when missing; existing files are replaced
+        // Created when missing. Step 2 first removes what an earlier export wrote there, and only that; the files
+        // this export writes replace those of the same name.
+        std::filesystem::path outputDirectory = {};
         // Holds conjure_runtime, conjure_shared, THIRD_PARTY_NOTICES.txt and shaders/ (and, from an MSVC build,
         // nethost.dll and the release Visual C++ runtime DLLs).
         std::filesystem::path distributionDirectory = {};
@@ -137,7 +148,8 @@ namespace conjure::engine {
         // its assemblies (Conjure.Managed.xml, which only IDEs read), the .pdb files only with
         // scripting.exportDebugSymbols, then builds scriptsProject against it (without game scripts it runs no
         // dotnet). Whichever way step 3 fills <dir>/managed, it then removes every documentation file there (an xml
-        // beside a dll of its stem), one an earlier export into the same folder left included. It is
+        // beside a dll of its stem), one an earlier export into the same folder left included (a folder step 2 did not
+        // clear). It is
         // framework-dependent and portable, so runtimeIdentifier does not apply to it and a self-contained export
         // (scripting.exportMode) is refused. A relative path is resolved against the working directory.
         std::filesystem::path prebuiltManagedDirectory = {};
@@ -230,11 +242,15 @@ namespace conjure::engine {
             /// <summary>
             /// Runs the six steps. EXPORT_FAILED names the step and the cause; the steps before it keep their
             /// output, and step 5, which copies file by file, keeps the files it copied before the one that
-            /// failed. INVALID_STATE (core) when the context has no project or no asset database (a cooked
-            /// project cannot be exported again). BAD_ARGUMENTS for an empty output directory, the project
-            /// directory itself or a folder inside the assets root, and for an artifacts directory inside the output
-            /// directory or the assets root (checked once the output directory exists, before step 1; the refusal
-            /// removes the folders the export created for the output again, so it writes nothing).
+            /// failed. EXPORT_FAILED naming cook_assets and the file when step 2 cannot remove a file of an earlier
+            /// export (a running exported game holds its executable on Windows); what it removed before that file
+            /// stays removed. The earlier export's project.json stays after any failure, so the next export into the
+            /// folder still finds it and clears the rest. INVALID_STATE (core) when the context has no project or no
+            /// asset database (a cooked project cannot be exported again). BAD_ARGUMENTS for an empty output
+            /// directory, the project directory itself or a folder inside the assets root, and for an artifacts
+            /// directory inside the output directory or the assets root (checked once the output directory exists,
+            /// before step 1; the refusal removes the folders the export created for the output again, so it writes
+            /// nothing).
             /// EXPORT_FAILED naming publish_managed, before the output directory is created, when publishManaged is
             /// set and the project enables scripting but the engine's configuration disables it (--no-scripting):
             /// the exported runtime would start the .NET host and find no managed code. EXPORT_FAILED naming

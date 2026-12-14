@@ -1,5 +1,6 @@
 #include "conjure/engine/export.h"
 
+#include "engine/executable_path.h"
 #include "engine/export_commands.h"
 
 #include "conjure/engine/engine_config.h"
@@ -13,6 +14,7 @@
 #include "conjure/core/clock.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/json/value.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
@@ -27,7 +29,6 @@
 #include "conjure/scripting/native_api_hash.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    #include "conjure/core/json/value.h"
     #include "conjure/renderer/render_settings.h"
 #endif
 
@@ -49,6 +50,16 @@ namespace {
 
     constexpr std::string_view COOKED_DIRECTORY = "cooked";
     constexpr std::string_view MANAGED_DIRECTORY = "managed";
+    constexpr std::string_view MODULES_DIRECTORY = "modules";
+    constexpr std::string_view SHADERS_DIRECTORY = "shaders";
+    constexpr std::string_view NETHOST_FILE_NAME = "nethost.dll";
+    // The folders an export writes directly in its output and so owns there (code sweep F461): steps 2, 3, 4 and 5.
+    constexpr std::array<std::string_view, 4> EXPORT_OWNED_FOLDERS = {
+        COOKED_DIRECTORY,
+        MANAGED_DIRECTORY,
+        MODULES_DIRECTORY,
+        SHADERS_DIRECTORY,
+    };
 
     // The Visual C++ runtime libraries an MSVC build of the runtime imports: vcruntime140*.dll and msvcp140*.dll.
     // A Windows Distribution build places the toolchain's redistributable copies next to conjure_runtime
@@ -393,6 +404,193 @@ namespace {
     }
 
     /// <summary>
+    /// The path with '/' separators as UTF-8, for the log and error messages: generic_string() would give the ANSI
+    /// code page on Windows.
+    /// </summary>
+    [[nodiscard]] std::string display_utf8(const std::filesystem::path &path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    }
+
+    /// <summary>
+    /// True when 'output' holds the project.json of an earlier export: a JSON object whose "cooked" is true, which
+    /// step 6 writes and a development project never has (code sweep F461). Only then does step 2 remove what an
+    /// earlier export left there; a folder picked for anything else keeps every file.
+    /// </summary>
+    [[nodiscard]] bool holds_earlier_export(const std::filesystem::path &output) {
+        const std::filesystem::path file = output / PROJECT_FILE_NAME;
+        std::error_code probe = {};
+        if (!std::filesystem::is_regular_file(file, probe)) {
+            return false;
+        }
+        const core::result<core::json::document> parsed = core::json::document::parse_file(file);
+        if (!parsed.has_value()) {
+            return false;
+        }
+        const core::json::value cooked = parsed.value().root()["cooked"];
+        return cooked.is_bool() && cooked.as_bool();
+    }
+
+    /// <summary>
+    /// What an export writes directly in 'output' and step 2 removes there, in the folder's listing order (code
+    /// sweep F461): the folders EXPORT_OWNED_FOLDERS and the files step 5 copies (the runtime executable, the shared
+    /// library, nethost.dll, the licence notices and the redistributable Visual C++ runtime DLLs). project.json is not
+    /// listed: it marks the folder as an earlier export until step 6 replaces it, so that an export that stops after
+    /// step 2 still leaves a folder the next one clears. A name of the list that is of the other kind (a file named
+    /// cooked, a folder named after the runtime) is not the export's and is left out, and so is everything else. A
+    /// folder that cannot be listed is EXPORT_FAILED naming step 2; one that does not exist owns nothing.
+    /// </summary>
+    [[nodiscard]] core::result<std::vector<std::filesystem::path>> export_owned_entries(
+      const std::filesystem::path &output
+    ) {
+        std::vector<std::filesystem::path> owned = {};
+        std::error_code error = {};
+        if (!std::filesystem::is_directory(output, error)) {
+            return owned;
+        }
+        const core::result<std::vector<core::vfs::native_entry>> listed = core::vfs::list_native_directory(output);
+        if (!listed.has_value()) {
+            return export_error(
+              export_pipeline::STEP_NAMES[1],
+              std::format("clearing what an earlier export wrote: {}", listed.get_error().message())
+            );
+        }
+        // Names compare as the file system spells them (path::operator==, no conversion of the native characters).
+        const std::array<std::filesystem::path, 4> ownedFiles = {
+            std::filesystem::path(export_pipeline::runtime_executable_name()),
+            std::filesystem::path(core::dynamic_library::decorate_name("conjure_shared")),
+            std::filesystem::path(NETHOST_FILE_NAME),
+            std::filesystem::path(export_pipeline::NOTICES_FILE_NAME),
+        };
+        const auto ownedFile = [&ownedFiles](const std::filesystem::path &name) {
+            return std::find(ownedFiles.begin(), ownedFiles.end(), name) != ownedFiles.end()
+              || msvc_library_kind_of(name) == msvc_library_kind::REDISTRIBUTABLE;
+        };
+        const auto ownedFolder = [](const std::filesystem::path &name) {
+            const auto same = [&name](std::string_view folder) {
+                return name == std::filesystem::path(folder);
+            };
+            return std::any_of(EXPORT_OWNED_FOLDERS.begin(), EXPORT_OWNED_FOLDERS.end(), same);
+        };
+        for (const core::vfs::native_entry &entry : listed.value()) {
+            const std::filesystem::path name = entry.path.filename();
+            // A link is judged as a link, never by what it points at, and removed as one: a link to a folder (a
+            // junction on Windows) is no folder here, so a link named like an owned folder stays.
+            const bool folder = entry.kind == core::vfs::native_entry_kind::DIRECTORY;
+            if (folder ? ownedFolder(name) : ownedFile(name)) {
+                owned.push_back(entry.path);
+            }
+        }
+        return owned;
+    }
+
+    /// <summary>
+    /// Removes 'path' and, when it is a folder, everything in it, deepest first (core::vfs::remove_native_entry). A
+    /// symbolic link or a junction is removed as a link: what it points at stays. The first entry that cannot be
+    /// removed (a running exported game holds its executable on Windows) ends the removal with EXPORT_FAILED naming
+    /// step 2 and that entry; what was removed before it stays removed.
+    /// </summary>
+    [[nodiscard]] core::result<void> remove_earlier_export_entry(const std::filesystem::path &path) {
+        const core::result<void> removed = core::vfs::remove_native_entry(path);
+        if (removed.has_value()) {
+            return removed;
+        }
+        // The vfs message names the entry that stayed and the operating system's reason.
+        return export_error(
+          export_pipeline::STEP_NAMES[1],
+          std::format(
+            "clearing what an earlier export wrote: {}; the output folder is partly cleared (close an exported game "
+            "that runs from it and export again)",
+            removed.get_error().message()
+          )
+        );
+    }
+
+    /// <summary>
+    /// The names of 'entries' joined with ", " (UTF-8), for a warning.
+    /// </summary>
+    [[nodiscard]] std::string joined_names(std::span<const std::filesystem::path> entries) {
+        std::string names = {};
+        for (const std::filesystem::path &entry : entries) {
+            if (!names.empty()) {
+                names += ", ";
+            }
+            names += display_utf8(entry.filename());
+        }
+        return names;
+    }
+
+    /// <summary>
+    /// The start of step 2 (code sweep F461): when 'output' holds an earlier export (holds_earlier_export), removes
+    /// what that export wrote there (export_owned_entries), so that no cooked pack, managed assembly, module or
+    /// shader of it ships with this one; everything else in the folder stays. Nothing is removed, and 'warnings' gets
+    /// one naming the entries, from a folder that holds such names but no earlier export's project.json, or from one
+    /// that is or holds a folder the export reads from ('sources': the distribution directory, the prebuilt SDK, the
+    /// project, the running executable's folder), whose runtime or SDK would go with the earlier export. When the
+    /// removal took the runtime of the earlier export (step 5's files or shaders/) and 'copiesRuntime' is false, a
+    /// warning says that the folder no longer holds one. EXPORT_FAILED naming step 2 when an entry cannot be listed
+    /// or removed.
+    /// </summary>
+    [[nodiscard]] core::result<void> clear_earlier_export(
+      const std::filesystem::path &output,
+      std::span<const std::filesystem::path> sources,
+      bool copiesRuntime,
+      std::vector<std::string> &warnings
+    ) {
+        CONJURE_TRY_ASSIGN(const std::vector<std::filesystem::path> owned, export_owned_entries(output));
+        if (owned.empty()) {
+            return core::result<void>::success();
+        }
+        const auto keep = [&](std::string warning) {
+            CONJURE_LOG_WARN(LOG_ENGINE, "export: {}", warning);
+            warnings.push_back(std::move(warning));
+            return core::result<void>::success();
+        };
+        if (!holds_earlier_export(output)) {
+            // Step 6 writes project.json whatever the folder held, as it always did; the warning names what stays.
+            return keep(std::format(
+              "the output folder '{}' holds {} but no project.json of an earlier export (\"cooked\": true), so nothing "
+              "in it was removed; files this export does not write again stay there and ship with it",
+              display_utf8(output),
+              joined_names(owned)
+            ));
+        }
+        const auto inside = [&output](const std::filesystem::path &folder) {
+            return !folder.empty() && lies_inside(folder, output);
+        };
+        const auto source = std::find_if(sources.begin(), sources.end(), inside);
+        if (source != sources.end()) {
+            return keep(std::format(
+              "the output folder '{}' holds an earlier export, but this export reads from '{}', which lies in it, so "
+              "nothing in it was removed ({} stay); files this export does not write again ship with it",
+              display_utf8(output),
+              display_utf8(*source),
+              joined_names(owned)
+            ));
+        }
+        CONJURE_LOG_INFO(LOG_ENGINE, "export: removing what an earlier export left in '{}'", display_utf8(output));
+        std::vector<std::filesystem::path> runtime = {};
+        for (const std::filesystem::path &entry : owned) {
+            CONJURE_TRY(remove_earlier_export_entry(entry));
+            const std::filesystem::path name = entry.filename();
+            const bool content = name == std::filesystem::path(COOKED_DIRECTORY)
+              || name == std::filesystem::path(MANAGED_DIRECTORY) || name == std::filesystem::path(MODULES_DIRECTORY);
+            if (!content) {
+                runtime.push_back(entry);
+            }
+        }
+        if (!runtime.empty() && !copiesRuntime) {
+            return keep(std::format(
+              "the runtime of the earlier export was removed and is not copied again ({}): the exported game in '{}' "
+              "does not start until an export copies the runtime",
+              joined_names(runtime),
+              display_utf8(output)
+            ));
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
     /// BAD_ARGUMENTS for the project directory itself (step 6 would replace the source project.json with a
     /// cooked one) and for a folder inside the assets root (the next scan would import the exported files).
     /// </summary>
@@ -423,15 +621,6 @@ namespace {
             );
         }
         return core::result<void>::success();
-    }
-
-    /// <summary>
-    /// The path with '/' separators as UTF-8, for the log and error messages: generic_string() would give the ANSI
-    /// code page on Windows.
-    /// </summary>
-    [[nodiscard]] std::string display_utf8(const std::filesystem::path &path) {
-        const std::u8string text = path.generic_u8string();
-        return std::string(text.begin(), text.end());
     }
 
     /// <summary>
@@ -1020,8 +1209,27 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         finish(0, report.nativeModuleBuilt);
     }
 
-    // 2. Cook.
+    // 2. Cook, into an output cleared of what an earlier export left there (code sweep F461), unless the export reads
+    // from a folder in it: an export into the distribution directory or the editor's own folder keeps their runtime.
     announce(1);
+    {
+        // A folder that cannot be resolved is compared as given.
+        const auto absoluteFolder = [](const std::filesystem::path &folder) {
+            std::error_code error = {};
+            const std::filesystem::path resolved = std::filesystem::absolute(folder, error);
+            return error ? folder : resolved.lexically_normal();
+        };
+        std::vector<std::filesystem::path> sources = {prebuilt, artifacts, loaded->root_directory()};
+        if (!settings.distributionDirectory.empty()) {
+            sources.push_back(absoluteFolder(settings.distributionDirectory));
+        }
+        const std::filesystem::path running = executable_directory();
+        if (!running.empty()) {
+            sources.push_back(absoluteFolder(running));
+        }
+        const bool copiesRuntime = settings.copyRuntime && !settings.distributionDirectory.empty();
+        CONJURE_TRY(clear_earlier_export(output, sources, copiesRuntime, report.warnings));
+    }
     {
         assets::asset_database &database = *mContext->assetDatabase;
         assets::cook_settings cook = {};
@@ -1097,7 +1305,8 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             // reference brings its xml along, and GenerateDocumentationFile writes one for the game (the template's
             // Conjure.Managed reference is not copy-local). The commands' arguments do not ask dotnet to leave them
             // out, so they leave here, after every command and on every route, the copy of a prebuilt SDK without
-            // game scripts included: that also removes one an earlier export into the same folder left.
+            // game scripts included: that also removes one an earlier export into the same folder left (a folder step
+            // 2 did not clear).
             const core::result<void> pruned = remove_managed_documentation_files(managed);
             if (!pruned.has_value()) {
                 return export_error(STEP_NAMES[2], pruned.get_error());
@@ -1124,10 +1333,10 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
               && !registry.root_directory(id).empty();
             if (shipped) {
                 ++report.modulesExported;
-                report.copiedFiles.push_back("modules/" + manifest.name);
+                report.copiedFiles.push_back(std::format("{}/{}", MODULES_DIRECTORY, manifest.name));
                 const std::filesystem::path binary = modules::module_binary_path(
                   manifest,
-                  std::filesystem::path("modules") / manifest.name,
+                  std::filesystem::path(MODULES_DIRECTORY) / manifest.name,
                   modules::host_binary_triplet(modules::build_config::DISTRIBUTION)
                 );
                 if (!binary.empty()) {
@@ -1153,8 +1362,9 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             std::vector<std::string> &copied = report.copiedFiles;
             CONJURE_TRY(copy_into(step, source / runtimeName, output / runtimeName, copied, output));
             CONJURE_TRY(copy_into(step, source / sharedName, output / sharedName, copied, output));
-            if (std::filesystem::is_regular_file(source / "nethost.dll", fsError)) {
-                CONJURE_TRY(copy_into(step, source / "nethost.dll", output / "nethost.dll", copied, output));
+            const std::string nethostName(NETHOST_FILE_NAME);
+            if (std::filesystem::is_regular_file(source / nethostName, fsError)) {
+                CONJURE_TRY(copy_into(step, source / nethostName, output / nethostName, copied, output));
             }
             CONJURE_TRY_ASSIGN(
               const msvc_runtime_copy runtimeLibraries,
@@ -1190,8 +1400,9 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
                 );
             }
             if (settings.copyShaders) {
-                if (std::filesystem::is_directory(source / "shaders", fsError)) {
-                    CONJURE_TRY(copy_shader_blobs(step, source / "shaders", output / "shaders", copied, output));
+                const std::filesystem::path shaders(SHADERS_DIRECTORY);
+                if (std::filesystem::is_directory(source / shaders, fsError)) {
+                    CONJURE_TRY(copy_shader_blobs(step, source / shaders, output / shaders, copied, output));
                 } else {
                     report.warnings.emplace_back("the distribution directory has no shaders/ folder");
                 }
