@@ -4,16 +4,19 @@
 The PPM and PAM files of cjxl and djxl are written and read, the PNG writer's rows are checked, the comparison is
 checked with and without ignored rectangles, the messages of posted input are checked against a stand-in for user32,
 the real pointer's and the run's guards against a stand-in desktop, and the SendInput entries, the input watch's
-ledger, the hook procedures (with real ctypes structures), the held-button marker, the buttons read, the title bar's
-point, the kept-awake request and the drawn cursor's place against stand-ins for user32 and kernel32. Finding,
-placing and capturing a window, the editor taking the input, Windows putting the pointer on the pixel asked and
-Windows calling the low-level hooks need a real Windows desktop: the first run of tools/docs_screenshots.py proves
-them, not this test. Standard library only; runs in CI's Documentation step.
+ledger, the hook procedures (with the structures a run uses, their layout checked), the held-button marker (its run's
+process and the last input it saw), the buttons read, the title bar's point, the kept-awake request and the drawn
+cursor's place against stand-ins for user32 and kernel32. Finding, placing and capturing a window, the editor taking
+the input, Windows putting the pointer on the pixel asked and Windows calling the low-level hooks need a real Windows
+desktop: the first run of tools/docs_screenshots.py proves them, not this test. Standard library only; runs in CI's
+Documentation step.
 """
 
 from __future__ import annotations
 
 import ctypes
+import json
+import os
 import pathlib
 import struct
 import sys
@@ -569,6 +572,9 @@ class FakeDesktop32:
         self.top = top
         self.watch = docs_window.InputLedger()
         self.down = set()
+        self.last_error = 5
+        self.tick = 1000  # when Windows last took input: each inserted input, the run's own too, moves it on
+        self.no_last_input = False
         self.pending = None
         self.cursor = (0, 0)
         self.front = 3
@@ -584,6 +590,7 @@ class FakeDesktop32:
             self.calls.append(("send", count, entry.type, entry.mi.dx, entry.mi.dy, entry.mi.dwFlags,
                                entry.mi.dwExtraInfo))
         for entry in entries[:inserted]:
+            self.tick += 1
             if not self.blind:
                 message = docs_window.WM_MOUSEMOVE if entry.mi.dwFlags & 0x0001 else 0x0201
                 self.watch.saw_mouse(message, True, entry.mi.dwExtraInfo)
@@ -591,6 +598,12 @@ class FakeDesktop32:
                 self.pending = [(-1920 + entry.mi.dx * 3840 // 65536 + self.off[0],
                                  entry.mi.dy * 1080 // 65536 + self.off[1]), self.late]
         return inserted
+
+    def GetLastInputInfo(self, info):  # noqa: N802
+        if self.no_last_input:
+            return 0
+        info.dwTime = self.tick
+        return 1
 
     def GetAsyncKeyState(self, key):  # noqa: N802
         return -32768 if key in self.down else 0
@@ -663,15 +676,65 @@ class FakeDesktop32:
         return 1
 
 
+class FileTime:
+    def __init__(self):
+        self.dwLowDateTime = self.dwHighDateTime = 0
+
+
+class FakeKernel32:
+    """kernel32 as WindowsDesk uses it to tell whether the run that wrote a marker still runs. 'processes' maps a
+    process id to its creation time and exit code (259 while it runs); this process, handle -1, was created at
+    OWN_CREATED. OpenProcess fails for any other id: access denied (5) for those in 'denied', 87 for the rest."""
+
+    OWN_CREATED = (7 << 32) | 5
+
+    def __init__(self, user32: FakeDesktop32):
+        self.user32 = user32
+        self.processes = {}
+        self.denied = set()
+        self.no_times = set()  # the processes whose creation time Windows will not give
+        self.closed = []
+
+    def GetCurrentThreadId(self):  # noqa: N802 (Windows' names, here and below)
+        return 9
+
+    def GetCurrentProcess(self):  # noqa: N802
+        return -1
+
+    def OpenProcess(self, access, inherit, process_id):  # noqa: N802
+        assert (access, inherit) == (0x1000, False)
+        if process_id in self.processes:
+            return 10000 + process_id
+        self.user32.last_error = 5 if process_id in self.denied else 87
+        return 0
+
+    def GetExitCodeProcess(self, handle, code):  # noqa: N802
+        code.value = self.processes[handle - 10000][1]
+        return 1
+
+    def GetProcessTimes(self, handle, created, exited, kernel, user):  # noqa: N802
+        if handle in self.no_times:
+            return 0
+        value = self.OWN_CREATED if handle == -1 else self.processes[handle - 10000][0]
+        created.dwHighDateTime, created.dwLowDateTime = value >> 32, value & 0xFFFFFFFF
+        return 1
+
+    def CloseHandle(self, handle):  # noqa: N802
+        self.closed.append(handle)
+        return 1
+
+
 def desktop_api(**options):
     user32 = FakeDesktop32(**options)
     user32.cursor_shown = 1
     deleted = []
     return types.SimpleNamespace(
-        user32=user32, kernel32=types.SimpleNamespace(GetCurrentThreadId=lambda: 9),
+        user32=user32, kernel32=FakeKernel32(user32),
         gdi32=types.SimpleNamespace(DeleteObject=deleted.append, deleted=deleted),
-        ctypes=types.SimpleNamespace(byref=lambda value: value, sizeof=lambda value: 40, get_last_error=lambda: 5),
-        wintypes=types.SimpleNamespace(POINT=Point, RECT=Rect, DWORD=Dword), INPUT=FakeInput,
+        ctypes=types.SimpleNamespace(byref=lambda value: value, sizeof=lambda value: 40,
+                                     get_last_error=lambda: user32.last_error),
+        wintypes=types.SimpleNamespace(POINT=Point, RECT=Rect, DWORD=Dword, FILETIME=FileTime), INPUT=FakeInput,
+        LASTINPUTINFO=lambda: types.SimpleNamespace(cbSize=0, dwTime=0),
         CURSORINFO=lambda: types.SimpleNamespace(cbSize=0, flags=0, hCursor=None, ptScreenPos=Point()),
         ICONINFO=lambda: types.SimpleNamespace(xHotspot=0, yHotspot=0, hbmMask=None, hbmColor=None))
 
@@ -682,6 +745,16 @@ class DesktopTests(unittest.TestCase):
 
     def desk_of(self, api) -> docs_window.WindowsDesk:
         return docs_window.WindowsDesk(api, api.user32.watch, self.marker)
+
+    def write_record(self, buttons: list, process: int = 4242, created: int | None = 77,
+                     last_input: int | None = 1000) -> str:
+        """A marker as a run of this tool wrote it; its text."""
+        text = json.dumps({"process": process, "created": created, "input": last_input, "buttons": buttons})
+        self.marker.write_text(text, encoding="utf-8")
+        return text
+
+    def own_record(self, buttons: list, last_input: int) -> dict:
+        return {"process": os.getpid(), "created": FakeKernel32.OWN_CREATED, "input": last_input, "buttons": buttons}
 
     def test_every_pixel_of_a_screen_has_a_normalised_coordinate_that_maps_back_to_it(self) -> None:
         for origin, size in ((0, 1080), (0, 1920), (-1920, 3840), (-2560, 7680), (0, 65536)):
@@ -796,6 +869,25 @@ class DesktopTests(unittest.TestCase):
         ledger.saw_mouse(docs_window.WM_MOUSEMOVE, True, 0)  # another program's move: the guard sees the pointer move
         self.assertEqual((ledger.foreign, ledger.ours), (False, 3))
 
+    def test_the_run_s_tag_is_this_process_s_so_another_run_s_input_is_someone_s(self) -> None:
+        self.assertEqual(docs_window.RUN_TAG, 0x434E4A44 ^ os.getpid())
+        self.assertLess(docs_window.RUN_TAG, 2 ** 32)  # all the hooks get of dwExtraInfo
+        for name, tag in (("another run of this tool", 0x434E4A44 ^ (os.getpid() + 4)),
+                          ("a run of an older version, whose tag had no process", 0x434E4A44)):
+            for message in (0x0201, 0x0202, 0x020A):  # a press, a release, the wheel
+                with self.subTest(name, message=message):
+                    ledger = docs_window.InputLedger()
+                    ledger.saw_mouse(message, True, tag)
+                    self.assertEqual((ledger.foreign, ledger.ours), (True, 0))
+            with self.subTest(name, input="key"):
+                ledger = docs_window.InputLedger()
+                ledger.saw_key(True, tag)
+                self.assertEqual((ledger.foreign, ledger.ours), (True, 0))
+            with self.subTest(name, input="move"):  # its move is left to the guard, which sees the pointer go
+                ledger = docs_window.InputLedger()
+                ledger.saw_mouse(docs_window.WM_MOUSEMOVE, True, tag)
+                self.assertEqual((ledger.foreign, ledger.ours), (False, 0))
+
     def test_the_ledger_takes_every_other_input_as_someone_s(self) -> None:
         for name, see in (("a person's move, whatever it carries",
                            lambda ledger: ledger.saw_mouse(docs_window.WM_MOUSEMOVE, False, docs_window.RUN_TAG)),
@@ -822,13 +914,130 @@ class DesktopTests(unittest.TestCase):
     def test_buttons_a_killed_run_left_down_are_released_when_a_run_begins(self) -> None:
         api = desktop_api(blind=True)  # a release goes whatever the watch sees
         api.user32.down = {0x01, 0x02}
-        self.marker.write_text('["left", "right", "middle"]', encoding="utf-8")  # middle is no longer down
+        self.write_record(["left", "right", "middle"])  # process 4242 is gone; middle is no longer down
         self.assertEqual(self.desk_of(api).release_stale(), ["left", "right"])
         self.assertEqual([call[5] for call in api.user32.calls], [0x0004, 0x0010])
-        self.assertFalse(self.marker.exists())
+        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")), self.own_record([], 1002))  # claimed
+
+    def test_input_after_a_killed_run_s_marker_leaves_its_buttons_to_someone(self) -> None:
+        for name, options in (("input came after it", {"last_input": 999}),
+                              ("it saw no input time", {"last_input": None})):
+            with self.subTest(name):
+                api = desktop_api()
+                api.user32.down = {0x01}
+                written = self.write_record(["left"], **options)
+                with self.assertRaisesRegex(docs_window.CaptureError, "someone holds them, so the run did not start "
+                                            r"\(a killed run's marker names them, but input came after it\)"):
+                    self.desk_of(api).release_stale()
+                self.assertEqual(api.user32.calls, [])
+                self.assertEqual(self.marker.read_text(encoding="utf-8"), written)
+                api.user32.down = set()  # once the user lets go, the run starts
+                self.assertEqual(self.desk_of(api).release_stale(), [])
+                self.assertEqual(self.desk_of(api).record()["process"], os.getpid())
+
+    def test_a_marker_vouches_for_nothing_when_windows_gives_no_last_input(self) -> None:
+        api = desktop_api()
+        api.user32.no_last_input = True
+        api.user32.down = {0x01}
+        self.write_record(["left"], last_input=None)
+        with self.assertRaisesRegex(docs_window.CaptureError, "someone holds them"):
+            self.desk_of(api).release_stale()
+        self.assertEqual(api.user32.calls, [])
+        api.user32.down = set()
+        self.desk_of(api).release_stale()
+        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")), self.own_record([], None))
+
+    def test_a_marker_of_a_run_still_running_stops_the_run_before_it_starts(self) -> None:
+        for name, setup in (("it runs", lambda kernel32: kernel32.processes.update({4242: (77, 259)})),
+                            ("Windows will not show it", lambda kernel32: kernel32.denied.add(4242))):
+            for down in (set(), {0x01}):
+                with self.subTest(name, down=down):
+                    api = desktop_api()
+                    setup(api.kernel32)
+                    api.user32.down = down
+                    written = self.write_record(["left"])
+                    with self.assertRaisesRegex(docs_window.CaptureError, r"another run of this tool \(process 4242\) "
+                                                "still runs and holds the marker .*, so the run did not start"):
+                        self.desk_of(api).release_stale()
+                    self.assertEqual(api.user32.calls, [])
+                    self.assertEqual(self.marker.read_text(encoding="utf-8"), written)
+                    self.assertEqual(api.kernel32.closed, [14242] if api.kernel32.processes else [])
+
+    def test_a_run_whose_creation_time_is_unknown_counts_as_running(self) -> None:
+        for name, setup, created in (("the marker has none", lambda kernel32: None, None),
+                                     ("Windows will not give it", lambda kernel32: kernel32.no_times.add(14242), 77)):
+            with self.subTest(name):
+                api = desktop_api()
+                api.kernel32.processes = {4242: (78, 259)}  # an id reused would not hold the run back...
+                setup(api.kernel32)
+                self.write_record([], created=created)
+                with self.assertRaisesRegex(docs_window.CaptureError, "another run of this tool"):  # ...an unknown time
+                    self.desk_of(api).release_stale()
+
+    def test_a_marker_records_no_creation_time_windows_will_not_give(self) -> None:
+        api = desktop_api()
+        api.kernel32.no_times.add(-1)
+        self.desk_of(api).release_stale()
+        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")),
+                         {**self.own_record([], 1000), "created": None})
+
+    def test_a_marker_whose_run_is_gone_holds_no_run_back(self) -> None:
+        for name, processes in (("no process has its id", {}), ("its id was given to another process",
+                                                                 {4242: (78, 259)}),
+                                ("it exited", {4242: (77, 0)}), ("this very process", {os.getpid(): (77, 259)})):
+            with self.subTest(name):
+                api = desktop_api()
+                api.kernel32.processes = processes
+                api.user32.down = {0x01}
+                process = os.getpid() if os.getpid() in processes else 4242
+                self.write_record(["left"], process=process)
+                self.assertEqual(self.desk_of(api).release_stale(), ["left"])
+                self.assertEqual([call[5] for call in api.user32.calls], [0x0004])
+
+    def test_only_a_marker_this_tool_wrote_is_read(self) -> None:
+        good = {"process": 1, "created": 2, "input": 3, "buttons": ["left"]}
+        cases = (("an older list", ["left"]), ("another key", {**good, "extra": 1}),
+                 ("a missing key", {key: value for key, value in good.items() if key != "input"}),
+                 ("a true process", {**good, "process": True}), ("a text time", {**good, "input": "3"}),
+                 ("an unknown button", {**good, "buttons": ["thumb"]}),
+                 ("buttons as text", {**good, "buttons": "left"}),
+                 ("buttons as a map", {**good, "buttons": {"left": True}}))
+        desk = self.desk_of(desktop_api())
+        for name, record in cases:
+            with self.subTest(name):
+                self.marker.write_text(json.dumps(record), encoding="utf-8")
+                self.assertIsNone(desk.record())
+                self.assertEqual(desk.marked(), set())
+        self.marker.write_text(json.dumps({**good, "input": None}), encoding="utf-8")
+        self.assertEqual(desk.record(), {**good, "input": None})
+        self.marker.write_text(json.dumps(good), encoding="utf-8")
+        self.assertEqual(desk.marked(), {"left"})
+
+    def test_a_marker_that_cannot_be_claimed_stops_the_run_before_it_starts(self) -> None:
+        api = desktop_api()
+        desk = docs_window.WindowsDesk(api, api.user32.watch, self.marker.parent / "missing" / "held.json")
+        with self.assertRaisesRegex(docs_window.CaptureError, "the held-button marker .* cannot be written"):
+            desk.release_stale()
+        self.assertEqual(api.user32.calls, [])
+
+    def test_the_marker_names_the_run_its_buttons_and_the_last_input_after_the_run_s_own(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        desk.mark_press("left")
+        self.assertEqual(desk.record(), self.own_record(["left"], 1000))
+        desk.confirm(desk.press("left", (300, 40)))  # the move and the press: Windows' last input is now 1002
+        self.assertEqual(desk.record(), self.own_record(["left"], 1002))
+        desk.move((310, 40))  # a drag's move
+        self.assertEqual(desk.record(), self.own_record(["left"], 1003))
+        desk.release("left")
+        self.assertEqual(desk.record(), self.own_record([], 1004))
+        desk.move((320, 40))  # nothing held: the marker stays as it was
+        self.assertEqual(desk.record(), self.own_record([], 1004))
+        self.assertEqual(api.user32.tick, 1005)
 
     def test_a_button_down_that_no_run_left_down_stops_the_run_before_it_starts(self) -> None:
-        for marked, down in (("", {0x01}), ('["left"]', {0x01, 0x04}), ("not json", {0x02}), ('{"left": 1}', {0x01})):
+        named = json.dumps({"process": 4242, "created": 77, "input": 1000, "buttons": ["left"]})
+        for marked, down in (("", {0x01}), (named, {0x01, 0x04}), ("not json", {0x02}), ('{"left": 1}', {0x01})):
             with self.subTest(marked=marked, down=down):
                 api = desktop_api()
                 api.user32.down = down
@@ -982,7 +1191,8 @@ class CaptureTests(unittest.TestCase):
     def test_one_capture_serves_a_run_whose_pages_share_its_guard(self) -> None:
         api = desktop_api()
         api.user32.down = {0x02}  # the right button, left down by a killed run
-        self.marker.write_text('["right"]', encoding="utf-8")
+        self.marker.write_text(json.dumps({"process": 4242, "created": 77, "input": 1000, "buttons": ["right"]}),
+                               encoding="utf-8")
         capture = self.capture(api)
         self.assertEqual(capture.released, ["right"])
         first, second = capture.pointer(7), capture.pointer(8)
@@ -999,8 +1209,21 @@ class CaptureTests(unittest.TestCase):
         capture.watch.alive = lambda: False  # the hooks' thread ended
         with self.assertRaisesRegex(docs_window.Interrupted, "^the input watch stopped, so the run would not see"):
             capture.check()
+        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8"))["process"], os.getpid())  # claimed
         capture.close()
         self.assertTrue(capture.watch.stopped)
+        self.assertFalse(self.marker.exists())
+
+    def test_close_keeps_a_marker_that_names_a_held_button_or_is_another_run_s(self) -> None:
+        capture = self.capture(desktop_api())
+        capture.desk.held_names = {"left"}  # a button still marked: a press whose release never came
+        capture.close()
+        self.assertTrue(self.marker.exists())
+        capture = self.capture(desktop_api())
+        other = json.dumps({"process": 4242, "created": 77, "input": 1, "buttons": []})
+        self.marker.write_text(other, encoding="utf-8")
+        capture.close()
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), other)
 
     def test_the_window_search_of_attach_checks_the_run_s_input(self) -> None:
         api = desktop_api()
@@ -1033,20 +1256,61 @@ class Msg(ctypes.Structure):
     _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint)]
 
 
-class HookPoint(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+class StructureTests(unittest.TestCase):
+    """The structures the run hands Windows and Windows hands the hooks, as a run builds them: their layout is what
+    user32 reads and writes (64-bit Windows; a 32-bit Python lays them out for 32-bit Windows)."""
 
+    def setUp(self) -> None:
+        self.kinds = docs_window.structures()
+        self.pointer = ctypes.sizeof(ctypes.c_void_p)  # ULONG_PTR's size: 8 on 64-bit Windows
 
-class MouseHookInfo(ctypes.Structure):
-    """MSLLHOOKSTRUCT's layout, as the hook gets it."""
-    _fields_ = [("pt", HookPoint), ("mouseData", ctypes.c_uint32), ("flags", ctypes.c_uint32),
-                ("time", ctypes.c_uint32), ("dwExtraInfo", ctypes.c_size_t)]
+    def layout(self, kind) -> dict:
+        """Each field's offset and size, as user32 reads them."""
+        return {name: (getattr(kind, name).offset, getattr(kind, name).size) for name, _ in kind._fields_}
 
+    def test_the_input_sendinput_takes(self) -> None:
+        wide, p = self.pointer == 8, self.pointer
+        mouse, key = (32, 24) if wide else (24, 16)
+        self.assertEqual(ctypes.sizeof(self.kinds.INPUT), 40 if wide else 28)
+        self.assertEqual(self.layout(self.kinds.INPUT), {"type": (0, 4), "u": (p, mouse)})
+        self.assertEqual(self.layout(self.kinds.INPUT._U), {"mi": (0, mouse), "ki": (0, key), "hi": (0, 8)})
+        self.assertEqual(self.layout(self.kinds.MOUSEINPUT),
+                         {"dx": (0, 4), "dy": (4, 4), "mouseData": (8, 4), "dwFlags": (12, 4), "time": (16, 4),
+                          "dwExtraInfo": (24 if wide else 20, p)})
+        self.assertEqual(self.layout(self.kinds.KEYBDINPUT),
+                         {"wVk": (0, 2), "wScan": (2, 2), "dwFlags": (4, 4), "time": (8, 4),
+                          "dwExtraInfo": (16 if wide else 12, p)})
+        self.assertEqual((ctypes.sizeof(self.kinds.MOUSEINPUT), ctypes.sizeof(self.kinds.KEYBDINPUT)), (mouse, key))
+        entry = self.kinds.INPUT()
+        entry.mi.dwExtraInfo = docs_window.RUN_TAG
+        self.assertEqual(entry.mi.dwExtraInfo, docs_window.RUN_TAG)
 
-class KeyHookInfo(ctypes.Structure):
-    """KBDLLHOOKSTRUCT's layout."""
-    _fields_ = [("vkCode", ctypes.c_uint32), ("scanCode", ctypes.c_uint32), ("flags", ctypes.c_uint32),
-                ("time", ctypes.c_uint32), ("dwExtraInfo", ctypes.c_size_t)]
+    def test_the_hooks_structures(self) -> None:
+        wide, p = self.pointer == 8, self.pointer
+        self.assertEqual(ctypes.sizeof(self.kinds.MSLLHOOKSTRUCT), 32 if wide else 24)
+        self.assertEqual(self.layout(self.kinds.MSLLHOOKSTRUCT),
+                         {"pt": (0, 8), "mouseData": (8, 4), "flags": (12, 4), "time": (16, 4),
+                          "dwExtraInfo": (24 if wide else 20, p)})
+        self.assertEqual(self.layout(self.kinds.POINT), {"x": (0, 4), "y": (4, 4)})
+        self.assertEqual(ctypes.sizeof(self.kinds.KBDLLHOOKSTRUCT), 24 if wide else 20)
+        self.assertEqual(self.layout(self.kinds.KBDLLHOOKSTRUCT),
+                         {"vkCode": (0, 4), "scanCode": (4, 4), "flags": (8, 4), "time": (12, 4),
+                          "dwExtraInfo": (16, p)})
+        self.assertEqual((ctypes.sizeof(self.kinds.LASTINPUTINFO), self.layout(self.kinds.LASTINPUTINFO)),
+                         (8, {"cbSize": (0, 4), "dwTime": (4, 4)}))
+
+    def test_the_hook_procedure_s_type(self) -> None:
+        procedure = self.kinds.HOOKPROC
+        self.assertEqual(procedure._restype_, ctypes.c_ssize_t)  # LRESULT
+        self.assertEqual(procedure._argtypes_, (ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t))  # code, WPARAM...
+        self.assertEqual(ctypes.sizeof(ctypes.c_size_t), ctypes.sizeof(ctypes.c_void_p))  # ...and LPARAM: pointers
+        if hasattr(ctypes, "WINFUNCTYPE"):  # Windows calls hook procedures as stdcall
+            self.assertEqual(procedure._flags_, ctypes.WINFUNCTYPE(ctypes.c_ssize_t)._flags_)
+            self.assertNotEqual(procedure._flags_, ctypes.CFUNCTYPE(ctypes.c_ssize_t)._flags_)
+
+    def test_the_structures_are_built_once(self) -> None:
+        self.assertIs(docs_window.structures(), self.kinds)
+        self.assertIs(docs_window.structures().INPUT, self.kinds.INPUT)
 
 
 class HookUser32:
@@ -1083,17 +1347,18 @@ class HookUser32:
 
 
 def hook_api(failing: tuple = (), thread_id=lambda: 41):
+    kinds = docs_window.structures()
     return types.SimpleNamespace(
         ctypes=types.SimpleNamespace(cast=ctypes.cast, POINTER=ctypes.POINTER, byref=ctypes.byref,
                                      get_last_error=lambda: 1428),
         wintypes=types.SimpleNamespace(MSG=Msg), user32=HookUser32(failing),
         kernel32=types.SimpleNamespace(GetCurrentThreadId=thread_id, GetModuleHandleW=lambda name: 0),
-        MSLLHOOKSTRUCT=MouseHookInfo, KBDLLHOOKSTRUCT=KeyHookInfo,
-        HOOKPROC=ctypes.CFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t))
+        # the very types a run gives the hooks
+        MSLLHOOKSTRUCT=kinds.MSLLHOOKSTRUCT, KBDLLHOOKSTRUCT=kinds.KBDLLHOOKSTRUCT, HOOKPROC=kinds.HOOKPROC)
 
 
 class InputWatchTests(unittest.TestCase):
-    """The hook procedures, called as Windows calls them, with real structures."""
+    """The hook procedures, called as Windows calls them, with the structures a run uses."""
 
     def setUp(self) -> None:
         self.api = hook_api()
@@ -1102,11 +1367,12 @@ class InputWatchTests(unittest.TestCase):
         self.mouse_hook, self.key_hook = self.api.user32.procedures[14], self.api.user32.procedures[13]
 
     def mouse(self, message: int, flags: int, extra: int, code: int = 0) -> None:
-        info = MouseHookInfo(HookPoint(1, 2), 0, flags, 0, extra)
+        info = docs_window.structures().MSLLHOOKSTRUCT(flags=flags, dwExtraInfo=extra)
+        info.pt.x, info.pt.y = 1, 2
         self.assertEqual(self.mouse_hook(code, message, ctypes.addressof(info)), 0)
 
     def key(self, flags: int, extra: int, code: int = 0) -> None:
-        info = KeyHookInfo(0x41, 0x1E, flags, 0, extra)
+        info = docs_window.structures().KBDLLHOOKSTRUCT(vkCode=0x41, scanCode=0x1E, flags=flags, dwExtraInfo=extra)
         self.assertEqual(self.key_hook(code, 0x0100, ctypes.addressof(info)), 0)
 
     def test_the_run_s_own_input_and_another_program_s_moves_are_not_someone_s(self) -> None:

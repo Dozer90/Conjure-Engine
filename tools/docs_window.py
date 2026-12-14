@@ -15,13 +15,16 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import json
+import os
 import pathlib
 import re
 import struct
 import tempfile
 import threading
 import time
+import types
 import zlib
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -37,8 +40,11 @@ FRONT_INTERVAL_SECONDS = 0.05
 # SendInput queues its input: the pointer may reach the point a moment after the call returns.
 MOVE_SECONDS = 0.25
 MOVE_INTERVAL_SECONDS = 0.005
-# The dwExtraInfo of every input this tool sends through SendInput, by which the input watch counts its own input.
-RUN_TAG = 0x434E4A44
+# The dwExtraInfo of every input this run sends through SendInput, by which its input watch counts its own input: the
+# tool's mark with this process's id folded in, so the input of another run, even of this tool, counts as someone
+# else's. Folded, not shifted above it: the low-level hooks get only dwExtraInfo's low 32 bits (seen on Windows 11
+# x64), and no two running processes share an id.
+RUN_TAG = 0x434E4A44 ^ os.getpid()
 # The input watch must see each input this tool sends within WATCH_SECONDS, or the run stops: Windows removes a
 # low-level hook that answers too slowly, without telling, and a watch without its hooks would see no user either.
 WATCH_SECONDS = 1.0
@@ -47,8 +53,11 @@ WATCH_START_SECONDS = 5.0
 BUTTON_KEYS = {"left": 0x01, "right": 0x02, "middle": 0x04, "x1": 0x05, "x2": 0x06}
 # Fewer pixels than this between a window's top and its client area are a border, not a title bar.
 TITLE_BAR_PIXELS = 8
-# The buttons a run holds down, written before each press and cleared after each release: a run killed while it held
-# one leaves it named here, so the next run releases that button, and only a button named here.
+# The marker of the run in progress: its process (id and creation time), the buttons it holds down, and when Windows
+# last took input (GetLastInputInfo) as the run last saw it: claimed when the run begins, a button named before its
+# press, the time renewed after each of the run's own inputs while it holds a button, and deleted when the run ends. A
+# run that finds the marker of another run still running does not start; that of a killed run vouches for the buttons
+# it names only when no input came since, and the next run then releases them, and only them.
 HELD_MARKER = pathlib.Path(tempfile.gettempdir()) / "conjure-docs-screenshots-held.json"
 WM_MOUSEMOVE = 0x0200
 # The keys a command file may press, by name, with their virtual-key codes. No modifiers: GLFW reads the state of Ctrl,
@@ -193,8 +202,9 @@ class WindowsCapture:
     left of the primary monitor's work area with an exact client size, its client area captured, the real pointer
     moved on it, and text and keys posted to it. One serves a whole run: from its creation to close it watches the
     mouse and keyboard (InputWatch), and it holds the run's Guard, which every page's Pointer shares. It first releases
-    a button that a run killed past its finally left down, as 'marker' names it ('released' names them). CaptureError
-    when the input watch cannot start, or a button is down that no run left down."""
+    a button that a run killed past its finally left down, as 'marker' names it ('released' names them), and claims the
+    marker for this run until close. CaptureError when the input watch cannot start, another run of this tool still
+    runs, or a button is down that no killed run vouches for."""
 
     def __init__(self, marker: pathlib.Path = HELD_MARKER):
         api = win32()
@@ -209,8 +219,9 @@ class WindowsCapture:
         self.live: Pointer | None = None  # the pointer of the page in progress
 
     def close(self) -> None:
-        """Stops watching the mouse and keyboard."""
+        """Stops watching the mouse and keyboard, and gives up the marker unless it still names a held button."""
         self.watch.stop()
+        self.desk.give_up_marker()
 
     def check(self) -> None:
         """Interrupted once anyone else used the mouse or keyboard, or the run was stopped: for the steps between
@@ -502,8 +513,9 @@ def absolute(coordinate: int, origin: int, size: int) -> int:
 
 class WindowsDesk:
     """The desktop as Pointer and Guard use it: the real pointer through SendInput, the input watch, the foreground,
-    the window under a point and the buttons down. 'marker' names the buttons the run holds down (HELD_MARKER);
-    'lock' keeps a press or release and its sending together; 'stopped' says a console handler stopped the run."""
+    the window under a point and the buttons down. 'marker' is the run's marker (HELD_MARKER), 'held_names' the
+    buttons it names; 'lock' keeps a press or release and its sending together; 'stopped' says a console handler
+    stopped the run."""
 
     def __init__(self, api, watch: InputLedger, marker: pathlib.Path = HELD_MARKER):
         self.api = api
@@ -511,6 +523,7 @@ class WindowsDesk:
         self.marker = marker
         self.lock = threading.Lock()
         self.stopped = False
+        self.held_names: set[str] = set()
 
     def interruption(self) -> str:
         """Why the run may not touch the desktop now; empty when it may."""
@@ -572,32 +585,77 @@ class WindowsDesk:
         return down
 
     def release_stale(self) -> list[str]:
-        """Releases the buttons down when a run begins that the marker names, which a run killed while it held them
-        left down; their names. CaptureError, releasing nothing, when a button is down that the marker does not name:
-        someone holds it."""
-        down, marked = self.buttons_down(), self.marked()
-        unmarked = sorted(down - marked)
+        """Releases the buttons down when a run begins that a killed run's marker names, when that run is gone and no
+        input came since it last wrote the marker; their names. Then claims the marker for this run. CaptureError,
+        sending nothing, when the run that wrote the marker still runs, a button is down that no such marker vouches
+        for (someone may hold it), or the marker cannot be claimed."""
+        record = self.record()
+        if record is not None and record["process"] != os.getpid() \
+                and self.running(record["process"], record["created"]):
+            raise CaptureError(f"another run of this tool (process {record['process']}) still runs and holds the "
+                               f"marker {self.marker}, so the run did not start")
+        last = self.last_input()
+        vouched = set(record["buttons"]) if record is not None and last is not None and record["input"] == last \
+            else set()
+        down = self.buttons_down()
+        unmarked = sorted(down - vouched)
         if unmarked:
+            named = record is not None and bool(set(unmarked) & set(record["buttons"]))
             raise CaptureError(f"the {' and '.join(unmarked)} mouse button(s) are down, and no run left them down: "
-                               "someone holds them, so the run did not start")
-        stale = sorted(down & marked)
+                               "someone holds them, so the run did not start"
+                               + (" (a killed run's marker names them, but input came after it)" if named else ""))
+        stale = sorted(down & vouched)
         for button in stale:
             self.release(button)
-        with contextlib.suppress(OSError):
-            self.marker.unlink(missing_ok=True)
+        try:
+            self.write_marker()
+        except OSError as error:
+            raise CaptureError(f"the held-button marker {self.marker} cannot be written: {error}") from error
         return stale
 
-    def marked(self) -> set[str]:
-        """The buttons the marker names; none without a readable one."""
+    def give_up_marker(self) -> None:
+        """Deletes this run's marker at its end, unless it still names a button (a press no release followed): the
+        next run then finds it."""
+        if self.held_names:
+            return
+        with contextlib.suppress(OSError):
+            record = self.record()
+            if record is not None and record["process"] == os.getpid():
+                self.marker.unlink()
+
+    def record(self) -> dict | None:
+        """The marker as a run of this tool wrote it: the run's process id and creation time, the last input it saw
+        Windows take (each None when Windows did not say) and the buttons it held; None without a marker or with
+        another."""
         try:
-            names = json.loads(self.marker.read_text(encoding="utf-8"))
+            record = json.loads(self.marker.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return set()
-        return {name for name in names if name in BUTTON_KEYS} if isinstance(names, list) else set()
+            return None
+        if not isinstance(record, dict) or set(record) != {"process", "created", "input", "buttons"}:
+            return None
+        numbers = [record["process"]] + [record[key] for key in ("created", "input") if record[key] is not None]
+        if not all(type(number) is int for number in numbers):
+            return None
+        buttons = record["buttons"]
+        if not isinstance(buttons, list) or not all(name in BUTTON_KEYS for name in buttons):
+            return None
+        return record
+
+    def marked(self) -> set[str]:
+        """The buttons the marker names; none without a marker of this tool."""
+        record = self.record()
+        return set(record["buttons"]) if record is not None else set()
 
     def mark(self, button: str, held: bool) -> None:
-        names = (self.marked() | {button}) if held else (self.marked() - {button})
-        self.marker.write_text(json.dumps(sorted(names)), encoding="utf-8")
+        """Names 'button' in the run's marker, or drops it."""
+        (self.held_names.add if held else self.held_names.discard)(button)
+        self.write_marker()
+
+    def write_marker(self) -> None:
+        """Writes the run's marker: this process, the buttons it holds, and the last input Windows took."""
+        record = {"process": os.getpid(), "created": self.created(self.api.kernel32.GetCurrentProcess()),
+                  "input": self.last_input(), "buttons": sorted(self.held_names)}
+        self.marker.write_text(json.dumps(record), encoding="utf-8")
 
     def mark_press(self, button: str) -> None:
         """Names 'button' in the marker before its press: CaptureError when the marker cannot be written."""
@@ -608,9 +666,46 @@ class WindowsDesk:
 
     def unmark(self, button: str) -> None:
         """Drops 'button' from the marker; a marker that cannot be written is passed over (a run begins by releasing
-        only the marked buttons that are down)."""
+        only the buttons a killed run's marker vouches for)."""
         with contextlib.suppress(OSError):
             self.mark(button, False)
+
+    def last_input(self) -> int | None:
+        """When Windows last took anyone's input, the run's own included (GetLastInputInfo's tick count); None when it
+        does not say."""
+        info = self.api.LASTINPUTINFO()
+        info.cbSize = self.api.ctypes.sizeof(info)
+        if not self.api.user32.GetLastInputInfo(self.api.ctypes.byref(info)):
+            return None
+        return info.dwTime
+
+    def created(self, handle) -> int | None:
+        """The creation time of the process 'handle' opens, as one number (a FILETIME); None when Windows does not
+        say."""
+        times = [self.api.wintypes.FILETIME() for _ in range(4)]
+        if not self.api.kernel32.GetProcessTimes(handle, *(self.api.ctypes.byref(entry) for entry in times)):
+            return None
+        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
+
+    def running(self, process_id: int, created: int | None) -> bool:
+        """Whether the process that wrote a marker, 'process_id' created at 'created' (None: unknown), still runs. A
+        process Windows will not let this one look at, or whose creation time is unknown, counts as running, so the
+        run does not start: the safe side."""
+        PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE, ERROR_INVALID_PARAMETER = 0x1000, 259, 87
+        kernel32 = self.api.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process_id)
+        if not handle:
+            return self.api.ctypes.get_last_error() != ERROR_INVALID_PARAMETER  # 87: no process has the id
+        try:
+            code = self.api.wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, self.api.ctypes.byref(code)):
+                return True
+            if code.value != STILL_ACTIVE:
+                return False
+            # Windows reuses a process id once its process is gone: a process created at another time is not the run.
+            return created is None or self.created(handle) in (created, None)
+        finally:
+            kernel32.CloseHandle(handle)
 
     def title_point(self, window: int) -> tuple[int, int]:
         """A point on the window's title bar, a quarter of the way along: off the client area every picture shows, and
@@ -728,6 +823,11 @@ class WindowsDesk:
         if not self.watched(seen):
             raise Interrupted("the input watch did not see the run's own input, so it would not see the user's either: "
                               "the run stopped")
+        if self.held_names:
+            # Windows took the run's input: the marker's time becomes this input's, so a run killed from here on
+            # leaves a marker the next run trusts, as long as no one else's input comes after.
+            with contextlib.suppress(OSError):
+                self.write_marker()
 
     def watched(self, seen: int) -> bool:
         """Whether the watch counts more of the run's own input than 'seen' within WATCH_SECONDS."""
@@ -741,6 +841,55 @@ class WindowsDesk:
 
 _API = None
 WM_CHAR, WM_KEYDOWN, WM_KEYUP = 0x0102, 0x0100, 0x0101
+
+
+@functools.cache
+def structures():
+    """The structures and callback type the run's input passes through: SendInput's INPUT (with MOUSEINPUT), the
+    low-level hooks' MSLLHOOKSTRUCT, KBDLLHOOKSTRUCT and HOOKPROC, and GetLastInputInfo's LASTINPUTINFO. Built once,
+    loading no library, of fixed-width fields (wintypes' LONG and DWORD are 8 bytes off Windows), so that the tests
+    use the very types a run uses and check their layout on any OS."""
+    import ctypes
+    LONG, DWORD, WORD, ULONG_PTR = ctypes.c_int32, ctypes.c_uint32, ctypes.c_uint16, ctypes.c_size_t
+
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", LONG), ("y", LONG)]
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", LONG), ("dy", LONG), ("mouseData", DWORD), ("dwFlags", DWORD), ("time", DWORD),
+                    ("dwExtraInfo", ULONG_PTR)]
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", WORD), ("wScan", WORD), ("dwFlags", DWORD), ("time", DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", DWORD), ("wParamL", WORD), ("wParamH", WORD)]
+
+    class INPUT(ctypes.Structure):
+        # The union's three members give INPUT the size SendInput checks.
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", DWORD), ("u", _U)]
+
+    class MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("pt", POINT), ("mouseData", DWORD), ("flags", DWORD), ("time", DWORD),
+                    ("dwExtraInfo", ULONG_PTR)]
+
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("vkCode", DWORD), ("scanCode", DWORD), ("flags", DWORD), ("time", DWORD),
+                    ("dwExtraInfo", ULONG_PTR)]
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint32), ("dwTime", DWORD)]
+
+    # Windows calls a hook procedure as stdcall (on x64 the one calling convention); off Windows, where no hook is set,
+    # the C type serves the tests.
+    callback = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+    return types.SimpleNamespace(
+        POINT=POINT, INPUT=INPUT, MOUSEINPUT=MOUSEINPUT, KEYBDINPUT=KEYBDINPUT, MSLLHOOKSTRUCT=MSLLHOOKSTRUCT,
+        KBDLLHOOKSTRUCT=KBDLLHOOKSTRUCT, LASTINPUTINFO=LASTINPUTINFO,
+        HOOKPROC=callback(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t))
 
 
 def win32():
@@ -779,31 +928,8 @@ def win32():
     class BITMAPINFO(ctypes.Structure):
         _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 1)]
 
-    class MOUSEINPUT(ctypes.Structure):
-        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
-                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-    class KEYBDINPUT(ctypes.Structure):
-        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
-                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-    class HARDWAREINPUT(ctypes.Structure):
-        _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
-
-    class INPUT(ctypes.Structure):
-        # The union's three members give INPUT the size SendInput checks.
-        class _U(ctypes.Union):
-            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
-        _anonymous_ = ("u",)
-        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
-
-    class MSLLHOOKSTRUCT(ctypes.Structure):
-        _fields_ = [("pt", wintypes.POINT), ("mouseData", wintypes.DWORD), ("flags", wintypes.DWORD),
-                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-    class KBDLLHOOKSTRUCT(ctypes.Structure):
-        _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
-                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+    kinds = structures()
+    INPUT = kinds.INPUT
 
     class CURSORINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hCursor", wintypes.HANDLE),
@@ -818,10 +944,11 @@ def win32():
     api.INPUT = INPUT
     api.CURSORINFO = CURSORINFO
     api.ICONINFO = ICONINFO
-    api.MSLLHOOKSTRUCT = MSLLHOOKSTRUCT
-    api.KBDLLHOOKSTRUCT = KBDLLHOOKSTRUCT
+    api.MSLLHOOKSTRUCT = kinds.MSLLHOOKSTRUCT
+    api.KBDLLHOOKSTRUCT = kinds.KBDLLHOOKSTRUCT
+    api.LASTINPUTINFO = kinds.LASTINPUTINFO
     api.WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    api.HOOKPROC = ctypes.WINFUNCTYPE(wintypes.LPARAM, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+    api.HOOKPROC = kinds.HOOKPROC
     api.HANDLER_ROUTINE = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
 
     def declare(function, arguments, result):
@@ -881,6 +1008,12 @@ def win32():
     declare(kernel32.SetConsoleCtrlHandler, [api.HANDLER_ROUTINE, BOOL], BOOL)
     declare(kernel32.SetThreadExecutionState, [wintypes.DWORD], wintypes.DWORD)
     declare(user32.SystemParametersInfoW, [UINT, UINT, ctypes.c_void_p, UINT], BOOL)
+    declare(user32.GetLastInputInfo, [ctypes.POINTER(kinds.LASTINPUTINFO)], BOOL)
+    declare(kernel32.GetCurrentProcess, [], wintypes.HANDLE)
+    declare(kernel32.OpenProcess, [wintypes.DWORD, BOOL, wintypes.DWORD], wintypes.HANDLE)
+    declare(kernel32.GetExitCodeProcess, [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], BOOL)
+    declare(kernel32.GetProcessTimes, [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4, BOOL)
+    declare(kernel32.CloseHandle, [wintypes.HANDLE], BOOL)
 
     # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2. It fails when the process already chose; that choice stands.
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
