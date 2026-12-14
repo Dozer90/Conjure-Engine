@@ -12,21 +12,26 @@
 #include "core/system/system_internal.h"
 
 // current_process_id is compared with the operating system's own answer.
+// The detached-start cases wait for their children with the operating system's own calls.
 #if CONJURE_PLATFORM_WINDOWS
     #include <Windows.h>
 #else
+    #include <sys/types.h>
+    #include <sys/wait.h>
     #include <unistd.h>
 #endif
 
 #include <array>
 #include <atomic>
 #include <barrier>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <semaphore>
 #include <string>
@@ -128,6 +133,89 @@ namespace {
 
             scoped_current_path(const scoped_current_path &) = delete;
             scoped_current_path &operator=(const scoped_current_path &) = delete;
+    };
+
+    // A process_detached_desc that runs conjure_process_child with 'arguments'.
+    process_detached_desc detached_child(std::vector<std::string> arguments) {
+        process_detached_desc desc = {};
+        desc.executable = child_path().generic_string();
+        desc.arguments = std::move(arguments);
+        return desc;
+    }
+
+    // The "name=value" lines conjure_process_child's report mode wrote to 'file'. The child renames the file into
+    // place whole, but on Windows the name can be visible a moment before the file can be opened (the rename, or
+    // a virus scanner, still holds it), so the read is retried until it yields the lines. Empty when it did not
+    // within 30 s.
+    std::map<std::string, std::string> wait_for_report(const std::filesystem::path &file) {
+        const steady_clock::time_point begin = steady_clock::now();
+        std::map<std::string, std::string> fields = {};
+        while (fields.empty() && seconds_since(begin) < 30.0) {
+            std::ifstream stream(file, std::ios::binary);
+            std::string line = {};
+            while (std::getline(stream, line)) {
+                const std::size_t separator = line.find('=');
+                if (separator != std::string::npos) {
+                    fields[line.substr(0, separator)] = line.substr(separator + 1);
+                }
+            }
+            if (fields.empty()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        return fields;
+    }
+
+    // Owns one detached child for a test case. Its destructor, which also runs when a REQUIRE fails, writes the
+    // release file the child's report mode waits for, then waits until the child has exited, so no detached
+    // child outlives its case: through OpenProcess(SYNCHRONIZE) on Windows (bounded to 10 s), through waitpid on
+    // POSIX, where the test process is the child's parent (start_detached's reaper later drops the pid on
+    // ECHILD). kill(pid, 0) would not do: an unreaped zombie still answers it.
+    class detached_child_guard {
+        private:
+            std::filesystem::path mRelease = {};
+            u32 mProcessId = 0;
+
+        public:
+            explicit detached_child_guard(std::filesystem::path release) :
+                mRelease(std::move(release)) {}
+
+            ~detached_child_guard() {
+#if CONJURE_PLATFORM_WINDOWS
+                HANDLE handle = nullptr;
+                if (mProcessId != 0) {
+                    handle = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(mProcessId));
+                }
+#endif
+                {
+                    std::ofstream marker(mRelease, std::ios::binary);
+                }
+#if CONJURE_PLATFORM_WINDOWS
+                if (handle != nullptr) {
+                    WaitForSingleObject(handle, 10000);
+                    CloseHandle(handle);
+                }
+#else
+                if (mProcessId != 0) {
+                    int status = 0;
+                    ::waitpid(static_cast<pid_t>(mProcessId), &status, 0);
+                }
+#endif
+            }
+
+            detached_child_guard(const detached_child_guard &) = delete;
+            detached_child_guard &operator=(const detached_child_guard &) = delete;
+
+        public:
+            // The path the child's report mode waits for, as an argument.
+            [[nodiscard]] std::string release_argument() const {
+                return utf8_of(mRelease);
+            }
+
+            // The child to wait for, once start_detached returned its id.
+            void adopt(u32 processId) noexcept {
+                mProcessId = processId;
+            }
     };
 }
 
@@ -796,6 +884,161 @@ TEST_SUITE("core/process") {
         CHECK(without_carriage_returns(finished->standardOutput) == "0\n");
     }
 
+    TEST_CASE("process - start_detached returns the id of the child it started") {
+        const testing::temp_directory directory("core_process_detached_pid");
+        const std::filesystem::path reportFile = directory.path() / "report.txt";
+        detached_child_guard guard(directory.path() / "release");
+
+        const result<u32> started =
+          process::start_detached(detached_child({"report", utf8_of(reportFile), guard.release_argument()}));
+        REQUIRE(started.has_value());
+        guard.adopt(started.value());
+
+        const std::map<std::string, std::string> fields = wait_for_report(reportFile);
+        REQUIRE(fields.contains("pid"));
+        CHECK(started.value() != 0);
+        CHECK(fields.at("pid") == std::to_string(started.value()));
+    }
+
+    TEST_CASE("process - start_detached applies the working directory") {
+        // The report file is named relative to the child's current directory, so it lands in the working
+        // directory and not in the test's.
+        const testing::temp_directory directory("core_process_detached_cwd");
+        const std::filesystem::path work = directory.path() / "work";
+        std::error_code created = {};
+        REQUIRE(std::filesystem::create_directory(work, created));
+        detached_child_guard guard(directory.path() / "release");
+
+        process_detached_desc desc = detached_child({"report", "detached_cwd_report.txt", guard.release_argument()});
+        desc.workingDirectory = work;
+        const result<u32> started = process::start_detached(desc);
+        REQUIRE(started.has_value());
+        guard.adopt(started.value());
+
+        const std::map<std::string, std::string> fields = wait_for_report(work / "detached_cwd_report.txt");
+        REQUIRE(fields.contains("cwd"));
+        std::error_code ignored = {};
+        CHECK(std::filesystem::equivalent(std::filesystem::path(fields.at("cwd")), work, ignored));
+        CHECK_FALSE(std::filesystem::exists(std::filesystem::current_path(ignored) / "detached_cwd_report.txt"));
+    }
+
+    TEST_CASE("process - start_detached passes environment overrides to the child") {
+        const testing::temp_directory directory("core_process_detached_env");
+        const std::filesystem::path reportFile = directory.path() / "report.txt";
+        detached_child_guard guard(directory.path() / "release");
+
+        process_detached_desc desc =
+          detached_child({"report", utf8_of(reportFile), guard.release_argument(), "CONJURE_DETACHED_VARIABLE"});
+        desc.environment = {{"CONJURE_DETACHED_VARIABLE", "hello from parent"}};
+        const result<u32> started = process::start_detached(desc);
+        REQUIRE(started.has_value());
+        guard.adopt(started.value());
+
+        const std::map<std::string, std::string> fields = wait_for_report(reportFile);
+        REQUIRE(fields.contains("env"));
+        CHECK(fields.at("env") == "hello from parent");
+    }
+
+    TEST_CASE("process - start_detached removes a variable given an empty value, as run() does") {
+        const testing::temp_directory directory("core_process_detached_env_removed");
+        const std::filesystem::path reportFile = directory.path() / "report.txt";
+        detached_child_guard guard(directory.path() / "release");
+
+        process_detached_desc desc = detached_child({"report", utf8_of(reportFile), guard.release_argument(), "PATH"});
+        desc.environment = {{"PATH", ""}};
+        const result<u32> started = process::start_detached(desc);
+        REQUIRE(started.has_value());
+        guard.adopt(started.value());
+
+        const std::map<std::string, std::string> fields = wait_for_report(reportFile);
+        REQUIRE(fields.contains("env"));
+        CHECK(fields.at("env") == "UNSET");
+    }
+
+    TEST_CASE("process - start_detached reports a missing executable as run() does") {
+        const testing::temp_directory directory("core_process_detached_missing");
+        const std::string executable = (directory.path() / "does_not_exist").generic_string();
+        process_desc runDesc = {};
+        runDesc.executable = executable;
+        process_detached_desc detachedDesc = {};
+        detachedDesc.executable = executable;
+
+        const result<process_result> ran = process::run(runDesc);
+        const result<u32> started = process::start_detached(detachedDesc);
+
+        REQUIRE_FALSE(ran.has_value());
+        REQUIRE_FALSE(started.has_value());
+        CHECK(started.get_error().generic_code() == error_code::NOT_FOUND);
+        CHECK(started.get_error().generic_code() == ran.get_error().generic_code());
+        CHECK(started.get_error().message() == ran.get_error().message());
+    }
+
+    TEST_CASE("process - start_detached reports a missing working directory as run() does") {
+        const testing::temp_directory directory("core_process_detached_bad_cwd");
+        process_desc runDesc = child({"cwd"});
+        runDesc.workingDirectory = directory.path() / "does_not_exist";
+        process_detached_desc detachedDesc = detached_child({"cwd"});
+        detachedDesc.workingDirectory = runDesc.workingDirectory;
+
+        const result<process_result> ran = process::run(runDesc);
+        const result<u32> started = process::start_detached(detachedDesc);
+
+        REQUIRE_FALSE(ran.has_value());
+        REQUIRE_FALSE(started.has_value());
+        CHECK(started.get_error().generic_code() == ran.get_error().generic_code());
+        CHECK(started.get_error().message() == ran.get_error().message());
+    }
+
+    TEST_CASE("process - start_detached refuses an argument with an embedded NUL and starts nothing") {
+        const testing::temp_directory directory("core_process_detached_nul");
+        const std::filesystem::path reportFile = directory.path() / "report.txt";
+        const std::string withNul("a\0b", 3);
+
+        const result<u32> started = process::start_detached(
+          detached_child({"report", utf8_of(reportFile), utf8_of(directory.path() / "release"), withNul})
+        );
+
+        REQUIRE_FALSE(started.has_value());
+        CHECK(started.get_error().generic_code() == error_code::INVALID_ARGUMENT);
+        CHECK(started.get_error().message().find("arguments[3]") != std::string::npos);
+        // Refused before anything was launched, so there is no child that could still write the file.
+        CHECK_FALSE(std::filesystem::exists(reportFile));
+    }
+
+    TEST_CASE("process - start_detached refuses batch files on Windows because cmd.exe would re-parse the arguments") {
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            const testing::temp_directory directory("core_process_detached_batch");
+            const std::filesystem::path script = directory.write_file("tool.cmd", "@echo off\r\necho %1\r\n");
+
+            process_detached_desc desc = {};
+            desc.executable = utf8_of(script);
+            desc.arguments = {"safe&echo injected"};
+            const result<u32> started = process::start_detached(desc);
+
+            REQUIRE_FALSE(started.has_value());
+            CHECK(started.get_error().generic_code() == error_code::INVALID_ARGUMENT);
+            CHECK(started.get_error().message().find("cmd.exe") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("process - a console program started detached on Windows has no console window") {
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 1) {
+            // conjure_process_child is a console program; started detached it must not open a console window.
+            const testing::temp_directory directory("core_process_detached_console");
+            const std::filesystem::path reportFile = directory.path() / "report.txt";
+            detached_child_guard guard(directory.path() / "release");
+
+            const result<u32> started =
+              process::start_detached(detached_child({"report", utf8_of(reportFile), guard.release_argument()}));
+            REQUIRE(started.has_value());
+            guard.adopt(started.value());
+
+            const std::map<std::string, std::string> fields = wait_for_report(reportFile);
+            REQUIRE(fields.contains("console"));
+            CHECK(fields.at("console") == "0");
+        }
+    }
+
 #if !CONJURE_PLATFORM_WINDOWS
     TEST_CASE("process - a child whose exit status is lost to an ignored SIGCHLD reports KILLED_EXIT_CODE") {
         // With SIGCHLD ignored the kernel reaps children itself and waitpid fails with ECHILD: the status is
@@ -808,6 +1051,30 @@ TEST_SUITE("core/process") {
         REQUIRE(finished.has_value());
         CHECK(finished->exitCode == process::KILLED_EXIT_CODE);
         CHECK(logs.contains(log_level::WARN, "exit status was lost"));
+    }
+
+    TEST_CASE("process - start_detached reaps a detached child that exited before the next call") {
+        // waitid with WNOWAIT blocks until the first child has exited without reaping it, so it is a zombie
+        // when the second call runs; that call reaps it, and the test's own waitpid then finds no such child.
+        const result<u32> first = process::start_detached(detached_child({"exit", "0"}));
+        REQUIRE(first.has_value());
+        siginfo_t information = {};
+        REQUIRE(::waitid(P_PID, static_cast<id_t>(first.value()), &information, WEXITED | WNOWAIT) == 0);
+
+        const testing::temp_directory directory("core_process_detached_reap");
+        const std::filesystem::path reportFile = directory.path() / "report.txt";
+        detached_child_guard guard(directory.path() / "release");
+        const result<u32> second =
+          process::start_detached(detached_child({"report", utf8_of(reportFile), guard.release_argument()}));
+        REQUIRE(second.has_value());
+        guard.adopt(second.value());
+
+        // errno is read before any CHECK: doctest's own reporting may change it.
+        errno = 0;
+        const pid_t reaped = ::waitpid(static_cast<pid_t>(first.value()), nullptr, WNOHANG);
+        const int reapError = errno;
+        CHECK(reaped == -1);
+        CHECK(reapError == ECHILD);
     }
 #endif
 

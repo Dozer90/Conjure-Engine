@@ -105,6 +105,13 @@ class CONJURE_API process
 
 <p>Starts the child and returns immediately. Same failures as <code><a href="#function-run-1">run</a>()</code>.</p>
 
+#### `start_detached` {#function-start-detached}
+
+<div class="function-declaration" id="function-start-detached-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../result/result.html">result</a>&lt;<a href="../types.html#symbol-u32">u32</a>&gt; start_detached(
+    <span class="k">const</span> <a href="process-detached-desc.html">process_detached_desc</a> &amp;desc);</code></pre></div>
+
+<p>Starts the program and returns its <code><a href="process.html">process</a></code> id without keeping a link to it. The child is not captured, waited for, nor killed by this <code><a href="process.html">process</a></code>. Same failures as <code><a href="#function-run-1">run</a>()</code>. May be called from any thread. Windows: the child inherits no handle. It leaves this <code><a href="process.html">process</a></code>&#x27;s job object when the job allows breakaway (otherwise it stays in the job and ends with it). It gets no console window, so a console program, a terminal editor such as nvim among them, runs hidden and writes to a console of its own that nobody sees; a GUI program such as <code>Code.exe</code> shows its window as usual. POSIX: the child&#x27;s standard streams are the <code>null</code> device. Every other descriptor is closed where the C library can do it (<code>posix_spawn_file_actions_addclosefrom_np</code>, glibc 2.34 and later; <code>POSIX_SPAWN_CLOEXEC_DEFAULT</code> on macOS); elsewhere (older glibc, musl) only the close-on-exec descriptors stay out, as for <code><a href="#function-start-1">start</a>()</code>. The child runs in its own session where the C library offers <code>POSIX_SPAWN_SETSID</code> (glibc 2.26 and later, macOS). A child that exited stays a zombie until the next <code><a href="#function-start-detached-1">start_detached</a>()</code> call reaps it, so at most one zombie remains per child launched.</p>
+
 #### `wait` {#function-wait}
 
 <div class="function-declaration" id="function-wait-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../result/result.html">result</a>&lt;<a href="process-result.html">process_result</a>&gt; wait();</code></pre></div>

@@ -18,6 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`process_desc`](process/process-desc.md) | Everything needed to launch a child <code><a href="process/process.html">process</a></code>. |
+| [`process_detached_desc`](process/process-detached-desc.md) | Everything needed to launch a detached child <code><a href="process/process.html">process</a></code> with <code>process::start_detached()</code>. Same as <code><a href="process/process-desc.html">process_desc</a></code>, except that it has no output capture, standard error merge or timeout. |
 | [`process_result`](process/process-result.md) | What a finished child produced. |
 
 ## Classes

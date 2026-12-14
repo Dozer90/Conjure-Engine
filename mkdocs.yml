@@ -683,6 +683,7 @@ nav:
                   - handbook/engine/core/process.md
                   - "process": handbook/engine/core/process/process.md
                   - "process_desc": handbook/engine/core/process/process-desc.md
+                  - "process_detached_desc": handbook/engine/core/process/process-detached-desc.md
                   - "process_result": handbook/engine/core/process/process-result.md
               - "radix_sort.h": handbook/engine/core/radix-sort.md
               - "random.h":

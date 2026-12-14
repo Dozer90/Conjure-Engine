@@ -34,6 +34,13 @@
 //                          operating system releases the lock
 //   lock-try <path>        core::file_lock::try_acquire(<path>, EXISTING), then print "acquired", "busy" or
 //                          "error <CODE>" and exit 0
+//   report <file> <release> [NAME]
+//                          for the detached-start tests, whose child has no output to read: write "pid=<id of
+//                          this process>", "cwd=<current directory>", "env=<value of NAME, or UNSET>" and, on
+//                          Windows, "console=<1 when GetConsoleWindow() names a window, else 0>", one per line,
+//                          to <file>.tmp and rename it to <file> (a reader never sees half a file); then poll
+//                          every 5 ms until <release> exists and exit 0 (exit 4 after 30 s); exit 3 when the
+//                          file cannot be written
 //
 // Anything else prints a usage line to stderr and exits with 2.
 //
@@ -43,7 +50,7 @@
 // parent passed. A line "when <word> <mode> <words...>" applies when the parent's first argument is <word> (a
 // dotnet's "build" or "--version"); otherwise the first line that does not start with "when " does.
 //
-// This is a test program, not engine code: the pid, zero-write, spawn-sleeper and fds modes need
+// This is a test program, not engine code: the pid, zero-write, spawn-sleeper, fds and report modes need
 // the operating system directly, so the platform guard below is accepted here. The lock modes link the
 // static core libraries (tests/core/system/CMakeLists.txt), so the program still needs no engine DLL.
 
@@ -91,6 +98,7 @@ namespace {
 namespace {
     constexpr int USAGE_EXIT_CODE = 2;
     constexpr int LOCK_ERROR_EXIT_CODE = 3;
+    constexpr int REPORT_ERROR_EXIT_CODE = 3;     // report: the file cannot be written or renamed
     constexpr int GIVE_UP_EXIT_CODE = 4;
     constexpr int LOCK_BUSY_EXIT_CODE = 5;
 
@@ -327,11 +335,13 @@ namespace {
     }
 
     // A marker file is the portable "go" signal: standard input is always the null device. Polls every 5 ms;
-    // false after 60 s, so a child whose marker never appears does not linger.
-    bool marker_appeared(const std::filesystem::path &marker) {
-        constexpr std::chrono::seconds GIVE_UP_AFTER = std::chrono::seconds(60);
-
-        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + GIVE_UP_AFTER;
+    // false after 'giveUpAfter' (60 s unless a mode says otherwise), so a child whose marker never appears does
+    // not linger.
+    bool marker_appeared(
+      const std::filesystem::path &marker,
+      std::chrono::seconds giveUpAfter = std::chrono::seconds(60)
+    ) {
+        const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + giveUpAfter;
         while (std::chrono::steady_clock::now() < deadline) {
             std::error_code ignored = {};
             if (std::filesystem::exists(marker, ignored)) {
@@ -418,6 +428,46 @@ namespace {
         }
         std::cout.flush();
         return 0;
+    }
+}
+
+namespace {
+    // The detached-start tests' child: the facts a parent cannot read from a detached child's output.
+    int report(std::string_view file, std::string_view release, std::string_view name) {
+        std::error_code currentPathError = {};
+        const std::filesystem::path current = std::filesystem::current_path(currentPathError);
+        const char *value = name.empty() ? nullptr : std::getenv(std::string(name).c_str());
+
+        const std::filesystem::path target = path_argument(file);
+        std::filesystem::path temporary = target;
+        temporary += ".tmp";
+        {
+            std::ofstream stream(temporary, std::ios::binary);
+            if (!stream.is_open()) {
+                return REPORT_ERROR_EXIT_CODE;
+            }
+#if CONJURE_PLATFORM_WINDOWS
+            stream << "pid=" << GetCurrentProcessId() << '\n';
+#else
+            stream << "pid=" << getpid() << '\n';
+#endif
+            stream << "cwd=" << current.generic_string() << '\n';
+            stream << "env=" << (value != nullptr ? value : "UNSET") << '\n';
+#if CONJURE_PLATFORM_WINDOWS
+            stream << "console=" << (GetConsoleWindow() != nullptr ? 1 : 0) << '\n';
+#endif
+            stream.flush();
+            if (!stream) {
+                return REPORT_ERROR_EXIT_CODE;
+            }
+        }
+        std::error_code renameError = {};
+        std::filesystem::rename(temporary, target, renameError);
+        if (renameError) {
+            return REPORT_ERROR_EXIT_CODE;
+        }
+
+        return marker_appeared(path_argument(release), std::chrono::seconds(30)) ? 0 : GIVE_UP_EXIT_CODE;
     }
 }
 
@@ -525,6 +575,9 @@ int main(int argc, char **argv) {
     }
     if (mode == "lock-try") {
         return rest.empty() ? usage(mode) : lock_try(rest.front());
+    }
+    if (mode == "report") {
+        return rest.size() < 2 ? usage(mode) : report(rest[0], rest[1], rest.size() < 3 ? "" : rest[2]);
     }
     return usage(mode);
 }

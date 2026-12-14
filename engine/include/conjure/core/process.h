@@ -88,6 +88,42 @@ namespace conjure::core {
     };
 
     /// <summary>
+    /// Everything needed to launch a detached child process with process::start_detached(). Same as
+    /// process_desc, except that it has no output capture, standard error merge or timeout.
+    /// </summary>
+    struct process_detached_desc {
+        /// <summary>
+        /// Path of the program, or a bare name searched in the inherited PATH (and, on Windows,
+        /// the parent's directory). A relative path is resolved against the parent's current
+        /// directory, not against workingDirectory. On Windows a .bat or .cmd file (any case, also
+        /// spelt with trailing dots or spaces) is INVALID_ARGUMENT because cmd.exe would re-parse
+        /// the arguments; a NUL character is INVALID_ARGUMENT everywhere. On Windows a bare name
+        /// resolves to name.exe only, so a launcher that PATH offers as a script is refused: Visual
+        /// Studio Code's code command is bin\code.cmd, and a caller passes Code.exe, in the folder
+        /// above bin, instead.
+        /// </summary>
+        std::string executable = {};
+
+        /// <summary>
+        /// argv[1..] of the child, unquoted. An argument containing a NUL character is
+        /// INVALID_ARGUMENT.
+        /// </summary>
+        std::vector<std::string> arguments = {};
+
+        /// <summary>
+        /// Current directory of the child. Empty inherits the parent's. Must exist.
+        /// </summary>
+        std::filesystem::path workingDirectory = {};
+
+        /// <summary>
+        /// Variables added to, or overriding, the inherited environment. A pair with an empty
+        /// value removes the variable. Names are case-insensitive on Windows; an empty name, one
+        /// containing '=' or a NUL character in a name or value is INVALID_ARGUMENT.
+        /// </summary>
+        std::vector<std::pair<std::string, std::string>> environment = {};
+    };
+
+    /// <summary>
     /// What a finished child produced.
     /// </summary>
     struct process_result {
@@ -172,6 +208,27 @@ namespace conjure::core {
             /// Starts the child and returns immediately. Same failures as run().
             /// </summary>
             [[nodiscard]] static result<process> start(const process_desc &desc);
+
+            /// <summary>
+            /// Starts the program and returns its process id without keeping a link to it. The child
+            /// is not captured, waited for, nor killed by this process. Same failures as run(). May be
+            /// called from any thread.
+            ///
+            /// Windows: the child inherits no handle. It leaves this process's job object when the job
+            /// allows breakaway (otherwise it stays in the job and ends with it). It gets no console
+            /// window, so a console program, a terminal editor such as nvim among them, runs hidden and
+            /// writes to a console of its own that nobody sees; a GUI program such as Code.exe shows
+            /// its window as usual.
+            ///
+            /// POSIX: the child's standard streams are the null device. Every other descriptor is
+            /// closed where the C library can do it (posix_spawn_file_actions_addclosefrom_np, glibc
+            /// 2.34 and later; POSIX_SPAWN_CLOEXEC_DEFAULT on macOS); elsewhere (older glibc, musl)
+            /// only the close-on-exec descriptors stay out, as for start(). The child runs in its own
+            /// session where the C library offers POSIX_SPAWN_SETSID (glibc 2.26 and later, macOS). A
+            /// child that exited stays a zombie until the next start_detached() call reaps it, so at
+            /// most one zombie remains per child launched.
+            /// </summary>
+            [[nodiscard]] static result<u32> start_detached(const process_detached_desc &desc);
 
             /// <summary>
             /// True while the child has not exited and wait() has not been called.

@@ -9,7 +9,7 @@ reader threads), `conjure::core_vfs` (the gate reads a component's bytes through
 
 | Header | Types | Purpose |
 |---|---|---|
-| `conjure/core/process.h` | `process`, `process_desc`, `process_result` | Spawn a program with an argument array (no shell), capture stdout/stderr, wait with an optional timeout, kill the whole process tree. `run()` blocks; `start()` / `is_running()` / `read_output()` / `wait()` drive it asynchronously. |
+| `conjure/core/process.h` | `process`, `process_desc`, `process_detached_desc`, `process_result` | Spawn a program with an argument array (no shell), capture stdout/stderr, wait with an optional timeout, kill the whole process tree. `run()` blocks; `start()` / `is_running()` / `read_output()` / `wait()` drive it asynchronously; `start_detached()` launches a program the engine keeps no link to (the editor's code IDE). |
 | `conjure/core/dynamic_library.h` | `dynamic_library` | RAII `LoadLibraryExW` / `dlopen(RTLD_NOW \| RTLD_LOCAL)`, `symbol()` / `symbol_as<Fn>()`, `leak()`, `decorate_name("conjure_foo")` -> platform file name. |
 | `conjure/core/runtime_loading.h` | `runtime_component`, `runtime_component_listing`, `runtime_loading::` | The allowlist gate of runtime-loaded components (#222): the startup window, the export's listing (`set_listing`), the identity of a listed file (`file_identity`, FNV-1a 64 of its bytes) and `admit()`, which every loading site asks before it opens a component. Enforced by default in Distribution only. |
 | `conjure/core/image.h` | `image`, `rgba8` | Row-major RGBA8 pixels, `load_png` / `load_file` / `encode_png` / `save_png` (stb_image, stb_image_write), `flip_vertical`, `compare` (mean absolute difference for golden tests). |
@@ -97,6 +97,14 @@ needs the operating system directly for a few of its modes.
   waiter owns the child), so the exit status can never be lost to an `ECHILD` loser. When the host
   ignores `SIGCHLD` (or reaps the child itself), `waitpid` fails with `ECHILD` and the status is
   gone; the child then reports `KILLED_EXIT_CODE` (with a warning) instead of a made-up 0.
+- `start_detached()` validates the description as `run()` does (same codes and messages) and returns
+  the child's process id. Windows: no handle is inherited, the child breaks away from the job object
+  when the job allows it (else it stays in the job and ends with the editor), and `CREATE_NO_WINDOW`
+  replaces a console window, so a console program runs hidden; a bare name resolves as `name.exe`
+  only, so a caller passes `Code.exe`, not `bin\code.cmd`. POSIX: null-device streams, other
+  descriptors closed where the C library can, its own session where `POSIX_SPAWN_SETSID` exists,
+  and every spawn action and attribute call checked. A finished POSIX child stays a zombie until the
+  next `start_detached()` reaps it (a function-local list under a mutex, `waitpid(WNOHANG)`).
 
 ### dynamic_library
 
@@ -189,9 +197,11 @@ needs the operating system directly for a few of its modes.
 
 `tests/core/system/` builds `conjure_core_system_tests` plus three helpers: `conjure_process_child`
 (echo / stderr / both / exit / sleep / args / env / envlist / cwd / flood / trickle / stdin / pid /
-signals / zero-write / spawn-sleeper / fds / wait-for modes; `wait-for <path>` runs until a marker
+signals / zero-write / spawn-sleeper / fds / wait-for / report modes; `wait-for <path>` runs until a marker
 file appears, which is how the timing-sensitive cases gate the child on an event instead of a short
-sleep, and `fds` counts inherited descriptors) in the bin directory, and in `bin/core_system_libraries/`
+sleep, `fds` counts inherited descriptors, and `report <file> <release> [NAME]` writes its pid,
+current directory, a variable and (Windows) whether it has a console window, then waits for the release
+file: the start_detached cases read it) in the bin directory, and in `bin/core_system_libraries/`
 (outside every loader's default search) `conjure_test_shared_library` (exports `conjure_test_add`
 and `conjure_test_constant`) and `conjure_test_dependent_library` (imports the former, exports
 `conjure_test_add_twice`). The tests receive the helper paths as compile definitions.

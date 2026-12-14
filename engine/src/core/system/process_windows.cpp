@@ -731,6 +731,89 @@ result<process> process::start(const process_desc &desc) {
     return started;
 }
 
+result<conjure::u32> process::start_detached(const process_detached_desc &desc) {
+    const process_desc fullDesc = {
+      .executable = desc.executable,
+      .arguments = desc.arguments,
+      .workingDirectory = desc.workingDirectory,
+      .environment = desc.environment,
+      .captureStdout = false,
+      .captureStderr = false,
+    };
+    CONJURE_TRY(detail::validate_process_desc(fullDesc));
+    if (is_batch_file(fullDesc.executable)) {
+        return make_error(
+          error_code::INVALID_ARGUMENT,
+          "cannot start '{}': batch files run through cmd.exe, which re-parses the arguments; start cmd.exe "
+          "explicitly instead",
+          desc.executable
+        );
+    }
+
+    STARTUPINFOW startupInfo = {};
+    startupInfo.cb = sizeof(STARTUPINFOW);
+
+    std::wstring commandLine = build_command_line(fullDesc);
+    std::vector<wchar_t> environmentBlock = build_environment_block(fullDesc.environment);
+    std::wstring workingDirectory = {};
+    if (!fullDesc.workingDirectory.empty()) {
+        std::error_code ignored = {};
+        workingDirectory = std::filesystem::absolute(fullDesc.workingDirectory, ignored).wstring();
+    }
+
+    // CREATE_NO_WINDOW: the caller is the editor, which has no console to share, so a console program gets none
+    // of its own either rather than a stray window. A GUI program ignores the flag. No handle is inherited.
+    DWORD creationFlags = CREATE_UNICODE_ENVIRONMENT | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW;
+    PROCESS_INFORMATION processInfo = {};
+    BOOL created = CreateProcessW(
+      nullptr,
+      commandLine.data(),
+      nullptr,
+      nullptr,
+      FALSE,
+      creationFlags,
+      environmentBlock.empty() ? nullptr : static_cast<LPVOID>(environmentBlock.data()),
+      workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
+      &startupInfo,
+      &processInfo
+    );
+    DWORD createError = GetLastError();
+    if (!created) {
+        if (createError == ERROR_ACCESS_DENIED) {
+            // A job that does not allow breakaway refuses CREATE_BREAKAWAY_FROM_JOB with ERROR_ACCESS_DENIED: the
+            // child then stays in this process's job. Retry without the flag.
+            creationFlags &= ~CREATE_BREAKAWAY_FROM_JOB;
+            created = CreateProcessW(
+              nullptr,
+              commandLine.data(),
+              nullptr,
+              nullptr,
+              FALSE,
+              creationFlags,
+              environmentBlock.empty() ? nullptr : static_cast<LPVOID>(environmentBlock.data()),
+              workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
+              &startupInfo,
+              &processInfo
+            );
+            createError = GetLastError();
+        }
+
+        if (!created) {
+            // An actual error
+            return make_error(
+              detail::error_code_from_win32(createError),
+              "cannot start '{}': {}",
+              desc.executable,
+              detail::win32_error_message(createError)
+            );
+        }
+    }
+
+    const unique_handle processHandle(processInfo.hProcess);
+    const unique_handle mainThread(processInfo.hThread);
+    return static_cast<conjure::u32>(processInfo.dwProcessId);
+}
+
 bool process::is_running() const noexcept {
     return mState != nullptr && mState->is_alive();
 }

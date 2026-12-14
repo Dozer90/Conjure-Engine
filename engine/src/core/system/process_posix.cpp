@@ -209,6 +209,88 @@ namespace {
         pointers.push_back(nullptr);
         return pointers;
     }
+
+    // Detached children zombie prevention. Nothing waits for a child of start_detached, so every call reaps the
+    // ones that finished since the previous call; until then a finished child stays a zombie, at most one per
+    // child launched. A pid that waitpid no longer knows (ECHILD: reaped elsewhere, or SIGCHLD ignored by the
+    // host) leaves the list too.
+    struct detached_children {
+        std::mutex mutex = {};
+        std::vector<pid_t> processIds = {};
+    };
+
+    detached_children &detached_reaper() {
+        static detached_children sChildren = {};
+        return sChildren;
+    }
+
+    void reap_children() {
+        detached_children &children = detached_reaper();
+        std::lock_guard<std::mutex> lock(children.mutex);
+        std::erase_if(children.processIds, [](pid_t processId) {
+            return ::waitpid(processId, nullptr, WNOHANG) != 0;
+        });
+    }
+
+    // The spawn file actions and attributes of start_detached, destroyed on every return path once initialised,
+    // so each configuring call can be checked and return early.
+    class detached_file_actions {
+        private:
+            posix_spawn_file_actions_t mActions = {};
+            bool mInitialised = false;
+
+        public:
+            detached_file_actions() = default;
+
+            ~detached_file_actions() {
+                if (mInitialised) {
+                    posix_spawn_file_actions_destroy(&mActions);
+                }
+            }
+
+            detached_file_actions(const detached_file_actions &) = delete;
+            detached_file_actions &operator=(const detached_file_actions &) = delete;
+
+        public:
+            [[nodiscard]] int initialise() noexcept {
+                const int code = posix_spawn_file_actions_init(&mActions);
+                mInitialised = code == 0;
+                return code;
+            }
+
+            [[nodiscard]] posix_spawn_file_actions_t *get() noexcept {
+                return &mActions;
+            }
+    };
+
+    class detached_attributes {
+        private:
+            posix_spawnattr_t mAttributes = {};
+            bool mInitialised = false;
+
+        public:
+            detached_attributes() = default;
+
+            ~detached_attributes() {
+                if (mInitialised) {
+                    posix_spawnattr_destroy(&mAttributes);
+                }
+            }
+
+            detached_attributes(const detached_attributes &) = delete;
+            detached_attributes &operator=(const detached_attributes &) = delete;
+
+        public:
+            [[nodiscard]] int initialise() noexcept {
+                const int code = posix_spawnattr_init(&mAttributes);
+                mInitialised = code == 0;
+                return code;
+            }
+
+            [[nodiscard]] posix_spawnattr_t *get() noexcept {
+                return &mAttributes;
+            }
+    };
 }
 
 
@@ -655,6 +737,115 @@ result<process> process::start(const process_desc &desc) {
     process started = {};
     started.mState = std::make_unique<state>(std::move(launched));
     return started;
+}
+
+result<conjure::u32> process::start_detached(const process_detached_desc &desc) {
+    reap_children();
+
+    const process_desc fullDesc = {
+      .executable = desc.executable,
+      .arguments = desc.arguments,
+      .workingDirectory = desc.workingDirectory,
+      .environment = desc.environment,
+      .captureStdout = false,
+      .captureStderr = false,
+    };
+    CONJURE_TRY(detail::validate_process_desc(fullDesc));
+
+    std::string workingDirectory = {};
+    if (!fullDesc.workingDirectory.empty()) {
+        std::error_code ignored = {};
+        workingDirectory = std::filesystem::absolute(fullDesc.workingDirectory, ignored).string();
+    }
+
+    // Every standard stream is the null device. The descriptors above them are closed where closefrom exists
+    // (and on macOS by POSIX_SPAWN_CLOEXEC_DEFAULT below); elsewhere only close-on-exec ones stay out.
+    detached_file_actions fileActions = {};
+    int actionsError = fileActions.initialise();
+    if (actionsError == 0) {
+        actionsError = posix_spawn_file_actions_addopen(fileActions.get(), STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    }
+    if (actionsError == 0) {
+        actionsError = posix_spawn_file_actions_addopen(fileActions.get(), STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    }
+    if (actionsError == 0) {
+        actionsError = posix_spawn_file_actions_addopen(fileActions.get(), STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    }
+#if CONJURE_SPAWN_CLOSEFROM_AVAILABLE
+    if (actionsError == 0) {
+        actionsError = posix_spawn_file_actions_addclosefrom_np(fileActions.get(), STDERR_FILENO + 1);
+    }
+#endif
+    if (actionsError == 0 && !workingDirectory.empty()) {
+        actionsError = posix_spawn_file_actions_addchdir_np(fileActions.get(), workingDirectory.c_str());
+    }
+    if (actionsError != 0) {
+        return errno_error(actionsError, "cannot configure the spawn file actions");
+    }
+
+    // Its own session, so a signal for this process's terminal or process group does not reach the child; an
+    // empty signal mask and default dispositions, as start() gives its children.
+    detached_attributes attributes = {};
+    int attributesError = attributes.initialise();
+    short spawnFlags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+#ifdef POSIX_SPAWN_SETSID
+    spawnFlags = static_cast<short>(spawnFlags | POSIX_SPAWN_SETSID);
+#endif
+#if CONJURE_PLATFORM_MACOS
+    spawnFlags = static_cast<short>(spawnFlags | POSIX_SPAWN_CLOEXEC_DEFAULT);
+#endif
+    if (attributesError == 0) {
+        attributesError = posix_spawnattr_setflags(attributes.get(), spawnFlags);
+    }
+
+    sigset_t emptySet = {};
+    sigemptyset(&emptySet);
+    if (attributesError == 0) {
+        attributesError = posix_spawnattr_setsigmask(attributes.get(), &emptySet);
+    }
+
+    sigset_t defaultSet = {};
+    sigfillset(&defaultSet);
+    sigdelset(&defaultSet, SIGKILL);
+    sigdelset(&defaultSet, SIGSTOP);
+    if (attributesError == 0) {
+        attributesError = posix_spawnattr_setsigdefault(attributes.get(), &defaultSet);
+    }
+    if (attributesError != 0) {
+        return errno_error(attributesError, "cannot configure the spawn attributes");
+    }
+
+    const std::string file = spawn_file(fullDesc);
+    std::vector<std::string> argumentStrings = build_arguments(fullDesc);
+    std::vector<char *> argv = pointer_array(argumentStrings);
+    std::vector<std::string> environmentStrings = {};
+    char **envp = current_environment();
+    std::vector<char *> environmentPointers = {};
+    if (!fullDesc.environment.empty()) {
+        environmentStrings = build_environment(fullDesc.environment);
+        environmentPointers = pointer_array(environmentStrings);
+        envp = environmentPointers.data();
+    }
+
+    pid_t processId = -1;
+    const int spawnError =
+      ::posix_spawnp(&processId, file.c_str(), fileActions.get(), attributes.get(), argv.data(), envp);
+    if (spawnError != 0) {
+        return make_error(
+          detail::error_code_from_errno(spawnError),
+          "cannot start '{}': {}",
+          fullDesc.executable,
+          detail::errno_message(spawnError)
+        );
+    }
+
+    {
+        detached_children &children = detached_reaper();
+        std::lock_guard<std::mutex> lock(children.mutex);
+        children.processIds.push_back(processId);
+    }
+
+    return static_cast<conjure::u32>(processId);
 }
 
 bool process::is_running() const noexcept {
