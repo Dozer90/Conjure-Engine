@@ -301,6 +301,20 @@ class FakePointer:
         self.capture.left += 1
 
 
+def pages(*outcomes):
+    """A stand-in for shots.process, page by page: the pictures the page stores (a list, which joins the run's review
+    list as store adds them) or what it raises."""
+    remaining = iter(outcomes)
+
+    def process(page, editor, tools, capture, root, review):
+        outcome = next(remaining)
+        if not isinstance(outcome, list):
+            raise outcome
+        review.extend(outcome)
+        return f"{len(outcome)} picture(s): {len(outcome)} new", [], []
+    return process
+
+
 class Tree:
     """A temporary repository root with docs/api, and the stand-in editor, cjxl and djxl."""
 
@@ -998,11 +1012,58 @@ class RunTests(TestCase):
         self.assertEqual(problems, [])
         environment.setdefault("USERNAME", "tester")
         environment.setdefault("USERPROFILE", "C:\\Users\\tester")
+        review = []
         with EnvironmentPatch(FAKE_EDITOR_RECORD=str(self.tree.record), **environment):
-            summary, problems, review, self.notes = shots.process(
-              page, self.tree.editor, self.tree.tools, capture or FakeCapture(), self.root
+            summary, problems, self.notes = shots.process(
+              page, self.tree.editor, self.tree.tools, capture or FakeCapture(), self.root, review
             )
         return summary, problems, review
+
+    def take_interrupted(self, **patches) -> str:
+        """Takes the page through take_pages, with 'patches' on shots (one ending the run by KeyboardInterrupt), and
+        returns what it printed."""
+        load = shots.load_page
+        patches.setdefault("load_page", lambda source: load(source, self.tree.api, self.tree.root))
+        with contextlib.ExitStack() as stack:
+            for name, value in patches.items():
+                stack.enter_context(unittest.mock.patch.object(shots, name, value))
+            output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stack.enter_context(EnvironmentPatch(FAKE_EDITOR_RECORD=str(self.tree.record), USERNAME="tester",
+                                                 USERPROFILE="C:\\Users\\tester"))
+            with self.assertRaises(KeyboardInterrupt):
+                shots.take_pages([self.source], False, self.tree.editor, self.tree.tools, FakeCapture(), self.root)
+        return output.getvalue()
+
+    def test_ctrl_c_while_the_pictures_are_copied_lists_those_already_in_place(self) -> None:
+        copyfile = shutil.copyfile
+        calls = []
+
+        def interrupting_second(source, target, *rest, **named):
+            calls.append(target)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return copyfile(source, target, *rest, **named)
+
+        with unittest.mock.patch.object(shots.shutil, "copyfile", interrupting_second):
+            output = self.take_interrupted()
+        self.assertEqual(len(calls), 2)
+        self.assertIn(f"New or changed, to review:\n  {self.images / 'main-window.jxl'}\n", output)
+        self.assertNotIn("inspector", output)
+
+    def test_ctrl_c_after_the_pictures_are_stored_still_lists_them(self) -> None:
+        clear_root = shots.clear_root
+        cleared = []
+
+        def interrupting_after_the_page(root, keep=False):
+            if not keep:  # the clearing after the page (fresh_root's, before it, keeps the root)
+                cleared.append(root)
+                raise KeyboardInterrupt
+            return clear_root(root, keep)
+
+        output = self.take_interrupted(clear_root=interrupting_after_the_page)
+        self.assertEqual(cleared, [self.root])
+        self.assertIn(f"New or changed, to review:\n  {self.images / 'main-window.jxl'}\n"
+                      f"  {self.images / 'inspector.jxl'}\n", output)
 
     def picture(self, shot_id: str) -> docs_window.Picture:
         return docs_window.read_pnm(self.images / f"{shot_id}.jxl")
@@ -1300,7 +1361,7 @@ class RunTests(TestCase):
         with EnvironmentPatch(FAKE_EDITOR_RECORD=str(self.tree.record), USERNAME="tester",
                               USERPROFILE="C:\\Users\\tester"):
             with self.assertRaisesRegex(docs_window.Interrupted, "the pointer was moved"):
-                shots.process(page, self.tree.editor, self.tree.tools, capture, self.root)
+                shots.process(page, self.tree.editor, self.tree.tools, capture, self.root, [])
         self.assertEqual(capture.posted[-1], ("let go", "left"))
         self.assertEqual((capture.parked, capture.left), (1, 1))
         self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
@@ -1318,7 +1379,7 @@ class RunTests(TestCase):
                 with EnvironmentPatch(FAKE_EDITOR_RECORD=str(self.tree.record), USERNAME="tester",
                                       USERPROFILE="C:\\Users\\tester"), \
                         self.assertRaisesRegex(docs_window.Interrupted, "another window came to the front"):
-                    shots.process(page, self.tree.editor, self.tree.tools, capture, self.root)
+                    shots.process(page, self.tree.editor, self.tree.tools, capture, self.root, [])
                 self.assertEqual(len(capture.cursors), captured)
                 self.assertEqual(capture.posted, [])
                 self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
@@ -1614,8 +1675,7 @@ class MainTests(TestCase):
                      "--run-root", str(pathlib.Path(self.folder.name) / "ConjureDocs")]
         with unittest.mock.patch.object(shots, "find_pages", return_value=[first, second, third]), \
                 unittest.mock.patch.object(shots, "load_page", side_effect=load_from_tree), \
-                unittest.mock.patch.object(shots, "process", side_effect=[("1 picture(s): 1 new", [], [written], []),
-                                                                          stopped]) as process, \
+                unittest.mock.patch.object(shots, "process", side_effect=pages([written], stopped)) as process, \
                 contextlib.redirect_stdout(io.StringIO()) as output, \
                 EnvironmentPatch(USERNAME="tester", USERPROFILE="C:\\Users\\tester"):
             self.assertEqual(shots.main(arguments, FakeCapture()), 1)
@@ -1633,8 +1693,7 @@ class MainTests(TestCase):
         load = shots.load_page
         with unittest.mock.patch.object(shots, "load_page",
                                         side_effect=lambda source: load(source, tree.api, tree.root)), \
-                unittest.mock.patch.object(shots, "process", side_effect=[("1 picture(s): 1 new", [], [written], []),
-                                                                          KeyboardInterrupt]), \
+                unittest.mock.patch.object(shots, "process", side_effect=pages([written], KeyboardInterrupt)), \
                 contextlib.redirect_stdout(io.StringIO()) as output, \
                 self.assertRaises(KeyboardInterrupt):
             shots.take_pages([first, second], False, pathlib.Path("editor"), None, FakeCapture(),

@@ -48,11 +48,14 @@ TOOL_TIMEOUT_SECONDS = 120
 
 LOG = logging.getLogger("mkdocs.hooks.docs_pictures")
 
-# A <picture> or </picture> tag, or an <img> whose src names a .jxl file (no query or fragment), as Python-Markdown
-# writes it from ![alt](path.jxl).
+# A <picture> or </picture> tag, or an <img> whose src names a .jxl file, as Python-Markdown writes it from
+# ![alt](path.jxl): in double or single quotes (the other may be part of the path, as in owner's.jxl), the path perhaps
+# followed by a query or a fragment ('suffix'), such as Material's #only-dark and #only-light, which show a picture in
+# one colour scheme alone.
 PICTURE_OR_IMAGE = re.compile(
     r'(?P<picture><(?P<closing>/?)picture\b)'
-    r'|<(?P<tag>img)\b(?P<before>[^>]*?)\ssrc="(?P<src>[^"?#]+\.jxl)"(?P<after>[^>]*)>',
+    r'|<(?P<tag>img)\b(?P<before>[^>]*?)\ssrc=(?P<quote>["\'])(?P<src>(?:(?!(?P=quote))[^?#])+\.jxl)'
+    r'(?P<suffix>[?#](?:(?!(?P=quote))[^>])*)?(?P=quote)(?P<after>[^>]*)>',
     re.IGNORECASE)
 
 # The state of the build in progress: djxl, or None when the PNG copies are left out, and the .jxl pictures the pages
@@ -90,8 +93,10 @@ def missing_copies(environment: dict[str, str], count: int) -> str | None:
 
 
 def shown_pictures(html: str) -> list[str]:
-    """The src of every .jxl picture a page's HTML shows (every such <img>, inside a <picture> or not)."""
-    return [match.group("src") for match in PICTURE_OR_IMAGE.finditer(html) if match.group("src")]
+    """The src of every .jxl picture a page's HTML shows, with its query or fragment (every such <img>, inside a
+    <picture> or not)."""
+    return [match.group("src") + (match.group("suffix") or "") for match in PICTURE_OR_IMAGE.finditer(html)
+            if match.group("src")]
 
 
 def resolve_tool(environment: dict[str, str]) -> pathlib.Path | None:
@@ -131,7 +136,8 @@ def png_copy(path: str) -> str:
 def offer_png_copies(html: str) -> str:
     """Wraps every <img> of a .jxl picture in a <picture> that offers the .jxl first and its PNG copy as the image.
 
-    An <img> already inside a <picture> is left as its author wrote it.
+    A query or fragment after the path stays on both, and both take the quotes the src had. An <img> already inside a
+    <picture> is left as its author wrote it.
     """
     pieces = []
     depth = 0
@@ -142,10 +148,11 @@ def offer_png_copies(html: str) -> str:
             continue
         if depth > 0:
             continue
-        source = match.group("src")
-        image = f'<{match.group("tag")}{match.group("before")} src="{png_copy(source)}"{match.group("after")}>'
+        source, suffix, quote = match.group("src"), match.group("suffix") or "", match.group("quote")
+        image = (f'<{match.group("tag")}{match.group("before")} src={quote}{png_copy(source)}{suffix}{quote}'
+                 f'{match.group("after")}>')
         pieces.append(html[copied:match.start()])
-        pieces.append(f'<picture><source srcset="{source}" type="image/jxl">{image}</picture>')
+        pieces.append(f'<picture><source srcset={quote}{source}{suffix}{quote} type="image/jxl">{image}</picture>')
         copied = match.end()
     pieces.append(html[copied:])
     return "".join(pieces)

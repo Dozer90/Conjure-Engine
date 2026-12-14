@@ -676,51 +676,39 @@ class FakeDesktop32:
         return 1
 
 
-class FileTime:
-    def __init__(self):
-        self.dwLowDateTime = self.dwHighDateTime = 0
-
-
 class FakeKernel32:
-    """kernel32 as WindowsDesk uses it to tell whether the run that wrote a marker still runs. 'processes' maps a
-    process id to its creation time and exit code (259 while it runs); this process, handle -1, was created at
-    OWN_CREATED. OpenProcess fails for any other id: access denied (5) for those in 'denied', 87 for the rest."""
+    """kernel32 as WindowsDesk uses it for the run lock, a named mutex: 'wait' is what WaitForSingleObject answers (0:
+    taken; 0x80: taken, its last holder having ended without letting go; 0x102: another run holds it), and 'no_mutex'
+    makes CreateMutexW fail. 'lock_calls' records the lock's calls in order."""
 
-    OWN_CREATED = (7 << 32) | 5
+    MUTEX = 61
 
     def __init__(self, user32: FakeDesktop32):
         self.user32 = user32
-        self.processes = {}
-        self.denied = set()
-        self.no_times = set()  # the processes whose creation time Windows will not give
-        self.closed = []
+        self.wait = 0
+        self.no_mutex = False
+        self.lock_calls = []
 
     def GetCurrentThreadId(self):  # noqa: N802 (Windows' names, here and below)
         return 9
 
-    def GetCurrentProcess(self):  # noqa: N802
-        return -1
-
-    def OpenProcess(self, access, inherit, process_id):  # noqa: N802
-        assert (access, inherit) == (0x1000, False)
-        if process_id in self.processes:
-            return 10000 + process_id
-        self.user32.last_error = 5 if process_id in self.denied else 87
-        return 0
-
-    def GetExitCodeProcess(self, handle, code):  # noqa: N802
-        code.value = self.processes[handle - 10000][1]
-        return 1
-
-    def GetProcessTimes(self, handle, created, exited, kernel, user):  # noqa: N802
-        if handle in self.no_times:
+    def CreateMutexW(self, attributes, owned, name):  # noqa: N802
+        self.lock_calls.append(("create", attributes, owned, name))
+        if self.no_mutex:
+            self.user32.last_error = 5
             return 0
-        value = self.OWN_CREATED if handle == -1 else self.processes[handle - 10000][0]
-        created.dwHighDateTime, created.dwLowDateTime = value >> 32, value & 0xFFFFFFFF
+        return self.MUTEX
+
+    def WaitForSingleObject(self, handle, milliseconds):  # noqa: N802
+        self.lock_calls.append(("wait", handle, milliseconds))
+        return self.wait
+
+    def ReleaseMutex(self, handle):  # noqa: N802
+        self.lock_calls.append(("release", handle))
         return 1
 
     def CloseHandle(self, handle):  # noqa: N802
-        self.closed.append(handle)
+        self.lock_calls.append(("close", handle))
         return 1
 
 
@@ -733,7 +721,7 @@ def desktop_api(**options):
         gdi32=types.SimpleNamespace(DeleteObject=deleted.append, deleted=deleted),
         ctypes=types.SimpleNamespace(byref=lambda value: value, sizeof=lambda value: 40,
                                      get_last_error=lambda: user32.last_error),
-        wintypes=types.SimpleNamespace(POINT=Point, RECT=Rect, DWORD=Dword, FILETIME=FileTime), INPUT=FakeInput,
+        wintypes=types.SimpleNamespace(POINT=Point, RECT=Rect, DWORD=Dword), INPUT=FakeInput,
         LASTINPUTINFO=lambda: types.SimpleNamespace(cbSize=0, dwTime=0),
         CURSORINFO=lambda: types.SimpleNamespace(cbSize=0, flags=0, hCursor=None, ptScreenPos=Point()),
         ICONINFO=lambda: types.SimpleNamespace(xHotspot=0, yHotspot=0, hbmMask=None, hbmColor=None))
@@ -746,15 +734,17 @@ class DesktopTests(unittest.TestCase):
     def desk_of(self, api) -> docs_window.WindowsDesk:
         return docs_window.WindowsDesk(api, api.user32.watch, self.marker)
 
-    def write_record(self, buttons: list, process: int = 4242, created: int | None = 77,
-                     last_input: int | None = 1000) -> str:
+    def write_record(self, buttons: list, last_input: int | None = 1000) -> str:
         """A marker as a run of this tool wrote it; its text."""
-        text = json.dumps({"process": process, "created": created, "input": last_input, "buttons": buttons})
+        text = json.dumps({"input": last_input, "buttons": buttons})
         self.marker.write_text(text, encoding="utf-8")
         return text
 
-    def own_record(self, buttons: list, last_input: int) -> dict:
-        return {"process": os.getpid(), "created": FakeKernel32.OWN_CREATED, "input": last_input, "buttons": buttons}
+    def own_record(self, buttons: list, last_input: int | None) -> dict:
+        return {"input": last_input, "buttons": buttons}
+
+    LOCK_TAKEN = [("create", None, False, docs_window.RUN_LOCK_NAME), ("wait", FakeKernel32.MUTEX, 0)]
+    LOCK_LET_GO = [("release", FakeKernel32.MUTEX), ("close", FakeKernel32.MUTEX)]
 
     def test_every_pixel_of_a_screen_has_a_normalised_coordinate_that_maps_back_to_it(self) -> None:
         for origin, size in ((0, 1080), (0, 1920), (-1920, 3840), (-2560, 7680), (0, 65536)):
@@ -914,10 +904,11 @@ class DesktopTests(unittest.TestCase):
     def test_buttons_a_killed_run_left_down_are_released_when_a_run_begins(self) -> None:
         api = desktop_api(blind=True)  # a release goes whatever the watch sees
         api.user32.down = {0x01, 0x02}
-        self.write_record(["left", "right", "middle"])  # process 4242 is gone; middle is no longer down
+        self.write_record(["left", "right", "middle"])  # middle is no longer down
         self.assertEqual(self.desk_of(api).release_stale(), ["left", "right"])
         self.assertEqual([call[5] for call in api.user32.calls], [0x0004, 0x0010])
-        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")), self.own_record([], 1002))  # claimed
+        # Claimed, with no time yet: the releases are the run's input, but no watched input of it vouches.
+        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")), self.own_record([], None))
 
     def test_input_after_a_killed_run_s_marker_leaves_its_buttons_to_someone(self) -> None:
         for name, options in (("input came after it", {"last_input": 999}),
@@ -933,7 +924,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(self.marker.read_text(encoding="utf-8"), written)
                 api.user32.down = set()  # once the user lets go, the run starts
                 self.assertEqual(self.desk_of(api).release_stale(), [])
-                self.assertEqual(self.desk_of(api).record()["process"], os.getpid())
+                self.assertEqual(self.desk_of(api).record(), self.own_record([], None))
 
     def test_a_marker_vouches_for_nothing_when_windows_gives_no_last_input(self) -> None:
         api = desktop_api()
@@ -944,74 +935,120 @@ class DesktopTests(unittest.TestCase):
             self.desk_of(api).release_stale()
         self.assertEqual(api.user32.calls, [])
         api.user32.down = set()
-        self.desk_of(api).release_stale()
+        desk = self.desk_of(api)
+        desk.release_stale()
         self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")), self.own_record([], None))
+        desk.mark_press("left")  # the run's own press, seen by the watch, still has no time to vouch with
+        desk.confirm(desk.press("left", (300, 40)))
+        self.assertEqual((desk.own_input, desk.record()), (None, self.own_record(["left"], None)))
 
-    def test_a_marker_of_a_run_still_running_stops_the_run_before_it_starts(self) -> None:
-        for name, setup in (("it runs", lambda kernel32: kernel32.processes.update({4242: (77, 259)})),
-                            ("Windows will not show it", lambda kernel32: kernel32.denied.add(4242))):
+    def test_a_run_holds_the_run_lock_from_its_start_to_its_end(self) -> None:
+        for name, wait in (("free", 0), ("left by a run that ended holding it", 0x80)):
+            with self.subTest(name):
+                api = desktop_api(blind=True)
+                api.kernel32.wait = wait
+                api.user32.down = {0x01}
+                self.write_record(["left"])
+                desk = self.desk_of(api)
+                self.assertEqual(desk.release_stale(), ["left"])
+                self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN)
+                self.assertEqual(desk.run_lock, FakeKernel32.MUTEX)
+                desk.give_up_run()
+                self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN + self.LOCK_LET_GO)
+                self.assertFalse(self.marker.exists())
+                desk.give_up_run()  # once only
+                self.assertEqual(len(api.kernel32.lock_calls), 4)
+
+    def test_a_run_lock_another_run_holds_stops_the_run_before_it_starts(self) -> None:
+        for name, setup, message in (
+                ("another run holds it", lambda kernel32: setattr(kernel32, "wait", 0x102),
+                 "another run of this tool holds the run lock .*, so the run did not start"),
+                ("the wait fails", lambda kernel32: setattr(kernel32, "wait", 0xFFFFFFFF),
+                 r"cannot be taken \(wait result 0xffffffff"),
+                ("Windows will not make it", lambda kernel32: setattr(kernel32, "no_mutex", True),
+                 r"cannot be made \(Windows error 5\)")):
             for down in (set(), {0x01}):
                 with self.subTest(name, down=down):
                     api = desktop_api()
                     setup(api.kernel32)
                     api.user32.down = down
                     written = self.write_record(["left"])
-                    with self.assertRaisesRegex(docs_window.CaptureError, r"another run of this tool \(process 4242\) "
-                                                "still runs and holds the marker .*, so the run did not start"):
-                        self.desk_of(api).release_stale()
+                    desk = self.desk_of(api)
+                    with self.assertRaisesRegex(docs_window.CaptureError, message):
+                        desk.release_stale()
                     self.assertEqual(api.user32.calls, [])
                     self.assertEqual(self.marker.read_text(encoding="utf-8"), written)
-                    self.assertEqual(api.kernel32.closed, [14242] if api.kernel32.processes else [])
+                    self.assertIsNone(desk.run_lock)
+                    made = [] if api.kernel32.no_mutex else [("close", FakeKernel32.MUTEX)]
+                    self.assertEqual(api.kernel32.lock_calls[2:], made)  # closed, never released: it was not held
+                    desk.give_up_run()  # the run's end touches neither the marker nor a lock it does not hold
+                    self.assertEqual(self.marker.read_text(encoding="utf-8"), written)
+                    self.assertEqual(api.kernel32.lock_calls[2:], made)
 
-    def test_a_run_whose_creation_time_is_unknown_counts_as_running(self) -> None:
-        for name, setup, created in (("the marker has none", lambda kernel32: None, None),
-                                     ("Windows will not give it", lambda kernel32: kernel32.no_times.add(14242), 77)):
-            with self.subTest(name):
-                api = desktop_api()
-                api.kernel32.processes = {4242: (78, 259)}  # an id reused would not hold the run back...
-                setup(api.kernel32)
-                self.write_record([], created=created)
-                with self.assertRaisesRegex(docs_window.CaptureError, "another run of this tool"):  # ...an unknown time
-                    self.desk_of(api).release_stale()
-
-    def test_a_marker_records_no_creation_time_windows_will_not_give(self) -> None:
-        api = desktop_api()
-        api.kernel32.no_times.add(-1)
-        self.desk_of(api).release_stale()
-        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")),
-                         {**self.own_record([], 1000), "created": None})
-
-    def test_a_marker_whose_run_is_gone_holds_no_run_back(self) -> None:
-        for name, processes in (("no process has its id", {}), ("its id was given to another process",
-                                                                 {4242: (78, 259)}),
-                                ("it exited", {4242: (77, 0)}), ("this very process", {os.getpid(): (77, 259)})):
-            with self.subTest(name):
-                api = desktop_api()
-                api.kernel32.processes = processes
-                api.user32.down = {0x01}
-                process = os.getpid() if os.getpid() in processes else 4242
-                self.write_record(["left"], process=process)
-                self.assertEqual(self.desk_of(api).release_stale(), ["left"])
-                self.assertEqual([call[5] for call in api.user32.calls], [0x0004])
-
-    def test_only_a_marker_this_tool_wrote_is_read(self) -> None:
-        good = {"process": 1, "created": 2, "input": 3, "buttons": ["left"]}
-        cases = (("an older list", ["left"]), ("another key", {**good, "extra": 1}),
-                 ("a missing key", {key: value for key, value in good.items() if key != "input"}),
-                 ("a true process", {**good, "process": True}), ("a text time", {**good, "input": "3"}),
+    def test_a_marker_that_cannot_be_read_stops_the_run_and_lets_go_of_the_lock(self) -> None:
+        good = {"input": 3, "buttons": ["left"]}
+        cases = (("an older marker", {"process": 1, "created": 2, **good}), ("an older list", ["left"]),
+                 ("another key", {**good, "extra": 1}), ("a missing key", {"buttons": ["left"]}),
+                 ("a true time", {**good, "input": True}), ("a text time", {**good, "input": "3"}),
                  ("an unknown button", {**good, "buttons": ["thumb"]}),
+                 ("a button as a number", {**good, "buttons": [1]}),
                  ("buttons as text", {**good, "buttons": "left"}),
                  ("buttons as a map", {**good, "buttons": {"left": True}}))
-        desk = self.desk_of(desktop_api())
-        for name, record in cases:
-            with self.subTest(name):
-                self.marker.write_text(json.dumps(record), encoding="utf-8")
-                self.assertIsNone(desk.record())
-                self.assertEqual(desk.marked(), set())
+        texts = [(name, json.dumps(record).encode()) for name, record in cases]
+        texts += [("half a marker", b'{"input": 3, "butt'), ("not text", b"\xff\xfe\x00")]
+        for name, data in texts:
+            for down in (set(), {0x01}):
+                with self.subTest(name, down=down):
+                    api = desktop_api()
+                    api.user32.down = down
+                    self.marker.write_bytes(data)
+                    desk = self.desk_of(api)
+                    with self.assertRaises(ValueError):
+                        desk.record()
+                    with self.assertRaisesRegex(docs_window.CaptureError, "the held-button marker .* cannot be read "
+                                                r"\(.*\): it may name a button a run left down, so the run did not "
+                                                "start; once no mouse button is held, delete it"):
+                        desk.release_stale()
+                    self.assertEqual(api.user32.calls, [])
+                    self.assertEqual(self.marker.read_bytes(), data)
+                    self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN + self.LOCK_LET_GO)
         self.marker.write_text(json.dumps({**good, "input": None}), encoding="utf-8")
-        self.assertEqual(desk.record(), {**good, "input": None})
+        self.assertEqual(self.desk_of(desktop_api()).record(), {**good, "input": None})
         self.marker.write_text(json.dumps(good), encoding="utf-8")
-        self.assertEqual(desk.marked(), {"left"})
+        self.assertEqual(self.desk_of(desktop_api()).marked(), {"left"})
+        self.marker.unlink()
+        self.assertIsNone(self.desk_of(desktop_api()).record())
+
+    def test_a_marker_that_cannot_be_opened_counts_as_unreadable(self) -> None:
+        self.marker.mkdir()  # reading a folder fails with an OSError other than "not found"
+        api = desktop_api()
+        with self.assertRaisesRegex(docs_window.CaptureError, "cannot be read"):
+            self.desk_of(api).release_stale()
+        self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN + self.LOCK_LET_GO)
+
+    def test_the_marker_is_replaced_whole(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        desk.release_stale()
+        partial = self.marker.with_name(f"{self.marker.name}.part")
+        desk.mark_press("left")
+        self.assertEqual(desk.record(), self.own_record(["left"], None))
+        self.assertFalse(partial.exists())
+        written = self.marker.read_text(encoding="utf-8")
+        replace = os.replace
+        seen = []
+
+        def refusing(source, target):
+            seen.append((pathlib.Path(source).read_text(encoding="utf-8"), pathlib.Path(target)))
+            raise PermissionError("the marker is open elsewhere")
+
+        with unittest.mock.patch.object(docs_window.os, "replace", refusing), \
+                self.assertRaisesRegex(docs_window.CaptureError, "cannot be written: the marker is open elsewhere"):
+            desk.mark_press("right")
+        self.assertEqual(seen, [(json.dumps(self.own_record(["left", "right"], None)), self.marker)])
+        self.assertEqual(self.marker.read_text(encoding="utf-8"), written)  # the old marker, whole
+        self.assertFalse(partial.exists())
+        self.assertIs(os.replace, replace)
 
     def test_a_marker_that_cannot_be_claimed_stops_the_run_before_it_starts(self) -> None:
         api = desktop_api()
@@ -1019,32 +1056,70 @@ class DesktopTests(unittest.TestCase):
         with self.assertRaisesRegex(docs_window.CaptureError, "the held-button marker .* cannot be written"):
             desk.release_stale()
         self.assertEqual(api.user32.calls, [])
+        self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN + self.LOCK_LET_GO)
+        self.assertIsNone(desk.run_lock)
 
     def test_the_marker_names_the_run_its_buttons_and_the_last_input_after_the_run_s_own(self) -> None:
         api = desktop_api()
         desk = self.desk_of(api)
         desk.mark_press("left")
-        self.assertEqual(desk.record(), self.own_record(["left"], 1000))
+        self.assertEqual(desk.record(), self.own_record(["left"], None))  # no input of the run's yet
         desk.confirm(desk.press("left", (300, 40)))  # the move and the press: Windows' last input is now 1002
         self.assertEqual(desk.record(), self.own_record(["left"], 1002))
         desk.move((310, 40))  # a drag's move
         self.assertEqual(desk.record(), self.own_record(["left"], 1003))
-        desk.release("left")
-        self.assertEqual(desk.record(), self.own_record([], 1004))
+        desk.release("left")  # sent unconfirmed: the marker keeps the time of the run's last confirmed input
+        self.assertEqual(desk.record(), self.own_record([], 1003))
         desk.move((320, 40))  # nothing held: the marker stays as it was
-        self.assertEqual(desk.record(), self.own_record([], 1004))
-        self.assertEqual(api.user32.tick, 1005)
+        self.assertEqual(desk.record(), self.own_record([], 1003))
+        self.assertEqual((api.user32.tick, desk.own_input), (1005, 1005))
+        desk.mark_press("right")  # a later press's mark carries the last confirmed time, not one read now
+        api.user32.tick += 7
+        desk.mark_press("middle")
+        self.assertEqual(desk.record(), self.own_record(["middle", "right"], 1005))
+
+    def test_someone_s_input_between_the_mark_and_the_press_is_never_vouched_for(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        desk.move((300, 40))  # the run's own move: 1001, watched
+        api.user32.down = {0x01}
+        api.user32.tick += 1  # the owner presses the left button: 1002, which the watch sees as someone's
+        api.user32.watch.saw_mouse(0x0201, False, 0)
+        desk.mark_press("left")  # the run marks before its checks, which then stop it
+        self.assertEqual(desk.record(), self.own_record(["left"], 1001))
+        # Killed here, before its finally: the next run finds the owner's press after the marker's time.
+        later = desktop_api()
+        later.user32.tick, later.user32.down = 1002, {0x01}
+        written = self.marker.read_text(encoding="utf-8")
+        with self.assertRaisesRegex(docs_window.CaptureError, "input came after it"):
+            self.desk_of(later).release_stale()
+        self.assertEqual((later.user32.calls, self.marker.read_text(encoding="utf-8")), ([], written))
+
+    def test_the_run_s_input_after_someone_s_vouches_for_nothing(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        desk.move((300, 40))
+        self.assertEqual(desk.own_input, 1001)
+        api.user32.watch.saw_key(False, 0)  # someone's key; the run would stop at its next check
+        desk.mark("left", True)
+        seen = api.user32.watch.ours
+        desk.insert([desk.move_input((310, 40))])  # an input already on its way
+        desk.confirm(seen)
+        self.assertIsNone(desk.own_input)
+        self.assertEqual(desk.record(), self.own_record(["left"], None))
 
     def test_a_button_down_that_no_run_left_down_stops_the_run_before_it_starts(self) -> None:
-        named = json.dumps({"process": 4242, "created": 77, "input": 1000, "buttons": ["left"]})
-        for marked, down in (("", {0x01}), (named, {0x01, 0x04}), ("not json", {0x02}), ('{"left": 1}', {0x01})):
+        for marked, down in ((None, {0x01}), (["left"], {0x01, 0x04}), (["left"], {0x02}), ([], {0x01})):
             with self.subTest(marked=marked, down=down):
                 api = desktop_api()
                 api.user32.down = down
-                self.marker.write_text(marked, encoding="utf-8")
+                self.marker.unlink(missing_ok=True)
+                if marked is not None:
+                    self.write_record(marked)
                 with self.assertRaisesRegex(docs_window.CaptureError, "and no run left them down: someone holds"):
                     self.desk_of(api).release_stale()
                 self.assertEqual(api.user32.calls, [])
+                self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN + self.LOCK_LET_GO)
 
     def test_the_marker_names_a_button_from_before_its_press_until_its_release(self) -> None:
         api = desktop_api()
@@ -1191,8 +1266,7 @@ class CaptureTests(unittest.TestCase):
     def test_one_capture_serves_a_run_whose_pages_share_its_guard(self) -> None:
         api = desktop_api()
         api.user32.down = {0x02}  # the right button, left down by a killed run
-        self.marker.write_text(json.dumps({"process": 4242, "created": 77, "input": 1000, "buttons": ["right"]}),
-                               encoding="utf-8")
+        self.marker.write_text(json.dumps({"input": 1000, "buttons": ["right"]}), encoding="utf-8")
         capture = self.capture(api)
         self.assertEqual(capture.released, ["right"])
         first, second = capture.pointer(7), capture.pointer(8)
@@ -1209,21 +1283,28 @@ class CaptureTests(unittest.TestCase):
         capture.watch.alive = lambda: False  # the hooks' thread ended
         with self.assertRaisesRegex(docs_window.Interrupted, "^the input watch stopped, so the run would not see"):
             capture.check()
-        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8"))["process"], os.getpid())  # claimed
+        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")), {"input": None, "buttons": []})  # claimed
+        self.assertEqual(capture.desk.run_lock, FakeKernel32.MUTEX)
         capture.close()
         self.assertTrue(capture.watch.stopped)
         self.assertFalse(self.marker.exists())
+        self.assertEqual(api.kernel32.lock_calls[-2:], [("release", FakeKernel32.MUTEX), ("close", FakeKernel32.MUTEX)])
 
-    def test_close_keeps_a_marker_that_names_a_held_button_or_is_another_run_s(self) -> None:
-        capture = self.capture(desktop_api())
-        capture.desk.held_names = {"left"}  # a button still marked: a press whose release never came
+    def test_a_capture_that_cannot_start_holds_no_lock(self) -> None:
+        api = desktop_api()
+        api.user32.down = {0x01}  # someone holds the left button
+        with self.assertRaisesRegex(docs_window.CaptureError, "someone holds them"):
+            self.capture(api)
+        self.assertEqual(api.kernel32.lock_calls[-2:], [("release", FakeKernel32.MUTEX), ("close", FakeKernel32.MUTEX)])
+
+    def test_close_keeps_a_marker_that_names_a_held_button_and_still_lets_go_of_the_lock(self) -> None:
+        api = desktop_api()
+        capture = self.capture(api)
+        capture.desk.mark_press("left")  # a button still marked: a press whose release never came
         capture.close()
-        self.assertTrue(self.marker.exists())
-        capture = self.capture(desktop_api())
-        other = json.dumps({"process": 4242, "created": 77, "input": 1, "buttons": []})
-        self.marker.write_text(other, encoding="utf-8")
-        capture.close()
-        self.assertEqual(self.marker.read_text(encoding="utf-8"), other)
+        self.assertEqual(json.loads(self.marker.read_text(encoding="utf-8")), {"input": None, "buttons": ["left"]})
+        self.assertEqual(api.kernel32.lock_calls[-2:], [("release", FakeKernel32.MUTEX), ("close", FakeKernel32.MUTEX)])
+        self.assertIsNone(capture.desk.run_lock)
 
     def test_the_window_search_of_attach_checks_the_run_s_input(self) -> None:
         api = desktop_api()

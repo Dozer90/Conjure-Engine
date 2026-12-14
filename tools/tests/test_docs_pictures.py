@@ -77,14 +77,30 @@ class MarkupTests(unittest.TestCase):
             '<picture><source srcset="a/B.JXL" type="image/jxl"><IMG title="t" src="a/B.png" width="400"></picture>')
 
     def test_other_images_and_images_inside_a_picture_are_left_alone(self) -> None:
-        html = ('<img src="logo.png"><img src="x.jxl?v=2">'
-                '<picture><source srcset="a.avif"><img src="a.jxl"></picture>'
+        html = ('<img src="logo.png"><img src="x.jxl.png"><img src="x.jxlx">'
+                '<picture><source srcset="a.avif"><img src="a.jxl#only-dark"></picture>'
                 '<img alt="after" src="b.jxl">')
         self.assertEqual(
             pictures.offer_png_copies(html),
-            '<img src="logo.png"><img src="x.jxl?v=2">'
-            '<picture><source srcset="a.avif"><img src="a.jxl"></picture>'
+            '<img src="logo.png"><img src="x.jxl.png"><img src="x.jxlx">'
+            '<picture><source srcset="a.avif"><img src="a.jxl#only-dark"></picture>'
             '<picture><source srcset="b.jxl" type="image/jxl"><img alt="after" src="b.png"></picture>')
+
+    def test_a_query_or_fragment_stays_on_both_and_single_quotes_are_kept(self) -> None:
+        html = ('<img alt="dark" src="a.jxl#only-dark"><img alt="light" src="a.jxl#only-light" />'
+                "<img src='b.jxl?v=1'><img src='c.jxl'><img src=\"owner's.jxl#only-dark\"><img src='say \"hi\".jxl'>")
+        self.assertEqual(
+            pictures.offer_png_copies(html),
+            '<picture><source srcset="a.jxl#only-dark" type="image/jxl"><img alt="dark" src="a.png#only-dark">'
+            '</picture>'
+            '<picture><source srcset="a.jxl#only-light" type="image/jxl"><img alt="light" src="a.png#only-light" />'
+            '</picture>'
+            "<picture><source srcset='b.jxl?v=1' type=\"image/jxl\"><img src='b.png?v=1'></picture>"
+            "<picture><source srcset='c.jxl' type=\"image/jxl\"><img src='c.png'></picture>"
+            "<picture><source srcset=\"owner's.jxl#only-dark\" type=\"image/jxl\"><img src=\"owner's.png#only-dark\">"
+            "</picture>"
+            "<picture><source srcset='say \"hi\".jxl' type=\"image/jxl\"><img src='say \"hi\".png'></picture>")
+        self.assertEqual(pictures.offer_png_copies('<img src="a.jxl\'>'), '<img src="a.jxl\'>')  # quotes must pair
 
     def test_text_without_images_is_unchanged(self) -> None:
         html = "<p>pictures are <code>&lt;img src=\"x.jxl\"&gt;</code></p>"
@@ -217,8 +233,10 @@ class ToolTests(unittest.TestCase):
 
     def test_the_pictures_a_page_shows_are_its_jxl_images(self) -> None:
         html = ('<img alt="a" src="a.jxl"><img src="b.png"><picture><source srcset="c.jxl" type="image/jxl">'
-                '<IMG class="x" SRC="c.jxl" /></picture><img src="d.jxl?v=1">')
-        self.assertEqual(pictures.shown_pictures(html), ["a.jxl", "c.jxl"])
+                '<IMG class="x" SRC="c.jxl" /></picture><img src="d.jxl?v=1"><img src="e.jxl#only-dark">'
+                "<img src='f.jxl'><img src=\"owner's.jxl?v=2\">")
+        self.assertEqual(pictures.shown_pictures(html),
+                         ["a.jxl", "c.jxl", "d.jxl?v=1", "e.jxl#only-dark", "f.jxl", "owner's.jxl?v=2"])
 
     def test_only_a_check_only_build_in_ci_or_one_without_pictures_may_lack_copies(self) -> None:
         ci = {pictures.CHECK_VARIABLE: "1", pictures.CI_VARIABLE: "true"}

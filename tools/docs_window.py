@@ -53,11 +53,17 @@ WATCH_START_SECONDS = 5.0
 BUTTON_KEYS = {"left": 0x01, "right": 0x02, "middle": 0x04, "x1": 0x05, "x2": 0x06}
 # Fewer pixels than this between a window's top and its client area are a border, not a title bar.
 TITLE_BAR_PIXELS = 8
-# The marker of the run in progress: its process (id and creation time), the buttons it holds down, and when Windows
-# last took input (GetLastInputInfo) as the run last saw it: claimed when the run begins, a button named before its
-# press, the time renewed after each of the run's own inputs while it holds a button, and deleted when the run ends. A
-# run that finds the marker of another run still running does not start; that of a killed run vouches for the buttons
-# it names only when no input came since, and the next run then releases them, and only them.
+# One run at a time: a run holds this named mutex from its start to its end, and Windows lets go of it when the run
+# ends, however it ends (a killed run's is then "abandoned", which the next run takes as free). A run that finds it
+# held does not start.
+RUN_LOCK_NAME = "Local\\conjure-docs-screenshots"
+# The marker of the run in progress: the buttons it holds down, and when Windows last took input (GetLastInputInfo),
+# as of the run's own last input, which the watch saw with no one else's (None before the first, or once anyone else's
+# came): claimed under the run lock when the run begins, a button named before its press, the time renewed after each
+# of the run's own inputs while it holds a button, each write replacing the file whole, and deleted when the run ends.
+# A killed run's marker vouches for the buttons it names only when no input came since that time, and the next run
+# then releases them, and only them; a marker that cannot be read may name a button someone's run left down, so the
+# next run does not start.
 HELD_MARKER = pathlib.Path(tempfile.gettempdir()) / "conjure-docs-screenshots-held.json"
 WM_MOUSEMOVE = 0x0200
 # The keys a command file may press, by name, with their virtual-key codes. No modifiers: GLFW reads the state of Ctrl,
@@ -201,10 +207,11 @@ class WindowsCapture:
     """The capture of tools/docs_screenshots.py on Windows: the editor's window found by its process, placed at the top
     left of the primary monitor's work area with an exact client size, its client area captured, the real pointer
     moved on it, and text and keys posted to it. One serves a whole run: from its creation to close it watches the
-    mouse and keyboard (InputWatch), and it holds the run's Guard, which every page's Pointer shares. It first releases
-    a button that a run killed past its finally left down, as 'marker' names it ('released' names them), and claims the
-    marker for this run until close. CaptureError when the input watch cannot start, another run of this tool still
-    runs, or a button is down that no killed run vouches for."""
+    mouse and keyboard (InputWatch), and it holds the run's Guard, which every page's Pointer shares. It takes the run
+    lock, releases a button that a run killed past its finally left down, as 'marker' names it ('released' names them),
+    and claims the marker for this run, all until close, which the thread that made it calls (a mutex is its thread's).
+    CaptureError when the input watch cannot start, another run of this tool holds the lock, the marker cannot be read,
+    or a button is down that no killed run vouches for."""
 
     def __init__(self, marker: pathlib.Path = HELD_MARKER):
         api = win32()
@@ -219,9 +226,10 @@ class WindowsCapture:
         self.live: Pointer | None = None  # the pointer of the page in progress
 
     def close(self) -> None:
-        """Stops watching the mouse and keyboard, and gives up the marker unless it still names a held button."""
+        """Stops watching the mouse and keyboard, gives up the marker unless it still names a held button, and lets go
+        of the run lock."""
         self.watch.stop()
-        self.desk.give_up_marker()
+        self.desk.give_up_run()
 
     def check(self) -> None:
         """Interrupted once anyone else used the mouse or keyboard, or the run was stopped: for the steps between
@@ -522,16 +530,20 @@ def absolute(coordinate: int, origin: int, size: int) -> int:
 class WindowsDesk:
     """The desktop as Pointer and Guard use it: the real pointer through SendInput, the input watch, the foreground,
     the window under a point and the buttons down. 'marker' is the run's marker (HELD_MARKER), 'held_names' the
-    buttons it names; 'lock' keeps a press or release and its sending together; 'stopped' says a console handler
-    stopped the run."""
+    buttons it names; 'lock' keeps a press or release and its sending together; 'run_lock' is the handle of the run lock
+    (RUN_LOCK_NAME) while the run holds it; 'stopped' says a console handler stopped the run."""
 
     def __init__(self, api, watch: InputLedger, marker: pathlib.Path = HELD_MARKER):
         self.api = api
         self.watch = watch
         self.marker = marker
         self.lock = threading.Lock()
+        self.run_lock = None
         self.stopped = False
         self.held_names: set[str] = set()
+        # GetLastInputInfo's time after the run's last input that the watch saw with no one else's (confirm): the
+        # only time the marker vouches with, so that it never vouches for someone's press. None until then.
+        self.own_input: int | None = None
 
     def interruption(self) -> str:
         """Why the run may not touch the desktop now; empty when it may."""
@@ -593,15 +605,52 @@ class WindowsDesk:
         return down
 
     def release_stale(self) -> list[str]:
-        """Releases the buttons down when a run begins that a killed run's marker names, when that run is gone and no
-        input came since it last wrote the marker; their names. Then claims the marker for this run. CaptureError,
-        sending nothing, when the run that wrote the marker still runs, a button is down that no such marker vouches
-        for (someone may hold it), or the marker cannot be claimed."""
-        record = self.record()
-        if record is not None and record["process"] != os.getpid() \
-                and self.running(record["process"], record["created"]):
-            raise CaptureError(f"another run of this tool (process {record['process']}) still runs and holds the "
-                               f"marker {self.marker}, so the run did not start")
+        """Takes the run lock, then releases the buttons down when a run begins that a killed run's marker names, when
+        no input came since it last wrote the marker; their names. Then claims the marker for this run. CaptureError,
+        sending nothing and holding no lock, when another run holds the lock, the marker cannot be read, a button is
+        down that no marker vouches for (someone may hold it), or the marker cannot be claimed."""
+        self.take_run_lock()
+        try:
+            return self.claim()
+        except BaseException:
+            self.release_run_lock()
+            raise
+
+    def take_run_lock(self) -> None:
+        """Takes the run lock; CaptureError when another run holds it or Windows will not make it."""
+        WAIT_OBJECT_0, WAIT_ABANDONED, WAIT_TIMEOUT = 0, 0x80, 0x102
+        kernel32 = self.api.kernel32
+        handle = kernel32.CreateMutexW(None, False, RUN_LOCK_NAME)
+        if not handle:
+            raise CaptureError(f"the run lock {RUN_LOCK_NAME} cannot be made (Windows error "
+                               f"{self.api.ctypes.get_last_error()}), so the run did not start")
+        result = kernel32.WaitForSingleObject(handle, 0)
+        if result in (WAIT_OBJECT_0, WAIT_ABANDONED):  # abandoned: the run that held it ended without letting go
+            self.run_lock = handle
+            return
+        error = self.api.ctypes.get_last_error()
+        kernel32.CloseHandle(handle)
+        if result == WAIT_TIMEOUT:
+            raise CaptureError(f"another run of this tool holds the run lock {RUN_LOCK_NAME}, so the run did not "
+                               "start")
+        raise CaptureError(f"the run lock {RUN_LOCK_NAME} cannot be taken (wait result {result:#x}, Windows error "
+                           f"{error}), so the run did not start")
+
+    def release_run_lock(self) -> None:
+        """Lets go of the run lock, if the run holds it."""
+        handle, self.run_lock = self.run_lock, None
+        if handle:
+            self.api.kernel32.ReleaseMutex(handle)
+            self.api.kernel32.CloseHandle(handle)
+
+    def claim(self) -> list[str]:
+        """release_stale's work under the run lock."""
+        try:
+            record = self.record()
+        except ValueError as error:
+            raise CaptureError(f"the held-button marker {self.marker} cannot be read ({error}): it may name a button "
+                               "a run left down, so the run did not start; once no mouse button is held, delete "
+                               "it") from error
         last = self.last_input()
         vouched = set(record["buttons"]) if record is not None and last is not None and record["input"] == last \
             else set()
@@ -621,36 +670,37 @@ class WindowsDesk:
             raise CaptureError(f"the held-button marker {self.marker} cannot be written: {error}") from error
         return stale
 
-    def give_up_marker(self) -> None:
-        """Deletes this run's marker at its end, unless it still names a button (a press no release followed): the
-        next run then finds it."""
-        if self.held_names:
-            return
-        with contextlib.suppress(OSError):
-            record = self.record()
-            if record is not None and record["process"] == os.getpid():
-                self.marker.unlink()
+    def give_up_run(self) -> None:
+        """At the run's end: deletes its marker, unless it still names a button (a press no release followed), which
+        the next run then finds; then lets go of the run lock."""
+        try:
+            if self.run_lock and not self.held_names:
+                with contextlib.suppress(OSError):
+                    self.marker.unlink(missing_ok=True)
+        finally:
+            self.release_run_lock()
 
     def record(self) -> dict | None:
-        """The marker as a run of this tool wrote it: the run's process id and creation time, the last input it saw
-        Windows take (each None when Windows did not say) and the buttons it held; None without a marker or with
-        another."""
+        """The marker as a run of this tool wrote it: the time of the last input of the run's own that it saw Windows
+        take (None when it had none) and the buttons it held; None without a marker. ValueError when the marker
+        cannot be read or is not one this tool writes."""
         try:
             record = json.loads(self.marker.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except FileNotFoundError:
             return None
-        if not isinstance(record, dict) or set(record) != {"process", "created", "input", "buttons"}:
-            return None
-        numbers = [record["process"]] + [record[key] for key in ("created", "input") if record[key] is not None]
-        if not all(type(number) is int for number in numbers):
-            return None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError(str(error)) from error
+        if not isinstance(record, dict) or set(record) != {"input", "buttons"}:
+            raise ValueError("not a marker of this tool")
+        if record["input"] is not None and type(record["input"]) is not int:
+            raise ValueError("its input time is not a number")
         buttons = record["buttons"]
-        if not isinstance(buttons, list) or not all(name in BUTTON_KEYS for name in buttons):
-            return None
+        if not isinstance(buttons, list) or not all(type(name) is str and name in BUTTON_KEYS for name in buttons):
+            raise ValueError("its buttons are not mouse buttons")
         return record
 
     def marked(self) -> set[str]:
-        """The buttons the marker names; none without a marker of this tool."""
+        """The buttons the marker names; none without a marker. ValueError as record."""
         record = self.record()
         return set(record["buttons"]) if record is not None else set()
 
@@ -660,10 +710,16 @@ class WindowsDesk:
         self.write_marker()
 
     def write_marker(self) -> None:
-        """Writes the run's marker: this process, the buttons it holds, and the last input Windows took."""
-        record = {"process": os.getpid(), "created": self.created(self.api.kernel32.GetCurrentProcess()),
-                  "input": self.last_input(), "buttons": sorted(self.held_names)}
-        self.marker.write_text(json.dumps(record), encoding="utf-8")
+        """Writes the run's marker, the buttons it holds and the time of its own last input, to a file beside it that
+        then replaces it whole: a run killed mid-write leaves the marker before it, never half of one."""
+        record = {"input": self.own_input, "buttons": sorted(self.held_names)}
+        partial = self.marker.with_name(f"{self.marker.name}.part")
+        try:
+            partial.write_text(json.dumps(record), encoding="utf-8")
+            os.replace(partial, self.marker)
+        finally:
+            with contextlib.suppress(OSError):
+                partial.unlink(missing_ok=True)
 
     def mark_press(self, button: str) -> None:
         """Names 'button' in the marker before its press: CaptureError when the marker cannot be written."""
@@ -686,34 +742,6 @@ class WindowsDesk:
         if not self.api.user32.GetLastInputInfo(self.api.ctypes.byref(info)):
             return None
         return info.dwTime
-
-    def created(self, handle) -> int | None:
-        """The creation time of the process 'handle' opens, as one number (a FILETIME); None when Windows does not
-        say."""
-        times = [self.api.wintypes.FILETIME() for _ in range(4)]
-        if not self.api.kernel32.GetProcessTimes(handle, *(self.api.ctypes.byref(entry) for entry in times)):
-            return None
-        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
-
-    def running(self, process_id: int, created: int | None) -> bool:
-        """Whether the process that wrote a marker, 'process_id' created at 'created' (None: unknown), still runs. A
-        process Windows will not let this one look at, or whose creation time is unknown, counts as running, so the
-        run does not start: the safe side."""
-        PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE, ERROR_INVALID_PARAMETER = 0x1000, 259, 87
-        kernel32 = self.api.kernel32
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, process_id)
-        if not handle:
-            return self.api.ctypes.get_last_error() != ERROR_INVALID_PARAMETER  # 87: no process has the id
-        try:
-            code = self.api.wintypes.DWORD()
-            if not kernel32.GetExitCodeProcess(handle, self.api.ctypes.byref(code)):
-                return True
-            if code.value != STILL_ACTIVE:
-                return False
-            # Windows reuses a process id once its process is gone: a process created at another time is not the run.
-            return created is None or self.created(handle) in (created, None)
-        finally:
-            kernel32.CloseHandle(handle)
 
     def title_point(self, window: int) -> tuple[int, int]:
         """A point on the window's title bar, a quarter of the way along: off the client area every picture shows, and
@@ -831,9 +859,12 @@ class WindowsDesk:
         if not self.watched(seen):
             raise Interrupted("the input watch did not see the run's own input, so it would not see the user's either: "
                               "the run stopped")
+        # Windows took the run's input: its time is the run's own, unless the watch saw someone else's by now.
+        last = self.last_input()
+        self.own_input = None if self.watch.foreign else last
         if self.held_names:
-            # Windows took the run's input: the marker's time becomes this input's, so a run killed from here on
-            # leaves a marker the next run trusts, as long as no one else's input comes after.
+            # The marker's time becomes this input's, so a run killed from here on leaves a marker the next run
+            # trusts, as long as no one else's input comes after.
             with contextlib.suppress(OSError):
                 self.write_marker()
 
@@ -1018,10 +1049,9 @@ def win32():
     declare(kernel32.SetThreadExecutionState, [wintypes.DWORD], wintypes.DWORD)
     declare(user32.SystemParametersInfoW, [UINT, UINT, ctypes.c_void_p, UINT], BOOL)
     declare(user32.GetLastInputInfo, [ctypes.POINTER(kinds.LASTINPUTINFO)], BOOL)
-    declare(kernel32.GetCurrentProcess, [], wintypes.HANDLE)
-    declare(kernel32.OpenProcess, [wintypes.DWORD, BOOL, wintypes.DWORD], wintypes.HANDLE)
-    declare(kernel32.GetExitCodeProcess, [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], BOOL)
-    declare(kernel32.GetProcessTimes, [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4, BOOL)
+    declare(kernel32.CreateMutexW, [ctypes.c_void_p, BOOL, wintypes.LPCWSTR], wintypes.HANDLE)
+    declare(kernel32.WaitForSingleObject, [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD)
+    declare(kernel32.ReleaseMutex, [wintypes.HANDLE], BOOL)
     declare(kernel32.CloseHandle, [wintypes.HANDLE], BOOL)
 
     # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2. It fails when the process already chose; that choice stands.

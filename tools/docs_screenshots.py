@@ -53,10 +53,11 @@ to the front first, and nobody may touch the mouse or keyboard while a run goes.
 and it stops at its next step, releasing any button and ending the editor, once anyone else uses them (a person, or
 another program's keys, clicks or wheel), the pointer is not where the run left it, another window comes to the front
 or over the editor where the pointer goes, or a mouse button is down before a press (docs_window.Guard and Pointer,
-across pages and between them too). A run that finds a mouse button down that no killed run left down does not start.
-Each page first parks the pointer on the editor's title bar, off every picture. Ctrl+C, Ctrl+Break and closing the
-console let go and end the editor too. The display is kept awake while a run lasts; a screen saver set in Windows gets
-a warning, since it would still start and stop the run. {"text": "My Game"} and
+across pages and between them too). A run does not start while another run of the tool goes, nor when it finds a
+mouse button down that no killed run left down, or a held-button marker it cannot read. Each page first parks the
+pointer on the editor's title bar, off every picture. Ctrl+C, Ctrl+Break and closing the console let go and end the
+editor too. The display is kept awake while a run lasts; a screen saver set in Windows gets a warning, since it would
+still start and stop the run. {"text": "My Game"} and
 {"key": "enter"} (one of docs_window.KEYS) are posted to the editor's window alone, so they cannot reach another window;
 there are no modifier keys, which GLFW reads from the real keyboard. Each input waits "waitFrames" frames after (default
 DEFAULT_INPUT_WAIT_FRAMES). A shot whose last input since the shot before is a click, move or drag shows the pointer;
@@ -1172,11 +1173,7 @@ class ConvertError(Exception):
 
 
 class StoreError(Exception):
-    """The pictures could not all be copied into the page's folder; 'stored' holds those that were."""
-
-    def __init__(self, message: str, stored: list[pathlib.Path]):
-        super().__init__(message)
-        self.stored = stored
+    """The pictures could not all be copied into the page's folder (those that were are in the run's review list)."""
 
 
 def convert(tool: pathlib.Path, source: pathlib.Path, target: pathlib.Path, *options: str) -> None:
@@ -1202,12 +1199,14 @@ def ignored_areas(shot: Shot) -> list[docs_window.Rect]:
     return [(x - left, y - top, w, h) for x, y, w, h in areas]
 
 
-def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], list[str], list[str]]:
+def store(page: Page, run: pathlib.Path, tools: JxlTools,
+          review: list[pathlib.Path]) -> tuple[list[str], list[str], list[str]]:
     """Writes the run's pictures that changed into the page's folder as JPEG XL; the ids of the new, the changed and
     the unchanged pictures. A picture changed when a pixel outside its ignored areas differs from the one there. Every
     picture is compared and encoded before the first is copied, so a failed conversion leaves the folder as it was.
     Each copy goes to a .part file beside its picture, which then replaces it whole, so a failed copy leaves the old
-    picture as it was; StoreError, naming those already copied, when a copy fails."""
+    picture as it was; StoreError when a copy fails. Each picture joins 'review', the run's list of pictures to review,
+    as soon as it replaces the old one, so the list holds it however the run ends, Ctrl+C included."""
     new, altered, unchanged = [], [], []
     (run / "old").mkdir()
     for shot in page.commands.shots:
@@ -1224,7 +1223,6 @@ def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], li
         else:
             new.append(shot.id)
         convert(tools.cjxl, taken, run / "pictures" / f"{shot.id}.jxl", *CJXL_LOSSLESS)
-    stored = []
     try:
         for shot_id in new + altered:
             page.images.mkdir(parents=True, exist_ok=True)
@@ -1233,51 +1231,49 @@ def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], li
             try:
                 shutil.copyfile(run / "pictures" / f"{shot_id}.jxl", partial)
                 os.replace(partial, target)
+                review.append(target)
             finally:
                 partial.unlink(missing_ok=True)
-            stored.append(target)
     except OSError as error:
-        raise StoreError(f"the pictures could not all be copied into {page.images}: {error}", stored) from error
+        raise StoreError(f"the pictures could not all be copied into {page.images}: {error}") from error
     return new, altered, unchanged
 
 
-def process(page: Page, editor: pathlib.Path, tools: JxlTools, capture,
-            root: pathlib.Path) -> tuple[str, list[str], list[pathlib.Path], list[str]]:
+def process(page: Page, editor: pathlib.Path, tools: JxlTools, capture, root: pathlib.Path,
+            review: list[pathlib.Path]) -> tuple[str, list[str], list[str]]:
     """Takes one page's pictures in the emptied run root, and removes what it made there after; a line on what
-    happened, the problems, the pictures to review and the notes for their review. docs_window.Interrupted, before
-    anything is written, once anyone else used the mouse or keyboard since the page before."""
+    happened, the problems and the notes for the review. The pictures it writes join 'review' one by one (store).
+    docs_window.Interrupted, before anything is written, once anyone else used the mouse or keyboard since the page
+    before."""
     capture.check()
     try:
         run = fresh_root(root)
     except OSError as error:
-        return "", [f"the run root {root} could not be emptied: {error}"], [], []
+        return "", [f"the run root {root} could not be emptied: {error}"], []
     try:
-        summary, problems, review, notes = take_and_store(page, editor, tools, capture, root, run)
+        summary, problems, notes = take_and_store(page, editor, tools, capture, root, run, review)
     finally:
         left = clear_root(root)
     if left:
         problems = [*problems, f"the run root {root} still holds {', '.join(left)} after the page, which the tool "
                     f"lists as its own for the next page to delete"]
-    return summary, problems, review, notes
+    return summary, problems, notes
 
 
 def take_and_store(page: Page, editor: pathlib.Path, tools: JxlTools, capture, root: pathlib.Path,
-                   run: pathlib.Path) -> tuple[str, list[str], list[pathlib.Path], list[str]]:
+                   run: pathlib.Path, review: list[pathlib.Path]) -> tuple[str, list[str], list[str]]:
     """process' work in the emptied run root: the page's pictures taken and stored."""
     notes = []
     try:
         problems, notes = take(page, editor, root, capture)
         notes += user_name_notes(run / "editor.log", user_names())
         if problems:
-            return "", problems, [], notes
-        new, altered, unchanged = store(page, run, tools)
-    except StoreError as error:
-        return "", [str(error)], error.stored, notes
-    except (ConvertError, ValueError, OSError) as error:
-        return "", [str(error)], [], notes
-    review = [page.images / f"{shot_id}.jxl" for shot_id in new + altered]
+            return "", problems, notes
+        new, altered, unchanged = store(page, run, tools, review)
+    except (StoreError, ConvertError, ValueError, OSError) as error:
+        return "", [str(error)], notes
     return (f"{len(page.commands.shots)} picture(s): {len(new)} new, {len(altered)} changed, "
-            f"{len(unchanged)} unchanged"), [], review, notes
+            f"{len(unchanged)} unchanged"), [], notes
 
 
 def start_capture() -> docs_window.WindowsCapture:
@@ -1371,8 +1367,8 @@ def take_pages(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path 
 
 def take_each(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path | None, tools: JxlTools | None,
               capture, run_root: pathlib.Path | None, review: list[pathlib.Path]) -> tuple[bool, bool]:
-    """take_pages' loop: adds each page's pictures to review to 'review' as soon as they are stored, so they are listed
-    even when Ctrl+C ends the run; whether a page failed and whether a guard stopped the run."""
+    """take_pages' loop: each page's pictures to review join 'review' as each is stored (store), so they are listed
+    even when Ctrl+C ends the run mid-page; whether a page failed and whether a guard stopped the run."""
     failed = stopped = False
     for source_path in sources:
         page, problems = load_page(source_path)
@@ -1381,13 +1377,12 @@ def take_each(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path |
         notes = []
         if not problems and not markers and page.commands is not None:
             try:
-                summary, problems, to_review, notes = process(page, editor.resolve(), tools, capture, run_root)
+                summary, problems, notes = process(page, editor.resolve(), tools, capture, run_root, review)
             except docs_window.Interrupted as error:
                 print(f"{page.name}: STOPPED\n  {error}")
                 print("docs_screenshots: the run stopped; no other page was taken")
                 stopped = True
                 break
-            review += to_review
         if problems:
             failed = True
             print(f"{page.name}: FAILED")
