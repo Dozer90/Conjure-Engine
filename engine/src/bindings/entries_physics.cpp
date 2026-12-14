@@ -131,6 +131,29 @@ namespace {
     }
 
     /// <summary>
+    /// Whether every part of a vector is finite: Jolt asserts on a NaN or infinite shape or position and gives
+    /// wrong results without the assert.
+    /// </summary>
+    [[nodiscard]] bool finite_vec3(const conjure_vec3 &value) noexcept {
+        return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    }
+
+    /// <summary>
+    /// A query's rotation must be finite and near unit length (squared length within 2e-3 of one): the all-zero
+    /// default(Quaternion) of an unset field, or a NaN, would otherwise reach Jolt. A near-unit rotation, such as one
+    /// that drifted over frames of multiplication, is accepted; the caller normalises it before it reaches Jolt,
+    /// whose matrix build asserts at a far tighter tolerance.
+    /// </summary>
+    [[nodiscard]] bool unit_rotation(native_function_id id, const conjure_quat_xyzw &value, int32_t &status) noexcept {
+        const f32 lengthSquared = value.x * value.x + value.y * value.y + value.z * value.z + value.w * value.w;
+        if (!std::isfinite(lengthSquared) || std::abs(lengthSquared - 1.0f) > 2.0e-3f) {
+            status = fail_entry(id, bindings_error::INVALID_ARGUMENT, "rotation must be a unit quaternion");
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// The mass a VELOCITY_CHANGE or ACCELERATION request scales by: the component's explicit mass (a
     /// derived mass, 0, cannot be known here).
     /// </summary>
@@ -294,6 +317,12 @@ int32_t conjure::bindings::entries::physics_shape_cast(const conjure_shape_query
     if (!valid_distance(ID, query->ray.max_distance, status)) {
         return status;
     }
+    if (!finite_vec3(query->ray.origin) || !finite_vec3(query->half_extents) || !std::isfinite(query->radius)) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "origin / half_extents / radius must be finite");
+    }
+    if (!unit_rotation(ID, query->rotation, status)) {
+        return status;
+    }
     physics::query_filter filter = {};
     if (!filter_of(ID, query->ray.layer_mask, query->ray.ignore_entity, query->ray.flags, filter, status)) {
         return status;
@@ -311,7 +340,7 @@ int32_t conjure::bindings::entries::physics_shape_cast(const conjure_shape_query
     }
     math::transform start = {};
     start.position = marshal::to_vec3(query->ray.origin);
-    start.rotation = marshal::to_quat(query->rotation);
+    start.rotation = glm::normalize(marshal::to_quat(query->rotation));
     const std::optional<physics::shape_cast_hit> hit =
       world()->shape_cast(shape, start, direction, query->ray.max_distance, filter);
     if (!hit.has_value()) {
@@ -341,8 +370,11 @@ int32_t conjure::bindings::entries::physics_overlap_sphere(
     if (center == nullptr) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "center");
     }
-    if (capacity < 0 || !(radius >= 0.0f)) {
+    if (capacity < 0 || !(radius >= 0.0f) || !std::isfinite(radius)) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "capacity / radius");
+    }
+    if (!finite_vec3(*center)) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "center must be finite");
     }
     if (world() == nullptr) {
         return unavailable(ID, "physics");
@@ -376,16 +408,22 @@ int32_t conjure::bindings::entries::physics_overlap_box(
     if (capacity < 0) {
         return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "capacity");
     }
+    if (!finite_vec3(*center) || !finite_vec3(*halfExtents)) {
+        return fail_entry(ID, bindings_error::INVALID_ARGUMENT, "center / halfExtents must be finite");
+    }
+    int32_t status = 0;
+    if (rotation != nullptr && !unit_rotation(ID, *rotation, status)) {
+        return status;
+    }
     if (world() == nullptr) {
         return unavailable(ID, "physics");
     }
-    int32_t status = 0;
     physics::query_filter filter = {};
     if (!filter_of(ID, layerMask, ignoreEntity, flags, filter, status)) {
         return status;
     }
     const math::quat orientation =
-      rotation == nullptr ? math::quat(1.0f, 0.0f, 0.0f, 0.0f) : marshal::to_quat(*rotation);
+      rotation == nullptr ? math::quat(1.0f, 0.0f, 0.0f, 0.0f) : glm::normalize(marshal::to_quat(*rotation));
     std::vector<ecs::entity> &found = scratch_entities();
     found.resize(scratch_size(capacity));
     const u32 count =

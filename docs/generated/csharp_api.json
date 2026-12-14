@@ -13978,7 +13978,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "Sweeps a sphere along a ray; false when nothing is hit. Skips trigger volumes."
+            "summary": "Sweeps a sphere along a ray; false when nothing is hit. Skips trigger volumes. ArgumentException for a\nnon-finite origin or radius."
           }
         },
         {
@@ -14069,7 +14069,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "Sweeps an oriented box along a ray; false when nothing is hit. Skips trigger volumes."
+            "summary": "Sweeps an oriented box along a ray; false when nothing is hit. Skips trigger volumes. ArgumentException for\na non-finite origin or half extents, or a rotation that is not a unit quaternion (such as default(Quaternion);\na slightly drifted one is accepted and normalised)."
           }
         },
         {
@@ -14165,7 +14165,7 @@
             " ignore = default)"
           ],
           "doc": {
-            "summary": "Sweeps a Y-axis capsule (total height 2 * (halfHeight + radius)) along a ray; false when nothing is hit.\nSkips trigger volumes."
+            "summary": "Sweeps a Y-axis capsule (total height 2 * (halfHeight + radius)) along a ray; false when nothing is hit.\nSkips trigger volumes. ArgumentException for a non-finite origin, radius or half height, or a rotation that is\nnot a unit quaternion (such as default(Quaternion); a slightly drifted one is accepted and normalised)."
           }
         },
         {
@@ -14246,7 +14246,7 @@
             "? mask = null)"
           ],
           "doc": {
-            "summary": "The bodies overlapping a sphere, up to 'entities.Length'; returns the total count (exact up to 1024 for\na count query with an empty span; a longer span is always filled completely). Skips trigger volumes."
+            "summary": "The bodies overlapping a sphere, up to 'entities.Length'; returns the total count (exact up to 1024 for\na count query with an empty span; a longer span is always filled completely). Skips trigger volumes.\nArgumentException for a non-finite center, or a negative or non-finite radius."
           }
         },
         {
@@ -14332,7 +14332,7 @@
             "? mask = null)"
           ],
           "doc": {
-            "summary": "The bodies overlapping an oriented box, up to 'entities.Length'; returns the total count (exact up to\n1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger\nvolumes."
+            "summary": "The bodies overlapping an oriented box, up to 'entities.Length'; returns the total count (exact up to\n1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger\nvolumes. ArgumentException for a non-finite center or half extents, or a rotation that is not a unit\nquaternion (such as default(Quaternion); a slightly drifted one is accepted and normalised)."
           }
         },
         {

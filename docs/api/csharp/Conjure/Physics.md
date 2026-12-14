@@ -49,7 +49,7 @@ public static class Physics
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
-<p>Sweeps an oriented box along a ray; <code>false</code> when nothing is hit. Skips trigger volumes.</p>
+<p>Sweeps an oriented box along a ray; <code>false</code> when nothing is hit. Skips trigger volumes. <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> for a non-finite origin or half extents, or a rotation that is not a unit quaternion (such as default(<code><a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a></code>); a slightly drifted one is accepted and normalised).</p>
 
 <div class="function-declaration" id="function-boxcast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> BoxCast(
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
@@ -77,7 +77,7 @@ public static class Physics
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
-<p>Sweeps a Y-axis capsule (total height 2 * (halfHeight + radius)) along a ray; <code>false</code> when nothing is hit. Skips trigger volumes.</p>
+<p>Sweeps a Y-axis capsule (total height 2 * (halfHeight + radius)) along a ray; <code>false</code> when nothing is hit. Skips trigger volumes. <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> for a non-finite origin, radius or half height, or a rotation that is not a unit quaternion (such as default(<code><a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a></code>); a slightly drifted one is accepted and normalised).</p>
 
 <div class="function-declaration" id="function-capsulecast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> CapsuleCast(
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,
@@ -131,7 +131,7 @@ public static class Physics
     <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>)</code></pre></div>
 
-<p>The bodies overlapping an oriented box, up to <code>entities.Length</code>; returns the total count (exact up to 1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger volumes.</p>
+<p>The bodies overlapping an oriented box, up to <code>entities.Length</code>; returns the total count (exact up to 1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger volumes. <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> for a non-finite center or half extents, or a rotation that is not a unit quaternion (such as default(<code><a href="https://learn.microsoft.com/dotnet/api/system.numerics.quaternion">Quaternion</a></code>); a slightly drifted one is accepted and normalised).</p>
 
 <div class="function-declaration" id="function-overlapbox-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapBox(
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
@@ -152,7 +152,7 @@ public static class Physics
     <a href="https://learn.microsoft.com/dotnet/api/system.span-1">Span</a>&lt;<a href="Entity.html">Entity</a>&gt; entities,
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>)</code></pre></div>
 
-<p>The bodies overlapping a sphere, up to <code>entities.Length</code>; returns the total count (exact up to 1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger volumes.</p>
+<p>The bodies overlapping a sphere, up to <code>entities.Length</code>; returns the total count (exact up to 1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger volumes. <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> for a non-finite center, or a negative or non-finite radius.</p>
 
 <div class="function-declaration" id="function-overlapsphere-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">int</span> OverlapSphere(
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> center,
@@ -221,7 +221,7 @@ public static class Physics
     <a href="LayerMask.html">LayerMask</a>? mask = <span class="k">null</span>,
     <a href="Entity.html">Entity</a> ignore = <span class="k">default</span>)</code></pre></div>
 
-<p>Sweeps a sphere along a ray; <code>false</code> when nothing is hit. Skips trigger volumes.</p>
+<p>Sweeps a sphere along a ray; <code>false</code> when nothing is hit. Skips trigger volumes. <code><a href="https://learn.microsoft.com/dotnet/api/system.argumentexception">ArgumentException</a></code> for a non-finite origin or radius.</p>
 
 <div class="function-declaration" id="function-spherecast-2"><pre><code><span class="k">public</span> <span class="k">static</span> <span class="k">bool</span> SphereCast(
     <a href="https://learn.microsoft.com/dotnet/api/system.numerics.vector3">Vector3</a> origin,

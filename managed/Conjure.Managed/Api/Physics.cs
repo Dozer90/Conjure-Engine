@@ -116,7 +116,8 @@ public static unsafe class Physics
     }
 
     /// <summary>
-    /// Sweeps a sphere along a ray; false when nothing is hit. Skips trigger volumes.
+    /// Sweeps a sphere along a ray; false when nothing is hit. Skips trigger volumes. ArgumentException for a
+    /// non-finite origin or radius.
     /// </summary>
     public static bool SphereCast(
         Vector3 origin,
@@ -152,7 +153,9 @@ public static unsafe class Physics
     }
 
     /// <summary>
-    /// Sweeps an oriented box along a ray; false when nothing is hit. Skips trigger volumes.
+    /// Sweeps an oriented box along a ray; false when nothing is hit. Skips trigger volumes. ArgumentException for
+    /// a non-finite origin or half extents, or a rotation that is not a unit quaternion (such as default(Quaternion);
+    /// a slightly drifted one is accepted and normalised).
     /// </summary>
     public static bool BoxCast(
         Vector3 origin,
@@ -191,7 +194,8 @@ public static unsafe class Physics
 
     /// <summary>
     /// Sweeps a Y-axis capsule (total height 2 * (halfHeight + radius)) along a ray; false when nothing is hit.
-    /// Skips trigger volumes.
+    /// Skips trigger volumes. ArgumentException for a non-finite origin, radius or half height, or a rotation that is
+    /// not a unit quaternion (such as default(Quaternion); a slightly drifted one is accepted and normalised).
     /// </summary>
     public static bool CapsuleCast(
         Vector3 origin,
@@ -235,6 +239,7 @@ public static unsafe class Physics
     /// <summary>
     /// The bodies overlapping a sphere, up to 'entities.Length'; returns the total count (exact up to 1024 for
     /// a count query with an empty span; a longer span is always filled completely). Skips trigger volumes.
+    /// ArgumentException for a non-finite center, or a negative or non-finite radius.
     /// </summary>
     public static int OverlapSphere(Vector3 center, float radius, Span<Entity> entities, LayerMask? mask = null)
     {
@@ -268,7 +273,8 @@ public static unsafe class Physics
     /// <summary>
     /// The bodies overlapping an oriented box, up to 'entities.Length'; returns the total count (exact up to
     /// 1024 for a count query with an empty span; a longer span is always filled completely). Skips trigger
-    /// volumes.
+    /// volumes. ArgumentException for a non-finite center or half extents, or a rotation that is not a unit
+    /// quaternion (such as default(Quaternion); a slightly drifted one is accepted and normalised).
     /// </summary>
     public static int OverlapBox(
         Vector3 center,

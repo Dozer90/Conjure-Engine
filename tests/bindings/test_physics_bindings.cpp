@@ -281,6 +281,110 @@ TEST_SUITE("bindings/physics_bindings") {
         CHECK(api.physics_raycast_all(&zero, hits.data(), 4) == 0);
     }
 
+    TEST_CASE("physics - a shape query with a non-finite shape, position or non-unit rotation is INVALID_ARGUMENT") {
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        static_cast<void>(fixture.spawn_ground());
+        fixture.run_steps(1);
+        const f32 nan = std::numeric_limits<f32>::quiet_NaN();
+        const f32 infinity = std::numeric_limits<f32>::infinity();
+        conjure_raycast_hit hit = {};
+        conjure_shape_query valid = {};
+        valid.ray = fixture.down_from(10.0f);
+        valid.shape = static_cast<uint8_t>(conjure_cast_shape::BOX);
+        valid.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+        valid.radius = 0.5f;
+        valid.half_extents = {0.5f, 0.5f, 0.5f};
+        REQUIRE(api.physics_shape_cast(&valid, &hit) == 1);
+
+        conjure_shape_query cast = valid;
+        cast.rotation = {};                                 // default(Quaternion): length zero
+        CHECK(api.physics_shape_cast(&cast, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
+        cast.rotation = {0.0f, 0.0f, 0.0f, 2.0f};            // not normalised
+        CHECK(api.physics_shape_cast(&cast, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
+        cast.rotation = {nan, 0.0f, 0.0f, 1.0f};
+        CHECK(api.physics_shape_cast(&cast, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
+        cast = valid;
+        cast.half_extents = {0.5f, nan, 0.5f};
+        CHECK(api.physics_shape_cast(&cast, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
+        cast = valid;
+        cast.radius = infinity;
+        CHECK(api.physics_shape_cast(&cast, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
+        cast = valid;
+        cast.ray.origin.x = nan;
+        CHECK(api.physics_shape_cast(&cast, &hit) == to_status(bindings_error::INVALID_ARGUMENT));
+
+        std::array<uint64_t, 4> found = {};
+        const conjure_vec3 center = {0.0f, 0.6f, 0.0f};
+        const conjure_vec3 halfExtents = {1.0f, 1.0f, 1.0f};
+        const conjure_vec3 badCenter = {0.0f, infinity, 0.0f};
+        const conjure_vec3 badExtents = {nan, 1.0f, 1.0f};
+        const conjure_quat_xyzw zero = {};
+        const conjure_quat_xyzw identity = {0.0f, 0.0f, 0.0f, 1.0f};
+        constexpr uint32_t ALL = 0xFFFFFFFFu;
+        CHECK(
+          api.physics_overlap_sphere(&badCenter, 1.0f, ALL, 0, 0, found.data(), 4)
+          == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        CHECK(
+          api.physics_overlap_sphere(&center, infinity, ALL, 0, 0, found.data(), 4)
+          == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        CHECK(
+          api.physics_overlap_sphere(&center, nan, ALL, 0, 0, found.data(), 4)
+          == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        CHECK(
+          api.physics_overlap_box(&badCenter, &halfExtents, &identity, ALL, 0, 0, found.data(), 4)
+          == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        CHECK(
+          api.physics_overlap_box(&center, &badExtents, &identity, ALL, 0, 0, found.data(), 4)
+          == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        CHECK(
+          api.physics_overlap_box(&center, &halfExtents, &zero, ALL, 0, 0, found.data(), 4)
+          == to_status(bindings_error::INVALID_ARGUMENT)
+        );
+        // No rotation at all is the identity and stays valid.
+        CHECK(api.physics_overlap_box(&center, &halfExtents, nullptr, ALL, 0, 0, found.data(), 4) >= 1);
+    }
+
+    TEST_CASE("physics - a shape query's near-unit rotation is normalised before it reaches Jolt") {
+        // A script's rotation drifts off unit length over frames of multiplication. The entries accept a small
+        // drift, and Jolt asserts on far less (1e-5 on the squared length), so they must normalise it first.
+        log_capture logs = {};
+        physics_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        static_cast<void>(fixture.spawn_ground());
+        fixture.run_steps(1);
+        const conjure_quat_xyzw drifted = {0.0f, 0.0f, 0.0f, 1.0009f};   // squared length 1.0018
+        const f32 scale = 1.0008f;
+        // 45 degrees about y, drifted the same way.
+        const conjure_quat_xyzw driftedTurn = {0.0f, 0.38268343f * scale, 0.0f, 0.92387953f * scale};
+
+        conjure_raycast_hit hit = {};
+        conjure_shape_query cast = {};
+        cast.ray = fixture.down_from(10.0f);
+        cast.shape = static_cast<uint8_t>(conjure_cast_shape::BOX);
+        cast.radius = 0.5f;
+        cast.half_extents = {0.5f, 0.5f, 0.5f};
+        cast.rotation = drifted;
+        CHECK(api.physics_shape_cast(&cast, &hit) == 1);
+        cast.rotation = driftedTurn;
+        CHECK(api.physics_shape_cast(&cast, &hit) == 1);
+        cast.shape = static_cast<uint8_t>(conjure_cast_shape::CAPSULE);
+        CHECK(api.physics_shape_cast(&cast, &hit) == 1);
+
+        std::array<uint64_t, 4> found = {};
+        const conjure_vec3 center = {0.0f, 0.6f, 0.0f};
+        const conjure_vec3 halfExtents = {1.0f, 1.0f, 1.0f};
+        constexpr uint32_t ALL = 0xFFFFFFFFu;
+        CHECK(api.physics_overlap_box(&center, &halfExtents, &drifted, ALL, 0, 0, found.data(), 4) >= 1);
+        CHECK(api.physics_overlap_box(&center, &halfExtents, &driftedTurn, ALL, 0, 0, found.data(), 4) >= 1);
+        CHECK_FALSE(logs.contains("jolt assertion"));
+    }
+
     TEST_CASE("physics - a shape_cast with max_distance zero misses from inside a body") {
         physics_fixture fixture = {};
         conjure_native_api &api = fixture.base.api();
