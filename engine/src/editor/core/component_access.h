@@ -69,7 +69,11 @@ namespace conjure::editor::access {
 
     /// <summary>
     /// Replaces the component's data from protocol-form JSON (missing members keep their value) and binds its
-    /// asset references. COMPONENT_NOT_FOUND, INVALID_ARGS (with the field path) on malformed data.
+    /// asset references. COMPONENT_NOT_FOUND, INVALID_ARGS (with the field path) on malformed data. The scene keeps
+    /// some components itself (code sweep F087): name, layer and guid are written through scene::set_name,
+    /// set_layer and set_guid, so its indexes follow; parent, children, prefab_instance and prefab_link are
+    /// refused with INVALID_ARGS naming the command to use (entity.set_parent; prefab.apply, prefab.revert or
+    /// prefab.unpack).
     /// </summary>
     [[nodiscard]] core::result<void> write_component(
       scene::scene &scene,
@@ -80,7 +84,10 @@ namespace conjure::editor::access {
 
     /// <summary>
     /// Adds a component with its default value, then writes 'initial' when it is an object. INVALID_ARGS when
-    /// the entity already carries it.
+    /// the entity already carries it, and for parent and children (use entity.set_parent). Routed through the
+    /// scene (code sweep F087): disabled -> scene::set_enabled (the descendants' inactive tags follow), guid ->
+    /// scene::set_guid with a value or ensure_guid without one, local_transform -> scene::add_transform. A prefab
+    /// marker may be added (prefab.unpack's undo restores the markers this way).
     /// </summary>
     [[nodiscard]] core::result<void> add_component(
       scene::scene &scene,
@@ -90,7 +97,9 @@ namespace conjure::editor::access {
     );
 
     /// <summary>
-    /// Removes a component. COMPONENT_NOT_FOUND when absent.
+    /// Removes a component. COMPONENT_NOT_FOUND when absent; INVALID_ARGS for guid (it identifies the entity) and
+    /// for parent and children (use entity.set_parent). Removing disabled goes through scene::set_enabled (code
+    /// sweep F087); a prefab marker may be removed (the undo of its add).
     /// </summary>
     [[nodiscard]] core::result<void> remove_component(scene::scene &scene, ecs::entity entity, ecs::component_id id);
 

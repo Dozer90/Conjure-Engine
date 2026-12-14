@@ -1702,6 +1702,77 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - regression - F087 the parent link and the prefab markers are read only in "
+      "Advanced") {
+        // component.set refuses the components the scene keeps (code sweep F087), so Advanced shows them read only:
+        // their fields take the READ_ONLY look (a clear fill, muted text), and typing into one sends no command, so
+        // nothing changes, no undo entry is added and no refused command is logged.
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        const std::string leaf = editor.create_entity("Leaf", root);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        select(editor, leaf);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        panel.set_advanced(true);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(in_section(ENTITY_SECTION, kit::widget_kind::PROPERTY_GROUP, "conjure.scene.parent") != nullptr);
+        REQUIRE(in_section(ENTITY_SECTION, kit::widget_kind::PROPERTY_GROUP, "conjure.scene.prefab_link") != nullptr);
+        const usize entries = editor.context().undo().entries().size();
+        const std::string before = editor.serialised_scene();
+
+        const kit::record_item &siblingIndex = number_in(ENTITY_SECTION, "/siblingIndex", 0);
+        CHECK(siblingIndex.fill == kit::colour_token::CLEAR);
+        CHECK(siblingIndex.text == kit::colour_token::MUTED);
+        const u32 siblingIndexId = siblingIndex.id;
+        const kit::record_item *assetRow = row_in(ENTITY_SECTION, "/assetGuid");
+        REQUIRE(assetRow != nullptr);
+        const kit::record_item *assetGuid = inside(kit::widget_kind::TEXT_FIELD, assetRow->bounds);
+        REQUIRE(assetGuid != nullptr);
+        CHECK(assetGuid->fill == kit::colour_token::CLEAR);
+        CHECK(assetGuid->text == kit::colour_token::MUTED);
+        const u32 assetGuidId = assetGuid->id;
+
+        type_into(editor, panel, scope, siblingIndexId, "7");
+        type_into(editor, panel, scope, assetGuidId, core::uuid::generate().to_string().c_str());
+
+        CHECK(editor.context().undo().entries().size() == entries);
+        CHECK(editor.serialised_scene() == before);
+        CHECK_FALSE(editor.log().contains(core::log_level::WARN, "component.set failed"));
+    }
+
+    TEST_CASE("inspector_panel - regression - F087 Add component offers none of the components the scene keeps") {
+        // entity.set_parent and the prefab commands change the parent link and the prefab markers; component.add
+        // refuses the parent link, and a guid it adds can never be removed, so the menu never lists them.
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        activate(editor, panel, scope, record().find(inspector_panel::ADD_COMPONENT_KEY)->id);
+        draw(editor, panel, scope);
+        REQUIRE(menu_item(SPRITE) != nullptr);
+        const std::array<std::string_view, 5> keptByScene = {
+          "conjure.scene.parent",
+          "conjure.scene.children",
+          "conjure.scene.prefab_instance",
+          "conjure.scene.prefab_link",
+          "conjure.scene.guid",
+        };
+        for (const std::string_view kept : keptByScene) {
+            CAPTURE(kept);
+            CHECK(menu_item(kept) == nullptr);
+        }
+        kit::close_current_popup();
+    }
+
     TEST_CASE("inspector_panel - the Entity section is drawn before the user components and open by default, with "
       "Layer as a row") {
         // editor UX round 2, item 13a (replaces the old order, the entity's own components collapsed below the ones it

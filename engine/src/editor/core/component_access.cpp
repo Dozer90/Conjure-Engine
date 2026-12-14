@@ -116,6 +116,127 @@ namespace conjure::editor::access {
             }
             return core::result<void>::success();
         }
+
+        /// <summary>
+        /// Writes the name component through scene::set_name, so the scene sees a rename as its own (code sweep
+        /// F087). The value is read into a copy first, as write_layer does.
+        /// </summary>
+        [[nodiscard]] core::result<void> write_name(
+          scene::scene &scene,
+          ecs::entity entity,
+          const ecs::component_info &info,
+          const core::json::value &in
+        ) {
+            const ecs::world &world = scene.world();
+            const scene::name *current = world.get<scene::name>(entity);
+            scene::name value = current != nullptr ? *current : scene::name{};
+            const core::result<void> read = ecs::read_component_json(info, &value, in);
+            if (!read.has_value()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, read.get_error().message());
+            }
+            const core::result<void> named = scene.set_name(entity, value.value);
+            if (!named.has_value()) {
+                return core::make_error(classify_error(named.get_error()), named.get_error().message());
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// Writes the guid component through scene::set_guid, which rebinds the scene's guid index (code sweep
+        /// F087): entity.create and entity.create_many may give a copy its guid this way. A guid another entity
+        /// carries is refused (INVALID_ARGS), and so is the null uuid.
+        /// </summary>
+        [[nodiscard]] core::result<void> write_guid(
+          scene::scene &scene,
+          ecs::entity entity,
+          const ecs::component_info &info,
+          const core::json::value &in
+        ) {
+            const ecs::world &world = scene.world();
+            const scene::guid *current = world.get<scene::guid>(entity);
+            scene::guid value = current != nullptr ? *current : scene::guid{};
+            const core::result<void> read = ecs::read_component_json(info, &value, in);
+            if (!read.has_value()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, read.get_error().message());
+            }
+            if (value.value.is_null()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, "the guid component needs a non-null uuid");
+            }
+            if (current != nullptr && current->value == value.value) {
+                return core::result<void>::success();
+            }
+            const core::result<void> set = scene.set_guid(entity, value.value);
+            if (!set.has_value()) {
+                return core::make_error(classify_error(set.get_error()), set.get_error().message());
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// Adds or removes the disabled tag through scene::set_enabled, which also updates the inactive tag of every
+        /// descendant (code sweep F087).
+        /// </summary>
+        [[nodiscard]] core::result<void> set_disabled(scene::scene &scene, ecs::entity entity, bool disabled) {
+            const core::result<void> changed = scene.set_enabled(entity, !disabled);
+            if (!changed.has_value()) {
+                return core::make_error(classify_error(changed.get_error()), changed.get_error().message());
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// What a component command does to a component.
+        /// </summary>
+        enum class component_change : u8 {
+            WRITE,
+            ADD,
+            REMOVE
+        };
+
+        /// <summary>
+        /// INVALID_ARGS for a component the scene keeps state of its own for, which a raw write, add or remove would
+        /// leave stale (code sweep F087): the parent link and the children cache (the hierarchy), a write of a prefab
+        /// marker (an instance's link to its asset) and the removal of the guid (every scene entity keeps one). The
+        /// message names the command that makes the change. A prefab marker can still be added and removed: undoing
+        /// prefab.unpack puts the markers back through component.add, the undo of that add is a component.remove,
+        /// and the scene keeps no index of the markers that either would leave stale. The guid, the name and the
+        /// disabled tag are routed through the scene instead (write_guid, write_name, set_disabled); is_editable()
+        /// still lists every one of them, so entity.get and the Inspector show them.
+        /// </summary>
+        [[nodiscard]] core::result<void> refuse_scene_managed(
+          const scene::scene &scene,
+          ecs::component_id id,
+          component_change change
+        ) {
+            const scene::scene_component_ids &ids = scene.ids();
+            if (id == ids.guid && change == component_change::REMOVE) {
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS,
+                  "the guid component identifies the entity in the scene and cannot be removed"
+                );
+            }
+            if (id == ids.parent || id == ids.children) {
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS,
+                  std::format(
+                    "the '{}' component belongs to the scene's hierarchy: use entity.set_parent",
+                    component_name(scene.world().registry(), id)
+                  )
+                );
+            }
+            const bool marker = id == ids.prefabInstance || id == ids.prefabLink;
+            if (marker && change == component_change::WRITE) {
+                return core::make_error(
+                  protocol_error_code::INVALID_ARGS,
+                  std::format(
+                    "the '{}' component links a prefab instance to its asset: use prefab.apply, prefab.revert or "
+                    "prefab.unpack",
+                    component_name(scene.world().registry(), id)
+                  )
+                );
+            }
+            return core::result<void>::success();
+        }
     }
 
     core::result<ecs::component_id> resolve_component_type(
@@ -241,45 +362,68 @@ namespace conjure::editor::access {
         return document;
     }
 
+    namespace {
+        /// <summary>
+        /// write_component checked as 'change': the initial value component.add writes is checked as the add, not
+        /// as a later write, so that undoing prefab.unpack puts a marker back with its value (code sweep F087).
+        /// </summary>
+        [[nodiscard]] core::result<void> write_value(
+          scene::scene &scene,
+          ecs::entity entity,
+          ecs::component_id id,
+          const core::json::value &external,
+          component_change change
+        ) {
+            ecs::world &world = scene.world();
+            if (!world.is_alive(entity)) {
+                return core::make_error(
+                  protocol_error_code::ENTITY_NOT_FOUND,
+                  std::format("entity {} is not alive", entity)
+                );
+            }
+            if (!world.has_raw(entity, id)) {
+                return core::make_error(
+                  protocol_error_code::COMPONENT_NOT_FOUND,
+                  std::format("entity {} has no '{}' component", entity, component_name(world.registry(), id))
+                );
+            }
+            if (!external.is_object()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, "a component value is a JSON object");
+            }
+            const ecs::component_info &info = world.registry().info(id);
+            if (info.is_tag()) {
+                return core::result<void>::success();
+            }
+            core::json::document internal = core::json::document::from_value(external);
+            CONJURE_TRY(internalise_entity_refs(internal, info.reflection, scene));
+            CONJURE_TRY(refuse_scene_managed(scene, id, change));
+            if (id == scene.ids().layer) {
+                return write_layer(scene, entity, info, internal.root());
+            }
+            if (id == scene.ids().name) {
+                return write_name(scene, entity, info, internal.root());
+            }
+            if (id == scene.ids().guid) {
+                return write_guid(scene, entity, info, internal.root());
+            }
+            const core::result<void> applied = ecs::component_from_json(world, entity, id, internal.root());
+            if (!applied.has_value()) {
+                return core::make_error(protocol_error_code::INVALID_ARGS, applied.get_error().message());
+            }
+            if (scene.assets() != nullptr) {
+                scene::scene_serializer::bind_entity(world, entity, *scene.assets());
+            }
+            return core::result<void>::success();
+        }
+    }
+
     core::result<void> write_component(
       scene::scene &scene,
       ecs::entity entity,
       ecs::component_id id,
       const core::json::value &external
     ) {
-        ecs::world &world = scene.world();
-        if (!world.is_alive(entity)) {
-            return core::make_error(
-              protocol_error_code::ENTITY_NOT_FOUND,
-              std::format("entity {} is not alive", entity)
-            );
-        }
-        if (!world.has_raw(entity, id)) {
-            return core::make_error(
-              protocol_error_code::COMPONENT_NOT_FOUND,
-              std::format("entity {} has no '{}' component", entity, component_name(world.registry(), id))
-            );
-        }
-        if (!external.is_object()) {
-            return core::make_error(protocol_error_code::INVALID_ARGS, "a component value is a JSON object");
-        }
-        const ecs::component_info &info = world.registry().info(id);
-        if (info.is_tag()) {
-            return core::result<void>::success();
-        }
-        core::json::document internal = core::json::document::from_value(external);
-        CONJURE_TRY(internalise_entity_refs(internal, info.reflection, scene));
-        if (id == scene.ids().layer) {
-            return write_layer(scene, entity, info, internal.root());
-        }
-        const core::result<void> applied = ecs::component_from_json(world, entity, id, internal.root());
-        if (!applied.has_value()) {
-            return core::make_error(protocol_error_code::INVALID_ARGS, applied.get_error().message());
-        }
-        if (scene.assets() != nullptr) {
-            scene::scene_serializer::bind_entity(world, entity, *scene.assets());
-        }
-        return core::result<void>::success();
+        return write_value(scene, entity, id, external, component_change::WRITE);
     }
 
     core::result<void> add_component(
@@ -301,7 +445,22 @@ namespace conjure::editor::access {
               std::format("entity {} already has a '{}' component", entity, component_name(world.registry(), id))
             );
         }
+        CONJURE_TRY(refuse_scene_managed(scene, id, component_change::ADD));
         const ecs::component_info &info = world.registry().info(id);
+        if (id == scene.ids().disabled) {
+            return set_disabled(scene, entity, true);
+        }
+        if (id == scene.ids().guid) {
+            // Only an entity without one gets here; the scene indexes the guid it is given, or generates one.
+            if (initial.is_object() && initial.size() > 0) {
+                return write_guid(scene, entity, info, initial);
+            }
+            const core::result<core::uuid> ensured = scene.ensure_guid(entity);
+            if (!ensured.has_value()) {
+                return core::make_error(classify_error(ensured.get_error()), ensured.get_error().message());
+            }
+            return core::result<void>::success();
+        }
         if (id == scene.ids().localTransform) {
             CONJURE_TRY(scene.add_transform(entity));
         } else {
@@ -311,7 +470,7 @@ namespace conjure::editor::access {
             }
         }
         if (initial.is_object() && !info.is_tag() && initial.size() > 0) {
-            const core::result<void> written = write_component(scene, entity, id, initial);
+            const core::result<void> written = write_value(scene, entity, id, initial, component_change::ADD);
             if (!written.has_value()) {
                 // All or nothing: a malformed initial value leaves the entity as it was.
                 const core::result<void> removed = world.remove_raw(entity, id);
@@ -335,6 +494,10 @@ namespace conjure::editor::access {
               protocol_error_code::COMPONENT_NOT_FOUND,
               std::format("entity {} has no '{}' component", entity, component_name(world.registry(), id))
             );
+        }
+        CONJURE_TRY(refuse_scene_managed(scene, id, component_change::REMOVE));
+        if (id == scene.ids().disabled) {
+            return set_disabled(scene, entity, false);
         }
         const core::result<void> removed = world.remove_raw(entity, id);
         if (!removed.has_value()) {

@@ -29,7 +29,9 @@ core/themes/           the built-in themes (*.conjure-theme.json) and embed_buil
 core/commands/         one file per command group (session, editor, theme, history, console, project, scene,
                        entity, component, asset, prefab, script, play, input, view, physics, selection,
                        reflection, modules, profiler) plus command_support.{h,cpp}
-core/component_access  component JSON in protocol form (entity refs as guid strings, aliases, suffix lookup)
+core/component_access  component JSON in protocol form (entity refs as guid strings, aliases, suffix lookup); refuses
+                       raw changes the scene would not see (parent, children, prefab marker writes, removing the
+                       guid) and routes guid, name, layer and disabled through the scene (code sweep F087)
 core/protocol/         protocol_message, line_splitter, protocol_server, access_token, audit_log, transports (tcp,
                        stdio, loopback)
 core/net/              socket.h + socket_win32.cpp / socket_posix.cpp
@@ -348,7 +350,8 @@ The shell after editor UX round 2 (2026-12-09):
   (`debug_draw_flags::info`, memory only, `view.debug_draw {info}`); the camera frame label is the camera's name; no
   play banner.
 - Inspector (`inspector_panel`, `property_drawer`): a header row with the entity pin (play only) and the ⋮ settings
-  menu, whose Advanced toggle (per session, off at every launch) shows the guid and entity metadata; the Entity section
+  menu, whose Advanced toggle (per session, off at every launch) shows the guid and entity metadata (the parent link and
+  prefab markers read only, since component.set refuses them, and never offered by Add component); the Entity section
   sits above the components and edits Layer as a row; property rows lead with a status column; Alt+click pins a whole
   property or one vector component; outside Advanced an asset slot shows the asset's name at rest and its guid while
   edited (in Advanced, the guid).

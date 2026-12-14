@@ -519,6 +519,36 @@ TEST_SUITE("editor/persist_list") {
           doctest::Approx(0.0f));
     }
 
+    TEST_CASE("regression - F087 an entity pin keeps the prefab markers of the snapshot and applies the rest") {
+        editor_test::headless_editor editor = {};
+        const std::string source = editor.create_entity("Cell");
+        const core::json::document created = editor.ok(
+          "prefab.create",
+          args({{"entity", source}, {"path", "prefabs/cell"}})
+        );
+        const std::string prefab = std::string(created.root()["uuid"].as_string());
+        const core::json::document instances =
+          editor.ok("prefab.instantiate", args({{"prefab", prefab}, {"name", "Copy"}}));
+        REQUIRE(instances.root()["guids"].size() == 1);
+        const std::string instance = std::string(instances.root()["guids"][0].as_string());
+        const std::string link = std::string(value_of(editor, instance, "prefab_link.assetGuid").root().as_string());
+        REQUIRE_FALSE(link.empty());
+        (void) editor.ok("play.start");
+        // A script (or any raw write) changes a marker during play; component.set refuses the markers, so a pin
+        // that wrote them back would fail as a whole.
+        scene::prefab_link *marker = editor.scene().world().get<scene::prefab_link>(entity_of(editor, instance));
+        REQUIRE(marker != nullptr);
+        marker->assetGuid = core::uuid::generate();
+        move(editor, instance, 0.0f, 3.0f, 0.0f);
+        (void) pin(editor, args({{"entity", instance}}));
+        const core::json::document stopped = editor.ok("play.stop");
+        CHECK(stopped.root()["applied"].as_u64() == 1);
+        CHECK(stopped.root()["skipped"].size() == 0);
+        CHECK(position_of(editor, instance).root()[1].as_f32() == doctest::Approx(3.0f));
+        CHECK(value_of(editor, instance, "prefab_link.assetGuid").root().as_string() == link);
+        (void) editor.ok("component.get", args({{"entity", instance}, {"path", "prefab_instance"}}));
+    }
+
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     TEST_CASE("persist_list - a script field path persists") {
         editor_test::headless_editor editor = {};

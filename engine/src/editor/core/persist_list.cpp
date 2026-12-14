@@ -378,8 +378,11 @@ namespace conjure::editor {
         /// the parent link (entity.set_parent) and the disabled tag (entity.set_enabled).
         /// </summary>
         [[nodiscard]] bool kept_as_component(const scene::scene &scene, ecs::component_id id) noexcept {
+            // The prefab markers stay out with the identity and hierarchy: component.set refuses them (code sweep
+            // F087), so a marker play changed keeps its snapshot value instead of failing the whole pin.
             const scene::scene_component_ids &ids = scene.ids();
-            return !(id == ids.guid) && !(id == ids.parent) && !(id == ids.disabled);
+            return !(id == ids.guid) && !(id == ids.parent) && !(id == ids.disabled) && !(id == ids.prefabInstance) &&
+                   !(id == ids.prefabLink);
         }
 
         [[nodiscard]] core::result<persist_member> capture_member(capture_state &state, ecs::entity entity) {

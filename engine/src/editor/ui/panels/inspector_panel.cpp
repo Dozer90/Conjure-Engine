@@ -541,6 +541,18 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// True for the components the scene keeps, which Add component never offers (code sweep F087): the guid,
+        /// the parent link, the children cache and the prefab markers. entity.set_parent and the prefab commands
+        /// change them: component.add refuses the parent link, a guid it adds can never be removed, and a prefab
+        /// marker added by hand links the entity to no instance.
+        /// </summary>
+        [[nodiscard]] bool scene_managed_component(const scene::scene &scene, ecs::component_id id) noexcept {
+            const scene::scene_component_ids &ids = scene.ids();
+            return id == ids.guid || id == ids.parent || id == ids.children || id == ids.prefabInstance ||
+              id == ids.prefabLink;
+        }
+
+        /// <summary>
         /// True for the components a COMPONENT or FIELD pin can keep (persist_list refuses the others): not the guid,
         /// the parent link or the disabled tag, which belong to the entity, and only editable types.
         /// </summary>
@@ -1242,7 +1254,9 @@ namespace conjure::editor::ui {
       std::string_view typeName
     ) {
         // Editor UX round 2, item 13: in Advanced, one of the entity's own components (its parent link, its prefab
-        // markers), editable as before, never pinned (the entity's own pin keeps them), asset ids as their guids.
+        // markers), never pinned (the entity's own pin keeps them), asset ids as their guids. Read only: the scene
+        // keeps them, so component.set refuses them (code sweep F087); entity.set_parent and the prefab commands
+        // change them.
         scene::scene &scene = context.scene();
         const ecs::entity entity = scene.find_guid(guid);
         const core::result<ecs::component_id> id = access::resolve_component_type(context.components(), typeName);
@@ -1265,23 +1279,14 @@ namespace conjure::editor::ui {
         walk.basePath = typeName;
         walk.entityName = &entityName;
         walk.valueScope = valueScope;
-        core::json::document edited = value.value();
-        bool changed = false;
+        core::json::document shown = value.value();
         const ecs::component_info &info = context.components().info(id.value());
         if (info.reflection != nullptr) {
-            changed = mDrawers->draw_object(*info.reflection, edited, false, section, walk);
-        } else if (edited.root().is_object() && edited.root().size() > 0) {
-            changed = mDrawers->draw_json(title, edited, false, section, walk);
+            (void) mDrawers->draw_object(*info.reflection, shown, true, section, walk);
+        } else if (shown.root().is_object() && shown.root().size() > 0) {
+            (void) mDrawers->draw_json(title, shown, true, section, walk);
         } else {
             section.note("No editable data.");
-        }
-        if (changed) {
-            (void) support::run_command(
-              context,
-              "component.set",
-              core::json::object({{"entity", guid.to_string()}, {"path", std::string(typeName)}, {"value", edited}}),
-              support::coalesce_key(guid.to_string(), typeName)
-            );
         }
     }
 
@@ -1731,7 +1736,7 @@ namespace conjure::editor::ui {
         // registered name breaks a tie between two types of one title).
         std::vector<std::pair<std::string, std::string>> rows = {};
         for (const ecs::component_info &info : context.components().types()) {
-            if (!access::is_editable(info) || info.is_tag()) {
+            if (!access::is_editable(info) || info.is_tag() || scene_managed_component(scene, info.id)) {
                 continue;
             }
             if (!entity.is_null() && scene.world().has_raw(entity, info.id)) {

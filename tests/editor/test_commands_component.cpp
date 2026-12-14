@@ -13,6 +13,7 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/scene/scene.h"
+#include "editor/core/component_access.h"
 
 #include <array>
 #include <optional>
@@ -511,6 +512,230 @@ TEST_SUITE("editor/commands_component") {
           core::json::object({{"entity", guid}, {"path", "name.value"}, {"value", "Fine"}})
         );
         CHECK(editor.ok("entity.get", core::json::object({{"entity", guid}})).root()["name"].as_string() == "Fine");
+    }
+
+    TEST_CASE("regression - component.set and component.remove on scene-managed components") {
+        // Code sweep F087: component.set, component.add and component.remove wrote the guid, the parent link and the
+        // prefab markers raw, behind the scene's guid index and hierarchy, and added or removed the disabled tag
+        // without the inactive tag of the descendants. They now refuse the hierarchy, a write of a prefab marker and
+        // the removal of the guid, naming the command that makes the change, and route the guid, the name and the
+        // disabled tag through the scene.
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Child", parent);
+        const std::string grandchild = editor.create_entity("Grandchild", child);
+        const std::string loose = editor.create_entity("Loose");
+        const scene::scene &scene = editor.scene();
+        const auto entity_of = [&scene](const std::string &guid) {
+            return scene.find_guid(core::uuid::parse(guid).value());
+        };
+        const ecs::entity parentEntity = entity_of(parent);
+        const ecs::entity childEntity = entity_of(child);
+        const ecs::entity grandchildEntity = entity_of(grandchild);
+        const ecs::entity looseEntity = entity_of(loose);
+        const usize entries = editor.context().undo().entries().size();
+        const auto refused = [&editor](std::string_view command, core::json::document args, std::string_view named) {
+            const protocol_response response = editor.send(command, std::move(args));
+            CHECK(response.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK_MESSAGE(response.errorMessage.find(named) != std::string::npos, response.errorMessage);
+        };
+
+        // The parent link and the children cache: entity.set_parent moves an entity.
+        refused(
+          "component.set",
+          core::json::object({{"entity", child}, {"path", "parent.value"}, {"value", loose}}),
+          "entity.set_parent"
+        );
+        refused(
+          "component.set",
+          core::json::object({{"entity", child}, {"path", "parent.siblingIndex"}, {"value", 3}}),
+          "entity.set_parent"
+        );
+        refused("component.remove", core::json::object({{"entity", child}, {"type", "parent"}}), "entity.set_parent");
+        refused(
+          "component.add",
+          core::json::object({
+            {"entity", loose},
+            {"type", "parent"},
+            {"value", core::json::object({{"value", parent}})},
+          }),
+          "entity.set_parent"
+        );
+        refused(
+          "component.set",
+          core::json::object({
+            {"entity", parent},
+            {"path", "conjure.scene.children"},
+            {"value", core::json::document::object()},
+          }),
+          "entity.set_parent"
+        );
+        CHECK(scene.tree().parent_of(childEntity) == parentEntity);
+        CHECK(scene.tree().parent_of(grandchildEntity) == childEntity);
+        CHECK(scene.tree().parent_of(looseEntity).is_null());
+
+        // The guid cannot be removed, nor take one another entity carries.
+        refused("component.remove", core::json::object({{"entity", child}, {"type", "guid"}}), "cannot be removed");
+        refused(
+          "component.set",
+          core::json::object({{"entity", child}, {"path", "guid.value"}, {"value", parent}}),
+          "already belongs"
+        );
+        CHECK(entity_of(child) == childEntity);
+        CHECK(entity_of(parent) == parentEntity);
+        CHECK(editor.context().undo().entries().size() == entries);
+        const core::result<void> valid = scene.validate();
+        CHECK_MESSAGE(valid.has_value(), (valid.has_value() ? std::string() : valid.get_error().message()));
+
+        // A new guid goes through the scene's index: the entity is found under it and no longer under the old one,
+        // and undo gives the old one back.
+        const std::string other = core::uuid::generate().to_string();
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", child}, {"path", "guid.value"}, {"value", other}})
+        );
+        CHECK(entity_of(other) == childEntity);
+        CHECK(entity_of(child).is_null());
+        (void) editor.ok("history.undo");
+        CHECK(entity_of(child) == childEntity);
+        CHECK(entity_of(other).is_null());
+        const core::result<void> reindexed = scene.validate();
+        CHECK_MESSAGE(
+          reindexed.has_value(),
+          (reindexed.has_value() ? std::string() : reindexed.get_error().message())
+        );
+
+        // The name goes through the scene; entity.get reads it back as any rename.
+        (void) editor.ok(
+          "component.set",
+          core::json::object({{"entity", child}, {"path", "name.value"}, {"value", "Renamed"}})
+        );
+        CHECK(scene.name_of(childEntity) == core::string_id::intern("Renamed"));
+
+        // The disabled tag: adding it disables the entity and makes its descendants inactive, removing it undoes both,
+        // and each is one undo entry.
+        (void) editor.ok("component.add", core::json::object({{"entity", child}, {"type", "disabled"}}));
+        CHECK_FALSE(scene.is_enabled(childEntity));
+        CHECK_FALSE(scene.is_active(grandchildEntity));
+        CHECK(scene.world().has_raw(grandchildEntity, scene.ids().inactive));
+        (void) editor.ok("component.remove", core::json::object({{"entity", child}, {"type", "disabled"}}));
+        CHECK(scene.is_enabled(childEntity));
+        CHECK(scene.is_active(grandchildEntity));
+        CHECK_FALSE(scene.world().has_raw(grandchildEntity, scene.ids().inactive));
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(scene.is_enabled(childEntity));
+        CHECK(scene.world().has_raw(grandchildEntity, scene.ids().inactive));
+        (void) editor.ok("history.undo");
+        CHECK(scene.is_enabled(childEntity));
+        CHECK_FALSE(scene.world().has_raw(grandchildEntity, scene.ids().inactive));
+        const core::result<void> stillValid = scene.validate();
+        CHECK_MESSAGE(
+          stillValid.has_value(),
+          (stillValid.has_value() ? std::string() : stillValid.get_error().message())
+        );
+    }
+
+    TEST_CASE("regression - F087 component.set refuses the prefab markers, add, remove and prefab.unpack undo") {
+        // The markers link an instance to its asset; prefab.apply, prefab.revert and prefab.unpack change them, so
+        // component.set refuses them. component.add and component.remove of a marker stay open, each the undo of
+        // the other: undoing prefab.unpack puts the markers back through component.add, and the undo of an add is
+        // a remove. The scene keeps no index of the markers that either would leave stale.
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Cell");
+        const std::string leaf = editor.create_entity("Leaf", root);
+        const std::string plain = editor.create_entity("Plain");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/cell"}}));
+        const scene::scene &scene = editor.scene();
+        const ecs::entity rootEntity = scene.find_guid(core::uuid::parse(root).value());
+        const ecs::entity leafEntity = scene.find_guid(core::uuid::parse(leaf).value());
+        const ecs::entity plainEntity = scene.find_guid(core::uuid::parse(plain).value());
+        REQUIRE(scene.world().has_raw(rootEntity, scene.ids().prefabInstance));
+        REQUIRE(scene.world().has_raw(leafEntity, scene.ids().prefabLink));
+        const core::json::document link =
+          editor.ok("component.get", core::json::object({{"entity", leaf}, {"path", "prefab_link"}}));
+
+        const protocol_response set = editor.send(
+          "component.set",
+          core::json::object({
+            {"entity", leaf},
+            {"path", "prefab_link.assetGuid"},
+            {"value", core::uuid::generate().to_string()},
+          })
+        );
+        CHECK(set.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(set.errorMessage.find("prefab.unpack") != std::string::npos);
+        CHECK(scene.world().has_raw(rootEntity, scene.ids().prefabInstance));
+        CHECK(
+          editor.ok("component.get", core::json::object({{"entity", leaf}, {"path", "prefab_link"}})).root() ==
+          link.root()
+        );
+
+        const std::array<std::pair<std::string_view, ecs::component_id>, 2> markers = {{
+          {"prefab_instance", scene.ids().prefabInstance},
+          {"prefab_link", scene.ids().prefabLink},
+        }};
+        for (const auto &[type, id] : markers) {
+            CAPTURE(type);
+            // Removed by hand, the marker comes back with its value on undo.
+            const std::string &target = type == "prefab_instance" ? root : leaf;
+            const ecs::entity targetEntity = type == "prefab_instance" ? rootEntity : leafEntity;
+            const core::json::document before =
+              editor.ok("component.get", core::json::object({{"entity", target}, {"path", std::string(type)}}));
+            (void) editor.ok("component.remove", core::json::object({{"entity", target}, {"type", type}}));
+            CHECK_FALSE(scene.world().has_raw(targetEntity, id));
+            (void) editor.ok("history.undo");
+            REQUIRE(scene.world().has_raw(targetEntity, id));
+            CHECK(
+              editor.ok("component.get", core::json::object({{"entity", target}, {"path", std::string(type)}}))
+                .root() == before.root()
+            );
+            // Added by hand to an entity of no prefab, the marker goes again on undo.
+            (void) editor.ok("component.add", core::json::object({{"entity", plain}, {"type", type}}));
+            CHECK(scene.world().has_raw(plainEntity, id));
+            (void) editor.ok("history.undo");
+            CHECK_FALSE(scene.world().has_raw(plainEntity, id));
+        }
+
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", root}}));
+        CHECK_FALSE(scene.world().has_raw(rootEntity, scene.ids().prefabInstance));
+        CHECK_FALSE(scene.world().has_raw(leafEntity, scene.ids().prefabLink));
+        (void) editor.ok("history.undo");
+        CHECK(scene.world().has_raw(rootEntity, scene.ids().prefabInstance));
+        CHECK(scene.world().has_raw(leafEntity, scene.ids().prefabLink));
+        const core::result<void> valid = scene.validate();
+        CHECK_MESSAGE(valid.has_value(), (valid.has_value() ? std::string() : valid.get_error().message()));
+    }
+
+    TEST_CASE("regression - F087 an added guid is indexed, generated or given, on an entity created raw") {
+        // add_component's own guid route: without a value the scene generates and indexes one (ensure_guid), with
+        // one it indexes that (set_guid). A raw add would leave the first null and the second unindexed.
+        editor_test::headless_editor editor = {};
+        scene::scene &scene = editor.scene();
+        const core::json::document empty = core::json::document::object();
+
+        const core::result<ecs::entity> generated = scene.world().create_entity();
+        REQUIRE(generated.has_value());
+        CONJURE_REQUIRE_OK(access::add_component(scene, generated.value(), scene.ids().guid, empty.root()));
+        const std::optional<core::uuid> made = scene.guid_of(generated.value());
+        REQUIRE(made.has_value());
+        CHECK(scene.find_guid(*made) == generated.value());
+
+        const core::result<ecs::entity> given = scene.world().create_entity();
+        REQUIRE(given.has_value());
+        const core::uuid chosen = core::uuid::generate();
+        const core::json::document value = core::json::object({{"value", chosen.to_string()}});
+        CONJURE_REQUIRE_OK(access::add_component(scene, given.value(), scene.ids().guid, value.root()));
+        CHECK(scene.guid_of(given.value()) == chosen);
+        CHECK(scene.find_guid(chosen) == given.value());
+
+        // A guid another entity carries is refused, and the entity is left without one.
+        const core::result<ecs::entity> taken = scene.world().create_entity();
+        REQUIRE(taken.has_value());
+        const core::result<void> duplicate =
+          access::add_component(scene, taken.value(), scene.ids().guid, value.root());
+        CHECK_FALSE(duplicate.has_value());
+        CHECK_FALSE(scene.guid_of(taken.value()).has_value());
+        CHECK(scene.find_guid(chosen) == given.value());
     }
 
     TEST_CASE("regression - N4 component.set, component.add and entity.create refuse a layer index of 32 or more") {
