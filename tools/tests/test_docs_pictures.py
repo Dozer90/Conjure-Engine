@@ -111,9 +111,6 @@ class ToolTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.folder.name)
 
-    def tearDown(self) -> None:
-        self.folder.cleanup()
-
     def test_without_djxl_the_copies_are_left_out_unless_the_build_deploys(self) -> None:
         self.assertIsNone(pictures.resolve_tool({}))
         self.assertIsNone(pictures.resolve_tool({pictures.DEPLOY_VARIABLE: "0"}))
@@ -167,36 +164,77 @@ class ToolTests(unittest.TestCase):
         finally:
             pictures.BUILD["tool"] = None
 
-    def test_a_check_only_build_without_a_converter_writes_no_copies(self) -> None:
+    def build(self, pages: list[str], environment: dict[str, str]) -> pathlib.Path:
+        """A build without djxl: the site holds design renders no page shows, and each of 'pages' is post-processed;
+        returns the site after on_post_build, which plugin_error makes raise RuntimeError."""
         site = self.root / "site"
-        site.mkdir()
-        (site / "a.jxl").write_bytes(b"a")
-        pictures.BUILD["tool"] = None
-        with unittest.mock.patch.dict(os.environ, {pictures.CHECK_VARIABLE: "1"}):
+        (site / "assets" / "mockup").mkdir(parents=True, exist_ok=True)
+        for name in ("aurora", "midnight"):
+            (site / "assets" / "mockup" / f"{name}.jxl").write_bytes(b"render")
+        environment = {pictures.CHECK_VARIABLE: "", pictures.TOOL_VARIABLE: "", pictures.CI_VARIABLE: "",
+                       **environment}
+        with unittest.mock.patch.dict(os.environ, environment), \
+                unittest.mock.patch.object(pictures, "plugin_error", RuntimeError):
+            pictures.on_config(None)
+            for index, html in enumerate(pages):
+                pictures.on_post_page(html, page=types.SimpleNamespace(url=f"page-{index}/"), config=None)
             pictures.on_post_build(config=types.SimpleNamespace(site_dir=str(site)))
-        self.assertFalse((site / "a.png").exists())
+        return site
 
-    def test_a_build_with_pictures_and_no_converter_fails_unless_only_checked(self) -> None:
-        site = self.root / "site"
-        site.mkdir()
-        (site / "a.jxl").write_bytes(b"a")
-        pictures.BUILD["tool"] = None
-        with unittest.mock.patch.dict(os.environ, {pictures.CHECK_VARIABLE: "", pictures.TOOL_VARIABLE: ""}), \
-                unittest.mock.patch.object(pictures, "plugin_error", RuntimeError), \
-                self.assertRaisesRegex(RuntimeError, "holds 1 .jxl picture\\(s\\) and no djxl"):
-            pictures.on_post_build(config=types.SimpleNamespace(site_dir=str(site)))
-        self.assertFalse((site / "a.png").exists())
+    def tearDown(self) -> None:
+        pictures.BUILD.update(tool=None, shown=set())
+        self.folder.cleanup()
 
-    def test_only_a_check_only_build_or_one_without_pictures_may_lack_copies(self) -> None:
+    def test_pictures_no_page_shows_need_no_copies(self) -> None:
+        site = self.build(['<img alt="logo" src="logo.png">', "<p>no picture</p>"], {})
+        self.assertEqual(list(site.rglob("*.png")), [])
+
+    def test_a_build_whose_pages_show_pictures_and_no_converter_fails(self) -> None:
+        pages = ['<img alt="a" src="images/tour/a.jxl">',
+                 '<picture><source srcset="b.jxl" type="image/jxl"><img alt="b" src="images/tour/b.jxl"></picture>',
+                 '<img alt="a" src="images/tour/a.jxl">']  # the same picture on another page counts again
+        for environment in ({}, {pictures.CHECK_VARIABLE: "0", pictures.CI_VARIABLE: "true"}):
+            with self.subTest(environment=environment), \
+                    self.assertRaisesRegex(RuntimeError, "the pages show 3 .jxl picture\\(s\\) and there is no djxl"):
+                self.build(pages, environment)
+
+    def test_a_check_only_build_in_ci_writes_no_copies(self) -> None:
+        site = self.build(['<img alt="a" src="images/tour/a.jxl">'],
+                          {pictures.CHECK_VARIABLE: "1", pictures.CI_VARIABLE: "true"})
+        self.assertEqual(list(site.rglob("*.png")), [])
+
+    def test_a_check_only_build_outside_ci_is_refused(self) -> None:
+        for ci in ("", "false", "1", "True"):
+            with self.subTest(ci=ci), self.assertRaisesRegex(ValueError, "honoured only in CI"):
+                pictures.resolve_tool({pictures.CHECK_VARIABLE: "1", pictures.CI_VARIABLE: ci})
+        self.assertIsNone(pictures.resolve_tool({pictures.CHECK_VARIABLE: "1", pictures.CI_VARIABLE: "true"}))
+
+    def test_a_build_s_shown_pictures_start_empty(self) -> None:
+        pictures.BUILD["shown"] = {("old/", "a.jxl")}
+        with unittest.mock.patch.dict(os.environ, {pictures.CHECK_VARIABLE: "", pictures.TOOL_VARIABLE: ""}):
+            pictures.on_config(None)
+        self.assertEqual(pictures.BUILD["shown"], set())
+
+    def test_the_pictures_a_page_shows_are_its_jxl_images(self) -> None:
+        html = ('<img alt="a" src="a.jxl"><img src="b.png"><picture><source srcset="c.jxl" type="image/jxl">'
+                '<IMG class="x" SRC="c.jxl" /></picture><img src="d.jxl?v=1">')
+        self.assertEqual(pictures.shown_pictures(html), ["a.jxl", "c.jxl"])
+
+    def test_only_a_check_only_build_in_ci_or_one_without_pictures_may_lack_copies(self) -> None:
+        ci = {pictures.CHECK_VARIABLE: "1", pictures.CI_VARIABLE: "true"}
         self.assertIsNone(pictures.missing_copies({}, 0))
-        self.assertIsNone(pictures.missing_copies({pictures.CHECK_VARIABLE: "1"}, 3))
-        for environment in ({}, {pictures.CHECK_VARIABLE: "0"}, {pictures.CHECK_VARIABLE: ""}):
+        self.assertIsNone(pictures.missing_copies(ci, 3))
+        for environment in ({}, {pictures.CHECK_VARIABLE: "1"},
+                            {pictures.CHECK_VARIABLE: "0", pictures.CI_VARIABLE: "true"},
+                            {pictures.CHECK_VARIABLE: "", pictures.CI_VARIABLE: "true"}):
             with self.subTest(environment=environment):
-                self.assertIn(f"or {pictures.CHECK_VARIABLE}=1", pictures.missing_copies(environment, 3))
+                self.assertIn(f"set {pictures.TOOL_VARIABLE}", pictures.missing_copies(environment, 3))
 
     def test_a_build_both_deployed_and_only_checked_is_refused(self) -> None:
-        with self.assertRaisesRegex(ValueError, "are both set"):
-            pictures.resolve_tool({pictures.DEPLOY_VARIABLE: "1", pictures.CHECK_VARIABLE: "1"})
+        for ci in ("", "true"):
+            with self.subTest(ci=ci), self.assertRaisesRegex(ValueError, "are both set"):
+                pictures.resolve_tool({pictures.DEPLOY_VARIABLE: "1", pictures.CHECK_VARIABLE: "1",
+                                       pictures.CI_VARIABLE: ci})
 
 
 if __name__ == "__main__":

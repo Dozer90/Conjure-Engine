@@ -774,6 +774,102 @@ class RunRootTests(TestCase):
         self.assertTrue((root / "feature_test").is_dir())
         self.assertTrue((root / "notes.txt").is_file())
 
+    def test_a_root_spelled_another_way_is_still_found_in_a_protected_folder(self) -> None:
+        folder = pathlib.Path(self.folder.name).resolve()
+        repository = folder / "repo"
+        (repository / "tools").mkdir(parents=True)
+        spellings = [repository / "tools" / ".." / "tools" / "new"]
+        if os.name == "nt":
+            spellings += [pathlib.Path("\\\\?\\" + str(repository / "tools")), pathlib.Path("\\\\?\\" + str(folder))]
+        for root in spellings:
+            with self.subTest(root=root), self.assertRaisesRegex(shots.UsageError, "holds or lies in"):
+                shots.check_run_root(root, self.NAMES, [repository])
+
+    def test_a_folder_lies_in_another_by_file_identity_on_any_folder_of_its_path(self) -> None:
+        folder = pathlib.Path(self.folder.name).resolve()
+        (folder / "a" / "b").mkdir(parents=True)
+        (folder / "other").mkdir()
+        twin = {(str(folder / "a"), str(folder / "other"))}  # as two spellings of one folder would be
+
+        def samefile(one, other):
+            return (str(one), str(other)) in twin
+
+        with unittest.mock.patch.object(shots.os.path, "samefile", samefile):
+            self.assertTrue(shots.lies_in(folder / "a" / "b" / "new", folder / "other"))
+            self.assertTrue(shots.overlaps(folder / "a" / "b", folder / "other"))
+            self.assertTrue(shots.overlaps(folder / "other", folder / "a" / "b"))
+            self.assertFalse(shots.lies_in(folder / "other", folder / "a"))
+        self.assertFalse(shots.lies_in(folder / "a", folder / "missing"))
+        self.assertFalse(shots.overlaps(folder / "a", folder / "other"))
+
+    def test_clearing_the_root_deletes_the_tool_s_folder_last(self) -> None:
+        root = pathlib.Path(self.folder.name) / "root"
+        for name in ("z", shots.TOOL_FOLDER, "a"):
+            (root / name).mkdir(parents=True)
+        order = []
+        delete_entry = shots.delete_entry
+
+        def recording(entry):
+            order.append(entry.name)
+            delete_entry(entry)
+
+        with unittest.mock.patch.object(shots, "delete_entry", recording):
+            self.assertEqual(shots.clear_root(root), [])
+        self.assertEqual(order, ["a", "z", shots.TOOL_FOLDER])
+        self.assertFalse(root.exists())
+
+    def test_what_resists_deletion_is_tried_again_then_left_listed_as_the_tool_s(self) -> None:
+        root = pathlib.Path(self.folder.name) / "root"
+        (root / shots.TOOL_FOLDER).mkdir(parents=True)
+        shots.note_made(root, "locked")
+        (root / "locked").mkdir()
+        (root / "locked" / "held.txt").write_text("open", encoding="utf-8")
+        (root / "gone").mkdir()
+        tries = []
+        delete_entry = shots.delete_entry
+
+        def resisting(entry):
+            if entry.name == "locked":
+                tries.append(entry.name)
+                return
+            delete_entry(entry)
+
+        with unittest.mock.patch.object(shots, "delete_entry", resisting), \
+                unittest.mock.patch.object(shots, "CLEAR_RETRY_SECONDS", 0.001):
+            self.assertEqual(shots.clear_root(root), [shots.TOOL_FOLDER, "locked"])
+        self.assertEqual(len(tries), shots.CLEAR_ATTEMPTS)
+        self.assertEqual(sorted(path.name for path in root.iterdir()), [shots.TOOL_FOLDER, "locked"])
+        self.assertEqual(shots.made(root), [shots.TOOL_FOLDER, "locked"])
+        self.assertEqual(shots.not_made(root), [])
+        self.assertEqual(shots.fresh_root(root), root / shots.TOOL_FOLDER)  # the next page deletes it
+        self.assertFalse((root / "locked").exists())
+
+    def test_an_entry_that_gives_way_on_a_second_try_is_deleted(self) -> None:
+        root = pathlib.Path(self.folder.name) / "root"
+        (root / "slow").mkdir(parents=True)
+        tries = []
+        delete_entry = shots.delete_entry
+
+        def once_resisting(entry):
+            tries.append(entry.name)
+            if tries.count("slow") > 1:
+                delete_entry(entry)
+
+        with unittest.mock.patch.object(shots, "delete_entry", once_resisting), \
+                unittest.mock.patch.object(shots, "CLEAR_RETRY_SECONDS", 0.001):
+            self.assertEqual(shots.clear_root(root), [])
+        self.assertFalse(root.exists())
+
+    def test_a_fresh_root_whose_old_entries_resist_is_refused(self) -> None:
+        root = pathlib.Path(self.folder.name) / "root"
+        (root / shots.TOOL_FOLDER).mkdir(parents=True)
+        shots.note_made(root, "locked")
+        (root / "locked").mkdir()
+        with unittest.mock.patch.object(shots, "delete_entry", lambda entry: None), \
+                unittest.mock.patch.object(shots, "CLEAR_RETRY_SECONDS", 0.001), \
+                self.assertRaisesRegex(OSError, "could not be deleted"):
+            shots.fresh_root(root)
+
     def test_clearing_the_root_removes_it_unless_kept(self) -> None:
         root = pathlib.Path(self.folder.name) / "root"
         for keep in (True, False):
@@ -1244,6 +1340,52 @@ class RunTests(TestCase):
         self.assertTrue((self.images / "main-window.jxl").is_file())
         self.assertFalse((self.images / "inspector.jxl").exists())
 
+    def test_a_failed_copy_leaves_the_old_picture_whole(self) -> None:
+        self.assertEqual(self.run_page(FakeCapture(body=10))[1], [])
+        old = (self.images / "inspector.jxl").read_bytes()
+        copyfile = shutil.copyfile
+        calls = []
+
+        def truncating_second(source, target, *rest, **named):
+            calls.append(pathlib.Path(target))
+            if len(calls) == 2:
+                pathlib.Path(target).write_bytes(b"half a picture")  # as a copy cut short would leave it
+                raise OSError("the disk is full")
+            return copyfile(source, target, *rest, **named)
+
+        with unittest.mock.patch.object(shots.shutil, "copyfile", truncating_second):
+            summary, problems, review = self.run_page(FakeCapture(body=90))
+        self.assertIn("the disk is full", problems[0])
+        self.assertEqual(review, [self.images / "main-window.jxl"])
+        self.assertEqual((self.images / "inspector.jxl").read_bytes(), old)
+        self.assertEqual(sorted(path.name for path in self.images.iterdir()),
+                         ["commands.json", "inspector.jxl", "main-window.jxl"])
+        self.assertTrue(all(target.name.endswith(".jxl.part") for target in calls), calls)
+
+    def test_a_page_whose_run_root_keeps_something_fails_and_keeps_its_pictures_listed(self) -> None:
+        delete_entry = shots.delete_entry
+
+        def resisting(entry):
+            if entry.name != "My Game":
+                delete_entry(entry)
+
+        take = shots.take
+
+        def writing(page, editor, root, capture):
+            (root / "My Game").mkdir()  # as the editor would through ${work}
+            return take(page, editor, root, capture)
+
+        with unittest.mock.patch.object(shots, "delete_entry", resisting), \
+                unittest.mock.patch.object(shots, "CLEAR_RETRY_SECONDS", 0.001), \
+                unittest.mock.patch.object(shots, "take", writing):
+            summary, problems, review = self.run_page()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"still holds {shots.TOOL_FOLDER}, My Game after the page", problems[0])
+        self.assertEqual(review, [self.images / "main-window.jxl", self.images / "inspector.jxl"])
+        self.assertEqual(shots.made(self.root), [shots.TOOL_FOLDER, "My Game"])
+        self.assertEqual(self.run_page()[1], [])  # the next page deletes it
+        self.assertFalse(self.root.exists())
+
     def test_a_failed_conversion_is_named(self) -> None:
         summary, problems, review = self.run_page(FAKE_JXL_FAIL="1")
         self.assertEqual(problems, ["cjxl could not convert main-window.ppm: the fake failed"])
@@ -1330,6 +1472,21 @@ class MainTests(TestCase):
         self.assertNotIn("third", output.getvalue())
         self.assertIn(f"New or changed, to review:\n  {written}", output.getvalue())
 
+
+    def test_ctrl_c_still_lists_the_pictures_taken_to_review(self) -> None:
+        tree = Tree(pathlib.Path(self.folder.name) / "tree")
+        first, second = (tree.page(name, commands=COMMANDS) for name in ("first", "second"))
+        written = pathlib.Path(self.folder.name) / "first-shot.jxl"
+        load = shots.load_page
+        with unittest.mock.patch.object(shots, "load_page",
+                                        side_effect=lambda source: load(source, tree.api, tree.root)), \
+                unittest.mock.patch.object(shots, "process", side_effect=[("1 picture(s): 1 new", [], [written], []),
+                                                                          KeyboardInterrupt]), \
+                contextlib.redirect_stdout(io.StringIO()) as output, \
+                self.assertRaises(KeyboardInterrupt):
+            shots.take_pages([first, second], False, pathlib.Path("editor"), None, FakeCapture(),
+                             pathlib.Path(self.folder.name) / "ConjureDocs")
+        self.assertIn(f"New or changed, to review:\n  {written}", output.getvalue())
 
     def real_run_arguments(self) -> list[str]:
         editor = pathlib.Path(self.folder.name) / "editor" / "conjure_editor.exe"

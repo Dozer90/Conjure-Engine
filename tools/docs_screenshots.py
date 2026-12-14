@@ -162,6 +162,9 @@ DEFAULT_RUN_ROOT = pathlib.Path("C:/ConjureDocs")
 TOOL_FOLDER = ".docs-screenshots"
 # In TOOL_FOLDER: the run root's entries the tool made (TOOL_FOLDER aside), which a page may delete.
 MADE_FILE = "made.json"
+# A run root entry that resists deletion (a file another program still holds open) is tried again this often.
+CLEAR_ATTEMPTS = 3
+CLEAR_RETRY_SECONDS = 0.5
 USER_MASK = "<user>"
 WORK_PLACEHOLDER = "${work}"
 WORK_NAME = "work"
@@ -608,9 +611,24 @@ def stays_inside(folder: pathlib.Path, relative: str) -> bool:
 
 
 def overlaps(one: pathlib.Path, other: pathlib.Path) -> bool:
-    """Whether one folder is the other or lies in it, either way, once both are resolved."""
-    one, other = one.resolve(), other.resolve()
-    return one.is_relative_to(other) or other.is_relative_to(one)
+    """Whether one folder is the other or lies in it, either way: by their resolved paths, and by what the file system
+    says is the same folder (os.path.samefile on each existing folder of one's path and the other), so no spelling of
+    a path (a \\\\?\\ prefix, an administrative share, a link) slips past."""
+    resolved, other_resolved = one.resolve(), other.resolve()
+    if resolved.is_relative_to(other_resolved) or other_resolved.is_relative_to(resolved):
+        return True
+    return lies_in(one, other) or lies_in(other, one)
+
+
+def lies_in(inner: pathlib.Path, outer: pathlib.Path) -> bool:
+    """Whether 'inner' or a folder it lies in is 'outer', by file identity; False when 'outer' does not exist."""
+    if not outer.exists():
+        return False
+    for folder in (inner.absolute(), *inner.absolute().parents):
+        with contextlib.suppress(OSError):
+            if folder.exists() and os.path.samefile(folder, outer):
+                return True
+    return False
 
 
 def user_names() -> list[str]:
@@ -684,28 +702,53 @@ def fresh_root(root: pathlib.Path) -> pathlib.Path:
     unknown = not_made(root)
     if unknown:
         raise OSError(f"it holds {', '.join(unknown)}, which this tool did not make")
-    clear_root(root, keep=True)
+    left = clear_root(root, keep=True)
+    if left:
+        raise OSError(f"{', '.join(left)} could not be deleted")
     run = root / TOOL_FOLDER
     run.mkdir(parents=True)
     (run / MADE_FILE).write_text("[]", encoding="utf-8")
     return run
 
 
-def clear_root(root: pathlib.Path, keep: bool = False) -> None:
+def clear_root(root: pathlib.Path, keep: bool = False) -> list[str]:
     """Deletes what the tool made in the run root: every entry when it holds only that (a page's own start checked it
-    held nothing else, so what the page's editor wrote through ${work} goes too), then the root itself unless 'keep'.
-    Errors are passed over: a page ends with what it could remove."""
+    held nothing else, so what the page's editor wrote through ${work} goes too), TOOL_FOLDER last, since its MADE_FILE
+    lists what the tool made; then the root itself unless 'keep'. An entry that resists is tried again, CLEAR_ATTEMPTS
+    times in all. The names of the entries left, which stay listed in MADE_FILE (TOOL_FOLDER is kept for it), so that
+    the next page may delete them."""
     if not root.is_dir():
-        return
-    for entry in root.iterdir():
-        if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry, ignore_errors=True)
-        else:
-            with contextlib.suppress(OSError):
-                entry.unlink()
+        return []
+    left = []
+    for attempt in range(CLEAR_ATTEMPTS):
+        if attempt:
+            time.sleep(CLEAR_RETRY_SECONDS)
+        for entry in sorted(root.iterdir(), key=lambda entry: entry.name == TOOL_FOLDER):
+            if entry.name == TOOL_FOLDER and any(other.name != TOOL_FOLDER for other in root.iterdir()):
+                continue
+            delete_entry(entry)
+        left = sorted(entry.name for entry in root.iterdir())
+        if not left:
+            break
+    if left:
+        with contextlib.suppress(OSError):
+            (root / TOOL_FOLDER).mkdir(exist_ok=True)
+            names = sorted(set(made(root)[1:]) | {name for name in left if name != TOOL_FOLDER})
+            (root / TOOL_FOLDER / MADE_FILE).write_text(json.dumps(names), encoding="utf-8")
+        return left
     if not keep:
         with contextlib.suppress(OSError):
             root.rmdir()
+    return []
+
+
+def delete_entry(entry: pathlib.Path) -> None:
+    """Deletes a file, a link or a folder of the run root; errors are passed over (clear_root looks at what is left)."""
+    if entry.is_dir() and not entry.is_symlink():
+        shutil.rmtree(entry, ignore_errors=True)
+    else:
+        with contextlib.suppress(OSError):
+            entry.unlink()
 
 
 def user_name_notes(log: pathlib.Path, names: list[str]) -> list[str]:
@@ -1103,8 +1146,9 @@ def ignored_areas(shot: Shot) -> list[docs_window.Rect]:
 def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], list[str], list[str]]:
     """Writes the run's pictures that changed into the page's folder as JPEG XL; the ids of the new, the changed and
     the unchanged pictures. A picture changed when a pixel outside its ignored areas differs from the one there. Every
-    picture is compared and encoded before the first is copied, so a failed conversion leaves the folder as it was;
-    StoreError, naming those already copied, when a copy fails."""
+    picture is compared and encoded before the first is copied, so a failed conversion leaves the folder as it was.
+    Each copy goes to a .part file beside its picture, which then replaces it whole, so a failed copy leaves the old
+    picture as it was; StoreError, naming those already copied, when a copy fails."""
     new, altered, unchanged = [], [], []
     (run / "old").mkdir()
     for shot in page.commands.shots:
@@ -1125,8 +1169,14 @@ def store(page: Page, run: pathlib.Path, tools: JxlTools) -> tuple[list[str], li
     try:
         for shot_id in new + altered:
             page.images.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(run / "pictures" / f"{shot_id}.jxl", page.images / f"{shot_id}.jxl")
-            stored.append(page.images / f"{shot_id}.jxl")
+            target = page.images / f"{shot_id}.jxl"
+            partial = target.with_name(f"{target.name}.part")
+            try:
+                shutil.copyfile(run / "pictures" / f"{shot_id}.jxl", partial)
+                os.replace(partial, target)
+            finally:
+                partial.unlink(missing_ok=True)
+            stored.append(target)
     except OSError as error:
         raise StoreError(f"the pictures could not all be copied into {page.images}: {error}", stored) from error
     return new, altered, unchanged
@@ -1142,6 +1192,19 @@ def process(page: Page, editor: pathlib.Path, tools: JxlTools, capture,
         run = fresh_root(root)
     except OSError as error:
         return "", [f"the run root {root} could not be emptied: {error}"], [], []
+    try:
+        summary, problems, review, notes = take_and_store(page, editor, tools, capture, root, run)
+    finally:
+        left = clear_root(root)
+    if left:
+        problems = [*problems, f"the run root {root} still holds {', '.join(left)} after the page, which the tool "
+                    f"lists as its own for the next page to delete"]
+    return summary, problems, review, notes
+
+
+def take_and_store(page: Page, editor: pathlib.Path, tools: JxlTools, capture, root: pathlib.Path,
+                   run: pathlib.Path) -> tuple[str, list[str], list[pathlib.Path], list[str]]:
+    """process' work in the emptied run root: the page's pictures taken and stored."""
     notes = []
     try:
         problems, notes = take(page, editor, root, capture)
@@ -1153,8 +1216,6 @@ def process(page: Page, editor: pathlib.Path, tools: JxlTools, capture,
         return "", [str(error)], error.stored, notes
     except (ConvertError, ValueError, OSError) as error:
         return "", [str(error)], [], notes
-    finally:
-        clear_root(root)
     review = [page.images / f"{shot_id}.jxl" for shot_id in new + altered]
     return (f"{len(page.commands.shots)} picture(s): {len(new)} new, {len(altered)} changed, "
             f"{len(unchanged)} unchanged"), [], review, notes
@@ -1234,12 +1295,26 @@ def main(argv: list[str] | None = None, capture=None) -> int:
 def take_pages(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path | None, tools: JxlTools | None,
                capture, run_root: pathlib.Path | None) -> int:
     """Checks each page and, unless 'markers', takes its pictures; stops at the first page a guard stopped. The exit
-    code."""
+    code. The pictures to review are listed however the run ends, Ctrl+C included."""
     if not sources:
         print("docs_screenshots: no page has a screenshot marker or a command file")
         return 0
-    failed = stopped = False
     review = []
+    try:
+        failed, stopped = take_each(sources, markers, editor, tools, capture, run_root, review)
+    finally:
+        if review:
+            print("New or changed, to review:")
+            for picture in review:
+                print(f"  {picture.relative_to(ROOT) if picture.is_relative_to(ROOT) else picture}")
+    return 1 if failed or stopped else 0
+
+
+def take_each(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path | None, tools: JxlTools | None,
+              capture, run_root: pathlib.Path | None, review: list[pathlib.Path]) -> tuple[bool, bool]:
+    """take_pages' loop: adds each page's pictures to review to 'review' as soon as they are stored, so they are listed
+    even when Ctrl+C ends the run; whether a page failed and whether a guard stopped the run."""
+    failed = stopped = False
     for source_path in sources:
         page, problems = load_page(source_path)
         summary = (f"{len(page.markers)} marker(s), {len(page.commands.shots)} shot(s)" if page.commands is not None
@@ -1263,11 +1338,7 @@ def take_pages(sources: list[pathlib.Path], markers: bool, editor: pathlib.Path 
             print(f"{page.name}: {summary}")
         for note in notes:
             print(f"  note: {note}")
-    if review:
-        print("New or changed, to review:")
-        for picture in review:
-            print(f"  {picture.relative_to(ROOT) if picture.is_relative_to(ROOT) else picture}")
-    return 1 if failed or stopped else 0
+    return failed, stopped
 
 
 if __name__ == "__main__":
