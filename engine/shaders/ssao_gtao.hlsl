@@ -1,7 +1,9 @@
 // GTAO (docs/design/02_renderer.md R10, 3.7): half-resolution horizon search with 2 slices x 4 steps
-// per side (shared/gtao.hlsli), a 4x4 interleaved rotation pattern cycling over 16 frames, a thickness heuristic
-// and a cosine-weighted visibility integral. The visibility is written unclamped to an R16_FLOAT texture: the
-// blur averages it over the pattern's 16 rotations, then clamps the mean and applies pow(ao, intensity).
+// per side (shared/gtao.hlsli), a fixed 4x4 interleaved rotation pattern, a thickness heuristic and a
+// cosine-weighted visibility integral. The visibility is written unclamped to an R16_FLOAT texture: the blur averages
+// it over the pattern's 16 rotations, then clamps the mean and applies pow(ao, intensity). The pattern does not
+// change from frame to frame: v1 has no temporal filter to average a frame cycle (R10, R23), so a cycle would only
+// make an unchanged scene shimmer (#260).
 
 #include "gpu_types.hlsli"
 #include "octahedral.hlsli"
@@ -44,8 +46,7 @@ void cs_main(uint3 threadId : SV_DispatchThreadID) {
     gViewDepthOut[threadId.xy] = -position.z;
     float3 normal = octahedral_decode(gViewNormals.Load(int3(texel, 0)));
 
-    float frameRotation = float(gView.flags.z & 15) / 16.0;
-    float noise = ordered_dither_4x4(threadId.xy) + frameRotation;
+    float noise = ordered_dither_4x4(threadId.xy);
     gAmbientOcclusion[threadId.xy] = gtao_visibility(
       pixel,
       float2(viewportSize),

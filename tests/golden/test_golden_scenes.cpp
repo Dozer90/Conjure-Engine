@@ -164,6 +164,37 @@ TEST_SUITE("golden/scenes") {
         check_scene("ssao_only", expected);
     }
 
+    TEST_CASE("regression - #260 ssao_only draws the same ambient occlusion after 3 and after 4 frames") {
+        // GTAO once rotated its 4x4 dither by the frame index (a sixteenth of a half turn per frame) with no temporal
+        // filter to average the cycle, so an unchanged scene and camera drew a different picture every frame. Two
+        // consecutive frames are compared: frames 8 apart would not show it, since a half-turn shift only swaps
+        // the pass's two slices. ssao_only's exposure is manual, so nothing else in the picture depends on the frame.
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        require_golden_run();
+        temp_directory scratch("golden");
+        const std::filesystem::path project = stage_project(scratch.path());
+        const std::string sceneId = scene_uuid(project, "ssao_only");
+
+        golden_options options = {};
+        options.backendName = std::string(golden_image::platform_backend_name());
+        options.projectDirectory = project;
+        options.aoDebugView = true;
+        options.settleFrames = 3;
+        const core::result<core::image> early = golden_image::render_offscreen(sceneId, options);
+        CONJURE_REQUIRE_OK(early);
+        options.settleFrames = 4;
+        const core::result<core::image> late = golden_image::render_offscreen(sceneId, options);
+        CONJURE_REQUIRE_OK(late);
+
+        golden_options exact = {};
+        exact.channelTolerance = 0;
+        exact.maxMismatchFraction = 0.0f;
+        exact.maxMeanAbsoluteError = 0.0f;
+        const golden_result verdict = golden_image::compare_images(early.value(), late.value(), exact);
+        CHECK_MESSAGE(verdict.passed, verdict.message);
+        CHECK(early.value() == late.value());
+    }
+
     TEST_CASE("golden - hdr_bloom_tonemap_aces matches its " CONJURE_GOLDEN_BACKEND " reference") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         scene_expectation expected = {};

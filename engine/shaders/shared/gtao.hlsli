@@ -115,7 +115,7 @@ float gtao_radius_pixels(float viewDepth, float projectionScaleY, float viewport
 }
 
 // The visibility of the surface at 'position' (view space) with view-space 'normal', seen at the depth texel
-// centre 'pixel', for the rotation 'noise' (a fraction of a half turn; the 4x4 pattern and the frame cycle).
+// centre 'pixel', for the rotation 'noise' (a fraction of a half turn; the fixed 4x4 pattern).
 // 'viewportSize' is the full resolution and 'halfSize' the AO texture's. The result is not clamped to 1 (see
 // gtao_slice_visibility); the blur averages it over the 16 rotations of the pattern and clamps the mean.
 float gtao_visibility(

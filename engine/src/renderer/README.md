@@ -373,7 +373,9 @@ holding the id follows the resize.
   pattern, so clamping before the blur's mean greyed it. The estimator itself (`shared/gtao.hlsli`: horizons on
   their own sides, a unit slice axis, each slice weighted by how far it turns around V per radian of screen angle,
   samples at depth texel centres, faded samples falling toward the slice's tangent plane) and the blur's sliding
-  window and predicted-depth weights are recorded in `02_renderer.md` 3.7.
+  window and predicted-depth weights are recorded in `02_renderer.md` 3.7. The 4x4 rotation pattern is fixed: it
+  is not rotated from frame to frame, since v1 has no temporal filter to average such a cycle and it only made an
+  unchanged scene shimmer (#260, R23).
 - A local light's shadow is read through `shared/shadow_lookup.hlsli`: a point light's face is picked from the
   normal-offset point, PCF and PCSS taps that leave a face read the neighbouring face, blocker depths from a
   neighbour are converted to the centre face, and atlas reads are inset half a texel (`02_renderer.md` 3.4). The

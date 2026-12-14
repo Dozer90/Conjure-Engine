@@ -106,6 +106,11 @@ The default limits are those of `golden_options`: a pixel mismatches when a chan
 to 0.5 % of the pixels may mismatch, and the mean absolute error may be at most 1.0. The loose limits allow a channel
 difference of 8 and 2 % mismatching pixels.
 
+One more case renders `ssao_only` after three and after four frames and requires the two pictures to be equal byte for
+byte (#260): GTAO's 4x4 rotation pattern is fixed, so an unchanged scene draws the same ambient occlusion every
+frame. Consecutive frames are compared because a rotation that turned with the frame index would differ between
+them, while frames eight apart would not show it (a half turn swaps the pass's two slices).
+
 ### The editor cases
 
 `test_golden_editor.cpp` compiles to nothing without the editor (`CONJURE_BUILD_EDITOR`, never in Distribution).
