@@ -1361,7 +1361,7 @@ TEST_SUITE("renderer/gpu") {
 
     TEST_CASE("regression - code sweep F400 [gpu] an RGBA8_UNORM target holds the display values an sRGB one does") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
-        // The editor's swapchain is RGBA8_UNORM: the blit into it encodes sRGB in the shader (ENCODE_SRGB=1)
+        // Every swapchain is RGBA8_UNORM: the blit into it encodes sRGB in the shader (ENCODE_SRGB=1)
         // where an RGBA8_SRGB target is encoded by the hardware. The same view into both kinds of target must
         // read back the same bytes; a blit that copied the linear sample would read back far darker mid-tones.
         log_capture logs = {};
@@ -2199,7 +2199,7 @@ TEST_SUITE("renderer/gpu") {
         log_capture logs = {};
         headless_renderer fixture = make_headless_renderer(true);
         // The tonemap writes an RGBA8_SRGB target itself; the other formats take the blit, BGRA8_SRGB as into a
-        // swapchain back buffer (which cannot be read back), RGBA8_UNORM as into the editor's swapchain (its blit
+        // swapchain back buffer (which cannot be read back), RGBA8_UNORM as into every swapchain (its blit
         // encodes sRGB, code sweep F400 option B). R11G11B10_FLOAT has no alpha to check.
         const std::array<target_format_case, 4> formats = {{
           {rhi::texture_format::RGBA8_SRGB, "RGBA8_SRGB", 188},

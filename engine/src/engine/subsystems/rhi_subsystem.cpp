@@ -102,7 +102,7 @@ core::result<void> rhi_subsystem::startup(engine_context &context) {
         swapchainDesc.width = size.x;
         swapchainDesc.height = size.y;
         swapchainDesc.vsync = config.window.vsync;
-        swapchainDesc.format = swapchain_format(config);
+        swapchainDesc.format = swapchain_format();
         core::result<std::unique_ptr<rhi::swapchain>> swapchain =
           rhi::swapchain::create(*mServices->device, desc.window, swapchainDesc);
         if (!swapchain.has_value()) {
@@ -170,8 +170,8 @@ std::vector<rhi::graphics_backend> rhi_subsystem::candidate_backends(rhi_backend
     return candidates;
 }
 
-rhi::texture_format rhi_subsystem::swapchain_format(const engine_config &config) noexcept {
-    return config.editor ? rhi::texture_format::RGBA8_UNORM : rhi::texture_format::RGBA8_SRGB;
+rhi::texture_format rhi_subsystem::swapchain_format() noexcept {
+    return rhi::texture_format::RGBA8_UNORM;
 }
 
 rhi::native_window rhi_subsystem::to_native_window(const platform::native_window_handle &handle) noexcept {

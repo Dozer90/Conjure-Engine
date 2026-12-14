@@ -10,6 +10,7 @@
     #include "conjure/editor/editor_context.h"
     #include "conjure/renderer/gpu_ids.h"
     #include "conjure/renderer/render_scene.h"
+    #include "conjure/rhi/texture_format.h"
 #endif
 
 #include <memory>
@@ -21,7 +22,9 @@
 // editor camera, the Game panel one through the game camera, view.screenshot captures one through the camera it
 // names. Every frame the owner submits one
 // renderer::render_view; the renderer draws it with the scene's own views and before the ImGui pass, so a
-// panel shows the picture in the frame it was drawn.
+// panel shows the picture in the frame it was drawn. The Game panel's and a screenshot's targets are RGBA8_UNORM,
+// display-referred as the runtime's swapchain is, so a game's UI could draw into them; the Scene panel's keeps
+// RGBA8_SRGB (docs/design/19_ui_system.md 13.3).
 //
 // Private to the editor libraries: the renderer is a private dependency of both, so none of this may appear
 // in a public editor header. Without the renderer compiled in the header declares an empty scene_view, which
@@ -139,6 +142,7 @@ namespace conjure::editor {
             renderer::renderer *mRenderer = nullptr;
             renderer::render_target_id mTarget = {};
             math::uvec2 mSize = math::uvec2(0, 0);
+            rhi::texture_format mColourFormat = rhi::texture_format::RGBA8_SRGB;   // the target's, while it exists
 
         public:
             scene_view();
@@ -149,11 +153,19 @@ namespace conjure::editor {
 
         public:
             /// <summary>
-            /// Makes the target exist at 'size' pixels (each side clamped to 1..the device's texture limit):
-            /// created on first use, resized when the size differs, which waits for the GPU. The target id and
-            /// its colour texture id survive a resize. After a failure the view has no target.
+            /// Makes the target exist at 'size' pixels (each side clamped to 1..the device's texture limit) with
+            /// 'colourFormat' colour (renderer::render_target_desc::colourFormat): created on first use, resized
+            /// when the size differs, which waits for the GPU, and made again when the format differs. The target id
+            /// and its colour texture id survive a resize, not a new format. RGBA8_SRGB, the default, suits a
+            /// picture that only shows the scene; RGBA8_UNORM is display-referred, the format of the runtime's
+            /// swapchain, for a picture of what the game shows (docs/design/19_ui_system.md 13.3). After a failure
+            /// the view has no target.
             /// </summary>
-            [[nodiscard]] core::result<void> ensure(renderer::renderer &renderer, math::uvec2 size);
+            [[nodiscard]] core::result<void> ensure(
+              renderer::renderer &renderer,
+              math::uvec2 size,
+              rhi::texture_format colourFormat = rhi::texture_format::RGBA8_SRGB
+            );
 
             /// <summary>
             /// Destroys the target; the view can be used again with ensure().
@@ -204,8 +216,9 @@ namespace conjure::editor {
     };
 
     /// <summary>
-    /// The screenshot backend over a renderer: a scene_view of the requested size through the requested
-    /// camera in the requested shading (screenshot_view), read back with renderer::read_back.
+    /// The screenshot backend over a renderer: an RGBA8_UNORM scene_view of the requested size, the format of the
+    /// runtime's swapchain, through the requested camera in the requested shading (screenshot_view), read back with
+    /// renderer::read_back (sRGB-encoded bytes).
     /// screenshot_service::create_renderer_backend returns it on a real device only; the null device reads back
     /// zeros, which is of use to tests and to nobody else.
     /// </summary>

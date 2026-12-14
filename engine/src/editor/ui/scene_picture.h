@@ -24,6 +24,10 @@
 // - the destructor unregisters the texture only while the renderer that owns the target still has the ImGui
 //   renderer it was registered with (an engine restart replaces both).
 //
+// The target's colour format is chosen at construction (picture_format): the Game panel's picture is RGBA8_UNORM,
+// display-referred as the runtime's swapchain is, the Scene panel's keeps RGBA8_SRGB (docs/design/19_ui_system.md
+// 13.3).
+//
 // Private to conjure_editor_ui: the renderer is a private dependency of the editor libraries. Without the renderer
 // compiled in, render() queues nothing and shown_texture() is 0. Nothing here draws or includes ImGui: the pointer and
 // the framebuffer scale come through the kit (kit/input.h).
@@ -39,10 +43,22 @@ namespace conjure::editor {
 
 namespace conjure::editor::ui {
 
+    /// <summary>
+    /// The colour format of a picture's render target, named after the rhi format it maps to (the rhi is not
+    /// reachable here without the renderer). RGBA8_SRGB stores linear values the hardware encodes: a picture that
+    /// only shows the scene. RGBA8_UNORM stores display-referred values, the runtime swapchain's format: a picture of
+    /// what the game shows, game UI included.
+    /// </summary>
+    enum class picture_format : u8 {
+        RGBA8_SRGB,
+        RGBA8_UNORM,
+    };
+
     class scene_picture {
         private:
             std::unique_ptr<scene_view> mView{};
             std::string mName = "";                         // in the warning when no target can be made
+            picture_format mFormat = picture_format::RGBA8_SRGB;
             const void *mTextureOwner = nullptr;            // the ImGui renderer mTexture was registered with
             u64 mTexture = 0;                               // ImGui texture id of the picture; 0 = none
             u64 mRegisteredColour = 0;                      // the colour texture mTexture names (packed id)
@@ -54,7 +70,10 @@ namespace conjure::editor::ui {
             bool mFailureLogged = false;                    // one WARN per run of failures to make the target
 
         public:
-            explicit scene_picture(std::string_view name);
+            /// <summary>
+            /// 'name' goes into the warning when no target can be made; 'format' is the target's colour format.
+            /// </summary>
+            explicit scene_picture(std::string_view name, picture_format format = picture_format::RGBA8_SRGB);
             ~scene_picture();
 
             scene_picture(const scene_picture &) = delete;
@@ -115,6 +134,14 @@ namespace conjure::editor::ui {
             /// </summary>
             [[nodiscard]] u64 views_submitted() const noexcept {
                 return mViewsSubmitted;
+            }
+
+            /// <summary>
+            /// The target's colour format, as constructed. Also the format's only reader in a build without the
+            /// renderer, where render() creates no target.
+            /// </summary>
+            [[nodiscard]] picture_format format() const noexcept {
+                return mFormat;
             }
 
             /// <summary>

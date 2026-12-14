@@ -11,6 +11,7 @@
     #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/texture_format.h"
 #endif
 
 #include <algorithm>
@@ -18,9 +19,24 @@
 
 namespace conjure::editor::ui {
 
-    scene_picture::scene_picture(std::string_view name) :
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    namespace {
+        [[nodiscard]] rhi::texture_format scene_picture_colour_format(picture_format format) noexcept {
+            switch (format) {
+                case picture_format::RGBA8_SRGB:
+                    return rhi::texture_format::RGBA8_SRGB;
+                case picture_format::RGBA8_UNORM:
+                    return rhi::texture_format::RGBA8_UNORM;
+            }
+            return rhi::texture_format::RGBA8_SRGB;
+        }
+    }
+#endif
+
+    scene_picture::scene_picture(std::string_view name, picture_format format) :
         mView(std::make_unique<scene_view>()),
-        mName(name) {}
+        mName(name),
+        mFormat(format) {}
 
     scene_picture::~scene_picture() {
         // The texture id first: it names the target's colour texture, which goes with the scene view.
@@ -50,7 +66,7 @@ namespace conjure::editor::ui {
         // rectangle when the button goes up.
         const bool settled = !kit::mouse_down(kit::mouse_button::LEFT);
         if (!mView->is_valid() || mView->owner() != instance || settled) {
-            const core::result<void> sized = mView->ensure(*instance, mPixels);
+            const core::result<void> sized = mView->ensure(*instance, mPixels, scene_picture_colour_format(mFormat));
             if (!sized.has_value()) {
                 if (!mFailureLogged) {
                     mFailureLogged = true;

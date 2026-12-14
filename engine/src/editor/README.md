@@ -178,7 +178,9 @@ it the editor logs a warning and falls back to the null device. `--offscreen` al
 `rhi_backend_choice::AUTO`, and `--rhi` has no effect with `--headless` (`application_desc::from_options` warns). A
 screenshot draws the scene
 through its camera into a render target (`core/scene_view.h`: `scene_view`, `make_editor_camera_view`,
-`resolve_camera_view`; the viewport panel shows the editor camera the same way), is captured on the main thread
+`resolve_camera_view`; the viewport panel shows the editor camera the same way; the target is `RGBA8_UNORM`, the
+runtime swapchain's display-referred format, so the scene reaches it through the blit and the read-back holds
+sRGB-encoded bytes, docs/design/19_ui_system.md 13.3), is captured on the main thread
 once a frame has been rendered into the target, and is encoded and written on a `core::jobs` job that posts the
 completion back; screenshots asked for together are taken one at a time, in request order. A screenshot is a PNG
 (`core::image::save_png`) unless its path ends in `.jxl` or `format` is `"jxl"`: then a lossless JPEG XL from
@@ -314,11 +316,14 @@ then registers itself as the context's `editor_ui_host`; `on_detach` saves the l
 another project. `editor_workspace::draw` builds the default layout with DockBuilder when the layout file has none,
 submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::viewport_bar`s), the shortcuts, the
 panels (by index: a panel may open another), the dialogs and the trust question, paints the dock chrome, and writes
-`project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a project the start
-screen replaces the dockspace. `ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the
-panel in framebuffer pixels (frozen while the left button is down), the view queued with `renderer::submit_view` and
-its colour texture registered with the renderer's `imgui_renderer`. The Scene panel queues the editor camera in
-`update()` every frame it is open, so it stays the renderer's first view; its view sets
+`project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a project the start screen
+replaces the dockspace. `ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the panel in
+framebuffer pixels (frozen while the left button is down), the view queued with `renderer::submit_view` and its colour
+texture registered with the renderer's `imgui_renderer`. Its colour format is set at construction (`picture_format`,
+passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
+display-referred like the runtime's swapchain, so a game's UI can draw after the blit; the Scene panel keeps the default
+`RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). The Scene panel queues the editor camera
+in `update()` every frame it is open, so it stays the renderer's first view; its view sets
 `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where nothing drew, and the
 overlays stack in the options strip's order (Grid under the scene, bounds under the colliders); the play outline is
 drawn last, over every overlay.

@@ -18,6 +18,7 @@
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
 #include "conjure/rhi/device.h"
+#include "conjure/rhi/texture_format.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 
@@ -107,7 +108,12 @@ namespace conjure::editor {
                     // The service takes one picture at a time, so nothing is in flight here; a target left by
                     // a request that was begun and never captured goes first.
                     mView.release();
-                    CONJURE_TRY(mView.ensure(*mRenderer, math::uvec2(request.width, request.height)));
+                    // Display-referred, as the runtime's swapchain is, so a game's UI can draw into the picture.
+                    CONJURE_TRY(mView.ensure(
+                      *mRenderer,
+                      math::uvec2(request.width, request.height),
+                      rhi::texture_format::RGBA8_UNORM
+                    ));
                     mFramesSeen = 0;
                     // The camera must resolve now, so a request for a camera that does not exist fails when it
                     // is made instead of producing an empty picture.
@@ -308,7 +314,11 @@ namespace conjure::editor {
         release();
     }
 
-    core::result<void> scene_view::ensure(renderer::renderer &renderer, math::uvec2 size) {
+    core::result<void> scene_view::ensure(
+      renderer::renderer &renderer,
+      math::uvec2 size,
+      rhi::texture_format colourFormat
+    ) {
         const u32 limit = std::max<u32>(renderer.device().capabilities().maxTextureDimension2d, 1);
         const math::uvec2 clamped(std::clamp<u32>(size.x, 1, limit), std::clamp<u32>(size.y, 1, limit));
         if (mRenderer != &renderer) {
@@ -320,9 +330,14 @@ namespace conjure::editor {
         if (mTarget.is_valid() && renderer.get_render_target(mTarget) == nullptr) {
             mTarget = {};
         }
+        if (mTarget.is_valid() && mColourFormat != colourFormat) {
+            // A resize keeps the format; another one needs a new target.
+            release();
+        }
         if (!mTarget.is_valid()) {
             renderer::render_target_desc desc = {};
             desc.size = clamped;
+            desc.colourFormat = colourFormat;
             desc.withDepth = true;
             core::result<renderer::render_target_id> created = renderer.create_render_target(desc);
             if (!created.has_value()) {
@@ -331,6 +346,7 @@ namespace conjure::editor {
             }
             mTarget = created.value();
             mSize = clamped;
+            mColourFormat = colourFormat;
             return core::result<void>::success();
         }
         if (mSize == clamped) {

@@ -22,10 +22,10 @@
 #include <vector>
 
 // rhi_subsystem (docs/design/06_engine_loop.md 3.4 step 7): the backends AUTO tries, the native window copy and
-// the swapchain format, which follows the editor flag (code sweep F400 option B: the editor presents through
-// RGBA8_UNORM so ImGui blends in sRGB space; the runtime keeps RGBA8_SRGB), and rendering.preferSoftwareAdapter
-// forwarded to the device description (W5-GOLDEN-NIGHTLY-B). A swapchain needs a real window, so the format is
-// checked through the pure function and the headless start through an application.
+// the swapchain format, RGBA8_UNORM for the editor and the runtime alike (code sweep F400 option B for the editor's
+// ImGui; docs/design/19_ui_system.md 13.3 for the runtime, whose game UI blends in display space after the blit), and
+// rendering.preferSoftwareAdapter forwarded to the device description (W5-GOLDEN-NIGHTLY-B). A swapchain needs a real
+// window, so the format is checked through the pure function and the headless start through an application.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -33,18 +33,13 @@ using namespace conjure::testing;
 
 TEST_SUITE("engine/rhi_subsystem") {
 
-    TEST_CASE("rhi_subsystem - the editor's swapchain is RGBA8_UNORM and the runtime's RGBA8_SRGB") {
-        engine_config runtime = engine_config::defaults();
-        runtime.editor = false;
-        CHECK(rhi_subsystem::swapchain_format(runtime) == rhi::texture_format::RGBA8_SRGB);
-        engine_config editor = engine_config::defaults();
-        editor.editor = true;
-        CHECK(rhi_subsystem::swapchain_format(editor) == rhi::texture_format::RGBA8_UNORM);
-        // Both are formats every backend can present (swapchain.h).
-        CHECK(rhi::bytes_per_pixel(rhi_subsystem::swapchain_format(runtime)) == 4);
-        CHECK(rhi::bytes_per_pixel(rhi_subsystem::swapchain_format(editor)) == 4);
-        CHECK(rhi::is_srgb(rhi_subsystem::swapchain_format(runtime)));
-        CHECK_FALSE(rhi::is_srgb(rhi_subsystem::swapchain_format(editor)));
+    TEST_CASE("rhi_subsystem - the editor's and the runtime's swapchain is the display-referred RGBA8_UNORM") {
+        // One format for every configuration: the scene reaches the swapchain through the blit, which encodes, and
+        // ImGui and game UI draw display-referred colours after it.
+        CHECK(rhi_subsystem::swapchain_format() == rhi::texture_format::RGBA8_UNORM);
+        // A format every backend can present (swapchain.h), and one that stores the encoded values as they are.
+        CHECK(rhi::bytes_per_pixel(rhi_subsystem::swapchain_format()) == 4);
+        CHECK_FALSE(rhi::is_srgb(rhi_subsystem::swapchain_format()));
     }
 
     TEST_CASE("rhi_subsystem - an explicit backend is the only candidate and AUTO tries the default first") {

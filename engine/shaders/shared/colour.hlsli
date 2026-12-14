@@ -1,8 +1,8 @@
-// Colour helpers: luminance and the Karis weight of the exposure and bloom passes, and the sRGB transfer
-// functions. An *_SRGB target or texture view has the hardware encode and decode; the functions are for the
-// targets that store display values the hardware leaves alone (RGBA8_UNORM, the editor's swapchain, code
-// sweep F400): the blit's ENCODE_SRGB permutation and imgui.hlsl's per-draw flag. tests/renderer compiles
-// this file natively through hlsl_shim.h and compares it with the CPU reference.
+// Colour helpers: luminance and the Karis weight of the exposure and bloom passes, and the sRGB transfer functions. An
+// *_SRGB target or texture view has the hardware encode and decode; the functions are for the targets that store
+// display values the hardware leaves alone (RGBA8_UNORM: every swapchain and the headless runtime's target, code sweep
+// F400): the blit's ENCODE_SRGB permutation and imgui.hlsl's per-draw flag. tests/renderer compiles this file natively
+// through hlsl_shim.h and compares it with the CPU reference.
 
 #ifndef CONJURE_COLOUR_HLSLI
 #define CONJURE_COLOUR_HLSLI

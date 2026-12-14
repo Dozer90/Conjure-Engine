@@ -17,8 +17,8 @@
 // Startup step 7 (docs/design/06_engine_loop.md 3.4): the graphics device and, for a real window, the
 // swapchain. Skipped when rendering.enabled == false (the context pointer stays null). AUTO tries the
 // platform default and then the other compiled backend once; the native window handle is copied field by
-// field into rhi::native_window because the rhi never includes platform (09 R30). The swapchain format follows
-// the editor flag (swapchain_format, code sweep F400 option B).
+// field into rhi::native_window because the rhi never includes platform (09 R30). The swapchain is RGBA8_UNORM for
+// the editor and the runtime alike (swapchain_format; docs/design/19_ui_system.md 13.3).
 
 namespace conjure::engine {
 
@@ -50,11 +50,12 @@ namespace conjure::engine {
             [[nodiscard]] static std::vector<rhi::graphics_backend> candidate_backends(rhi_backend_choice choice);
 
             /// <summary>
-            /// The format of the swapchain for a configuration: RGBA8_UNORM for the editor, whose ImGui colours
-            /// are display-referred and blend in sRGB space as ImGui intends (the renderer encodes everything
-            /// else it writes there, code sweep F400 option B), RGBA8_SRGB for the runtime.
+            /// The format of the swapchain, the editor's and the runtime's: RGBA8_UNORM, a display-referred target.
+            /// The renderer tonemaps into its own RGBA8_SRGB intermediate and the blit encodes that into the
+            /// swapchain, so the scene looks as it would in an sRGB target; the editor's ImGui colours and a game's UI
+            /// are display-referred and blend in sRGB space, as authoring tools show them.
             /// </summary>
-            [[nodiscard]] static rhi::texture_format swapchain_format(const engine_config &config) noexcept;
+            [[nodiscard]] static rhi::texture_format swapchain_format() noexcept;
 
             /// <summary>
             /// The rhi copy of a platform window handle.

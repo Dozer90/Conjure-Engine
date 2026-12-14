@@ -11,7 +11,9 @@
     #include "conjure/editor/editor_camera.h"
     #include "conjure/renderer/imgui_renderer.h"
     #include "conjure/renderer/render_scene.h"
+    #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/texture_format.h"
     #include "editor/core/scene_view.h"
 #endif
 
@@ -118,6 +120,28 @@ TEST_SUITE("editor/ui/scene_picture") {
         }
         // The registration is given back with the picture.
         CHECK(instance.imgui()->texture_count() == texturesBefore);
+    }
+
+    TEST_CASE("scene_picture - draws into a target of the colour format it was made with") {
+        editor_test::picture_editor fixture = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        renderer::renderer &instance = fixture.window_renderer();
+        // The Scene panel's picture keeps the default; the Game panel's asks for the display-referred format.
+        scene_picture scenePicture("scene");
+        scene_picture gamePicture("game", picture_format::RGBA8_UNORM);
+        CHECK(scenePicture.format() == picture_format::RGBA8_SRGB);
+        CHECK(gamePicture.format() == picture_format::RGBA8_UNORM);
+        CHECK(picture_frame(scope, scenePicture, &instance, math::vec2(64.0f, 32.0f)));
+        CHECK(picture_frame(scope, gamePicture, &instance, math::vec2(64.0f, 32.0f)));
+        const renderer::render_target *sceneTarget =
+          instance.get_render_target(renderer::render_target_id::from_u64(scenePicture.target_id()));
+        const renderer::render_target *gameTarget =
+          instance.get_render_target(renderer::render_target_id::from_u64(gamePicture.target_id()));
+        REQUIRE(sceneTarget != nullptr);
+        REQUIRE(gameTarget != nullptr);
+        CHECK(sceneTarget->desc().colourFormat == rhi::texture_format::RGBA8_SRGB);
+        CHECK(gameTarget->desc().colourFormat == rhi::texture_format::RGBA8_UNORM);
+        fixture.end_frame();
     }
 
     TEST_CASE("scene_picture - a framebuffer scale that is not a positive number sizes the target a pixel a unit") {

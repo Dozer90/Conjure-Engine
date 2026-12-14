@@ -759,7 +759,7 @@ TEST_SUITE("renderer/renderer") {
     }
 
     TEST_CASE("renderer - an RGBA8_UNORM swapchain is drawn through the blit and its ImGui backend targets it") {
-        // Code sweep F400 option B (the editor's swapchain): the tonemap writes its transient RGBA8_SRGB LDR
+        // Code sweep F400 option B (every swapchain): the tonemap writes its transient RGBA8_SRGB LDR
         // and the blit encodes into the back buffer, so the back buffer never holds linear values. NVRHI's
         // validation layer checks every pipeline against its framebuffer's formats, so no ERROR also means
         // the blit and the ImGui pipeline were built for RGBA8_UNORM.

@@ -1,8 +1,8 @@
-// Blit (docs/design/02_renderer.md 3.3): copies the LDR texture into the swapchain back buffer or the
-// render target's colour texture with a point sample. The LDR texture is RGBA8_SRGB, so the sample is
-// linear: an *_SRGB target encodes it again in hardware and a float target keeps it linear. An RGBA8_UNORM
-// target (the editor's swapchain, code sweep F400) stores display values the hardware does not encode, so
-// the ENCODE_SRGB=1 permutation encodes them here; pipeline_cache::blit picks the permutation by format.
+// Blit (docs/design/02_renderer.md 3.3): copies the LDR texture into the swapchain back buffer or the render target's
+// colour texture with a point sample. The LDR texture is RGBA8_SRGB, so the sample is linear: an *_SRGB target encodes
+// it again in hardware and a float target keeps it linear. An RGBA8_UNORM target (every swapchain and the headless
+// runtime's target, code sweep F400) stores display values the hardware does not encode, so the ENCODE_SRGB=1
+// permutation encodes them here; pipeline_cache::blit picks the permutation by format.
 
 #include "gpu_types.hlsli"
 #include "fullscreen.hlsli"

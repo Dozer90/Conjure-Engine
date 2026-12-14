@@ -59,11 +59,11 @@
 // picture would sit behind the panels (04_editor.md 3.10), and the back buffer is cleared every frame
 // (04_editor.md 3.14, code sweep F374). The runtime presents its cameras and clears nothing, as before.
 // A headless runtime on a real device with rendering.offscreenWidth x offscreenHeight (W5-GOLDEN-NIGHTLY-B) owns an
-// off-screen target instead: created after the renderer (RGBA8_SRGB colour with depth; a side above the device's
-// maxTextureDimension2d or a refusal by the renderer fails startup with RENDERER_INIT_FAILED), its cameras are drawn
-// into it with the configured debug view, read_back_offscreen reads it (application::read_back_offscreen) and
-// shutdown destroys it before the renderer. Without a swapchain and without a target the cameras are counted and
-// drawn nowhere.
+// off-screen target instead: created after the renderer (colour in the swapchain's RGBA8_UNORM, so the scene goes
+// through the same tonemap and blit as on a window, with depth; a side above the device's maxTextureDimension2d or a
+// refusal by the renderer fails startup with RENDERER_INIT_FAILED), its cameras are drawn into it with the configured
+// debug view, read_back_offscreen reads it (application::read_back_offscreen) and shutdown destroys it before the
+// renderer. Without a swapchain and without a target the cameras are counted and drawn nowhere.
 
 namespace conjure::engine {
 

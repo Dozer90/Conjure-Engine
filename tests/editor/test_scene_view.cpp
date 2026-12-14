@@ -34,6 +34,7 @@
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/texture_format.h"
     #include "conjure/scene/components.h"
 #endif
 
@@ -47,7 +48,8 @@
 // editor/core/scene_view.h (docs/design/04_editor.md 3.8, 3.10; code sweep F104): the editor's own pictures of
 // the scene. The view built from the editor camera must be the camera picking and the gizmos use, a
 // screenshot's camera name must resolve to the view the engine would draw, and a scene_view must own its render
-// target through resizes, releases and an engine that went away. Everything runs on the null device: what the
+// target through resizes, releases, format changes and an engine that went away; a screenshot's target is
+// display-referred (docs/design/19_ui_system.md 13.3). Everything runs on the null device: what the
 // pixels look like is the renderer's [gpu] cases' business, except the one [gpu] case here that takes a
 // view.screenshot through the backend on WARP and reads the written PNG (real-window RW2).
 
@@ -762,6 +764,64 @@ TEST_SUITE("editor/scene_view") {
         application.shutdown();
     }
 
+    TEST_CASE("scene_view - ensure makes the target in the colour format asked for, and again when it changes") {
+        // docs/design/19_ui_system.md 13.3: RGBA8_SRGB by default (the Scene panel), RGBA8_UNORM for a picture of what
+        // the game shows (the Game panel, a screenshot). A resize keeps the format; another format is another target.
+        log_capture logs = {};
+        engine::application application(null_rendering_desc());
+        CONJURE_REQUIRE_OK(application.initialise());
+        renderer::renderer *instance = application.context().renderer;
+        REQUIRE(instance != nullptr);
+        const auto format_of = [instance](const scene_view &view) {
+            const renderer::render_target *target = instance->get_render_target(view.target());
+            REQUIRE(target != nullptr);
+            return target->desc().colourFormat;
+        };
+        {
+            scene_view view = {};
+            CONJURE_REQUIRE_OK(view.ensure(*instance, math::uvec2(64, 32)));
+            CHECK(format_of(view) == rhi::texture_format::RGBA8_SRGB);
+            const renderer::render_target_id scene = view.target();
+
+            // The same format at another size resizes in place.
+            CONJURE_REQUIRE_OK(view.ensure(*instance, math::uvec2(96, 48), rhi::texture_format::RGBA8_SRGB));
+            CHECK(view.target() == scene);
+            CHECK(format_of(view) == rhi::texture_format::RGBA8_SRGB);
+
+            // Another format: the old target is destroyed and a new one made, at the size asked for.
+            CONJURE_REQUIRE_OK(view.ensure(*instance, math::uvec2(96, 48), rhi::texture_format::RGBA8_UNORM));
+            REQUIRE(view.is_valid());
+            CHECK(view.target() != scene);
+            CHECK(instance->get_render_target(scene) == nullptr);
+            CHECK(format_of(view) == rhi::texture_format::RGBA8_UNORM);
+            CHECK(view.size() == math::uvec2(96, 48));
+            CHECK(view.colour_texture().is_valid());
+            const renderer::render_target_id game = view.target();
+
+            // It stays while the format does, through a resize too.
+            CONJURE_REQUIRE_OK(view.ensure(*instance, math::uvec2(96, 48), rhi::texture_format::RGBA8_UNORM));
+            CONJURE_REQUIRE_OK(view.ensure(*instance, math::uvec2(128, 64), rhi::texture_format::RGBA8_UNORM));
+            CHECK(view.target() == game);
+            CHECK(format_of(view) == rhi::texture_format::RGBA8_UNORM);
+            CHECK(view.size() == math::uvec2(128, 64));
+
+            // A view drawn into the UNORM target goes through the blit, which encodes the scene into it.
+            view.submit(make_editor_camera_view(editor_camera{}, renderer::render_target_id{}, true));
+            CONJURE_REQUIRE_OK(application.step_frame());
+            CHECK(instance->stats().viewsRendered == 1);
+            CHECK(instance->stats().executed("tonemap"));
+            CHECK(instance->stats().executed("blit"));
+
+            // And back to the default.
+            CONJURE_REQUIRE_OK(view.ensure(*instance, math::uvec2(128, 64)));
+            CHECK(view.target() != game);
+            CHECK(instance->get_render_target(game) == nullptr);
+            CHECK(format_of(view) == rhi::texture_format::RGBA8_SRGB);
+        }
+        application.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("regression - code sweep F104 a screenshot is captured only after a frame drew the camera's view") {
         log_capture logs = {};
         temp_directory directory("editor_scene_view_shot");
@@ -807,6 +867,13 @@ TEST_SUITE("editor/scene_view") {
             // Frame 1 draws it; waitFrames 1 asks for one more drawn frame before the capture.
             CONJURE_REQUIRE_OK(application.step_frame());
             CHECK(instance->stats().viewsRendered == 1);
+            // Into a display-referred target, as the runtime's swapchain is: through the blit (docs/design/
+            // 19_ui_system.md 13.3).
+            REQUIRE(instance->stats().views.size() == 1);
+            const renderer::render_target *shot = instance->get_render_target(instance->stats().views[0].target);
+            REQUIRE(shot != nullptr);
+            CHECK(shot->desc().colourFormat == rhi::texture_format::RGBA8_UNORM);
+            CHECK(instance->stats().executed("blit"));
             context.tick();
             CHECK(context.screenshots().pending_count() == 1);
             CONJURE_REQUIRE_OK(application.step_frame());

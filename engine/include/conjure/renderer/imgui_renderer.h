@@ -6,10 +6,10 @@
 // builds (CONJURE_BUILD_EDITOR, never in Distribution); the header is empty otherwise so it still
 // compiles alone. The ImGui context belongs to engine::imgui_layer (R9): this class only draws, and
 // declares itself in the context (attach_to_current_context) once the layer has created it.
-// Colour (code sweep F400, option B): on an RGBA8_UNORM target (the editor's swapchain) ImGui's
-// display-referred vertex colours are written as authored and blend in sRGB space; a draw that samples a
-// texture holding linear values, an *_SRGB one (a render target, a thumbnail) or a float one (an HDR render
-// target or texture), encodes the texel to sRGB in the shader. On an *_SRGB target nothing is converted.
+// Colour (code sweep F400, option B): on an RGBA8_UNORM target (every swapchain, and the headless runtime's target)
+// ImGui's display-referred vertex colours are written as authored and blend in sRGB space; a draw that samples a
+// texture holding linear values, an *_SRGB one (a render target, a thumbnail) or a float one (an HDR render target or
+// texture), encodes the texel to sRGB in the shader. On an *_SRGB target nothing is converted.
 // With ImGui >= 1.92 it implements the texture protocol (ImGuiBackendFlags_RendererHasTextures);
 // with the pinned 1.91 it uploads the font atlas once and again when the atlas changed: a new pixel
 // pointer, a new size, a TexID that is not the backend's (io.Fonts->SetTexID(0) after a rebuild), or

@@ -345,7 +345,7 @@ TEST_SUITE("renderer/pipeline_cache") {
     }
 
     TEST_CASE("pipeline_cache - only the blit into an RGBA8_UNORM target encodes sRGB in its pixel shader") {
-        // Code sweep F400 option B: the editor's swapchain is RGBA8_UNORM, which stores display values the
+        // Code sweep F400 option B: every swapchain is RGBA8_UNORM, which stores display values the
         // hardware does not encode, so its blit runs the ENCODE_SRGB=1 permutation. Every other target either
         // encodes in hardware (*_SRGB) or holds linear values (float) and takes the sample as it is.
         cache_fixture fixture = {};

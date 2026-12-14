@@ -128,15 +128,18 @@ folder is shared per project and numbered from 1, so on Windows only one editor 
 game module (open with the 07 D9 owner: a folder per editor instance). The scripting subsystem clears
 `scripting_module_consumer`'s runtime pointer before it destroys the runtime.
 
-How the window is presented follows `engine_config::editor` (04_editor.md 3.10 and 3.14; 02_renderer.md 3.1 and
-3.11). Each choice is a static pure function that the tests call directly, since a swapchain needs a real window:
+How the window is presented (scene cameras to the swapchain, the back buffer cleared) follows
+`engine_config::editor`; the swapchain format does not (04_editor.md 3.10 and 3.14; 02_renderer.md 3.1 and 3.11;
+19_ui_system.md 13.3). Each choice is a static pure function that the tests call directly, since a swapchain needs a
+real window:
 
-- `rhi_subsystem::swapchain_format(config)`: `RGBA8_UNORM` for the editor, `RGBA8_SRGB` for the runtime. The editor
-  owns its swapchain format: ImGui's colours are display-referred, so on a UNORM back buffer they land as authored
-  and blend in sRGB space as ImGui intends, and the renderer encodes everything else it writes there (the blit's
-  `ENCODE_SRGB=1` permutation, ImGui's per-draw texel flag). `rhi_subsystem::startup` sets it on the
-  `swapchain_desc` and names the format in its INFO line. `test_rhi_subsystem.cpp` checks both values and that an
-  editor started headless gets a device and no swapchain.
+- `rhi_subsystem::swapchain_format()`: `RGBA8_UNORM` for the editor and the runtime. UI colours (ImGui's and the
+  game UI's) are display-referred, so on a UNORM back buffer they land as authored and blend in sRGB space, and the
+  renderer encodes everything else it writes there: the scene is tonemapped into its `RGBA8_SRGB` intermediate and
+  the blit's `ENCODE_SRGB=1` permutation encodes it into the back buffer (ImGui's per-draw texel flag does the same
+  for its textures). The headless runtime's `--offscreen` target uses the same format. `rhi_subsystem::startup` sets
+  it on the `swapchain_desc` and names the format in its INFO line. `test_rhi_subsystem.cpp` checks the value and
+  that an editor started headless gets a device and no swapchain.
 - `renderer_subsystem::presents_cameras(config, hasSwapchain)`: true only for a runtime with a swapchain, decided
   once at startup (`mPresentCameras`). The editor's panels cover its window, so a scene camera drawn into the back
   buffer would only show through the gaps between them; the editor draws the scene into render targets of its own
@@ -159,17 +162,19 @@ headless run with rendering on use a real backend only with an off-screen size (
 `rhi::device_desc::preferSoftwareAdapter` for every candidate backend). It allows a size only for a headless runtime
 (not the editor) rendering on a real backend, with both sides non-zero and neither above `MAX_OFFSCREEN_EXTENT`
 (16384), and an `offscreenDebugView` only with a size. For such a runtime `renderer_subsystem::startup` creates the
-off-screen target right after the renderer: `RGBA8_SRGB` colour with depth, of the configured size. It first compares
-each side with the device's `maxTextureDimension2d`, because a Vulkan image above `maxImageDimension2D` is invalid
-usage the driver need not refuse; a larger side, or a target the renderer refuses, fails startup with
-`RENDERER_INIT_FAILED` and leaves no renderer, shader library or target behind. `extract` sends the selected cameras'
-views into the target (the whole target as their viewport, the debug view mapped by `to_view_debug_mode`), and the
-debug text faces the main camera sized against the target's height instead of the window's. Shutdown destroys the
-target before the renderer. `application::read_back_offscreen()` reads it back as an RGBA8 image, waiting for the GPU:
-it asserts the main thread first, answers `engine_error::NOT_AVAILABLE` without a target (not `RUNNING`, or no
-target was created), core `INVALID_STATE` while the target's `frames_rendered()` is 0, core `UNSUPPORTED` in a build
-without the renderer, and otherwise what `renderer::read_back` returns. A frame without a camera leaves the older
-picture. `engine_context` carries no pointer to the subsystem, so nothing but this call reaches the target.
+off-screen target right after the renderer: `RGBA8_UNORM` colour (the swapchain's format, so the scene goes through the
+blit and game UI can draw into it) with depth, of the configured size; its read-back still holds sRGB-encoded bytes,
+because the blit encodes them. It first compares each side with the device's `maxTextureDimension2d`, because a Vulkan
+image above `maxImageDimension2D` is invalid usage the driver need not refuse; a larger side, or a target the renderer
+refuses, fails startup with `RENDERER_INIT_FAILED` and leaves no renderer, shader library or target behind. `extract`
+sends the selected cameras' views into the target (the whole target as their viewport, the debug view mapped by
+`to_view_debug_mode`), and the debug text faces the main camera sized against the target's height instead of the
+window's. Shutdown destroys the target before the renderer. `application::read_back_offscreen()` reads it back as an
+RGBA8 image, waiting for the GPU: it asserts the main thread first, answers `engine_error::NOT_AVAILABLE` without a
+target (not `RUNNING`, or no target was created), core `INVALID_STATE` while the target's `frames_rendered()` is 0, core
+`UNSUPPORTED` in a build without the renderer, and otherwise what `renderer::read_back` returns. A frame without a
+camera leaves the older picture. `engine_context` carries no pointer to the subsystem, so nothing but this call reaches
+the target.
 
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`

@@ -3,6 +3,7 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
 
 #include "engine/subsystems/renderer_components.h"
+#include "engine/subsystems/rhi_subsystem.h"
 
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
@@ -333,10 +334,12 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
     }
     mServices->renderer = std::move(created).value();
 
-    // The headless runtime's off-screen target (engine_config::validate allows a size nowhere else): its cameras
-    // draw into it, and application::read_back_offscreen reads it. validate() bounds each side by
-    // MAX_OFFSCREEN_EXTENT only; the device's own limit is checked here, because a Vulkan image above
-    // maxImageDimension2D is invalid usage the driver need not refuse.
+    // The headless runtime's off-screen target (engine_config::validate allows a size nowhere else): its cameras draw
+    // into it, and application::read_back_offscreen reads it. It stands in for the runtime's swapchain, so it has the
+    // swapchain's format (rhi_subsystem::swapchain_format, RGBA8_UNORM): the scene reaches it through the same tonemap
+    // and blit, a game's UI can draw into it, and the read-back holds the sRGB-encoded bytes the blit wrote, as an
+    // RGBA8_SRGB target's would. validate() bounds each side by MAX_OFFSCREEN_EXTENT only; the device's own limit is
+    // checked here, because a Vulkan image above maxImageDimension2D is invalid usage the driver need not refuse.
     const math::uvec2 offscreenSize = math::uvec2(config.rendering.offscreenWidth, config.rendering.offscreenHeight);
     if (config.headless && !config.editor && offscreenSize.x != 0 && offscreenSize.y != 0) {
         const std::string what =
@@ -353,7 +356,7 @@ core::result<void> renderer_subsystem::startup(engine_context &context) {
         }
         renderer::render_target_desc targetDesc = {};
         targetDesc.size = offscreenSize;
-        targetDesc.colourFormat = rhi::texture_format::RGBA8_SRGB;
+        targetDesc.colourFormat = rhi_subsystem::swapchain_format();
         targetDesc.withDepth = true;
         core::result<renderer::render_target_id> target = mServices->renderer->create_render_target(targetDesc);
         if (!target.has_value()) {

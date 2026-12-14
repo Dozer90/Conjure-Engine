@@ -6,13 +6,12 @@
 
 #include <nvrhi/nvrhi.h>
 
-// How the renderer writes display-referred colour into a target (docs/design/04_editor.md 3.14, code sweep
-// F374 and F400 option B). A target stores either linear values (the float formats), linear values the
-// hardware encodes to sRGB on write (the *_SRGB formats) or display values the hardware leaves alone
-// (RGBA8_UNORM or BGRA8_UNORM, the editor's swapchain). The last kind needs the shader to encode: the blit's
-// ENCODE_SRGB permutation and imgui.hlsl's per-draw flag, set for every texture whose samples are linear (an
-// *_SRGB format, decoded by the sampler, or a float format). Pure functions, so the decisions are tested without
-// a GPU.
+// How the renderer writes display-referred colour into a target (docs/design/04_editor.md 3.14, code sweep F374 and
+// F400 option B). A target stores either linear values (the float formats), linear values the hardware encodes to sRGB
+// on write (the *_SRGB formats) or display values the hardware leaves alone (RGBA8_UNORM or BGRA8_UNORM: every
+// swapchain, the headless runtime's target). The last kind needs the shader to encode: the blit's ENCODE_SRGB
+// permutation and imgui.hlsl's per-draw flag, set for every texture whose samples are linear (an *_SRGB format, decoded
+// by the sampler, or a float format). Pure functions, so the decisions are tested without a GPU.
 
 namespace conjure::renderer {
 

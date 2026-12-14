@@ -247,8 +247,9 @@ only with the Vulkan backend (`#if CONJURE_RHI_VULKAN`), as the rhi recording ca
 `display_encoding.h` (code sweep F374 and F400 option B; 02_renderer.md 3.1 and 3.11) holds the
 decisions as pure functions. A colour target stores linear values (float formats), linear values the
 hardware encodes on write (`*_SRGB`) or display values the hardware leaves alone (`RGBA8_UNORM`: the
-editor's swapchain, which the engine's `rhi_subsystem::swapchain_format` picks so ImGui's
-display-referred colours blend in sRGB space). `shader_encodes_srgb` names the last kind:
+editor's and the runtime's swapchain, which the engine's `rhi_subsystem::swapchain_format` picks so
+display-referred UI colours, ImGui's and the game UI's, blend in sRGB space). `shader_encodes_srgb` names the
+last kind:
 
 - `pipeline_cache::blit` builds the blit into it from `blit.hlsl` `ENCODE_SRGB=1` (every other format from
   `ENCODE_SRGB=0`); the tonemapper (or `fxaa` after it) writes such a target only through the `RGBA8_SRGB` LDR

@@ -27,7 +27,9 @@
     #include "conjure/editor/protocol/protocol_message.h"
     #include "conjure/editor/screenshot_service.h"
     #include "conjure/renderer/render_scene.h"
+    #include "conjure/renderer/render_target.h"
     #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/texture_format.h"
 #endif
 
 #include <imgui.h>
@@ -475,6 +477,61 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         frame(false, true);
         CHECK(cameras() == std::vector<long>{4});
         CHECK(scenePanel.views_submitted() == 3);
+    }
+
+    TEST_CASE("game_panel - its picture is display-referred RGBA8_UNORM, the Scene panel's keeps RGBA8_SRGB") {
+        // docs/design/19_ui_system.md 13.3: the Game panel shows what the game shows, in the runtime swapchain's
+        // format, where a game's UI can draw after the blit; the Scene panel draws no game UI.
+        editor_test::picture_editor fixture = {};
+        fixture.use_window_renderer(true);
+        editor_context &context = fixture.context();
+        (void) fixture.add_camera("Main", core::json::document::object(), math::vec3(0.0f, 0.0f, 4.0f));
+        (void) fixture.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({0.0f, 0.0f, 10.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        fixture.end_frame();
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        viewport_panel scenePanel = {};
+        game_panel gamePanel = {};
+        // The Scene panel needs one frame to learn its rectangle, so the second frame draws both pictures.
+        for (int frame = 0; frame < 2; ++frame) {
+            scenePanel.update(context);
+            gamePanel.update(context);
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame kitFrame(context);
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Always);
+                scenePanel.draw(context);
+                ImGui::SetNextWindowPos(ImVec2(400.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Always);
+                gamePanel.draw(context);
+            }
+            scope.end_frame();
+            fixture.end_frame();
+        }
+        const renderer::render_scene *drawn = fixture.last_window_scene();
+        REQUIRE(drawn != nullptr);
+        REQUIRE(drawn->views.size() == 2);
+        // By the camera's distance along z: the editor camera at 10 (the Scene panel), the game camera at 4.
+        const renderer::render_view &sceneView = drawn->views[0];
+        const renderer::render_view &gameView = drawn->views[1];
+        REQUIRE(std::lround(sceneView.cameraPosition.z) == 10);
+        REQUIRE(std::lround(gameView.cameraPosition.z) == 4);
+        const renderer::render_target *sceneTarget = fixture.window_renderer().get_render_target(sceneView.target);
+        const renderer::render_target *gameTarget = fixture.window_renderer().get_render_target(gameView.target);
+        REQUIRE(sceneTarget != nullptr);
+        REQUIRE(gameTarget != nullptr);
+        CHECK(sceneTarget->desc().colourFormat == rhi::texture_format::RGBA8_SRGB);
+        CHECK(gameTarget->desc().colourFormat == rhi::texture_format::RGBA8_UNORM);
+        // The picture is still shown: a UNORM target is a texture ImGui draws as it is.
+        CHECK(gamePanel.shown_texture() != 0);
+        CHECK(draws_picture(gamePanel));
     }
 
     TEST_CASE("game_panel - a screenshot in flight queues its view before the Scene and Game panels' views") {

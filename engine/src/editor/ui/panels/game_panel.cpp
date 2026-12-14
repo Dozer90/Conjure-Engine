@@ -76,7 +76,7 @@ namespace conjure::editor::ui {
 
     game_panel::game_panel() :
         editor_panel("Game"),
-        mPicture(std::make_unique<scene_picture>("Game panel")) {}
+        mPicture(std::make_unique<scene_picture>("Game panel", picture_format::RGBA8_UNORM)) {}
 
     // Out of line: scene_picture is complete only here.
     game_panel::~game_panel() = default;

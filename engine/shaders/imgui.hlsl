@@ -2,7 +2,7 @@
 // orthographic matrix in the push constants (display position and size), premultiplied alpha
 // blending, one texture per draw command.
 //
-// Colour (code sweep F400, option B): the editor's swapchain is RGBA8_UNORM, so ImGui's vertex colours,
+// Colour (code sweep F400, option B): every swapchain is RGBA8_UNORM, so ImGui's vertex colours,
 // which are display-referred, land as authored and blend in sRGB space as ImGui intends. A texture in an
 // *_SRGB format (a render target such as the viewport's picture, a thumbnail) is decoded to linear by the
 // sampler; for such a draw the backend sets CONJURE_IMGUI_FLAG_ENCODE_SRGB and the texel is encoded again

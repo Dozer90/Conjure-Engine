@@ -41,6 +41,7 @@
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/null_device_stats.h"
+#include "conjure/rhi/texture_format.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/prefab.h"
 #include "conjure/scene/register.h"
@@ -51,6 +52,7 @@
 #include "engine/subsystems/model_prefab_converter.h"
 #include "engine/subsystems/renderer_components.h"
 #include "engine/subsystems/renderer_subsystem.h"
+#include "engine/subsystems/rhi_subsystem.h"
 
 #include <algorithm>
 #include <array>
@@ -778,6 +780,44 @@ TEST_SUITE("engine/renderer_subsystem") {
             CHECK(view.viewport.height == 0);
             CHECK(view.debugMode == renderer_subsystem::to_view_debug_mode(debugView));
         }
+    }
+
+    TEST_CASE("renderer_subsystem - the headless off-screen target is RGBA8_UNORM, drawn by tonemap then blit") {
+        // docs/design/19_ui_system.md 13.3: the target stands in for the runtime's swapchain, so it has the swapchain's
+        // display-referred format and the scene reaches it as it reaches a window: tonemapped into the renderer's
+        // RGBA8_SRGB intermediate, then encoded into the target by the blit, the view's last pass. On the null device,
+        // so every platform runs it.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        REQUIRE(fixture.config.headless);
+        REQUIRE_FALSE(fixture.config.editor);
+        REQUIRE(fixture.subsystem->has_offscreen_target());
+
+        ecs::world world(*fixture.services.components);
+        add_world_camera(world, true);
+        renderer::render_scene scene = {};
+        fixture.extract(world, scene);
+        REQUIRE(scene.views.size() == 1);
+        const renderer::render_target *target = fixture.services.renderer->get_render_target(scene.views[0].target);
+        REQUIRE(target != nullptr);
+        CHECK(target->desc().colourFormat == rhi::texture_format::RGBA8_UNORM);
+        CHECK(target->desc().colourFormat == rhi_subsystem::swapchain_format());
+
+        CONJURE_REQUIRE_OK(fixture.services.renderer->render(scene));
+        const renderer::render_stats &stats = fixture.services.renderer->stats();
+        CHECK(stats.viewsRendered == 1);
+        const std::vector<std::string_view> passes(stats.passNames.begin(), stats.passNames.end());
+        std::string stream = "";
+        for (const std::string_view pass : passes) {
+            stream += std::format("{} ", pass);
+        }
+        CAPTURE(stream);
+        REQUIRE(passes.size() >= 2);
+        CHECK(passes[passes.size() - 2] == "tonemap");
+        CHECK(passes.back() == "blit");
+        CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
     TEST_CASE("renderer_subsystem - debug text is sized against the off-screen target's height, not the window's") {
