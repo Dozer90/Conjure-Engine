@@ -52,11 +52,12 @@ LOG = logging.getLogger("mkdocs.hooks.docs_pictures")
 # ![alt](path.jxl): in double or single quotes (the other may be part of the path, as in owner's.jxl), the path perhaps
 # followed by a query or a fragment ('suffix'), such as Material's #only-dark and #only-light, which show a picture in
 # one colour scheme alone. The attributes before src are read whole, so text in another attribute's value, such as
-# alt="Set src='icon.jxl' here", is never taken for the src.
+# alt="Set src='icon.jxl' here", is never taken for the src; the space before src may be any, line breaks included,
+# and stays as it was.
 PICTURE_OR_IMAGE = re.compile(
     r'(?P<picture><(?P<closing>/?)picture\b)'
     r'|<(?P<tag>img)\b(?P<before>(?:\s+[^\s"\'>/=]+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+))?)*?)'
-    r'\ssrc=(?P<quote>["\'])(?P<src>(?:(?!(?P=quote))[^?#])+\.jxl)'
+    r'(?P<gap>\s+)src=(?P<quote>["\'])(?P<src>(?:(?!(?P=quote))[^?#])+\.jxl)'
     r'(?P<suffix>[?#](?:(?!(?P=quote))[^>])*)?(?P=quote)(?P<after>[^>]*)>',
     re.IGNORECASE)
 
@@ -151,8 +152,8 @@ def offer_png_copies(html: str) -> str:
         if depth > 0:
             continue
         source, suffix, quote = match.group("src"), match.group("suffix") or "", match.group("quote")
-        image = (f'<{match.group("tag")}{match.group("before")} src={quote}{png_copy(source)}{suffix}{quote}'
-                 f'{match.group("after")}>')
+        image = (f'<{match.group("tag")}{match.group("before")}{match.group("gap")}src={quote}{png_copy(source)}'
+                 f'{suffix}{quote}{match.group("after")}>')
         pieces.append(html[copied:match.start()])
         pieces.append(f'<picture><source srcset={quote}{source}{suffix}{quote} type="image/jxl">{image}</picture>')
         copied = match.end()

@@ -102,6 +102,15 @@ class MarkupTests(unittest.TestCase):
             "<picture><source srcset='say \"hi\".jxl' type=\"image/jxl\"><img src='say \"hi\".png'></picture>")
         self.assertEqual(pictures.offer_png_copies('<img src="a.jxl\'>'), '<img src="a.jxl\'>')  # quotes must pair
 
+    def test_any_space_before_src_is_read_and_kept(self) -> None:
+        html = '<img\n  src="x.jxl"\n  alt="a"><img alt="b"  src=\'y.jxl\'><img\tsrc="z.jxl">'
+        self.assertEqual(
+            pictures.offer_png_copies(html),
+            '<picture><source srcset="x.jxl" type="image/jxl"><img\n  src="x.png"\n  alt="a"></picture>'
+            '<picture><source srcset=\'y.jxl\' type="image/jxl"><img alt="b"  src=\'y.png\'></picture>'
+            '<picture><source srcset="z.jxl" type="image/jxl"><img\tsrc="z.png"></picture>')
+        self.assertEqual(pictures.shown_pictures(html), ["x.jxl", "y.jxl", "z.jxl"])
+
     def test_a_src_inside_another_attribute_s_value_is_not_the_image_s(self) -> None:
         html = ('<img alt="Set src=\'icon.jxl\' in the field" src="images/ui/field.jxl">'
                 "<img title='a src=\"x.jxl\" here' data-note=plain src='y.jxl'>")

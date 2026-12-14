@@ -20,6 +20,7 @@ import io
 import json
 import os
 import pathlib
+import queue
 import struct
 import sys
 import tempfile
@@ -898,6 +899,26 @@ class FakeKernel32:
         return 1
 
 
+class LateLedger(docs_window.InputLedger):
+    """A ledger fed as the input watch's thread feeds it: the hook calls Windows gave the watch wait in 'waiting' until
+    the run asks whether it caught up, which runs them first; 'answers' False leaves the question unanswered. 'asked'
+    holds each question's deadline."""
+
+    def __init__(self):
+        super().__init__()
+        self.waiting = []
+        self.answers = True
+        self.asked = []
+
+    def caught_up(self, deadline: float) -> bool:
+        self.asked.append(deadline)
+        if not self.answers:
+            return False
+        while self.waiting:
+            self.waiting.pop(0)()
+        return True
+
+
 class Buffer:
     def __init__(self, size):
         self.size = size
@@ -1327,7 +1348,8 @@ class DesktopTests(unittest.TestCase):
         reads = []
         api.kernel32.clock = [0, 16, 31]
         api.kernel32.on_clock = lambda: reads.append(api.user32.tick)
-        desk.move((300, 40))
+        with unittest.mock.patch.object(docs_window, "OWN_INPUT_WAIT_SECONDS", 1.0):  # room for a loaded machine
+            desk.move((300, 40))
         self.assertEqual((reads, desk.own_input), ([1001, 1001, 1001], 1001))
 
     def test_a_clock_that_does_not_get_past_the_run_s_input_leaves_its_time_unvouched(self) -> None:
@@ -1374,6 +1396,21 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual((api.user32.calls, self.marker.read_text(encoding="utf-8")), ([], written))
         self.assertEqual(api.kernel32.lock_calls, self.LOCK_TAKEN + self.LOCK_LET_GO)
 
+    def test_input_the_watch_sees_as_a_run_reads_the_buttons_down_stops_it_before_it_starts(self) -> None:
+        api = desktop_api()
+        api.user32.down = {0x01}
+        written = self.write_record(["left"])  # it vouches for the left button at Windows' time, 1000
+        keys = api.user32.GetAsyncKeyState
+
+        def someone_presses(key):
+            api.user32.watch.saw_mouse(0x0201, False, 0)  # seen by the watch, its time not yet Windows' last
+            return keys(key)
+
+        api.user32.GetAsyncKeyState = someone_presses
+        with self.assertRaisesRegex(docs_window.CaptureError, "used the mouse or the keyboard as the run began"):
+            self.desk_of(api).release_stale()
+        self.assertEqual((api.user32.calls, self.marker.read_text(encoding="utf-8")), ([], written))
+
     def test_two_threads_write_the_marker_one_at_a_time(self) -> None:
         api = desktop_api()
         desk = self.desk_of(api)
@@ -1412,6 +1449,92 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         desk.mark_press("left")  # once the lock is free, the marker is written again
         self.assertEqual(desk.record(), self.own_record(["left"], None))
+
+    def test_a_press_whose_hook_call_comes_late_is_never_vouched_for(self) -> None:
+        # A stall (an antivirus scan, paging, a slow hook before the watch's) lets the run go on with the clock already
+        # past its margin, while the owner's press in the move's timer step still waits for the watch's thread, and
+        # Windows has not set the button's state yet.
+        api = desktop_api()
+        api.user32.watch = ledger = LateLedger()
+        desk = self.desk_of(api)
+
+        def owner_presses():
+            api.kernel32.on_clock = None
+            ledger.waiting.append(lambda: ledger.saw_mouse(0x0201, False, 0))
+
+        api.kernel32.on_clock = owner_presses
+        desk.move((300, 40))
+        self.assertEqual((api.user32.tick, desk.own_input, ledger.foreign, len(ledger.asked)), (1001, None, True, 1))
+
+    def test_a_question_the_watch_does_not_answer_vouches_for_nothing(self) -> None:
+        api = desktop_api()
+        api.user32.watch = ledger = LateLedger()
+        ledger.answers = False
+        desk = self.desk_of(api)
+        desk.move((300, 40))
+        self.assertEqual((desk.own_input, len(ledger.asked)), (None, 1))
+        ledger.answers = True
+        desk.move((310, 40))
+        self.assertEqual(desk.own_input, 1002)
+
+    def test_the_watch_is_asked_by_the_deadline_the_time_is_waited_for_by(self) -> None:
+        api = desktop_api()
+        api.user32.watch = ledger = LateLedger()
+        desk = self.desk_of(api)
+
+        def short_stall():
+            api.kernel32.on_clock = None
+            time.sleep(0.2)  # well within the deadline
+
+        api.kernel32.on_clock = short_stall
+        with unittest.mock.patch.object(docs_window, "OWN_INPUT_WAIT_SECONDS", 1.0):  # room for a loaded machine
+            began = time.monotonic()
+            desk.move((300, 40))
+        self.assertEqual(desk.own_input, 1001)
+        self.assertLessEqual(ledger.asked[0], began + 1.0 + 0.1)  # a deadline taken anew would be 0.2 s later
+        self.assertGreater(ledger.asked[0], time.monotonic())
+
+    def test_a_button_down_the_run_does_not_hold_vouches_for_nothing(self) -> None:
+        for name, held, down, expected in (("nothing held", [], {0x01}, None),
+                                           ("another button", ["left"], {0x01, 0x02}, None),
+                                           ("the held button", ["left"], {0x01}, 1001),
+                                           ("none down", ["left"], set(), 1001)):
+            with self.subTest(name):
+                api = desktop_api()
+                desk = self.desk_of(api)
+                for button in held:
+                    desk.mark_press(button)
+                api.user32.down = down
+                desk.move((300, 40))
+                self.assertEqual(desk.own_input, expected)
+
+    def test_a_stall_past_the_deadline_vouches_for_nothing_however_far_the_clock_got(self) -> None:
+        api = desktop_api()
+        api.user32.watch = ledger = LateLedger()
+        desk = self.desk_of(api)
+
+        def stall():
+            api.kernel32.on_clock = None
+            time.sleep(docs_window.OWN_INPUT_WAIT_SECONDS + 0.01)
+
+        api.kernel32.on_clock = stall  # the clock then reads 31 ms past the move
+        desk.move((300, 40))
+        self.assertEqual((desk.own_input, ledger.asked), (None, []))
+
+    def test_the_deadline_counts_from_before_the_time_is_read(self) -> None:
+        api = desktop_api()
+        desk = self.desk_of(api)
+        read = api.user32.GetLastInputInfo
+
+        def stalled(info):
+            api.user32.GetLastInputInfo = read
+            time.sleep(docs_window.OWN_INPUT_WAIT_SECONDS + 0.01)
+            return read(info)
+
+        api.user32.GetLastInputInfo = stalled
+        desk.move((300, 40))
+        self.assertIs(api.user32.GetLastInputInfo, read)  # the stall came in the confirm's read
+        self.assertIsNone(desk.own_input)
 
     def test_the_run_s_input_after_someone_s_vouches_for_nothing(self) -> None:
         api = desktop_api()
@@ -1755,7 +1878,8 @@ class CaptureTests(unittest.TestCase):
 
 
 class Msg(ctypes.Structure):
-    _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint)]
+    _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint), ("wParam", ctypes.c_size_t),
+                ("lParam", ctypes.c_ssize_t)]
 
 
 class StructureTests(unittest.TestCase):
@@ -1817,14 +1941,23 @@ class StructureTests(unittest.TestCase):
 
 class HookUser32:
     """user32 as InputWatch uses it: the hook procedures it sets are kept by kind (14 mouse, 13 keyboard) and called by
-    the case; the kinds in 'failing' cannot be set. The message loop waits until the watch posts its quit."""
+    the case; the kinds in 'failing' cannot be set. The message loop is the thread's queue: PostThreadMessageW posts to
+    it ('posts' records each post; 'refuse_posts' refuses them), and GetMessageW runs the hook calls 'sent' holds
+    before it returns the next posted message, as Windows runs the sent messages waiting for a thread first; WM_QUIT
+    ends the loop. While 'metered', each posted message but WM_QUIT waits for a turn, which 'turns' gives one by one:
+    a stalled watch."""
 
     def __init__(self, failing: tuple = ()):
         self.failing = failing
         self.procedures = {}
         self.unhooked = []
         self.passed = []
-        self.quit = threading.Event()
+        self.posted = queue.Queue()
+        self.sent = queue.Queue()
+        self.posts = []
+        self.refuse_posts = False
+        self.metered = False
+        self.turns = threading.Semaphore(0)
 
     def SetWindowsHookExW(self, kind, procedure, module, thread):  # noqa: N802
         if kind in self.failing:
@@ -1841,10 +1974,22 @@ class HookUser32:
         return 0
 
     def GetMessageW(self, message, window, low, high):  # noqa: N802
-        return 0 if self.quit.wait(30) else -1
+        try:
+            kind, wparam = self.posted.get(timeout=30)
+        except queue.Empty:
+            return -1
+        if kind != 0x0012 and self.metered and not self.turns.acquire(timeout=30):
+            return -1
+        while not self.sent.empty():
+            self.sent.get()()
+        message._obj.message, message._obj.wParam = kind, wparam
+        return 0 if kind == 0x0012 else 1
 
     def PostThreadMessageW(self, thread, message, wparam, lparam):  # noqa: N802
-        self.quit.set()
+        self.posts.append((thread, message, wparam, lparam))
+        if self.refuse_posts:
+            return 0
+        self.posted.put((message, wparam))
         return 1
 
 
@@ -1909,6 +2054,55 @@ class InputWatchTests(unittest.TestCase):
         self.key(0, 0, code=-1)
         self.assertEqual((self.watch.foreign, self.watch.ours), (False, 0))
         self.assertEqual(self.api.user32.passed, [(-1, 0x0201), (-1, 0x0100)])
+
+    def test_the_watch_answers_once_it_ran_the_hook_calls_windows_gave_it_before(self) -> None:
+        info = docs_window.structures().MSLLHOOKSTRUCT(flags=0, dwExtraInfo=0)
+
+        def owner_presses():  # a hook call waiting for the watch's thread, which is slow to run it
+            time.sleep(0.05)
+            self.mouse_hook(0, 0x0201, ctypes.addressof(info))
+
+        self.api.user32.sent.put(owner_presses)
+        began = time.monotonic()
+        self.assertTrue(self.watch.caught_up(began + 5))
+        self.assertLess(time.monotonic() - began, 1)  # told at once, not found at the deadline
+        self.assertTrue(self.watch.foreign)  # the answer came after the hook call
+        self.assertEqual(self.api.user32.posts, [(41, docs_window.WM_CAUGHT_UP, 1, 0)])
+        self.assertTrue(self.watch.caught_up(time.monotonic() + 5))  # the next question has the next number
+        self.assertEqual(self.api.user32.posts[1], (41, docs_window.WM_CAUGHT_UP, 2, 0))
+
+    def test_a_watch_that_does_not_answer_in_time_or_cannot_be_asked_has_not_caught_up(self) -> None:
+        user32 = self.api.user32
+        user32.metered = True  # the watch's thread is stalled
+        began = time.monotonic()
+        self.assertFalse(self.watch.caught_up(began + 0.05))
+        self.assertGreaterEqual(time.monotonic() - began, 0.05)
+        user32.metered = False
+        user32.turns.release()
+        user32.refuse_posts = True  # Windows refuses the question
+        began = time.monotonic()
+        self.assertFalse(self.watch.caught_up(began + 5))
+        self.assertLess(time.monotonic() - began, 1)
+        user32.refuse_posts = False
+        self.watch.stop()
+        posts = len(user32.posts)
+        self.assertFalse(self.watch.caught_up(time.monotonic() + 5))  # a watch that ended is not asked
+        self.assertEqual(len(user32.posts), posts)
+
+    def test_an_earlier_question_s_late_answer_does_not_answer_a_later_one(self) -> None:
+        user32 = self.api.user32
+        user32.metered = True
+        self.assertFalse(self.watch.caught_up(time.monotonic() + 0.05))  # question 1, not answered in time
+        result = []
+        asking = threading.Thread(target=lambda: result.append(self.watch.caught_up(time.monotonic() + 0.5)))
+        asking.start()
+        while len(user32.posts) < 2:
+            time.sleep(0.001)
+        user32.turns.release()  # question 1's message goes through, late
+        asking.join(5)
+        self.assertEqual((result, self.watch.answered), ([False], 1))
+        user32.metered = False
+        user32.turns.release()  # question 2's, so that the watch can stop
 
     def test_stopping_the_watch_unhooks_both_hooks(self) -> None:
         self.assertTrue(self.watch.alive())

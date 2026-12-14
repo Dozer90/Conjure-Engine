@@ -69,8 +69,9 @@ HELD_MARKER = pathlib.Path(tempfile.gettempdir()) / "conjure-docs-screenshots-he
 # GetLastInputInfo and GetTickCount move in steps of the system timer (about 15.6 ms), so someone's input in the same
 # step as the run's carries the same time. The time of the run's input vouches only once the clock is this far past it
 # (more than one step after the input, whenever in its step the input came), so that anyone's input with that time
-# has reached the watch; the wait for it ends after OWN_INPUT_WAIT_SECONDS (two steps and the scheduler's slack), and
-# the time then vouches for nothing.
+# went to the hooks, and once the watch then ran every hook call Windows gave it (InputLedger.caught_up). The wait for
+# all of it, from the confirm, ends after OWN_INPUT_WAIT_SECONDS (two steps and the scheduler's slack), and the time
+# then vouches for nothing.
 OWN_INPUT_MARGIN_MS = 20
 OWN_INPUT_WAIT_SECONDS = 0.05
 OWN_INPUT_INTERVAL_SECONDS = 0.002
@@ -78,6 +79,7 @@ OWN_INPUT_INTERVAL_SECONDS = 0.002
 # cannot reach the file would (a Ctrl+C between taking the lock and the block that lets it go could leave it held).
 MARKER_LOCK_SECONDS = 2.0
 WM_MOUSEMOVE = 0x0200
+WM_CAUGHT_UP = 0x8000  # WM_APP: the run's question to the input watch's thread, InputWatch.caught_up
 # The keys a command file may press, by name, with their virtual-key codes. No modifiers: GLFW reads the state of Ctrl,
 # Shift and Alt from the real keyboard, which posted messages do not change.
 KEYS = {"enter": 0x0D, "escape": 0x1B, "tab": 0x09, "backspace": 0x08, "delete": 0x2E, "space": 0x20, "left": 0x25,
@@ -482,6 +484,11 @@ class InputLedger:
         """Whether the watch still sees input; a ledger is fed by its caller."""
         return True
 
+    def caught_up(self, deadline: float) -> bool:
+        """Whether every input Windows gave the hooks before this call reached the ledger by 'deadline' (a
+        time.monotonic() time); a ledger is fed by its caller, so it did."""
+        return True
+
     def saw_mouse(self, message: int, injected: bool, extra: int) -> None:
         """A mouse input: 'message' is the window message the hook got (WM_MOUSEMOVE, a button's or the wheel's)."""
         if injected and extra == RUN_TAG:
@@ -508,6 +515,9 @@ class InputWatch(InputLedger):
         self.problem = ""
         self.procedures = ()
         self.ready = threading.Event()
+        self.asked = 0  # the number of the run's last question (caught_up) and of the last the thread answered
+        self.answered = 0
+        self.answers = threading.Condition()
         self.thread = threading.Thread(target=self.run, name="docs-input-watch", daemon=True)
         self.thread.start()
         if not self.ready.wait(WATCH_START_SECONDS) or self.problem:
@@ -549,7 +559,10 @@ class InputWatch(InputLedger):
             self.ready.set()
             message = api.wintypes.MSG()
             while api.user32.GetMessageW(api.ctypes.byref(message), None, 0, 0) > 0:
-                pass
+                if message.message == WM_CAUGHT_UP:
+                    with self.answers:
+                        self.answered = max(self.answered, message.wParam)
+                        self.answers.notify_all()
         except Exception as error:  # noqa: BLE001 (reported to the constructor, which waits on 'ready')
             self.problem = str(error)
         finally:
@@ -561,6 +574,21 @@ class InputWatch(InputLedger):
     def alive(self) -> bool:
         """Whether the hooks' thread still runs: once it ended, no input reaches the ledger."""
         return self.thread.is_alive()
+
+    def caught_up(self, deadline: float) -> bool:
+        """Whether the hooks' thread ran, by 'deadline', every hook call Windows gave it before this call. A message
+        posted to the thread asks: GetMessage runs the hook calls waiting for the thread (Windows sends them) before it
+        returns a posted message, so the answer comes after them. Each question has its own number, and only its
+        answer or a later question's counts (posted messages come in order): an earlier question's answer that came too
+        late says nothing of the calls since."""
+        with self.answers:
+            self.asked += 1
+            question = self.asked
+        if not self.thread.is_alive() \
+                or not self.api.user32.PostThreadMessageW(self.thread_id, WM_CAUGHT_UP, question, 0):
+            return False
+        with self.answers:
+            return self.answers.wait_for(lambda: self.answered >= question, max(0.0, deadline - time.monotonic()))
 
     def stop(self) -> None:
         WM_QUIT = 0x0012
@@ -760,9 +788,9 @@ class WindowsDesk:
         vouched = set(record["buttons"]) if record is not None and last is not None and record["input"] == last \
             else set()
         down = self.buttons_down()
-        if self.last_input() != last:
-            raise CaptureError("someone used the mouse or the keyboard as the run began (Windows took input while it "
-                               "read the buttons down), so the run did not start")
+        if self.last_input() != last or self.watch.foreign:
+            raise CaptureError("someone used the mouse or the keyboard as the run began (Windows took input, or the "
+                               "watch saw it, while it read the buttons down), so the run did not start")
         unmarked = sorted(down - vouched)
         if unmarked:
             named = record is not None and bool(set(unmarked) & set(record["buttons"]))
@@ -974,27 +1002,34 @@ class WindowsDesk:
             raise Interrupted("the input watch did not see the run's own input, so it would not see the user's either: "
                               "the run stopped")
         # Windows took the run's input: its time is the run's own, once nobody else's can share it.
-        self.own_input = self.settled(self.last_input())
+        self.own_input = self.settled()
         if self.held_names:
             # The marker's time becomes this input's, so a run killed from here on leaves a marker the next run
             # trusts, as long as no one else's input comes after.
             with contextlib.suppress(OSError):
                 self.write_marker()
 
-    def settled(self, last: int | None) -> int | None:
-        """'last', the time Windows gives for the run's input just confirmed, once the clock is OWN_INPUT_MARGIN_MS past
-        it, so that anyone's input in the same timer step has reached the watch; None when the clock does not get
-        there within OWN_INPUT_WAIT_SECONDS, when the watch saw someone's input by then, or when Windows took any input
-        since (the times wrap every 49.7 days, as Windows' own do)."""
+    def settled(self) -> int | None:
+        """The time Windows gives for the run's input just confirmed, once nobody else's input can share it: the clock
+        is OWN_INPUT_MARGIN_MS past it, so that anyone's input in the same timer step went to the hooks, and the watch
+        then ran every hook call Windows gave it (InputLedger.caught_up), all within OWN_INPUT_WAIT_SECONDS from before
+        the time is read. None, which vouches for nothing, when any of that fails (a stall past the deadline, however
+        far the clock got, leaves the watch unproven), when the watch saw someone's input, when Windows took any input
+        since, or when a button is down that the run does not hold: Windows sets a button's state once the hooks let
+        its press through, or skipped one that took too long, so this catches a press the watch missed. The times wrap
+        every 49.7 days, as Windows' own do."""
+        deadline = time.monotonic() + OWN_INPUT_WAIT_SECONDS
+        last = self.last_input()
         if last is None:
             return None
-        deadline = time.monotonic() + OWN_INPUT_WAIT_SECONDS
         # A clock that reads before 'last' (a difference past half the range) has not got there either.
         while not OWN_INPUT_MARGIN_MS <= (self.api.kernel32.GetTickCount() - last) & 0xFFFFFFFF < 0x80000000:
             if time.monotonic() >= deadline:
                 return None
             time.sleep(OWN_INPUT_INTERVAL_SECONDS)
-        if self.watch.foreign or self.last_input() != last:
+        if time.monotonic() >= deadline or not self.watch.caught_up(deadline):
+            return None
+        if self.watch.foreign or self.last_input() != last or not self.buttons_down() <= self.held_names:
             return None
         return last
 
