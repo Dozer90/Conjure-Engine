@@ -56,6 +56,7 @@ class CONJURE_API editor_context
 <tr><td>private</td><td><code class="signature">mConsole</code></td><td><code class="signature"><a href="../console-buffer/console-buffer.html">console_buffer</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Consumer<wbr>Installed</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDebugDraw</code></td><td><code class="signature"><a href="editor-context-debug-draw-flags.html">debug_draw_flags</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Deferred<wbr>Inbound</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../protocol/protocol-message/protocol-request.html">protocol_<wbr>request</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDispatcher</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../command-dispatcher/command-dispatcher.html">command_<wbr>dispatcher</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDisplayMode</code></td><td><code class="signature"><a href="../editor-context.html#symbol-editor-display-mode">editor_display_mode</a></code></td><td><code class="signature">editor_<wbr>display_<wbr>mode::<wbr>HEADLESS</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Dotnet<wbr>Executable</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"dotnet"</span></code></td><td></td></tr>
@@ -354,7 +355,7 @@ class CONJURE_API editor_context
 <div class="function-declaration" id="function-rebind-1"><pre><code><span class="k">void</span> rebind(
     <a href="../../../engine/engine/application/application.html">engine::application</a> &amp;engine);</code></pre></div>
 
-<p>Points the context at another initialised application (after <code>project.open</code> restarted the engine): scene state, undo stack and selection are cleared, every pending asynchronous request answers <code>CANCELLED</code>, the frame tasks are dropped, the UI host is forgotten (its layer belonged to the old engine) and the module consumer re-installed. The user configuration folder and the user settings are kept: they belong to the user, not to the engine.</p>
+<p>Points the context at another initialised application (after <code>project.open</code> restarted the engine): scene state, undo stack and selection are cleared, every pending asynchronous request answers <code>CANCELLED</code>, the frame tasks are dropped, the UI host is forgotten (its layer belonged to the old engine) and the module consumer re-installed. The user configuration folder and the user settings are kept: they belong to the user, not to the engine, and so are the requests that <code><a href="#function-tick-1">tick</a>()</code> held back behind the <code>project.open</code>, which run on the new project.</p>
 
 #### `register_response_sink` {#function-register-response-sink}
 
@@ -587,7 +588,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-tick-1"><pre><code><span class="k">void</span> tick();</code></pre></div>
 
-<p>The per-frame body (docs 3.2): server poll, completed async replies, inbound requests (capped), play tick, screenshot tick, log events, server flush. Called by the editor layer&#x27;s <code>on_update</code> or by <code>editor_application::headless_tick</code>.</p>
+<p>The per-frame body (docs 3.2): server poll, completed async replies, inbound requests (capped), play tick, screenshot tick, log events, server flush. Called by the editor layer&#x27;s <code>on_update</code> or by <code>editor_application::headless_tick</code>. Once a request leaves a <code>project.open</code> pending, the requests after it are not dispatched on the project about to close: they are held, in order, and dispatched first in the next tick (within the same cap), after the restart; those of a client that disconnected meanwhile are dropped.</p>
 
 #### `trust` {#function-trust}
 

@@ -231,6 +231,9 @@ namespace conjure::editor {
             std::unique_ptr<screenshot_service> mScreenshots = nullptr;
             std::unique_ptr<editor_module_consumer> mModuleConsumer = nullptr;
             std::vector<protocol_request> mInbound = {};
+            // Requests polled behind a project.open, held for the next tick so they run on the new project; rebind()
+            // keeps them (code sweep F091).
+            std::vector<protocol_request> mDeferredInbound = {};
             std::vector<protocol_response> mResponses = {};
             std::vector<std::pair<u32, response_sink>> mResponseSinks = {};
             std::vector<std::unique_ptr<frame_task>> mFrameTasks = {};
@@ -312,7 +315,8 @@ namespace conjure::editor {
             /// engine): scene state, undo stack and selection are cleared, every pending asynchronous request
             /// answers CANCELLED, the frame tasks are dropped, the UI host is forgotten (its layer belonged to the
             /// old engine) and the module consumer re-installed. The user configuration folder and the user
-            /// settings are kept: they belong to the user, not to the engine.
+            /// settings are kept: they belong to the user, not to the engine, and so are the requests that tick()
+            /// held back behind the project.open, which run on the new project.
             /// </summary>
             void rebind(engine::application &engine);
 
@@ -820,7 +824,10 @@ namespace conjure::editor {
             /// <summary>
             /// The per-frame body (docs 3.2): server poll, completed async replies, inbound requests (capped),
             /// play tick, screenshot tick, log events, server flush. Called by the editor layer's on_update or
-            /// by editor_application::headless_tick.
+            /// by editor_application::headless_tick. Once a request leaves a project.open pending, the requests
+            /// after it are not dispatched on the project about to close: they are held, in order, and dispatched
+            /// first in the next tick (within the same cap), after the restart; those of a client that disconnected
+            /// meanwhile are dropped (code sweep F091).
             /// </summary>
             void tick();
 

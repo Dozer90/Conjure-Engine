@@ -118,6 +118,12 @@ namespace conjure::editor::support {
                         if (mNext >= mRequests.size()) {
                             return finish(context);
                         }
+                        // A project.open (of this file or of a client) is pending: the rest of the file must not run
+                        // on the project about to close. The restart after this frame drops the task, which answers
+                        // CANCELLED; an open dropped before its restart lets the file go on (code sweep F091).
+                        if (context.host() != nullptr && context.host()->has_pending_project_open()) {
+                            return false;
+                        }
                         protocol_request request = mRequests[mNext];
                         ++mNext;
                         request.clientId = mClientId;

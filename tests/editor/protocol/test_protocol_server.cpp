@@ -281,6 +281,68 @@ namespace {
         send_text(socket, hello_line(server.token()));
         return socket;
     }
+
+    /// <summary>
+    /// A command and its arguments, one request of a pipelined packet.
+    /// </summary>
+    using pipelined_command = std::pair<std::string_view, core::json::document>;
+
+    /// <summary>
+    /// The commands as request lines numbered from 1, back to back, as a client that pipelines them writes them at
+    /// once (code sweep F091).
+    /// </summary>
+    [[nodiscard]] std::string pipelined_packet(std::span<const pipelined_command> commands) {
+        std::string packet = {};
+        for (usize index = 0; index < commands.size(); ++index) {
+            protocol_request request = {};
+            request.id = make_id(static_cast<i64>(index) + 1);
+            request.command = std::string(commands[index].first);
+            request.args = commands[index].second;
+            packet += serialise(request);
+            packet += '\n';
+        }
+        return packet;
+    }
+
+    /// <summary>
+    /// Pumps frames until the client received 'count' responses (events are skipped) and returns them in the order
+    /// they arrived; fails the case when they do not all arrive.
+    /// </summary>
+    [[nodiscard]] std::vector<protocol_response> pump_responses(
+      editor_test::headless_editor &editor,
+      loopback_client &client,
+      usize count
+    ) {
+        std::vector<protocol_response> responses = {};
+        const bool answered = editor_test::pump_until(editor, [&client, &responses, count]() {
+            for (const std::string &line : client.receive_all()) {
+                if (parse_event(line).has_value()) {
+                    continue;
+                }
+                core::result<protocol_response> response = parse_response(line);
+                REQUIRE_MESSAGE(response.has_value(), line);
+                responses.push_back(std::move(response).value());
+            }
+            return responses.size() >= count;
+        });
+        REQUIRE(answered);
+        return responses;
+    }
+
+    /// <summary>
+    /// CHECKs that every response is ok and that they answer the requests 1, 2, ... in that order.
+    /// </summary>
+    void check_answered_in_order(
+      const std::vector<protocol_response> &responses,
+      std::span<const pipelined_command> commands
+    ) {
+        REQUIRE(responses.size() == commands.size());
+        for (usize index = 0; index < responses.size(); ++index) {
+            INFO(commands[index].first);
+            CHECK(responses[index].id.root().as_i64(-1) == static_cast<i64>(index) + 1);
+            CHECK_MESSAGE(responses[index].ok, responses[index].errorMessage);
+        }
+    }
 }
 
 TEST_SUITE("editor/protocol/protocol_server") {
@@ -1803,5 +1865,208 @@ TEST_SUITE("editor/protocol/protocol_server") {
         server.poll(requests);
         CHECK(server.client_count() == 0);
         CHECK(server.agent_count() == 0);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // project.open and the requests around it (code sweep F091)
+
+    TEST_CASE("regression - requests pipelined behind project.open in one packet run on the new project") {
+        // project.open is answered at once and restarts the engine after the frame. The requests the same poll read
+        // after it ran on the project about to close: the scene was saved in the old project, then dropped.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path previous = editor.project_directory();
+        const std::filesystem::path next = previous / "pipelined";
+        editor_test::write_project(next, "Pipelined");
+        editor.trust_project(next);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+
+        const std::vector<pipelined_command> commands = {
+          {"project.open", core::json::object({{"path", next.generic_string()}, {"discard", true}})},
+          {"scene.new", core::json::object({{"name", "late"}, {"path", "scenes/late.scene.json"}})},
+          {"entity.create", core::json::object({{"name", "made after the open"}})},
+          {"scene.save", core::json::document::object()},
+        };
+        client.send_raw(pipelined_packet(commands));
+
+        check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "Pipelined");
+        const std::filesystem::path saved = next / "assets" / "scenes" / "late.scene.json";
+        REQUIRE(std::filesystem::is_regular_file(saved));
+        CHECK(editor_test::read_text_file(saved).find("made after the open") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(previous / "assets" / "scenes" / "late.scene.json"));
+        CHECK_FALSE(editor.ok("scene.info").root()["dirty"].as_bool(true));
+    }
+
+    TEST_CASE("regression - F091 requests held behind project.open keep their order under the per-frame cap") {
+        // Two requests a frame: the open and the scene.new are polled in the first, the scene.new waits for the new
+        // project, and then runs ahead of the requests polled after it, which only get the room the held ones leave.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path previous = editor.project_directory();
+        const std::filesystem::path next = previous / "capped";
+        editor_test::write_project(next, "Capped");
+        editor.trust_project(next);
+        editor.context().set_requests_per_frame(2);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+
+        const std::vector<pipelined_command> commands = {
+          {"project.open", core::json::object({{"path", next.generic_string()}, {"discard", true}})},
+          {"scene.new", core::json::object({{"name", "capped"}, {"path", "scenes/capped.scene.json"}})},
+          {"entity.create", core::json::object({{"name", "first after the open"}})},
+          {"entity.create", core::json::object({{"name", "second after the open"}})},
+          {"scene.save", core::json::document::object()},
+        };
+        client.send_raw(pipelined_packet(commands));
+
+        check_answered_in_order(pump_responses(editor, client, commands.size()), commands);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "Capped");
+        const std::filesystem::path saved = next / "assets" / "scenes" / "capped.scene.json";
+        REQUIRE(std::filesystem::is_regular_file(saved));
+        const std::string text = editor_test::read_text_file(saved);
+        CHECK(text.find("first after the open") != std::string::npos);
+        CHECK(text.find("second after the open") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(previous / "assets" / "scenes" / "capped.scene.json"));
+    }
+
+    TEST_CASE("regression - F091 the requests held behind project.open of a client that left are dropped") {
+        // The server drops the backlog of a closed client; the requests the editor holds for it go the same way, so
+        // the new project never runs what nobody is left to hear the answer of.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path previous = editor.project_directory();
+        const std::filesystem::path next = previous / "left";
+        editor_test::write_project(next, "Left");
+        editor.trust_project(next);
+        editor_test::loopback_session session(editor);
+        loopback_client &client = session.client();
+
+        const std::vector<pipelined_command> commands = {
+          {"project.open", core::json::object({{"path", next.generic_string()}, {"discard", true}})},
+          {"scene.new", core::json::object({{"name", "left"}, {"path", "scenes/left.scene.json"}})},
+          {"scene.save", core::json::document::object()},
+        };
+        client.send_raw(pipelined_packet(commands));
+        // One frame reads the packet and runs the open; the other two wait for the restart. The client leaves before
+        // the next frame.
+        editor.pump(1);
+        client.disconnect();
+        REQUIRE(editor_test::pump_until(editor, [&editor]() {
+            return editor.context().project() != nullptr && editor.context().project()->description().name == "Left";
+        }));
+        editor.pump(3);
+
+        // The new project has no startup scene, and the held scene.new never ran.
+        CHECK(editor.send("scene.info").errorCode == protocol_error_code::SCENE_NOT_OPEN);
+        CHECK_FALSE(std::filesystem::exists(next / "assets" / "scenes" / "left.scene.json"));
+        CHECK_FALSE(std::filesystem::exists(previous / "assets" / "scenes" / "left.scene.json"));
+    }
+
+    TEST_CASE("regression - F091 editor.exec_file stops at a pending project.open, so the rest never runs on the old "
+      "project") {
+        // The file's project.open restarts the engine after the frame, which drops the task (CANCELLED). The task
+        // used to go on in the same frame and save the file's scene in the project about to close.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path previous = editor.project_directory();
+        const std::filesystem::path next = previous / "opened_by_file";
+        editor_test::write_project(next, "Opened by file");
+        editor.trust_project(next);
+        const std::filesystem::path file = previous / "open_then_save.json";
+        {
+            std::ofstream output(file, std::ios::binary | std::ios::trunc);
+            REQUIRE(output.is_open());
+            output << std::format(
+              R"([{{"cmd":"project.open","args":{{"path":"{}","discard":true}}}},)"
+              R"({{"cmd":"scene.new","args":{{"name":"filed","path":"scenes/filed.scene.json"}}}},)"
+              R"({{"cmd":"scene.save","args":{{}}}}])",
+              next.generic_string()
+            );
+        }
+
+        const protocol_response response =
+          editor.send("editor.exec_file", core::json::object({{"path", file.generic_string()}}));
+
+        CHECK(response.errorCode == protocol_error_code::CANCELLED);
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "Opened by file");
+        CHECK_FALSE(std::filesystem::exists(previous / "assets" / "scenes" / "filed.scene.json"));
+        CHECK_FALSE(std::filesystem::exists(next / "assets" / "scenes" / "filed.scene.json"));
+    }
+
+    TEST_CASE("regression - F091 a project.open whose restart fails sends PROJECT_OPEN_FAILED to every client") {
+        // project.open answered ok when it was accepted; the restart after the frame is what fails, and no answer is
+        // left to say so. Every client hears it, the one that asked and the others.
+        editor_test::headless_editor editor = {};
+        editor.log().allow_errors();
+        const std::filesystem::path previous = editor.project_directory();
+        // project::load accepts it; the engine refuses to start over it (its cooked root does not exist).
+        const std::filesystem::path broken = previous / "broken";
+        editor_test::write_project(broken, "broken", R"("cooked": true, "cooked_root": "nowhere")");
+        editor.trust_project(broken);
+        editor_test::loopback_session asking(editor);
+        editor_test::loopback_session watching(editor);
+        editor.clear_events();
+
+        std::string expected = {};
+        bool asked = false;
+        SUBCASE("the previous project starts again") {
+            // Sent as a line rather than with loopback_session::ok, which stops reading at the response and would
+            // drop a warning that arrived behind it in the same read.
+            protocol_request openRequest = {};
+            openRequest.id = make_id(1);
+            openRequest.command = "project.open";
+            openRequest.args = core::json::object({{"path", broken.generic_string()}, {"discard", true}});
+            asking.client().send(serialise(openRequest));
+            asked = true;
+            expected = "is open again";
+        }
+        SUBCASE("the answer for the project was taken back before the restart") {
+            CONJURE_REQUIRE_OK(editor.application().request_open_project(broken));
+            const core::result<bool> revoked = editor.application().trust().revoke(broken);
+            CONJURE_REQUIRE_OK(revoked);
+            REQUIRE(revoked.value());
+            expected = "project.open was dropped";
+        }
+        // Pumped until the warning reached the client that did not ask, which hears nothing else of the open.
+        std::vector<std::string> watched = {};
+        std::optional<protocol_response> opened = std::nullopt;
+        const auto heard = [&watched, &opened](loopback_client &client) {
+            for (const std::string &line : client.receive_all()) {
+                const core::result<protocol_event> event = parse_event(line);
+                if (!event.has_value()) {
+                    core::result<protocol_response> response = parse_response(line);
+                    REQUIRE_MESSAGE(response.has_value(), line);
+                    opened = std::move(response).value();
+                    continue;
+                }
+                if (event.value().name == "warning" &&
+                    event.value().data.root()["code"].as_string("") == "PROJECT_OPEN_FAILED") {
+                    watched.push_back(std::string(event.value().data.root()["message"].as_string("")));
+                }
+            }
+        };
+        REQUIRE(editor_test::pump_until(editor, [&]() {
+            heard(asking.client());
+            heard(watching.client());
+            return watched.size() >= 2;
+        }));
+        CHECK(watched.size() == 2);
+        if (asked) {
+            REQUIRE(opened.has_value());
+            CHECK(opened->ok);
+            CHECK(opened->result.root()["pending"].as_bool());
+        }
+        for (const std::string &message : watched) {
+            CHECK_MESSAGE(message.find(expected) != std::string::npos, message);
+        }
+        // The in-process client hears it too, with the project that did not open.
+        const std::vector<protocol_event> local = editor.warnings("PROJECT_OPEN_FAILED");
+        REQUIRE(local.size() == 1);
+        CHECK(local[0].data.root()["project"].as_string() == broken.generic_string());
+        CHECK_FALSE(editor.application().is_quit_requested());
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "editor_test");
     }
 }

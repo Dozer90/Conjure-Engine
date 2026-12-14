@@ -146,6 +146,29 @@ namespace conjure::editor {
             const std::u8string text = path.generic_u8string();
             return std::string(text.begin(), text.end());
         }
+
+        /// <summary>
+        /// Tells every client that a project.open it was answered ok for did not open the project (code sweep F091):
+        /// the answer went out when the request was accepted, before the restart that failed. 'message' says why and
+        /// which project the editor is in now.
+        /// </summary>
+        void warn_project_open_failed(
+          editor_context *context,
+          const std::filesystem::path &projectPath,
+          std::string_view message
+        ) {
+            if (context == nullptr) {
+                return;
+            }
+            (void) context->events().emit(
+              editor_event::WARNING,
+              core::json::object({
+                {"code", "PROJECT_OPEN_FAILED"},
+                {"message", message},
+                {"project", utf8_text(projectPath)},
+              })
+            );
+        }
     }
 
     editor_application::editor_application() = default;
@@ -581,6 +604,11 @@ namespace conjure::editor {
         const core::result<void> trusted = require_trusted(next);
         if (!trusted.has_value()) {
             CONJURE_LOG_WARN(LOG_EDITOR, "project.open dropped: {}", trusted.get_error().message());
+            warn_project_open_failed(
+              mContext.get(),
+              next,
+              std::format("project.open was dropped: {}", trusted.get_error().message())
+            );
             return core::result<void>::success();
         }
         // The user moved on from the project that could not be opened: the next start screen does not repeat it.
@@ -605,6 +633,7 @@ namespace conjure::editor {
               next.generic_string(),
               started.get_error().to_string()
             );
+            const std::string failure = started.get_error().message();
             // Back to the project that was open, asked again like any other opening: its answer may have been
             // revoked while it was open, and starting it loads its modules and game assembly once more.
             std::filesystem::path fallback = previous;
@@ -626,10 +655,32 @@ namespace conjure::editor {
                   fallback.generic_string(),
                   started.get_error().to_string()
                 );
+                // Best effort: the editor quits after this frame, so the warning reaches a client only if the
+                // server still flushes.
+                warn_project_open_failed(
+                  mContext.get(),
+                  next,
+                  std::format(
+                    "project.open failed: {}; the previous project did not start again either ({}); the editor quits",
+                    failure,
+                    started.get_error().message()
+                  )
+                );
                 request_quit(EXIT_STARTUP_FAILURE);
                 return started;
             }
             mOptions.projectPath = fallback;
+            warn_project_open_failed(
+              mContext.get(),
+              next,
+              fallback.empty()
+                ? std::format("project.open failed: {}; the editor goes on without a project", failure)
+                : std::format(
+                    "project.open failed: {}; the previous project '{}' is open again",
+                    failure,
+                    utf8_text(fallback)
+                  )
+            );
         } else {
             mOptions.projectPath = next;
             remember_open_project();

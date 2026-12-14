@@ -118,7 +118,9 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    and returned synchronously. `command_dispatcher::cancel_all` answers everything pending with `CANCELLED`:
    `editor_context::rebind` (project.open) and the context's destructor call it before dropping the frame
    tasks, and a frame task destroyed early (exec_file, wait_frames, compile, module build) releases its
-   sink and event client and fails its own reply with `CANCELLED`.
+   sink and event client and fails its own reply with `CANCELLED`. Once a request leaves a `project.open`
+   pending, `tick` holds the requests polled after it (rebind keeps them) and dispatches them first in the next
+   frame, on the new project; an `editor.exec_file` task stops dispatching and is cancelled by the restart (F091).
 5. `editor.batch` runs children atomically (inverses rolled back on failure) into one undo entry; the children's
    inverses are collected even while playing or while the batch is itself an undo / redo step, so the rollback
    always works, and only then is it decided whether the entry reaches the stack.
@@ -194,7 +196,9 @@ project were checked and before `boot_engine` starts the engine, so a missing or
 engine start. When the engine could not load the startup scene (`engine::application::startup_scene_failure()`),
 `run_requests` writes `warning {code: "STARTUP_SCENE_FAILED", message}` as the first output line and the exit code
 stays the requests' own; after a `project.open` restart `apply_pending_project_open` emits the same event to every
-client (04_editor.md D22). `--ai-stdio` reads stdin
+client (04_editor.md D22). A `project.open` that was answered and then did not open (the restart failed, or the
+trust re-check dropped it) emits `warning {code: "PROJECT_OPEN_FAILED", message, project}` to every client (F091).
+`--ai-stdio` reads stdin
 in 64 KiB chunks through a `line_splitter` on a reader thread whose state is shared through a `shared_ptr`: the
 thread is left blocked at exit (documented) and never touches the destroyed transport. Once standard input
 ends, `protocol_server::stdio_closed()` turns true and a headless `--ai-stdio` editor without a TCP server quits

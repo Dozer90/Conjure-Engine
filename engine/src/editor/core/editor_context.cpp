@@ -20,9 +20,11 @@
     #include "conjure/scripting/script_runtime.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -464,17 +466,32 @@ namespace conjure::editor {
         mConsole.set_frame(frame);
         mEvents.set_frame(frame);
 
-        // 1. Transports.
+        // 1. Transports. The requests held back behind a project.open come first, so each client's requests keep
+        // their order; new ones are polled only while the cap leaves room (poll still accepts and closes clients).
+        // A held request of a client that left is dropped, as the server drops the backlog of a closed client.
         mInbound.clear();
         if (mServer != nullptr) {
-            mServer->poll(mInbound, mRequestsPerFrame);
+            const usize room = mDeferredInbound.size() < mRequestsPerFrame
+                                 ? mRequestsPerFrame - mDeferredInbound.size()
+                                 : 0;
+            mServer->poll(mInbound, room);
             std::vector<u32> closed = {};
             mServer->take_closed(closed);
             for (const u32 clientId : closed) {
                 mDispatcher->cancel_client(clientId);
                 unregister_response_sink(clientId);
+                std::erase_if(mDeferredInbound, [clientId](const protocol_request &request) {
+                    return request.clientId == clientId;
+                });
             }
         }
+        const usize carried = std::min(mDeferredInbound.size(), mRequestsPerFrame);
+        mInbound.insert(
+          mInbound.begin(),
+          std::make_move_iterator(mDeferredInbound.begin()),
+          std::make_move_iterator(mDeferredInbound.begin() + static_cast<isize>(carried))
+        );
+        mDeferredInbound.erase(mDeferredInbound.begin(), mDeferredInbound.begin() + static_cast<isize>(carried));
 
         // 2. Completed asynchronous replies.
         mResponses.clear();
@@ -483,9 +500,19 @@ namespace conjure::editor {
             deliver_response(response);
         }
 
-        // 3. Inbound requests (the server capped them).
-        for (const protocol_request &request : mInbound) {
-            std::optional<protocol_response> response = mDispatcher->dispatch(request);
+        // 3. Inbound requests (the server capped them). Once a project.open is pending, the engine restarts after
+        // this frame and rebind() drops the scene, so the rest wait for the new project (code sweep F091), ahead of
+        // any still held from an earlier frame.
+        for (usize index = 0; index < mInbound.size(); ++index) {
+            if (mHost != nullptr && mHost->has_pending_project_open()) {
+                mDeferredInbound.insert(
+                  mDeferredInbound.begin(),
+                  std::make_move_iterator(mInbound.begin() + static_cast<isize>(index)),
+                  std::make_move_iterator(mInbound.end())
+                );
+                break;
+            }
+            std::optional<protocol_response> response = mDispatcher->dispatch(mInbound[index]);
             if (response.has_value()) {
                 deliver_response(*response);
             }
