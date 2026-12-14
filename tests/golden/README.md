@@ -151,7 +151,8 @@ read from the font's `glyf` table, their quadratic curves flattened, and each te
 first and drawn from, then uploaded again at the same size, so the measured frame reads a page rewritten in place.
 
 The case checks that both lists drew and no command was refused, that `ui_pass` is the frame's last pass, that the
-clipped quad is cut at its clip while the quad after it draws in full (a scissor per command), and that every text
+clipped quad is cut at its clip while the quad after it draws in full (a scissor per command), that the scissor keeps
+each pixel the clip's fractional edges cut through and not the first one past any edge, and that every text
 quad drew on both sides. It converts the lists to `raster_draw_list`s, draws them with `soft_raster` over the same
 background and compares the two pictures with `golden_image::compare_images` at the default limits. Per text quad it
 measures the largest channel difference where the CPU's coverage is 0 or 1, which must be at most 1 (13.5's agreement;

@@ -841,6 +841,16 @@ TEST_SUITE("golden/ui") {
         CHECK(gpu.value().pixel(20, 90) == background);
         CHECK(gpu.value().pixel(105, 90) == background);
         CHECK(golden_ui_difference(gpu.value().pixel(60, 95), background) > 100);
+        // The scissor's edges, from the clip (24.5, 70.25)-(100.75, 111.5): a pixel the clip cuts through is kept
+        // (columns 24 to 100, rows 70 to 111) and the first pixel past each edge is not, on all four sides.
+        CHECK(golden_ui_difference(gpu.value().pixel(24, 90), background) > 100);
+        CHECK(golden_ui_difference(gpu.value().pixel(100, 90), background) > 100);
+        CHECK(gpu.value().pixel(23, 90) == background);
+        CHECK(gpu.value().pixel(101, 90) == background);
+        CHECK(golden_ui_difference(gpu.value().pixel(60, 70), background) > 100);
+        CHECK(golden_ui_difference(gpu.value().pixel(60, 111), background) > 100);
+        CHECK(gpu.value().pixel(60, 69) == background);
+        CHECK(gpu.value().pixel(60, 112) == background);
         CHECK(golden_ui_difference(gpu.value().pixel(130, 108), GOLDEN_UI_AFTER_CLIP) <= 1);
 
         // 13.5's measurement: per text quad, the largest channel difference where the CPU's coverage is 0 or 1 and on
