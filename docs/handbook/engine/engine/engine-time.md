@@ -37,7 +37,7 @@ kind: header
     <span class="k">const</span> <a href="engine-config/time-settings.html">time_settings</a> &amp;settings,
     <a href="../core/types.html#symbol-f64">f64</a> rawDeltaSeconds) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Step 1 of the frame: clamps the raw delta to maxFrameDeltaSeconds, applies the time scale, advances time and <code>unscaledTime</code>, increments <code>frameIndex</code> and resets the per-frame fields (<code>fixedStepsThisFrame</code>, <code>inFixedStep</code>, <code>droppedFixedTime</code>). The first frame (<code>frameIndex</code> 0 on entry) ignores <code>rawDeltaSeconds</code> and uses <code>fixedDeltaTime</code>; negative or non-finite deltas count as zero, and so does a negative or non-finite time scale.</p>
+<p>Step 1 of the frame: clamps the raw delta to maxFrameDeltaSeconds, applies the time scale, advances time and <code>unscaledTime</code>, increments <code>frameIndex</code> and resets the per-frame fields (<code>fixedStepsThisFrame</code>, <code>inFixedStep</code>, <code>droppedFixedTime</code>, <code>simulatedThisFrame</code>). The first frame (<code>frameIndex</code> 0 on entry) ignores <code>rawDeltaSeconds</code> and uses <code>fixedDeltaTime</code>; negative or non-finite deltas count as zero, and so does a negative or non-finite time scale.</p>
 
 #### `make_frame_info` {#function-make-frame-info}
 

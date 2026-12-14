@@ -10,10 +10,10 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0xD10C908C58E0EF2Dull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 137
+#define CONJURE_NATIVE_API_HASH 0x9EC2A6E3F13D96A6ull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 138
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
-#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 266
+#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 269
 
 // clang-format off
 #define CONJURE_NATIVE_API_FOR_EACH_ENTRY(X) \
@@ -171,6 +171,7 @@
     X(rendering, get_anti_aliasing, "int32_t (conjure_anti_aliasing *out)") \
     X(rendering, set_anti_aliasing, "int32_t (const conjure_anti_aliasing *value)") \
     X(rendering, supported_msaa_sample_counts, "uint32_t (void)") \
+    X(time, set_scale, "int32_t (float scale)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -333,9 +334,10 @@
     X(rendering, get_anti_aliasing, int32_t, (conjure_anti_aliasing *out)) \
     X(rendering, set_anti_aliasing, int32_t, (const conjure_anti_aliasing *value)) \
     X(rendering, supported_msaa_sample_counts, uint32_t, (void)) \
+    X(time, set_scale, int32_t, (float scale)) \
     /* end of table */
 
-// The same for the entries after the bindings marker only (the thirteen bindings groups, R26/R64).
+// The same for the entries after the bindings marker only (the fourteen bindings groups, R26/R64).
 #define CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X) \
     X(transform, get_local, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_local, int32_t, (uint64_t entity, const conjure_transform *value)) \
@@ -469,6 +471,7 @@
     X(rendering, get_anti_aliasing, int32_t, (conjure_anti_aliasing *out)) \
     X(rendering, set_anti_aliasing, int32_t, (const conjure_anti_aliasing *value)) \
     X(rendering, supported_msaa_sample_counts, uint32_t, (void)) \
+    X(time, set_scale, int32_t, (float scale)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h
@@ -546,7 +549,10 @@
     X("float content_scale_y;") \
     X("float ui_scale;") \
     X("uint8_t window_state;") \
-    X("uint8_t padding[51];") \
+    X("uint8_t ui_capture;") \
+    X("uint8_t reserved[2];") \
+    X("float unscaled_delta_time;") \
+    X("uint8_t padding[44];") \
     X("};") \
     X("struct conjure_create_request {") \
     X("uint64_t entity;") \

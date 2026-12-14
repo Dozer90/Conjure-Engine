@@ -131,7 +131,9 @@ inspector's drags), and inside an open transaction merges consecutive records of
 gizmo's drag session is one step however many frames it lasted). Inverses that restore several subtrees
 (`entity.destroy_many`) are one `editor.batch` whose children run forwards in ascending sibling order, so
 surviving siblings keep their places. Play mode freezes the stack (`D9`): `play.start` captures a
-`scene_snapshot`, `play.stop` restores it byte for byte and remaps the selection by guid.
+`scene_snapshot`, `play.stop` restores it byte for byte and remaps the selection by guid. Both call
+`application::restore_configured_time_scale()` (19_ui_system.md 4.6): `play.start` before the scripts' OnCreate,
+so a scale OnCreate sets wins, and `play.stop` after OnDestroy, so a game's `Time.TimeScale` ends with its session.
 
 Edits while playing (`D21`, code sweep F089). The restore takes back the scene and nothing on disk, so the
 dispatcher sorts what a handler returned by the command's flags while the stack is frozen:

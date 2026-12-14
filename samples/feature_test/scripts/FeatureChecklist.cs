@@ -10,9 +10,11 @@ namespace Game;
 /// caught EntityNotAliveException (a dead entity's local transform) and reads it back as the last native error
 /// (diagnostics_last_error). Frame 2 reads the call counter of diagnostics_check, which frame 1's checks raised
 /// (diagnostics_call_count; a Distribution build keeps no counters and records an informational check instead).
-/// Frame 10 checks from outside that MustNotRun on DisabledEntity never ran. Frame 600 reports the informational
-/// 'feature_test.complete' and 'feature_test.call_counts', whose detail names every native entry not called so far
-/// ("" when all were). Neither fails: the coverage gate that reads the counters lives in the test, not here.
+/// Frame 3 sets Time.TimeScale to the scale it already has (time_set_scale; the run keeps its speed) and reads its own
+/// write, and checks that a negative scale is refused with ArgumentOutOfRangeException. Frame 10 checks from outside
+/// that MustNotRun on DisabledEntity never ran. Frame 600 reports the informational 'feature_test.complete' and
+/// 'feature_test.call_counts', whose detail names every native entry not called so far ("" when all were). Neither
+/// fails: the coverage gate that reads the counters lives in the test, not here.
 /// </summary>
 public sealed class FeatureChecklist : FeatureScript
 {
@@ -24,6 +26,7 @@ public sealed class FeatureChecklist : FeatureScript
     private const string DisabledName = "DisabledEntity";
     private const int LastErrorFrame = 1;
     private const int CallCountFrame = 2;
+    private const int TimeScaleFrame = 3;
     private const int IdleFrame = 10;
 
     protected override void Tick(int frame, float deltaTime)
@@ -35,6 +38,9 @@ public sealed class FeatureChecklist : FeatureScript
                 break;
             case CallCountFrame:
                 ReportCallCount();
+                break;
+            case TimeScaleFrame:
+                ReportTimeScale();
                 break;
             case IdleFrame:
                 ReportMustNotRunIdle();
@@ -81,6 +87,21 @@ public sealed class FeatureChecklist : FeatureScript
         }
         FeatureCheck.Run("FeatureChecklist.call_count", () =>
             FeatureCheck.AtLeast("diagnostics_check calls after frame 1", checks, 1.0f));
+    }
+
+    private static void ReportTimeScale()
+    {
+        FeatureCheck.Run("FeatureChecklist.time_scale", () =>
+        {
+            float scale = Time.TimeScale;
+            Time.TimeScale = scale;
+            string? refused = FeatureCheck.Throws<ArgumentOutOfRangeException>(
+                "Time.TimeScale = -1", () => Time.TimeScale = -1.0f);
+            return FeatureCheck.All(
+                refused,
+                FeatureCheck.Equal("time scale read after the set", Time.TimeScale, scale),
+                FeatureCheck.That(Time.UnscaledDeltaTime >= 0.0f, "unscaled delta time is negative"));
+        });
     }
 
     private static void ReportMustNotRunIdle()

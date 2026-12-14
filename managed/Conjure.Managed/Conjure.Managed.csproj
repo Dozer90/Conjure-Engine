@@ -86,5 +86,6 @@
     <Compile Include="Api/Screen.cs" />
     <Compile Include="Api/RenderSettings.cs" />
     <Compile Include="Api/Rendering.cs" />
+    <Compile Include="Api/UI/UI.cs" />
   </ItemGroup>
 </Project>

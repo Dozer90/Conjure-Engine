@@ -31,6 +31,7 @@ struct CONJURE_API binding_context
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">app</code></td><td><code class="signature"><a href="../../engine/application/application.html">engine::application</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">asset<wbr>Database</code></td><td><code class="signature"><a href="../../assets/asset-database/asset-database.html">assets::asset_database</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">assets</code></td><td><code class="signature"><a href="../../assets/asset-manager/asset-manager.html">assets::asset_manager</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">audio</code></td><td><code class="signature"><a href="../../audio/audio-engine/audio-engine.html">audio::audio_engine</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>

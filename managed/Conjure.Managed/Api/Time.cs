@@ -1,3 +1,4 @@
+using System;
 using Conjure.Interop;
 
 namespace Conjure;
@@ -8,6 +9,14 @@ namespace Conjure;
 public static unsafe class Time
 {
     private static FrameBlock* Frame => NativeBridge.Frame;
+
+    // The scale TimeScale's setter asked for, the frame it asked in and the native handshake it asked under: until the
+    // frame block moves on to the next frame, which already runs at it, the getter answers this value so a script
+    // reads its own write. The handshake generation keeps a later application in the same process, whose frame index
+    // starts again, from reading an earlier application's request.
+    private static float _requestedScale = 1.0f;
+    private static ulong _requestedInFrame = ulong.MaxValue;
+    private static int _requestedGeneration = -1;
 
     /// <summary>
     /// Seconds since the engine started, scaled by TimeScale. The frame's time: it does not advance between the
@@ -24,7 +33,52 @@ public static unsafe class Time
 
     public static float FixedDeltaTime => Frame == null ? 0.0f : Frame->FixedDeltaTime;
 
-    public static float TimeScale => Frame == null ? 1.0f : Frame->TimeScale;
+    /// <summary>
+    /// How fast game time runs: 1 is real time, 0.5 half speed, 0 stops it (a pause: DeltaTime is 0 and no fixed
+    /// step runs, while OnUpdate still runs and UnscaledDeltaTime keeps moving, so a pause menu still works). A set
+    /// applies from the next frame on; the frame that sets it keeps its own scale, but reading TimeScale in that frame
+    /// already gives the new value. In the editor, Play and Stop return to the project's time scale. Main thread
+    /// only. Throws ArgumentOutOfRangeException for a negative value or one that is not a number or infinite; nothing
+    /// changes then.
+    /// </summary>
+    public static float TimeScale
+    {
+        get
+        {
+            if (Frame == null)
+            {
+                return 1.0f;
+            }
+            bool requestedThisFrame = Frame->FrameIndex == _requestedInFrame
+                && _requestedGeneration == NativeBridge.Generation;
+            return requestedThisFrame ? _requestedScale : Frame->TimeScale;
+        }
+        set
+        {
+            NativeApi* api = NativeBridge.RequireApi();
+            NativeBridge.Require(api->TimeSetScale, NativeFunction.TimeSetScale);
+            // The rules live in one place, time_set_scale, whose message names the value.
+            int status = api->TimeSetScale(value);
+            if (NativeCheck.Is(status, BindingStatus.InvalidArgument))
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), NativeCheck.ReadLastError(out _));
+            }
+            NativeCheck.ThrowIfFailed(status, NativeFunction.TimeSetScale);
+            FrameBlock* frame = Frame;
+            if (frame != null)
+            {
+                _requestedScale = value;
+                _requestedInFrame = frame->FrameIndex;
+                _requestedGeneration = NativeBridge.Generation;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Real seconds of the current frame, before TimeScale (clamped like DeltaTime). It keeps moving while TimeScale is
+    /// 0, so menus, fades and timers of a paused game can run on it.
+    /// </summary>
+    public static float UnscaledDeltaTime => Frame == null ? 0.0f : Frame->UnscaledDeltaTime;
 
     public static ulong FrameIndex => Frame == null ? 0 : Frame->FrameIndex;
 

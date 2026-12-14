@@ -106,7 +106,9 @@ namespace conjure::engine {
             usize mUserSubsystemCount = 0;                              // user subsystems moved in at initialise()
             f64 mForcedStepCarry = 0.0;                                 // fraction of a step scaled step_fixed owes
             u32 mPendingFixedSteps = 0;                                 // step_fixed(): steps the next frame runs
+            f32 mPendingTimeScale = 1.0f;                               // request_time_scale(): the next frame's scale
             bool mFixedStepsPending = false;
+            bool mTimeScalePending = false;
             bool mQuitRequested = false;
             bool mInFrame = false;
             bool mAcceptingModuleSubsystems = false;                    // true during startup step 15 only
@@ -238,6 +240,24 @@ namespace conjure::engine {
             /// become zero.
             /// </summary>
             void set_time_scale(f32 timeScale) noexcept;
+
+            /// <summary>
+            /// Requests engine_time::timeScale for the frames from the next one on (docs/design/19_ui_system.md 4.6,
+            /// D37): the frame loop applies it at frame step 1, before begin_frame reads the scale, so the running
+            /// frame keeps the scale it started with. Unlike set_time_scale, the configured scale
+            /// (engine_config::time.timeScale) is left alone, so restore_configured_time_scale can return to it. The
+            /// last request before a frame starts wins. A game's script sets it (time_set_scale) to pause or slow
+            /// its world; UPDATE still runs at a scale of 0, with no fixed steps. Fails with core INVALID_ARGUMENT,
+            /// and changes nothing, for a negative or non-finite scale. Main thread only.
+            /// </summary>
+            [[nodiscard]] core::result<void> request_time_scale(f32 timeScale);
+
+            /// <summary>
+            /// Requests the configured scale (engine_config::time.timeScale) for the frames from the next one on,
+            /// replacing any pending request: the editor's Play and Stop call it, so a game's last time scale never
+            /// outlives its play session. Main thread only.
+            /// </summary>
+            void restore_configured_time_scale() noexcept;
 
             void set_simulation_mode(simulation_mode mode) noexcept;
 

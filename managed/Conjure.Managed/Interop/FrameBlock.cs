@@ -49,8 +49,10 @@ public unsafe struct InputBlock
 /// <summary>
 /// Mirror of conjure_frame_block (512 bytes): written by the engine before FRAME_BEGIN, read by Time, Input and
 /// Screen. The screen fields are the game screen in pixels (0 x 0 while minimised or without a window), the
-/// framebuffer / logical ratio, the OS UI scale of the window's monitor and the WindowState bits. Native pins the
-/// layout with static_asserts; Initialize checks the size and the offsets below.
+/// framebuffer / logical ratio, the OS UI scale of the window's monitor and the WindowState bits. UiCapture holds the
+/// UiCaptures* bits of what the game UI holds this frame; UnscaledDeltaTime is the frame delta before the time scale.
+/// Native pins the layout with static_asserts; Initialize checks the size and the offsets below. Native's two
+/// reserved bytes after UiCapture have no field here: sequential layout aligns UnscaledDeltaTime to 464 by itself.
 /// </summary>
 [StructLayout(LayoutKind.Sequential, Size = ExpectedSize)]
 public struct FrameBlock
@@ -62,6 +64,8 @@ public struct FrameBlock
     public const int ExpectedScreenWidthOffset = 440;
     public const int ExpectedUiScaleOffset = 456;
     public const int ExpectedWindowStateOffset = 460;
+    public const int ExpectedUiCaptureOffset = 461;
+    public const int ExpectedUnscaledDeltaTimeOffset = 464;
 
     /// <summary>
     /// WindowState bit: the window has the input focus (FRAME_WINDOW_FOCUSED).
@@ -77,6 +81,21 @@ public struct FrameBlock
     /// WindowState bit: the window is borderless fullscreen (FRAME_WINDOW_FULLSCREEN).
     /// </summary>
     public const byte WindowFullscreen = 4;
+
+    /// <summary>
+    /// UiCapture bit: the game UI holds the pointer (FRAME_UI_CAPTURES_POINTER).
+    /// </summary>
+    public const byte UiCapturesPointer = 1;
+
+    /// <summary>
+    /// UiCapture bit: the game UI holds the keyboard (FRAME_UI_CAPTURES_KEYBOARD).
+    /// </summary>
+    public const byte UiCapturesKeyboard = 2;
+
+    /// <summary>
+    /// UiCapture bit: the game UI holds the gamepads (FRAME_UI_CAPTURES_GAMEPAD).
+    /// </summary>
+    public const byte UiCapturesGamepad = 4;
 
     public double TimeSeconds;
     public double UnscaledTimeSeconds;
@@ -94,4 +113,6 @@ public struct FrameBlock
     public float ContentScaleY;
     public float UiScale;
     public byte WindowState;
+    public byte UiCapture;
+    public float UnscaledDeltaTime;
 }

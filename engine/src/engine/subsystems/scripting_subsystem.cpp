@@ -12,6 +12,7 @@
 #include "conjure/engine/game_screen.h"
 #include "conjure/engine/log_category.h"
 #include "conjure/engine/project.h"
+#include "conjure/engine/ui_event_router.h"
 
 #include "conjure/core/log.h"
 #include "conjure/platform/input.h"
@@ -225,13 +226,22 @@ core::result<void> scripting_subsystem::register_systems(ecs::scheduler &schedul
     return scripting::register_script_systems(scheduler, *mServices->scripting, mServices->scriptReload.get());
 }
 
+// The frame block's ui_capture byte is application::ui_capture() as it is: the bits are the same.
+static_assert(static_cast<u8>(ui_capture_flags::POINTER) == scripting::FRAME_UI_CAPTURES_POINTER);
+static_assert(static_cast<u8>(ui_capture_flags::KEYBOARD) == scripting::FRAME_UI_CAPTURES_KEYBOARD);
+static_assert(static_cast<u8>(ui_capture_flags::GAMEPAD) == scripting::FRAME_UI_CAPTURES_GAMEPAD);
+
 void scripting_subsystem::begin_frame(engine_context &context) {
     if (mServices->scripting == nullptr || context.time == nullptr) {
         return;
     }
     static const platform::input_state EMPTY_INPUT = {};
     const platform::input_state &input = mServices->input != nullptr ? mServices->input->snapshot() : EMPTY_INPUT;
-    write_frame_block(mServices->scripting->frame_block(), *context.time, input, mServices->window.get());
+    conjure_frame_block &block = mServices->scripting->frame_block();
+    write_frame_block(block, *context.time, input, mServices->window.get());
+    // Settled at frame step 3, before this step 5 (19_ui_system.md 4.2); NONE without a router.
+    const ui_capture_flags capture = context.app != nullptr ? context.app->ui_capture() : ui_capture_flags::NONE;
+    block.ui_capture = static_cast<uint8_t>(capture);
     ++mFrameBlocksWritten;
 }
 
@@ -269,6 +279,7 @@ void scripting_subsystem::write_frame_block(
     block.delta_time = time.deltaTime;
     block.fixed_delta_time = time.fixedDeltaTime;
     block.time_scale = time.timeScale;
+    block.unscaled_delta_time = time.unscaledDeltaTime;
     block.frame_index = time.frameIndex;
     block.fixed_step_index = static_cast<uint32_t>(time.fixedStepIndex);
 

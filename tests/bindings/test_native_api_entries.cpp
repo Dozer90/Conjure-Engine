@@ -25,10 +25,10 @@
 #include <string_view>
 
 // native_api_entries.h (docs/design/15_bindings.md 3.1, B2, B3, 3.6): the table is complete after every
-// fill, stubs answer NOT_SUPPORTED naming the entry, the thirteen groups are exactly the documented ones, core
+// fill, stubs answer NOT_SUPPORTED naming the entry, the fourteen groups are exactly the documented ones, core
 // slots are untouched, foreign slots are overridden or kept, the committed manifest matches the table, and the
-// version 4 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing) in their place with
-// their signatures.
+// version 5 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing) and the time group's
+// entry (19_ui_system.md 4.6) in their place with their signatures.
 
 using namespace conjure;
 using namespace conjure::bindings;
@@ -149,11 +149,11 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK_FALSE(group_compiled("log"));
     }
 
-    TEST_CASE("native_api_entries - owned groups are exactly the documented thirteen") {
+    TEST_CASE("native_api_entries - owned groups are exactly the documented fourteen") {
         const std::set<std::string_view> groups = owned_groups();
         const std::set<std::string_view> expected = {
           "transform", "entity", "scene", "prefab", "physics", "audio", "input", "asset", "diagnostics", "modules",
-          "camera", "render", "rendering"
+          "camera", "render", "rendering", "time"
         };
         CHECK(groups == expected);
         CHECK(groups.size() == BINDINGS_GROUP_COUNT);
@@ -177,6 +177,8 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(CONJURE_BINDINGS_GROUP_COMPILED(render) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(rendering) == 1);
         CHECK(CONJURE_BINDINGS_GROUP_COMPILED(rendering) == 1);
+        CHECK(CONJURE_BINDINGS_OWNS_GROUP(time) == 1);
+        CHECK(CONJURE_BINDINGS_GROUP_COMPILED(time) == 1);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(log) == 0);
         CHECK(CONJURE_BINDINGS_OWNS_GROUP(query) == 0);
         // The five core entity entries stay scripting's.
@@ -287,18 +289,18 @@ TEST_SUITE("bindings/native_api_entries") {
         clear_last_error();
     }
 
-    TEST_CASE("native_api_entries - version 4 holds 137 entries and appends the wave 3 entries last") {
-        CHECK(CONJURE_NATIVE_API_VERSION == 4);
-        CHECK(NATIVE_FUNCTION_COUNT == 137);
+    TEST_CASE("native_api_entries - version 5 holds 138 entries and appends the time group last") {
+        CHECK(CONJURE_NATIVE_API_VERSION == 5);
+        CHECK(NATIVE_FUNCTION_COUNT == 138);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 21);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);
 
-        // Appended after entity_get_tag_text, in this order; camera, render and rendering are bindings groups of
-        // their own.
-        constexpr std::array<std::string_view, 10> TAIL = {
+        // Appended after entity_get_tag_text, in this order; camera, render, rendering and time are bindings groups
+        // of their own.
+        constexpr std::array<std::string_view, 11> TAIL = {
           "entity_get_tag_text", "entity_spawn", "camera_main", "camera_screen_ray", "camera_screen_to_world",
           "camera_world_to_screen", "render_resolve_settings", "rendering_get_anti_aliasing",
-          "rendering_set_anti_aliasing", "rendering_supported_msaa_sample_counts"
+          "rendering_set_anti_aliasing", "rendering_supported_msaa_sample_counts", "time_set_scale"
         };
         for (usize offset = 0; offset < TAIL.size(); ++offset) {
             CAPTURE(offset);
@@ -316,8 +318,9 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(
           native_entry_descriptor_of(native_function_id::rendering_supported_msaa_sample_counts).group == "rendering"
         );
+        CHECK(native_entry_descriptor_of(native_function_id::time_set_scale).group == "time");
 
-        // The signatures the generator normalised: the three entries changed in place and the nine new ones.
+        // The signatures the generator normalised: the three entries changed in place and the ten new ones.
         CHECK(
           native_entry_descriptor_of(native_function_id::query_begin).signature
           == "int32_t (const uint32_t *ids, int32_t count, const uint32_t *withoutIds, int32_t withoutCount, "
@@ -367,6 +370,18 @@ TEST_SUITE("bindings/native_api_entries") {
           native_entry_descriptor_of(native_function_id::rendering_supported_msaa_sample_counts).signature
           == "uint32_t (void)"
         );
+        CHECK(native_entry_descriptor_of(native_function_id::time_set_scale).signature == "int32_t (float scale)");
+    }
+
+    TEST_CASE("native_api_entries - the time group needs the application") {
+        CHECK(group_compiled("time"));
+        CHECK_FALSE(group_available("time", binding_context{}));
+        conjure_native_api api = scripting::make_native_api(nullptr);
+        CONJURE_REQUIRE_OK(fill_native_table(api, binding_context{}));
+        CHECK(is_stub_installed(api, native_function_id::time_set_scale));
+        CHECK(api.time_set_scale(1.0f) == to_status(bindings_error::NOT_SUPPORTED));
+        clear_last_error();
+        clear_active_context();
     }
 
     TEST_CASE("native_api_entries - the rendering group is always compiled and available without a renderer") {

@@ -1,8 +1,8 @@
 # bindings
 
-The managed-facing surface of the engine: the 116 bindings-owned entries of the native scripting table
-(transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render
-and rendering groups of `native_api.inl`), the counting thunks that wrap every slot outside Distribution, the
+The managed-facing surface of the engine: the 117 bindings-owned entries of the native scripting table
+(transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
+rendering and time groups of `native_api.inl`), the counting thunks that wrap every slot outside Distribution, the
 marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
 engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
 the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static
@@ -146,6 +146,14 @@ compiled out gets `stubs::stub_thunk` in every slot: `NOT_SUPPORTED` with the en
 buffer, so the table is never incomplete and the managed `NotSupportedException` names the entry. The
 diagnostics group is always real: checks, the last-error read and the counters need no service, and
 drawing without a `renderer::debug_draw` is a silent success.
+
+The time group (`entries_time.cpp`, native API version 5, `docs/design/19_ui_system.md` 4.6) needs
+`binding_context::app`, the running `engine::application`, which `binding_context::from` copies from
+`engine_context::app`. `time_set_scale` never writes `engine_time`: it calls `application::request_time_scale`,
+whose scale the frame loop applies at frame step 1 of the next frame, and leaves the configured scale alone so the
+editor's Play and Stop can restore it (`application::restore_configured_time_scale`). A negative or non-finite scale
+is refused with `INVALID_ARGUMENT`. `Time.TimeScale`'s setter remembers its value for the frame it was set in, so
+the getter reads its own write before the frame block shows it.
 
 ## Structural routing (R5)
 

@@ -35,6 +35,7 @@ set(CONJURE_BINDINGS_SOURCES
     entries_render.cpp
     entries_scene.cpp
     entries_spawn.cpp
+    entries_time.cpp
     entries_transform.cpp
     entry_support.h
     log_category.cpp

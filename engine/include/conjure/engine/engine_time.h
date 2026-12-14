@@ -27,6 +27,11 @@ namespace conjure::engine {
         u32 fixedStepsThisFrame = 0;
         bool inFixedStep = false;           // true while FIXED_UPDATE, PHYSICS_STEP or FIXED_END runs
         bool droppedFixedTime = false;      // the spiral-of-death guard fired this frame
+        // The frame ran the simulation branch of frame step 7 (RUNNING, a STEP_ONCE frame, forced fixed steps);
+        // false under PAUSED. It says the branch ran, not that time advanced: at time scale 0 the branch runs with
+        // a zero scaled delta and no fixed step, forced steps included. Set from step 7 on; a game UI's clock reads
+        // it.
+        bool simulatedThisFrame = false;
 
         [[nodiscard]] bool operator==(const engine_time &) const = default;
     };
@@ -34,8 +39,8 @@ namespace conjure::engine {
     /// <summary>
     /// Step 1 of the frame: clamps the raw delta to maxFrameDeltaSeconds, applies the time scale,
     /// advances time and unscaledTime, increments frameIndex and resets the per-frame fields
-    /// (fixedStepsThisFrame, inFixedStep, droppedFixedTime). The first frame (frameIndex 0 on entry)
-    /// ignores rawDeltaSeconds and uses fixedDeltaTime; negative or non-finite deltas count as zero, and so
+    /// (fixedStepsThisFrame, inFixedStep, droppedFixedTime, simulatedThisFrame). The first frame (frameIndex 0 on
+    /// entry) ignores rawDeltaSeconds and uses fixedDeltaTime; negative or non-finite deltas count as zero, and so
     /// does a negative or non-finite time scale.
     /// </summary>
     CONJURE_API void begin_frame(engine_time &time, const time_settings &settings, f64 rawDeltaSeconds) noexcept;

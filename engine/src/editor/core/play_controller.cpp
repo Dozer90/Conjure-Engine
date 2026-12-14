@@ -76,6 +76,9 @@ namespace conjure::editor {
             mSelectionBackup.push_back(primary);
         }
         mContext->undo().set_frozen(true);
+        // Before the scripts start, so a time scale their OnCreate sets wins: each session starts at the project's
+        // scale whatever the last one left (19_ui_system.md 4.6).
+        mContext->engine().restore_configured_time_scale();
         set_script_mode(true);
         mContext->engine().set_simulation_mode(engine::simulation_mode::RUNNING);
         mState = play_state::PLAYING;
@@ -130,6 +133,8 @@ namespace conjure::editor {
             captured = mPersist.capture(*mContext, *mSnapshot);
         }
         set_script_mode(false);
+        // After OnDestroy, which may set it again: a script's Time.TimeScale ends with the play session.
+        mContext->engine().restore_configured_time_scale();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         // After OnDestroy, which may set it again: a script's Rendering.AntiAliasing override ends with the play
         // session, the project's and the scene's group render again from the next frame, and the scene's

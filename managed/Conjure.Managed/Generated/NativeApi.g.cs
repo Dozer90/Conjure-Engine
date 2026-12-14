@@ -16,9 +16,9 @@ namespace Conjure.Interop;
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeApi
 {
-    public const uint ExpectedVersion = 4;
-    public const ulong ExpectedLayoutHash = 0xD10C908C58E0EF2DUL;
-    public const int EntryCount = 137;
+    public const uint ExpectedVersion = 5;
+    public const ulong ExpectedLayoutHash = 0x9EC2A6E3F13D96A6UL;
+    public const int EntryCount = 138;
     public const int CoreEntryCount = 21;
 
     public uint Size;
@@ -163,6 +163,7 @@ public unsafe struct NativeApi
     public delegate* unmanaged<Conjure.AntiAliasingSettings*, int> RenderingGetAntiAliasing;
     public delegate* unmanaged<Conjure.AntiAliasingSettings*, int> RenderingSetAntiAliasing;
     public delegate* unmanaged<uint> RenderingSupportedMsaaSampleCounts;
+    public delegate* unmanaged<float, int> TimeSetScale;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -188,143 +189,558 @@ public unsafe struct NativeApi
 /// </summary>
 public enum NativeFunction
 {
+    /// <summary>
+    /// The write function of the log group.
+    /// </summary>
     LogWrite = 0,
+    /// <summary>
+    /// The register class function of the script group.
+    /// </summary>
     ScriptRegisterClass = 1,
+    /// <summary>
+    /// The register field function of the script group.
+    /// </summary>
     ScriptRegisterField = 2,
+    /// <summary>
+    /// The mark faulted function of the script group.
+    /// </summary>
     ScriptMarkFaulted = 3,
+    /// <summary>
+    /// The add function of the script group.
+    /// </summary>
     ScriptAdd = 4,
+    /// <summary>
+    /// The get slots function of the script group.
+    /// </summary>
     ScriptGetSlots = 5,
+    /// <summary>
+    /// The create function of the entity group.
+    /// </summary>
     EntityCreate = 6,
+    /// <summary>
+    /// The destroy function of the entity group.
+    /// </summary>
     EntityDestroy = 7,
+    /// <summary>
+    /// The is alive function of the entity group.
+    /// </summary>
     EntityIsAlive = 8,
+    /// <summary>
+    /// The get name function of the entity group.
+    /// </summary>
     EntityGetName = 9,
+    /// <summary>
+    /// The find by name function of the entity group.
+    /// </summary>
     EntityFindByName = 10,
+    /// <summary>
+    /// The lookup type function of the component group.
+    /// </summary>
     ComponentLookupType = 11,
+    /// <summary>
+    /// The register managed function of the component group.
+    /// </summary>
     ComponentRegisterManaged = 12,
+    /// <summary>
+    /// The has function of the component group.
+    /// </summary>
     ComponentHas = 13,
+    /// <summary>
+    /// The add function of the component group.
+    /// </summary>
     ComponentAdd = 14,
+    /// <summary>
+    /// The remove function of the component group.
+    /// </summary>
     ComponentRemove = 15,
+    /// <summary>
+    /// The get function of the component group.
+    /// </summary>
     ComponentGet = 16,
+    /// <summary>
+    /// The set function of the component group.
+    /// </summary>
     ComponentSet = 17,
+    /// <summary>
+    /// The begin function of the query group.
+    /// </summary>
     QueryBegin = 18,
+    /// <summary>
+    /// The begin access function of the query group.
+    /// </summary>
     QueryBeginAccess = 19,
+    /// <summary>
+    /// The end function of the query group.
+    /// </summary>
     QueryEnd = 20,
+    /// <summary>
+    /// The get local function of the transform group.
+    /// </summary>
     TransformGetLocal = 21,
+    /// <summary>
+    /// The set local function of the transform group.
+    /// </summary>
     TransformSetLocal = 22,
+    /// <summary>
+    /// The get world matrix function of the transform group.
+    /// </summary>
     TransformGetWorldMatrix = 23,
+    /// <summary>
+    /// The set parent function of the transform group.
+    /// </summary>
     TransformSetParent = 24,
+    /// <summary>
+    /// The get world function of the transform group.
+    /// </summary>
     TransformGetWorld = 25,
+    /// <summary>
+    /// The set world function of the transform group.
+    /// </summary>
     TransformSetWorld = 26,
+    /// <summary>
+    /// The set parent ex function of the transform group.
+    /// </summary>
     TransformSetParentEx = 27,
+    /// <summary>
+    /// The get interpolated function of the transform group.
+    /// </summary>
     TransformGetInterpolated = 28,
+    /// <summary>
+    /// The set name function of the entity group.
+    /// </summary>
     EntitySetName = 29,
+    /// <summary>
+    /// The get parent function of the entity group.
+    /// </summary>
     EntityGetParent = 30,
+    /// <summary>
+    /// The get root function of the entity group.
+    /// </summary>
     EntityGetRoot = 31,
+    /// <summary>
+    /// The get children function of the entity group.
+    /// </summary>
     EntityGetChildren = 32,
+    /// <summary>
+    /// The set enabled function of the entity group.
+    /// </summary>
     EntitySetEnabled = 33,
+    /// <summary>
+    /// The is enabled function of the entity group.
+    /// </summary>
     EntityIsEnabled = 34,
+    /// <summary>
+    /// The get tag function of the entity group.
+    /// </summary>
     EntityGetTag = 35,
+    /// <summary>
+    /// The set tag function of the entity group.
+    /// </summary>
     EntitySetTag = 36,
+    /// <summary>
+    /// The get layer function of the entity group.
+    /// </summary>
     EntityGetLayer = 37,
+    /// <summary>
+    /// The set layer function of the entity group.
+    /// </summary>
     EntitySetLayer = 38,
+    /// <summary>
+    /// The get guid function of the entity group.
+    /// </summary>
     EntityGetGuid = 39,
+    /// <summary>
+    /// The find by guid function of the entity group.
+    /// </summary>
     EntityFindByGuid = 40,
+    /// <summary>
+    /// The find by tag function of the entity group.
+    /// </summary>
     EntityFindByTag = 41,
+    /// <summary>
+    /// The find by layer function of the entity group.
+    /// </summary>
     EntityFindByLayer = 42,
+    /// <summary>
+    /// The duplicate function of the entity group.
+    /// </summary>
     EntityDuplicate = 43,
+    /// <summary>
+    /// The create many function of the entity group.
+    /// </summary>
     EntityCreateMany = 44,
+    /// <summary>
+    /// The request load function of the scene group.
+    /// </summary>
     SceneRequestLoad = 45,
+    /// <summary>
+    /// The request load asset function of the scene group.
+    /// </summary>
     SceneRequestLoadAsset = 46,
+    /// <summary>
+    /// The request unload function of the scene group.
+    /// </summary>
     SceneRequestUnload = 47,
+    /// <summary>
+    /// The is loaded function of the scene group.
+    /// </summary>
     SceneIsLoaded = 48,
+    /// <summary>
+    /// The is load pending function of the scene group.
+    /// </summary>
     SceneIsLoadPending = 49,
+    /// <summary>
+    /// The active path function of the scene group.
+    /// </summary>
     SceneActivePath = 50,
+    /// <summary>
+    /// The loaded count function of the scene group.
+    /// </summary>
     SceneLoadedCount = 51,
+    /// <summary>
+    /// The loaded path function of the scene group.
+    /// </summary>
     SceneLoadedPath = 52,
+    /// <summary>
+    /// The entity count function of the scene group.
+    /// </summary>
     SceneEntityCount = 53,
+    /// <summary>
+    /// The structure version function of the scene group.
+    /// </summary>
     SceneStructureVersion = 54,
+    /// <summary>
+    /// The roots function of the scene group.
+    /// </summary>
     SceneRoots = 55,
+    /// <summary>
+    /// The instantiate function of the prefab group.
+    /// </summary>
     PrefabInstantiate = 56,
+    /// <summary>
+    /// The instantiate many function of the prefab group.
+    /// </summary>
     PrefabInstantiateMany = 57,
+    /// <summary>
+    /// The source of function of the prefab group.
+    /// </summary>
     PrefabSourceOf = 58,
+    /// <summary>
+    /// The is instance root function of the prefab group.
+    /// </summary>
     PrefabIsInstanceRoot = 59,
+    /// <summary>
+    /// The raycast function of the physics group.
+    /// </summary>
     PhysicsRaycast = 60,
+    /// <summary>
+    /// The raycast all function of the physics group.
+    /// </summary>
     PhysicsRaycastAll = 61,
+    /// <summary>
+    /// The shape cast function of the physics group.
+    /// </summary>
     PhysicsShapeCast = 62,
+    /// <summary>
+    /// The overlap sphere function of the physics group.
+    /// </summary>
     PhysicsOverlapSphere = 63,
+    /// <summary>
+    /// The overlap box function of the physics group.
+    /// </summary>
     PhysicsOverlapBox = 64,
+    /// <summary>
+    /// The get linear velocity function of the physics group.
+    /// </summary>
     PhysicsGetLinearVelocity = 65,
+    /// <summary>
+    /// The set linear velocity function of the physics group.
+    /// </summary>
     PhysicsSetLinearVelocity = 66,
+    /// <summary>
+    /// The get angular velocity function of the physics group.
+    /// </summary>
     PhysicsGetAngularVelocity = 67,
+    /// <summary>
+    /// The set angular velocity function of the physics group.
+    /// </summary>
     PhysicsSetAngularVelocity = 68,
+    /// <summary>
+    /// The add force function of the physics group.
+    /// </summary>
     PhysicsAddForce = 69,
+    /// <summary>
+    /// The add force at function of the physics group.
+    /// </summary>
     PhysicsAddForceAt = 70,
+    /// <summary>
+    /// The add torque function of the physics group.
+    /// </summary>
     PhysicsAddTorque = 71,
+    /// <summary>
+    /// The move kinematic function of the physics group.
+    /// </summary>
     PhysicsMoveKinematic = 72,
+    /// <summary>
+    /// The teleport function of the physics group.
+    /// </summary>
     PhysicsTeleport = 73,
+    /// <summary>
+    /// The is sleeping function of the physics group.
+    /// </summary>
     PhysicsIsSleeping = 74,
+    /// <summary>
+    /// The wake function of the physics group.
+    /// </summary>
     PhysicsWake = 75,
+    /// <summary>
+    /// The get gravity function of the physics group.
+    /// </summary>
     PhysicsGetGravity = 76,
+    /// <summary>
+    /// The set gravity function of the physics group.
+    /// </summary>
     PhysicsSetGravity = 77,
+    /// <summary>
+    /// The layer index function of the physics group.
+    /// </summary>
     PhysicsLayerIndex = 78,
+    /// <summary>
+    /// The layer name function of the physics group.
+    /// </summary>
     PhysicsLayerName = 79,
+    /// <summary>
+    /// The layers collide function of the physics group.
+    /// </summary>
     PhysicsLayersCollide = 80,
+    /// <summary>
+    /// The character move function of the physics group.
+    /// </summary>
     PhysicsCharacterMove = 81,
+    /// <summary>
+    /// The character is grounded function of the physics group.
+    /// </summary>
     PhysicsCharacterIsGrounded = 82,
+    /// <summary>
+    /// The character velocity function of the physics group.
+    /// </summary>
     PhysicsCharacterVelocity = 83,
+    /// <summary>
+    /// The play function of the audio group.
+    /// </summary>
     AudioPlay = 84,
+    /// <summary>
+    /// The stop function of the audio group.
+    /// </summary>
     AudioStop = 85,
+    /// <summary>
+    /// The pause function of the audio group.
+    /// </summary>
     AudioPause = 86,
+    /// <summary>
+    /// The resume function of the audio group.
+    /// </summary>
     AudioResume = 87,
+    /// <summary>
+    /// The is playing function of the audio group.
+    /// </summary>
     AudioIsPlaying = 88,
+    /// <summary>
+    /// The play one shot function of the audio group.
+    /// </summary>
     AudioPlayOneShot = 89,
+    /// <summary>
+    /// The set group gain function of the audio group.
+    /// </summary>
     AudioSetGroupGain = 90,
+    /// <summary>
+    /// The get group gain function of the audio group.
+    /// </summary>
     AudioGetGroupGain = 91,
+    /// <summary>
+    /// The set master gain function of the audio group.
+    /// </summary>
     AudioSetMasterGain = 92,
+    /// <summary>
+    /// The get master gain function of the audio group.
+    /// </summary>
     AudioGetMasterGain = 93,
+    /// <summary>
+    /// The clip duration function of the audio group.
+    /// </summary>
     AudioClipDuration = 94,
+    /// <summary>
+    /// The set cursor mode function of the input group.
+    /// </summary>
     InputSetCursorMode = 95,
+    /// <summary>
+    /// The get cursor mode function of the input group.
+    /// </summary>
     InputGetCursorMode = 96,
+    /// <summary>
+    /// The gamepad name function of the input group.
+    /// </summary>
     InputGamepadName = 97,
+    /// <summary>
+    /// The inject key function of the input group.
+    /// </summary>
     InputInjectKey = 98,
+    /// <summary>
+    /// The inject mouse button function of the input group.
+    /// </summary>
     InputInjectMouseButton = 99,
+    /// <summary>
+    /// The inject mouse move function of the input group.
+    /// </summary>
     InputInjectMouseMove = 100,
+    /// <summary>
+    /// The inject gamepad button function of the input group.
+    /// </summary>
     InputInjectGamepadButton = 101,
+    /// <summary>
+    /// The inject gamepad axis function of the input group.
+    /// </summary>
     InputInjectGamepadAxis = 102,
+    /// <summary>
+    /// The clipboard get function of the input group.
+    /// </summary>
     InputClipboardGet = 103,
+    /// <summary>
+    /// The clipboard set function of the input group.
+    /// </summary>
     InputClipboardSet = 104,
+    /// <summary>
+    /// The ref get function of the asset group.
+    /// </summary>
     AssetRefGet = 105,
+    /// <summary>
+    /// The ref bind function of the asset group.
+    /// </summary>
     AssetRefBind = 106,
+    /// <summary>
+    /// The find function of the asset group.
+    /// </summary>
     AssetFind = 107,
+    /// <summary>
+    /// The path of function of the asset group.
+    /// </summary>
     AssetPathOf = 108,
+    /// <summary>
+    /// The load function of the asset group.
+    /// </summary>
     AssetLoad = 109,
+    /// <summary>
+    /// The load blocking function of the asset group.
+    /// </summary>
     AssetLoadBlocking = 110,
+    /// <summary>
+    /// The release function of the asset group.
+    /// </summary>
     AssetRelease = 111,
+    /// <summary>
+    /// The state of function of the asset group.
+    /// </summary>
     AssetStateOf = 112,
+    /// <summary>
+    /// The type of function of the asset group.
+    /// </summary>
     AssetTypeOf = 113,
+    /// <summary>
+    /// The type id function of the asset group.
+    /// </summary>
     AssetTypeId = 114,
+    /// <summary>
+    /// The check function of the diagnostics group.
+    /// </summary>
     DiagnosticsCheck = 115,
+    /// <summary>
+    /// The last error function of the diagnostics group.
+    /// </summary>
     DiagnosticsLastError = 116,
+    /// <summary>
+    /// The draw line function of the diagnostics group.
+    /// </summary>
     DiagnosticsDrawLine = 117,
+    /// <summary>
+    /// The draw box function of the diagnostics group.
+    /// </summary>
     DiagnosticsDrawBox = 118,
+    /// <summary>
+    /// The draw sphere function of the diagnostics group.
+    /// </summary>
     DiagnosticsDrawSphere = 119,
+    /// <summary>
+    /// The draw text function of the diagnostics group.
+    /// </summary>
     DiagnosticsDrawText = 120,
+    /// <summary>
+    /// The frame stats function of the diagnostics group.
+    /// </summary>
     DiagnosticsFrameStats = 121,
+    /// <summary>
+    /// The call count function of the diagnostics group.
+    /// </summary>
     DiagnosticsCallCount = 122,
+    /// <summary>
+    /// The count function of the modules group.
+    /// </summary>
     ModulesCount = 123,
+    /// <summary>
+    /// The find function of the modules group.
+    /// </summary>
     ModulesFind = 124,
+    /// <summary>
+    /// The info function of the modules group.
+    /// </summary>
     ModulesInfo = 125,
+    /// <summary>
+    /// The name function of the modules group.
+    /// </summary>
     ModulesName = 126,
+    /// <summary>
+    /// The get tag text function of the entity group.
+    /// </summary>
     EntityGetTagText = 127,
+    /// <summary>
+    /// The spawn function of the entity group.
+    /// </summary>
     EntitySpawn = 128,
+    /// <summary>
+    /// The main function of the camera group.
+    /// </summary>
     CameraMain = 129,
+    /// <summary>
+    /// The screen ray function of the camera group.
+    /// </summary>
     CameraScreenRay = 130,
+    /// <summary>
+    /// The screen to world function of the camera group.
+    /// </summary>
     CameraScreenToWorld = 131,
+    /// <summary>
+    /// The world to screen function of the camera group.
+    /// </summary>
     CameraWorldToScreen = 132,
+    /// <summary>
+    /// The resolve settings function of the render group.
+    /// </summary>
     RenderResolveSettings = 133,
+    /// <summary>
+    /// The get anti aliasing function of the rendering group.
+    /// </summary>
     RenderingGetAntiAliasing = 134,
+    /// <summary>
+    /// The set anti aliasing function of the rendering group.
+    /// </summary>
     RenderingSetAntiAliasing = 135,
+    /// <summary>
+    /// The supported msaa sample counts function of the rendering group.
+    /// </summary>
     RenderingSupportedMsaaSampleCounts = 136,
+    /// <summary>
+    /// The set scale function of the time group.
+    /// </summary>
+    TimeSetScale = 137,
 }
 
 /// <summary>
@@ -472,6 +888,7 @@ public static class NativeFunctionNames
         "rendering_get_anti_aliasing",
         "rendering_set_anti_aliasing",
         "rendering_supported_msaa_sample_counts",
+        "time_set_scale",
     };
 
     public static string Of(NativeFunction function)

@@ -126,6 +126,14 @@ exception: the build process runs on a dedicated thread named "dotnet-build", ne
 that queue. The frame block is written by native
 before each phase and read by managed during it.
 
+The frame block (`conjure_frame_block`, 512 bytes, 64-byte aligned) holds the frame's time, the input snapshot, the
+game screen and, since native API version 5, two fields in its former tail padding: `ui_capture` at 461 (the
+`FRAME_UI_CAPTURES_*` bits, `engine::application::ui_capture()` of the frame, read by `UI.CapturesPointer`,
+`CapturesKeyboard` and `CapturesGamepad`) and `unscaled_delta_time` at 464 (`engine_time::unscaledDeltaTime`,
+`Time.UnscaledDeltaTime`), with two explicit `reserved` bytes between them so the layout hash lists the gap. The
+engine subsystem writes them in `scripting_subsystem::begin_frame`; `script_runtime` only zero-initialises the
+block.
+
 ## Destruction order
 
 A `script_runtime` must be detached (or destroyed) before the `world` it is attached to: the

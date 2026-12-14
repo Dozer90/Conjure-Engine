@@ -1,7 +1,7 @@
 {
-  "hash": "0xD10C908C58E0EF2D",
-  "version": 4,
-  "entryCount": 137,
+  "hash": "0x9EC2A6E3F13D96A6",
+  "version": 5,
+  "entryCount": 138,
   "coreEntryCount": 21,
   "entries": [
     {
@@ -2461,6 +2461,19 @@
       "returns": "uint32_t",
       "args": [],
       "signature": "uint32_t (void)"
+    },
+    {
+      "index": 137,
+      "group": "time",
+      "name": "set_scale",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "float",
+          "name": "scale"
+        }
+      ],
+      "signature": "int32_t (float scale)"
     }
   ],
   "records": [
@@ -2575,7 +2588,10 @@
         "float content_scale_y;",
         "float ui_scale;",
         "uint8_t window_state;",
-        "uint8_t padding[51];"
+        "uint8_t ui_capture;",
+        "uint8_t reserved[2];",
+        "float unscaled_delta_time;",
+        "uint8_t padding[44];"
       ]
     },
     {

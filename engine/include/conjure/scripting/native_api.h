@@ -40,7 +40,9 @@
 // Version 4 (sweep F610): query_begin_access, between query_begin and query_end, opens a scope that reads the
 // columns its write mask leaves clear without stamping them as changed; query_end and every bindings entry move one
 // slot down.
-#define CONJURE_NATIVE_API_VERSION 4
+// Version 5 (docs/design/19_ui_system.md 4.6, 4.2): time_set_scale, in a time group appended last, and the frame
+// block's ui_capture byte and unscaled_delta_time, placed in its tail padding (the block stays 512 bytes).
+#define CONJURE_NATIVE_API_VERSION 5
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table
 // of native_entry_descriptors() comes from CONJURE_NATIVE_API_FOR_EACH_ENTRY in the generated
@@ -129,7 +131,10 @@ struct conjure_input_block {
 /// Written once per frame by the engine before FRAME_BEGIN and read directly by Time, Input and Screen in C#.
 /// The screen fields are engine::game_screen_of(window) (conjure/engine/game_screen.h): the framebuffer in pixels
 /// (0 x 0 while minimised or without a window), the framebuffer / logical ratio, the OS UI scale of the window's
-/// monitor, and window_state, a set of the FRAME_WINDOW_* bits of conjure::scripting.
+/// monitor, and window_state, a set of the FRAME_WINDOW_* bits of conjure::scripting. ui_capture is the set of
+/// FRAME_UI_CAPTURES_* bits the game UI holds this frame (engine::application::ui_capture); unscaled_delta_time is
+/// the frame delta before the time scale (engine_time::unscaledDeltaTime), which moves while the time scale is 0.
+/// reserved is written as 0.
 /// </summary>
 struct alignas(64) conjure_frame_block {
     double time_seconds;
@@ -148,7 +153,10 @@ struct alignas(64) conjure_frame_block {
     float content_scale_y;
     float ui_scale;
     uint8_t window_state;
-    uint8_t padding[51];        // explicit tail padding: 461 content bytes rounded to the 64-byte alignment
+    uint8_t ui_capture;
+    uint8_t reserved[2];        // aligns unscaled_delta_time to 464 explicitly, so the layout hash lists it
+    float unscaled_delta_time;
+    uint8_t padding[44];        // explicit tail padding: 468 content bytes rounded to the 64-byte alignment
 };
 
 /*===========================================================================*/
@@ -485,6 +493,8 @@ static_assert(offsetof(conjure_frame_block, screen_width) == 440);
 static_assert(offsetof(conjure_frame_block, content_scale_x) == 448);
 static_assert(offsetof(conjure_frame_block, ui_scale) == 456);
 static_assert(offsetof(conjure_frame_block, window_state) == 460);
+static_assert(offsetof(conjure_frame_block, ui_capture) == 461);
+static_assert(offsetof(conjure_frame_block, unscaled_delta_time) == 464);
 static_assert(sizeof(conjure_create_request) == 40);
 static_assert(sizeof(conjure_collision_record) == 48);
 static_assert(sizeof(conjure_script_class_desc) == 24);
@@ -637,6 +647,21 @@ namespace conjure::scripting {
     /// conjure_frame_block::window_state bit: the window is (borderless) fullscreen.
     /// </summary>
     inline constexpr uint8_t FRAME_WINDOW_FULLSCREEN = 4;
+
+    /// <summary>
+    /// conjure_frame_block::ui_capture bit: the game UI holds the pointer (engine::ui_capture_flags::POINTER).
+    /// </summary>
+    inline constexpr uint8_t FRAME_UI_CAPTURES_POINTER = 1;
+
+    /// <summary>
+    /// conjure_frame_block::ui_capture bit: the game UI holds the keyboard (engine::ui_capture_flags::KEYBOARD).
+    /// </summary>
+    inline constexpr uint8_t FRAME_UI_CAPTURES_KEYBOARD = 2;
+
+    /// <summary>
+    /// conjure_frame_block::ui_capture bit: the game UI holds the gamepads (engine::ui_capture_flags::GAMEPAD).
+    /// </summary>
+    inline constexpr uint8_t FRAME_UI_CAPTURES_GAMEPAD = 4;
 
     /// <summary>
     /// Entries in the table, core and bindings together.

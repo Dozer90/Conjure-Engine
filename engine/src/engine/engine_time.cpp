@@ -30,6 +30,7 @@ void conjure::engine::begin_frame(engine_time &time, const time_settings &settin
     time.fixedStepsThisFrame = 0;
     time.inFixedStep = false;
     time.droppedFixedTime = false;
+    time.simulatedThisFrame = false;
 }
 
 void conjure::engine::advance_fixed_step(engine_time &time) noexcept {

@@ -118,15 +118,16 @@ def real_table_holds_tag_text_after_marker(generator) -> None:
     inl_text = generator.DEFAULT_INL.read_text(encoding="utf-8")
     entries, core_count = generator.parse_entries(inl_text)
     # Version 2 appended entity_get_tag_text; version 3 appended entity_spawn, the four camera entries,
-    # render_resolve_settings and the three rendering entries after it.
-    tag_text = entries[-10]
+    # render_resolve_settings and the three rendering entries after it; version 5 appended time_set_scale.
+    tag_text = entries[-11]
     assert tag_text.c_name == "entity_get_tag_text", tag_text.c_name
     assert tag_text.index >= core_count, (tag_text.index, core_count)
     assert tag_text.signature == "int32_t (uint64_t entity, char *utf8, int32_t capacity)", tag_text.signature
     parameters = [generator.cs_type(kind) for kind, _ in tag_text.parameters()]
     assert parameters == ["ulong", "byte*", "int"], parameters
-    assert entries[-4].c_name == "render_resolve_settings", entries[-4].c_name
-    assert entries[-1].c_name == "rendering_supported_msaa_sample_counts", entries[-1].c_name
+    assert entries[-5].c_name == "render_resolve_settings", entries[-5].c_name
+    assert entries[-2].c_name == "rendering_supported_msaa_sample_counts", entries[-2].c_name
+    assert entries[-1].c_name == "time_set_scale", entries[-1].c_name
 
 
 def const_removed_as_word(generator) -> None:

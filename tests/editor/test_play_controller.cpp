@@ -12,6 +12,9 @@
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
+#include "conjure/engine/engine_time.h"
+#include "conjure/engine/layer.h"
 #include "conjure/engine/project.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
@@ -27,10 +30,12 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // play_controller.h (docs/design/04_editor.md D9, 3.7).
 
@@ -46,6 +51,38 @@ namespace {
 }
 
 #endif
+
+namespace {
+
+    /// <summary>
+    /// One frame as play_controller_simulation_log saw it at its end.
+    /// </summary>
+    struct play_controller_simulated_frame {
+        u64 frameIndex = 0;
+        u32 fixedSteps = 0;
+        bool simulated = false;
+    };
+
+    /// <summary>
+    /// A layer that records, at the end of every frame, whether the frame simulated and how many fixed steps it ran,
+    /// so a frame a command ran inside (play.step's forced frame) can be found afterwards.
+    /// </summary>
+    class play_controller_simulation_log final : public engine::layer {
+        public:
+            std::vector<play_controller_simulated_frame> frames = {};
+
+        public:
+            play_controller_simulation_log() :
+                engine::layer("play_controller_simulation_log") {}
+            ~play_controller_simulation_log() override = default;
+
+        public:
+            void on_frame_end(engine::engine_context &context) override {
+                frames.push_back({context.time->frameIndex, context.time->fixedStepsThisFrame,
+                                  context.time->simulatedThisFrame});
+            }
+    };
+}
 
 TEST_SUITE("editor/play_controller") {
 
@@ -402,6 +439,101 @@ TEST_SUITE("editor/play_controller") {
         const core::json::document after = editor.ok("selection.get");
         CHECK(after.root()["guids"].size() == 2);
         CHECK(core::uuid::parse(after.root()["primary"].as_string()) == lowerGuid);
+    }
+
+    TEST_CASE("play.start and play.stop - a game's time scale ends with its play session") {
+        editor_test::headless_editor editor = {};
+        engine::application &app = editor.context().engine();
+        const f32 configured = app.desc().config.time.timeScale;
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        // What a script's Time.TimeScale does (time_set_scale): the scale of the frames from the next one on.
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.25f));
+        editor.pump(1);
+        CHECK(app.time().timeScale == 0.25f);
+        (void) editor.ok("play.stop");
+        editor.pump(1);
+        CHECK(app.time().timeScale == configured);
+        CHECK(app.desc().config.time.timeScale == configured);
+
+        // A request still pending when play starts does not reach the session either.
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.5f));
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        CHECK(app.time().timeScale == configured);
+        (void) editor.ok("play.stop");
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("play.start - a time scale a script sets in OnCreate wins over the project's [dotnet]"
+      * doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        // play.start returns to the project's scale before the scripts' OnCreate runs (inside the start), so the
+        // probe's Time.TimeScale = 0.5 in OnCreate is the one the session's frames run at.
+        editor_test::headless_editor editor(editor_test::dotnet_test_scripts_options());
+        scripting::script_runtime *runtime = editor.context().scripting();
+        REQUIRE(runtime != nullptr);
+        REQUIRE(runtime->is_assembly_loaded());
+        engine::application &app = editor.context().engine();
+        const f32 configured = app.desc().config.time.timeScale;
+        REQUIRE(configured != 0.5f);
+        const std::string guid = editor.create_entity("probe");
+        (void) editor.ok(
+          "script.attach",
+          core::json::object({
+            {"entity", guid},
+            {"className", "Conjure.TestScripts.TimeScaleProbe"},
+            {"fields", core::json::object({{"HalfSpeedOnCreate", true}})},
+          })
+        );
+        (void) editor.ok("play.start");
+        editor.pump(2);
+        CHECK(app.time().timeScale == 0.5f);
+        CHECK(app.desc().config.time.timeScale == configured);
+        (void) editor.ok("play.stop");
+        editor.pump(1);
+        CHECK(app.time().timeScale == configured);
+    }
+#endif
+
+    TEST_CASE("play controller - simulatedThisFrame is true under PLAYING, STEP_ONCE and play.step only") {
+        editor_test::headless_editor editor = {};
+        engine::application &app = editor.context().engine();
+        editor.pump(1);
+        CHECK_FALSE(app.time().simulatedThisFrame);          // editing runs PAUSED
+        (void) editor.ok("play.start");
+        editor.pump(1);
+        CHECK(app.time().simulatedThisFrame);
+        (void) editor.ok("play.pause");
+        editor.pump(1);
+        CHECK_FALSE(app.time().simulatedThisFrame);
+        app.set_simulation_mode(engine::simulation_mode::STEP_ONCE);
+        editor.pump(1);
+        CHECK(app.time().simulatedThisFrame);
+        editor.pump(1);
+        CHECK_FALSE(app.time().simulatedThisFrame);
+
+        // play.step answers in a frame after its forced one: the log finds the forced frame by its two steps.
+        auto *log = static_cast<play_controller_simulation_log *>(
+          app.layers().push_layer(std::make_unique<play_controller_simulation_log>())
+        );
+        editor.pump(1);
+        log->frames.clear();
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 2}}));
+        editor.pump(1);
+        usize forced = 0;
+        for (const play_controller_simulated_frame &frame : log->frames) {
+            CAPTURE(frame.frameIndex);
+            if (frame.fixedSteps == 2) {
+                ++forced;
+                CHECK(frame.simulated);
+            } else {
+                CHECK(frame.fixedSteps == 0);
+                CHECK_FALSE(frame.simulated);
+            }
+        }
+        CHECK(forced == 1);
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("play.pause / resume / step - run exactly n fixed updates") {

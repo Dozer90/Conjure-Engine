@@ -141,6 +141,9 @@ namespace {
             // build without the renderer).
             return context.world != nullptr;
         }
+        if (group == "time") {
+            return context.app != nullptr;
+        }
         return false;
     }
 }
@@ -168,6 +171,7 @@ binding_context binding_context::from(const engine::engine_context &context) noe
     result.stats = context.stats;
     result.time = context.time;
     result.renderDefaults = context.renderDefaults;
+    result.app = context.app;
     return result;
 }
 
@@ -196,7 +200,7 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
     }
     return group == "transform" || group == "entity" || group == "scene" || group == "prefab" || group == "input"
       || group == "asset" || group == "diagnostics" || group == "modules" || group == "render"
-      || group == "rendering";
+      || group == "rendering" || group == "time";
 }
 
 

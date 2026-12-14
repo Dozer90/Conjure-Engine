@@ -339,6 +339,8 @@ namespace {
         add("FrameBlock", "ContentScaleY", offsetof(conjure_frame_block, content_scale_y));
         add("FrameBlock", "UiScale", offsetof(conjure_frame_block, ui_scale));
         add("FrameBlock", "WindowState", offsetof(conjure_frame_block, window_state));
+        add("FrameBlock", "UiCapture", offsetof(conjure_frame_block, ui_capture));
+        add("FrameBlock", "UnscaledDeltaTime", offsetof(conjure_frame_block, unscaled_delta_time));
         add("SpawnComponent", "TypeId", offsetof(conjure_spawn_component, type_id));
         add("SpawnComponent", "Stride", offsetof(conjure_spawn_component, stride));
         add("SpawnComponent", "Data", offsetof(conjure_spawn_component, data));

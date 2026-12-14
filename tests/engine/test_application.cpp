@@ -254,6 +254,41 @@ namespace {
     };
 
     /// <summary>
+    /// A layer that requests a time scale in the update of one frame, between UPDATE and LATE_UPDATE as a script's
+    /// OnUpdate would, and records the scale engine_time holds at that frame's end.
+    /// </summary>
+    class time_scale_request_layer final : public layer {
+        private:
+            u64 mFrame = 0;
+            f32 mRequested = 1.0f;
+            f32 mScaleAtFrameEnd = -1.0f;
+
+        public:
+            time_scale_request_layer(u64 frame, f32 requested) :
+                layer("time_scale_request"),
+                mFrame(frame),
+                mRequested(requested) {}
+            ~time_scale_request_layer() override = default;
+
+        public:
+            void on_update(engine_context &context) override {
+                if (context.time->frameIndex == mFrame) {
+                    CONJURE_CHECK_OK(context.app->request_time_scale(mRequested));
+                }
+            }
+
+            void on_frame_end(engine_context &context) override {
+                if (context.time->frameIndex == mFrame) {
+                    mScaleAtFrameEnd = context.time->timeScale;
+                }
+            }
+
+            [[nodiscard]] f32 scale_at_frame_end() const noexcept {
+                return mScaleAtFrameEnd;
+            }
+    };
+
+    /// <summary>
     /// The descriptor of a project boot: the project's settings (its startup scene among them) applied over the
     /// inline configuration, as an editor or as a runtime.
     /// </summary>
@@ -457,6 +492,97 @@ TEST_SUITE("engine/application") {
             CHECK(std::isfinite(app.time().fixedTime));
             app.shutdown();
         }
+    }
+
+    TEST_CASE("application - request_time_scale applies from the next frame and keeps the configured scale") {
+        engine_config config = engine_test::inline_config();
+        config.time.timeScale = 2.0f;
+        application app(engine_test::make_desc(config));
+        auto *requester = static_cast<time_scale_request_layer *>(
+          app.layers().push_layer(std::make_unique<time_scale_request_layer>(2, 0.5f))
+        );
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale == 2.0f);
+
+        // A request made inside frame 2 leaves that frame's engine_time as it started.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().frameIndex == 2);
+        CHECK(requester->scale_at_frame_end() == 2.0f);
+        CHECK(app.time().timeScale == 2.0f);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale == 0.5f);
+        CHECK(std::abs(app.time().deltaTime - 0.5f / 60.0f) < 1.0e-6f);
+        CHECK(app.desc().config.time.timeScale == 2.0f);
+
+        // The last request before a frame wins; a scale of 0 is a pause, not a refusal.
+        CONJURE_REQUIRE_OK(app.request_time_scale(3.0f));
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale == 0.0f);
+
+        // restore_configured_time_scale replaces a pending request with the configured scale.
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.25f));
+        app.restore_configured_time_scale();
+        CHECK(app.time().timeScale == 0.0f);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale == 2.0f);
+        app.shutdown();
+    }
+
+    TEST_CASE("application - request_time_scale refuses negative and non-finite scales and changes nothing") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.5f));
+        for (const f32 scale :
+             {-1.0f, std::numeric_limits<f32>::quiet_NaN(), std::numeric_limits<f32>::infinity(),
+              -std::numeric_limits<f32>::infinity()}) {
+            CAPTURE(scale);
+            CONJURE_CHECK_ERROR(app.request_time_scale(scale), core::error_code::INVALID_ARGUMENT);
+        }
+        // The earlier, valid request still stands.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale == 0.5f);
+        app.shutdown();
+    }
+
+    TEST_CASE("application - at a requested time scale of 0 no fixed step runs while the unscaled delta moves") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.0f));
+        const u64 steps = app.time().fixedStepIndex;
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame(1.0 / 30.0));
+            CHECK(app.time().fixedStepsThisFrame == 0);
+            CHECK(app.time().deltaTime == 0.0f);
+            CHECK(app.time().unscaledDeltaTime > 0.0f);
+            CHECK(app.time().simulatedThisFrame);
+        }
+        CHECK(app.time().fixedStepIndex == steps);
+        app.shutdown();
+    }
+
+    TEST_CASE("application - simulatedThisFrame is true under RUNNING, STEP_ONCE and step_fixed, false under PAUSED") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().simulatedThisFrame);
+        app.set_simulation_mode(simulation_mode::PAUSED);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.time().simulatedThisFrame);
+        app.set_simulation_mode(simulation_mode::STEP_ONCE);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().simulatedThisFrame);
+        CHECK(app.current_simulation_mode() == simulation_mode::PAUSED);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.time().simulatedThisFrame);
+        app.step_fixed(2);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().simulatedThisFrame);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.time().simulatedThisFrame);
+        app.shutdown();
     }
 
     TEST_CASE("application - the game UI surface holds what was set until shutdown restores the window") {

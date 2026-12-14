@@ -35,6 +35,7 @@
     <Compile Include="SpawnProbes.cs" />
     <Compile Include="Spawner.cs" />
     <Compile Include="Throwers.cs" />
+    <Compile Include="TimeScaleProbe.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Conjure.Managed/Conjure.Managed.csproj">

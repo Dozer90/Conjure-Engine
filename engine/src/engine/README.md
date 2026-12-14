@@ -93,6 +93,15 @@ across a run of forced frames; PAUSED frames still advance `time` and not `fixed
 delta into the frame block before each script phase, so `Time.FixedStepIndex` and `Time.DeltaTime` describe the
 running fixed step inside `OnFixedUpdate` (code sweep F459). EXTRACT runs only when a renderer exists.
 
+A game's time scale (`docs/design/19_ui_system.md` 4.6, D37) goes through `application::request_time_scale`, which
+`time_set_scale` and so C#'s `Time.TimeScale` call: the request waits until frame step 1 of the next frame, which
+applies it before `begin_frame` reads the scale, so `engine_time` changes only between frames and the configured
+scale (`engine_config::time.timeScale`) is left as it was. `set_time_scale` still writes both at once.
+`restore_configured_time_scale()` requests the configured scale again; the editor's Play and Stop call it.
+`engine_time::simulatedThisFrame` is cleared by `begin_frame` and set at frame step 7 when the simulation branch runs
+(RUNNING, a STEP_ONCE frame, forced fixed steps), so a game UI clock can tell a stepped frame under PAUSED, which
+the mode no longer shows by SYNC.
+
 `renderer_subsystem::register_systems` adds `engine.render_bounds` (SYNC, `MAIN_THREAD | RUNS_WHILE_PAUSED`) before
 it looks at the renderer, so a headless run on the null device or with rendering disabled has it too (the bounds come
 from the mesh asset, not the GPU); `engine.render_sync` and `engine.render_extract` follow only when a renderer

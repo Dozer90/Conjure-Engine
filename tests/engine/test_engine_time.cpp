@@ -136,6 +136,16 @@ TEST_SUITE("engine/engine_time") {
         app.shutdown();
     }
 
+    TEST_CASE("engine_time - begin_frame clears simulatedThisFrame, which the frame loop sets later") {
+        engine_time time = {};
+        time.simulatedThisFrame = true;
+        begin_frame(time, sixty_hz(), 0.0);
+        CHECK_FALSE(time.simulatedThisFrame);
+        time.simulatedThisFrame = true;
+        begin_frame(time, sixty_hz(), 1.0 / 60.0);
+        CHECK_FALSE(time.simulatedThisFrame);
+    }
+
     TEST_CASE("engine_time - the frame index is monotonic") {
         engine_time time = {};
         u64 previous = 0;

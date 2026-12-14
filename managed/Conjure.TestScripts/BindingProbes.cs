@@ -576,7 +576,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
         EntryCount = NativeApi.EntryCount;
-        LastFunction = (int)NativeFunction.RenderingSupportedMsaaSampleCounts;
+        LastFunction = (int)NativeFunction.TimeSetScale;
     }
 
     // Field names are string literals, not nameof: several are pointers or fixed buffers, which this project
@@ -613,7 +613,8 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
             "Gamepads");
         Add<FrameBlock>("FrameBlock", "TimeSeconds", "UnscaledTimeSeconds", "DeltaTime", "FixedDeltaTime",
             "TimeScale", "FrameIndex", "FixedStepIndex", "CurrentPhase", "InPlayMode", "Input", "ScreenWidth",
-            "ScreenHeight", "ContentScaleX", "ContentScaleY", "UiScale", "WindowState");
+            "ScreenHeight", "ContentScaleX", "ContentScaleY", "UiScale", "WindowState", "UiCapture",
+            "UnscaledDeltaTime");
         Add<SpawnComponent>("SpawnComponent", "TypeId", "Stride", "Data");
         Add<SpawnDesc>("SpawnDesc", "Components", "ComponentCount", "Count", "Parent", "Flags", "Pad");
         Add<ManagedMemory>("ManagedMemory",

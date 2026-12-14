@@ -155,6 +155,7 @@ nav:
               - "TooltipAttribute": api/csharp/Conjure/TooltipAttribute.md
               - "Transform": api/csharp/Conjure/Transform.md
               - "TransformData": api/csharp/Conjure/TransformData.md
+              - "UI": api/csharp/Conjure/UI.md
           - "Conjure.Components":
               - api/csharp/Conjure.Components/index.md
               - "AgxLook": api/csharp/Conjure.Components/AgxLook.md

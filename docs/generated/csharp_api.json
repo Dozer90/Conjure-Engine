@@ -9997,7 +9997,10 @@
           "declaration": [
             "LogWrite = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "The write function of the log group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ScriptRegisterClass",
@@ -10007,7 +10010,10 @@
           "declaration": [
             "ScriptRegisterClass = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "The register class function of the script group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ScriptRegisterField",
@@ -10017,7 +10023,10 @@
           "declaration": [
             "ScriptRegisterField = 2"
           ],
-          "value": "2"
+          "value": "2",
+          "doc": {
+            "summary": "The register field function of the script group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ScriptMarkFaulted",
@@ -10027,7 +10036,10 @@
           "declaration": [
             "ScriptMarkFaulted = 3"
           ],
-          "value": "3"
+          "value": "3",
+          "doc": {
+            "summary": "The mark faulted function of the script group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ScriptAdd",
@@ -10037,7 +10049,10 @@
           "declaration": [
             "ScriptAdd = 4"
           ],
-          "value": "4"
+          "value": "4",
+          "doc": {
+            "summary": "The add function of the script group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ScriptGetSlots",
@@ -10047,7 +10062,10 @@
           "declaration": [
             "ScriptGetSlots = 5"
           ],
-          "value": "5"
+          "value": "5",
+          "doc": {
+            "summary": "The get slots function of the script group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityCreate",
@@ -10057,7 +10075,10 @@
           "declaration": [
             "EntityCreate = 6"
           ],
-          "value": "6"
+          "value": "6",
+          "doc": {
+            "summary": "The create function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityDestroy",
@@ -10067,7 +10088,10 @@
           "declaration": [
             "EntityDestroy = 7"
           ],
-          "value": "7"
+          "value": "7",
+          "doc": {
+            "summary": "The destroy function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityIsAlive",
@@ -10077,7 +10101,10 @@
           "declaration": [
             "EntityIsAlive = 8"
           ],
-          "value": "8"
+          "value": "8",
+          "doc": {
+            "summary": "The is alive function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetName",
@@ -10087,7 +10114,10 @@
           "declaration": [
             "EntityGetName = 9"
           ],
-          "value": "9"
+          "value": "9",
+          "doc": {
+            "summary": "The get name function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityFindByName",
@@ -10097,7 +10127,10 @@
           "declaration": [
             "EntityFindByName = 10"
           ],
-          "value": "10"
+          "value": "10",
+          "doc": {
+            "summary": "The find by name function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ComponentLookupType",
@@ -10107,7 +10140,10 @@
           "declaration": [
             "ComponentLookupType = 11"
           ],
-          "value": "11"
+          "value": "11",
+          "doc": {
+            "summary": "The lookup type function of the component group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ComponentRegisterManaged",
@@ -10117,7 +10153,10 @@
           "declaration": [
             "ComponentRegisterManaged = 12"
           ],
-          "value": "12"
+          "value": "12",
+          "doc": {
+            "summary": "The register managed function of the component group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ComponentHas",
@@ -10127,7 +10166,10 @@
           "declaration": [
             "ComponentHas = 13"
           ],
-          "value": "13"
+          "value": "13",
+          "doc": {
+            "summary": "The has function of the component group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ComponentAdd",
@@ -10137,7 +10179,10 @@
           "declaration": [
             "ComponentAdd = 14"
           ],
-          "value": "14"
+          "value": "14",
+          "doc": {
+            "summary": "The add function of the component group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ComponentRemove",
@@ -10147,7 +10192,10 @@
           "declaration": [
             "ComponentRemove = 15"
           ],
-          "value": "15"
+          "value": "15",
+          "doc": {
+            "summary": "The remove function of the component group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ComponentGet",
@@ -10157,7 +10205,10 @@
           "declaration": [
             "ComponentGet = 16"
           ],
-          "value": "16"
+          "value": "16",
+          "doc": {
+            "summary": "The get function of the component group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ComponentSet",
@@ -10167,7 +10218,10 @@
           "declaration": [
             "ComponentSet = 17"
           ],
-          "value": "17"
+          "value": "17",
+          "doc": {
+            "summary": "The set function of the component group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.QueryBegin",
@@ -10177,7 +10231,10 @@
           "declaration": [
             "QueryBegin = 18"
           ],
-          "value": "18"
+          "value": "18",
+          "doc": {
+            "summary": "The begin function of the query group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.QueryBeginAccess",
@@ -10187,7 +10244,10 @@
           "declaration": [
             "QueryBeginAccess = 19"
           ],
-          "value": "19"
+          "value": "19",
+          "doc": {
+            "summary": "The begin access function of the query group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.QueryEnd",
@@ -10197,7 +10257,10 @@
           "declaration": [
             "QueryEnd = 20"
           ],
-          "value": "20"
+          "value": "20",
+          "doc": {
+            "summary": "The end function of the query group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformGetLocal",
@@ -10207,7 +10270,10 @@
           "declaration": [
             "TransformGetLocal = 21"
           ],
-          "value": "21"
+          "value": "21",
+          "doc": {
+            "summary": "The get local function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformSetLocal",
@@ -10217,7 +10283,10 @@
           "declaration": [
             "TransformSetLocal = 22"
           ],
-          "value": "22"
+          "value": "22",
+          "doc": {
+            "summary": "The set local function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformGetWorldMatrix",
@@ -10227,7 +10296,10 @@
           "declaration": [
             "TransformGetWorldMatrix = 23"
           ],
-          "value": "23"
+          "value": "23",
+          "doc": {
+            "summary": "The get world matrix function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformSetParent",
@@ -10237,7 +10309,10 @@
           "declaration": [
             "TransformSetParent = 24"
           ],
-          "value": "24"
+          "value": "24",
+          "doc": {
+            "summary": "The set parent function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformGetWorld",
@@ -10247,7 +10322,10 @@
           "declaration": [
             "TransformGetWorld = 25"
           ],
-          "value": "25"
+          "value": "25",
+          "doc": {
+            "summary": "The get world function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformSetWorld",
@@ -10257,7 +10335,10 @@
           "declaration": [
             "TransformSetWorld = 26"
           ],
-          "value": "26"
+          "value": "26",
+          "doc": {
+            "summary": "The set world function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformSetParentEx",
@@ -10267,7 +10348,10 @@
           "declaration": [
             "TransformSetParentEx = 27"
           ],
-          "value": "27"
+          "value": "27",
+          "doc": {
+            "summary": "The set parent ex function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.TransformGetInterpolated",
@@ -10277,7 +10361,10 @@
           "declaration": [
             "TransformGetInterpolated = 28"
           ],
-          "value": "28"
+          "value": "28",
+          "doc": {
+            "summary": "The get interpolated function of the transform group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntitySetName",
@@ -10287,7 +10374,10 @@
           "declaration": [
             "EntitySetName = 29"
           ],
-          "value": "29"
+          "value": "29",
+          "doc": {
+            "summary": "The set name function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetParent",
@@ -10297,7 +10387,10 @@
           "declaration": [
             "EntityGetParent = 30"
           ],
-          "value": "30"
+          "value": "30",
+          "doc": {
+            "summary": "The get parent function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetRoot",
@@ -10307,7 +10400,10 @@
           "declaration": [
             "EntityGetRoot = 31"
           ],
-          "value": "31"
+          "value": "31",
+          "doc": {
+            "summary": "The get root function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetChildren",
@@ -10317,7 +10413,10 @@
           "declaration": [
             "EntityGetChildren = 32"
           ],
-          "value": "32"
+          "value": "32",
+          "doc": {
+            "summary": "The get children function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntitySetEnabled",
@@ -10327,7 +10426,10 @@
           "declaration": [
             "EntitySetEnabled = 33"
           ],
-          "value": "33"
+          "value": "33",
+          "doc": {
+            "summary": "The set enabled function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityIsEnabled",
@@ -10337,7 +10439,10 @@
           "declaration": [
             "EntityIsEnabled = 34"
           ],
-          "value": "34"
+          "value": "34",
+          "doc": {
+            "summary": "The is enabled function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetTag",
@@ -10347,7 +10452,10 @@
           "declaration": [
             "EntityGetTag = 35"
           ],
-          "value": "35"
+          "value": "35",
+          "doc": {
+            "summary": "The get tag function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntitySetTag",
@@ -10357,7 +10465,10 @@
           "declaration": [
             "EntitySetTag = 36"
           ],
-          "value": "36"
+          "value": "36",
+          "doc": {
+            "summary": "The set tag function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetLayer",
@@ -10367,7 +10478,10 @@
           "declaration": [
             "EntityGetLayer = 37"
           ],
-          "value": "37"
+          "value": "37",
+          "doc": {
+            "summary": "The get layer function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntitySetLayer",
@@ -10377,7 +10491,10 @@
           "declaration": [
             "EntitySetLayer = 38"
           ],
-          "value": "38"
+          "value": "38",
+          "doc": {
+            "summary": "The set layer function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetGuid",
@@ -10387,7 +10504,10 @@
           "declaration": [
             "EntityGetGuid = 39"
           ],
-          "value": "39"
+          "value": "39",
+          "doc": {
+            "summary": "The get guid function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityFindByGuid",
@@ -10397,7 +10517,10 @@
           "declaration": [
             "EntityFindByGuid = 40"
           ],
-          "value": "40"
+          "value": "40",
+          "doc": {
+            "summary": "The find by guid function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityFindByTag",
@@ -10407,7 +10530,10 @@
           "declaration": [
             "EntityFindByTag = 41"
           ],
-          "value": "41"
+          "value": "41",
+          "doc": {
+            "summary": "The find by tag function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityFindByLayer",
@@ -10417,7 +10543,10 @@
           "declaration": [
             "EntityFindByLayer = 42"
           ],
-          "value": "42"
+          "value": "42",
+          "doc": {
+            "summary": "The find by layer function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityDuplicate",
@@ -10427,7 +10556,10 @@
           "declaration": [
             "EntityDuplicate = 43"
           ],
-          "value": "43"
+          "value": "43",
+          "doc": {
+            "summary": "The duplicate function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityCreateMany",
@@ -10437,7 +10569,10 @@
           "declaration": [
             "EntityCreateMany = 44"
           ],
-          "value": "44"
+          "value": "44",
+          "doc": {
+            "summary": "The create many function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneRequestLoad",
@@ -10447,7 +10582,10 @@
           "declaration": [
             "SceneRequestLoad = 45"
           ],
-          "value": "45"
+          "value": "45",
+          "doc": {
+            "summary": "The request load function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneRequestLoadAsset",
@@ -10457,7 +10595,10 @@
           "declaration": [
             "SceneRequestLoadAsset = 46"
           ],
-          "value": "46"
+          "value": "46",
+          "doc": {
+            "summary": "The request load asset function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneRequestUnload",
@@ -10467,7 +10608,10 @@
           "declaration": [
             "SceneRequestUnload = 47"
           ],
-          "value": "47"
+          "value": "47",
+          "doc": {
+            "summary": "The request unload function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneIsLoaded",
@@ -10477,7 +10621,10 @@
           "declaration": [
             "SceneIsLoaded = 48"
           ],
-          "value": "48"
+          "value": "48",
+          "doc": {
+            "summary": "The is loaded function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneIsLoadPending",
@@ -10487,7 +10634,10 @@
           "declaration": [
             "SceneIsLoadPending = 49"
           ],
-          "value": "49"
+          "value": "49",
+          "doc": {
+            "summary": "The is load pending function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneActivePath",
@@ -10497,7 +10647,10 @@
           "declaration": [
             "SceneActivePath = 50"
           ],
-          "value": "50"
+          "value": "50",
+          "doc": {
+            "summary": "The active path function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneLoadedCount",
@@ -10507,7 +10660,10 @@
           "declaration": [
             "SceneLoadedCount = 51"
           ],
-          "value": "51"
+          "value": "51",
+          "doc": {
+            "summary": "The loaded count function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneLoadedPath",
@@ -10517,7 +10673,10 @@
           "declaration": [
             "SceneLoadedPath = 52"
           ],
-          "value": "52"
+          "value": "52",
+          "doc": {
+            "summary": "The loaded path function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneEntityCount",
@@ -10527,7 +10686,10 @@
           "declaration": [
             "SceneEntityCount = 53"
           ],
-          "value": "53"
+          "value": "53",
+          "doc": {
+            "summary": "The entity count function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneStructureVersion",
@@ -10537,7 +10699,10 @@
           "declaration": [
             "SceneStructureVersion = 54"
           ],
-          "value": "54"
+          "value": "54",
+          "doc": {
+            "summary": "The structure version function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.SceneRoots",
@@ -10547,7 +10712,10 @@
           "declaration": [
             "SceneRoots = 55"
           ],
-          "value": "55"
+          "value": "55",
+          "doc": {
+            "summary": "The roots function of the scene group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PrefabInstantiate",
@@ -10557,7 +10725,10 @@
           "declaration": [
             "PrefabInstantiate = 56"
           ],
-          "value": "56"
+          "value": "56",
+          "doc": {
+            "summary": "The instantiate function of the prefab group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PrefabInstantiateMany",
@@ -10567,7 +10738,10 @@
           "declaration": [
             "PrefabInstantiateMany = 57"
           ],
-          "value": "57"
+          "value": "57",
+          "doc": {
+            "summary": "The instantiate many function of the prefab group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PrefabSourceOf",
@@ -10577,7 +10751,10 @@
           "declaration": [
             "PrefabSourceOf = 58"
           ],
-          "value": "58"
+          "value": "58",
+          "doc": {
+            "summary": "The source of function of the prefab group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PrefabIsInstanceRoot",
@@ -10587,7 +10764,10 @@
           "declaration": [
             "PrefabIsInstanceRoot = 59"
           ],
-          "value": "59"
+          "value": "59",
+          "doc": {
+            "summary": "The is instance root function of the prefab group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsRaycast",
@@ -10597,7 +10777,10 @@
           "declaration": [
             "PhysicsRaycast = 60"
           ],
-          "value": "60"
+          "value": "60",
+          "doc": {
+            "summary": "The raycast function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsRaycastAll",
@@ -10607,7 +10790,10 @@
           "declaration": [
             "PhysicsRaycastAll = 61"
           ],
-          "value": "61"
+          "value": "61",
+          "doc": {
+            "summary": "The raycast all function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsShapeCast",
@@ -10617,7 +10803,10 @@
           "declaration": [
             "PhysicsShapeCast = 62"
           ],
-          "value": "62"
+          "value": "62",
+          "doc": {
+            "summary": "The shape cast function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsOverlapSphere",
@@ -10627,7 +10816,10 @@
           "declaration": [
             "PhysicsOverlapSphere = 63"
           ],
-          "value": "63"
+          "value": "63",
+          "doc": {
+            "summary": "The overlap sphere function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsOverlapBox",
@@ -10637,7 +10829,10 @@
           "declaration": [
             "PhysicsOverlapBox = 64"
           ],
-          "value": "64"
+          "value": "64",
+          "doc": {
+            "summary": "The overlap box function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsGetLinearVelocity",
@@ -10647,7 +10842,10 @@
           "declaration": [
             "PhysicsGetLinearVelocity = 65"
           ],
-          "value": "65"
+          "value": "65",
+          "doc": {
+            "summary": "The get linear velocity function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsSetLinearVelocity",
@@ -10657,7 +10855,10 @@
           "declaration": [
             "PhysicsSetLinearVelocity = 66"
           ],
-          "value": "66"
+          "value": "66",
+          "doc": {
+            "summary": "The set linear velocity function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsGetAngularVelocity",
@@ -10667,7 +10868,10 @@
           "declaration": [
             "PhysicsGetAngularVelocity = 67"
           ],
-          "value": "67"
+          "value": "67",
+          "doc": {
+            "summary": "The get angular velocity function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsSetAngularVelocity",
@@ -10677,7 +10881,10 @@
           "declaration": [
             "PhysicsSetAngularVelocity = 68"
           ],
-          "value": "68"
+          "value": "68",
+          "doc": {
+            "summary": "The set angular velocity function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsAddForce",
@@ -10687,7 +10894,10 @@
           "declaration": [
             "PhysicsAddForce = 69"
           ],
-          "value": "69"
+          "value": "69",
+          "doc": {
+            "summary": "The add force function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsAddForceAt",
@@ -10697,7 +10907,10 @@
           "declaration": [
             "PhysicsAddForceAt = 70"
           ],
-          "value": "70"
+          "value": "70",
+          "doc": {
+            "summary": "The add force at function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsAddTorque",
@@ -10707,7 +10920,10 @@
           "declaration": [
             "PhysicsAddTorque = 71"
           ],
-          "value": "71"
+          "value": "71",
+          "doc": {
+            "summary": "The add torque function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsMoveKinematic",
@@ -10717,7 +10933,10 @@
           "declaration": [
             "PhysicsMoveKinematic = 72"
           ],
-          "value": "72"
+          "value": "72",
+          "doc": {
+            "summary": "The move kinematic function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsTeleport",
@@ -10727,7 +10946,10 @@
           "declaration": [
             "PhysicsTeleport = 73"
           ],
-          "value": "73"
+          "value": "73",
+          "doc": {
+            "summary": "The teleport function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsIsSleeping",
@@ -10737,7 +10959,10 @@
           "declaration": [
             "PhysicsIsSleeping = 74"
           ],
-          "value": "74"
+          "value": "74",
+          "doc": {
+            "summary": "The is sleeping function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsWake",
@@ -10747,7 +10972,10 @@
           "declaration": [
             "PhysicsWake = 75"
           ],
-          "value": "75"
+          "value": "75",
+          "doc": {
+            "summary": "The wake function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsGetGravity",
@@ -10757,7 +10985,10 @@
           "declaration": [
             "PhysicsGetGravity = 76"
           ],
-          "value": "76"
+          "value": "76",
+          "doc": {
+            "summary": "The get gravity function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsSetGravity",
@@ -10767,7 +10998,10 @@
           "declaration": [
             "PhysicsSetGravity = 77"
           ],
-          "value": "77"
+          "value": "77",
+          "doc": {
+            "summary": "The set gravity function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsLayerIndex",
@@ -10777,7 +11011,10 @@
           "declaration": [
             "PhysicsLayerIndex = 78"
           ],
-          "value": "78"
+          "value": "78",
+          "doc": {
+            "summary": "The layer index function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsLayerName",
@@ -10787,7 +11024,10 @@
           "declaration": [
             "PhysicsLayerName = 79"
           ],
-          "value": "79"
+          "value": "79",
+          "doc": {
+            "summary": "The layer name function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsLayersCollide",
@@ -10797,7 +11037,10 @@
           "declaration": [
             "PhysicsLayersCollide = 80"
           ],
-          "value": "80"
+          "value": "80",
+          "doc": {
+            "summary": "The layers collide function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsCharacterMove",
@@ -10807,7 +11050,10 @@
           "declaration": [
             "PhysicsCharacterMove = 81"
           ],
-          "value": "81"
+          "value": "81",
+          "doc": {
+            "summary": "The character move function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsCharacterIsGrounded",
@@ -10817,7 +11063,10 @@
           "declaration": [
             "PhysicsCharacterIsGrounded = 82"
           ],
-          "value": "82"
+          "value": "82",
+          "doc": {
+            "summary": "The character is grounded function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.PhysicsCharacterVelocity",
@@ -10827,7 +11076,10 @@
           "declaration": [
             "PhysicsCharacterVelocity = 83"
           ],
-          "value": "83"
+          "value": "83",
+          "doc": {
+            "summary": "The character velocity function of the physics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioPlay",
@@ -10837,7 +11089,10 @@
           "declaration": [
             "AudioPlay = 84"
           ],
-          "value": "84"
+          "value": "84",
+          "doc": {
+            "summary": "The play function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioStop",
@@ -10847,7 +11102,10 @@
           "declaration": [
             "AudioStop = 85"
           ],
-          "value": "85"
+          "value": "85",
+          "doc": {
+            "summary": "The stop function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioPause",
@@ -10857,7 +11115,10 @@
           "declaration": [
             "AudioPause = 86"
           ],
-          "value": "86"
+          "value": "86",
+          "doc": {
+            "summary": "The pause function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioResume",
@@ -10867,7 +11128,10 @@
           "declaration": [
             "AudioResume = 87"
           ],
-          "value": "87"
+          "value": "87",
+          "doc": {
+            "summary": "The resume function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioIsPlaying",
@@ -10877,7 +11141,10 @@
           "declaration": [
             "AudioIsPlaying = 88"
           ],
-          "value": "88"
+          "value": "88",
+          "doc": {
+            "summary": "The is playing function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioPlayOneShot",
@@ -10887,7 +11154,10 @@
           "declaration": [
             "AudioPlayOneShot = 89"
           ],
-          "value": "89"
+          "value": "89",
+          "doc": {
+            "summary": "The play one shot function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioSetGroupGain",
@@ -10897,7 +11167,10 @@
           "declaration": [
             "AudioSetGroupGain = 90"
           ],
-          "value": "90"
+          "value": "90",
+          "doc": {
+            "summary": "The set group gain function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioGetGroupGain",
@@ -10907,7 +11180,10 @@
           "declaration": [
             "AudioGetGroupGain = 91"
           ],
-          "value": "91"
+          "value": "91",
+          "doc": {
+            "summary": "The get group gain function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioSetMasterGain",
@@ -10917,7 +11193,10 @@
           "declaration": [
             "AudioSetMasterGain = 92"
           ],
-          "value": "92"
+          "value": "92",
+          "doc": {
+            "summary": "The set master gain function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioGetMasterGain",
@@ -10927,7 +11206,10 @@
           "declaration": [
             "AudioGetMasterGain = 93"
           ],
-          "value": "93"
+          "value": "93",
+          "doc": {
+            "summary": "The get master gain function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AudioClipDuration",
@@ -10937,7 +11219,10 @@
           "declaration": [
             "AudioClipDuration = 94"
           ],
-          "value": "94"
+          "value": "94",
+          "doc": {
+            "summary": "The clip duration function of the audio group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputSetCursorMode",
@@ -10947,7 +11232,10 @@
           "declaration": [
             "InputSetCursorMode = 95"
           ],
-          "value": "95"
+          "value": "95",
+          "doc": {
+            "summary": "The set cursor mode function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputGetCursorMode",
@@ -10957,7 +11245,10 @@
           "declaration": [
             "InputGetCursorMode = 96"
           ],
-          "value": "96"
+          "value": "96",
+          "doc": {
+            "summary": "The get cursor mode function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputGamepadName",
@@ -10967,7 +11258,10 @@
           "declaration": [
             "InputGamepadName = 97"
           ],
-          "value": "97"
+          "value": "97",
+          "doc": {
+            "summary": "The gamepad name function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputInjectKey",
@@ -10977,7 +11271,10 @@
           "declaration": [
             "InputInjectKey = 98"
           ],
-          "value": "98"
+          "value": "98",
+          "doc": {
+            "summary": "The inject key function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputInjectMouseButton",
@@ -10987,7 +11284,10 @@
           "declaration": [
             "InputInjectMouseButton = 99"
           ],
-          "value": "99"
+          "value": "99",
+          "doc": {
+            "summary": "The inject mouse button function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputInjectMouseMove",
@@ -10997,7 +11297,10 @@
           "declaration": [
             "InputInjectMouseMove = 100"
           ],
-          "value": "100"
+          "value": "100",
+          "doc": {
+            "summary": "The inject mouse move function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputInjectGamepadButton",
@@ -11007,7 +11310,10 @@
           "declaration": [
             "InputInjectGamepadButton = 101"
           ],
-          "value": "101"
+          "value": "101",
+          "doc": {
+            "summary": "The inject gamepad button function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputInjectGamepadAxis",
@@ -11017,7 +11323,10 @@
           "declaration": [
             "InputInjectGamepadAxis = 102"
           ],
-          "value": "102"
+          "value": "102",
+          "doc": {
+            "summary": "The inject gamepad axis function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputClipboardGet",
@@ -11027,7 +11336,10 @@
           "declaration": [
             "InputClipboardGet = 103"
           ],
-          "value": "103"
+          "value": "103",
+          "doc": {
+            "summary": "The clipboard get function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.InputClipboardSet",
@@ -11037,7 +11349,10 @@
           "declaration": [
             "InputClipboardSet = 104"
           ],
-          "value": "104"
+          "value": "104",
+          "doc": {
+            "summary": "The clipboard set function of the input group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetRefGet",
@@ -11047,7 +11362,10 @@
           "declaration": [
             "AssetRefGet = 105"
           ],
-          "value": "105"
+          "value": "105",
+          "doc": {
+            "summary": "The ref get function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetRefBind",
@@ -11057,7 +11375,10 @@
           "declaration": [
             "AssetRefBind = 106"
           ],
-          "value": "106"
+          "value": "106",
+          "doc": {
+            "summary": "The ref bind function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetFind",
@@ -11067,7 +11388,10 @@
           "declaration": [
             "AssetFind = 107"
           ],
-          "value": "107"
+          "value": "107",
+          "doc": {
+            "summary": "The find function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetPathOf",
@@ -11077,7 +11401,10 @@
           "declaration": [
             "AssetPathOf = 108"
           ],
-          "value": "108"
+          "value": "108",
+          "doc": {
+            "summary": "The path of function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetLoad",
@@ -11087,7 +11414,10 @@
           "declaration": [
             "AssetLoad = 109"
           ],
-          "value": "109"
+          "value": "109",
+          "doc": {
+            "summary": "The load function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetLoadBlocking",
@@ -11097,7 +11427,10 @@
           "declaration": [
             "AssetLoadBlocking = 110"
           ],
-          "value": "110"
+          "value": "110",
+          "doc": {
+            "summary": "The load blocking function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetRelease",
@@ -11107,7 +11440,10 @@
           "declaration": [
             "AssetRelease = 111"
           ],
-          "value": "111"
+          "value": "111",
+          "doc": {
+            "summary": "The release function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetStateOf",
@@ -11117,7 +11453,10 @@
           "declaration": [
             "AssetStateOf = 112"
           ],
-          "value": "112"
+          "value": "112",
+          "doc": {
+            "summary": "The state of function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetTypeOf",
@@ -11127,7 +11466,10 @@
           "declaration": [
             "AssetTypeOf = 113"
           ],
-          "value": "113"
+          "value": "113",
+          "doc": {
+            "summary": "The type of function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.AssetTypeId",
@@ -11137,7 +11479,10 @@
           "declaration": [
             "AssetTypeId = 114"
           ],
-          "value": "114"
+          "value": "114",
+          "doc": {
+            "summary": "The type id function of the asset group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsCheck",
@@ -11147,7 +11492,10 @@
           "declaration": [
             "DiagnosticsCheck = 115"
           ],
-          "value": "115"
+          "value": "115",
+          "doc": {
+            "summary": "The check function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsLastError",
@@ -11157,7 +11505,10 @@
           "declaration": [
             "DiagnosticsLastError = 116"
           ],
-          "value": "116"
+          "value": "116",
+          "doc": {
+            "summary": "The last error function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsDrawLine",
@@ -11167,7 +11518,10 @@
           "declaration": [
             "DiagnosticsDrawLine = 117"
           ],
-          "value": "117"
+          "value": "117",
+          "doc": {
+            "summary": "The draw line function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsDrawBox",
@@ -11177,7 +11531,10 @@
           "declaration": [
             "DiagnosticsDrawBox = 118"
           ],
-          "value": "118"
+          "value": "118",
+          "doc": {
+            "summary": "The draw box function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsDrawSphere",
@@ -11187,7 +11544,10 @@
           "declaration": [
             "DiagnosticsDrawSphere = 119"
           ],
-          "value": "119"
+          "value": "119",
+          "doc": {
+            "summary": "The draw sphere function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsDrawText",
@@ -11197,7 +11557,10 @@
           "declaration": [
             "DiagnosticsDrawText = 120"
           ],
-          "value": "120"
+          "value": "120",
+          "doc": {
+            "summary": "The draw text function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsFrameStats",
@@ -11207,7 +11570,10 @@
           "declaration": [
             "DiagnosticsFrameStats = 121"
           ],
-          "value": "121"
+          "value": "121",
+          "doc": {
+            "summary": "The frame stats function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.DiagnosticsCallCount",
@@ -11217,7 +11583,10 @@
           "declaration": [
             "DiagnosticsCallCount = 122"
           ],
-          "value": "122"
+          "value": "122",
+          "doc": {
+            "summary": "The call count function of the diagnostics group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ModulesCount",
@@ -11227,7 +11596,10 @@
           "declaration": [
             "ModulesCount = 123"
           ],
-          "value": "123"
+          "value": "123",
+          "doc": {
+            "summary": "The count function of the modules group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ModulesFind",
@@ -11237,7 +11609,10 @@
           "declaration": [
             "ModulesFind = 124"
           ],
-          "value": "124"
+          "value": "124",
+          "doc": {
+            "summary": "The find function of the modules group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ModulesInfo",
@@ -11247,7 +11622,10 @@
           "declaration": [
             "ModulesInfo = 125"
           ],
-          "value": "125"
+          "value": "125",
+          "doc": {
+            "summary": "The info function of the modules group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.ModulesName",
@@ -11257,7 +11635,10 @@
           "declaration": [
             "ModulesName = 126"
           ],
-          "value": "126"
+          "value": "126",
+          "doc": {
+            "summary": "The name function of the modules group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntityGetTagText",
@@ -11267,7 +11648,10 @@
           "declaration": [
             "EntityGetTagText = 127"
           ],
-          "value": "127"
+          "value": "127",
+          "doc": {
+            "summary": "The get tag text function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.EntitySpawn",
@@ -11277,7 +11661,10 @@
           "declaration": [
             "EntitySpawn = 128"
           ],
-          "value": "128"
+          "value": "128",
+          "doc": {
+            "summary": "The spawn function of the entity group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.CameraMain",
@@ -11287,7 +11674,10 @@
           "declaration": [
             "CameraMain = 129"
           ],
-          "value": "129"
+          "value": "129",
+          "doc": {
+            "summary": "The main function of the camera group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.CameraScreenRay",
@@ -11297,7 +11687,10 @@
           "declaration": [
             "CameraScreenRay = 130"
           ],
-          "value": "130"
+          "value": "130",
+          "doc": {
+            "summary": "The screen ray function of the camera group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.CameraScreenToWorld",
@@ -11307,7 +11700,10 @@
           "declaration": [
             "CameraScreenToWorld = 131"
           ],
-          "value": "131"
+          "value": "131",
+          "doc": {
+            "summary": "The screen to world function of the camera group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.CameraWorldToScreen",
@@ -11317,7 +11713,10 @@
           "declaration": [
             "CameraWorldToScreen = 132"
           ],
-          "value": "132"
+          "value": "132",
+          "doc": {
+            "summary": "The world to screen function of the camera group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.RenderResolveSettings",
@@ -11327,7 +11726,10 @@
           "declaration": [
             "RenderResolveSettings = 133"
           ],
-          "value": "133"
+          "value": "133",
+          "doc": {
+            "summary": "The resolve settings function of the render group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.RenderingGetAntiAliasing",
@@ -11337,7 +11739,10 @@
           "declaration": [
             "RenderingGetAntiAliasing = 134"
           ],
-          "value": "134"
+          "value": "134",
+          "doc": {
+            "summary": "The get anti aliasing function of the rendering group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.RenderingSetAntiAliasing",
@@ -11347,7 +11752,10 @@
           "declaration": [
             "RenderingSetAntiAliasing = 135"
           ],
-          "value": "135"
+          "value": "135",
+          "doc": {
+            "summary": "The set anti aliasing function of the rendering group."
+          }
         },
         {
           "id": "F:Conjure.Interop.NativeFunction.RenderingSupportedMsaaSampleCounts",
@@ -11357,7 +11765,23 @@
           "declaration": [
             "RenderingSupportedMsaaSampleCounts = 136"
           ],
-          "value": "136"
+          "value": "136",
+          "doc": {
+            "summary": "The supported msaa sample counts function of the rendering group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.TimeSetScale",
+          "kind": "enum_member",
+          "name": "TimeSetScale",
+          "access": "public",
+          "declaration": [
+            "TimeSetScale = 137"
+          ],
+          "value": "137",
+          "doc": {
+            "summary": "The set scale function of the time group."
+          }
         }
       ]
     },
@@ -16650,8 +17074,24 @@
           "access": "public",
           "static": true,
           "declaration": [
-            "public static float TimeScale { get; }"
-          ]
+            "public static float TimeScale { get; set; }"
+          ],
+          "doc": {
+            "summary": "How fast game time runs: 1 is real time, 0.5 half speed, 0 stops it (a pause: DeltaTime is 0 and no fixed\nstep runs, while OnUpdate still runs and UnscaledDeltaTime keeps moving, so a pause menu still works). A set\napplies from the next frame on; the frame that sets it keeps its own scale, but reading TimeScale in that frame\nalready gives the new value. In the editor, Play and Stop return to the project's time scale. Main thread\nonly. Throws ArgumentOutOfRangeException for a negative value or one that is not a number or infinite; nothing\nchanges then."
+          }
+        },
+        {
+          "id": "P:Conjure.Time.UnscaledDeltaTime",
+          "kind": "property",
+          "name": "UnscaledDeltaTime",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static float UnscaledDeltaTime { get; }"
+          ],
+          "doc": {
+            "summary": "Real seconds of the current frame, before TimeScale (clamped like DeltaTime). It keeps moving while TimeScale is\n0, so menus, fades and timers of a paused game can run on it."
+          }
         },
         {
           "id": "P:Conjure.Time.FrameIndex",
@@ -17196,6 +17636,59 @@
           ],
           "doc": {
             "summary": "The origin, no rotation, unit scale."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UI",
+      "namespace": "Conjure",
+      "name": "UI",
+      "kind": "class",
+      "declaration": [
+        "public static class UI"
+      ],
+      "doc": {
+        "summary": "The game's user interface. The Captures properties tell gameplay which input the game UI holds this frame, read\nstraight from the shared frame block (no native call), so a game can skip its own handling of that input: a click\non a button does not also fire the gun. The UI only ever holds presses, text and scrolling; key and button\nreleases, mouse moves and stick positions always reach Input as well. Every value is false while nothing holds\nthe input, and before the native handshake."
+      },
+      "members": [
+        {
+          "id": "P:Conjure.UI.CapturesPointer",
+          "kind": "property",
+          "name": "CapturesPointer",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool CapturesPointer { get; }"
+          ],
+          "doc": {
+            "summary": "True while the game UI holds the pointer this frame: the mouse is over one of its interactive elements or under\na blocking modal, a drag it started is still going, or an open popup takes the next press wherever it lands."
+          }
+        },
+        {
+          "id": "P:Conjure.UI.CapturesKeyboard",
+          "kind": "property",
+          "name": "CapturesKeyboard",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool CapturesKeyboard { get; }"
+          ],
+          "doc": {
+            "summary": "True while the game UI holds the keyboard this frame, for instance while a text field edits."
+          }
+        },
+        {
+          "id": "P:Conjure.UI.CapturesGamepad",
+          "kind": "property",
+          "name": "CapturesGamepad",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool CapturesGamepad { get; }"
+          ],
+          "doc": {
+            "summary": "True while the game UI holds the gamepads this frame, for instance while a menu that takes the stick is open."
           }
         }
       ]

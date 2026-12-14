@@ -64,6 +64,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">mOwnedClock</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../../core/clock/clock.html">core::<wbr>clock</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPacer</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">frame_<wbr>pacer</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Fixed<wbr>Steps</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pending<wbr>Time<wbr>Scale</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">1.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Quit<wbr>Requested</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mServices</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../application.html">engine_<wbr>services</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Simulation<wbr>Mode</code></td><td><code class="signature"><a href="../application.html#symbol-simulation-mode">simulation_mode</a></code></td><td><code class="signature">simulation_<wbr>mode::<wbr>RUNNING</code></td><td></td></tr>
@@ -73,6 +74,7 @@ class CONJURE_API application
 <tr><td>private</td><td><code class="signature">mStats</code></td><td><code class="signature"><a href="../frame-stats/frame-stats.html">frame_stats</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSubsystems</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr>std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../engine-subsystem/engine-subsystem.html">engine_<wbr>subsystem</a>&gt;&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mTime</code></td><td><code class="signature"><a href="../engine-time/engine-time.html">engine_time</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Time<wbr>Scale<wbr>Pending</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUiCapture</code></td><td><code class="signature"><a href="../ui-event-router.html#symbol-ui-capture-flags">ui_capture_flags</a></code></td><td><code class="signature">ui_<wbr>capture_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUiRouter</code></td><td><code class="signature"><a href="../ui-event-router/ui-event-router.html">ui_event_router</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>User<wbr>Subsystem<wbr>Begin</code></td><td><code class="signature"><a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
@@ -203,6 +205,19 @@ class CONJURE_API application
     <a href="../exit-code.html#symbol-exit-code">exit_code</a> code = exit_code::OK) <span class="k">noexcept</span>;</code></pre></div>
 
 <p>Asks <code><a href="#function-run-1">run</a>()</code> to stop after the current frame; the first code wins unless a later one is worse (<code>OK</code> &lt; <code>INIT_FAILURE</code> &lt; <code>RUNTIME_FAILURE</code> &lt; ... in enumerator order).</p>
+
+#### `request_time_scale` {#function-request-time-scale}
+
+<div class="function-declaration" id="function-request-time-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; request_time_scale(
+    <a href="../../core/types.html#symbol-f32">f32</a> timeScale);</code></pre></div>
+
+<p>Requests <code>engine_time::timeScale</code> for the frames from the next one on (D37): the frame loop applies it at frame step 1, before <code>begin_frame</code> reads the scale, so the running frame keeps the scale it started with. Unlike <code>set_time_scale</code>, the configured scale (<code>engine_config::time.timeScale</code>) is left alone, so <code>restore_configured_time_scale</code> can return to it. The last request before a frame starts wins. A game&#x27;s script sets it (<code>time_set_scale</code>) to pause or slow its world; <code>UPDATE</code> still runs at a scale of 0, with no fixed steps. Fails with core <code>INVALID_ARGUMENT</code>, and changes nothing, for a negative or non-finite scale. Main thread only.</p>
+
+#### `restore_configured_time_scale` {#function-restore-configured-time-scale}
+
+<div class="function-declaration" id="function-restore-configured-time-scale-1"><pre><code><span class="k">void</span> restore_configured_time_scale() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Requests the configured scale (<code>engine_config::time.timeScale</code>) for the frames from the next one on, replacing any pending request: the editor&#x27;s Play and Stop call it, so a game&#x27;s last time scale never outlives its play session. Main thread only.</p>
 
 #### `run` {#function-run}
 

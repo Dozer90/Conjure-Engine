@@ -275,6 +275,7 @@ core::result<void> application::initialise() {
     mForcedStepCarry = 0.0;
     mPendingFixedSteps = 0;
     mFixedStepsPending = false;
+    mTimeScalePending = false;
 
     // Open from before step 1 until initialise() returns, after step 20 or a failed step (#222).
     const runtime_loading_window loadingWindow(mDesc);
@@ -458,6 +459,25 @@ void application::set_time_scale(f32 timeScale) noexcept {
     const f32 sanitised = std::isfinite(timeScale) && timeScale > 0.0f ? timeScale : 0.0f;
     mTime.timeScale = sanitised;
     mDesc.config.time.timeScale = sanitised;
+}
+
+core::result<void> application::request_time_scale(f32 timeScale) {
+    if (!std::isfinite(timeScale) || timeScale < 0.0f) {
+        return core::make_error(
+          core::error_code::INVALID_ARGUMENT,
+          "time scale {} is negative or not finite",
+          timeScale
+        );
+    }
+    mPendingTimeScale = timeScale;
+    mTimeScalePending = true;
+    return core::result<void>::success();
+}
+
+void application::restore_configured_time_scale() noexcept {
+    // As initialise() sets it; engine_config::validate and set_time_scale keep the configured scale finite.
+    mPendingTimeScale = std::max(mDesc.config.time.timeScale, 0.0f);
+    mTimeScalePending = true;
 }
 
 void application::set_simulation_mode(simulation_mode mode) noexcept {

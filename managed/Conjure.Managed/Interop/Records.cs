@@ -419,6 +419,17 @@ internal static class RecordSizes
             mismatch = "FrameBlock.WindowState";
             return false;
         }
+        if ((int)Marshal.OffsetOf<FrameBlock>(nameof(FrameBlock.UiCapture)) != FrameBlock.ExpectedUiCaptureOffset)
+        {
+            mismatch = "FrameBlock.UiCapture";
+            return false;
+        }
+        if ((int)Marshal.OffsetOf<FrameBlock>(nameof(FrameBlock.UnscaledDeltaTime))
+            != FrameBlock.ExpectedUnscaledDeltaTimeOffset)
+        {
+            mismatch = "FrameBlock.UnscaledDeltaTime";
+            return false;
+        }
         return true;
     }
 }

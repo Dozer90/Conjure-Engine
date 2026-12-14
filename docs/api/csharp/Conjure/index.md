@@ -42,6 +42,7 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`SerializeFieldAttribute`](SerializeFieldAttribute.md) | Serialises a private field of a <code><a href="ScriptBehaviour.html">ScriptBehaviour</a></code> (public fields are serialised by default). |
 | [`Time`](Time.md) | Frame timing, read from the shared frame block. |
 | [`TooltipAttribute`](TooltipAttribute.md) | A tooltip for a field. |
+| [`UI`](UI.md) | The game's user interface. |
 
 ## Structs
 

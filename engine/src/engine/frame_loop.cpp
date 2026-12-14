@@ -96,6 +96,12 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
     app.mFixedStepsPending = false;
     app.mPendingFixedSteps = 0;
     f64 rawDelta = measure_raw_delta(deltaOverride);
+    if (app.mTimeScalePending) {
+        // A scale requested during the last frame (request_time_scale, Play and Stop) starts with this one, before
+        // begin_frame reads it: engine_time changes only between frames (19_ui_system.md 4.6).
+        app.mTime.timeScale = app.mPendingTimeScale;
+        app.mTimeScalePending = false;
+    }
     time_settings timeSettings = config.time;
     timeSettings.timeScale = app.mTime.timeScale;
     if (fixedStepsForced) {
@@ -145,6 +151,7 @@ core::result<void> frame_loop::run_frame(std::optional<f64> deltaOverride) {
 
     // 7. Simulation.
     if (app.mSimulationMode != simulation_mode::PAUSED || fixedStepsForced) {
+        app.mTime.simulatedThisFrame = true;
         u32 steps = 0;
         if (fixedStepsForced) {
             const forced_steps scaled = scale_forced_steps(forcedSteps, app.mTime.timeScale, app.mForcedStepCarry);

@@ -70,10 +70,10 @@ TEST_SUITE("scripting/native_api") {
     TEST_CASE("native_entry_descriptors - the version 3 entries follow entity_get_tag_text") {
         // Entries are appended, never reordered: entity_get_tag_text (version 2) keeps its index after
         // modules_name, and entity_spawn, the camera group and render_resolve_settings (version 3) follow it. The
-        // rendering group's three entries follow render_resolve_settings and are last.
+        // rendering group's three entries follow render_resolve_settings, and time_set_scale (version 5) is last.
         const std::span<const native_entry_descriptor> entries = native_entry_descriptors();
         REQUIRE(entries.size() == NATIVE_API_ENTRY_COUNT);
-        const usize tagText = NATIVE_API_ENTRY_COUNT - 10;
+        const usize tagText = NATIVE_API_ENTRY_COUNT - 11;
         CHECK(tagText == 127);
         CHECK(entries[tagText].group == "entity");
         CHECK(entries[tagText].name == "get_tag_text");
@@ -81,21 +81,26 @@ TEST_SUITE("scripting/native_api") {
         const usize getName = static_cast<usize>(find_native_entry("entity_get_name"));
         CHECK(entries[tagText].signature == entries[getName].signature);
         CHECK(offsetof(conjure_native_api, entity_get_tag_text) == 24 + tagText * sizeof(void *));
-        CHECK(find_native_entry("modules_name") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 11);
+        CHECK(find_native_entry("modules_name") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 12);
         CHECK(entries[tagText + 1].group == "entity");
         CHECK(entries[tagText + 1].name == "spawn");
-        const usize resolveSettings = NATIVE_API_ENTRY_COUNT - 4;
+        const usize resolveSettings = NATIVE_API_ENTRY_COUNT - 5;
         CHECK(entries[resolveSettings].group == "render");
         CHECK(entries[resolveSettings].name == "resolve_settings");
         CHECK(offsetof(conjure_native_api, render_resolve_settings) == 24 + resolveSettings * sizeof(void *));
-        const native_entry_descriptor &last = entries[NATIVE_API_ENTRY_COUNT - 1];
-        CHECK(last.group == "rendering");
-        CHECK(last.name == "supported_msaa_sample_counts");
+        const native_entry_descriptor &msaaCounts = entries[NATIVE_API_ENTRY_COUNT - 2];
+        CHECK(msaaCounts.group == "rendering");
+        CHECK(msaaCounts.name == "supported_msaa_sample_counts");
         CHECK(
           offsetof(conjure_native_api, rendering_supported_msaa_sample_counts) ==
-          24 + (NATIVE_API_ENTRY_COUNT - 1) * sizeof(void *)
+          24 + (NATIVE_API_ENTRY_COUNT - 2) * sizeof(void *)
         );
-        CHECK(find_native_entry("camera_world_to_screen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 5);
+        const native_entry_descriptor &last = entries[NATIVE_API_ENTRY_COUNT - 1];
+        CHECK(last.group == "time");
+        CHECK(last.name == "set_scale");
+        CHECK(last.signature == "int32_t (float scale)");
+        CHECK(offsetof(conjure_native_api, time_set_scale) == 24 + (NATIVE_API_ENTRY_COUNT - 1) * sizeof(void *));
+        CHECK(find_native_entry("camera_world_to_screen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 6);
     }
 
     TEST_CASE("make_native_api - all entries are null before fill and the header is set") {
@@ -175,11 +180,12 @@ TEST_SUITE("scripting/native_api") {
         CHECK(find_native_entry("log_write") == 0);
         CHECK(find_native_entry("query_end") == static_cast<i32>(NATIVE_API_CORE_ENTRY_COUNT) - 1);
         CHECK(find_native_entry("transform_get_local") == static_cast<i32>(NATIVE_API_CORE_ENTRY_COUNT));
-        CHECK(find_native_entry("entity_get_tag_text") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 10);
-        CHECK(find_native_entry("camera_world_to_screen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 5);
-        CHECK(find_native_entry("render_resolve_settings") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 4);
+        CHECK(find_native_entry("entity_get_tag_text") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 11);
+        CHECK(find_native_entry("camera_world_to_screen") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 6);
+        CHECK(find_native_entry("render_resolve_settings") == static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 5);
         const i32 lastIndex = static_cast<i32>(NATIVE_API_ENTRY_COUNT) - 1;
-        CHECK(find_native_entry("rendering_supported_msaa_sample_counts") == lastIndex);
+        CHECK(find_native_entry("rendering_supported_msaa_sample_counts") == lastIndex - 1);
+        CHECK(find_native_entry("time_set_scale") == lastIndex);
         CHECK(find_native_entry("physics_raycast") > 0);
         CHECK(find_native_entry("no_such_entry") == -1);
         CHECK(find_native_entry("") == -1);
@@ -261,6 +267,20 @@ TEST_SUITE("scripting/native_api") {
         CHECK(offsetof(conjure_frame_block, screen_width) == 440);
         CHECK(offsetof(conjure_frame_block, ui_scale) == 456);
         CHECK(offsetof(conjure_frame_block, window_state) == 460);
+        // Version 5 places the UI capture byte and the unscaled delta in the former tail padding: two reserved
+        // bytes align the float, and the block keeps its size.
+        CHECK(offsetof(conjure_frame_block, ui_capture) == 461);
+        CHECK(offsetof(conjure_frame_block, reserved) == 462);
+        CHECK(sizeof(conjure_frame_block::reserved) == 2);
+        CHECK(offsetof(conjure_frame_block, unscaled_delta_time) == 464);
+        CHECK(offsetof(conjure_frame_block, padding) == 468);
+        CHECK(sizeof(conjure_frame_block::padding) == 44);
+    }
+
+    TEST_CASE("conjure_frame_block - the UI capture bits are distinct single bits") {
+        CHECK(FRAME_UI_CAPTURES_POINTER == 1);
+        CHECK(FRAME_UI_CAPTURES_KEYBOARD == 2);
+        CHECK(FRAME_UI_CAPTURES_GAMEPAD == 4);
     }
 
     TEST_CASE("ABI records - sizes match 15_bindings.md 2.4") {

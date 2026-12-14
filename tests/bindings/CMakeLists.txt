@@ -31,6 +31,8 @@ set(CONJURE_BINDINGS_TEST_SOURCES
     test_render_bindings.cpp
     test_span_scope_routing.cpp
     test_spawn_managed.cpp
+    test_time_bindings.cpp
+    test_time_managed.cpp
     test_transform_bindings.cpp
 )
 

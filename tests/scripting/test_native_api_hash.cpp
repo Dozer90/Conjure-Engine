@@ -64,7 +64,7 @@ namespace {
 TEST_SUITE("scripting/native_api_hash") {
 
     TEST_CASE("native_api_hash - the generated constants describe the table") {
-        CHECK(CONJURE_NATIVE_API_ENTRY_COUNT == 137);
+        CHECK(CONJURE_NATIVE_API_ENTRY_COUNT == 138);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 21);
         CHECK(NATIVE_API_ENTRY_COUNT == CONJURE_NATIVE_API_ENTRY_COUNT);
         CHECK(NATIVE_API_CORE_ENTRY_COUNT == CONJURE_NATIVE_API_CORE_ENTRY_COUNT);
@@ -115,7 +115,12 @@ TEST_SUITE("scripting/native_api_hash") {
             const usize frame = index_of(lines, "struct alignas(64) conjure_frame_block {");
             const usize frameEnd = index_of(lines, "};", frame);
             REQUIRE(frameEnd < lines.size());
-            CHECK(lines[frameEnd - 1] == "uint8_t padding[51];");
+            REQUIRE(frameEnd >= 5);
+            CHECK(lines[frameEnd - 5] == "uint8_t window_state;");
+            CHECK(lines[frameEnd - 4] == "uint8_t ui_capture;");
+            CHECK(lines[frameEnd - 3] == "uint8_t reserved[2];");
+            CHECK(lines[frameEnd - 2] == "float unscaled_delta_time;");
+            CHECK(lines[frameEnd - 1] == "uint8_t padding[44];");
         }
         SUBCASE("an enumeration lists its enumerators in order") {
             const usize forceMode = index_of(lines, "enum class conjure_force_mode : uint8_t {");

@@ -40,12 +40,15 @@ struct alignas(64) conjure_frame_block
 <tr><td>public</td><td><code class="signature">frame_index</code></td><td><code class="signature">uint64_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">in_play_mode</code></td><td><code class="signature">uint8_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">input</code></td><td><code class="signature"><a href="conjure-input-block.html">conjure_input_block</a></code></td><td>—</td><td></td></tr>
-<tr><td>public</td><td><code class="signature">padding</code></td><td><code class="signature">uint8_t[<span class="na">51</span>]</code></td><td>—</td><td></td></tr>
+<tr><td>public</td><td><code class="signature">padding</code></td><td><code class="signature">uint8_t[<span class="na">44</span>]</code></td><td>—</td><td></td></tr>
+<tr><td>public</td><td><code class="signature">reserved</code></td><td><code class="signature">uint8_t[<span class="na">2</span>]</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">screen_<wbr>height</code></td><td><code class="signature">uint32_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">screen_width</code></td><td><code class="signature">uint32_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">time_scale</code></td><td><code class="signature"><span class="k">float</span></code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">time_seconds</code></td><td><code class="signature"><span class="k">double</span></code></td><td>—</td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ui_capture</code></td><td><code class="signature">uint8_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">ui_scale</code></td><td><code class="signature"><span class="k">float</span></code></td><td>—</td><td></td></tr>
+<tr><td>public</td><td><code class="signature">unscaled_<wbr>delta_<wbr>time</code></td><td><code class="signature"><span class="k">float</span></code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">unscaled_<wbr>time_<wbr>seconds</code></td><td><code class="signature"><span class="k">double</span></code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">window_state</code></td><td><code class="signature">uint8_t</code></td><td>—</td><td></td></tr>
 </tbody>

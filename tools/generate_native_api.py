@@ -427,7 +427,7 @@ def generate_hash_header(entries: list[entry], records: list[record], core_count
     lines.extend(typed_macro_lines(entries))
     lines.append("    /* end of table */")
     lines.append("")
-    lines.append("// The same for the entries after the bindings marker only (the thirteen bindings groups, R26/R64).")
+    lines.append("// The same for the entries after the bindings marker only (the fourteen bindings groups, R26/R64).")
     lines.append("#define CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X) \\")
     lines.extend(typed_macro_lines(entries[core_count:]))
     lines.append("    /* end of table */")
@@ -550,6 +550,13 @@ def generate_cs(entries: list[entry], core_count: int, hash_value: int, version:
     lines.append("public enum NativeFunction")
     lines.append("{")
     for item in entries:
+        # Every member is documented, so the C# reference (Diagnostics.CallCount takes one) names each entry and
+        # the list of undocumented SDK members never grows when the table does. In words, not the C entry name:
+        # the reference is for game makers.
+        words = item.name.replace("_", " ")
+        lines.append("    /// <summary>")
+        lines.append(f"    /// The {words} function of the {item.group} group.")
+        lines.append("    /// </summary>")
         lines.append(f"    {pascal(item.c_name)} = {item.index},")
     lines.append("}")
     lines.append("")

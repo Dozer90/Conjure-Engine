@@ -217,3 +217,7 @@ CONJURE_NATIVE_FN(render,    resolve_settings,     int32_t,
 CONJURE_NATIVE_FN(rendering, get_anti_aliasing,    int32_t,   (conjure_anti_aliasing *out))
 CONJURE_NATIVE_FN(rendering, set_anti_aliasing,    int32_t,   (const conjure_anti_aliasing *value))
 CONJURE_NATIVE_FN(rendering, supported_msaa_sample_counts, uint32_t, (void))
+// time_*  (version 5; 19_ui_system.md 4.6): set_scale requests the time scale of the frames from the next one on (the
+// running frame keeps its scale; the configured scale stays for the editor's next Play). A negative or non-finite
+// scale is refused with INVALID_ARGUMENT.
+CONJURE_NATIVE_FN(time,      set_scale,            int32_t,   (float scale))
