@@ -4,7 +4,8 @@
 # step_until (test_engine_test_support.cpp). Everything is headless: the null
 # window, the null device (when rendering is enabled at all), the null audio backend, memory or temp-directory
 # file systems. The renderer-backed cases read the shader index conjure_shaders built (CONJURE_TEST_SHADER_DIR)
-# and the scripting cases run on the null script host.
+# and the scripting cases run on the null script host. Besides the test executable this builds
+# conjure_export_tool_stub, the stand-in tool of the export cases (export_tool_stub.cpp).
 
 if(NOT TARGET conjure::engine)
     return()
@@ -119,6 +120,20 @@ add_dependencies(conjure_engine_tests conjure_process_child)
 target_compile_definitions(conjure_engine_tests PRIVATE
     CONJURE_ENGINE_TEST_GLOBAL_JSON_SDK="${engineTestDotnetSdk}"
     CONJURE_ENGINE_TEST_PROCESS_CHILD="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_process_child>>"
+)
+
+# test_export.cpp names conjure_export_tool_stub (export_tool_stub.cpp, no engine dependency) as the cmake of export
+# step 1 (code sweep F081): it records each command line it is given in the project root and succeeds or fails as
+# the case asks, which a .replay copy of conjure_process_child cannot do (it replaces the arguments); the case of a
+# cmake that hangs uses such a copy's sleep mode.
+conjure_add_executable(conjure_export_tool_stub
+    SOURCES
+        export_tool_stub.cpp
+    FOLDER "Tests"
+)
+add_dependencies(conjure_engine_tests conjure_export_tool_stub)
+target_compile_definitions(conjure_engine_tests PRIVATE
+    CONJURE_EXPORT_TOOL_STUB_PATH="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_export_tool_stub>>"
 )
 
 # The [dotnet][slow] export cases of test_export.cpp run export step 3 with the real dotnet over copies of the engine's

@@ -44,7 +44,8 @@
 // then the exported folder booted headless as a cooked project. Step 5 runs over a stand-in distribution folder
 // of fake files, the Visual C++ runtime DLLs of a Windows Distribution build (code sweep F790), the debug runtime
 // that must stay behind, and the licence notices a build writes next to the runtime (06 D15, code sweep F200)
-// among them.
+// among them. Step 1 runs conjure_export_tool_stub (export_tool_stub.cpp) as its cmake, which records the command
+// line it was given.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -103,6 +104,53 @@ namespace {
         settings.publishManaged = false;
         settings.copyRuntime = true;
         settings.copyShaders = copyShaders;
+        core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+        return ran;
+    }
+
+    // The files conjure_export_tool_stub (export_tool_stub.cpp) keeps in its working directory, the project root
+    // for export step 1: the command lines it was given, one per line, and the behaviour a case asks of it.
+    constexpr std::string_view STUB_CALLS_FILE = "export_stub_calls.txt";
+    constexpr std::string_view STUB_MODE_FILE = "export_stub_mode.txt";
+    // The module.json of a native game module, whose binary step 1 builds.
+    constexpr std::string_view NATIVE_MODULE_MANIFEST =
+      R"({"schema": 1, "name": "native_game", "version": "1.0.0", "engine": "*", "binary": "native_game"})";
+
+    /// <summary>
+    /// Exports 'loaded' into 'outputDir' with step 1 running 'cmake' and no managed code or runtime. Once the
+    /// application is up it writes the project's module.json declaring a binary and, when 'mode' is not empty, the
+    /// stub's mode file: project::module_manifests registers a root module.json as a required module, which a binary
+    /// that does not exist fails at boot, while step 1 reads the file from disk again.
+    /// </summary>
+    [[nodiscard]] core::result<export_report> export_native(
+      const project &loaded,
+      const std::filesystem::path &outputDir,
+      const std::string &cmake,
+      f64 timeoutSeconds,
+      std::string_view mode
+    ) {
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const std::filesystem::path root = loaded.root_directory();
+        {
+            std::ofstream manifest(root / "module.json", std::ios::binary | std::ios::trunc);
+            REQUIRE(manifest.is_open());
+            manifest << NATIVE_MODULE_MANIFEST;
+        }
+        if (!mode.empty()) {
+            std::ofstream modeFile(root / STUB_MODE_FILE, std::ios::binary | std::ios::trunc);
+            REQUIRE(modeFile.is_open());
+            modeFile << mode << '\n';
+        }
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.buildNativeModule = true;
+        settings.cmakeExecutable = cmake;
+        settings.processTimeoutSeconds = timeoutSeconds;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
         core::result<export_report> ran = pipeline.run(settings);
         app.shutdown();
         return ran;
@@ -1084,6 +1132,102 @@ TEST_SUITE("engine/export") {
         CHECK(count_warnings(ran.value(), "managed") == 0);
         CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
         CHECK_FALSE(std::filesystem::exists(outputDir / "managed"));
+    }
+
+    TEST_CASE("export_pipeline - a native module is built through the cmake tool and a failing, hanging or missing "
+      "tool is EXPORT_FAILED") {
+        // Code sweep F081: step 1 runs `<cmake> --build --preset <extensions.build> --config Distribution` in the
+        // project root when module.json declares a binary. The stub records the command line there; a tool that
+        // exits with an error, outlives the process timeout or cannot be started ends the export naming the step,
+        // before step 2 writes anything.
+        log_capture logs = {};
+        temp_directory directory("engine_export_native_module");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "native", {}, R"("extensions": {"build": "dist"})");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        std::string cmake = CONJURE_EXPORT_TOOL_STUB_PATH;
+        f64 timeoutSeconds = 60.0;
+        std::string mode = {};
+        std::vector<std::string_view> expected = {};
+        // The stub records its command line; the hanging stand-in records none, and a missing tool cannot.
+        bool toolRuns = true;
+        bool toolMissing = false;
+        SUBCASE("the tool succeeds") {}
+        SUBCASE("the tool exits with 3") {
+            mode = "exit 3";
+            expected = {"exited with 3", "stub failed"};
+        }
+        SUBCASE("the tool outlives the process timeout") {
+            // conjure_process_child's sleep mode, which records no command line, stands in for a hanging cmake.
+            const core::result<std::filesystem::path> hanging = replaying_copy(
+              directory,
+              std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+              "hanging_cmake",
+              "sleep 30000\n"
+            );
+            CONJURE_REQUIRE_OK(hanging);
+            cmake = utf8(hanging.value());
+            timeoutSeconds = 0.5;
+            expected = {"timed out"};
+            toolRuns = false;
+        }
+        SUBCASE("the tool does not exist") {
+            cmake = "no_such_tool_xyz";
+            expected = {"could not be started"};
+            toolRuns = false;
+            toolMissing = true;
+        }
+        CAPTURE(mode);
+        CAPTURE(cmake);
+
+        const core::result<export_report> ran = export_native(loaded, outputDir, cmake, timeoutSeconds, mode);
+
+        const std::filesystem::path calls = projectDir / STUB_CALLS_FILE;
+        if (toolRuns) {
+            REQUIRE(std::filesystem::is_regular_file(calls));
+            CHECK(file_text(calls) == "--build --preset dist --config Distribution\n");
+        } else if (toolMissing) {
+            CHECK_FALSE(std::filesystem::exists(calls));
+        }
+        if (expected.empty()) {
+            CONJURE_REQUIRE_OK(ran);
+            CHECK(ran.value().nativeModuleBuilt);
+            CHECK(count_warnings(ran.value(), "extensions.build") == 0);
+            CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
+            return;
+        }
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("build_game_module") != std::string::npos);
+        for (const std::string_view text : expected) {
+            CHECK(message.find(text) != std::string::npos);
+        }
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - a native module without an extensions.build preset is not built and named in a "
+      "warning") {
+        // Step 1 needs the preset project.json names under extensions.build; without one it runs no tool and the
+        // export goes on with a warning.
+        log_capture logs = {};
+        temp_directory directory("engine_export_native_no_preset");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "native_no_preset");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+
+        const core::result<export_report> ran =
+          export_native(loaded, outputDir, CONJURE_EXPORT_TOOL_STUB_PATH, 60.0, {});
+
+        CONJURE_REQUIRE_OK(ran);
+        CHECK_FALSE(ran.value().nativeModuleBuilt);
+        CHECK(count_warnings(ran.value(), "no extensions.build preset") == 1);
+        CHECK_FALSE(std::filesystem::exists(projectDir / STUB_CALLS_FILE));
+        CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
     }
 
     TEST_CASE("export_pipeline - copy_runtime ships the shader indexes and blobs, not depfiles or editor fonts") {
