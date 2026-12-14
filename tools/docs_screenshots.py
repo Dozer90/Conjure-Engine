@@ -36,8 +36,13 @@ the editor's protocol requests, with shots among them. A shot captures the windo
 after "waitFrames" frames (default DEFAULT_WAIT_FRAMES). "crop" keeps one rectangle of it, [x, y, width, height] in
 window pixels: the editor cannot say where a panel is, so the rectangle is measured on a whole-window picture. "ignore"
 lists rectangles, in window pixels too, whose pixels may change from run to run (the console's times). In any text,
-${work} is the run root (for project.create). view.screenshot and editor.quit are refused in a command file: the
-pictures and the session are the tool's. "vars", optional too, names values that requests use as ${name}, so a page
+${work} is the run root, where a page's project.create makes its project. The tool then opens that project as a game
+maker opens a project they made: it trusts it for this editor's session alone (project.trust, remember false: nothing
+is kept on the machine) and sends project.open, which restarts the editor's engine in a new window. Once the new
+engine answers with the project open, the tool follows the new window of the same editor process: placed, parked on
+and let settle as at the start. The run stops if the old window stays or a second one shows. view.screenshot,
+editor.quit, project.trust and project.open are refused in a command file: the pictures, the session and opening the
+project are the tool's. "vars", optional too, names values that requests use as ${name}, so a page
 says what it shows once: a text that is only "${heroRow}" becomes the value itself, of whatever type, and inside a
 longer text the value must be text or a number. Values are used as written, and "work" is not a variable's name.
 
@@ -178,7 +183,16 @@ DOWNLOADED_ROOT_VARIABLE = "CONJURE_TEST_DOWNLOADED_ASSET_ROOT"
 # The game assembly a build makes for a sample, beside its editor (<bin>/samples/<sample>/managed), and the files
 # conjure::testing::stage_sample_project copies of it into a copy's managed folder.
 GAME_ASSEMBLY_FILES = ("Game.dll", "Game.pdb", "Game.deps.json")
-REFUSED_COMMANDS = ("view.screenshot", "editor.quit")
+# The requests a command file may not send, with what to write instead.
+REFUSED_COMMANDS = {
+    "view.screenshot": 'write a shot ({"shot": "<id>"}) instead',
+    "editor.quit": 'write a shot ({"shot": "<id>"}) instead',
+    "project.trust": "the tool trusts the project project.create makes, for the editor's session alone",
+    "project.open": "the tool opens the project project.create makes, and follows the editor's new window",
+}
+# After project.create the tool asks project.info this many frames apart until the restarted engine names the project
+# open, for at most EDITOR_START_SECONDS.
+OPEN_POLL_FRAMES = 5
 INPUT_KINDS = ("click", "move", "drag", "text", "key")
 POINTER_KINDS = ("click", "move", "drag")
 # A drag moves the pointer in this many even steps, a frame apart, so the editor sees it travel (a docked panel's
@@ -363,7 +377,7 @@ def load_command_file(path: pathlib.Path, root: pathlib.Path = ROOT) -> tuple[Co
             problems.append(f"{where} has no \"cmd\" (and is no shot or input)")
             continue
         if command in REFUSED_COMMANDS:
-            problems.append(f"{where}: {command} is refused here; write a shot ({{\"shot\": \"<id>\"}}) instead")
+            problems.append(f"{where}: {command} is refused here; {REFUSED_COMMANDS[command]}")
             continue
         requests.append(entry)
     if problems:
@@ -899,6 +913,7 @@ class EditorSession:
     editor's log, goes to editor.log in the run's folder."""
 
     def __init__(self, arguments: list[str], run: pathlib.Path):
+        self.folder = run  # the editor's working folder, against which it reads a relative path
         self.log_path = run / "editor.log"
         self.log = self.log_path.open("w", encoding="utf-8")
         # No console window on Windows: the requests and answers go through pipes, and a console window of the
@@ -1048,6 +1063,19 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
             if not answer["ok"]:
                 problem = f"request {step['id']} ({step['cmd']}) failed: {failure(answer)}"
                 break
+            if step["cmd"] == "project.create":
+                problem = open_created(session, (step.get("args") or {}).get("path"), capture.check) or None
+                if problem is not None:
+                    break
+                # The engine restarted in a new window of the same process: the old window's pointer goes, and the
+                # new window is found, placed and parked on as at the start; exposure settles again before a shot.
+                pointer.leave()
+                window = capture.reattach(session.process.pid, window, WINDOW_SIZE, EDITOR_START_SECONDS)
+                pointer = capture.pointer(window)
+                pointer.park()
+                session.wait_frames(SETTLE_FRAMES)
+                settled = False
+                last_input = None
     except docs_window.Interrupted:
         raise
     except (SessionError, docs_window.CaptureError, ValueError) as error:
@@ -1064,6 +1092,37 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
     if problem is None:
         return [], notes
     return [problem + (session.log_tail() if with_log else "")], notes
+
+
+def open_created(session: EditorSession, path, check) -> str:
+    """Opens the project a page's project.create made at 'path', as a game maker opens a project they made: trusted
+    for this editor's session alone, then project.open, which restarts the editor's engine at the next frame boundary
+    (an open that fails there falls back, so project.open's answer alone proves nothing). Returns once the restarted
+    engine answers that the project is open (project.info names it): the problem, or "" when it opened. 'check' (the
+    run's input watch) is called before every look."""
+    trust = session.request({"id": "docs-screenshots:trust", "cmd": "project.trust",
+                             "args": {"path": path, "remember": False}})
+    if not trust["ok"]:
+        return f"project.trust of the created project failed: {failure(trust)}"
+    state = (trust.get("result") or {}).get("state")
+    if state != "session":
+        return f"project.trust answered state {state!r}, not 'session': the run trusts its project for the editor's " \
+               "session alone"
+    opened = session.request({"id": "docs-screenshots:open", "cmd": "project.open", "args": {"path": path}})
+    if not opened["ok"]:
+        return f"project.open of the created project failed: {failure(opened)}"
+    deadline = time.monotonic() + EDITOR_START_SECONDS
+    while True:
+        check()
+        info = session.request({"id": "docs-screenshots:info", "cmd": "project.info", "args": {}})
+        named = (info.get("result") or {}).get("path") if info["ok"] else None
+        if isinstance(named, str) and pathlib.Path(named).resolve() == (session.folder / path).resolve():
+            return ""
+        if time.monotonic() >= deadline:
+            seen = f"it has {named} open" if info["ok"] else failure(info)
+            return f"the editor did not open the created project {path} within {EDITOR_START_SECONDS} seconds " \
+                   f"(project.info: {seen})"
+        session.wait_frames(OPEN_POLL_FRAMES)
 
 
 def settle(window: int, capture, session: EditorSession) -> list[str]:

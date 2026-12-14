@@ -243,14 +243,22 @@ class WindowsCapture:
         within 'timeout' seconds, cannot be given that size, or is not at UNSCALED_DPI once on the primary monitor
         (the editor scales to the monitor it is on, so only the placed window's DPI counts)."""
         api = win32()
-        window = find_window(api, process_id, timeout, self.check)
-        place(api, window, size)
-        dpi = api.user32.GetDpiForWindow(window)
-        if dpi != UNSCALED_DPI:
-            raise CaptureError(
-                f"the editor's window is at {dpi * 100 // UNSCALED_DPI} % display scale; set the primary monitor's "
-                "scale to 100 % (Settings > System > Display > Scale) before taking pictures")
-        return window
+        return placed(api, find_window(api, process_id, timeout, self.check), size)
+
+    def reattach(self, process_id: int, old: int, size: tuple[int, int], timeout: float) -> int:
+        """The window of the process once project.open restarted the editor's engine, which closes the engine's
+        window and opens another in the same process: placed as attach places it. CaptureError when the window 'old'
+        is still there, the process shows more than one window (the run follows one), or none within 'timeout'
+        seconds; only the process the run started counts, so a window of any other process is never taken."""
+        api = win32()
+        if api.user32.IsWindow(old):
+            raise CaptureError("the editor's window from before project.open is still there: the run follows one "
+                               "window, so it stopped")
+        windows = find_windows(api, process_id, timeout, self.check)
+        if len(windows) > 1:
+            raise CaptureError(f"the editor shows {len(windows)} windows after project.open: the run follows one, so "
+                               "it stopped")
+        return placed(api, windows[0], size)
 
     def capture(self, window: int, cursor: bool = False) -> Picture:
         """The window's client area as it is now, with the pointer drawn where it is when 'cursor' is set; the window
@@ -960,6 +968,7 @@ def win32():
     declare(user32.EnumWindows, [api.WNDENUMPROC, wintypes.LPARAM], BOOL)
     declare(user32.GetWindowThreadProcessId, [HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD)
     declare(user32.IsWindowVisible, [HWND], BOOL)
+    declare(user32.IsWindow, [HWND], BOOL)
     declare(user32.GetWindow, [HWND, UINT], HWND)
     declare(user32.GetDpiForWindow, [HWND], UINT)
     declare(user32.IsIconic, [HWND], BOOL)
@@ -1060,8 +1069,14 @@ def kept_awake():
 
 
 def find_window(api, process_id: int, timeout: float, check=lambda: None) -> int:
-    """The visible top-level window, owned by no other window, of the process; waits up to 'timeout' seconds, calling
-    'check' (which may raise Interrupted) before every look."""
+    """The visible top-level window, owned by no other window, of the process (the first, should it show more); waits
+    as find_windows does."""
+    return find_windows(api, process_id, timeout, check)[0]
+
+
+def find_windows(api, process_id: int, timeout: float, check=lambda: None) -> list[int]:
+    """The visible top-level windows, owned by no other window, of the process, once it shows one; waits up to
+    'timeout' seconds, calling 'check' (which may raise Interrupted) before every look."""
     GW_OWNER = 4
     deadline = time.monotonic() + timeout
     while True:
@@ -1078,10 +1093,22 @@ def find_window(api, process_id: int, timeout: float, check=lambda: None) -> int
 
         api.user32.EnumWindows(api.WNDENUMPROC(visit), 0)
         if found:
-            return found[0]
+            return found
         if time.monotonic() >= deadline:
             raise CaptureError(f"conjure_editor (process {process_id}) showed no window within {timeout:.0f} seconds")
         time.sleep(WINDOW_SEARCH_INTERVAL_SECONDS)
+
+
+def placed(api, window: int, size: tuple[int, int]) -> int:
+    """'window', placed with a client area of 'size' (place); CaptureError when it is not at UNSCALED_DPI once on the
+    primary monitor (the editor scales to the monitor it is on, so only the placed window's DPI counts)."""
+    place(api, window, size)
+    dpi = api.user32.GetDpiForWindow(window)
+    if dpi != UNSCALED_DPI:
+        raise CaptureError(
+            f"the editor's window is at {dpi * 100 // UNSCALED_DPI} % display scale; set the primary monitor's "
+            "scale to 100 % (Settings > System > Display > Scale) before taking pictures")
+    return window
 
 
 def rect_of(api, function, window: int) -> Rect:

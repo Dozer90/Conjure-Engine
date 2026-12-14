@@ -1235,6 +1235,52 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(capture.attach(1234, (100, 50), 30), 7)
         find_window.assert_called_once_with(api, 1234, 30, capture.check)
 
+    def test_attach_places_the_window_at_full_scale_or_stops(self) -> None:
+        api = desktop_api()
+        capture = self.capture(api)
+        for dpi, problem in ((docs_window.UNSCALED_DPI, ""), (144, "the editor's window is at 150 % display scale")):
+            with self.subTest(dpi=dpi), unittest.mock.patch.object(docs_window, "win32", return_value=api), \
+                    unittest.mock.patch.object(docs_window, "find_window", return_value=7), \
+                    unittest.mock.patch.object(docs_window, "place") as place:
+                api.user32.GetDpiForWindow = lambda window: dpi
+                if problem:
+                    with self.assertRaisesRegex(docs_window.CaptureError, problem):
+                        capture.attach(1234, (100, 50), 30)
+                else:
+                    self.assertEqual(capture.attach(1234, (100, 50), 30), 7)
+                place.assert_called_once_with(api, 7, (100, 50))
+
+    def reattach(self, old_there: bool, windows: list[int]):
+        """reattach from window 3 with the search finding 'windows'; the result or the CaptureError, the search's
+        calls and the placings."""
+        api = desktop_api()
+        capture = self.capture(api)
+        api.user32.IsWindow = lambda window: int(old_there and window == 3)
+        with unittest.mock.patch.object(docs_window, "win32", return_value=api), \
+                unittest.mock.patch.object(docs_window, "find_windows", return_value=windows) as search, \
+                unittest.mock.patch.object(docs_window, "placed", side_effect=lambda api, window, size: window) as put:
+            try:
+                outcome = capture.reattach(1234, 3, (100, 50), 30)
+            except docs_window.CaptureError as error:
+                outcome = error
+        return outcome, search.call_args_list, put.call_args_list, (api, capture)
+
+    def test_reattach_follows_the_one_new_window_of_the_editor_s_process(self) -> None:
+        outcome, searches, placings, (api, capture) = self.reattach(False, [9])
+        self.assertEqual(outcome, 9)
+        self.assertEqual(searches, [unittest.mock.call(api, 1234, 30, capture.check)])  # its process, watched
+        self.assertEqual(placings, [unittest.mock.call(api, 9, (100, 50))])
+
+    def test_reattach_stops_while_the_old_window_stays_or_two_windows_show(self) -> None:
+        for old_there, windows, problem, searched in (
+                (True, [9], "the editor's window from before project.open is still there", False),
+                (False, [9, 10], "the editor shows 2 windows after project.open: the run follows one", True)):
+            with self.subTest(problem):
+                outcome, searches, placings, _ = self.reattach(old_there, windows)
+                self.assertIsInstance(outcome, docs_window.CaptureError)
+                self.assertIn(problem, str(outcome))
+                self.assertEqual((bool(searches), placings), (searched, []))
+
     def test_a_button_someone_holds_stops_the_run_before_it_starts_and_unwatched(self) -> None:
         api = desktop_api()
         api.user32.down = {0x01}
@@ -1448,6 +1494,31 @@ class WindowSearchTests(unittest.TestCase):
                 self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse"):
             docs_window.find_window(api, 5, 30, check)
         self.assertEqual(len(looks), 2)
+
+
+class WindowListTests(unittest.TestCase):
+    def test_only_the_process_s_visible_windows_owned_by_none_are_found(self) -> None:
+        # window: (process, visible, owner)
+        windows = {1: (5, True, 0), 2: (6, True, 0), 3: (5, False, 0), 4: (5, True, 1), 5: (5, True, 0)}
+
+        def thread_process(window, owner) -> int:
+            owner.value = windows[window][0]
+            return 1
+
+        user32 = types.SimpleNamespace(
+            EnumWindows=lambda procedure, _: all(procedure(window, 0) for window in windows),
+            GetWindowThreadProcessId=thread_process, IsWindowVisible=lambda window: windows[window][1],
+            GetWindow=lambda window, kind: windows[window][2] if kind == 4 else 0)
+        api = types.SimpleNamespace(user32=user32, WNDENUMPROC=lambda function: function,
+                                    wintypes=types.SimpleNamespace(DWORD=Dword),
+                                    ctypes=types.SimpleNamespace(byref=lambda value: value))
+        self.assertEqual(docs_window.find_windows(api, 5, 30), [1, 5])
+        self.assertEqual(docs_window.find_window(api, 5, 30), 1)
+        self.assertEqual(docs_window.find_windows(api, 6, 30), [2])
+        with unittest.mock.patch.object(docs_window, "WINDOW_SEARCH_INTERVAL_SECONDS", 0.001), \
+                self.assertRaisesRegex(docs_window.CaptureError, r"conjure_editor \(process 7\) showed no window "
+                                       "within 0 seconds"):
+            docs_window.find_windows(api, 7, 0.01)
 
 
 class AwakeKernel32:

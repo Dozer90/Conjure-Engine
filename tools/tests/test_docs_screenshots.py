@@ -40,6 +40,11 @@ FAKE_EDITOR = textwrap.dedent("""\
     record = os.environ.get("FAKE_EDITOR_RECORD")
     failing = os.environ.get("FAKE_EDITOR_FAIL", "")
     quitting = os.environ.get("FAKE_EDITOR_QUIT", "")
+    # project.open: the project the restart ends with (FAKE_EDITOR_OPENS, "none" when the open falls back), once
+    # project.info was asked FAKE_EDITOR_OPEN_LOOKS times; relative paths are read against the editor's folder.
+    opens = os.environ.get("FAKE_EDITOR_OPENS")
+    looks = int(os.environ.get("FAKE_EDITOR_OPEN_LOOKS", "0"))
+    opened = None
     received = []
     # What the run root held when the editor started (the editor runs in the root's TOOL_FOLDER).
     root = sorted(os.listdir(pathlib.Path.cwd().parent))
@@ -61,7 +66,22 @@ FAKE_EDITOR = textwrap.dedent("""\
             print(json.dumps({"id": request["id"], "ok": False,
                               "error": {"code": "INVALID_ARGS", "message": "args.x: bad", "details": {}}}), flush=True)
             continue
-        print(json.dumps({"id": request["id"], "ok": True, "result": {}}), flush=True)
+        result = {}
+        if request["cmd"] == "project.trust":
+            result = {"path": request["args"]["path"], "trusted": True,
+                      "state": os.environ.get("FAKE_EDITOR_TRUST_STATE", "session")}
+        elif request["cmd"] == "project.open":
+            wanted = request["args"]["path"] if opens is None else opens
+            opened = str(pathlib.Path(wanted).resolve()).replace(os.sep, "/") if wanted != "none" else ""
+        elif request["cmd"] == "project.info":
+            if looks > 0 or not opened:
+                looks -= 1
+                print(json.dumps({"id": request["id"], "ok": False,
+                                  "error": {"code": "PROJECT_NOT_OPEN", "message": "no project is open",
+                                            "details": {}}}), flush=True)
+                continue
+            result = {"name": "My Game", "path": opened}
+        print(json.dumps({"id": request["id"], "ok": True, "result": result}), flush=True)
         if request["cmd"] == "editor.quit":
             break
     """)
@@ -173,6 +193,12 @@ class FakeCapture:
         self.left = 0
         self.foreign = False  # someone used the mouse or keyboard, as the input watch would see
         self.checks = 0
+        self.reattached = []  # (process, old window, size) of each reattach
+        self.reattach_fail = ""
+        self.windows = []  # the window of each capture
+        self.pointers = []  # the window of each pointer made
+        self.parked_on = []  # the window of each park
+        self.moved_on = []  # the window of each move
 
     def check(self) -> None:
         self.checks += 1
@@ -183,10 +209,18 @@ class FakeCapture:
         if self.fail:
             raise docs_window.CaptureError(self.fail)
         self.attached = size
+        self.process = process_id
         return "window"
 
+    def reattach(self, process_id: int, old: str, size: tuple[int, int], timeout: float) -> str:
+        if self.reattach_fail:
+            raise docs_window.CaptureError(self.reattach_fail)
+        self.reattached.append((process_id, old, size))
+        return f"window-{len(self.reattached) + 1}"
+
     def pointer(self, window: str) -> FakePointer:
-        return FakePointer(self)
+        self.pointers.append(window)
+        return FakePointer(self, window)
 
     def type(self, window: str, text: str) -> None:
         self.posted.append(("type", text))
@@ -196,6 +230,7 @@ class FakeCapture:
 
     def capture(self, window: str, cursor: bool = False) -> docs_window.Picture:
         self.cursors.append(cursor)
+        self.windows.append(window)
         body = self.levels.pop(0) if self.levels else self.body
         width, height = shots.WINDOW_SIZE
         bar = height - shots.STATUS_BAR_HEIGHT
@@ -218,11 +253,13 @@ def write_bytes(path: pathlib.Path, data: bytes) -> None:
 class FakePointer:
     """Records the pointer's moves, presses and releases in its capture's 'posted'; with 'interrupt_at', its n-th move
     or press stops the run as docs_window.Pointer's guards would, and with 'check_interrupt_at' its n-th check does.
-    let_go records the release of what it held; park and leave are counted in the capture, park only before any
-    input."""
+    let_go records the release of what it held; park and leave are counted in the capture, park only before the
+    pointer's first input."""
 
-    def __init__(self, capture: FakeCapture):
+    def __init__(self, capture: FakeCapture, window: str = "window"):
         self.capture = capture
+        self.window = window
+        self.first = len(capture.posted)  # the inputs posted before this pointer
         self.calls = 0
         self.checks = 0
         self.held = []
@@ -240,6 +277,7 @@ class FakePointer:
     def move(self, x: int, y: int) -> None:
         self.step()
         self.capture.posted.append(("move", x, y))
+        self.capture.moved_on.append(self.window)
 
     def press(self, button: str) -> None:
         self.step()
@@ -255,8 +293,9 @@ class FakePointer:
             self.capture.posted.append(("let go", self.held.pop()))
 
     def park(self) -> None:
-        assert not self.capture.posted, "the pointer is parked before the page's first input"
+        assert len(self.capture.posted) == self.first, "the pointer is parked before its first input"
         self.capture.parked += 1
+        self.capture.parked_on.append(self.window)
 
     def leave(self) -> None:
         self.capture.left += 1
@@ -430,6 +469,18 @@ class CommandFileTests(TestCase):
                                                   shots.Input("key", "enter", "left", 1)])
         self.assertEqual(commands.shots, [shots.Shot("main-window", None, (), shots.DEFAULT_WAIT_FRAMES),
                                           shots.Shot("inspector", tuple(INSPECTOR_CROP), (tuple(CONSOLE_TIMES),), 3)])
+
+    def test_trusting_and_opening_a_project_are_the_tool_s(self) -> None:
+        commands, problems = self.load({"requests": [
+            {"cmd": "project.trust", "args": {"path": "${work}", "remember": True}},
+            {"cmd": "project.open", "args": {"path": "${work}"}},
+        ]})
+        self.assertIsNone(commands)
+        self.assertEqual(problems, [
+            f"{shots.COMMAND_FILE_NAME}: request 1: project.trust is refused here; the tool trusts the project "
+            "project.create makes, for the editor's session alone",
+            f"{shots.COMMAND_FILE_NAME}: request 2: project.open is refused here; the tool opens the project "
+            "project.create makes, and follows the editor's new window"])
 
     def test_a_project_must_be_a_project_folder_of_the_repository(self) -> None:
         write_json(self.tree.root / "samples" / "demo" / "project.json", {"name": "demo"})
@@ -1007,6 +1058,108 @@ class RunTests(TestCase):
                 summary, problems, _ = self.run_commands(requests, capture)
                 self.assertEqual(problems, [])
                 self.assertEqual(capture.cursors, [False, False] + expected)  # the exposure settle's captures first
+
+    def created(self, capture: FakeCapture, before: list | None = None, path: str = "${work}", **environment: str):
+        """Takes the page whose project.create comes after 'before', then a click and the two shots."""
+        requests = (before or []) + [{"id": "make", "cmd": "project.create", "args": {"path": path, "name": "My Game"}},
+                                     {"click": [5, 5]}, {"shot": "main-window"}, {"shot": "inspector",
+                                                                                  "crop": INSPECTOR_CROP}]
+        self.source = self.tree.page("tour", commands={"requests": requests})
+        return self.run_page(capture, **environment)
+
+    def sent(self) -> list:
+        return [(request["cmd"], request["args"]) for request in self.tree.recorded()["requests"]]
+
+    def test_a_created_project_is_trusted_for_the_session_opened_and_its_new_window_followed(self) -> None:
+        capture = FakeCapture()
+        summary, problems, _ = self.created(capture, before=[{"move": [7, 7]}], FAKE_EDITOR_OPEN_LOOKS="2")
+        self.assertEqual(problems, [])
+        sent = self.sent()
+        made = sent.index(("project.create", {"path": self.root.as_posix(), "name": "My Game"}))
+        poll = ("editor.wait_frames", {"frames": shots.OPEN_POLL_FRAMES})
+        info = ("project.info", {})
+        self.assertEqual(sent[made + 1:made + 9], [
+            ("project.trust", {"path": self.root.as_posix(), "remember": False}),
+            ("project.open", {"path": self.root.as_posix()}),
+            info, poll, info, poll, info,  # the engine names the project at the third look
+            ("editor.wait_frames", {"frames": shots.SETTLE_FRAMES})])
+        # The old window's pointer left; the new window was found in the same process, then placed and parked on.
+        self.assertEqual(len(capture.reattached), 1)
+        process, old, size = capture.reattached[0]
+        self.assertEqual((old, size), ("window", shots.WINDOW_SIZE))
+        self.assertEqual(process, capture.process)  # the editor process the run started, and no other
+        self.assertEqual(capture.pointers, ["window", "window-2"])
+        self.assertEqual((capture.parked, capture.left), (2, 2))  # the old pointer's leave, then the page's end
+        self.assertEqual((capture.parked_on, capture.moved_on), (["window", "window-2"], ["window", "window-2"]))
+        self.assertEqual(capture.posted, [("move", 7, 7), ("move", 5, 5), ("down", "left"), ("up", "left")])
+        # The move let the exposure settle on the old window; it settles again on the new one, which every later
+        # picture is of.
+        self.assertEqual(capture.windows, ["window"] * 2 + ["window-2"] * 4)
+
+    def test_a_relative_created_path_is_read_against_the_editor_s_folder(self) -> None:
+        capture = FakeCapture()
+        summary, problems, _ = self.created(capture, path="my-game")
+        self.assertEqual(problems, [])
+        self.assertEqual(len(capture.reattached), 1)
+
+    def test_a_trust_or_open_that_fails_stops_the_page_before_the_window_changes(self) -> None:
+        cases = (({"FAKE_EDITOR_FAIL": "project.trust"},
+                  "project.trust of the created project failed: INVALID_ARGS: args.x: bad", "project.trust"),
+                 ({"FAKE_EDITOR_TRUST_STATE": "remembered"},
+                  "project.trust answered state 'remembered', not 'session': the run trusts its project for the "
+                  "editor's session alone", "project.trust"),
+                 ({"FAKE_EDITOR_FAIL": "project.open"},
+                  "project.open of the created project failed: INVALID_ARGS: args.x: bad", "project.open"))
+        for environment, expected, last in cases:
+            with self.subTest(expected):
+                capture = FakeCapture()
+                summary, problems, _ = self.created(capture, **environment)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(expected, problems[0])
+                commands = [command for command, _ in self.sent()]
+                self.assertEqual(commands[commands.index("project.create") + 1:], [
+                    "project.trust", "project.open"][:["project.trust", "project.open"].index(last) + 1]
+                    + ["editor.quit"])
+                self.assertEqual((capture.reattached, capture.pointers, capture.posted), ([], ["window"], []))
+
+    def test_an_open_the_editor_does_not_carry_out_stops_the_page_in_time(self) -> None:
+        for environment, seen in (({"FAKE_EDITOR_OPENS": "none"}, "PROJECT_NOT_OPEN: no project is open"),
+                                  ({"FAKE_EDITOR_OPENS": "elsewhere"}, "it has ")):
+            with self.subTest(seen), unittest.mock.patch.object(shots, "EDITOR_START_SECONDS", 0.3):
+                capture = FakeCapture()
+                summary, problems, _ = self.created(capture, **environment)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(f"the editor did not open the created project {self.root.as_posix()} within 0.3 "
+                              f"seconds (project.info: {seen}", problems[0])
+                self.assertEqual(capture.reattached, [])
+                self.assertGreater(self.sent().count(("project.info", {})), 1)
+
+    def test_the_old_window_staying_or_a_second_one_stops_the_page(self) -> None:
+        capture = FakeCapture()
+        capture.reattach_fail = "the editor's window from before project.open is still there"
+        summary, problems, _ = self.created(capture)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the editor's window from before project.open is still there", problems[0])
+        self.assertEqual((capture.pointers, capture.posted, capture.left), (["window"], [], 2))
+        self.assertEqual(self.sent()[-1][0], "editor.quit")
+
+    def test_the_input_watch_is_checked_while_the_engine_restarts(self) -> None:
+        record = self.tree.record
+
+        class Restarting(FakeCapture):
+            def check(self) -> None:
+                # Someone's input once project.open went: no pointer guards the restart, the input watch does.
+                requests = json.loads(record.read_text(encoding="utf-8"))["requests"] if record.exists() else []
+                self.foreign = self.foreign or any(request["cmd"] == "project.open" for request in requests)
+                super().check()
+
+        capture = Restarting()
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse or the keyboard"):
+            self.created(capture)
+        commands = [command for command, _ in self.sent()]
+        self.assertEqual(commands[commands.index("project.create") + 1:], ["project.trust", "project.open",
+                                                                            "editor.quit"])
+        self.assertEqual(capture.reattached, [])
 
     def exposure_waits(self) -> int:
         """The exposure checks of the last run: its waits of EXPOSURE_CHECK_FRAMES frames, which no other wait of
