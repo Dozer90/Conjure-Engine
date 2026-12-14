@@ -22,7 +22,7 @@
   </PropertyGroup>
   <Target Name="ConjureCheckManagedDir" BeforeTargets="ResolveAssemblyReferences"
           Condition="'$(ConjureManagedDir)' == '' Or !Exists('$(ConjureManagedDir)/Conjure.Managed.dll')">
-    <Error Text="ConjureManagedDir must name the directory holding Conjure.Managed.dll, such as the managed folder beside conjure_editor (an installed editor's, or build/&lt;preset&gt;/bin/managed of an engine build); got '$(ConjureManagedDir)'. Pass -p:ConjureManagedDir=&lt;dir&gt;." />
+    <Error Text="ConjureManagedDir must name the directory holding Conjure.Managed.dll, such as the managed folder beside conjure_editor (an installed editor's, or build/&lt;preset&gt;/bin/managed of an engine build, bin/&lt;Config&gt;/managed on a Visual Studio one); got '$(ConjureManagedDir)'. Pass -p:ConjureManagedDir=&lt;dir&gt;." />
   </Target>
   <ItemGroup>
     <Compile Include="**/*.cs" Exclude="bin/**;obj/**" />

@@ -9,8 +9,16 @@ if(CONJURE_BUILD_TESTS)
     enable_testing()
 endif()
 
-# Next to the executables, where script_host_config::managedDirectory points by default.
-set(CONJURE_MANAGED_OUTPUT_ROOT "${PROJECT_BINARY_DIR}/bin/managed")
+# Next to the executables, where script_host_config::managedDirectory points by default (<exe>/managed). A
+# single-config generator puts the executables in bin; a multi-config one puts them in bin/<Config> (CMakeLists.txt),
+# so there the SDK follows the configuration too (code sweep F199). The value holds $<CONFIG> then: every use below is
+# a generator expression context (custom commands, add_test, compile definitions), and none may read it at configure
+# time (if(EXISTS), file()).
+if(CMAKE_CONFIGURATION_TYPES)
+    set(CONJURE_MANAGED_OUTPUT_ROOT "${PROJECT_BINARY_DIR}/bin/$<CONFIG>/managed")
+else()
+    set(CONJURE_MANAGED_OUTPUT_ROOT "${PROJECT_BINARY_DIR}/bin/managed")
+endif()
 
 set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Generated/NativeApi.g.cs
@@ -148,6 +156,23 @@ endif()
 
 if(TARGET conjure_scripting)
     add_dependencies(conjure_scripting conjure_managed_sdk)
+endif()
+
+# The SDK lies where the executables look for it (code sweep F199): the managed directory a test executable defaults to
+# (<its folder>/managed, scripting_subsystem.cpp) and the folder the SDK build of the configuration under test writes
+# are one directory, and the assemblies are in it. It runs against the executable of the tree, so a multi-config
+# generator that wrote the SDK beside bin/ instead of bin/<Config> fails here. The layout is also proved by hand once
+# in a Visual Studio tree (the windows-vs preset), which CI never configures.
+if(CONJURE_BUILD_TESTS)
+    # GENEX_EVAL: the property holds $<CONFIG> unexpanded on a multi-config generator.
+    set(managedLayoutSdkDirectory "$<GENEX_EVAL:$<TARGET_PROPERTY:conjure_managed_sdk,CONJURE_MANAGED_OUTPUT_DIR>>")
+    add_test(NAME conjure_managed_layout.beside_executables
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCONJURE_LAYOUT_EXECUTABLE_DIRECTORY=$<TARGET_FILE_DIR:conjure_scripting_tests>"
+            "-DCONJURE_LAYOUT_SDK_DIRECTORY=${managedLayoutSdkDirectory}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_managed_layout.cmake"
+    )
+    set_tests_properties(conjure_managed_layout.beside_executables PROPERTIES LABELS "managed" TIMEOUT 60)
 endif()
 
 # The export-flavoured SDK (owner decision OWN-INSTALL): Conjure.Bootstrap and Conjure.Managed published as an export

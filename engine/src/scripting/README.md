@@ -261,7 +261,8 @@ python tools/build.py --build-dir build/<dir> --target conjure_scripting_tests -
 The null-host tests always run; `null_script_host` hooks (`set_create_hook`, `set_destroy_hook`,
 `set_phase_hook`, `set_collision_hook`) stand in for script code, so re-entrancy and the query-scope
 paths of `native_api_core.cpp` are covered without .NET (`test_native_entries.cpp`). Cases tagged
-`[dotnet]` start the real runtime from `bin/managed` (built by `conjure_managed_sdk`) and are skipped
+`[dotnet]` start the real runtime from `bin/managed` (`bin/<Config>/managed` in a multi-config tree such as
+Visual Studio's, code sweep F199; built by `conjure_managed_sdk`) and are skipped
 through `precondition::DOTNET_RUNTIME` when no .NET 8+ runtime is installed. The cases that spawn
 `dotnet` themselves (the self-contained publish, the test-scripts build) live in
 `conjure_scripting_slow_tests` (`tests/scripting/slow/`, labels `scripting;dotnet;slow`, 900 s timeout),

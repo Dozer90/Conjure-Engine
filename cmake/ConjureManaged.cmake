@@ -38,10 +38,15 @@
 #     tree. The CTest entry conjure_managed_source_tree_clean.<n> (label "managed", once per csproj) fails
 #     when an obj/ or bin/ exists beside the project or one of its <ProjectReference>s.
 #
-#     On a multi-config generator the configuration follows $<CONFIG> and so does the stamp, while the
-#     OUTPUT directory is shared: building another configuration rebuilds the assemblies into it, so the
-#     last configuration built is the one the executables find (the same rule as the test discovery of
-#     the windows-vs presets, CMakePresets.json).
+#     On a multi-config generator the configuration follows $<CONFIG> and so does the stamp. The OUTPUT directory
+#     is the caller's choice: a caller that wants one folder per configuration puts $<CONFIG> in it (managed/
+#     CMakeLists.txt does for the SDK, so it lies beside the executables of bin/<Config>), and a caller that gives a
+#     fixed folder shares it: building another configuration rebuilds the assemblies into it, so the last
+#     configuration built is the one that folder holds (the rule the test discovery of the windows-vs presets
+#     states, CMakePresets.json). An OUTPUT with $<CONFIG> is a generator expression: the target property
+#     CONJURE_MANAGED_OUTPUT_DIR and CONJURE_MANAGED_<N>_OUTPUT_DIR hold it unexpanded, so read them only where
+#     generator expressions are evaluated (a custom command, add_test, a compile definition), never with if(EXISTS)
+#     or file().
 #
 #     CLEAN_OUTPUT empties OUTPUT before every build of the project (cmake -E rm -rf, as the export-flavoured SDK
 #     build does with its folder), for an OUTPUT the project alone writes: a file an earlier build left there that
