@@ -140,6 +140,48 @@ def archives_unpacked(tool) -> None:
         expect_error(tool, lambda: tool.unpack(twice, work / "out_two"), "unpacks into 2 top folders, not one")
 
 
+def path_findings_reported(tool) -> None:
+    # Every file of an unpacked package is read against the roots; one that names a root is a finding, in any
+    # batch of tools/check_distribution_paths.py runs.
+    with tempfile.TemporaryDirectory() as scratch:
+        work = pathlib.Path(scratch)
+        root = work / "checkout"
+        root.mkdir()
+        top = work / "Conjure"
+        make_package(top, True)
+        assert tool.build_path_findings(top, [root]) == []
+        files = sorted(path for path in top.rglob("*") if path.is_file())
+        assert len(files) < tool.PATH_CHECK_BATCH * 3, len(files)
+        for index in range(tool.PATH_CHECK_BATCH + 5):
+            (top / "shaders" / f"blob_{index:03}.dxil").write_bytes(b"x")
+        named = top / "shaders" / f"blob_{tool.PATH_CHECK_BATCH + 4:03}.dxil"
+        named.write_bytes(b"\0" + str(root / "engine" / "shaders" / "blit.hlsl").encode("utf-8") + b"\0")
+        findings = tool.build_path_findings(top, [root])
+        assert len(findings) == 1, findings
+        assert named.name in findings[0], findings
+        assert "checkout" in findings[0], findings
+
+
+def dependency_roots_read(tool) -> None:
+    # The dependency sources a tree takes from elsewhere are roots of the path check; relative and empty entries,
+    # and other FETCHCONTENT_ entries, are not.
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = pathlib.Path(scratch)
+        (tree / "CMakeCache.txt").write_text("\n".join([
+            "FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS:PATH=D:/deps/joltphysics-src",
+            "FETCHCONTENT_SOURCE_DIR_IMGUI:PATH=/srv/deps/imgui-src",
+            "FETCHCONTENT_SOURCE_DIR_GLFW:PATH=",
+            "FETCHCONTENT_SOURCE_DIR_YYJSON:PATH=deps/yyjson-src",
+            "FETCHCONTENT_BASE_DIR:PATH=E:/fetched",
+            "FETCHCONTENT_FULLY_DISCONNECTED:BOOL=ON",
+            "//FETCHCONTENT_SOURCE_DIR_NOTE:PATH=C:/comment",
+        ]) + "\n", encoding="utf-8")
+        roots = tool.dependency_roots(tree)
+        assert roots == [pathlib.Path("E:/fetched"), pathlib.Path("/srv/deps/imgui-src"),
+                         pathlib.Path("D:/deps/joltphysics-src")], roots
+        expect_error(tool, lambda: tool.dependency_roots(tree / "missing"), "no CMakeCache.txt")
+
+
 tool_module = load_tool()
 
 
@@ -151,6 +193,8 @@ def main() -> int:
         ("package_editor - the checksum file has CPack's format", checksum_format),
         ("package_editor - the layout check names what is missing and every debug runtime", layout_checked),
         ("package_editor - a .zip and a .tar.gz unpack into their one top folder", archives_unpacked),
+        ("package_editor - a file that names a root is found, past the first batch", path_findings_reported),
+        ("package_editor - the dependency sources outside a tree are roots of the path check", dependency_roots_read),
     ]
     failures: list[str] = []
     for title, case in cases:

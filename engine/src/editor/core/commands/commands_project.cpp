@@ -631,8 +631,10 @@ namespace conjure::editor::support {
                 settings.scriptsProject = game_scripts_project(context);
                 return core::result<void>::success();
             }
+            constexpr std::string_view UNKNOWN_SOURCE =
+              "this editor knows no Conjure.Bootstrap project (it was built without scripting, or to be installed)";
             const std::string source = bootstrap.empty()
-              ? std::string("this editor was built without scripting and knows no Conjure.Bootstrap project")
+              ? std::string(UNKNOWN_SOURCE)
               : std::format("the engine source this editor was built from has no '{}'", display_path(bootstrap));
             return not_available(std::format(
               "managed code cannot be exported: {}, and its managed directory '{}' holds no prebuilt SDK ({}, which "

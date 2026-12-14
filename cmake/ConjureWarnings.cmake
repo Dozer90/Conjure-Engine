@@ -100,3 +100,10 @@ include(ConjureDistributionPaths)
 conjure_distribution_path_options(_conjureDistributionPathOptions)
 add_compile_options(${_conjureDistributionPathOptions})
 unset(_conjureDistributionPathOptions)
+# A tree whose binaries ship (CONJURE_TRIM_BUILD_PATHS, ticket #101) and that links with /DEBUG (Debug, Development)
+# names each binary's .pdb by its file name alone: the CodeView entry of its debug directory would otherwise hold the
+# build directory. The debugger still finds the .pdb beside the binary or on its symbol path. Distribution links
+# without /DEBUG and has no such entry.
+if(MSVC AND CONJURE_TRIM_BUILD_PATHS)
+    add_link_options("$<$<LINK_LANGUAGE:C,CXX>:LINKER:/PDBALTPATH:%_PDB%>")
+endif()

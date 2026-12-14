@@ -42,7 +42,7 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.result = core::json::object({
               {"protocolVersion", PROTOCOL_VERSION},
-              {"engineVersion", engine::engine_version_string()},
+              {"engineVersion", engine::engine_release_version_string()},
               {"schemaHash", std::format("{:016x}", context.registry().schema_hash())},
               {"clientId", invocation.clientId},
               {"headless", context.is_headless()},

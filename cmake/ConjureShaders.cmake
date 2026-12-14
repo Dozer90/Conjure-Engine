@@ -16,7 +16,8 @@
 #
 #   DXIL  (CONJURE_RHI_D3D12)   dxc -T <vs|ps|cs>_6_5 -E <entry> -HV 2018 -Zpr -WX -D CONJURE_D3D12=1
 #                               -D<defines> -I <dirs> -Fo <out>.dxil, plus -Zi -Qembed_debug in Debug/Development
-#                               and -O3 in Distribution; a second dxc run with -MF <out>.d writes the depfile
+#                               and -O3 in Distribution (in every configuration of a tree with
+#                               CONJURE_TRIM_BUILD_PATHS); a second dxc run with -MF <out>.d writes the depfile
 #                               (dxc 1.8 and 1.9 treat -MF / -MD as dependency-only modes and compile nothing)
 #   SPIR-V (CONJURE_RHI_VULKAN) glslang -D -S <vert|frag|comp> -e <entry> -V --target-env vulkan1.2 --hlsl-iomap
 #                               --auto-map-locations with NVRHI's default binding shifts (t:0 s:128 b:256 u:384,
@@ -243,7 +244,16 @@ function(conjure_add_shaders)
         "$<$<NOT:$<CONFIG:Distribution>>:-Zi>"
         "$<$<NOT:$<CONFIG:Distribution>>:-Qembed_debug>"
     )
+    set(dxcSpirvConfigFlag "$<IF:$<CONFIG:Distribution>,-O3,-Zi>")
     set(glslangConfigFlags "$<$<CONFIG:Debug>:-g>")
+    # A tree whose binaries ship (CONJURE_TRIM_BUILD_PATHS, ticket #101) compiles every configuration's shaders as
+    # Distribution does: debug information names the absolute paths of the sources it was compiled from.
+    if(CONJURE_TRIM_BUILD_PATHS)
+        set(dxcConfigFlags "-O3")
+        set(dxcSpirvConfigFlag "-O3")
+        # An expression that expands to nothing, which COMMAND_EXPAND_LISTS drops like the Debug one elsewhere.
+        set(glslangConfigFlags "$<0:-g>")
+    endif()
 
     file(MAKE_DIRECTORY "${ARG_OUTPUT_DIR}")
     file(RELATIVE_PATH outputRelative "${PROJECT_BINARY_DIR}" "${ARG_OUTPUT_DIR}")
@@ -374,7 +384,7 @@ function(conjure_add_shaders)
                         -T ${dxcProfile} -E ${entryPoint} -HV 2018 -Zpr -WX
                         -D CONJURE_VULKAN=1 ${defineArguments}
                         ${includeArgumentsDxc}
-                        "$<IF:$<CONFIG:Distribution>,-O3,-Zi>"
+                        ${dxcSpirvConfigFlag}
                     )
                     set(depfileCommand "")
                     if(useDepfile)

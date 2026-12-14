@@ -56,7 +56,9 @@ namespace conjure::editor {
 
         /// <summary>
         /// The Conjure.Bootstrap project of the engine source this editor was built from: engine/src/editor/
-        /// CMakeLists.txt defines CONJURE_EDITOR_BOOTSTRAP_PROJECT in a build with scripting. Empty without it.
+        /// CMakeLists.txt defines CONJURE_EDITOR_BOOTSTRAP_PROJECT in a build with scripting, except in a tree whose
+        /// binaries ship (CONJURE_TRIM_BUILD_PATHS: the installed editor exports with its managed/ SDK). Empty
+        /// without it.
         /// </summary>
         [[nodiscard]] std::filesystem::path compiled_bootstrap_project() {
 #if defined(CONJURE_EDITOR_BOOTSTRAP_PROJECT)

@@ -262,6 +262,7 @@ function(conjure_print_configuration_summary)
     message(STATUS "  Warnings as errors .... ${CONJURE_WARNINGS_AS_ERRORS}")
     message(STATUS "  Sanitizers ............ ASan=${CONJURE_ENABLE_ASAN} UBSan=${CONJURE_ENABLE_UBSAN} TSan=${CONJURE_ENABLE_TSAN}")
     message(STATUS "  Build speed ........... PCH=${CONJURE_PRECOMPILED_HEADERS} unity=${CONJURE_UNITY_BUILD}")
+    message(STATUS "  Release ............... version ${CONJURE_RELEASE_VERSION}, trimmed paths=${CONJURE_TRIM_BUILD_PATHS}")
     message(STATUS "")
 endfunction()
 

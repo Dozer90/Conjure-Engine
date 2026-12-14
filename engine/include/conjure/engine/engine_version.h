@@ -22,6 +22,14 @@ namespace conjure::engine {
     [[nodiscard]] CONJURE_API std::string_view engine_version_string() noexcept;
 
     /// <summary>
+    /// The version a person reads: engine_version_string() with the pre-release label of a released build
+    /// ("0.1.0-preview.1"; CONJURE_VERSION_LABEL in the root CMakeLists.txt, which tools/package_editor.py sets), the
+    /// bare version otherwise. The editor's About box and start screen and the protocol's engineVersion show it;
+    /// project.json and the module manifests keep engine_version_string(), which versions compare by.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view engine_release_version_string() noexcept;
+
+    /// <summary>
     /// The engine's display name ("Conjure").
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view engine_name() noexcept;

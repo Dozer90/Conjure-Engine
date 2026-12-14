@@ -6,7 +6,8 @@
 # compiler was given, and CMake gives it absolute paths, so a binary would carry the checkout path of the machine
 # that built it. Distribution removes the roots below from those paths, so a shipped binary names
 # engine/src/core/log.cpp instead. Debug and Development keep absolute paths: log records, assert messages and
-# doctest failures stay clickable in an IDE there.
+# doctest failures stay clickable in an IDE there. CONJURE_TRIM_BUILD_PATHS (a tree whose binaries ship: the
+# downloadable editor, ticket #101) applies the options to every configuration.
 #
 #   MSVC        /d1trimfile:<root>/               undocumented, accepted by the supported cl (19.40 and later);
 #                                                 cl matches the prefix ignoring case and the kind of separator,
@@ -17,26 +18,44 @@
 #                                                 flags derive from Release (no -g, ConjureConfigs.cmake), and
 #                                                 Jolt's own -g is turned off there (third_party/CMakeLists.txt)
 #
-# The roots are the top-level source and build directories (CMAKE_SOURCE_DIR and CMAKE_BINARY_DIR: generated
-# sources, fetched dependencies under _deps) and Conjure's own (PROJECT_SOURCE_DIR and PROJECT_BINARY_DIR of the
-# list file that calls the function, Conjure's root CMakeLists.txt). The last two differ from the first two only when
-# a parent project adds Conjure with add_subdirectory(), and matter when Conjure's checkout lies outside the parent's
-# directories. A root that equals or lies inside another is dropped, so only the outer ones are mapped. On a Windows
-# host the roots are compared without regard to case. A root that contains '=' cannot be expressed in a GCC or Clang
-# prefix map, so it is left unmapped with a warning and tools/check_distribution_paths.py fails on the binaries. The
-# options apply to C, C++ and Objective-C sources only; resource and assembler compilers do not know them.
+# The roots are the top-level source and build directories (CMAKE_SOURCE_DIR and CMAKE_BINARY_DIR: generated sources,
+# fetched dependencies under _deps) and Conjure's own (PROJECT_SOURCE_DIR and PROJECT_BINARY_DIR of the list file that
+# calls the function, Conjure's root CMakeLists.txt). The last two differ from the first two only when a parent project
+# adds Conjure with add_subdirectory(), and matter when Conjure's checkout lies outside the parent's directories.
+# Dependency sources outside them are roots too: FETCHCONTENT_BASE_DIR moved out of the build directory, and each
+# FETCHCONTENT_SOURCE_DIR_<NAME> that points a dependency at sources of its own (a tree configured from sources fetched
+# before); a relative one is left out. A root that equals or lies inside another is dropped, so only the outer ones are
+# mapped. On a Windows host the roots are compared without regard to case. A root that contains '=' cannot be expressed
+# in a GCC or Clang prefix map, so it is left unmapped with a warning and tools/check_distribution_paths.py fails on the
+# binaries. The options apply to C, C++ and Objective-C sources only; resource and assembler compilers do not know them.
 
 include_guard(GLOBAL)
 
-# Sets <outVariable> to the list of compile options (generator expressions, empty outside Distribution) that remove
-# the source and build roots from the paths __FILE__ and std::source_location embed in a Distribution binary. Reads
-# CMAKE_SOURCE_DIR, CMAKE_BINARY_DIR, PROJECT_SOURCE_DIR, PROJECT_BINARY_DIR, CMAKE_CXX_COMPILER_ID,
-# CMAKE_CXX_COMPILER_FRONTEND_VARIANT and CMAKE_HOST_WIN32.
+# Sets <outVariable> to the list of compile options (generator expressions, empty outside Distribution unless
+# CONJURE_TRIM_BUILD_PATHS is ON) that remove the source and build roots from the paths __FILE__ and
+# std::source_location embed in a Distribution binary. Reads CMAKE_SOURCE_DIR, CMAKE_BINARY_DIR, PROJECT_SOURCE_DIR,
+# PROJECT_BINARY_DIR, FETCHCONTENT_BASE_DIR, every FETCHCONTENT_SOURCE_DIR_<NAME>, CMAKE_CXX_COMPILER_ID,
+# CMAKE_CXX_COMPILER_FRONTEND_VARIANT, CMAKE_HOST_WIN32 and CONJURE_TRIM_BUILD_PATHS.
 function(conjure_distribution_path_options outVariable)
     set(candidates "")
     foreach(candidate IN ITEMS "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${PROJECT_SOURCE_DIR}"
         "${PROJECT_BINARY_DIR}")
         if(NOT candidate STREQUAL "")
+            list(APPEND candidates "${candidate}")
+        endif()
+    endforeach()
+    # The dependency sources, in the order of their variables' names. FetchContent resolves a relative one against a
+    # directory this function does not know, so only absolute ones count (tested by spelling, not by the host's rule,
+    # so the probe runs alike everywhere).
+    get_cmake_property(variableNames VARIABLES)
+    get_cmake_property(cacheNames CACHE_VARIABLES)
+    list(APPEND variableNames ${cacheNames})
+    list(FILTER variableNames INCLUDE REGEX "^FETCHCONTENT_(BASE_DIR|SOURCE_DIR_.+)$")
+    list(REMOVE_DUPLICATES variableNames)
+    list(SORT variableNames)
+    foreach(name IN LISTS variableNames)
+        set(candidate "${${name}}")
+        if(candidate MATCHES "^(/|[A-Za-z]:/)")
             list(APPEND candidates "${candidate}")
         endif()
     endforeach()
@@ -85,6 +104,12 @@ function(conjure_distribution_path_options outVariable)
         set(clangCl ON)
     endif()
 
+    # The configurations the options apply to: Distribution, or every one in a tree whose binaries ship.
+    set(configurations "$<CONFIG:Distribution>")
+    if(CONJURE_TRIM_BUILD_PATHS)
+        set(configurations "1")
+    endif()
+
     set(options "")
     foreach(root IN LISTS roots)
         cmake_path(NORMAL_PATH root)
@@ -107,7 +132,7 @@ function(conjure_distribution_path_options outVariable)
             set(option "-fmacro-prefix-map=${root}/=")
         endif()
         list(APPEND options
-            "$<$<AND:$<CONFIG:Distribution>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:${option}>")
+            "$<$<AND:${configurations},$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:${option}>")
     endforeach()
     set(${outVariable} "${options}" PARENT_SCOPE)
 endfunction()

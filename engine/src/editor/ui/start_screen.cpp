@@ -89,7 +89,7 @@ namespace conjure::editor::ui {
         const kit::stock_canary_scope canary;
         // Once project.open was accepted the engine restarts at the end of the frame: nothing more to start.
         const bool busy = context.host() != nullptr && context.host()->has_pending_project_open();
-        const std::string version = std::format("Conjure {}", engine::engine_version_string());
+        const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
         kit::label({.text = version, .role = kit::type_role::TITLE, .colour = kit::colour_token::STRONG});
         support::hint_line(busy ? "Opening the project..." : "Open a project to start, or make a new one.");
         draw_open(context, busy);

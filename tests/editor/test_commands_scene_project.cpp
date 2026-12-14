@@ -670,7 +670,9 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(std::filesystem::is_regular_file(runtime));
     }
 
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    // The cases that publish managed code from the engine source compile only where the editor knows it
+    // (CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE, tests/editor/CMakeLists.txt).
+#if CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE
     TEST_CASE("regression - follow-up FU-PDB project.export publishes managed code by default for a project that "
       "enables scripting") {
         // project.export named no bootstrap project, so step 3 only warned and no export made through the editor
@@ -918,7 +920,8 @@ TEST_SUITE("editor/commands_scene_project") {
     }
 #endif
 
-#if CONJURE_EDITOR_TEST_HAS_DOTNET && defined(CONJURE_EDITOR_TEST_RUNTIME_EXECUTABLE)
+#if CONJURE_EDITOR_TEST_HAS_DOTNET && defined(CONJURE_EDITOR_TEST_RUNTIME_EXECUTABLE) && \
+  CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE
     TEST_CASE("regression - follow-up FU-PDB and code sweep OWN-INSTALL project.export of a scripted project ships "
       "managed code that the exported runtime runs [dotnet][slow]" * doctest::timeout(1800.0)) {
         // tests/assets/projects/scripted (the project the nightly exports) holds scripts/Game.csproj as a byte copy of
@@ -1124,7 +1127,7 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(named);
     }
 
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+#if CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE
     TEST_CASE("regression - F029 conjure_editor --export forwards --distribution so the runtime is copied") {
         testing::log_capture logs = {};
         testing::temp_directory directory = {};

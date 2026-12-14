@@ -17,7 +17,9 @@
 # CPack builds the packages of the editor tree: a .zip and a per-user or per-machine NSIS installer on Windows
 # (cmake/packaging/NSIS.template.in), a .tar.gz on Linux. CONJURE_PACKAGE_PLAYER_BUILD_DIR names the built
 # Distribution tree whose player component goes into player/; tools/package_editor.py builds both trees, passes it,
-# runs cpack, zips the symbols and smoke-tests the unpacked editor. The file names follow
+# runs cpack, zips the symbols and smoke-tests the unpacked editor. It configures the Development tree with
+# CONJURE_TRIM_BUILD_PATHS, so the editor's binaries and shaders name no path of the machine that built them (the
+# Distribution player never does, code sweep F613), and with CONJURE_VERSION_LABEL. The file names follow
 # Conjure-<version>-<platform>-<architecture>: Conjure-0.1.0-preview.1-windows-x64-setup.exe and .zip,
 # Conjure-0.1.0-preview.1-linux-x64.tar.gz.
 #
@@ -34,9 +36,6 @@ if(CONJURE_IS_MULTI_CONFIG)
     return()
 endif()
 
-set(CONJURE_PACKAGE_VERSION_LABEL "dev" CACHE STRING
-    "The pre-release label of the packages' version, as in 0.1.0-<label> (empty: the bare project version). The \
-release workflow passes the label of its tag, preview.1 for v0.1.0-preview.1")
 set(CONJURE_PACKAGE_PLAYER_BUILD_DIR "" CACHE PATH
     "A built Distribution build directory whose player component the editor packages carry as player/ (empty: the \
 packages have no player/, and an export from the installed editor needs a distribution directory)")
@@ -113,8 +112,11 @@ function(conjure_package_install_engine_files component)
     if(MSVC AND TARGET conjure_scripting_nethost)
         install(FILES "${conjurePackageBinDirectory}/nethost.dll" DESTINATION . COMPONENT ${component})
     endif()
+    # Only what the renderer loads: the index and the blobs. The build's depfiles (*.d) beside them name the
+    # build machine's source paths.
     if(TARGET conjure_shaders)
-        install(DIRECTORY "${conjurePackageBinDirectory}/shaders/" DESTINATION shaders COMPONENT ${component})
+        install(DIRECTORY "${conjurePackageBinDirectory}/shaders/" DESTINATION shaders COMPONENT ${component}
+            FILES_MATCHING PATTERN "index.json" PATTERN "*.dxil" PATTERN "*.spv")
     endif()
     if(conjurePackageNoticesFile)
         install(FILES "${conjurePackageNoticesFile}" DESTINATION . COMPONENT ${component})
@@ -139,6 +141,10 @@ if(NOT TARGET conjure_editor)
     return()
 endif()
 
+if(NOT CONJURE_TRIM_BUILD_PATHS)
+    message(STATUS "packaging: CONJURE_TRIM_BUILD_PATHS is OFF, so the editor packages of this tree name its source "
+                   "and build directories (tools/package_editor.py turns it on)")
+endif()
 install(TARGETS conjure_editor RUNTIME DESTINATION . COMPONENT editor)
 conjure_package_install_engine_files(editor)
 if(TARGET conjure_thirdparty_editor_font_files)
@@ -170,14 +176,8 @@ else()
 endif()
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" conjurePackagePlatform)
 
-set(conjurePackageVersion "${PROJECT_VERSION}")
-if(CONJURE_PACKAGE_VERSION_LABEL)
-    if(NOT CONJURE_PACKAGE_VERSION_LABEL MATCHES "^[0-9A-Za-z.]+$")
-        message(FATAL_ERROR "packaging: CONJURE_PACKAGE_VERSION_LABEL '${CONJURE_PACKAGE_VERSION_LABEL}' may hold "
-                            "only letters, digits and dots (preview.1, rc.2)")
-    endif()
-    string(APPEND conjurePackageVersion "-${CONJURE_PACKAGE_VERSION_LABEL}")
-endif()
+# The version the editor shows (CONJURE_VERSION_LABEL in the root CMakeLists.txt, build_info.h) names the packages.
+set(conjurePackageVersion "${CONJURE_RELEASE_VERSION}")
 
 set(CPACK_PACKAGE_NAME "Conjure")
 set(CPACK_PACKAGE_VENDOR "the Conjure contributors")

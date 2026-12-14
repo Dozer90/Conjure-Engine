@@ -253,6 +253,15 @@ if(TARGET conjure_editor)
     )
     add_dependencies(conjure_editor_tests conjure_editor)
 endif()
+# Whether the editor knows the Conjure.Bootstrap project of this checkout, under the condition
+# engine/src/editor/CMakeLists.txt gives it CONJURE_EDITOR_BOOTSTRAP_PROJECT: the project.export cases that publish
+# managed code from the engine source compile only then. A tree built to be installed (CONJURE_TRIM_BUILD_PATHS,
+# ticket #101) has scripting but keeps no source path in the editor.
+if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting AND NOT CONJURE_TRIM_BUILD_PATHS)
+    target_compile_definitions(conjure_editor_tests PRIVATE CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE=1)
+else()
+    target_compile_definitions(conjure_editor_tests PRIVATE CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE=0)
+endif()
 
 # The bindings cases of test_editor_application (the subsystem the editor adds at startup step 16) compile only
 # with the module; the [dotnet] case loads the managed SDK and Conjure.TestScripts the same way tests/bindings do.

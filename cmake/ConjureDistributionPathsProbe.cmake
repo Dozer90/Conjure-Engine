@@ -107,6 +107,57 @@ probe_case("the file system root as the source directory" GNU GNU OFF
     "/" "/build"
     "-fmacro-prefix-map=/=")
 
+# A tree whose binaries ship (CONJURE_TRIM_BUILD_PATHS, the downloadable editor of ticket #101): the same options for
+# every configuration, without the Distribution guard.
+function(probe_trimmed_tree)
+    set(CONJURE_TRIM_BUILD_PATHS ON)
+    set(CMAKE_CXX_COMPILER_ID MSVC)
+    set(CMAKE_CXX_COMPILER_FRONTEND_VARIANT MSVC)
+    set(CMAKE_HOST_WIN32 ON)
+    set(CMAKE_SOURCE_DIR "C:/Work/conjure")
+    set(CMAKE_BINARY_DIR "C:/Work/conjure/build/windows-msvc-dev")
+    set(PROJECT_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
+    set(PROJECT_BINARY_DIR "${CMAKE_BINARY_DIR}")
+    conjure_distribution_path_options(options)
+    set(expected "$<$<AND:1,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:/d1trimfile:C:/Work/conjure/>")
+    if(NOT options STREQUAL expected)
+        set_property(GLOBAL APPEND PROPERTY PROBE_FAILURES
+            "a trimmed tree maps every configuration: expected [${expected}], got [${options}]")
+    endif()
+endfunction()
+probe_trimmed_tree()
+
+# Dependency sources outside the source and build directories (FETCHCONTENT_BASE_DIR, FETCHCONTENT_SOURCE_DIR_<NAME>)
+# are roots too, in the order of their variables' names; one inside another root adds nothing, and a relative one
+# is left out.
+function(probe_dependency_roots)
+    set(CMAKE_CXX_COMPILER_ID MSVC)
+    set(CMAKE_CXX_COMPILER_FRONTEND_VARIANT MSVC)
+    set(CMAKE_HOST_WIN32 ON)
+    set(CMAKE_SOURCE_DIR "C:/Work/conjure")
+    set(CMAKE_BINARY_DIR "C:/Work/conjure/build/windows-msvc-dev")
+    set(PROJECT_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
+    set(PROJECT_BINARY_DIR "${CMAKE_BINARY_DIR}")
+    set(FETCHCONTENT_SOURCE_DIR_JOLTPHYSICS "D:/deps/joltphysics-src")
+    set(FETCHCONTENT_SOURCE_DIR_IMGUI "c:/work/conjure/build/windows-msvc-dev/_deps/imgui-src")
+    set(FETCHCONTENT_SOURCE_DIR_YYJSON "deps/yyjson-src")
+    set(FETCHCONTENT_SOURCE_DIR_GLFW "")
+    set(FETCHCONTENT_BASE_DIR "E:/fetched")
+    conjure_distribution_path_options(options)
+    set(expected "")
+    foreach(root IN ITEMS "C:/Work/conjure" "E:/fetched" "D:/deps/joltphysics-src")
+        set(option "/d1trimfile:${root}/")
+        list(APPEND expected "$<$<AND:$<CONFIG:Distribution>,$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>>:${option}>")
+    endforeach()
+    if(NOT options STREQUAL expected)
+        string(REPLACE ";" " " expectedText "${expected}")
+        string(REPLACE ";" " " optionsText "${options}")
+        set_property(GLOBAL APPEND PROPERTY PROBE_FAILURES
+            "dependency sources outside the roots are roots: expected [${expectedText}], got [${optionsText}]")
+    endif()
+endfunction()
+probe_dependency_roots()
+
 get_property(failures GLOBAL PROPERTY PROBE_FAILURES)
 if(failures)
     list(JOIN failures "\n  " failureText)

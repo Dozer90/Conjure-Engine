@@ -410,10 +410,11 @@ TEST_SUITE("editor/editor_context") {
 
     TEST_CASE("editor_context - the bootstrap project is the engine source's until replaced") {
         // Owner decision OWN-INSTALL: an editor built with scripting knows the Conjure.Bootstrap project of the source
-        // it was built from (this checkout, so the file exists); one built without scripting knows none.
+        // it was built from (this checkout, so the file exists); one built without scripting, or built to be installed
+        // (CONJURE_TRIM_BUILD_PATHS, ticket #101), knows none.
         editor_test::headless_editor editor = {};
         editor_context &context = editor.context();
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+#if CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE
         CHECK(context.bootstrap_project().filename() == "Conjure.Bootstrap.csproj");
         std::error_code probe = {};
         CHECK(std::filesystem::is_regular_file(context.bootstrap_project(), probe));

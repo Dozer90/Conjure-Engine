@@ -471,7 +471,7 @@ TEST_SUITE("editor/ui/start_screen") {
         // The version, the hint, then each section under its heading, top to bottom.
         const kit::record_item *version = find_text(
           kit::widget_kind::LABEL,
-          std::format("Conjure {}", engine::engine_version_string())
+          std::format("Conjure {}", engine::engine_release_version_string())
         );
         REQUIRE(version != nullptr);
         CHECK(version->role == kit::type_role::TITLE);

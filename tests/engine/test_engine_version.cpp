@@ -27,4 +27,14 @@ TEST_SUITE("engine/engine_version") {
         CHECK(engine_name() == CONJURE_ENGINE_NAME);
         CHECK_FALSE(engine_name().empty());
     }
+
+    TEST_CASE("regression - #101 the release version carries the build's pre-release label") {
+        // The label of a downloaded editor reached only its package names: About, the start screen and the
+        // protocol's engineVersion said 0.1.0 for 0.1.0-preview.1.
+        const std::string label = CONJURE_VERSION_LABEL;
+        const std::string expected =
+          label.empty() ? std::string(engine_version_string()) : std::format("{}-{}", engine_version_string(), label);
+        CHECK(engine_release_version_string() == expected);
+        CHECK(engine_release_version_string() == CONJURE_RELEASE_VERSION_STRING);
+    }
 }

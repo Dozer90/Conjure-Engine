@@ -2396,7 +2396,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         REQUIRE(popup_open(editor, workspace, scope, "about"));
         // The lines the dialog shows, as kit labels in its window.
         const ImGuiWindow *about = dialog_window("about");
-        const std::string version = std::format("Conjure {}", engine::engine_version_string());
+        const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
         const kit::record_item *title = find_text(kit::widget_kind::LABEL, version);
         REQUIRE(title != nullptr);
         CHECK(title->text == kit::colour_token::STRONG);

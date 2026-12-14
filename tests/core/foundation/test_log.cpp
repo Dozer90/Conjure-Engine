@@ -76,7 +76,9 @@ TEST_SUITE("core/log") {
         // __FILE__ and std::source_location expand to the path the compiler was given, which CMake makes absolute,
         // so every shipped binary named the checkout of the machine that built it. Distribution compiles with the
         // options of cmake/ConjureDistributionPaths.cmake, which cut the source and build directories off; Debug
-        // and Development keep the absolute path, so a log record or failure there stays clickable in an IDE.
+        // and Development keep the absolute path, so a log record or failure there stays clickable in an IDE. A tree
+        // whose binaries ship (CONJURE_TRIM_BUILD_PATHS, the downloadable editor of ticket #101) cuts them off in
+        // every configuration: tests/core/foundation/CMakeLists.txt defines CONJURE_TEST_TRIMMED_PATHS for both.
         testing::log_capture quiet = {};
         std::string recordFile = {};
         auto sink = std::make_shared<callback_log_sink>([&recordFile](const log_message &message) {
@@ -92,7 +94,7 @@ TEST_SUITE("core/log") {
         CAPTURE(macroFile.string());
         CAPTURE(locationFile.string());
         CAPTURE(loggedFile.string());
-#if CONJURE_DISTRIBUTION
+#if CONJURE_TEST_TRIMMED_PATHS
         // This file lies in the source directory, so what remains is its path in the repository.
         constexpr std::string_view IN_REPOSITORY = "tests/core/foundation/test_log.cpp";
         CHECK_FALSE(macroFile.has_root_path());

@@ -1228,7 +1228,7 @@ namespace conjure::editor::ui {
             case dialog_kind::ABOUT: {
                 const std::string adapter = support::gpu_adapter_name(context);
                 const u16 port = protocol_port(context);
-                const std::string version = std::format("Conjure {}", engine::engine_version_string());
+                const std::string version = std::format("Conjure {}", engine::engine_release_version_string());
                 const std::string build = std::format("Build configuration: {}", CONJURE_CONFIGURATION_NAME);
                 const std::string gpu = std::format("GPU: {}", adapter.empty() ? "none (no renderer)" : adapter);
                 const std::string protocol = port != 0 ? std::format("AI protocol: port {} (127.0.0.1)", port) :

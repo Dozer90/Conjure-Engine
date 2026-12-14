@@ -294,8 +294,9 @@ target_include_directories(conjure_editor_core PRIVATE "${editorGeneratedSourceD
 # the definition is absent; then, and where the file is gone (an installed editor), project.export copies the prebuilt
 # SDK of the managed/ folder beside the editor instead (owner decision OWN-INSTALL, managed/CMakeLists.txt target
 # conjure_managed_sdk_export) and refuses an export that asks for managed code when there is none
-# (commands_project.cpp).
-if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
+# (commands_project.cpp). A tree whose binaries ship (CONJURE_TRIM_BUILD_PATHS, ticket #101) builds the installed
+# editor: it gets no definition, so the editor names no path of the machine that built it.
+if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting AND NOT CONJURE_TRIM_BUILD_PATHS)
     set(editorBootstrapProject "${PROJECT_SOURCE_DIR}/managed/Conjure.Bootstrap/Conjure.Bootstrap.csproj")
     target_compile_definitions(conjure_editor_core PRIVATE
         CONJURE_EDITOR_BOOTSTRAP_PROJECT="$<PATH:CMAKE_PATH,NORMALIZE,${editorBootstrapProject}>"

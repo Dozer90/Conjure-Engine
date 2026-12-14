@@ -31,6 +31,12 @@ kind: header
 
 <p>The engine&#x27;s display name (&quot;Conjure&quot;).</p>
 
+#### `engine_release_version_string` {#function-engine-release-version-string}
+
+<div class="function-declaration" id="function-engine-release-version-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view engine_release_version_string() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The version a person reads: <code><a href="#function-engine-version-string-1">engine_version_string</a>()</code> with the pre-release label of a released build (&quot;0.1.0-preview.1&quot;; <code>CONJURE_VERSION_LABEL</code> in the root <code>CMakeLists.txt</code>, which tools/package_editor.py sets), the bare version otherwise. The editor&#x27;s About box and start screen and the protocol&#x27;s engineVersion show it; <code>project.json</code> and the module manifests keep <code><a href="#function-engine-version-string-1">engine_version_string</a>()</code>, which versions compare by.</p>
+
 #### `engine_version_string` {#function-engine-version-string}
 
 <div class="function-declaration" id="function-engine-version-string-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string_view engine_version_string() <span class="k">noexcept</span>;</code></pre></div>

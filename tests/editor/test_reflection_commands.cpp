@@ -8,6 +8,7 @@
 #include "conjure/editor/builtin_commands.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/engine/engine_version.h"
 
 #include <filesystem>
 #include <fstream>
@@ -228,7 +229,8 @@ TEST_SUITE("editor/reflection_commands") {
         editor_test::headless_editor editor = {};
         const core::json::document hello = editor.ok("session.hello", core::json::object({{"clientName", "test"}}));
         CHECK(hello.root()["protocolVersion"].as_i64() == PROTOCOL_VERSION);
-        CHECK_FALSE(hello.root()["engineVersion"].as_string().empty());
+        // The version a release names, with its pre-release label (ticket #101).
+        CHECK(hello.root()["engineVersion"].as_string() == engine::engine_release_version_string());
         CHECK(hello.root()["schemaHash"].as_string() == editor.ok("editor.schema").root()["schemaHash"].as_string());
         CHECK(hello.root()["clientId"].as_u64() == editor.client_id());
         CHECK(hello.root()["headless"].as_bool());

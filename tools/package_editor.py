@@ -3,13 +3,17 @@
 
 1. Builds the Distribution tree's player (conjure_runtime, conjure_shared, the shaders) and the Development tree's
    editor (conjure_editor, the shaders, the export-flavoured managed SDK), each with tools/build.py and its preset:
-   windows-msvc-dist and windows-msvc-dev on Windows, linux-gcc-dist and linux-gcc-dev on Linux.
+   windows-msvc-dist and windows-msvc-dev on Windows, linux-gcc-dist and linux-gcc-dev on Linux. The Development
+   tree is configured with CONJURE_TRIM_BUILD_PATHS, so the editor's binaries and shaders name no path of this
+   machine (the Distribution player never does), and with CONJURE_VERSION_LABEL, the version the editor shows.
 2. Runs cpack in the Development tree (cmake/ConjurePackaging.cmake), which takes the Distribution tree's player
    component as player/: a .zip and an NSIS installer on Windows, a .tar.gz on Linux, each with a .sha256 file, in
    <development tree>/packages.
 3. On Windows zips the editor's .pdb files into Conjure-<version>-windows-x64-symbols.zip beside them.
-4. Smoke-tests the archive: unpacks it into a scratch folder, checks its layout, has the unpacked editor create a
-   project and export it with no distribution directory (so the export takes player/), and runs the exported game
+4. Smoke-tests the archive: unpacks it into a scratch folder, checks its layout, runs
+   tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
+   sources they take from elsewhere as roots (code sweep F613: no file may name them), has the unpacked editor create
+   a project and export it with no distribution directory (so the export takes player/), and runs the exported game
    headless for a few frames. The NSIS installer is not run: installing changes the machine's registry.
 
 The version is the project's (CMakeLists.txt) with a pre-release label: --label preview.1 gives 0.1.0-preview.1, and
@@ -48,6 +52,13 @@ PROJECT_VERSION_PATTERN = re.compile(r"project\(\s*Conjure\s+VERSION\s+([0-9]+\.
 PACKAGE_NAME_PATTERN = re.compile(r'^set\(CPACK_PACKAGE_FILE_NAME "([^"]+)"\)$', re.MULTILINE)
 PROCESS_TIMEOUT_SECONDS = 600.0
 SMOKE_FRAMES = "5"
+# Files per run of tools/check_distribution_paths.py: each is one --binary argument, and a Windows command line holds
+# at most 32767 characters.
+PATH_CHECK_BATCH = 40
+PATH_CHECK_FINDINGS = 1
+# The cache entries that name dependency sources outside a tree, and the spelling of an absolute path in them.
+DEPENDENCY_ROOT_PATTERN = re.compile(r"FETCHCONTENT_(BASE_DIR|SOURCE_DIR_.+)$")
+ABSOLUTE_PATTERN = re.compile(r"(/|[A-Za-z]:/)")
 
 
 class PackagingError(Exception):
@@ -121,6 +132,22 @@ def cache_value(build_dir: pathlib.Path, name: str) -> str:
         if separator and key.split(":", 1)[0] == name:
             return value
     raise PackagingError(f"{cache} has no {name}")
+
+
+def dependency_roots(build_dir: pathlib.Path) -> list[pathlib.Path]:
+    """The dependency sources the configured tree <build_dir> takes from outside itself: its FETCHCONTENT_BASE_DIR and
+    every FETCHCONTENT_SOURCE_DIR_<NAME>, absolute and not empty (cmake/ConjureDistributionPaths.cmake trims them too),
+    in the order of their names."""
+    cache = build_dir / "CMakeCache.txt"
+    if not cache.is_file():
+        raise PackagingError(f"{build_dir} is not a configured build directory (no CMakeCache.txt)")
+    entries = {}
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+        key, separator, value = line.partition("=")
+        name = key.split(":", 1)[0]
+        if separator and DEPENDENCY_ROOT_PATTERN.match(name) and ABSOLUTE_PATTERN.match(value):
+            entries[name] = pathlib.Path(value)
+    return [entries[name] for name in sorted(entries)]
 
 
 def tool_environment() -> dict[str, str]:
@@ -201,6 +228,35 @@ def layout_problems(top: pathlib.Path, windows: bool) -> list[str]:
     return problems
 
 
+def build_path_findings(top: pathlib.Path, roots: list[pathlib.Path]) -> list[str]:
+    """What tools/check_distribution_paths.py finds of <roots> (the checkout and the build trees) in every file of the
+    unpacked package <top>: one line per string found, empty when no file names a root."""
+    files = sorted(path for path in top.rglob("*") if path.is_file())
+    findings = []
+    for start in range(0, len(files), PATH_CHECK_BATCH):
+        command = [sys.executable, "-I", str(ROOT / "tools" / "check_distribution_paths.py")]
+        for root in roots:
+            command += ["--root", str(root)]
+        for path in files[start:start + PATH_CHECK_BATCH]:
+            command += ["--binary", str(path)]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=PROCESS_TIMEOUT_SECONDS, check=False)
+        except subprocess.TimeoutExpired as error:
+            raise PackagingError("tools/check_distribution_paths.py did not finish within "
+                                 f"{PROCESS_TIMEOUT_SECONDS:.0f} seconds") from error
+        if result.returncode == PATH_CHECK_FINDINGS:
+            # The tool's own lines start with its name; each finding is indented under its file's line.
+            findings += [line.strip() for line in result.stdout.splitlines() if line.startswith((" ", "\t"))]
+            if not findings:
+                raise PackagingError(f"tools/check_distribution_paths.py reported findings it did not list: "
+                                     f"{result.stdout.strip()}")
+        elif result.returncode != 0:
+            raise PackagingError(f"tools/check_distribution_paths.py exited with {result.returncode}: "
+                                 f"{(result.stderr or result.stdout).strip()}")
+    return findings
+
+
 def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
     """Unpacks <archive> (.zip or .tar.gz) into <destination> and returns its single top folder."""
     if archive.name.endswith(".zip"):
@@ -215,10 +271,10 @@ def unpack(archive: pathlib.Path, destination: pathlib.Path) -> pathlib.Path:
     return tops[0]
 
 
-def smoke_test(archive: pathlib.Path) -> None:
-    """Unpacks the editor package, checks its layout, and has the unpacked editor create a project, export it with
-    its player and run the exported game headless; then, with the runtime taken out of player/, export again and
-    find nothing of the player copied."""
+def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path]) -> None:
+    """Unpacks the editor package, checks its layout and that no file in it names one of <roots>, and has the
+    unpacked editor create a project, export it with its player and run the exported game headless; then, with the
+    runtime taken out of player/, export again and find nothing of the player copied."""
     executable = ".exe" if WINDOWS else ""
     with tempfile.TemporaryDirectory(prefix="conjure_package_smoke_") as scratch:
         work = pathlib.Path(scratch)
@@ -227,6 +283,11 @@ def smoke_test(archive: pathlib.Path) -> None:
         if problems:
             raise PackagingError(f"{archive.name}: " + "; ".join(problems))
         print(f"smoke test: {archive.name} holds the editor, its folders and player/", flush=True)
+        findings = build_path_findings(top, roots)
+        if findings:
+            raise PackagingError(f"{len(findings)} strings in {archive.name} name the checkout or a build tree (code "
+                                 "sweep F613):\n" + "\n".join(findings))
+        print(f"smoke test: no file of {archive.name} names the checkout or a build tree", flush=True)
 
         editor = top / f"conjure_editor{executable}"
         config = work / "user_config"
@@ -285,14 +346,18 @@ def main() -> int:
         if not args.skip_build:
             build_tree(dist_preset, dist_dir, ["conjure_runtime", "conjure_shaders"], [])
             build_tree(dev_preset, dev_dir, ["conjure_editor", "conjure_shaders", "conjure_managed_sdk_export"], [
-                f"-DCONJURE_PACKAGE_VERSION_LABEL={label}",
+                f"-DCONJURE_VERSION_LABEL={label}",
+                "-DCONJURE_TRIM_BUILD_PATHS=ON",
                 f"-DCONJURE_PACKAGE_PLAYER_BUILD_DIR={dist_dir.as_posix()}",
             ])
         env = tool_environment()
         base_name = package_file_name(dev_dir)
         if not base_name.startswith(f"Conjure-{version}-{label}-"):
             raise PackagingError(f"{dev_dir} packages {base_name}, not version {version}-{label}: configure it with "
-                                 f"-DCONJURE_PACKAGE_VERSION_LABEL={label}, or build it here")
+                                 f"-DCONJURE_VERSION_LABEL={label}, or build it here")
+        if cache_value(dev_dir, "CONJURE_TRIM_BUILD_PATHS").upper() not in ("ON", "TRUE", "1", "YES"):
+            raise PackagingError(f"{dev_dir} keeps its source and build paths in the editor: configure it with "
+                                 "-DCONJURE_TRIM_BUILD_PATHS=ON, or build it here")
         cpack = pathlib.Path(cache_value(dev_dir, "CMAKE_COMMAND")).with_name("cpack" + (".exe" if WINDOWS else ""))
         packages = dev_dir / "packages"
         if packages.exists():
@@ -307,7 +372,7 @@ def main() -> int:
                 raise PackagingError(f"cpack wrote no {installer.name}: is NSIS 3.03 or newer installed?")
             write_symbols(dev_dir, packages, base_name, env)
         if not args.skip_smoke_test:
-            smoke_test(archive)
+            smoke_test(archive, [ROOT, dist_dir, dev_dir, *dependency_roots(dist_dir), *dependency_roots(dev_dir)])
     except PackagingError as error:
         print(f"package_editor: {error}", file=sys.stderr)
         return 1

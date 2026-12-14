@@ -48,6 +48,25 @@ option(CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC
 option(CONJURE_PRECOMPILED_HEADERS
     "Precompile the standard headers most sources include (tools/header_audit.py --pch-candidates) and doctest" OFF)
 option(CONJURE_UNITY_BUILD    "Compile the engine libraries as unity (jumbo) translation units" OFF)
+# The downloadable editor (ticket #101, cmake/ConjurePackaging.cmake; tools/package_editor.py sets both). A tree whose
+# binaries ship removes the checkout from what they embed in every configuration, as Distribution always does (code
+# sweep F613, cmake/ConjureDistributionPaths.cmake): __FILE__ and std::source_location lose the source and build
+# directories, an MSVC binary names its .pdb without a folder, shaders carry no debug information, and the editor does
+# not name the engine source's Conjure.Bootstrap project. Log records and failures there are then not clickable.
+option(CONJURE_TRIM_BUILD_PATHS
+    "Remove the source and build directories from the binaries and shaders of every configuration (a shipped tree)" OFF)
+set(CONJURE_VERSION_LABEL "" CACHE STRING
+    "The pre-release label of a released build's version, as in 0.1.0-<label> (empty: the bare project version). \
+The release workflow passes the label of its tag, preview.1 for v0.1.0-preview.1")
+if(NOT CONJURE_VERSION_LABEL MATCHES "^[0-9A-Za-z.]*$")
+    message(FATAL_ERROR "CONJURE_VERSION_LABEL '${CONJURE_VERSION_LABEL}' may hold only letters, digits and dots "
+                        "(preview.1, rc.2)")
+endif()
+# The version a person reads (the editor's About box and start screen, the protocol's engineVersion): build_info.h.
+set(CONJURE_RELEASE_VERSION "${PROJECT_VERSION}")
+if(CONJURE_VERSION_LABEL)
+    string(APPEND CONJURE_RELEASE_VERSION "-${CONJURE_VERSION_LABEL}")
+endif()
 if(CONJURE_UNITY_BUILD AND NOT WIN32)
     message(WARNING "CONJURE_UNITY_BUILD is ON: only the Windows unity batches are checked for name collisions "
         "(the nightly unity-build-windows leg), so a library may fail to compile here with redefinition errors")
