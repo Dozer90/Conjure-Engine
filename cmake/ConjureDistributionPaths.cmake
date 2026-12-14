@@ -55,6 +55,14 @@ function(conjure_distribution_path_options outVariable)
     list(SORT variableNames)
     foreach(name IN LISTS variableNames)
         set(candidate "${${name}}")
+        # On a Windows host a backslash separates components, and on a first configure a value given as
+        # -DFETCHCONTENT_SOURCE_DIR_<NAME>=D:\deps\x is still spelled so. It is turned into CMake's spelling here, as
+        # cmake_path(CONVERT ... TO_CMAKE_PATH_LIST) does on Windows; that command follows the real host instead
+        # (on Linux it keeps the backslashes and splits the value at ':'), and the probe pretends to be either host.
+        # Elsewhere a backslash is a character of a name.
+        if(CMAKE_HOST_WIN32)
+            string(REPLACE "\\" "/" candidate "${candidate}")
+        endif()
         if(candidate MATCHES "^(/|[A-Za-z]:/)")
             list(APPEND candidates "${candidate}")
         endif()

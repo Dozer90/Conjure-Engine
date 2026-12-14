@@ -187,6 +187,17 @@ def dependency_roots_read(tool) -> None:
         assert roots == [pathlib.Path("E:/fetched"), pathlib.Path("/srv/deps/imgui-src"),
                          pathlib.Path("D:/deps/joltphysics-src")], roots
         expect_error(tool, lambda: tool.dependency_roots(tree / "missing"), "no CMakeCache.txt")
+        # A value spelled with backslashes is a root on Windows, in CMake's spelling, and none elsewhere.
+        with (tree / "CMakeCache.txt").open("a", encoding="utf-8") as cache:
+            cache.write("FETCHCONTENT_SOURCE_DIR_LIBJXL:PATH=F:\\cache\\libjxl-src\n")
+        windows = tool.WINDOWS
+        try:
+            tool.WINDOWS = True
+            assert [root.as_posix() for root in tool.dependency_roots(tree)][-1] == "F:/cache/libjxl-src"
+            tool.WINDOWS = False
+            assert "libjxl" not in " ".join(root.as_posix() for root in tool.dependency_roots(tree))
+        finally:
+            tool.WINDOWS = windows
 
 
 def machine_traces_found(tool) -> None:

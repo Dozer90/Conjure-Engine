@@ -198,7 +198,9 @@ def cache_value(build_dir: pathlib.Path, name: str) -> str:
 def dependency_roots(build_dir: pathlib.Path) -> list[pathlib.Path]:
     """The dependency sources the configured tree <build_dir> takes from outside itself: its FETCHCONTENT_BASE_DIR and
     every FETCHCONTENT_SOURCE_DIR_<NAME>, absolute and not empty (cmake/ConjureDistributionPaths.cmake trims them too),
-    in the order of their names."""
+    in the order of their names. On Windows a value spelled with backslashes (as a first configure keeps one given
+    on the command line) counts in CMake's spelling, as that file reads it; elsewhere a backslash is a name's
+    character."""
     cache = build_dir / "CMakeCache.txt"
     if not cache.is_file():
         raise PackagingError(f"{build_dir} is not a configured build directory (no CMakeCache.txt)")
@@ -206,6 +208,8 @@ def dependency_roots(build_dir: pathlib.Path) -> list[pathlib.Path]:
     for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
         key, separator, value = line.partition("=")
         name = key.split(":", 1)[0]
+        if WINDOWS:
+            value = value.replace("\\", "/")
         if separator and DEPENDENCY_ROOT_PATTERN.match(name) and ABSOLUTE_PATTERN.match(value):
             entries[name] = pathlib.Path(value)
     return [entries[name] for name in sorted(entries)]
