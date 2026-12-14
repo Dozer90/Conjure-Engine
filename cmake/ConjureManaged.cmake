@@ -2,7 +2,7 @@
 #
 #   conjure_add_managed_project(NAME <n> PROJECT <csproj> OUTPUT <dir> SOURCES <files...>
 #                               [CONFIGURATION <Debug|Release>] [PROPERTIES <Name=Value>...]
-#                               [DEPENDS <targets...>] [SKIP_SOURCES_CHECK])
+#                               [DEPENDS <targets...>] [SKIP_SOURCES_CHECK] [CLEAN_OUTPUT])
 #
 #     Creates the target conjure_managed_<n> (part of ALL) that runs
 #       dotnet build <csproj> -c <configuration> -o <dir> --artifacts-path <build>/artifacts/<n> --nologo -clp:NoSummary
@@ -42,6 +42,11 @@
 #     OUTPUT directory is shared: building another configuration rebuilds the assemblies into it, so the
 #     last configuration built is the one the executables find (the same rule as the test discovery of
 #     the windows-vs presets, CMakePresets.json).
+#
+#     CLEAN_OUTPUT empties OUTPUT before every build of the project (cmake -E rm -rf, as the export-flavoured SDK
+#     build does with its folder), for an OUTPUT the project alone writes: a file an earlier build left there that
+#     the project no longer produces (a referenced assembly the project now takes from elsewhere, code sweep F780)
+#     does not survive. MSBuild's own incremental clean removes only files of the current build's artifacts path.
 #
 #     A call from a directory that include(ConjureManaged) does not enclose, where CONJURE_MANAGED_CMAKE_FILE,
 #     CONJURE_DOTNET_EXECUTABLE or CONJURE_DOTNET_COMMAND reads empty, is a configure error.
@@ -247,7 +252,7 @@ else()
 endif()
 
 function(conjure_add_managed_project)
-    set(options SKIP_SOURCES_CHECK)
+    set(options SKIP_SOURCES_CHECK CLEAN_OUTPUT)
     set(oneValueArgs NAME PROJECT OUTPUT CONFIGURATION)
     set(multiValueArgs SOURCES PROPERTIES DEPENDS)
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
@@ -347,8 +352,14 @@ function(conjure_add_managed_project)
     )
     list(REMOVE_DUPLICATES stampInputs)
 
+    set(cleanOutputCommand "")
+    if(ARG_CLEAN_OUTPUT)
+        set(cleanOutputCommand COMMAND "${CMAKE_COMMAND}" -E rm -rf "${ARG_OUTPUT}")
+    endif()
+
     add_custom_command(
         OUTPUT "${stamp}"
+        ${cleanOutputCommand}
         COMMAND ${CONJURE_DOTNET_COMMAND} build "${projectPath}"
                 -c "${ARG_CONFIGURATION}" -o "${ARG_OUTPUT}" --artifacts-path "${artifactsDirectory}"
                 --nologo -clp:NoSummary ${propertyArguments}

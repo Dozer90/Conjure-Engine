@@ -37,7 +37,17 @@
     <Compile Include="Throwers.cs" />
     <Compile Include="TimeScaleProbe.cs" />
   </ItemGroup>
-  <ItemGroup>
+  <!-- Conjure.Managed comes from the SDK the build already made: ConjureManagedDir (the CMake build passes the folder
+       of conjure_managed_sdk) names the directory holding Conjure.Managed.dll, as the game template's Game.csproj
+       does. Without it (a build by hand) the project reference compiles Conjure.Managed itself. A project reference
+       would recompile the SDK under this project's own artifacts path for every variant. -->
+  <ItemGroup Condition="'$(ConjureManagedDir)' != ''">
+    <Reference Include="Conjure.Managed">
+      <HintPath>$(ConjureManagedDir)/Conjure.Managed.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(ConjureManagedDir)' == ''">
     <ProjectReference Include="../Conjure.Managed/Conjure.Managed.csproj">
       <Private>false</Private>
     </ProjectReference>

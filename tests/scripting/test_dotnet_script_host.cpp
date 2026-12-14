@@ -13,8 +13,11 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include <cfloat>
+#include <filesystem>
 #include <format>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 using namespace conjure;
 using namespace conjure::scripting;
@@ -63,6 +66,22 @@ TEST_SUITE("scripting/dotnet_script_host") {
         const core::json::value framework = options["framework"];
         CHECK(framework["name"].as_string() == "Microsoft.NETCore.App");
         CHECK(framework["version"].as_string().starts_with(std::format("{}.0.", major)));
+    }
+
+    TEST_CASE("dotnet_script_host - test script variants carry no copy of Conjure.Managed [dotnet]") {
+        // Code sweep F780: each variant of Conjure.TestScripts used to recompile Conjure.Managed through a project
+        // reference and drop a second copy beside the scripts. The scripts now reference the SDK the build made, which
+        // GameAssemblyLoadContext resolves by name, so only Conjure.TestScripts itself lands in test_scripts/vN.
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        for (const std::string_view variant : {"v1", "v2", "v3"}) {
+            CAPTURE(variant);
+            const std::filesystem::path scripts = test_scripts_assembly(variant);
+            REQUIRE_FALSE(scripts.empty());
+            std::error_code probe = {};
+            CHECK(std::filesystem::is_regular_file(scripts, probe));
+            CHECK_FALSE(std::filesystem::exists(scripts.parent_path() / "Conjure.Managed.dll", probe));
+            CHECK(std::filesystem::is_regular_file(managed_directory() / "Conjure.Managed.dll", probe));
+        }
     }
 
     TEST_CASE("dotnet_script_host - a second host reuses the process runtime [dotnet]" * doctest::timeout(60)) {

@@ -247,7 +247,10 @@ if(CONJURE_BUILD_TESTS)
     endif()
 endif()
 
-# The test scripts: one project, three variants, built one after another (they share the SDK project).
+# The test scripts: one project, three variants, built one after another. Each compiles against the SDK built above
+# (ConjureManagedDir, as the game template does; code sweep F780), so a variant's folder holds Conjure.TestScripts alone
+# and the SDK is not compiled again under every variant's artifacts path. CLEAN_OUTPUT empties the folder before each
+# build, so the Conjure.Managed copies a build from before F780 left there go too.
 set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/BindingProbes.cs
     Conjure.TestScripts/CameraProbes.cs
@@ -284,9 +287,10 @@ if(CONJURE_BUILD_TESTS)
             NAME test_scripts_${lowerVariant}
             PROJECT Conjure.TestScripts/Conjure.TestScripts.csproj
             OUTPUT "${CONJURE_MANAGED_OUTPUT_ROOT}/test_scripts/${lowerVariant}"
-            PROPERTIES "ScriptVariant=${variant}"
+            PROPERTIES "ScriptVariant=${variant}" "ConjureManagedDir=${CONJURE_MANAGED_OUTPUT_ROOT}"
             SOURCES ${CONJURE_TEST_SCRIPT_SOURCES}
             DEPENDS ${previousVariant}
+            CLEAN_OUTPUT
             ${skipCheck}
         )
         set(previousVariant conjure_managed_test_scripts_${lowerVariant})
