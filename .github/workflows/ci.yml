@@ -407,6 +407,7 @@ jobs:
           python -I tools/check_portability.py || exit /b 1
           python -I tools/check_portability.py --self-test || exit /b 1
           python -I tools/tests/test_editor_soak.py || exit /b 1
+          python -I tools/tests/test_desktop_idle.py || exit /b 1
 
       - name: Documentation
         shell: cmd
