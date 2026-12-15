@@ -14,7 +14,8 @@
    (owner uid and gid 0, no user or group name), and its .sha256 with it.
 3. On Windows zips the editor's .pdb files into Conjure-<version>-windows-x64-symbols.zip beside them, after checking
    that none of them names this machine's account (USERNAME or USER, read at run time), its home folder, a temp
-   folder inside it or the runner's temp folder; they name the build tree by nature. A shared temp folder (/tmp,
+   folder inside it or, in a GitHub Actions job, the runner's temp folder, work folder or tool cache; they name the
+   build tree by nature, so release.yml builds in a folder outside the runner's work folder. A shared temp folder (/tmp,
    C:\\Windows\\Temp) names no one and is not looked for. A checkout under the home folder names the account, so a
    local run passes --local-symbols, which lists what the symbols name instead of failing and writes them as
    <development tree>/local_symbols/Conjure-<version>-windows-x64-symbols-LOCAL-ONLY.zip, never into packages/.
@@ -441,9 +442,12 @@ def machine_folders() -> list[tuple[str, pathlib.Path]]:
     """This machine's folders that no package and no symbols zip may name, each with what it is: the home folder, also
     in its 8.3 short spelling on Windows (C:\\Users\\ABCDEF~1), the temp folder when it lies inside the home folder
     (as a Windows account's does), in its own spelling and its resolved one, and in a GitHub Actions job the runner's
-    temp folder (RUNNER_TEMP). Whether the temp folder lies inside the home folder is decided on the resolved paths,
-    so a TEMP spelled with short names still counts. A shared temp folder such as /tmp, /var/tmp or
-    C:\\Windows\\Temp names no one, and a name as short as /tmp turns up in large files by chance."""
+    temp folder (RUNNER_TEMP), its work folder (the parent of RUNNER_WORKSPACE, which holds every workspace, _temp,
+    _tool and _actions) and its tool cache (RUNNER_TOOL_CACHE, which may lie elsewhere): release.yml builds in a folder
+    outside them, so a package or symbol that names one fails the job. Whether the temp folder lies inside the home
+    folder is decided on the resolved paths, so a TEMP spelled with short names still counts. A shared temp folder
+    such as /tmp, /var/tmp or C:\\Windows\\Temp names no one, and a name as short as /tmp turns up in large files by
+    chance."""
     home = pathlib.Path.home()
     folders = [("home folder", home)]
     short_home = short_path(home)
@@ -458,6 +462,12 @@ def machine_folders() -> list[tuple[str, pathlib.Path]]:
     runner_temp = os.environ.get("RUNNER_TEMP", "")
     if runner_temp:
         folders.append(("runner temp folder", pathlib.Path(runner_temp)))
+    runner_workspace = os.environ.get("RUNNER_WORKSPACE", "")
+    if runner_workspace:
+        folders.append(("runner work folder", pathlib.Path(runner_workspace).parent))
+    tool_cache = os.environ.get("RUNNER_TOOL_CACHE", "")
+    if tool_cache:
+        folders.append(("runner tool cache", pathlib.Path(tool_cache)))
     return folders
 
 

@@ -258,11 +258,13 @@ def folder_prefix_found(tool) -> None:
 def machine_folders_chosen(tool) -> None:
     # The home folder always, also in its 8.3 short spelling; the temp folder only when it lies inside the home folder
     # (a sibling whose name starts with the account's is not inside), since a shared one such as /tmp or
-    # C:\Windows\Temp names no one; the runner temp folder in an Actions job only. Containment is decided on resolved
-    # paths, so a TEMP spelled with short names counts, in its own spelling and its resolved one. real_path and
-    # short_path stand in for Path.resolve() and GetShortPathNameW: this short spelling exists on no volume.
+    # C:\Windows\Temp names no one; the runner's temp folder, work folder (the parent of RUNNER_WORKSPACE) and tool
+    # cache in an Actions job only. Containment is decided on resolved paths, so a TEMP spelled with short names counts,
+    # in its own spelling and its resolved one. real_path and short_path stand in for Path.resolve() and
+    # GetShortPathNameW: this short spelling exists on no volume.
     home_variable = "USERPROFILE" if tool.WINDOWS else "HOME"
-    saved = {name: tool.os.environ.get(name) for name in (home_variable, "RUNNER_TEMP")}
+    runner_variables = ("RUNNER_TEMP", "RUNNER_WORKSPACE", "RUNNER_TOOL_CACHE")
+    saved = {name: tool.os.environ.get(name) for name in (home_variable, *runner_variables)}
     saved_temp = tool.tempfile.tempdir
     saved_helpers = (tool.real_path, tool.short_path)
     with tempfile.TemporaryDirectory() as scratch:
@@ -277,7 +279,8 @@ def machine_folders_chosen(tool) -> None:
             tool.real_path = resolve
             tool.short_path = lambda path: None
             tool.os.environ[home_variable] = str(home)
-            tool.os.environ.pop("RUNNER_TEMP", None)
+            for name in runner_variables:
+                tool.os.environ.pop(name, None)
             tool.tempfile.tempdir = str(inside)
             assert tool.machine_folders() == [("home folder", home), ("temp folder", inside)]
             for shared in (pathlib.Path(scratch) / "tmp", pathlib.Path(scratch) / "home" / "someone2" / "tmp"):
@@ -292,9 +295,15 @@ def machine_folders_chosen(tool) -> None:
             ]
             tool.short_path = lambda path: None
             tool.tempfile.tempdir = str(pathlib.Path(scratch) / "tmp")
-            runner_temp = pathlib.Path(scratch) / "runner" / "_temp"
-            tool.os.environ["RUNNER_TEMP"] = str(runner_temp)
-            assert tool.machine_folders() == [("home folder", home), ("runner temp folder", runner_temp)]
+            work = pathlib.Path(scratch) / "runner" / "_work"
+            tool_cache = pathlib.Path(scratch) / "toolcache"
+            tool.os.environ["RUNNER_TEMP"] = str(work / "_temp")
+            tool.os.environ["RUNNER_WORKSPACE"] = str(work / "Conjure-Engine")
+            tool.os.environ["RUNNER_TOOL_CACHE"] = str(tool_cache)
+            assert tool.machine_folders() == [
+                ("home folder", home), ("runner temp folder", work / "_temp"),
+                ("runner work folder", work), ("runner tool cache", tool_cache),
+            ]
         finally:
             tool.real_path, tool.short_path = saved_helpers
             tool.tempfile.tempdir = saved_temp

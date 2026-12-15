@@ -7,13 +7,12 @@
 # player and the Development editor with the presets, runs cpack (cmake/ConjurePackaging.cmake) and smoke-tests the
 # unpacked archive: no file names the checkout or a build tree, the editor exports a game with its player/ folder and
 # the game runs headless. No package file and no .pdb of the symbols zip may name the account the runner runs as
-# (read from USERNAME or USER at run time), its home folder, a temp folder inside it or the runner's temp folder; the
-# symbols name the build tree under the runner's work folder, which the owner rules on before a draft is published.
-# The script never prints the account names it reads (it redacts them), but that does not keep the account's name out
-# of the logs: the Linux runner lives in the account's home folder (/home/<account>), so its workspace and tool-cache
-# paths, which every step of a job on it prints, name the account in the Actions logs. Where the runner lives is the
-# owner's setting. The NSIS installer is built but not run here: installing writes to the registry of the runner's
-# machine, the owner's PC.
+# (read from USERNAME or USER at run time), its home folder, a temp folder inside it, or the runner's temp folder,
+# work folder or tool cache, and the script fails the job when one does. So a package job copies its checkout to a
+# release folder outside the runner's work folder and builds there, with its .NET SDK inside that folder: the symbols
+# may name the release folder, Visual Studio and the Windows SDK, nothing of the runner. The script never prints the
+# account names it reads (it redacts them). The NSIS installer is built but not run here: installing writes to the
+# registry of the runner's machine.
 #
 # preflight decides whether anything runs, from the repository's tags and releases alone:
 #   - a manual run refuses a tag v<version>-<label> that exists already (the draft a manual run makes has no tag
@@ -24,22 +23,17 @@
 # draft-release checks the tag again right before it creates the draft: GitHub attaches a new release to an existing
 # tag wherever that tag points, whatever target_commitish says.
 #
-# The jobs run on the owner's two self-hosted runners (ci.yml says more): preflight, package-windows and draft-release
-# on the Windows runner, where no step uses bash, package-linux on the Linux runner (Ubuntu 26.04 in WSL), where every
-# step uses bash and no step installs a package. ci.yml runs pull requests from forks on the same runners, and a
-# release job is not isolated from what their jobs can do, before it or while it runs. A package job's checkout
-# (clean: true) runs git clean -ffdx and a hard reset when the job starts: that removes untracked files and earlier
-# build trees (its own build trees fetch every pinned dependency anew, and it installs its .NET SDK anew into the
-# checkout's build/), but the workspace's .git directory, its config included, stays. Both runners are one machine:
-# WSL mounts the Windows drives read-write, so a job on the Linux runner can write into the Windows runner's
-# workspaces and tool cache while a release job runs there, and a second runner on this PC would isolate nothing.
-# preflight checks out nothing (it reads CMakeLists.txt through the REST API), so it changes no workspace the other
-# workflows share, and draft-release downloads the packages into a folder it empties first. Python (setup-python's
-# tool cache) and the Visual Studio tools are the machine's. Isolating the release jobs takes a machine or virtual
-# machine on which no fork's job runs, or approving every run from outside the repository, or running pull requests
-# from forks on GitHub-hosted runners only: runner and repository settings that the owner decides. Only
-# draft-release can write to the repository, and it runs no code of the repository. preflight and draft-release,
-# which hold the token, run Windows PowerShell without the account's profile (-NoProfile).
+# The jobs run on the self-hosted runners (ci.yml says more): preflight, package-windows and draft-release on the
+# Windows runner, where no step uses bash, package-linux on the Linux runner, where every step uses bash and no step
+# installs a package. Only a tag push or a manual run starts this workflow, and ci.yml runs pull requests from forks
+# on GitHub-hosted runners only. A package job's checkout (clean: true) runs git clean -ffdx and a hard reset when the
+# job starts, so no untracked file or build tree of an earlier job is there (its build trees fetch every pinned
+# dependency anew); its release folder is deleted before the copy and after the job. preflight checks out nothing
+# (it reads CMakeLists.txt through the REST API), and draft-release downloads the packages into a folder it empties
+# first. A manual run with draft: false builds and checks the packages and makes no draft. The packages wait for
+# draft-release as artifacts of the run, which anyone who can read the repository can download, so they are kept for
+# a day. Only draft-release can write to the repository, and it runs no code of the repository. preflight and
+# draft-release, which hold the token, run Windows PowerShell without the account's profile (-NoProfile).
 
 name: Release
 
@@ -52,6 +46,10 @@ on:
         description: "Pre-release label of the version, as in 0.1.0-<label>"
         required: true
         default: "preview.1"
+      draft:
+        description: "Make the draft release (false: build and check the packages only)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -139,20 +137,33 @@ jobs:
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 180
     steps:
-      # clean: git clean -ffdx and a hard reset, so no untracked file or build tree that an earlier job (a fork's
-      # included) left is there when the job starts; the workspace's .git directory stays, and a job on the Linux
-      # runner can still write into the workspace while this one runs (the header says more).
+      # clean: git clean -ffdx and a hard reset, so no untracked file or build tree of an earlier job is there when
+      # the job starts.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           clean: true
+      # The release folder (the header says why): a worktree of the checkout at the system drive's conjure-release,
+      # deleted first; rd /s removes a link inside it without following it. LFS files stay pointers, as in the
+      # checkout. The later steps find it in RELEASE_ROOT.
+      - name: Copy the checkout to the release folder
+        shell: powershell
+        run: |
+          $root = Join-Path $env:SystemDrive 'conjure-release'
+          if (Test-Path -LiteralPath $root) { cmd /c rd /s /q "$root" }
+          if (Test-Path -LiteralPath $root) { Write-Output "::error::$root could not be deleted"; exit 1 }
+          git worktree prune
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GIT_LFS_SKIP_SMUDGE = '1'
+          git worktree add --detach $root HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RELEASE_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
         env:
-          # A folder of this run, not the tool cache every job of the runner shares: the SDK is installed anew. It lies
-          # in the checkout's build/, which the next clean checkout removes, and not in the runner's temp folder: the
-          # .pdb files name the .NET host headers' folder, and the symbols may name no runner temp folder.
-          DOTNET_INSTALL_DIR: ${{ github.workspace }}\build\release-dotnet
+          # A folder of this run inside the release folder, not the tool cache every job of the runner shares: the SDK
+          # is installed anew, and the .pdb files name the .NET host headers' folder.
+          DOTNET_INSTALL_DIR: ${{ env.RELEASE_ROOT }}\build\release-dotnet
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
@@ -163,6 +174,7 @@ jobs:
       # The tag or the label reaches the script as an argument, never as text of the script.
       - name: Build, package and smoke-test
         shell: powershell
+        working-directory: ${{ env.RELEASE_ROOT }}
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
           RELEASE_LABEL: ${{ inputs.label }}
@@ -177,8 +189,15 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-windows
-          path: build/package-windows-msvc-dev/packages/Conjure-*
+          path: ${{ env.RELEASE_ROOT }}/build/package-windows-msvc-dev/packages/Conjure-*
           if-no-files-found: error
+          retention-days: 1
+      - name: Delete the release folder
+        if: always()
+        shell: powershell
+        run: |
+          if ($env:RELEASE_ROOT -and (Test-Path -LiteralPath $env:RELEASE_ROOT)) { cmd /c rd /s /q "$env:RELEASE_ROOT" }
+          git worktree prune
 
   package-linux:
     name: package-linux
@@ -195,15 +214,24 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           clean: true
+      # As in package-windows, at /tmp/conjure-release.
+      - name: Copy the checkout to the release folder
+        run: |
+          root=/tmp/conjure-release
+          rm -rf "$root"
+          git worktree prune
+          GIT_LFS_SKIP_SMUDGE=1 git worktree add --detach "$root" HEAD
+          echo "RELEASE_ROOT=$root" >> "$GITHUB_ENV"
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: "10.0.x"
         env:
-          DOTNET_INSTALL_DIR: ${{ github.workspace }}/build/release-dotnet
+          DOTNET_INSTALL_DIR: ${{ env.RELEASE_ROOT }}/build/release-dotnet
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Build, package and smoke-test
+        working-directory: ${{ env.RELEASE_ROOT }}
         env:
           RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
           RELEASE_LABEL: ${{ inputs.label }}
@@ -217,15 +245,21 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-linux
-          path: build/package-linux-gcc-dev/packages/Conjure-*
+          path: ${{ env.RELEASE_ROOT }}/build/package-linux-gcc-dev/packages/Conjure-*
           if-no-files-found: error
+          retention-days: 1
+      - name: Delete the release folder
+        if: always()
+        run: |
+          if [ -n "${RELEASE_ROOT:-}" ]; then rm -rf "$RELEASE_ROOT"; fi
+          git worktree prune
 
   # Creates the draft with GitHub's REST API (no tool beyond PowerShell) and uploads every package and checksum. An
   # earlier draft of the same tag is refused, so a rerun never leaves two: delete it on the Releases page first.
   draft-release:
     name: draft-release
     needs: [preflight, package-windows, package-linux]
-    if: needs.preflight.outputs.skip != 'true'
+    if: needs.preflight.outputs.skip != 'true' && (github.event_name == 'push' || inputs.draft)
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 30
     permissions:
