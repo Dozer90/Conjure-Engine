@@ -317,7 +317,9 @@ Every command an agent can send is listed in Learn the Source:
 
 - **Export** opens from **File > Export...**. Give it an **Output directory** (a relative one is inside the project
   folder) and press **Export** to build a version of your game that runs without the editor. A progress bar and a
-  status line follow the export.
+  status line follow the export. The exported game leaves out its scripts' debug symbols (the `.pdb` files) unless
+  the `scripting` section of `project.json` sets `"debug_symbols": true`. Kept symbols hold no address of your
+  project's repository, and their source paths read `/_/...` in place of your project's folders.
 - **Themes** opens from **Edit > Preferences > Themes...** and changes how the editor looks. See
   [Make it yours](make-it-yours.md).
 - **Widget gallery** (**Window > Widget gallery**) shows every control the editor draws, in every state, in the
