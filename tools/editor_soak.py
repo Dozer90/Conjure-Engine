@@ -24,27 +24,30 @@ the scene view, gizmo drags (a row selected, F to frame it, a drag from the view
 (the layout is reset after each), and key chords (undo, redo, save, play and stop, the gizmo's keys, Delete, F). Menu
 items that leave the run (Quit, New project, Open project, Recent projects), that reach outside it (Import, Export) or
 that touch the user's clipboard (Copy UUID) are marked "avoid" in the map and never chosen; a row's context menu
-holds only the items every row's menu has in the same place. Typed text never holds a path. --focus keeps the targets
-of the areas it names ("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before the
-editor starts. --scenario runs a short list of steps first, in the docs command files' words (click, move, drag,
-text, key, "cmd" for a request, "shot" for a picture, "waitFrames"), plus "chord" and "wheel", with "repeat" groups
-(an action per repetition); a point may be a target of the map ("toolbar:play", "toolbar:play#2", "menu:File/Save
-scene", "hierarchy:rows#3/Duplicate", or {"target": name, "offset": [dx, dy]}); its optional "tail" runs random
-actions in its own focus for its minutes. MAP_CHECK_FILE is the scenario of a new or changed map's first run, and of
-a desktop the driver has not run on: it opens every menu and context menu and takes their pictures, clicking no item,
-so the map's points are seen to land where it says before a random run clicks them.
+holds only the items every row's menu has in the same place. An item that opens a dialog is closed with Escapes, never
+typed into. Typed text never holds a path, and no chord copies, cuts or pastes (clipboard_chord). --focus keeps the
+targets of the areas it names ("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before
+the editor starts. --scenario runs a short list of steps first, in the docs command files' words (click, move, drag,
+text, key, "cmd" for a request, "shot" for a picture, "waitFrames"), plus "chord" and "wheel", with "repeat" groups (an
+action per repetition); a point may be a target of the map ("toolbar:play", "toolbar:play#2", "menu:File/Save scene",
+"hierarchy:rows#3/Duplicate", or {"target": name, "offset": [dx, dy]}); its optional "tail" runs random actions in its
+own focus for its minutes. MAP_CHECK_FILE is the scenario of a new or changed map's first run, and of a desktop the
+driver has not run on: it opens every menu and context menu and takes their pictures, clicking no item, so the map's
+points are seen to land where it says before a random run clicks them.
 Every action goes to actions.jsonl in --out before it runs, with the launch of the editor it ran in, and --replay runs
 such a file again, starting the editor again where its run did. A scenario and a replay are checked as strictly as the
 picker's own actions before the editor starts (check_actions): every value, requests from ALLOWED_REQUESTS alone, no
-chord Windows takes itself, and, step by step, no move or click that reaches an avoided item of an open menu or
-context menu, and nothing but moves, clicks, waits, pictures and Escape while one is open.
+chord Windows takes itself or that touches the clipboard, and, step by step, a conservative model of what may be open
+(a menu, a submenu, a context menu, a popup, what Enter or Space pressed), which only Escape closes: while anything
+may be open, a step goes only to a measured item of it the map does not avoid, and no drag starts near a menu's title,
+a popup's button or rows.
 
 The guards are docs_window's: the run stops at once, letting go of every button, once anyone else uses the mouse or
 keyboard, moves the pointer, or brings another window to the front or over the editor; a stop that only saw the
 editor end (its process or its window gone, and nobody's input) is a crash. A dialog window of the editor's own
 process gets Escape alone, noted in the report, every DIALOG_ESCAPE_SECONDS; one that stays DIALOG_ATTEMPTS Escapes,
 or comes while a button is held, is an incident. The guard sends the editor nothing, since it runs while a request
-waits for its answer. Before each action and each start of the editor the run ends at --minutes (60 by default, none
+waits for its answer. Before each step and each start of the editor the run ends at --minutes (60 by default, none
 when --stop-at alone is given), at --stop-at, when a file named STOP_FILE appears in --out, or on Ctrl+C; the report
 says which, and is written however it ends. Every wait is bounded and guarded: after each action the editor must draw
 ACTION_WAIT_FRAMES frames within WATCHDOG_SECONDS, and with a button held each frame within HELD_WAIT_SECONDS. A hang,
@@ -53,9 +56,9 @@ this editor's last KEPT_ACTIONS actions, the log's tail and a picture (none of a
 takes for hung), then starts the editor again on the same project copy, up to INCIDENT_CAP incidents. Every
 METRICS_SECONDS metrics.csv gets the editor's working set, private bytes, handles and GDI and USER objects, and the
 log's new warnings and errors; after each action frames.csv gets profiler.frame_stats' frame times. A picture is taken
-every --picture-minutes (above 0) and at each incident, each file numbered so none overwrites another. report.md sums
-it up: the seed, the time, the actions by target, the incidents, memory at the start, end and peak with its slope per
-hour, frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the pictures.
+every --picture-minutes (MIN_PICTURE_MINUTES or more) and at each incident, each file numbered so none overwrites
+another. report.md sums it up: the seed, the time, the actions by target, the incidents, memory at the start, end and
+peak with its slope per hour, frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the pictures.
 
 Exit code 0 when the run ended at its time or stop with no incident, 1 after an incident or a guard's stop, 2 on usage
 errors.
@@ -69,6 +72,7 @@ import contextlib
 import csv
 import datetime
 import json
+import math
 import os
 import pathlib
 import random
@@ -134,13 +138,12 @@ MAX_WAIT_FRAMES = 600  # 10 s of frames: a longer wait is no step of a soak
 MAX_NOTCHES = 10
 MAX_REPEAT = 1000
 MAX_ACTION_STEPS = 10000
-# How near a point must come to a menu's title to open it (half the titles' spacing), and to an item to reach it
-# (half the items' pitch, and the menus' width either way).
-MENU_TITLE_REACH = (26, 12)
-MENU_ITEM_REACH = (150, 11)
+# How near a press must come to a menu's title, or to a point of a target that opens a popup, to open it: half the
+# titles' spacing either way.
+OPENER_REACH = (26, 12)
 # The room a context menu needs right of and below the pointer to open there, where the map measures its offsets.
 CONTEXT_MENU_ROOM = (200, 120)
-ROW_REACH = 250  # how far right or left of a table's measured column a right click still lands on its rows
+MIN_PICTURE_MINUTES = 1.0  # a picture is a whole-window PNG: no more than one a minute
 
 
 UsageError = shots.UsageError  # one kind of usage error, the run root's check included
@@ -185,13 +188,44 @@ def load_layout(path: pathlib.Path) -> list[dict]:
                      or any(name not in docs_window.MODIFIERS for name in chord[:-1])]
         problems += [f"{where}: the chord {chord} is one Windows takes itself" for chord in target.get("chords", [])
                      if chord and docs_window.system_chord(chord[:-1], chord[-1])]
+        problems += [f"{where}: the chord {chord} copies, cuts or pastes with the user's clipboard"
+                     for chord in target.get("chords", []) if chord and clipboard_chord(chord)]
         entries = target.get("items", []) + target.get("context", [])
         thens = [target.get("then")] + [entry.get("then") for entry in entries]
-        problems += [f"{where}: then must be escape or text, not {then!r}" for then in thens
-                     if then not in (None, "escape", "text")]
+        problems += [f"{where}: then must be escape, not {then!r}" for then in thens if then not in (None, "escape")]
+        span = target.get("span")
+        if target.get("kind") == "rows" and not (isinstance(span, list) and len(span) == 2
+                                                 and all(isinstance(x, int) for x in span)
+                                                 and span[0] <= target.get("at", [None])[0] <= span[1]):
+            problems.append(f"{where}: rows need a span, [left, right], the pixels across their panel")
+    if not problems:
+        # A click in a view lands anywhere in its rectangle, so none may come near what a press there opens.
+        openers = [point for target in data["targets"] for point in opener_points(target)]
+        for target in data["targets"]:
+            if "rect" in target:
+                x, y, width, height = target["rect"]
+                problems += [f"target {target['name']}: its rect {target['rect']} reaches {list(point)}, which opens a "
+                             "menu or a popup when pressed" for point in openers
+                             if x - OPENER_REACH[0] <= point[0] < x + width + OPENER_REACH[0]
+                             and y - OPENER_REACH[1] <= point[1] < y + height + OPENER_REACH[1]]
     if problems:
         raise UsageError(f"the layout map {path} is wrong: " + "; ".join(problems))
     return data["targets"]
+
+
+def clipboard_chord(keys: list[str]) -> bool:
+    """Whether a chord copies, cuts or pastes in a text field (ImGui's InputText: Ctrl+C, Ctrl+X, Ctrl+V, and Shift+
+    Delete, which cuts): the user's clipboard is theirs, which is why Copy UUID is avoided too."""
+    *modifiers, last = keys
+    return ("ctrl" in modifiers and last in ("c", "x", "v")) or ("shift" in modifiers and last == "delete")
+
+
+def opener_points(target: dict) -> list[tuple[int, int]]:
+    """The points where a press opens a menu or a popup outside any open one: a menu's title, and the points of a
+    target that opens a popup ("then")."""
+    if target.get("kind") == "menu":
+        return [tuple(target["at"])]
+    return [tuple(point) for point in target.get("points", [])] if target.get("then") else []
 
 
 def points_of(target: dict) -> list[tuple[int, int]]:
@@ -251,18 +285,26 @@ def close_menus() -> list[dict]:
     return [{"do": "move", "at": list(REST_POINT)}, key("escape"), key("escape")]
 
 
+def escape_unknown() -> list[dict]:
+    """What closes a level the map does not know (check_actions): two Escapes, the first of which may only end the
+    edit of a text field the level opened with."""
+    return [wait(STEP_WAIT_FRAMES), key("escape"), key("escape")]
+
+
+def enter() -> list[dict]:
+    """Enter, which ends a field's edit and may press whatever else has the keyboard's focus (check_actions)."""
+    return [key("enter"), *escape_unknown()]
+
+
 def typed(rng: random.Random) -> list[dict]:
-    return [{"do": "text", "text": rng.choice(TEXTS)}, key("enter")]
+    return [{"do": "text", "text": rng.choice(TEXTS)}, *enter()]
 
 
-def then_steps(rng: random.Random, then: str | None) -> list[dict]:
-    """What follows a click that opens something: Escape for a popup or dialog, text and Enter for a name, then
-    Escape in case the dialog stayed."""
-    if then == "escape":
-        return [wait(STEP_WAIT_FRAMES), key("escape")]
-    if then == "text":
-        return [wait(SETTLE_WAIT_FRAMES), *typed(rng), wait(STEP_WAIT_FRAMES), key("escape")]
-    return []
+def then_steps(then: str | None) -> list[dict]:
+    """What follows a click that opens something (a popup, a dialog, a name's dialog): the Escapes of a level the map
+    does not know. Nothing is typed into what an item opened, since the item may have been disabled (Save scene as
+    during Play) and its menu still open, where Enter or a letter could reach another item."""
+    return escape_unknown() if then == "escape" else []
 
 
 def in_rect(rect, point) -> list[int]:
@@ -288,7 +330,7 @@ def menu_steps(rng: random.Random, target: dict) -> list[dict]:
         steps += [{"do": "move", "at": item["at"]}, wait(STEP_WAIT_FRAMES), click(item["sub"])]
     else:
         steps.append(click(item["at"]))
-    steps += then_steps(rng, item.get("then")) + close_menus()
+    steps += then_steps(item.get("then")) + close_menus()
     return steps + (reset_layout() if item.get("layout") else [])
 
 
@@ -302,7 +344,7 @@ def rows_steps(rng: random.Random, target: dict) -> list[dict]:
         return steps + [key("escape")]
     item = rng.choice(items)
     steps.append(click([point[0] + item["offset"][0], point[1] + item["offset"][1]]))
-    return steps + then_steps(rng, item.get("then"))
+    return steps + then_steps(item.get("then")) + [key("escape")]  # the menu stays open if the item was disabled
 
 
 def field_steps(rng: random.Random, target: dict) -> list[dict]:
@@ -310,7 +352,7 @@ def field_steps(rng: random.Random, target: dict) -> list[dict]:
     steps = [click(point), wait(STEP_WAIT_FRAMES), *typed(rng)]
     if target.get("clear"):  # a filter: emptied again, so the rows it hides come back
         steps += [wait(STEP_WAIT_FRAMES), click(point), {"do": "chord", "keys": ["ctrl", "a"]}, key("backspace"),
-                  key("enter")]
+                  *enter()]
     return steps
 
 
@@ -320,9 +362,9 @@ def view_steps(rng: random.Random, target: dict) -> list[dict]:
     roll = rng.random()
     if roll < 0.4:
         return [click(point)]
-    if roll < 0.75:  # an orbit: the right button looks around
+    if roll < 0.75:  # an orbit: the right button looks around; its release may open a context menu there
         to = in_rect(rect, [point[0] + rng.randint(-300, 300), point[1] + rng.randint(-200, 200)])
-        return [{"do": "drag", "from": point, "to": to, "button": "right"}]
+        return [{"do": "drag", "from": point, "to": to, "button": "right"}, *escape_unknown()]
     return [{"do": "wheel", "at": point, "notches": rng.choice((-3, -2, -1, 1, 2, 3))}]
 
 
@@ -355,7 +397,7 @@ def keys_steps(rng: random.Random, target: dict) -> list[dict]:
 
 
 def click_steps(rng: random.Random, target: dict) -> list[dict]:
-    return [click(rng.choice(target["points"]))] + then_steps(rng, target.get("then"))
+    return [click(rng.choice(target["points"]))] + then_steps(target.get("then"))
 
 
 def scrub_steps(rng: random.Random, target: dict) -> list[dict]:
@@ -525,6 +567,8 @@ def step_problem(step) -> str:
             return f"a chord is [modifier, ..., key] with modifiers of {', '.join(docs_window.MODIFIERS)}"
         if docs_window.system_chord(keys[:-1], keys[-1]):
             return f"{'+'.join(keys)} is a chord Windows takes itself"
+        if clipboard_chord(keys):
+            return f"{'+'.join(keys)} copies, cuts or pastes with the user's clipboard, which a run leaves alone"
     if do == "wheel":
         notches = step.get("notches")
         if isinstance(notches, bool) or not isinstance(notches, int) or not 0 < abs(notches) <= MAX_NOTCHES:
@@ -550,33 +594,100 @@ def near(point, other, reach: tuple[int, int]) -> bool:
 
 
 def title_under(menus: list[dict], point) -> dict | None:
-    """The menu whose title lies nearest 'point' within MENU_TITLE_REACH, if any."""
-    found = [menu for menu in menus if near(point, menu["at"], MENU_TITLE_REACH)]
+    """The menu whose title lies nearest 'point' within OPENER_REACH, if any."""
+    found = [menu for menu in menus if near(point, menu["at"], OPENER_REACH)]
     return min(found, key=lambda menu: abs(point[0] - menu["at"][0]), default=None)
 
 
-def rows_under(targets: list[dict], point) -> list[dict]:
-    """The rows targets whose measured rows lie under 'point' (within ROW_REACH of their column), or, when none does,
-    every rows target with a context menu: a right click elsewhere may open any of them."""
-    tables = [target for target in targets if "pitch" in target and target.get("context")]
-    under = [rows for rows in tables if abs(point[0] - rows["at"][0]) <= ROW_REACH
-             and rows["at"][1] - rows["pitch"] / 2 <= point[1]
-             <= row_point(rows, rows["count"] - 1)[1] + rows["pitch"] / 2]
-    return under or tables
+def menu_level(menu: dict) -> tuple[str, dict]:
+    """A menu of the menu bar as a level (check_actions): the point of each item the map does not avoid, with what a
+    click there may open. A submenu's parent opens its submenu, hovered too, unless one of its items is avoided."""
+    avoided = {tuple(item["at"]) for item in menu["items"] if item.get("avoid")}
+    points = {}
+    for item in menu["items"]:
+        at = tuple(item["at"])
+        if at in avoided:
+            continue
+        if "sub" not in item:
+            points[at] = "popup" if item.get("then") else None
+            continue
+        sub = points.get(at) or (f"{menu['name']}'s submenu at {list(at)}", {at: None})
+        sub[1][tuple(item["sub"])] = "popup" if item.get("then") else None
+        points[at] = sub
+    return menu["name"], points
+
+
+def context_level(rows: dict, row: list[int]) -> tuple[str, dict]:
+    """A row's context menu as a level: each item the map does not avoid, at its offset from the row's point."""
+    return f"{rows['name']}'s context menu", {
+        (row[0] + entry["offset"][0], row[1] + entry["offset"][1]): "popup" if entry.get("then") else None
+        for entry in rows["context"] if not entry.get("avoid")}
+
+
+def row_of(tables: list[dict], point) -> tuple[dict, list[int]] | None:
+    """The rows target and the row whose measured point 'point' is, exactly."""
+    return next(((rows, list(point)) for rows in tables for index in range(rows["count"])
+                 if row_point(rows, index) == list(point)), None)
+
+
+def on_rows(tables: list[dict], point) -> dict | None:
+    """The rows target whose rows lie under 'point': across their span, and from half a pitch above the first row to
+    half a pitch below the last."""
+    return next((rows for rows in tables if rows["span"][0] <= point[0] <= rows["span"][1]
+                 and rows["at"][1] - rows["pitch"] / 2 <= point[1]
+                 <= row_point(rows, rows["count"] - 1)[1] + rows["pitch"] / 2), None)
+
+
+def unknown(name: str) -> list[tuple[str, dict]]:
+    """A level the map does not know, as two: it may have opened with a text field editing, and ImGui's first Escape
+    then only ends the edit (NavUpdateCancelRequest clears the active item before it closes a popup)."""
+    return [(name, {}), (name, {})]
+
+
+def activates(step: dict) -> bool:
+    """Whether a key or chord step presses Enter or Space, which press whatever has the keyboard's focus: the button a
+    popup just closed back to, say, or one arrows or Tab moved to."""
+    return (step["do"] == "key" and step["key"] in ("enter", "space")) \
+        or (step["do"] == "chord" and step["keys"][-1] in ("enter", "space"))
+
+
+def opened_by_right_release(tables: list[dict], point, where: str, problems: list[str]) -> list[tuple[str, dict]]:
+    """The levels a right button's release at 'point' opens: a measured row's context menu (which needs room below and
+    right of the pointer, where the map measures its offsets), else a context menu the map does not know."""
+    found = row_of(tables, point)
+    if found is None:
+        return unknown(f"a context menu at {list(point)} the map does not know")
+    room = (shots.WINDOW_SIZE[0] - CONTEXT_MENU_ROOM[0], shots.WINDOW_SIZE[1] - CONTEXT_MENU_ROOM[1])
+    if point[0] > room[0] or point[1] > room[1]:
+        problems.append(f"{where}: {list(point)} right-clicks too near the window's edge for its menu to open below "
+                        "and right of the pointer, where the map measures it")
+    return [context_level(*found)]
 
 
 def check_actions(actions: list[dict], targets: list[dict], wheres: list[str]) -> list[str]:
     """The problems of a scenario's or a replay's actions, each named by its 'wheres' entry: every step as step_problem
-    checks it, and, followed in order, every step that could reach an item the map avoids. A left click on a menu's
-    title opens it, as does a move onto another title while one is open; while it is open no move or click may come
-    near an item of its that the map avoids (hovering one may open its submenu, as Recent projects does). A right click
-    opens a context menu, which no click may reach at an avoided item's offset, and which must have room to open
-    below and right of the pointer, where the offsets are measured. While either is open only moves, clicks, waits,
-    pictures and Escape go, so nothing else can reach an item (Enter on a hovered one, say). Escape closes a submenu,
-    or else the menu; a click closes them, unless it opens one."""
+    checks it, and, followed in order, every step that could reach an item the map avoids or a menu it does not know.
+
+    The model is conservative, so that it cannot take a menu for closed while it is open. What may be open is a stack
+    of levels: a press near a menu's title opens its menu; a press near a point of a target that opens a popup
+    ("then") opens one the map does not know; a right button's release (a right click, or the end of a right drag)
+    opens a measured row's context menu at that row's point, and elsewhere one the map does not know (every menu that
+    writes the user's clipboard opens so: an asset row's, an inspector component's header, a colour swatch's, an AI
+    session line's); an Enter or Space presses whatever has the keyboard's focus, and opens one the map does not know.
+    Only Escape closes a level, one at a time, and a level the map does not know takes two (ImGui's first Escape may
+    only end the edit of a text field it opened with); a click never counts as closing one (a disabled item, a
+    separator or a menu's padding leaves it open). While a level is open a step goes only to the measured point of
+    an item of it the map names and does not avoid (a submenu's parent opens the submenu, an item that opens
+    something opens a level the map does not know), moves to the menu bar's empty REST_POINT, waits, takes a picture
+    or presses Escape: no drag, wheel, text, other key, chord or request, nor any other point. No drag starts near a
+    menu's title, near a point that opens a popup, or on rows (a title opens on the press, and an item fires on a
+    release wherever the press went down)."""
     problems = []
     menus = [target for target in targets if target["kind"] == "menu"]
-    menu, submenu, context = None, False, None  # the open menu, whether one of its submenus may be, the right click
+    openers = [point for target in targets if target["kind"] != "menu" for point in opener_points(target)]
+    rows_targets = [target for target in targets if target["kind"] == "rows"]
+    tables = [rows for rows in rows_targets if rows.get("context")]
+    levels = []  # what may be open, innermost last: (its name, {point: what a click there opens})
     for action, where in zip(actions, wheres):
         steps = action.get("steps") if isinstance(action, dict) else None
         if not isinstance(steps, list):
@@ -588,41 +699,50 @@ def check_actions(actions: list[dict], targets: list[dict], wheres: list[str]) -
                 problems.append(f"{where}: {problem}")
                 continue
             do = step["do"]
-            if (menu or context) and do not in ("move", "click", "wait", "picture") and step != key("escape"):
-                problems.append(f"{where}: while a menu is open a step only moves, clicks, waits, takes a picture or "
-                                f"presses Escape (not {do})")
-            if do == "key" and step["key"] == "escape":
-                menu, submenu, context = (menu, False, None) if submenu else (None, False, None)
-            if do not in ("move", "click"):
+            if step == key("escape"):
+                levels = levels[:-1]
                 continue
-            at, button = step["at"], step.get("button", "left")
-            if menu is not None:
-                problems += [f"{where}: {at} reaches {item['label']}, an item the map avoids, in the open "
-                             f"{menu['name']}" for item in menu["items"]
-                             if item.get("avoid") and near(at, item["at"], MENU_ITEM_REACH)]
-            if context is not None and do == "click":
-                problems += [f"{where}: {at} clicks {entry['label']}, an item the map avoids, in {rows['name']}'s "
-                             "context menu" for rows in rows_under(targets, context) for entry in rows["context"]
-                             if entry.get("avoid") and near(at, [context[0] + entry["offset"][0],
-                                                                 context[1] + entry["offset"][1]], MENU_ITEM_REACH)]
-            title = title_under(menus, at)
-            opens_sub = menu is not None and any("sub" in item and near(at, item["at"], MENU_ITEM_REACH)
-                                                 for item in menu["items"])
-            if do == "move":
-                if menu is not None and title is not None:
-                    menu, submenu = title, False
-                submenu = submenu or opens_sub
+            if do in ("wait", "picture"):
+                continue
+            at, button = step.get("at"), step.get("button", "left")
+            if levels:
+                name, points = levels[-1]
+                if do == "move" and tuple(at) == REST_POINT:
+                    continue
+                if do not in ("move", "click") or button != "left" or tuple(at) not in points:
+                    what = f"a right {do}" if button == "right" else f"a {do} at {at}" if do in ("move", "click") \
+                        else f"a {do}"
+                    problems.append(f"{where}: while {name} may be open, a step goes only to an item of it the map "
+                                    f"names and does not avoid, waits, takes a picture or presses Escape (not {what})")
+                    continue
+                opens = points[tuple(at)]
+                if opens == "popup" and do == "click":
+                    levels += unknown("a popup or dialog of its item the map does not know")
+                elif isinstance(opens, tuple) and levels[-1][0] != opens[0]:
+                    levels.append(opens)
+                continue
+            if activates(step):
+                levels += unknown("a popup the item with the keyboard's focus opens on "
+                                  + "+".join(step.get("keys", [step.get("key")])))
+                continue
+            if do == "drag":
+                start = step["from"]
+                if title_under(menus, start) or any(near(start, point, OPENER_REACH) for point in openers) \
+                        or on_rows(rows_targets, start):
+                    problems.append(f"{where}: a drag from {start} starts near a menu's title, a point that opens a "
+                                    "popup, or on rows: its release could reach what its press opened")
+                    continue
+                if button == "right":
+                    levels += opened_by_right_release(tables, step["to"], where, problems)
+                continue
+            if do != "click":
                 continue
             if button == "right":
-                room = (shots.WINDOW_SIZE[0] - CONTEXT_MENU_ROOM[0], shots.WINDOW_SIZE[1] - CONTEXT_MENU_ROOM[1])
-                if at[0] > room[0] or at[1] > room[1]:
-                    problems.append(f"{where}: {at} right-clicks too near the window's edge for its menu to open "
-                                    "below and right of the pointer, where the map measures it")
-                menu, submenu, context = None, False, at
-            elif opens_sub:
-                submenu, context = True, None
-            else:
-                menu, submenu, context = (title if button == "left" else None), False, None
+                levels += opened_by_right_release(tables, at, where, problems)
+            elif title_under(menus, at):
+                levels.append(menu_level(title_under(menus, at)))
+            elif any(near(at, point, OPENER_REACH) for point in openers):
+                levels += unknown(f"the popup a press at {at} opens, which the map does not know")
     return problems
 
 
@@ -662,8 +782,9 @@ def load_scenario(path: pathlib.Path, targets: list[dict]) -> tuple[list[dict], 
     tail = data.get("tail")
     if tail is not None:
         if not isinstance(tail, dict) or isinstance(tail.get("minutes"), bool) \
-                or not isinstance(tail.get("minutes"), (int, float)) or tail["minutes"] <= 0:
-            problems.append(f"{path.name}: tail is {{\"minutes\": M, \"focus\": [areas]}} with M above 0")
+                or not isinstance(tail.get("minutes"), (int, float)) or not math.isfinite(tail["minutes"]) \
+                or tail["minutes"] <= 0:
+            problems.append(f"{path.name}: tail is {{\"minutes\": M, \"focus\": [areas]}} with M a number above 0")
         else:
             try:
                 focused(targets, tail.get("focus", []))
@@ -975,7 +1096,12 @@ class Soak:
         self.actions_file.flush()
         self.kept.append(record)
         self.by_target[action.get("target", "?")] += 1
-        for step in action["steps"]:
+        for index, step in enumerate(action["steps"]):
+            reason = self.stop_reason()
+            if reason:  # a long action (a scenario's repeat inside a repeat) stops between its steps
+                self.notes.append(f"{self.stamp()} action {self.count} stopped after {index} of its "
+                                  f"{len(action['steps'])} steps: {reason}")
+                return
             self.settle()
             self.step(step)
         # The watchdog: the editor must go on drawing.
@@ -1276,10 +1402,11 @@ def check_options(options, targets: list[dict]) -> tuple[list[dict], Picker | No
     """The run's first actions, its picker and its scenario's tail, once every option is checked; UsageError."""
     if options.editor is None or not options.editor.is_file():
         raise UsageError(f"no editor at {options.editor}" if options.editor else "pass --editor")
-    if options.minutes is not None and options.minutes <= 0:
-        raise UsageError("--minutes must be above 0")
-    if options.picture_minutes <= 0:
-        raise UsageError("--picture-minutes must be above 0")
+    # nan compares false with every number, so a nan limit would never end the run: each must be a number.
+    if options.minutes is not None and not (math.isfinite(options.minutes) and options.minutes > 0):
+        raise UsageError("--minutes must be a number above 0")
+    if not (math.isfinite(options.picture_minutes) and options.picture_minutes >= MIN_PICTURE_MINUTES):
+        raise UsageError(f"--picture-minutes must be a number from {MIN_PICTURE_MINUTES:g} up")
     project = options.project if options.project.is_absolute() else ROOT / options.project
     if not (project / "project.json").is_file():
         raise UsageError(f"--project {options.project} holds no project.json")

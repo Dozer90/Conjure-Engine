@@ -7,7 +7,12 @@
     "A row's context menu holds only the items every row's menu has in the same place: an entity row's first five",
     "(hierarchy_panel.cpp draw_menu: a child adds Move to root above Delete, the scene's row has Create child alone)",
     "and an asset row's first (asset_browser_panel.cpp draw_row_menu: scene rows add Open scene and prefab rows",
-    "Instantiate before Copy UUID, so Copy UUID, which writes the user's clipboard, is avoided in both its places)."
+    "Instantiate before Copy UUID, so Copy UUID, which writes the user's clipboard, is avoided in both its places).",
+    "A rows target's span is the pixels across its panel (from the window's edge to the splitter): no drag starts",
+    "there. The scene view's rect starts below its overlay's buttons (the toolbar at y 174 opens a popup), so a click",
+    "anywhere in it opens none. An item that opens a dialog is closed with two Escapes (the first may end only the",
+    "edit of a field it opened with): nothing is typed into it, since a disabled item (Save scene as during Play)",
+    "leaves its menu open, where a letter or Enter could reach another item."
   ],
   "window": [1920, 1080],
   "targets": [
@@ -18,7 +23,7 @@
       {"label": "New scene", "at": [60, 117], "then": "escape"},
       {"label": "Open scene...", "at": [60, 139], "then": "escape"},
       {"label": "Save scene", "at": [60, 161]},
-      {"label": "Save scene as...", "at": [60, 183], "then": "text"},
+      {"label": "Save scene as...", "at": [60, 183], "then": "escape"},
       {"label": "Save project", "at": [60, 205]},
       {"label": "Export...", "at": [60, 236], "avoid": true},
       {"label": "Quit", "at": [40, 267], "avoid": true}
@@ -33,9 +38,9 @@
     ]},
     {"name": "menu:Assets", "area": "menu:Assets", "kind": "menu", "at": [121, 13], "items": [
       {"label": "Import...", "at": [140, 42], "avoid": true},
-      {"label": "New folder...", "at": [140, 63], "then": "text"},
-      {"label": "New material...", "at": [140, 85], "then": "text"},
-      {"label": "New script...", "at": [140, 116], "then": "text"},
+      {"label": "New folder...", "at": [140, 63], "then": "escape"},
+      {"label": "New material...", "at": [140, 85], "then": "escape"},
+      {"label": "New script...", "at": [140, 116], "then": "escape"},
       {"label": "Compile scripts", "at": [140, 138]}
     ]},
     {"name": "menu:Entity", "area": "menu:Entity", "kind": "menu", "at": [179, 13], "items": [
@@ -79,10 +84,11 @@
     {"name": "toolbar:snap", "area": "toolbar", "kind": "field", "points": [[240, 47]]},
     {"name": "toolbar:play", "area": "toolbar", "kind": "click", "points": [[990, 47], [1026, 47], [1062, 47]]},
     {"name": "hierarchy:rows", "area": "hierarchy", "kind": "rows", "at": [100, 171], "pitch": 22, "count": 29,
+     "span": [0, 262],
      "context": [
        {"label": "Create child", "offset": [47, 14]},
        {"label": "Duplicate", "offset": [47, 36]},
-       {"label": "Rename", "offset": [47, 58], "then": "text"},
+       {"label": "Rename", "offset": [47, 58], "then": "escape"},
        {"label": "Disable", "offset": [47, 80]},
        {"label": "Focus", "offset": [47, 102]}
      ]},
@@ -100,7 +106,7 @@
     {"name": "inspector:popups", "area": "inspector", "kind": "click", "then": "escape",
      "points": [[1896, 119], [1800, 188], [1750, 599]]},
     {"name": "inspector:tabs", "area": "inspector", "kind": "click", "points": [[1618, 81], [1714, 81]]},
-    {"name": "scene-view:view", "area": "scene-view", "kind": "view", "rect": [270, 135, 1300, 675]},
+    {"name": "scene-view:view", "area": "scene-view", "kind": "view", "rect": [270, 200, 1300, 610]},
     {"name": "scene-view:gizmo", "area": "scene-view", "kind": "gizmo", "center": [921, 474],
      "rows": {"at": [100, 171], "pitch": 22, "count": 29}},
     {"name": "scene-view:toolbar", "area": "scene-view", "kind": "click", "then": "escape",
@@ -108,6 +114,7 @@
                 [1518, 113], [1558, 113], [1534, 174]]},
     {"name": "scene-view:tabs", "area": "scene-view", "kind": "click", "points": [[305, 81], [383, 81]]},
     {"name": "assets:rows", "area": "assets", "kind": "rows", "at": [300, 922], "pitch": 30, "count": 2,
+     "span": [0, 1136],
      "context": [
        {"label": "Reimport", "offset": [45, 15]},
        {"label": "Copy UUID", "offset": [45, 37], "avoid": true},

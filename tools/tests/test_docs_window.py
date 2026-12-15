@@ -2077,13 +2077,15 @@ class ChordAndWheelTests(unittest.TestCase):
 
 class FakeProcess32:
     """kernel32 and user32 as process_metrics uses them: process 700 is open as handle 70; 'unreadable' makes
-    GetProcessMemoryInfo fail, 'ended' gives its exit code, 'counts' are the GDI and USER objects, and 'no_gui' makes
-    GetGuiResources fail as Windows does (0, with error 87). 'closed' holds the handles closed; 'last_error' is the
-    thread's last error, left over from an earlier call at first."""
+    GetProcessMemoryInfo fail, 'ended' gives its exit code ('no_exit_code' makes reading it fail, with error 5),
+    'counts' are the GDI and USER objects, and 'no_gui' makes GetGuiResources fail as Windows does (0, with error 87).
+    'closed' holds the handles closed; 'last_error' is the thread's last error, left over from an earlier call at
+    first."""
 
     def __init__(self):
         self.unreadable = False
         self.ended = None
+        self.no_exit_code = False
         self.counts = {0: 145, 1: 61}
         self.no_gui = False
         self.closed = []
@@ -2095,6 +2097,9 @@ class FakeProcess32:
 
     def GetExitCodeProcess(self, handle, code):  # noqa: N802
         assert handle == 70
+        if self.no_exit_code:
+            self.last_error = 5
+            return 0
         code.value = 259 if self.ended is None else self.ended
         return 1
 
@@ -2151,6 +2156,13 @@ class ProcessMetricsTests(unittest.TestCase):
         api = self.api()
         api.kernel32.ended = 3
         with self.assertRaisesRegex(docs_window.CaptureError, r"process 700 has ended \(exit code 3\)"):
+            docs_window.process_metrics(api, 700)
+        self.assertEqual(api.kernel32.closed, [70])
+
+    def test_an_exit_code_windows_cannot_read_is_an_error_of_its_own(self) -> None:
+        api = self.api()
+        api.kernel32.no_exit_code = True
+        with self.assertRaisesRegex(docs_window.CaptureError, r"process 700 cannot be read \(error 5\)"):
             docs_window.process_metrics(api, 700)
         self.assertEqual(api.kernel32.closed, [70])
 
