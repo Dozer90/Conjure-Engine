@@ -642,6 +642,8 @@ namespace {
         return check;
     }
 
+#if CONJURE_COMPILER_MSVC
+    // Only the MSVC build checks the digests (see the mesh baseline test), so only it has the function.
     /// <summary>
     /// The 64-bit FNV-1a digest of vertex keys, each value's eight bytes from the lowest.
     /// </summary>
@@ -658,6 +660,7 @@ namespace {
         }
         return hash;
     }
+#endif
 }
 
 namespace {
@@ -2315,9 +2318,9 @@ TEST_SUITE("editor/kit/icons") {
             CHECK(mesh.vertices.size() == row.vertices);
             CHECK(mesh.indices.size() == row.indices);
             // The digest was captured under MSVC; another compiler may round a vertex differently.
-            if constexpr (CONJURE_COMPILER_MSVC == 1) {
-                CHECK(digest_of(vertex_keys(mesh.vertices)) == row.digest);
-            }
+#if CONJURE_COMPILER_MSVC
+            CHECK(digest_of(vertex_keys(mesh.vertices)) == row.digest);
+#endif
         }
     }
 

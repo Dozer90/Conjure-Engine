@@ -275,8 +275,8 @@ TEST_SUITE("assets/asset_type_registry") {
         CONJURE_REQUIRE_OK(
           registry.register_type(make_asset_type_desc<test_asset>(std::make_unique<test_loader>(), 3))
         );
-        const asset_type_id stable = asset_type_traits<test_asset>::id();
-        const asset_type_id churned = make_asset_type_id("conjure.test.churned");
+        static constexpr asset_type_id STABLE_ID = asset_type_traits<test_asset>::id();
+        static constexpr asset_type_id CHURNED_ID = make_asset_type_id("conjure.test.churned");
 
         core::jobs::job_system jobs = {};
         core::jobs::job_system_desc desc = {};
@@ -287,16 +287,16 @@ TEST_SUITE("assets/asset_type_registry") {
         std::atomic<u32> badLookups = 0;
         std::vector<std::function<void()>> readers = {};
         for (u32 index = 0; index < READER_COUNT; ++index) {
-            readers.emplace_back([&registry, &stop, &started, &badLookups, stable, churned] {
+            readers.emplace_back([&registry, &stop, &started, &badLookups] {
                 started.fetch_add(1);
                 while (!stop.load(std::memory_order_acquire)) {
-                    const asset_loader_lookup lookup = registry.find_loader_and_version(stable);
-                    if (lookup.loader == nullptr || lookup.version != 3 || registry.find(stable) == nullptr) {
+                    const asset_loader_lookup lookup = registry.find_loader_and_version(STABLE_ID);
+                    if (lookup.loader == nullptr || lookup.version != 3 || registry.find(STABLE_ID) == nullptr) {
                         badLookups.fetch_add(1);
                     }
                     // Only by value: the main thread may free the churned description as soon as find() returns,
                     // which the find() contract allows (a pointer lives until its type is unregistered).
-                    const asset_loader_lookup churnedLookup = registry.find_loader_and_version(churned);
+                    const asset_loader_lookup churnedLookup = registry.find_loader_and_version(CHURNED_ID);
                     if (churnedLookup.loader != nullptr || churnedLookup.version > CHANGE_COUNT) {
                         badLookups.fetch_add(1);
                     }
@@ -314,7 +314,7 @@ TEST_SUITE("assets/asset_type_registry") {
             const std::string extra = std::format("conjure.test.extra{}", change % 7);
             CONJURE_REQUIRE_OK(registry.register_type(named_desc("conjure.test.churned", change + 1)));
             CONJURE_REQUIRE_OK(registry.register_type(named_desc(extra)));
-            CONJURE_REQUIRE_OK(registry.unregister_type(churned));
+            CONJURE_REQUIRE_OK(registry.unregister_type(CHURNED_ID));
             CONJURE_REQUIRE_OK(registry.unregister_type(make_asset_type_id(extra)));
         }
         stop.store(true, std::memory_order_release);
