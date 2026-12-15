@@ -231,10 +231,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           clean: true
-      # As in package-windows, at /tmp/conjure-release.
+      # As in package-windows, at /var/tmp/conjure-release: /tmp may be a tmpfs (as on Ubuntu 26.04), which holds its
+      # files in memory and is too small for the two build trees and the .NET SDK.
       - name: Copy the checkout to the release folder
         run: |
-          root=/tmp/conjure-release
+          root=/var/tmp/conjure-release
           rm -rf "$root"
           git worktree prune
           GIT_LFS_SKIP_SMUDGE=1 git worktree add --detach "$root" HEAD
@@ -269,7 +270,7 @@ jobs:
       - name: Delete the release folder
         if: always()
         run: |
-          root=/tmp/conjure-release
+          root=/var/tmp/conjure-release
           dotnet="$root/build/release-dotnet/dotnet"
           if [ -x "$dotnet" ]; then "$dotnet" build-server shutdown || true; fi
           rm -rf "$root" || true
