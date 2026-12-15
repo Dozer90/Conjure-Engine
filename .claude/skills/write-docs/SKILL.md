@@ -232,6 +232,10 @@ with a project, the default layout.
    - Clear a text field by clicking in it, then `end` and a backspace for each character: the keys of
      `docs_window.KEYS` (End, Home, Delete, the arrows) move and edit as a person's do.
    - Close a floating panel with the control that opened it (the Window menu item toggles its panel), not Escape.
+   - Wait for an input whose effect ends later with `"until"`, not a guessed `waitFrames`: Assets > Compile scripts
+     builds in the background, so its click takes `"until": "script.reloaded"` (the built scripts are loaded) or,
+     for a build meant to fail, `"script.compiled"` (its verdict). Only an event the editor sends after the input
+     counts, the input's `waitFrames` follow it, and a page whose event does not come in 120 seconds fails.
 4. **Check the markers and command files** on any OS; this starts no editor:
    `python tools/docs_screenshots.py --markers [PAGE ...]`. On a page with a command file, every shot must have a
    marker and every marker a shot, and a picture that no shot takes any more must be deleted. A page without a

@@ -3,7 +3,8 @@
 
 Every case builds its own docs/api tree in a temporary folder. Three stand-ins replace what a real run needs:
 - the editor, a small script that answers each request on standard input as conjure_editor --ai-stdio does (an event
-  first, then the answer) and records its command line and the requests it got;
+  first, then the answer; the events numbered with one rising seq, and an input's "until" event sent before or after
+  the input as the case asks) and records its command line and the requests it got;
 - Windows' capture, an object that hands out pictures of the window's size painted as the case asks, records the
   text and keys posted to the window and hands out a pointer that records its moves and presses (and can stop the
   run the way docs_window.Pointer's guards do);
@@ -50,12 +51,24 @@ FAKE_EDITOR = textwrap.dedent("""\
     looks = int(os.environ.get("FAKE_EDITOR_OPEN_LOOKS", "0"))
     opened = None
     received = []
+    # Events carry one rising seq, as event_broadcaster numbers them. FAKE_EDITOR_UNTIL "name:before" sends the event
+    # "name" last with every request before the input (FAKE_EDITOR_INPUT_MARK, a file the stand-in capture writes when
+    # it gives one), and "name:after" once, with the FAKE_EDITOR_UNTIL_LATE-th request from the input on. The record
+    # keeps the index of the first request after the input ("input") and how many of those events went out ("sent").
+    until, _, when = os.environ.get("FAKE_EDITOR_UNTIL", "").partition(":")
+    late = int(os.environ.get("FAKE_EDITOR_UNTIL_LATE", "3"))
+    mark = os.environ.get("FAKE_EDITOR_INPUT_MARK")
+    # FAKE_EDITOR_FRAME_SECONDS: how long each editor.wait_frames takes, so a wait that polls does not spin.
+    frame_seconds = float(os.environ.get("FAKE_EDITOR_FRAME_SECONDS", "0"))
+    seq = 0
+    sent = 0
+    input_at = None
     # What the run root held when the editor started (the editor runs in the root's TOOL_FOLDER).
     root = sorted(os.listdir(pathlib.Path.cwd().parent))
     def save():
         if record:
-            pathlib.Path(record).write_text(json.dumps({"arguments": arguments, "requests": received, "root": root}),
-                                            encoding="utf-8")
+            pathlib.Path(record).write_text(json.dumps({"arguments": arguments, "requests": received, "root": root,
+                                                        "input": input_at, "sent": sent}), encoding="utf-8")
     save()
     for logged in os.environ.get("FAKE_EDITOR_LOG", "").split("|"):
         print(logged, file=sys.stderr, flush=True)
@@ -73,7 +86,19 @@ FAKE_EDITOR = textwrap.dedent("""\
                                         "saveChanges: true to save them first, or discard: true", "details": {}}}),
                   flush=True)
             continue
-        print(json.dumps({"event": "command.executed", "seq": 1, "frame": 1, "data": {}}), flush=True)
+        seq += 1
+        print(json.dumps({"event": "command.executed", "seq": seq, "frame": 1, "data": {}}), flush=True)
+        marked = bool(mark) and os.path.exists(mark)
+        if marked and input_at is None:
+            input_at = len(received) - 1
+        if until and ((when == "before" and not marked)
+                      or (when == "after" and marked and len(received) - input_at == late)):
+            seq += 1
+            sent += 1
+            print(json.dumps({"event": until, "seq": seq, "frame": 1, "data": {}}), flush=True)
+        save()
+        if request["cmd"] == "editor.wait_frames":
+            time.sleep(frame_seconds)
         if request["cmd"] == failing:
             print(json.dumps({"id": request["id"], "ok": False,
                               "error": {"code": "INVALID_ARGS", "message": "args.x: bad", "details": {}}}), flush=True)
@@ -209,6 +234,7 @@ class FakeCapture:
         self.checks = 0
         self.reattached = []  # (process, old window, size) of each reattach
         self.reattach_fail = ""
+        self.mark: pathlib.Path | None = None  # the file written at each input, for the stand-in editor
         self.windows = []  # the window of each capture
         self.pointers = []  # the window of each pointer made
         self.parked_on = []  # the window of each park
@@ -236,10 +262,17 @@ class FakeCapture:
         self.pointers.append(window)
         return FakePointer(self, window)
 
+    def given(self) -> None:
+        """Tells the stand-in editor an input was given (FAKE_EDITOR_INPUT_MARK), when the case set 'mark'."""
+        if self.mark is not None:
+            self.mark.touch()
+
     def type(self, window: str, text: str) -> None:
+        self.given()
         self.posted.append(("type", text))
 
     def press(self, window: str, key: str) -> None:
+        self.given()
         self.posted.append(("press", key))
 
     def capture(self, window: str, cursor: bool = False) -> docs_window.Picture:
@@ -295,6 +328,7 @@ class FakePointer:
 
     def press(self, button: str) -> None:
         self.step()
+        self.capture.given()
         self.capture.posted.append(("down", button))
         self.held.append(button)
 
@@ -570,17 +604,44 @@ class CommandFileTests(TestCase):
                     "request 13: crop must be [x, y, width, height] in whole pixels",
                     "request 15: shot 'twice' is taken twice",
                     "request 16: click must be [x, y] in whole pixels inside the 1920x1080 window",
-                    "request 17: click takes button, click, waitFrames (not double)",
+                    "request 17: click takes button, click, until, waitFrames (not double)",
                     "request 17: click must be [x, y]", "request 18: button must be one of left, right",
                     "request 19: text must be a string", "request 20: key must be one of backspace, delete",
                     "request 21: waitFrames must be a whole number",
-                    "request 22: move takes move, waitFrames (not button)",
+                    "request 22: move takes move, until, waitFrames (not button)",
                     "request 23: drag must be [[x, y], [x, y]], from and to",
                     "request 24: drag must be [[x, y], [x, y]]", "request 24: button must be one of left, right",
                     "request 25: cursor must be true or false", "request 26: key must be one of"]
         self.assertEqual(len(problems), len(expected), problems)
         for problem, text in zip(problems, expected):
             self.assertIn(text, problem)
+
+    def test_until_waits_on_an_input_alone_for_an_event_the_editor_sends(self) -> None:
+        # The page check (--markers) refuses it, before any run: on a request or a shot, and with an unknown event.
+        page, problems = self.tree.load(self.tree.page("tour", commands={"requests": [
+            {"shot": "main-window"},
+            {"click": [121, 13]},
+            {"click": [145, 138], "until": "script.reloaded"},
+            {"key": "enter", "until": "script.compiled", "waitFrames": 0},
+            {"cmd": "script.compile", "args": {}, "until": "script.compiled"},
+            {"shot": "inspector", "crop": INSPECTOR_CROP, "until": "script.compiled"},
+            {"text": "Mover", "until": "script.built"},
+            {"move": [5, 5], "until": True},
+        ]}))
+        self.assertIsNone(page.commands)
+        expected = ["request 5: until belongs to an input (click, move, drag, text or key)",
+                    "request 6: a shot takes shot, crop, ignore, waitFrames and cursor (not until)",
+                    "request 7: until must be one of script.compiled, script.reloaded (got 'script.built')",
+                    "request 8: until must be one of script.compiled, script.reloaded (got True)"]
+        self.assertEqual(len(problems), len(expected), problems)
+        for problem, text in zip(problems, expected):
+            self.assertIn(text, problem)
+
+        commands, problems = self.load({"requests": [{"click": [145, 138], "until": "script.reloaded"},
+                                                     {"key": "enter", "until": "script.compiled", "waitFrames": 0},
+                                                     {"drag": [[1, 1], [9, 9]]}]})
+        self.assertEqual(problems, [])
+        self.assertEqual([step.until for step in commands.requests], ["script.reloaded", "script.compiled", None])
 
     def test_a_file_that_is_no_json_object_is_reported(self) -> None:
         path = self.tree.api / "images" / "page" / shots.COMMAND_FILE_NAME
@@ -1454,6 +1515,88 @@ class RunTests(TestCase):
                 self.assertEqual(len(capture.cursors), captured)
                 self.assertEqual(capture.posted, [])
                 self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
+
+    def run_until(self, given: dict, capture: FakeCapture | None = None, **environment: str):
+        """Takes a page whose one input, 'given', waits "until" its event, with frames that take a little time; its
+        problems and what the stand-in editor recorded."""
+        self.source = self.tree.page("tour", commands={"requests": [
+            {"shot": "main-window"}, given, {"shot": "inspector", "crop": INSPECTOR_CROP}]})
+        capture = capture or FakeCapture()
+        capture.mark = pathlib.Path(self.folder.name) / "input-given"
+        capture.mark.unlink(missing_ok=True)
+        summary, problems, review = self.run_page(capture, FAKE_EDITOR_INPUT_MARK=str(capture.mark),
+                                                  FAKE_EDITOR_FRAME_SECONDS="0.02", **environment)
+        return problems, self.tree.recorded()
+
+    def test_an_input_with_until_waits_for_its_event_after_the_input_then_its_frames(self) -> None:
+        poll = shots.UNTIL_POLL_FRAMES
+        for given, event, before, frames in (
+                # A key or text has no request right before it, so the tool asks editor.state first: every event sent
+                # before the input has been read when it is posted. The event comes with the third request after it.
+                ({"key": "enter", "until": "script.reloaded", "waitFrames": 7}, "script.reloaded",
+                 ("editor.state", None), [poll, poll, poll, 7]),
+                # A click's hover wait is that request; its hold wait is the first after the press.
+                ({"click": [145, 138], "until": "script.compiled", "waitFrames": 7}, "script.compiled",
+                 ("editor.wait_frames", shots.HOVER_FRAMES), [shots.CLICK_HOLD_FRAMES, poll, poll, 7])):
+            with self.subTest(given=given):
+                problems, recorded = self.run_until(given, FAKE_EDITOR_UNTIL=f"{event}:after")
+                self.assertEqual(problems, [])
+                self.assertEqual(recorded["sent"], 1)
+                requests = recorded["requests"]
+                last = requests[recorded["input"] - 1]
+                self.assertEqual((last["cmd"], last["args"].get("frames")), before)
+                after = [request["args"]["frames"] for request in requests[recorded["input"]:]
+                         if request["cmd"] == "editor.wait_frames"]
+                self.assertEqual(after[:4], frames)
+                self.assertTrue((self.images / "inspector.jxl").is_file())
+
+    def test_an_until_event_that_never_comes_fails_the_page_naming_it_and_the_timeout(self) -> None:
+        with unittest.mock.patch.object(shots, "UNTIL_TIMEOUT_SECONDS", 2):
+            started = time.monotonic()
+            problems, recorded = self.run_until({"key": "enter", "until": "script.reloaded"})
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('the editor sent no script.reloaded within 2 seconds of the input {"key": "enter"}', problems[0])
+        self.assertEqual(recorded["sent"], 0)
+        self.assertEqual(recorded["requests"][-1]["cmd"], "editor.quit")
+        self.assertFalse((self.images / "main-window.jxl").exists())
+
+    def test_an_until_event_sent_before_the_input_does_not_end_the_wait(self) -> None:
+        # The editor sends script.reloaded with every request before the key, the last event before its editor.state
+        # answer, and never after: only a seq above the last one read before the input counts.
+        with unittest.mock.patch.object(shots, "UNTIL_TIMEOUT_SECONDS", 2):
+            problems, recorded = self.run_until({"key": "enter", "until": "script.reloaded"},
+                                                FAKE_EDITOR_UNTIL="script.reloaded:before")
+        self.assertEqual(recorded["requests"][recorded["input"] - 1]["cmd"], "editor.state")
+        self.assertEqual(recorded["sent"], recorded["input"])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('the editor sent no script.reloaded within 2 seconds of the input {"key": "enter"}', problems[0])
+        self.assertFalse((self.images / "main-window.jxl").exists())
+
+    def test_the_guards_are_checked_while_an_until_waits(self) -> None:
+        capture = FakeCapture()
+        made = capture.pointer
+
+        def pointer(window: str) -> FakePointer:
+            # This pointer's guard stops the run once the key is posted, as someone touching the mouse would.
+            given = made(window)
+            check = given.check
+
+            def guarded() -> None:
+                check()
+                if ("press", "enter") in capture.posted:
+                    raise docs_window.Interrupted("someone used the mouse or the keyboard: the run stopped")
+            given.check = guarded
+            return given
+        capture.pointer = pointer
+        # The wait checks the guard while it looks: without that, the event that never comes would end the page with
+        # a problem after UNTIL_TIMEOUT_SECONDS instead.
+        with unittest.mock.patch.object(shots, "UNTIL_TIMEOUT_SECONDS", 30), \
+                self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse"):
+            started = time.monotonic()
+            self.run_until({"key": "enter", "until": "script.reloaded"}, capture)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(self.tree.recorded()["requests"][-1]["cmd"], "editor.quit")
 
     def test_typed_text_gets_the_run_root_for_work(self) -> None:
         capture = FakeCapture()

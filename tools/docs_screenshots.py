@@ -65,7 +65,14 @@ there are no modifier keys, which GLFW reads from the real keyboard. Each input 
 DEFAULT_INPUT_WAIT_FRAMES). A click or a drag also lets the editor draw a frame between moving and pressing, and a
 click one between pressing and releasing: ImGui takes a press on a tab, a table row or the viewport only when the
 pointer was over it the frame before (HOVER_FRAMES). A shot whose last input since the shot before is a click, move or
-drag shows the pointer; "cursor": true or false says otherwise.
+drag shows the pointer; "cursor": true or false says otherwise. An input whose effect ends later, such as Assets >
+Compile scripts, which builds in the background, can wait for it: "until": "script.reloaded" (one of UNTIL_EVENTS)
+waits after the input for the editor to send that event, then waits the input's "waitFrames". The editor numbers the
+events it sends with one rising sequence, and only one numbered after the last event read before the input counts (the
+editor answered a request just before the input, so every event it sent earlier had been read): an event from before
+the input never ends the wait. The guards are checked while it waits, and a page whose event does not come within
+UNTIL_TIMEOUT_SECONDS fails, naming it. Only an input takes "until"; the command file's check refuses it on a request or
+a shot, and refuses an event that is not in UNTIL_EVENTS.
 
 Every path a picture may show (the start screen's folders, Recent projects, the Console's lines) is under the run root,
 --run-root, by default DEFAULT_RUN_ROOT. The pages are public, so the tool refuses a root whose path holds the Windows
@@ -158,6 +165,14 @@ HELD_CHECK_SECONDS = 0.05
 QUIT_TIMEOUT_SECONDS = 60
 CONVERT_TIMEOUT_SECONDS = 120
 DEFAULT_INPUT_WAIT_FRAMES = 5
+# The events an input's "until" may wait for: ones the editor sends every client unasked (event_broadcaster.h: all but
+# log and command.executed) and that end what an input starts. A build Assets > Compile scripts starts ends with
+# script.compiled, whether it succeeded or failed, and, when it succeeded, script.reloaded once the menu's reload loaded
+# what it built.
+UNTIL_EVENTS = ("script.compiled", "script.reloaded")
+# How long an input's "until" waits for its event before the page fails, and how many frames apart it looks.
+UNTIL_TIMEOUT_SECONDS = 120
+UNTIL_POLL_FRAMES = 5
 # Auto exposure adapts over a launch's first frames. Before its first shot a page waits until the window's mean level
 # (its status bar left out) moves less than EXPOSURE_STILL_LEVELS in EXPOSURE_CHECK_FRAMES frames, for at most
 # EXPOSURE_FRAMES frames. A mean moves with exposure but hardly with the renderer's per-frame noise: in feature_test
@@ -248,6 +263,7 @@ class Input:
     value: tuple[int, int] | tuple[tuple[int, int], tuple[int, int]] | str
     button: str
     wait_frames: int
+    until: str | None = None  # one of UNTIL_EVENTS: the event the editor sends when what the input started ends
 
 
 @dataclasses.dataclass(frozen=True)
@@ -390,6 +406,10 @@ def load_command_file(path: pathlib.Path, root: pathlib.Path = ROOT) -> tuple[Co
         if not isinstance(command, str) or not command:
             problems.append(f"{where} has no \"cmd\" (and is no shot or input)")
             continue
+        if "until" in entry:
+            problems.append(f"{where}: until belongs to an input (click, move, drag, text or key); a request's answer "
+                            "already comes when it is done")
+            continue
         if command in REFUSED_COMMANDS:
             problems.append(f"{where}: {command} is refused here; {REFUSED_COMMANDS[command]}")
             continue
@@ -466,10 +486,10 @@ def parse_shot(entry: dict, where: str) -> tuple[Shot | None, list[str]]:
 
 def parse_input(entry: dict, where: str) -> tuple[Input | None, list[str]]:
     """An input entry ({"click": [x, y], "button"?: "left" | "right"}, {"move": [x, y]}, {"drag": [[x, y], [x, y]],
-    "button"?}, {"text": "..."} or {"key": name}, each with "waitFrames"?) and its problems."""
+    "button"?}, {"text": "..."} or {"key": name}, each with "waitFrames"? and "until"?) and its problems."""
     kinds = [kind for kind in INPUT_KINDS if kind in entry]
     kind = kinds[0]
-    allowed = {kind, "waitFrames"} | ({"button"} if kind in ("click", "drag") else set())
+    allowed = {kind, "waitFrames", "until"} | ({"button"} if kind in ("click", "drag") else set())
     problems = []
     unknown = sorted(set(entry) - allowed)
     if unknown:
@@ -497,9 +517,12 @@ def parse_input(entry: dict, where: str) -> tuple[Input | None, list[str]]:
     wait = entry.get("waitFrames", DEFAULT_INPUT_WAIT_FRAMES)
     if isinstance(wait, bool) or not isinstance(wait, int) or wait < 0:
         problems.append(f"{where}: waitFrames must be a whole number from 0")
+    until = entry.get("until")
+    if until is not None and until not in UNTIL_EVENTS:
+        problems.append(f"{where}: until must be one of {', '.join(UNTIL_EVENTS)} (got {until!r})")
     if problems:
         return None, problems
-    return Input(kind, value, button, wait), []
+    return Input(kind, value, button, wait, until), []
 
 
 def window_point(value) -> tuple[int, int] | None:
@@ -941,6 +964,9 @@ class EditorSession:
             self.log.close()
             raise
         SESSIONS.add(self)
+        # The events read so far, as (name, seq), and the highest seq among them: what an input's "until" waits on.
+        self.events: list[tuple[str, int]] = []
+        self.seen = 0
         self.lines: queue.Queue[str | None] = queue.Queue()
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
@@ -955,9 +981,9 @@ class EditorSession:
             self.lines.put(None)
 
     def request(self, request: dict, timeout: float = REQUEST_TIMEOUT_SECONDS, check=None) -> dict:
-        """Sends 'request' and returns its answer, skipping events and any other line. With 'check' (the pointer's
-        guard, while a button is held), calls it at least every HELD_CHECK_SECONDS while it waits, so whatever it raises
-        ends the wait at once."""
+        """Sends 'request' and returns its answer, recording the events read before it (events) and skipping any
+        other line. With 'check' (the pointer's guard, while a button is held or an input's "until" waits), calls it at
+        least every HELD_CHECK_SECONDS while it waits, so whatever it raises ends the wait at once."""
         what = f"request {request['id']} ({request['cmd']})"
         try:
             self.process.stdin.write(json.dumps(request) + "\n")
@@ -982,7 +1008,14 @@ class EditorSession:
                 message = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(message, dict) and "ok" in message and message.get("id") == request["id"]:
+            if not isinstance(message, dict):
+                continue
+            name, seq = message.get("event"), message.get("seq")
+            if isinstance(name, str) and isinstance(seq, int) and not isinstance(seq, bool):
+                self.events.append((name, seq))
+                self.seen = max(self.seen, seq)
+                continue
+            if "ok" in message and message.get("id") == request["id"]:
                 return message
 
     def wait_frames(self, frames: int, timeout: float = REQUEST_TIMEOUT_SECONDS, check=None) -> None:
@@ -994,6 +1027,24 @@ class EditorSession:
                               timeout, check)
         if not answer["ok"]:
             raise SessionError(f"editor.wait_frames failed: {failure(answer)}")
+
+    def wait_for(self, event: str, after: int, what: str, check) -> None:
+        """Waits for the editor to send 'event' with a seq above 'after' (the last seq read before the input 'what'),
+        letting it draw UNTIL_POLL_FRAMES frames between looks and calling 'check' (the pointer's guard) as request
+        does; a SessionError naming the event once UNTIL_TIMEOUT_SECONDS pass without it."""
+        late = f"the editor sent no {event} within {UNTIL_TIMEOUT_SECONDS} seconds of the input {what}"
+        deadline = time.monotonic() + UNTIL_TIMEOUT_SECONDS
+        while not any(name == event and seq > after for name, seq in self.events):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SessionError(late)
+            try:
+                self.wait_frames(UNTIL_POLL_FRAMES, remaining, check)
+            except SessionError as error:
+                # A look cut short by the deadline is the wait's timeout; an editor that quit or failed is its own.
+                if time.monotonic() < deadline:
+                    raise
+                raise SessionError(late) from error
 
     def close(self) -> None:
         """Asks the editor to quit, dropping the scene's unsaved changes, and waits for it; kills it when it does not
@@ -1073,7 +1124,9 @@ def take(page: Page, editor: pathlib.Path, root: pathlib.Path, capture) -> tuple
                 last_input = None
                 continue
             if isinstance(step, Input):
-                give_input(step, window, capture, pointer, session)
+                before = give_input(step, window, capture, pointer, session)
+                if step.until is not None:
+                    session.wait_for(step.until, before, describe(step), pointer.check)
                 session.wait_frames(step.wait_frames)
                 last_input = step.kind
                 continue
@@ -1161,11 +1214,20 @@ def mean_level(picture: docs_window.Picture) -> float:
     return (sum(body) - 255 * pixels) / (3 * pixels)
 
 
-def give_input(step: Input, window: int, capture, pointer, session: EditorSession) -> None:
-    """One input step: the real pointer for a click, move or drag; posted messages for text and keys."""
+def give_input(step: Input, window: int, capture, pointer, session: EditorSession) -> int:
+    """One input step: the real pointer for a click, move or drag; posted messages for text and keys. Returns the seq
+    of the last event read before the input (session.seen), taken after an answer the editor sent just before it, so
+    every event it sent earlier has been read: a click's or a drag's hover wait, or for another input with "until" a
+    look at editor.state."""
+    if step.kind not in ("click", "drag") and step.until is not None:
+        answer = session.request({"id": "docs-screenshots:sync", "cmd": "editor.state", "args": {}})
+        if not answer["ok"]:
+            raise SessionError(f"editor.state failed: {failure(answer)}")
+    before = session.seen
     if step.kind == "click":
         pointer.move(*step.value)
         session.wait_frames(HOVER_FRAMES)
+        before = session.seen
         pointer.press(step.button)
         session.wait_frames(CLICK_HOLD_FRAMES, HELD_WAIT_SECONDS, pointer.check)
         pointer.release(step.button)
@@ -1175,6 +1237,7 @@ def give_input(step: Input, window: int, capture, pointer, session: EditorSessio
         (from_x, from_y), (to_x, to_y) = step.value
         pointer.move(from_x, from_y)
         session.wait_frames(HOVER_FRAMES)
+        before = session.seen
         pointer.press(step.button)
         session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS, pointer.check)
         for index in range(1, DRAG_STEPS + 1):
@@ -1186,6 +1249,17 @@ def give_input(step: Input, window: int, capture, pointer, session: EditorSessio
         capture.type(window, step.value)
     else:
         capture.press(window, step.value)
+    return before
+
+
+def describe(step: Input) -> str:
+    """An input as a command file writes it, such as {"click": [145, 138]}, for a problem."""
+    value = step.value
+    if step.kind in ("click", "move"):
+        value = list(value)
+    elif step.kind == "drag":
+        value = [list(point) for point in value]
+    return json.dumps({step.kind: value})
 
 
 class ConvertError(Exception):
