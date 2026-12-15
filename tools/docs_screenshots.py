@@ -996,10 +996,14 @@ class EditorSession:
             raise SessionError(f"editor.wait_frames failed: {failure(answer)}")
 
     def close(self) -> None:
-        """Asks the editor to quit and waits for it; kills it when it does not quit."""
+        """Asks the editor to quit, dropping the scene's unsaved changes, and waits for it; kills it when it does not
+        quit. The project is the run's own copy, removed after the run. Without discard the editor refuses to quit
+        while its scene has unsaved changes (a page that ends on an edit, or one that fails part way), and an editor
+        with a window outlives its input. So the run waited out QUIT_TIMEOUT_SECONDS and then killed it."""
         if self.process.poll() is None:
             with contextlib.suppress(SessionError):
-                self.request({"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {}}, QUIT_TIMEOUT_SECONDS)
+                self.request({"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {"discard": True}},
+                             QUIT_TIMEOUT_SECONDS)
         with contextlib.suppress(OSError):
             self.process.stdin.close()
         try:

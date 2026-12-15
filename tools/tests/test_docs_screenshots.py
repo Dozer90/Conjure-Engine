@@ -35,11 +35,15 @@ import docs_screenshots as shots  # noqa: E402
 import docs_window  # noqa: E402
 
 FAKE_EDITOR = textwrap.dedent("""\
-    import json, os, pathlib, sys
+    import json, os, pathlib, sys, time
     arguments = sys.argv[1:]
     record = os.environ.get("FAKE_EDITOR_RECORD")
     failing = os.environ.get("FAKE_EDITOR_FAIL", "")
     quitting = os.environ.get("FAKE_EDITOR_QUIT", "")
+    # FAKE_EDITOR_UNSAVED: the scene has unsaved changes, so editor.quit is refused unless it saves or discards them
+    # (commands_editor.cpp), and the refused editor stays up after its input ends, as one with a window does.
+    unsaved = os.environ.get("FAKE_EDITOR_UNSAVED") == "1"
+    refused = False
     # project.open: the project the restart ends with (FAKE_EDITOR_OPENS, "none" when the open falls back), once
     # project.info was asked FAKE_EDITOR_OPEN_LOOKS times; relative paths are read against the editor's folder.
     opens = os.environ.get("FAKE_EDITOR_OPENS")
@@ -61,6 +65,14 @@ FAKE_EDITOR = textwrap.dedent("""\
         save()
         if request["cmd"] == quitting:
             sys.exit(4)
+        if request["cmd"] == "editor.quit" and unsaved and not (request["args"].get("discard")
+                                                                or request["args"].get("saveChanges")):
+            refused = True
+            print(json.dumps({"id": request["id"], "ok": False,
+                              "error": {"code": "INVALID_ARGS", "message": "the scene has unsaved changes: pass "
+                                        "saveChanges: true to save them first, or discard: true", "details": {}}}),
+                  flush=True)
+            continue
         print(json.dumps({"event": "command.executed", "seq": 1, "frame": 1, "data": {}}), flush=True)
         if request["cmd"] == failing:
             print(json.dumps({"id": request["id"], "ok": False,
@@ -84,6 +96,8 @@ FAKE_EDITOR = textwrap.dedent("""\
         print(json.dumps({"id": request["id"], "ok": True, "result": result}), flush=True)
         if request["cmd"] == "editor.quit":
             break
+    if refused:
+        time.sleep(10)  # past the 5 s QUIT_TIMEOUT_SECONDS the test that sets FAKE_EDITOR_UNSAVED gives the tool
     """)
 
 FAKE_JXL = textwrap.dedent("""\
@@ -1550,7 +1564,19 @@ class RunTests(TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("the editor's window is at 150 % display scale"), problems)
         self.assertEqual(self.tree.recorded()["requests"], [
-            {"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {}}])
+            {"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {"discard": True}}])
+
+    def test_an_editor_with_unsaved_changes_quits_and_is_not_left_to_time_out(self) -> None:
+        # A page that ends on an edit, or fails part way, leaves the scene unsaved. A plain editor.quit was refused and
+        # the run then waited QUIT_TIMEOUT_SECONDS for an editor that stays up, before killing it.
+        kill = shots.subprocess.Popen.kill
+        with unittest.mock.patch.object(shots, "QUIT_TIMEOUT_SECONDS", 5), \
+                unittest.mock.patch.object(shots.subprocess.Popen, "kill", autospec=True, side_effect=kill) as killed:
+            summary, problems, review = self.run_page(FAKE_EDITOR_UNSAVED="1")
+        self.assertEqual(self.tree.recorded()["requests"][-1],
+                         {"id": "docs-screenshots:quit", "cmd": "editor.quit", "args": {"discard": True}})
+        self.assertEqual(killed.call_count, 0, "the editor was killed after waiting out its quit")
+        self.assertEqual(problems, [])
 
     def test_a_page_whose_sample_has_scripts_and_no_built_assembly_fails_before_the_editor_starts(self) -> None:
         project = self.tree.root / "samples" / "demo"
