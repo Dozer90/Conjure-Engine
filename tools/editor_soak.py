@@ -29,34 +29,38 @@ typed into. Typed text never holds a path, and no chord copies, cuts or pastes (
 targets of the areas it names ("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before
 the editor starts.
 
---scenario runs a list of entries first, each built by the driver into one action from names of the map, never from
-raw points (a raw point could land on a menu the driver did not open, or on a panel a drag moved): "click" a target's
-point or row, a menu's item through its title (and its submenu's parent) or a row's context item through its row's
-right click ("toolbar:play", "toolbar:play#2", "hierarchy:rows#3", "menu:File/Save scene",
-"hierarchy:rows#3/Duplicate"), with "button" right for a context menu; "open" a menu, a submenu (by one of its items)
-or a row's context menu, clicking nothing in it; "move"; "drag" from a point of a drag, splitter, scrub or gizmo target
-to a name or {"target": name, "offset": [dx, dy]}; "text" "into" a field, which its click opens and Enter ends; "key"
-and "chord" ("at" a name first), never Enter, Space or an arrow, which press or move to whatever has the keyboard's
-focus; "wheel" "at" a name; "shot", "cmd", "waitFrames", and "repeat" groups (an action per repetition). An entry that
-gives the editor input ends by closing what it may have opened, and one that moves panels resets the layout, so the
-next finds nothing open and every panel where the map measured it. The optional "tail" runs random actions in its own
-focus for its minutes. MAP_CHECK_FILE is the scenario of a new or changed map's first run, and of a desktop the driver
-has not run on: it opens every menu and context menu and takes their pictures, clicking no item, so the map's points
-are seen to land where it says before a random run clicks them.
+--scenario runs a list of entries first, each built by the driver into one action from names of the map, never from raw
+points (a raw point could land on a menu the driver did not open, or on a panel a drag moved): "click" a target's point
+or row, a menu's item through its title (and its submenu's parent) or a row's context item through its row's right click
+("toolbar:play", "toolbar:play#2", "hierarchy:rows#3", "menu:File/Save scene", "hierarchy:rows#3/Duplicate"), with
+"button" right for a context menu; "open" a menu, a submenu (by one of its items) or a row's context menu, clicking
+nothing in it; "move"; "drag" from a point of a drag, splitter, scrub or gizmo target to a name or {"target": name,
+"offset": [dx, dy]}; "text" "into" a field, which its click opens and Enter ends; "key" and "chord" ("at" a name first),
+never a key of FOCUS_KEYS (Enter, Space, the arrows, Tab, Home and End press, or move the focus or a list's cursor in,
+whatever has the keyboard's focus) and no chord that ends in one of them or in Escape; "wheel" "at" a view (a panel's
+scroll would outlast the layout's reset); "shot", "cmd", "waitFrames", and "repeat" groups (an action per repetition).
+The optional "tail" runs random actions in its own focus for its minutes. MAP_CHECK_FILE is the scenario of a new or
+changed map's first run, and of a desktop the driver has not run on: it opens every menu and context menu and takes
+their pictures, clicking no item, so the map's points are seen to land where it says before a random run clicks them.
 
 Every action goes to actions.jsonl in --out before it runs, with the launch of the editor it ran in and how it was made:
 the picker's seed, focus and index, or the scenario's entry. --replay builds each again from that and the current map,
 refuses a line that does not say how it was made or whose steps differ from what it builds (the map changed since the
 run, or the line was edited), and runs them, starting the editor again where its run did. So a scenario or a replay runs
-only actions the driver builds itself. After every action the driver closes what may be open (close_menus: the rest
-point, then Escape twice), and before every Escape it moves to REST_POINT, since a hovered submenu row opens again at
-once: each action starts with nothing open.
+only actions the driver builds itself. After every action, a picker's, a scenario's or a replay's, and between the
+entries of a repeat group, the driver puts the editor back as the map measured it (normalise): it closes what may be
+open (close_menus: the rest point, then Escape twice) and resets the layout (editor.layout.reset closes every panel the
+default layout does not show, such as the Themes panel Edit > Preferences floats, and brings each region's default tab
+to the front again). So no list says which steps open or move what, and each action starts with nothing open and every
+panel where the map measured it. Before every Escape key of a step (a chord ends in none) the driver moves to REST_POINT
+and lets the editor draw a frame, since a hovered submenu row opens again at once and a posted key comes before a move
+the editor has not yet seen.
 
 So, by construction, a scenario cannot: click a widget the map does not name and measure (a new widget gets a target,
-and the map check's pictures, first); work a widget from the keyboard (no arrow, and Enter or Space only in a
-field's text); carry state from one entry to the next (each closes what it opened, so no picture shows a hover state or
-half-typed text); keep panels where a drag left them (the layout is reset after it); or replay a run made under another
-map (its lines no longer build the same steps).
+and the map check's pictures, first); work a widget from the keyboard (no key of FOCUS_KEYS but the Enter that ends a
+field's text); carry state from one entry to the next (normalise follows each, so no picture shows a hover state or
+half-typed text); keep panels where a drag or a tab left them; scroll a panel; or replay a run made under another map
+(its lines no longer build the same steps).
 
 The guards are docs_window's: the run stops at once, letting go of every button, once anyone else uses the mouse or
 keyboard, moves the pointer, or brings another window to the front or over the editor; a stop that only saw the
@@ -112,9 +116,11 @@ STOP_FILE = "STOP"
 # After each action the editor draws this many frames, within WATCHDOG_SECONDS. At the fixed frame delta of 1/60 s it
 # is more than ImGui's double-click time (0.30 s), so two actions' clicks on one spot never make a double click, which
 # no logged action means and a replay might not repeat.
+# After every action: the watchdog's frames, which also let the layout's reset settle (the editor brings the default
+# tabs to the front over up to 8 frames, editor_workspace_layout.cpp DEFAULT_TABS_FRAMES).
 ACTION_WAIT_FRAMES = 20
 STEP_WAIT_FRAMES = 4  # between the steps of one action, as a menu opening before its item is clicked
-SETTLE_WAIT_FRAMES = 30  # after a layout reset, a focus or a dialog's text, before the next step
+SETTLE_WAIT_FRAMES = 30  # after the launch's layout reset and a gizmo's focus (F), before the next step
 WATCHDOG_SECONDS = 30.0
 INCIDENT_CAP = 5
 KEPT_ACTIONS = 20
@@ -127,8 +133,8 @@ DEFAULT_MINUTES = 60.0
 DEFAULT_PICTURE_MINUTES = 15.0
 FRAME_WINDOW_MINUTES = 10
 MEMORY_SLOPE_FLAG_MB_PER_HOUR = 50.0
-# The menu bar's empty part, right of the scene's name: the pointer rests there before Escape closes a menu, since a
-# hovered submenu row opens again at once (the editor's kit popups).
+# The menu bar's empty part, right of the scene's name: the pointer rests there, and the editor draws a frame, before
+# every Escape key, since a hovered submenu row opens again at once (the editor's kit popups).
 REST_POINT = (1200, 13)
 # What a field gets typed: numbers of every size and sign, words and other scripts. Never a path: no separator, colon
 # or "..", so no save can be pointed out of the project.
@@ -154,9 +160,6 @@ MAX_ACTION_STEPS = 10000
 # lands anywhere in it (the map's check): half the widest title's box across (Window's, x 254 to 320) and half the
 # menu bar's height.
 OPENER_REACH = (34, 13)
-# The room a context menu needs right of and below the pointer to open there, where the map measures its offsets: every
-# row of a rows target with a context menu has it (the map's check).
-CONTEXT_MENU_ROOM = (200, 120)
 MIN_PICTURE_MINUTES = 1.0  # a picture is a whole-window PNG: no more than one a minute
 
 
@@ -179,7 +182,7 @@ def load_layout(path: pathlib.Path) -> list[dict]:
     """The map's targets, checked: UsageError naming each problem."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, RecursionError) as error:  # ValueError: bad JSON, or a number past int()'s digits
         raise UsageError(f"the layout map {path} cannot be read: {error}") from error
     if data.get("window") != list(shots.WINDOW_SIZE):
         raise UsageError(f"the layout map {path} is measured for {data.get('window')}, not {list(shots.WINDOW_SIZE)}")
@@ -204,15 +207,14 @@ def load_layout(path: pathlib.Path) -> list[dict]:
                      if chord and docs_window.system_chord(chord[:-1], chord[-1])]
         problems += [f"{where}: the chord {chord} copies, cuts or pastes with the user's clipboard"
                      for chord in target.get("chords", []) if chord and clipboard_chord(chord)]
+        problems += [f"{where}: the chord {chord} ends in {chord[-1]}, which presses, moves the keyboard's focus or "
+                     "closes what is open" for chord in target.get("chords", [])
+                     if chord and chord[-1] in CHORD_LAST_REFUSED]
         entries = target.get("items", []) + target.get("context", [])
         thens = [target.get("then")] + [entry.get("then") for entry in entries]
         problems += [f"{where}: then must be escape, not {then!r}" for then in thens if then not in (None, "escape")]
-        room = (shots.WINDOW_SIZE[0] - CONTEXT_MENU_ROOM[0], shots.WINDOW_SIZE[1] - CONTEXT_MENU_ROOM[1])
-        if target.get("context") and "pitch" in target:
-            rows = [row_point(target, number) for number in range(target["count"])]
-            problems += [f"{where}: the row at {row} is too near the window's edge for its context menu to open below "
-                         "and right of the pointer, where the map measures it"
-                         for row in rows if row[0] > room[0] or row[1] > room[1]]
+        if target.get("context"):
+            problems += menu_problems(target, where)
     if not problems:
         # A click in a view lands anywhere in its rectangle, so none may come near what a press there opens.
         openers = [point for target in data["targets"] for point in opener_points(target)]
@@ -226,6 +228,30 @@ def load_layout(path: pathlib.Path) -> list[dict]:
     if problems:
         raise UsageError(f"the layout map {path} is wrong: " + "; ".join(problems))
     return data["targets"]
+
+
+def menu_problems(target: dict, where: str) -> list[str]:
+    """A rows target's context menu gives the size of the largest menu its rows open ("menu": [width, height] right of
+    and below the pointer), which holds every item the map lists, and every row has that room inside the window: there
+    the menu opens below and right of the pointer, where the map measures its offsets."""
+    menu = target.get("menu")
+    if not isinstance(menu, list) or len(menu) != 2 \
+            or not all(isinstance(size, int) and not isinstance(size, bool) and size > 0 for size in menu):
+        return [f"{where}: a context menu gives its largest size, \"menu\": [width, height] in whole pixels"]
+    problems = []
+    for item in target["context"]:
+        offset = item.get("offset") if isinstance(item, dict) else None
+        if not isinstance(offset, list) or len(offset) != 2 \
+                or any(isinstance(number, bool) or not isinstance(number, int) for number in offset):
+            problems.append(f"{where}: a context item is {{\"label\", \"offset\": [dx, dy]}} in whole pixels")
+        elif not (0 < offset[0] < menu[0] and 0 < offset[1] < menu[1]):
+            problems.append(f"{where}: the item {item.get('label')} at {offset} lies outside the menu's {menu}")
+    if "pitch" in target:
+        rows = [row_point(target, number) for number in range(target["count"])]
+        problems += [f"{where}: the row at {row} is too near the window's edge for its {menu} context menu to open "
+                     "below and right of the pointer, where the map measures it" for row in rows
+                     if row[0] + menu[0] > shots.WINDOW_SIZE[0] or row[1] + menu[1] > shots.WINDOW_SIZE[1]]
+    return problems
 
 
 def clipboard_chord(keys: list[str]) -> bool:
@@ -291,13 +317,18 @@ def wait(frames: int) -> dict:
     return {"do": "wait", "frames": frames}
 
 
-def reset_layout() -> list[dict]:
-    return [wait(SETTLE_WAIT_FRAMES), {"do": "request", "cmd": "editor.layout.reset", "args": {}}]
-
-
 def close_menus() -> list[dict]:
     """Moves to the empty menu bar, then Escape twice: a submenu, then its menu."""
     return [{"do": "move", "at": list(REST_POINT)}, key("escape"), key("escape")]
+
+
+def normalise() -> list[dict]:
+    """What follows every action (Soak.act) and every entry of a repeat group, so that the next finds the editor as
+    the map measured it: nothing open (close_menus) and the default layout. editor.layout.reset puts every panel back
+    in its place, closes every panel the default layout does not show (a floating Themes panel, the Profiler) and
+    brings each region's default tab to the front, over the frames ACTION_WAIT_FRAMES gives it. No list of the steps
+    that open or move something is needed: whatever a step did to the panels, the reset undoes."""
+    return [*close_menus(), {"do": "request", "cmd": "editor.layout.reset", "args": {}}]
 
 
 def escape_unknown() -> list[dict]:
@@ -340,14 +371,13 @@ def menu_steps(rng: random.Random, target: dict) -> list[dict]:
     steps = [click(target["at"]), wait(STEP_WAIT_FRAMES)]
     items = [item for item in target["items"] if not item.get("avoid")]
     if not items or rng.random() < ESCAPE_CHANCE:
-        return steps + close_menus()
+        return steps  # left open: the action's normalise closes it
     item = rng.choice(items)
     if "sub" in item:
         steps += [{"do": "move", "at": item["at"]}, wait(STEP_WAIT_FRAMES), click(item["sub"])]
     else:
         steps.append(click(item["at"]))
-    steps += then_steps(item.get("then")) + close_menus()
-    return steps + (reset_layout() if item.get("layout") else [])
+    return steps + then_steps(item.get("then"))
 
 
 def rows_steps(rng: random.Random, target: dict) -> list[dict]:
@@ -397,14 +427,14 @@ def gizmo_steps(rng: random.Random, target: dict) -> list[dict]:
 
 
 def drag_steps(rng: random.Random, target: dict) -> list[dict]:
-    return [{"do": "drag", "from": target["from"], "to": rng.choice(target["to"]), "button": "left"}, *reset_layout()]
+    return [{"do": "drag", "from": target["from"], "to": rng.choice(target["to"]), "button": "left"}]
 
 
 def splitter_steps(rng: random.Random, target: dict) -> list[dict]:
     x, y, axis = rng.choice(target["points"])
     reach = rng.choice((-1, 1)) * rng.randint(20, target["reach"])
     to = in_rect(WINDOW_RECT, [x + reach, y] if axis == "x" else [x, y + reach])
-    return [{"do": "drag", "from": [x, y], "to": to, "button": "left"}, *reset_layout()]
+    return [{"do": "drag", "from": [x, y], "to": to, "button": "left"}]
 
 
 def keys_steps(rng: random.Random, target: dict) -> list[dict]:
@@ -460,12 +490,14 @@ SCENARIO_KEYS = {"click": {"click", "button", "shot", "waitFrames"}, "open": {"o
                  "shot": {"shot"}, "cmd": {"cmd", "args"}, "repeat": {"repeat", "steps"},
                  "waitFrames": {"waitFrames"}}
 SCENARIO_KINDS = tuple(SCENARIO_KEYS)
-INPUT_KINDS = ("click", "open", "move", "drag", "text", "key", "chord", "wheel")  # entries that end with close_menus
 DRAG_STARTS = ("drag", "splitter", "scrub", "gizmo")  # the kinds of target a drag may start from
-LAYOUT_KINDS = ("drag", "splitter")  # their drags move panels, so the layout is reset after them
-# Keys that press, or move the keyboard's focus to, whatever has it: a scenario gives them only inside a field's
-# action ("text" with "into"), whose click put the focus in the field.
-FOCUS_KEYS = ("enter", "space", "up", "down", "left", "right")
+# Keys that press, or move the keyboard's focus or a list's cursor (and its scroll) in, whatever has the focus. A
+# scenario gives Enter only at the end of a field's text ("text" with "into"), whose click put the focus in the field,
+# and none of the others. No step of a run presses another of them, and no chord ends in one of them or in Escape
+# (step_problem; the map's check for the picker's chords).
+FOCUS_KEYS = ("enter", "space", "up", "down", "left", "right", "tab", "home", "end")
+CHORD_LAST_REFUSED = (*FOCUS_KEYS, "escape")
+MAX_INDEX_DIGITS = 6  # a name's "#n": no map has a million rows, and int() refuses a number of 4,300 digits or more
 MAX_REPLAY_INDEX = 1_000_000  # a picker's actions a replay builds again to reach one: a day's run is about 100,000
 
 
@@ -481,7 +513,7 @@ def resolve(value, targets: dict, where: str, problems: list[str], end: bool = F
     named_part, _, label = value.partition("/")
     name, numbered, index = named_part.partition("#")
     target = targets.get(name)
-    if target is None or (numbered and not (index.isascii() and index.isdigit())):
+    if target is None or (numbered and not (index.isascii() and index.isdigit() and len(index) <= MAX_INDEX_DIGITS)):
         problems.append(f"{where}: {value!r} names no point of the layout map")
         return None
     number = int(index) if index else 1
@@ -509,6 +541,9 @@ def resolve(value, targets: dict, where: str, problems: list[str], end: bool = F
         found = [row_point(target, row) for row in range(target["count"])]
     elif end and target["kind"] == "drag":
         found = target["to"]
+    elif "rect" in target:  # a view: its centre, and any point of it opens nothing (the map's check)
+        x, y, width, height = target["rect"]
+        found = [[x + width // 2, y + height // 2]]
     else:
         found = target.get("points") or [target.get("at") or target.get("from") or target.get("center")
                                           or target.get("hover")]
@@ -556,7 +591,7 @@ def click_entry(entry: dict, targets: dict, where: str, problems: list[str]) -> 
     if "sub" in item:
         steps += [{"do": "move", "at": list(item["at"])}, wait(STEP_WAIT_FRAMES)]
     steps += [click(found["point"]), *after, *shot, *then_steps(item.get("then"))]
-    return steps + ([*close_menus(), *reset_layout()] if item.get("layout") else [])
+    return steps
 
 
 def open_entry(entry: dict, targets: dict, where: str, problems: list[str]) -> list[dict]:
@@ -593,6 +628,10 @@ def other_entry(kind: str, entry: dict, targets: dict, where: str, problems: lis
             return []
         if found["item"] is not None:
             problems.append(f"{where}: a {kind} names a target's point, not an item: items are reached by clicking")
+            return []
+        if kind == "wheel" and found["target"]["kind"] != "view":
+            problems.append(f"{where}: a wheel turn goes only over a view of the map: a panel's scroll would outlast "
+                            "the layout's reset")
             return []
         point = found["point"]
     if kind == "move":
@@ -634,14 +673,14 @@ def other_entry(kind: str, entry: dict, targets: dict, where: str, problems: lis
         problems.append(f"{where}: a drag starts at a point of a {', '.join(DRAG_STARTS)} target of the map")
         return []
     steps = [{"do": "drag", "from": start["point"], "to": end, "button": entry.get("button", "left")}, *after]
-    return steps + (reset_layout() if start["target"]["kind"] in LAYOUT_KINDS else [])
+    return steps
 
 
 def entry_steps(entry, targets: dict, where: str, problems: list[str]) -> list[dict]:
     """One scenario entry as the steps the driver builds for it, each value checked as an action's step is
-    (step_problem). An entry that gives the editor input ends by closing what it may have opened (close_menus), so
-    the next entry finds nothing open; a repeat group inside another is its entries over and over, ACTION_WAIT_FRAMES
-    apart, so no two clicks make a double click."""
+    (step_problem). A repeat group inside another is its entries over and over with normalise and ACTION_WAIT_FRAMES
+    between every two, so each finds the editor as the map measured it and no two clicks make a double click; the
+    action's own normalise follows its last (Soak.act)."""
     kinds = [kind for kind in SCENARIO_KINDS if kind in entry] if isinstance(entry, dict) else []
     if not kinds:
         problems.append(f"{where}: an entry is an object, one of {', '.join(SCENARIO_KINDS)}")
@@ -661,16 +700,17 @@ def entry_steps(entry, targets: dict, where: str, problems: list[str]) -> list[d
         if not isinstance(entry.get("steps"), list) or not entry["steps"]:
             problems.append(f"{where}: a repeat's steps are a list of entries")
             return []
+        between = [*normalise(), wait(ACTION_WAIT_FRAMES)]
         once = []
         for index, inner in enumerate(entry["steps"], start=1):
             built = entry_steps(inner, targets, f"{where} step {index}", problems)
-            once += ([wait(ACTION_WAIT_FRAMES)] if once and built else []) + built
+            once += (between if once and built else []) + built
         if len(problems) > known:
             return []
-        if len(once) * count > MAX_ACTION_STEPS:
+        if (len(once) + len(between)) * count > MAX_ACTION_STEPS:
             problems.append(f"{where}: a repeat inside another makes more than {MAX_ACTION_STEPS} steps of one action")
             return []
-        return [*once, *([wait(ACTION_WAIT_FRAMES)] + once) * (count - 1)]
+        return [*once, *(between + once) * (count - 1)]
     if kind == "cmd":
         steps = [{"do": "request", "cmd": entry["cmd"], "args": entry.get("args", {})}]
     elif kind == "shot":
@@ -689,7 +729,7 @@ def entry_steps(entry, targets: dict, where: str, problems: list[str]) -> list[d
     if found:
         problems.append(f"{where}: {found[0]}")
         return []
-    return steps + (close_menus() if kind in INPUT_KINDS else [])
+    return steps
 
 
 def named(value, names) -> bool:
@@ -719,6 +759,8 @@ def step_problem(step) -> str:
             return f"text {text!r} could name a path ({' '.join(PATH_CHARACTERS)} or ..), which the run never types"
     if do == "key" and not named(step.get("key"), docs_window.KEYS):
         return f"key must be one of {', '.join(sorted(docs_window.KEYS))}"
+    if do == "key" and step["key"] in FOCUS_KEYS and step["key"] != "enter":  # the driver's Enter ends a field's text
+        return f"{step['key']} presses, or moves to, whatever has the keyboard's focus: no step of a run gives it"
     if do == "chord":
         keys = step.get("keys")
         if not isinstance(keys, list) or not keys or not named(keys[-1], docs_window.CHORD_KEYS) \
@@ -728,6 +770,9 @@ def step_problem(step) -> str:
             return f"{'+'.join(keys)} is a chord Windows takes itself"
         if clipboard_chord(keys):
             return f"{'+'.join(keys)} copies, cuts or pastes with the user's clipboard, which a run leaves alone"
+        if keys[-1] in CHORD_LAST_REFUSED:
+            return (f"{'+'.join(keys)} ends in {keys[-1]}, which presses, moves the keyboard's focus or closes what is "
+                    "open: no chord of a run does")
     if do == "wheel":
         notches = step.get("notches")
         if isinstance(notches, bool) or not isinstance(notches, int) or not 0 < abs(notches) <= MAX_NOTCHES:
@@ -754,7 +799,7 @@ def load_scenario(path: pathlib.Path, targets: list[dict]) -> tuple[list[dict], 
     how it was made so that a replay builds it again. Its "vars" work as in a command file."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, RecursionError) as error:  # ValueError: bad JSON, or a number past int()'s digits
         raise UsageError(f"the scenario {path} cannot be read: {error}") from error
     if not isinstance(data, dict) or not isinstance(data.get("steps", []), list):
         raise UsageError(f"the scenario {path} is no object with a list of steps")
@@ -785,6 +830,8 @@ def load_scenario(path: pathlib.Path, targets: list[dict]) -> tuple[list[dict], 
                 or not isinstance(tail.get("minutes"), (int, float)) or not math.isfinite(tail["minutes"]) \
                 or tail["minutes"] <= 0:
             problems.append(f"{path.name}: tail is {{\"minutes\": M, \"focus\": [areas]}} with M a number above 0")
+        elif not isinstance(focus := tail.get("focus", []), list) or not all(isinstance(area, str) for area in focus):
+            problems.append(f"{path.name}: a tail's focus is a list of areas")
         else:
             try:
                 focused(targets, tail.get("focus", []))
@@ -834,7 +881,7 @@ def load_replay(path: pathlib.Path, targets: list[dict]) -> list[dict]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
         records = [(number, json.loads(line)) for number, line in enumerate(lines, start=1) if line.strip()]
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, RecursionError) as error:  # ValueError: bad JSON or text, or past int()'s digits
         raise UsageError(f"--replay {path} cannot be read: {error}") from error
     problems, actions, pickers = [], [], {}
     for number, record in records:
@@ -1084,8 +1131,11 @@ class Soak:
         elif do == "text":
             self.capture.type(self.window, step["text"])
         elif do == "key":
-            if step["key"] == "escape":  # a hovered submenu row opens again at once: Escape comes from the rest point
+            if step["key"] == "escape":
+                # A hovered submenu row opens again at once: Escape comes from the rest point, once the editor drew a
+                # frame with the pointer there, since the posted key would otherwise reach it before the move.
                 self.pointer.move(*REST_POINT)
+                self.session.wait_frames(shots.HOVER_FRAMES, WATCHDOG_SECONDS, self.check)
             self.capture.press(self.window, step["key"])
         elif do == "chord":
             *modifiers, name = step["keys"]
@@ -1150,10 +1200,10 @@ class Soak:
                 return
             self.settle()
             self.step(step)
-        for step in close_menus():  # whatever an action opened, the next one finds nothing open
+        for step in normalise():  # whatever an action opened or moved, the next finds the editor as the map measured it
             self.settle()
             self.step(step)
-        # The watchdog: the editor must go on drawing.
+        # The watchdog: the editor must go on drawing (and the reset settles).
         self.session.wait_frames(ACTION_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
         stats = self.request("profiler.frame_stats", {})
         if stats["ok"] and isinstance((stats.get("result") or {}).get("cpuMs"), (int, float)):

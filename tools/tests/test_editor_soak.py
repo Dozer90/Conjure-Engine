@@ -44,8 +44,9 @@ FAKE_EDITOR = textwrap.dedent("""\
     # FAKE_SOAK_QUIT_AT / FAKE_SOAK_HANG_AT: the editor quits at, or stops answering from, its n-th request; once
     # when FAKE_SOAK_ONCE names a file (made then), at every start without it. A hang ends HANG_SECONDS on, the
     # stand-in exiting: a run whose waits are bounded found it and ended this editor long before, and a wait the
-    # driver failed to bound (or to guard) then ends there, so its case fails instead of the suite hanging.
-    HANG_SECONDS = 20
+    # driver failed to bound (or to guard) then ends there, so its case fails instead of the suite hanging. Longer
+    # than every case's own bound (30 s at most), so that no case passes by the stand-in's exit.
+    HANG_SECONDS = 45
     quit_at = int(os.environ.get("FAKE_SOAK_QUIT_AT", "0"))
     hang_at = int(os.environ.get("FAKE_SOAK_HANG_AT", "0"))
     once = os.environ.get("FAKE_SOAK_ONCE")
@@ -404,15 +405,20 @@ class LayoutTests(unittest.TestCase):
                     "chords": [["alt", "z"], ["ctrl", "nope"], ["ctrl", "escape"]]},
                    {"name": "m", "area": "menu:X", "kind": "menu", "at": [5, 5],
                     "items": [{"label": "I", "at": [5, 30], "then": "text"}]},
-                   {"name": "c", "area": "keys", "kind": "keys", "chords": [["ctrl", "v"], ["shift", "delete"]]}]
+                   {"name": "c", "area": "keys", "kind": "keys", "chords": [["ctrl", "v"], ["shift", "delete"]]},
+                   {"name": "f", "area": "keys", "kind": "keys",
+                    "chords": [["shift", "tab"], ["ctrl", "end"], ["shift", "escape"], ["up"], ["ctrl", "z"]]}]
         with self.assertRaises(soak.UsageError) as raised:
             soak.load_layout(self.write(targets))
         message = str(raised.exception)
         for part in ("(1920, 5) lies outside the window", "needs a name of its own", "kind must be one of",
                      "['alt', 'z']", "['ctrl', 'nope']", "['ctrl', 'escape'] is one Windows takes itself",
                      "then must be escape, not 'text'", "['ctrl', 'v'] copies, cuts or pastes",
-                     "['shift', 'delete'] copies"):
+                     "['shift', 'delete'] copies", "the chord ['shift', 'tab'] ends in tab",
+                     "the chord ['ctrl', 'end'] ends in end", "the chord ['shift', 'escape'] ends in escape",
+                     "the chord ['up'] ends in up"):
             self.assertIn(part, message)
+        self.assertNotIn("['ctrl', 'z']", message)
 
     def test_a_view_may_not_reach_what_a_press_opens(self) -> None:
         # A click lands anywhere in a view's rectangle: a menu's title or a popup's button near it would open.
@@ -426,22 +432,47 @@ class LayoutTests(unittest.TestCase):
         targets[2]["rect"] = [270, 40, 500, 500]
         self.assertEqual(len(soak.load_layout(self.write(targets))), 3)
         # A title's box is as wide as its word: Window's runs 33 px either side of the point the map clicks.
-        targets = [{"name": "menu:Window", "area": "menu:Window", "kind": "menu", "at": [287, 13], "items": []},
-                   {"name": "v", "area": "x", "kind": "view", "rect": [318, 0, 100, 100]}]
-        with self.assertRaisesRegex(soak.UsageError, re.escape("reaches [287, 13]")):
-            soak.load_layout(self.write(targets))
+        # Rects that touch its box (x 254 to 320, y 2 to 24) at each edge: its last column, its first, and below.
+        for rect in ([318, 0, 100, 100], [155, 0, 100, 100], [319, 0, 100, 100], [254, 26, 66, 100]):
+            targets = [{"name": "menu:Window", "area": "menu:Window", "kind": "menu", "at": [287, 13], "items": []},
+                       {"name": "v", "area": "x", "kind": "view", "rect": rect}]
+            with self.subTest(rect=rect), self.assertRaisesRegex(soak.UsageError, re.escape("reaches [287, 13]")):
+                soak.load_layout(self.write(targets))
 
     def test_every_row_with_a_context_menu_has_room_for_it(self) -> None:
-        # The map measures a context menu's items below and right of the pointer, where ImGui opens it if it fits.
-        with unittest.mock.patch.object(soak, "CONTEXT_MENU_ROOM", (200, 200)), \
-                self.assertRaisesRegex(soak.UsageError, r"assets:rows\): the row at \[300, 922\] is too near"):
-            soak.load_layout(soak.LAYOUT_FILE)
+        # The map measures a context menu's items below and right of the pointer, where ImGui opens it if it fits:
+        # each rows target gives the size of the largest menu its rows open, which every row has room for. A child
+        # entity's has seven items and a separator (4 + 7 * 22 + 9 + 4 px tall), a scene's or prefab's asset four.
+        menus = {target["name"]: target["menu"] for target in map_targets() if target.get("context")}
+        self.assertEqual(set(menus), {"hierarchy:rows", "assets:rows"})
+        self.assertGreaterEqual(menus["hierarchy:rows"][1], 4 + 7 * 22 + 9 + 4)
+        self.assertGreaterEqual(menus["assets:rows"][1], 4 + 4 * 22 + 9 + 4)
+        layout = json.loads(soak.LAYOUT_FILE.read_text(encoding="utf-8"))
+        next(target for target in layout["targets"] if target["name"] == "assets:rows")["menu"] = [200, 200]
+        with self.assertRaisesRegex(soak.UsageError, r"assets:rows\): the row at \[300, 922\] is too near"):
+            soak.load_layout(self.write(layout["targets"], layout["window"]))
         targets = [{"name": "r", "area": "x", "kind": "rows", "at": [100, 940], "pitch": 22, "count": 2,
-                    "context": [{"label": "A", "offset": [40, 14]}]}]
+                    "menu": [200, 120], "context": [{"label": "A", "offset": [40, 14]}]}]
         with self.assertRaisesRegex(soak.UsageError, r"the row at \[100, 962\] is too near"):
             soak.load_layout(self.write(targets))
         targets[0]["count"] = 1
         self.assertEqual(len(soak.load_layout(self.write(targets))), 1)
+        targets[0]["at"] = [1721, 100]  # 1721 + 200 runs past the window's 1920 columns
+        with self.assertRaisesRegex(soak.UsageError, r"the row at \[1721, 100\] is too near"):
+            soak.load_layout(self.write(targets))
+        targets[0]["at"] = [100, 940]
+        for menu, reason in ((None, "gives its largest size"), ([200], "gives its largest size"),
+                             ([200, True], "gives its largest size"), ([200, 0], "gives its largest size"),
+                             ([200, 1.5], "gives its largest size"), ([200, 14], "lies outside the menu's"),
+                             ([40, 120], "lies outside the menu's")):
+            targets[0]["menu"] = menu
+            with self.subTest(menu=menu), self.assertRaisesRegex(soak.UsageError, re.escape(reason)):
+                soak.load_layout(self.write(targets))
+        targets[0]["menu"] = [200, 120]
+        for offset in (None, [40], [40, "14"], [40, True]):
+            targets[0]["context"] = [{"label": "A", "offset": offset}]
+            with self.subTest(offset=offset), self.assertRaisesRegex(soak.UsageError, "a context item is"):
+                soak.load_layout(self.write(targets))
 
     def test_a_map_measured_for_another_window_size_is_refused(self) -> None:
         with self.assertRaisesRegex(soak.UsageError, "measured for"):
@@ -523,6 +554,21 @@ class PickerTests(unittest.TestCase):
             self.assertEqual([{**action, "launch": 1} for action in json.loads(json.dumps(actions))],
                              soak.load_replay(path, self.targets))
 
+    def test_no_step_presses_a_focus_key_but_a_field_s_enter_nor_ends_a_chord_in_one_or_in_escape(self) -> None:
+        # Literal names, so that a shorter FOCUS_KEYS fails: Tab, Home and End move a list's cursor and scroll it
+        # (the kit's tree view), the others press or move the focus; a chord's Escape skips the rest point's move.
+        for name in ("space", "up", "down", "left", "right", "tab", "home", "end"):
+            with self.subTest(key=name):
+                self.assertIn("presses, or moves to", soak.step_problem({"do": "key", "key": name}))
+        for name in ("enter", "escape", "backspace", "delete"):
+            with self.subTest(key=name):
+                self.assertEqual(soak.step_problem({"do": "key", "key": name}), "")
+        for name in ("enter", "space", "up", "down", "left", "right", "tab", "home", "end", "escape"):
+            for keys in (["shift", name], [name]):
+                with self.subTest(keys=keys):
+                    self.assertIn(f"ends in {name}", soak.step_problem({"do": "chord", "keys": keys}))
+        self.assertEqual(soak.step_problem({"do": "chord", "keys": ["ctrl", "z"]}), "")
+
     def test_every_step_the_picker_gives_passes_the_step_check(self) -> None:
         # Requests from ALLOWED_REQUESTS alone, no clipboard or system chord, no path typed; Enter only to end the
         # edit of a field the action clicked and typed into (or emptied), never in a menu or after an item.
@@ -571,23 +617,18 @@ class PickerTests(unittest.TestCase):
             self.assertFalse(set(text) & set("/\\:"), text)
             self.assertNotIn("..", text)
 
-    def test_a_layout_change_is_followed_by_a_reset(self) -> None:
-        by_name = {target["name"]: target for target in self.targets}
-        resets = items = 0
+    def test_no_action_lists_what_it_opens_or_moves(self) -> None:
+        # The run normalises after every action (Soak.act; RunTests), so no action closes or resets on its own: a
+        # menu left open (ESCAPE_CHANCE), a Window item's panel, a dock tab's or a splitter's drag all end as picked.
+        rest, open_menus = {"do": "move", "at": list(soak.REST_POINT)}, 0
         for action in self.actions(4, 3000):
-            steps = action["steps"]
-            target = by_name[action["target"]]
-            clicks = [step["at"] for step in steps if step["do"] == "click"]
-            # A menu's item is the click after its title's, a submenu's its last click.
-            chosen = [item for item in target.get("items", []) if len(clicks) > 1
-                      and clicks[-1] in (item["at"], item.get("sub"))]
-            layout = target["kind"] in ("drag", "splitter") or any(item.get("layout") for item in chosen)
-            items += any(item.get("layout") for item in chosen)
-            reset = steps[-1] == {"do": "request", "cmd": "editor.layout.reset", "args": {}}
-            self.assertEqual(reset, layout, (action["target"], chosen))
-            resets += reset
-        self.assertGreater(items, 10)
-        self.assertGreater(resets, 20)
+            self.assertFalse([step for step in action["steps"] if step["do"] == "request" or step == rest],
+                             action["target"])
+            open_menus += action["area"].startswith("menu:") and len(action["steps"]) == 2
+        self.assertGreater(open_menus, 20)  # a menu's title clicked, then left for the run's normalise to close
+        self.assertEqual(soak.normalise(), [{"do": "move", "at": list(soak.REST_POINT)}, soak.key("escape"),
+                                            soak.key("escape"),
+                                            {"do": "request", "cmd": "editor.layout.reset", "args": {}}])
 
     def test_every_point_an_action_reaches_lies_in_the_window(self) -> None:
         for action in self.actions(8, 4000):
@@ -621,7 +662,8 @@ class ScenarioTests(unittest.TestCase):
         return soak.load_scenario(self.path, self.targets)
 
     def test_entries_are_built_from_names_of_the_map(self) -> None:
-        close, reset = soak.close_menus(), soak.reset_layout()
+        # Each entry's steps end where its input left the editor: the run normalises after every action.
+        reset = {"do": "request", "cmd": "editor.layout.reset", "args": {}}
         actions, tail = self.load({"vars": {"name": "Rock"}, "steps": [
             {"click": "toolbar:play"},
             {"click": "toolbar:play#2", "button": "right", "waitFrames": 3},
@@ -634,40 +676,42 @@ class ScenarioTests(unittest.TestCase):
             {"text": "${name}", "into": "inspector:fields#2"},
             {"repeat": 2, "steps": [{"key": "escape"}, {"move": "toolbar:tools#3"}]},
             {"chord": ["ctrl", "z"], "at": "keys"},
-            {"wheel": -2, "at": "scene-view:tabs#2"},
+            {"wheel": -2, "at": "scene-view:view"},
             {"drag": ["dock:Console", "dock:Console#3"]},
             {"drag": ["inspector:scrub#2", {"target": "inspector:scrub#2", "offset": [40, 0]}]},
             {"cmd": "editor.state"},
             {"shot": "after"},
             {"waitFrames": 9}], "tail": {"minutes": 1, "focus": ["hierarchy"]}})
         steps = [action["steps"] for action in actions]
-        self.assertEqual(steps[0], [soak.click([990, 47]), soak.wait(5), *close])
-        self.assertEqual(steps[1], [soak.click([1026, 47], "right"), soak.wait(3), *close])
+        self.assertEqual(steps[0], [soak.click([990, 47]), soak.wait(5)])
+        self.assertEqual(steps[1], [soak.click([1026, 47], "right"), soak.wait(3)])
         # An item through its menu's title; a submenu's through its parent's row; a context item through its row.
-        self.assertEqual(steps[2], [soak.click([26, 13]), soak.wait(4), soak.click([60, 161]), soak.wait(5), *close])
+        self.assertEqual(steps[2], [soak.click([26, 13]), soak.wait(4), soak.click([60, 161]), soak.wait(5)])
         self.assertEqual(steps[3], [soak.click([69, 13]), soak.wait(4), {"do": "move", "at": [100, 147]},
-                                    soak.wait(4), soak.click([270, 170]), soak.wait(5), *close])
+                                    soak.wait(4), soak.click([270, 170]), soak.wait(5)])
         self.assertEqual(steps[4], [soak.click([100, 215], "right"), soak.wait(4), soak.click([147, 273]),
-                                    soak.wait(5), *soak.escape_unknown(), soak.key("escape"), *close])
-        self.assertEqual(steps[5][-len(close + reset) - len(close):], [*close, *reset, *close])  # a Window item
+                                    soak.wait(5), *soak.escape_unknown(), soak.key("escape")])
+        self.assertEqual(steps[5], [soak.click([287, 13]), soak.wait(4), soak.click([300, 85]), soak.wait(5)])
         self.assertEqual(steps[6], [soak.click([69, 13]), soak.wait(4), {"do": "move", "at": [100, 147]},
-                                    soak.wait(4), soak.wait(5), {"do": "picture", "name": "preferences"}, *close])
-        self.assertEqual(steps[7], [soak.click([100, 193], "right"), soak.wait(4), soak.wait(5), *close])
+                                    soak.wait(4), soak.wait(5), {"do": "picture", "name": "preferences"}])
+        self.assertEqual(steps[7], [soak.click([100, 193], "right"), soak.wait(4), soak.wait(5)])
         self.assertEqual(steps[8], [soak.click([1734, 257]), soak.wait(4), {"do": "text", "text": "Rock"},
-                                    *soak.enter(), soak.wait(5), *close])
-        # A repeat group is an action per repetition, so a stop comes between them; each entry closes.
-        once = [soak.key("escape"), soak.wait(5), *close, soak.wait(soak.ACTION_WAIT_FRAMES),
-                {"do": "move", "at": [86, 47]}, soak.wait(5), *close]
+                                    *soak.enter(), soak.wait(5)])
+        # A repeat group is an action per repetition, so a stop comes between them; its entries are normalised
+        # between, and the run normalises after each repetition.
+        once = [soak.key("escape"), soak.wait(5), *soak.normalise(), soak.wait(soak.ACTION_WAIT_FRAMES),
+                {"do": "move", "at": [86, 47]}, soak.wait(5)]
         self.assertEqual(steps[9:11], [once, once])
         self.assertEqual([action["target"] for action in actions[9:11]], ["scenario#10.1", "scenario#10.2"])
         self.assertEqual(steps[11], [{"do": "move", "at": [921, 474]}, {"do": "chord", "keys": ["ctrl", "z"]},
-                                     soak.wait(5), *close])
-        self.assertEqual(steps[12], [{"do": "wheel", "at": [383, 81], "notches": -2}, soak.wait(5), *close])
-        # A dock tab's drag ends at a measured place and the layout is reset after it; a scrub's is not.
+                                     soak.wait(5)])
+        self.assertEqual(steps[12], [{"do": "wheel", "at": [920, 505], "notches": -2}, soak.wait(5)])
+        # A dock tab's drag ends at a measured place; the run's reset puts the panel back.
         self.assertEqual(steps[13], [{"do": "drag", "from": [1170, 834], "to": [130, 500], "button": "left"},
-                                     soak.wait(5), *reset, *close])
+                                     soak.wait(5)])
         self.assertEqual(steps[14], [{"do": "drag", "from": [1806, 257], "to": [1846, 257], "button": "left"},
-                                     soak.wait(5), *close])
+                                     soak.wait(5)])
+        self.assertFalse([index for index, action in enumerate(steps) if reset in action and index not in (9, 10)])
         self.assertEqual(steps[15], [{"do": "request", "cmd": "editor.state", "args": {}}])
         self.assertEqual(steps[16], [{"do": "picture", "name": "after"}])
         self.assertEqual(steps[17], [soak.wait(9)])
@@ -695,10 +739,8 @@ class ScenarioTests(unittest.TestCase):
         self.assertTrue(titles <= set(clicked))
         self.assertFalse(set(clicked) & items)
         self.assertEqual(sum(step["do"] == "click" and step["button"] == "right" for step in steps), 2)
-        for action in actions:  # each opens one thing, which its own end closes
-            if any(step["do"] in ("click", "move", "chord") for step in action["steps"]):
-                self.assertEqual(action["steps"][-3:], soak.close_menus(), action)
-                self.assertLessEqual(sum(step["do"] == "click" for step in action["steps"]), 1, action)
+        for action in actions:  # each opens one thing, which the run's normalise after it closes
+            self.assertLessEqual(sum(step["do"] == "click" for step in action["steps"]), 1, action)
         pictures = [step["name"] for step in steps if step["do"] == "picture"]
         self.assertTrue({"menu-file", "menu-edit-preferences", "hierarchy-row-menu", "assets-row-menu",
                          "framed", "default-layout"} <= set(pictures))
@@ -706,7 +748,8 @@ class ScenarioTests(unittest.TestCase):
     def test_a_wrong_scenario_is_refused_with_each_problem(self) -> None:
         with self.assertRaises(soak.UsageError) as raised:
             self.load({"steps": [{"click": "toolbar:nothing"}, {"chord": ["alt", "z"]}, {"repeat": 0, "steps": []},
-                                 {"wheel": 0, "at": "keys"}, {"key": "f13"}, {"poke": 1}, {"text": "${missing}"},
+                                 {"wheel": 0, "at": "scene-view:view"}, {"key": "f13"}, {"poke": 1},
+                                 {"text": "${missing}"},
                                  {"waitFrames": 30, "note": 1}, {"click": "toolbar:play", "until": "x"},
                                  {"waitFrames": soak.MAX_WAIT_FRAMES + 1}, {"waitFrames": "x"},
                                  {"shot": "../up"}, {"text": "C:/Users", "into": "hierarchy:search"},
@@ -781,29 +824,73 @@ class ScenarioTests(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(soak.UsageError, re.escape(reason)):
                 self.load({"steps": steps})
 
-    def test_the_driver_closes_what_each_entry_opened_and_resets_what_moved_panels(self) -> None:
-        # The fix checks' named sequences are safe as built: each entry starts with nothing open (S1's Escape
-        # comes after the entry that hovered the submenu closed it) and with every panel where the map measured it
-        # (B1's Duplicate after the splitter's drag, B3's after Window's Hierarchy).
-        close, reset = soak.close_menus(), soak.reset_layout()
-        actions, _ = self.load({"steps": [
-            {"open": "menu:Edit/Preferences > Themes..."}, {"key": "escape"}, {"move": "menu:File"},
-            {"drag": ["dock:splitters#3", {"target": "dock:splitters#3", "offset": [0, -500]}]},
-            {"click": "hierarchy:rows#20/Duplicate"},
-            {"click": "menu:Window/Hierarchy"}, {"click": "hierarchy:rows#3/Duplicate"},
-            {"drag": ["scene-view:gizmo", "inspector:fields"], "button": "right"}]})
-        for action in actions:
-            self.assertEqual(action["steps"][-3:], close, action["target"])
-        self.assertEqual(actions[3]["steps"][-len(reset + close):], [*reset, *close])
-        self.assertIn(reset[-1], actions[5]["steps"])
-        self.assertNotIn(reset[-1], actions[7]["steps"])  # a gizmo's drag moves an entity, not a panel
-        for name, entry in (("a splitter", {"drag": ["dock:splitters", "keys"]}),
-                            ("a dock tab", {"drag": ["dock:Assets", "dock:Assets#1"]}),
-                            *((f"Window/{item['label']}", {"click": f"menu:Window/{item['label']}"})
-                              for item in next(target for target in self.targets if target["name"] == "menu:Window")
-                              ["items"] if not item.get("avoid"))):
+    def test_a_repeat_group_normalises_between_its_entries_and_no_entry_lists_what_it_opens(self) -> None:
+        # The fix checks' named sequences are safe as built, with no list of what opens or moves something: each
+        # entry of a group finds the editor normalised (B1's Duplicate after the splitter's drag, B3's after Window's
+        # Hierarchy, a row's point after the Themes panel and after a tab brought forward), and the run normalises
+        # after the group's last.
+        entries = [{"click": "menu:Edit/Preferences > Themes..."}, {"click": "hierarchy:rows#3/Duplicate"},
+                   {"drag": ["dock:splitters#3", {"target": "dock:splitters#3", "offset": [0, -500]}]},
+                   {"click": "hierarchy:rows#20/Duplicate"}, {"click": "menu:Window/Hierarchy"},
+                   {"click": "inspector:tabs#2"}, {"click": "inspector:fields"},
+                   {"drag": ["scene-view:gizmo", "inspector:fields"], "button": "right"}, {"open": "menu:File"},
+                   {"key": "escape"}, {"move": "menu:File"}]
+        alone = [built(entry)["steps"] for entry in entries]
+        between = [*soak.normalise(), soak.wait(soak.ACTION_WAIT_FRAMES)]
+        self.assertEqual(built({"repeat": 1, "steps": entries})["steps"],
+                         [step for index, steps in enumerate(alone) for step in (between if index else []) + steps])
+        reset = {"do": "request", "cmd": "editor.layout.reset", "args": {}}
+        for entry, steps in zip(entries, alone):
+            with self.subTest(entry=entry):
+                self.assertNotIn(reset, steps)
+                self.assertNotEqual(steps[-len(soak.close_menus()):], soak.close_menus())
+        twice = built({"repeat": 1, "steps": [{"repeat": 2, "steps": [{"click": "toolbar:play"}]}]})["steps"]
+        self.assertEqual(twice, [soak.click([990, 47]), soak.wait(5), *between, soak.click([990, 47]), soak.wait(5)])
+
+    def test_no_entry_presses_moves_the_focus_or_scrolls_a_panel(self) -> None:
+        # Literal names, so that a shorter FOCUS_KEYS fails: each as a key and as a chord's last key, with "at" and
+        # without. Escape ends no chord (only a lone Escape comes from the rest point), and a wheel turns only over a
+        # view: a panel's scroll, like a list's cursor, would outlast the layout's reset.
+        focus = "presses or moves to whatever has the keyboard's focus"
+        for name in ("enter", "space", "up", "down", "left", "right", "tab", "home", "end"):
+            for entry in ({"key": name}, {"chord": ["shift", name]}, {"chord": ["ctrl", name], "at": "keys"}):
+                with self.subTest(entry=entry), self.assertRaisesRegex(soak.UsageError, re.escape(focus)):
+                    self.load({"steps": [entry]})
+        for chord in (["shift", "escape"], ["ctrl", "shift", "escape"]):
+            with self.subTest(chord=chord), self.assertRaisesRegex(soak.UsageError, "escape"):
+                self.load({"steps": [{"chord": chord, "at": "keys"}]})
+        with self.assertRaisesRegex(soak.UsageError, "shift\\+escape ends in escape"):
+            self.load({"steps": [{"chord": ["shift", "escape"]}]})
+        for at in ("inspector:fields", "inspector:fields#1", "hierarchy:rows#29", "assets:rows", "scene-view:tabs#2",
+                   "keys", "toolbar:play"):
+            with self.subTest(at=at), self.assertRaisesRegex(soak.UsageError, "a wheel turn goes only over a view"):
+                self.load({"steps": [{"wheel": -10, "at": at}]})
+        self.assertEqual(self.load({"steps": [{"wheel": -10, "at": "scene-view:view"}]})[0][0]["steps"],
+                         [{"do": "wheel", "at": [920, 505], "notches": -10}, soak.wait(5)])
+
+    def test_a_tail_s_focus_is_a_list_of_areas(self) -> None:
+        for focus in (None, 0, False, "hierarchy", [1], ["hierarchy", None], {"a": 1}):
+            with self.subTest(focus=focus), \
+                    self.assertRaisesRegex(soak.UsageError, "a tail's focus is a list of areas"):
+                self.load({"steps": [], "tail": {"minutes": 1, "focus": focus}})
+        self.assertEqual(self.load({"steps": [], "tail": {"minutes": 1, "focus": []}})[1], {"minutes": 1, "focus": []})
+
+    def test_a_file_past_what_json_reads_is_refused_as_unreadable(self) -> None:
+        # Python refuses an integer of 4,300 digits or more (ValueError) and nests only so deep (RecursionError).
+        for name, text in (("digits", '{"steps": [{"waitFrames": ' + "9" * 5000 + "}]}"),
+                           ("depth", "[" * 100000 + "]" * 100000)):
             with self.subTest(name):
-                self.assertIn(reset[-1], self.load({"steps": [entry]})[0][0]["steps"])
+                self.path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(soak.UsageError, "cannot be read"):
+                    soak.load_scenario(self.path, self.targets)
+                with self.assertRaisesRegex(soak.UsageError, "cannot be read"):
+                    soak.load_layout(self.path)
+                with self.assertRaisesRegex(soak.UsageError, "cannot be read"):
+                    soak.load_replay(self.path, self.targets)
+        with self.assertRaisesRegex(soak.UsageError, "names no point"):
+            self.load({"steps": [{"click": "hierarchy:rows#" + "1" * 5000}]})
+        with self.assertRaisesRegex(soak.UsageError, "names no point"):
+            self.load({"steps": [{"click": "hierarchy:rows#0000003"}]})
 
 
 class OptionTests(SoakCase):
@@ -867,6 +954,8 @@ class OptionTests(SoakCase):
                  "steps edited": ({**click, "steps": quit_steps}, "its steps are not those the driver builds"),
                  "a step added": ({**click, "steps": click["steps"] + quit_steps}, "its steps are not those"),
                  "another seed's steps": (other, "its steps are not those the driver builds"),
+                 "a point moved": ({**picked, "steps": [{**picked["steps"][0], "at": [40, 267]}, *picked["steps"][1:]]},
+                                   "its steps are not those the driver builds"),
                  "an avoided item": ({**click, "made": {"by": "scenario", "entry": {"click": "menu:File/Quit"}}},
                                      "is an item the map avoids"),
                  "a raw point": ({**click, "made": {"by": "scenario", "entry": {"click": [316, 13]}}},
@@ -884,9 +973,19 @@ class OptionTests(SoakCase):
                      "a picker's action is made of"),
                  "a picker's focus nowhere": ({**picked, "made": {**picked["made"], "focus": ["nowhere"]}},
                                               "--focus nowhere: no such area")}
+        self.assertEqual(picked["steps"][0], soak.click([100, 259]))  # what "a point moved" moves
         for name, (line, reason) in cases.items():
             with self.subTest(name):
                 self.assertIn(reason, self.refused("--replay", str(self.replay([line]))))
+        # A line replayed under a map measured since: one point of its target moved, its steps are refused.
+        layout = json.loads(soak.LAYOUT_FILE.read_text(encoding="utf-8"))
+        rows = next(target for target in layout["targets"] if target["name"] == "hierarchy:rows")
+        rows["at"] = [rows["at"][0] + 1, rows["at"][1]]
+        moved = pathlib.Path(self.folder.name) / "moved.json"
+        moved.write_text(json.dumps(layout), encoding="utf-8")
+        self.assertIn("its steps are not those the driver builds",
+                      self.refused(arguments=[*self.arguments("--replay", str(self.replay([picked]))), "--layout",
+                                              str(moved)]))
         self.assertFalse(self.record.exists())
 
     def test_minutes_that_are_no_number_above_0_or_pictures_too_often_are_refused(self) -> None:
@@ -906,7 +1005,7 @@ class OptionTests(SoakCase):
 class RunTests(SoakCase):
     def test_a_replay_gives_its_steps_to_the_editor_and_writes_the_report(self) -> None:
         actions = [built({"click": "toolbar:play"}, "t"), built({"chord": ["ctrl", "z"], "at": "keys"}, "t"),
-                   built({"repeat": 1, "steps": [{"wheel": 2, "at": "scene-view:gizmo"},
+                   built({"repeat": 1, "steps": [{"wheel": 2, "at": "scene-view:view"},
                                                  {"text": "Rock", "into": "hierarchy:search"},
                                                  {"drag": ["scene-view:gizmo",
                                                            {"target": "scene-view:gizmo", "offset": [100, 0]}],
@@ -1131,6 +1230,28 @@ class RunTests(SoakCase):
         self.assertEqual(code, 1)
         self.assertIn("a guard stopped it: someone used the mouse", self.report())
         self.assertNotIn(("press", "left"), capture.given)
+        # The guard ended the hover's wait in the editor it hung in: no crash, no second start (the stand-in's own
+        # exit at HANG_SECONDS would make one).
+        self.assertEqual(capture.attached, 1)
+        self.assertIn("## Incidents\n\nNone.", self.report())
+
+    def test_the_rest_frame_s_wait_is_guarded(self) -> None:
+        # The same before an Escape: the editor stops answering at the frame drawn with the pointer at the rest point
+        # (its 4th request), and the move there was someone's: the run stops at once, before the Escape.
+        self.quick_quit()
+        patch = unittest.mock.patch.object(soak, "WATCHDOG_SECONDS", 60.0)
+        patch.start()
+        self.addCleanup(patch.stop)
+        capture = FakeCapture(foreign_on_move=True)
+        started = time.monotonic()
+        code = self.run_soak("--replay", str(self.replay([built({"key": "escape"}, "t")])), capture=capture,
+                             FAKE_SOAK_HANG_AT="4")
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(code, 1)
+        self.assertIn("a guard stopped it: someone used the mouse", self.report())
+        self.assertNotIn(("key", "escape"), capture.given)
+        self.assertEqual(capture.attached, 1)
+        self.assertIn("## Incidents\n\nNone.", self.report())
 
     def test_the_hover_frame_s_wait_ends_at_the_watchdog(self) -> None:
         # The editor stops answering at the hover frame (its 4th request) and nobody touches the mouse: the wait ends
@@ -1151,29 +1272,51 @@ class RunTests(SoakCase):
         self.assertIn("hang: request", self.report())
         self.assertNotIn(("press", "left"), capture.given)
 
-    def test_every_action_ends_with_nothing_open_and_every_escape_comes_from_the_rest_point(self) -> None:
-        # A scenario's entry opens File, then its tail runs: the tail's first action, and every other, starts after
-        # the driver closed what may be open, and no hovered submenu row opens again under an Escape.
+    def test_every_action_ends_normalised_and_every_escape_comes_a_frame_after_the_rest_point(self) -> None:
+        # A scenario opens File, floats the Themes panel and brings a tab forward, then its tail runs: every action,
+        # a scenario's and the picker's, ends with the rest point, two Escapes and the layout's reset, which gets at
+        # least the editor's 8 frames of tab settling before the next action. The editor draws a frame with the
+        # pointer at the rest point before every Escape, since a posted key reaches it before a move it has not yet
+        # seen: the timeline holds the inputs and the requests in the order the driver gave them.
         scenario = pathlib.Path(self.folder.name) / "scenario.json"
-        scenario.write_text(json.dumps({"steps": [{"open": "menu:File"}],
-                                        "tail": {"minutes": 1, "focus": ["scene-view", "toolbar"]}}),
+        scenario.write_text(json.dumps({"steps": [{"open": "menu:File"}, {"click": "menu:Edit/Preferences > Themes..."},
+                                                  {"click": "inspector:tabs#2"}],
+                                        "tail": {"minutes": 1, "focus": ["scene-view", "toolbar", "menu"]}}),
                             encoding="utf-8")
-        ends = []
-        real = soak.Soak.act
+        capture = FakeCapture()
+        requested = shots.EditorSession.request
+
+        def request(session, payload: dict, *arguments, **options) -> dict:
+            capture.given.append(("request", payload["cmd"], payload["args"].get("frames")))
+            return requested(session, payload, *arguments, **options)
+        portions = []
+        acted = soak.Soak.act
 
         def act(run, action: dict) -> None:
-            real(run, action)
-            ends.append(run.capture.given[-4:])
-        with unittest.mock.patch.object(soak.Soak, "act", act):
-            code = self.run_soak("--scenario", str(scenario))
+            start = len(run.capture.given)
+            acted(run, action)
+            portions.append(run.capture.given[start:])
+        with unittest.mock.patch.object(soak.Soak, "act", act), \
+                unittest.mock.patch.object(shots.EditorSession, "request", request):
+            code = self.run_soak("--scenario", str(scenario), capture=capture)
         self.assertEqual(code, 0)
-        rest = ("move", *soak.REST_POINT)
-        self.assertGreater(len(ends), 5)
-        self.assertEqual(ends, [[rest, ("key", "escape"), rest, ("key", "escape")]] * len(ends))
-        given = self.capture.given
-        escapes = [index for index, entry in enumerate(given) if entry == ("key", "escape")]
-        self.assertGreater(len(escapes), 10)
-        self.assertEqual([given[index - 1] for index in escapes], [rest] * len(escapes))
+        rest, escape = ("move", *soak.REST_POINT), ("key", "escape")
+        self.assertGreater(len(portions), 5)
+        for portion in portions:
+            inputs = [index for index, entry in enumerate(portion) if entry[0] != "request"]
+            resets = [index for index, entry in enumerate(portion) if entry[:2] == ("request", "editor.layout.reset")]
+            self.assertEqual([portion[index] for index in inputs[-4:]], [rest, escape, rest, escape], portion)
+            self.assertEqual(len(resets), 1, portion)
+            self.assertGreater(resets[0], inputs[-1], portion)
+            settled = sum(entry[2] for entry in portion[resets[0]:] if entry[1] == "editor.wait_frames")
+            self.assertGreaterEqual(settled, max(8, soak.ACTION_WAIT_FRAMES), portion)
+        given = capture.given
+        escapes = [index for index, entry in enumerate(given) if entry == escape]
+        self.assertGreater(len(escapes), 2 * len(portions))
+        for index in escapes:
+            self.assertEqual(given[index - 2], rest, given[index - 3:index + 1])
+            self.assertEqual(given[index - 1][:2], ("request", "editor.wait_frames"), given[index - 3:index + 1])
+            self.assertGreaterEqual(given[index - 1][2], 1)
 
     def test_a_dialog_of_the_editor_s_own_goes_before_the_next_step(self) -> None:
         # It comes right before the click (at the click's look for a stop: the second after the picture, the first
@@ -1216,12 +1359,12 @@ class RunTests(SoakCase):
         self.assertEqual([name[:5] for name in names], ["0001-", "0002-"])
 
     def test_a_long_action_stops_between_its_steps(self) -> None:
-        # A repeat inside a repeat is one action of many steps (its 200 waits, ACTION_WAIT_FRAMES apart): the stop
-        # file is looked for before each of them.
+        # A repeat inside a repeat is one action of many steps (its 200 waits, normalised and ACTION_WAIT_FRAMES
+        # apart): the stop file is looked for before each of them.
         scenario = pathlib.Path(self.folder.name) / "scenario.json"
         steps = [{"repeat": 1, "steps": [{"repeat": 200, "steps": [{"waitFrames": 1}]}]}]
         count = len(built(steps[0])["steps"])
-        self.assertEqual(count, 399)
+        self.assertEqual(count, 200 + 199 * (len(soak.normalise()) + 1))
         scenario.write_text(json.dumps({"steps": steps}), encoding="utf-8")
         capture = FakeCapture(stop_at=20, stop_file=self.out / soak.STOP_FILE)
         code = self.run_soak("--scenario", str(scenario), capture=capture)
