@@ -924,6 +924,21 @@ namespace conjure::editor::kit {
         return std::round(base * tokens.scale);
     }
 
+    dialog_body_span dialog_body_span_of(f32 minWidth, f32 workWidth, const token_set &tokens) noexcept {
+        const f32 padding = popup_px(DIALOG_PADDING, tokens) * 2.0f;
+        const f32 least = std::max(0.0f, popup_px(std::max(0.0f, minWidth), tokens) - padding);
+        const f32 most = std::floor(std::max(0.0f, workWidth) * DIALOG_MAX_SHARE) - padding;
+        return dialog_body_span{.least = least, .most = std::max(least, most)};
+    }
+
+    dialog_body_span dialog_body_span_of(f32 minWidth) {
+        const kit_context *kit = current();
+        if (kit == nullptr || ImGui::GetCurrentContext() == nullptr) {
+            return {};
+        }
+        return dialog_body_span_of(minWidth, ImGui::GetMainViewport()->WorkSize.x, kit->tokens());
+    }
+
     f32 menu_bar_height(const token_set &tokens) noexcept {
         return tokens.px(metric::MENU_BAR) + tokens.px(metric::LINE_WIDTH);
     }

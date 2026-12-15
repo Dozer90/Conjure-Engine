@@ -40,6 +40,10 @@ namespace conjure::editor::kit {
             return std::ceil(std::max(0.0f, cell * cells - FIT_TOLERANCE));
         }
 
+        // The ellipsis list_view ends the first line of a message of several lines with (U+2026, baked for every
+        // role).
+        constexpr std::string_view LOG_ELLIPSIS = "\xE2\x80\xA6";
+
         [[nodiscard]] f32 text_width(const text_metrics &metrics, type_role role, std::string_view text) {
             return text.empty() ? 0.0f : metrics.measure(role, text).x;
         }
@@ -229,20 +233,36 @@ namespace conjure::editor::kit {
         return metrics.measure(type_role::LOG, "0").x * LOG_TIME_CELLS;
     }
 
+    namespace {
+        /// <summary>
+        /// A log line's row: the time column (with it), the level and category columns and the message filling the
+        /// rest, at least 'messageWidth' wide, GAP_LOG apart after PAD_CONTROL, to PAD_CONTROL before the end.
+        /// </summary>
+        [[nodiscard]] row_layout log_line_layout(
+          bool showTime,
+          f32 messageWidth,
+          const text_metrics &metrics,
+          const token_set &tokens
+        ) {
+            row_layout row(tokens.px(metric::GAP_LOG), tokens.px(metric::PAD_CONTROL), tokens.px(metric::PAD_CONTROL));
+            if (showTime) {
+                (void) row.fit(log_time_width(metrics));
+            }
+            const f32 cell = metrics.measure(type_role::LOG, "0").x;
+            (void) row.fixed(std::max(view_px(LOG_LEVEL_WIDTH, tokens), cells_width(cell, LOG_LEVEL_CELLS)));
+            (void) row.fixed(std::max(view_px(LOG_CATEGORY_WIDTH, tokens), cells_width(cell, LOG_CATEGORY_CELLS)));
+            (void) row.fill(1.0f, messageWidth);
+            return row;
+        }
+    }
+
     log_line_columns arrange_log_line(
       const rect &area,
       bool showTime,
       const text_metrics &metrics,
       const token_set &tokens
     ) {
-        row_layout row(tokens.px(metric::GAP_LOG), tokens.px(metric::PAD_CONTROL), tokens.px(metric::PAD_CONTROL));
-        if (showTime) {
-            (void) row.fit(log_time_width(metrics));
-        }
-        const f32 cell = metrics.measure(type_role::LOG, "0").x;
-        (void) row.fixed(std::max(view_px(LOG_LEVEL_WIDTH, tokens), cells_width(cell, LOG_LEVEL_CELLS)));
-        (void) row.fixed(std::max(view_px(LOG_CATEGORY_WIDTH, tokens), cells_width(cell, LOG_CATEGORY_CELLS)));
-        (void) row.fill();
+        const row_layout row = log_line_layout(showTime, 0.0f, metrics, tokens);
         const row_arrangement placed = row.arrange(area.min.x, area.width());
         const auto column = [&](usize index) {
             const slot_box box = placed.box(index);
@@ -258,6 +278,16 @@ namespace conjure::editor::kit {
         columns.category = column(index + 1);
         columns.message = column(index + 2);
         return columns;
+    }
+
+    f32 log_line_width(std::string_view message, bool showTime, const text_metrics &metrics, const token_set &tokens) {
+        // As list_view::line shows it: the first line of several, with the ellipsis after it.
+        const usize lineBreak = message.find_first_of("\r\n");
+        f32 width = text_width(metrics, type_role::LOG, message.substr(0, lineBreak));
+        if (lineBreak != std::string_view::npos) {
+            width += text_width(metrics, type_role::LOG, LOG_ELLIPSIS);
+        }
+        return std::ceil(log_line_layout(showTime, width, metrics, tokens).minimum_extent());
     }
 
     log_level_colours colours_of(core::log_level level) noexcept {

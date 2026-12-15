@@ -474,6 +474,20 @@ TEST_SUITE("editor/kit/popups") {
         CHECK(menu_bar_height(larger) == larger.px(metric::MENU_BAR) + larger.px(metric::LINE_WIDTH));
     }
 
+    TEST_CASE("dialog_body_span_of - a least-width dialog's body up to DIALOG_MAX_SHARE of the work area's") {
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        // 420 less DIALOG_PADDING 12 at each side; three quarters of 1280 less the same.
+        CHECK(dialog_body_span_of(420.0f, 1280.0f, tokens) == dialog_body_span{.least = 396.0f, .most = 936.0f});
+        CHECK(dialog_body_span_of(420.0f, 1281.0f, tokens).most == 936.0f);
+        // A work area too narrow for the least width keeps it.
+        CHECK(dialog_body_span_of(420.0f, 400.0f, tokens) == dialog_body_span{.least = 396.0f, .most = 396.0f});
+        CHECK(dialog_body_span_of(420.0f, -5.0f, tokens).most == 396.0f);
+        CHECK(dialog_body_span_of(-1.0f, 0.0f, tokens) == dialog_body_span{});
+        // At 150 %: 630 less 18 at each side; the share is of the work area's pixels, so it does not scale.
+        const token_set larger = make_token_set(kit_test::builtin("Midnight"), 1.5f);
+        CHECK(dialog_body_span_of(420.0f, 1920.0f, larger) == dialog_body_span{.least = 594.0f, .most = 1404.0f});
+    }
+
     TEST_CASE("menu_row_width - padding, the optional columns, the label and the shortcut after its gap") {
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
         // PAD_CONTROL 10 on each side of the label.

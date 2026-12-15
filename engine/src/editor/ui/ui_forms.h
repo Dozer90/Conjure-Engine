@@ -23,6 +23,12 @@ namespace conjure::editor::kit {
 namespace conjure::editor::ui::support {
 
     /// <summary>
+    /// The least width of the workspace's dialogs at 100 % UI scale: their fields fill it, and Script errors' list is
+    /// at least its body wide.
+    /// </summary>
+    inline constexpr f32 DIALOG_WIDTH = 420.0f;
+
+    /// <summary>
     /// Where the first line of 'text' ends when it is wrapped at 'width' pixels in a role: the length of the longest
     /// run of whole words (split at spaces) that fits, and never less than the first word, which a line too narrow for
     /// it holds alone; a line break ('\n') ends the line earlier. The spaces after the last word are not counted. 0

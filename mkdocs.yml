@@ -1994,6 +1994,7 @@ nav:
                   - handbook/editor/editor/kit/popups.md
                   - "kit::context_menu": handbook/editor/editor/kit/popups/kit-context-menu.md
                   - "kit::context_menu_props": handbook/editor/editor/kit/popups/kit-context-menu-props.md
+                  - "kit::dialog_body_span": handbook/editor/editor/kit/popups/kit-dialog-body-span.md
                   - "kit::dialog_buttons": handbook/editor/editor/kit/popups/kit-dialog-buttons.md
                   - "kit::dialog_props": handbook/editor/editor/kit/popups/kit-dialog-props.md
                   - "kit::list_row": handbook/editor/editor/kit/popups/kit-list-row.md

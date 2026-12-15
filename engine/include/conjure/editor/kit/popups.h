@@ -123,6 +123,15 @@ namespace conjure::editor::kit {
     inline constexpr f32 DIALOG_MIN_WIDTH = 360.0f;
 
     /// <summary>
+    /// The widest a dialog's body grows with its content, as a share of the main viewport's work area (the dialog then
+    /// adds its padding): three quarters leaves the dimmed editor showing at both sides, so a wide dialog still reads as
+    /// one over the editor rather than as a window of its own, and at 1280 px it still holds a compiler message and its
+    /// location (about 110 cells of the LOG font at 100 %). Content wider than that is cut (a list's lines end in an
+    /// ellipsis and show whole in a tooltip).
+    /// </summary>
+    inline constexpr f32 DIALOG_MAX_SHARE = 0.75f;
+
+    /// <summary>
     /// The widest a popup list grows, in pixels at 100 %: longer rows end in an ellipsis.
     /// </summary>
     inline constexpr f32 POPUP_LIST_MAX_WIDTH = 480.0f;
@@ -142,6 +151,33 @@ namespace conjure::editor::kit {
     /// A popup constant (the values above, given at 100 %) in pixels at the tokens' scale, rounded to whole pixels.
     /// </summary>
     [[nodiscard]] CONJURE_API f32 popup_px(f32 base, const token_set &tokens) noexcept;
+
+    /// <summary>
+    /// The widths a dialog's body may take, in pixels: 'least' that of a dialog at its least width, 'most' at most
+    /// DIALOG_MAX_SHARE of the work area, never below 'least'.
+    /// </summary>
+    struct dialog_body_span {
+        f32 least = 0.0f;
+        f32 most = 0.0f;
+
+        [[nodiscard]] bool operator==(const dialog_body_span &) const = default;
+    };
+
+    /// <summary>
+    /// The widths the body of a dialog 'minWidth' wide at least (at 100 %, as dialog_props::minWidth) may take in a work
+    /// area 'workWidth' wide: each less DIALOG_PADDING at both sides, at the tokens' scale. A body sized from its
+    /// content within them (a list from its widest line) sizes the dialog, which grows and narrows with it. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API dialog_body_span dialog_body_span_of(
+      f32 minWidth,
+      f32 workWidth,
+      const token_set &tokens
+    ) noexcept;
+
+    /// <summary>
+    /// dialog_body_span_of in the current kit context's main viewport's work area; zero without a current context.
+    /// </summary>
+    [[nodiscard]] CONJURE_API dialog_body_span dialog_body_span_of(f32 minWidth);
 
     /// <summary>
     /// The menu bar's height: MENU_BAR plus its LINE_WIDTH edge below (27 at 100 %, 3.16.3).

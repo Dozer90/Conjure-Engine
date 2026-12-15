@@ -791,6 +791,26 @@ TEST_SUITE("editor/kit/views") {
         CHECK(log_time_width(wide) == doctest::Approx(11.5f * 0.7f * 12.0f));
     }
 
+    TEST_CASE("log_line_width - the columns before the message, the message whole and the padding, in whole pixels") {
+        const fixed_text_metrics metrics;       // LOG: 6.9 px a cell
+        const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
+        // PAD_CONTROL 10, level 40, GAP_LOG 10, category 64, GAP_LOG 10, the message, PAD_CONTROL 10: 144 and 20.7.
+        CHECK(log_line_width("abc", false, metrics, tokens) == 165.0f);
+        CHECK(log_line_width("", false, metrics, tokens) == 144.0f);
+        // The time column and its gap: 82.8 and 10 more.
+        CHECK(log_line_width("abc", true, metrics, tokens) == 258.0f);
+        // A message of several lines shows its first and the ellipsis (one cell).
+        CHECK(log_line_width("abc\ndefghijkl", false, metrics, tokens) == 172.0f);
+        CHECK(log_line_width("abc\r\nd", false, metrics, tokens) == 172.0f);
+        // A row that wide gives the message its whole width, so it is not cut.
+        const std::string_view message = "Mover.cs(3,1): ; expected";
+        const f32 width = log_line_width(message, false, metrics, tokens);
+        const log_line_columns columns = arrange_log_line(
+          rect::at(math::vec2(0.0f, 0.0f), math::vec2(width, 19.0f)), false, metrics, tokens
+        );
+        CHECK_FALSE(cuts_text(metrics.measure(type_role::LOG, message).x, columns.message.width()));
+    }
+
     TEST_CASE("regression - phase3b images-7 a log line's category holds scripting and its level ERROR at 125 %") {
         // The code font's advance is snapped to whole pixels at each size: at 125 % a cell of the 11.5 px LOG role is
         // 9 px, not 8.625, so nine cells ("scripting") take 81 px where the mockup's 64 px scaled give 80.

@@ -49,11 +49,6 @@ namespace conjure::editor::ui {
     namespace {
         constexpr std::string_view ASSETS_SCHEME = "assets://";
 
-        /// <summary>
-        /// The least width of the workspace's dialogs at 100 % UI scale: their fields fill it.
-        /// </summary>
-        constexpr f32 DIALOG_WIDTH = 420.0f;
-
         // The kit keys of the dialogs' fields and of Open scene's list; a field's ImGui id is kit::field_id(key).
         constexpr std::string_view PATH_FIELD = "path";
         constexpr std::string_view FOLDER_FIELD = "folder";
@@ -64,19 +59,11 @@ namespace conjure::editor::ui {
         constexpr std::string_view SCENE_LIST_KEY = "scenes";
 
         /// <summary>
-        /// The least width of the Script errors dialog at 100 % UI scale: its list's rows hold a location and a
-        /// compiler message each.
-        /// </summary>
-        constexpr f32 SCRIPT_ERRORS_WIDTH = 640.0f;
-
-        /// <summary>
-        /// A dialog's popup key, hashed in the workspace's id stack as an ImGui label is, its title and its least
-        /// width at 100 % UI scale.
+        /// A dialog's popup key, hashed in the workspace's id stack as an ImGui label is, and its title.
         /// </summary>
         struct dialog_text {
             std::string_view key = {};
             std::string_view title = {};
-            f32 minWidth = DIALOG_WIDTH;
         };
 
         constexpr dialog_text SAVE_AS_DIALOG = {.key = "save_scene_as", .title = "Save scene as"};
@@ -93,7 +80,7 @@ namespace conjure::editor::ui {
             {.key = "new_folder", .title = "New folder"},
             {.key = "new_material", .title = "New material"},
             {.key = "new_script", .title = "New script"},
-            {.key = "script_errors", .title = "Script errors", .minWidth = SCRIPT_ERRORS_WIDTH},
+            {.key = "script_errors", .title = "Script errors"},
             {.key = "attach_script", .title = "Attach script"},
             {.key = "create_prefab", .title = "Create prefab"},
             {.key = "unsaved_changes", .title = "Unsaved changes"},
@@ -327,11 +314,11 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
-        /// The props of a workspace dialog: its title, and at least its least width (DIALOG_WIDTH but for Script
-        /// errors).
+        /// The props of a workspace dialog: its title, and at least DIALOG_WIDTH wide (Script errors grows with its
+        /// list's widest line from there).
         /// </summary>
         [[nodiscard]] kit::dialog_props dialog_props_of(const dialog_text &text) noexcept {
-            return kit::dialog_props{.title = text.title, .minWidth = text.minWidth};
+            return kit::dialog_props{.title = text.title, .minWidth = support::DIALOG_WIDTH};
         }
     }
 

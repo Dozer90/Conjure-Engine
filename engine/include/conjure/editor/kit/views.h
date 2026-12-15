@@ -818,6 +818,18 @@ namespace conjure::editor::kit {
     );
 
     /// <summary>
+    /// The width of a LOG row that shows 'message' whole: the columns arrange_log_line places before the message, the
+    /// message as list_view draws it (its first line, then the ellipsis, for a message of several lines) and the
+    /// padding after it, in whole pixels. A list as wide as its widest line cuts none of them. Pure.
+    /// </summary>
+    [[nodiscard]] CONJURE_API f32 log_line_width(
+      std::string_view message,
+      bool showTime,
+      const text_metrics &metrics,
+      const token_set &tokens
+    );
+
+    /// <summary>
     /// A log level's colours (3.16.3): the level's label and the message. TRACE and DEBUG muted; INFO the accent and
     /// text; WARN the play colour and playText; ERR and FATAL error for both.
     /// </summary>

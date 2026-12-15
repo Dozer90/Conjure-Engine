@@ -108,6 +108,13 @@ namespace conjure::editor::ui {
         }
 
         /// <summary>
+        /// A Script errors line's message: "<location>: <message>", or the message alone without a location.
+        /// </summary>
+        [[nodiscard]] std::string diagnostic_text(std::string_view location, std::string_view message) {
+            return location.empty() ? std::string(message) : std::format("{}: {}", location, message);
+        }
+
+        /// <summary>
         /// Where a diagnostic of script.compile's answer points: "<file>(<line>,<column>)", "<file>(<line>)" without
         /// a column and "<file>" without a line; "" when it names no file. An absolute file inside 'scriptsFolder' as
         /// spelt (lexically, so a file the build named through another spelling of the folder keeps its whole path)
@@ -495,11 +502,21 @@ namespace conjure::editor::ui {
         const std::string summary = std::format("The build found {} error(s) and {} warning(s).", errors, warnings);
         support::paragraph(summary, kit::type_role::BODY, kit::colour_token::BODY_TEXT);
         // The console's look (LOG rows: the code in the category column, the location and the message after it, in
-        // the level's colours) without its time column, as wide as the dialog's body and up to MAX_ERROR_ROWS tall;
-        // more rows scroll. A list sized so is stable inside the dialog, which sizes itself from its content.
-        const kit::token_set &tokens = kit::require_kit().tokens();
+        // the level's colours) without its time column, up to MAX_ERROR_ROWS tall; more rows scroll. It is as wide as
+        // its widest line, at least the body of a dialog at its least width and at most DIALOG_MAX_SHARE of the work
+        // area (a longer line ends in an ellipsis and shows whole in its tooltip): the dialog sizes itself from it, so
+        // it narrows again when a later build's lines are shorter. Never the width available, which is the dialog's
+        // own from the last frame and would hold it at its widest.
+        const kit::kit_context &kit = kit::require_kit();
+        const kit::token_set &tokens = kit.tokens();
+        f32 widest = 0.0f;
+        for (const script_diagnostic &diagnostic : mScriptDiagnostics) {
+            const std::string text = diagnostic_text(diagnostic.location, diagnostic.message);
+            widest = std::max(widest, kit::log_line_width(text, false, kit.metrics(), tokens));
+        }
+        const kit::dialog_body_span span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
+        const f32 width = std::clamp(widest, span.least, span.most);
         const usize shownRows = std::min(mScriptDiagnostics.size(), MAX_ERROR_ROWS);
-        const f32 width = std::max(0.0f, kit::available_width());
         const f32 height = tokens.px(kit::metric::LOG_ROW) * static_cast<f32>(shownRows);
         const kit::list_view_props props = {
           .rows = mScriptDiagnostics.size(),
@@ -513,8 +530,7 @@ namespace conjure::editor::ui {
             while (list.step()) {
                 for (usize index = list.first(); index < list.last(); ++index) {
                     const script_diagnostic &diagnostic = mScriptDiagnostics[index];
-                    const std::string text = diagnostic.location.empty() ? diagnostic.message :
-                      std::format("{}: {}", diagnostic.location, diagnostic.message);
+                    const std::string text = diagnostic_text(diagnostic.location, diagnostic.message);
                     const kit::log_line line = {
                       .category = diagnostic.code,
                       .message = text,

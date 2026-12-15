@@ -894,18 +894,20 @@ namespace {
     /// <summary>
     /// Opens Script errors the way a failed build does: Assets > Compile scripts, whose request the stand-in of
     /// park_script_compile (installed first, with a scripts/Game.csproj there) holds in 'parked', answered
-    /// COMPILE_FAILED with one diagnostic. Requires the dialog up afterwards.
+    /// COMPILE_FAILED with one diagnostic, an error in Mover.cs at 3,1 saying 'message'. Requires the dialog up
+    /// afterwards.
     /// </summary>
     void force_script_errors(
       editor_test::headless_editor &editor,
       editor_workspace &workspace,
       imgui_frame_scope &scope,
-      async_reply &parked
+      async_reply &parked,
+      std::string_view message = "; expected"
     ) {
         click_menu(editor, workspace, scope, "Assets", "Compile scripts");
         REQUIRE(parked.is_valid());
         core::json::document diagnostics = core::json::document::array();
-        diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", "; expected"));
+        diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", message));
         core::json::document details = core::json::object({{"diagnostics", diagnostics}});
         parked.fail(protocol_error_code::COMPILE_FAILED, "dotnet build exited with 1 (1 error(s))", std::move(details));
         pump_answer(editor, workspace, scope);
@@ -5462,6 +5464,78 @@ TEST_SUITE("editor/ui/editor_workspace") {
                 CHECK(workspace.answer_trust_prompt(editor.context(), false));
             });
         }
+    }
+
+    TEST_CASE("editor_workspace - Script errors is as wide as its widest line, from DIALOG_WIDTH to a share of the "
+      "viewport [scripting]" * doctest::timeout(60)) {
+        // #278: the dialog was at least 640 px and its list asked for the width available, so one short error left a
+        // wide empty dialog, and a dialog widened by a long line never narrowed again. The list is as wide as its
+        // widest line now, held between the body of a DIALOG_WIDTH dialog and DIALOG_MAX_SHARE of the work area, and
+        // the dialog sizes itself from it.
+        editor_test::headless_editor editor = {};
+        (void) editor.ok("script.create", core::json::object({{"name", "Mover"}}));
+        async_reply parked = {};
+        park_script_compile(editor, parked);
+        editor_workspace workspace = {};
+        set_up(editor, workspace);
+        imgui_frame_scope scope{};
+        editor_test::ui_kit uiKit;
+        draw_frame(editor, workspace, scope);
+        const kit::token_set &tokens = uiKit.kit().tokens();
+        const f32 padding = kit::popup_px(kit::DIALOG_PADDING, tokens) * 2.0f;
+        const f32 leastDialog = kit::popup_px(support::DIALOG_WIDTH, tokens);
+        const f32 mostDialog = std::floor(ImGui::GetMainViewport()->WorkSize.x * kit::DIALOG_MAX_SHARE);
+        const kit::dialog_body_span span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
+        CHECK(span.least == doctest::Approx(leastDialog - padding));
+        CHECK(span.most == doctest::Approx(mostDialog - padding));
+        // The width of the dialog and of its one row once it has settled (its first frame is measured).
+        const auto settled = [&]() {
+            for (int frame = 0; frame < 3; ++frame) {
+                draw_frame(editor, workspace, scope);
+            }
+            const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
+            REQUIRE(rows.size() == 1);
+            return std::pair<f32, f32>(dialog_window("script_errors")->Size.x, rows[0]->bounds.width());
+        };
+        const auto close = [&]() {
+            click_dialog_button(editor, workspace, scope, "script_errors", "confirm");
+            REQUIRE_FALSE(popup_open(editor, workspace, scope, "script_errors"));
+        };
+
+        // One short error: the dialog at its least width, the list across its body.
+        force_script_errors(editor, workspace, scope, parked);
+        const auto [shortDialog, shortRow] = settled();
+        CHECK(shortDialog == doctest::Approx(leastDialog));
+        CHECK(shortRow == doctest::Approx(span.least));
+        close();
+
+        // A line between: the list as wide as the line (log_line_width), which shows whole, and the dialog around it.
+        const std::string middle(60, 'm');
+        const f32 middleWidth = kit::log_line_width("Mover.cs(3,1): " + middle, false, uiKit.kit().metrics(), tokens);
+        REQUIRE(middleWidth > span.least);
+        REQUIRE(middleWidth < span.most);
+        force_script_errors(editor, workspace, scope, parked, middle);
+        const auto [middleDialog, middleRow] = settled();
+        CHECK(middleRow == doctest::Approx(middleWidth));
+        CHECK(middleDialog == doctest::Approx(middleWidth + padding));
+        close();
+
+        // A very long message stops at the cap: the dialog DIALOG_MAX_SHARE of the work area wide, the row cut (its
+        // record keeps the message whole, for the tooltip).
+        const std::string longest(1000, 'w');
+        force_script_errors(editor, workspace, scope, parked, longest);
+        const auto [longDialog, longRow] = settled();
+        CHECK(longDialog == doctest::Approx(mostDialog));
+        CHECK(longRow == doctest::Approx(span.most));
+        CHECK(kit::current()->record().text_of(*dialog_log_rows("script_errors")[0]).ends_with(longest));
+        close();
+
+        // A later build's short error narrows it again.
+        force_script_errors(editor, workspace, scope, parked);
+        const auto [againDialog, againRow] = settled();
+        CHECK(againDialog == doctest::Approx(leastDialog));
+        CHECK(againRow == doctest::Approx(span.least));
+        close();
     }
 #else
     TEST_CASE("editor_workspace - without the scripting module Assets has New script but no Compile scripts") {
