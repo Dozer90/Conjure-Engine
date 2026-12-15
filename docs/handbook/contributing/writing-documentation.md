@@ -243,7 +243,9 @@ page shows a picture, `python tools/docs.py build` needs `CONJURE_JXL_TOOLS` too
 `djxl` and builds with `CONJURE_DOCS_CHECK_ONLY=1`, which keeps the plain pictures; a build for the live site sets
 `CONJURE_DOCS_DEPLOY=1`, which stops when `djxl` is missing or a conversion fails. The CI step also runs
 `tools/tests/test_docs_screenshots.py`, `tools/tests/test_docs_window.py` and `tools/tests/test_docs_pictures.py`,
-which use only the standard library.
+which use only the standard library. `tools/docs_window.py` also serves the editor's soak driver,
+`tools/editor_soak.py`: after a change to it, run `tools/tests/test_editor_soak.py` as well, which CI runs in its tool
+self-tests.
 
 <a id="5-the-site"></a>
 

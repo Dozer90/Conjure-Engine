@@ -202,5 +202,6 @@ Configure Windows trees only through `tools/build.py`: a tree configured from a 
   watched, with pictures sampled for an agent to view and memory and frame times logged. It runs as long as the
   changes need; there is no fixed length. At the end of a full wave (for the UI system, after U0 through its last
   U-wave, before the demo games) a full code sweep runs, then a 24-hour real-mouse stress test covers everything
-  else and tries to break the editor. The driver is tooling outside the engine (rule 12). These runs take over the
-  maintainer's desktop, so each one waits for the maintainer's go before the editor's window opens.
+  else and tries to break the editor. The driver, `tools/editor_soak.py`, is tooling outside the engine (rule 12);
+  `docs/design/08_testing.md` 7.5 has its command lines. These runs take over the maintainer's desktop, so each one
+  waits for the maintainer's go before the editor's window opens.

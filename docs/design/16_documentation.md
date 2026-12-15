@@ -182,4 +182,7 @@ The documentation CI step runs these rendering tests after installing requiremen
 test the screenshot tool, the window capture and input layer, and the picture hook with the standard library alone:
 markers and command files, variables, the run root's rules, the input guard, the PPM, PAM and PNG files, and the
 `<picture>` rewrite. Stand-ins replace the editor, Windows' capture, `user32`, `kernel32` and `djxl`, so no test
-starts the editor or moves the pointer. The documentation CI step runs all three.
+starts the editor or moves the pointer. The documentation CI step runs all three. `tools/docs_window.py` also serves
+the editor's soak driver, `tools/editor_soak.py` (`08_testing.md` 7.5), which uses its key chords, wheel turns,
+editor dialog check and process metrics. After a change to it, run the driver's tests too,
+`tools/tests/test_editor_soak.py`, which CI runs in its tool self-tests.
