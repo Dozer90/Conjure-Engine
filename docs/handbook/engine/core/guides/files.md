@@ -60,6 +60,7 @@ normally receives a `vfs::file_system &` (the mount table) and never touches `st
 | Write a file (and its parent directories) | `files.write_text_file(path, text)`, `files.write_file(path, bytes)` |
 | Save so that a crash or a power cut cannot ruin the file | `files.write_file_atomic(path, bytes)` |
 | Do the same for an on-disk path outside any file system root | `vfs::write_native_file_atomic(path, bytes)` |
+| List or remove there, links not followed | `vfs::list_native_directory(dir)`, `vfs::remove_native_entry(path)` |
 | Keep a secret other accounts of the machine must not read | `vfs::write_private_file(path, bytes)` on an on-disk path: a new file created owner-only (mode 0600; on Windows an access control list naming the process user alone) replaces `path`; `UNSUPPORTED` on FAT and exFAT; not flushed. `vfs::is_private_file(path)` checks an existing file |
 | Check a name the user typed before creating it | `vfs::path_utils::is_portable_name(name)` |
 | Check or describe an entry | `files.exists(path)`, `files.stat(path)` |
@@ -214,6 +215,27 @@ It answers `INVALID_ARGUMENT`, with nothing written, for an empty path, a path e
 folder at the path; every other failure is `IO_FAILURE`, and the message names the file. On a failure the
 temporary is removed again. Saving a JSON document with `json::document::write_file()` goes through this
 function (see C++ guide: [JSON](json.md#files-and-strictness)).
+
+Beside it, `vfs::list_native_directory(dir)` and `vfs::remove_native_entry(path)` list and remove at an on-disk
+path under the same terms: the path is used as given and confined to no root. Both are link-aware: a link (a
+symbolic link, broken or not, or a Windows junction) that they meet in a folder is never followed.
+
+- `list_native_directory()` answers the entries directly in the folder, in the order the system lists them, each a
+  `native_entry` with its `path` (the folder as given, then the entry's name) and its `kind`: `REGULAR_FILE`,
+  `DIRECTORY`, `LINK` or `OTHER`. A link to a folder is a `LINK`, never a folder. `dir` itself may be a link to a
+  folder, whose entries are listed. Nothing at `dir` is `NOT_FOUND`; a `dir` that is not a folder, or cannot be
+  read, is `IO_FAILURE` naming it.
+- `remove_native_entry()` removes the entry and, for a folder, everything in it, deepest first. A link is removed as
+  a link, the one at `path` included, and what it points at stays. Nothing at the path is success. The first entry that
+  cannot be removed ends the removal with `IO_FAILURE`, and the message names that entry and the system's reason
+  (`remove '<entry>': ...`, or `list '<folder>': ...` for a folder it cannot read). What was removed before it stays
+  removed, and nothing after it is touched. A path that names no entry (empty, ending in a separator, or ending in
+  `.` or `..`) is `INVALID_ARGUMENT`, with nothing removed.
+
+> [!WARNING]
+> `remove_native_entry()` judges each link when its walk reaches it. Another program that replaces a folder in the
+> tree with a link while the removal runs gets what that link points at removed. Use it on folders no other program
+> is changing.
 
 ## Listing directories
 
@@ -392,6 +414,8 @@ file system. `file::read_at()` is safe from several threads on one handle.
 | `const path &native_file_system::root() const` / `result<path> to_native(string_view) const` | map back to disk paths; an escape is `PERMISSION_DENIED` |
 | `result<void> write_private_file(const std::filesystem::path &, span<const std::byte>)` / `result<bool> is_private_file(const std::filesystem::path &)` | a file only the process user may open (`conjure/core/vfs/native_file_system.h`); privileged accounts still read it |
 | `result<void> write_native_file_atomic(const std::filesystem::path &, span<const std::byte>)` | replace a file at an on-disk path in one flushed step (`conjure/core/vfs/native_file_system.h`) |
+| `result<vector<native_entry>> list_native_directory(const path &)` | an on-disk folder's entries, links not followed |
+| `result<void> remove_native_entry(const path &)` | remove an on-disk entry (a folder whole); links never followed |
 | `memory_file_system()` / `void set_read_only(bool)` / `u64 write_counter() const` | in-memory tree |
 | `result<void> mount_table::mount(string_view scheme, shared_ptr<file_system>)` / `unmount(scheme)` | bind or unbind a scheme |
 | `file_system *mount_table::find_mount(string_view scheme) const` / `vector<string> schemes() const` | inspect mounts |

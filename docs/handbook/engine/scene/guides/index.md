@@ -93,7 +93,7 @@ engine does both at start-up; a tool or a test does them by hand, as above.
 
 | Term | Meaning |
 |---|---|
-| Root | an entity without a `parent` component; the scene keeps the roots in order (`roots()`) |
+| Root | an entity without a `parent` component that the scene lists, in order (`roots()`); a raw ECS entity joins the list when it gains a name, tag, layer, `disabled` or guid ([Raw entities join the scene](scenes-and-hierarchy.md#raw-entities-join-the-scene)) |
 | Depth | distance from the root, 0 for roots; encoded as one tag component per level so transform propagation runs one level at a time |
 | Owner | the loaded scene asset a root belongs to (`scene_id`); hand-made entities belong to `SCENE_ID_AUTHORED` |
 | Bind pass | after a load, every `asset_ref` field in the new entities is bound to its asset slot through the asset manager |

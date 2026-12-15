@@ -92,7 +92,7 @@ core::result<void> draw_one_cube(rhi::device &device, rhi::shader_library &shade
     view.target = target;
     scene.views.push_back(view);
     renderer::mesh_instance instance = {};
-    instance.mesh = mesh;                         // no material: the magenta fallback draws it
+    instance.mesh = mesh;                         // no material: the default grey material draws it
     instance.worldBounds = cube.bounds();
     scene.meshes.push_back(instance);
     CONJURE_TRY(frame->render(scene));
@@ -111,7 +111,8 @@ core::result<void> draw_one_cube(rhi::device &device, rhi::shader_library &shade
 |---|---|
 | View | one camera rendering into one target (or the swapchain), with its own layer mask and flags |
 | Instance | one drawn mesh: `mesh_instance` with a mesh id, up to `MAX_MATERIAL_SLOTS` material ids and a world matrix |
-| Fallback | what a stale or missing id draws: a unit cube, a white texture, a magenta unlit material, a grey environment |
+| Fallback | what a stale or unknown id draws: a unit cube, a white texture, a magenta unlit material, a grey environment. Magenta means broken: a material that failed to load, is not loaded or is not a material (`failed_material_id()`) draws it too. Counted in `render_stats::fallbacksUsed` |
+| Default material | what an empty material slot (the null `gpu_material_id`) draws, and a material still loading or waiting for its upload: a lit grey (linear 0.18, diffuse only). Not a fallback: no WARN and no count ([Material slots](rendering-a-frame.md#material-slots)) |
 | Pass | one step of the frame's render graph (`depth_prepass`, `forward_opaque`, `tonemap`,...); `render_stats::passNames` lists the ones that ran |
 | Reverse-Z | depth 1 at the near plane and 0 at the far plane, for precision; `camera.h` builds such projections |
 

@@ -114,12 +114,14 @@ frame boundary (the AI port file moves with it; `PROJECT_NOT_TRUSTED`, and no re
 answered for), stopping a play session first, and `play.start` answers `BUSY`
 while such a restart is pending; `make_engine_desc(options, projectPath)` shows the merged engine
 configuration. When the new project's engine does not start, the engine starts again on the project that was open
-(on none, when that one is no longer trusted); when that fails as well, the editor quits with
-`editor::EXIT_STARTUP_FAILURE` (2). A headless `--ai-stdio` session without a TCP server ends `run()` with 0 once
-standard input ends. A session that loops frames returns the engine's own exit code when the engine quits by itself:
-`engine::exit_code::DEVICE_LOST` (4) after the graphics device was lost, which needs a real device (a window, or
-`--offscreen` with `--software-adapter`). `--exec` and `--export` never return it: they return what their requests
-reported.
+(on none, when that one is no longer trusted), and every client gets a `PROJECT_OPEN_FAILED` warning naming the
+project that did not open ([Warnings](ai-protocol.md#warnings)); when that fails as well, the editor quits with
+`editor::EXIT_STARTUP_FAILURE` (2). Requests a client sends while a `project.open` waits for the frame boundary are
+held and run on the project that is then open, and `editor.exec_file` stops at a pending open. A headless `--ai-stdio`
+session without a TCP server ends `run()` with 0 once standard input ends. A session that loops frames returns the
+engine's own exit code when the engine quits by itself: `engine::exit_code::DEVICE_LOST` (4) after the graphics device
+was lost, which needs a real device (a window, or `--offscreen` with `--software-adapter`). `--exec` and `--export`
+never return it: they return what their requests reported.
 
 ```cpp
 editor::editor_options options = {};

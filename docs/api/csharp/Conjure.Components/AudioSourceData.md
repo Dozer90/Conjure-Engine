@@ -22,7 +22,21 @@ public struct AudioSourceData : IComponent
 ```
 
 <!-- doc-content:notes:start -->
+Since [`AudioSource.Data`](../Conjure/AudioSource.md#property-data) and
+[`Entity.SetComponent`](../Conjure/Entity.md#function-setcomponent) keep the playing state and the voice, a value
+built from [`AudioSourceData.Default`](#property-default) can go to a source that is playing. Only the authored
+fields change (every field but `PlaybackRequest`, `IsPlaying` and `Handle`), and the sound plays on without
+starting again.
 
+Two writes replace the playing state and the voice as well:
+
+- assigning a value you built to an element of a [`ComponentQuery`](../Conjure.Dod/ComponentQuery.md) span; change
+  the fields you mean in place instead (`sources[i].Volume = 0.25f;`);
+- [`Entity.AddComponent`](../Conjure/Entity.md#function-addcomponent) of an `AudioSourceData` inside a
+  `ComponentQuery` scope on an entity that already has an audio source, which overwrites it when the scope closes.
+
+After either, the engine takes the source for a new one at the end of the frame: the sound it was playing stops, and
+with [`PlayOnStart`](#field-playonstart) set the clip starts again from the beginning.
 <!-- doc-content:notes:end -->
 
 ## Fields

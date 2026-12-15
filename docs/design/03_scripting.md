@@ -577,12 +577,14 @@ F257).
 ### 3.10 Building managed projects (`managed_build.h`, `cmake/ConjureManaged.cmake`)
 
 - `conjure_add_managed_project(NAME <n> PROJECT <csproj> OUTPUT <dir> SOURCES <cs files...> [CONFIGURATION ...]
-  [PROPERTIES ...] [DEPENDS ...] [SKIP_SOURCES_CHECK])` creates target `conjure_managed_<n>` running `dotnet build
-  <csproj> -c <configuration> -o <dir> --artifacts-path <calling directory's build dir>/artifacts/<n> --nologo
-  -clp:NoSummary` (the configuration defaults to Debug for the Debug build type and Release otherwise). It never passes
-  `ContinuousIntegrationBuild` (code sweep F776: debug information keeps this machine's real paths); only an export sets
-  it. The target runs behind a stamp file depending on the listed sources, the csproj and every project file it reaches
-  through `<ProjectReference>` (each also a configure dependency; a missing referenced project is a configure error) (no
+  [PROPERTIES ...] [DEPENDS ...] [SKIP_SOURCES_CHECK] [CLEAN_OUTPUT])` creates target `conjure_managed_<n>` running
+  `dotnet build <csproj> -c <configuration> -o <dir> --artifacts-path <calling directory's build dir>/artifacts/<n>
+  --nologo -clp:NoSummary` (the configuration defaults to Debug for the Debug build type and Release otherwise). It
+  never passes `ContinuousIntegrationBuild` (code sweep F776: debug information keeps this machine's real paths); only
+  an export sets it. `CLEAN_OUTPUT` empties `OUTPUT` before every build, for an output the project alone writes, so a
+  file an earlier build left there that the project no longer produces does not survive (amended 2026-12-15). The target
+  runs behind a stamp file depending on the listed sources, the csproj and every project file it reaches through
+  `<ProjectReference>` (each also a configure dependency; a missing referenced project is a configure error) (no
   globbing; csproj uses `EnableDefaultCompileItems=false` with explicit `<Compile>` items, and the CTest check
   `conjure_managed_sources_match` compares both lists; the game template's one item, `Include="**/*.cs"
   Exclude="bin/**;obj/**"`, is the only wildcard the check expands, and any other fails it). `-o` redirects the

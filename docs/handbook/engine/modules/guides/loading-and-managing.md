@@ -174,6 +174,30 @@ at that moment (for example, a reader on another thread has it open), the reques
 again before the next frame. A module entry or consumer must therefore not wait on a job that reads the component
 registry. A host of your own calls `apply_pending()` on the main thread, outside its frame.
 
+### Component values in cached assets
+
+A component that is not trivially copyable carries code of the binary that registered it: its copy and destroy,
+and members such as a `std::function` or a virtual function. In an engine application the engine clears that
+binary's values out of the world and out of the asset cache before the binary closes, on every unload and reload:
+
+1. The world's instances of the module's non-trivial components are stripped. A reload does not keep them.
+2. The engine hands those component types to `asset_manager::release_component_values`. Every scene and prefab
+   asset the manager holds, published, retired, fallback or waiting to finalise, drops their values, which the
+   module's own code destroys while its binary is still mapped.
+3. Each loaded asset that held such values reloads from its file, with one `WARN`. The reload decodes after the
+   module request has run: after a reload with the rebuilt binary's code, after an unload with the type
+   unavailable, so the asset keeps that data as an unresolved component.
+
+At engine shutdown the values are destroyed the same way, but nothing reloads and nothing warns. The asset side is
+in C++ guide: [Referencing and loading](../../assets/guides/referencing-and-loading.md#a-modules-component-values).
+
+> [!WARNING]
+> Archives the asset manager does not hold are not reached. An `ecs::entity_archive` or a `scene::scene_snapshot`
+> that your code keeps across an unload or reload still holds the old binary's values: after a reload the new
+> binary's copy and destroy run on them, and a member that points into the old binary calls unmapped code. Drop
+> such archives before you request the change. The editor stops Play, which restores and drops its play snapshot,
+> before it requests one.
+
 ## Reading the registry
 
 `module_registry` (`conjure/modules/module_registry.h`) is the read-only view; `manager.registry()` returns it. It

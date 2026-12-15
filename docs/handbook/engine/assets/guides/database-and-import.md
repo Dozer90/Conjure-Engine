@@ -273,13 +273,40 @@ The erasure itself is `asset_payload` (`conjure/assets/asset_payload.h`): a `std
 built with `make_payload(value)`, read with `payload_as<T>(payload)`, with `make_null_payload()` for "nothing".
 You only meet it when writing a plain `asset_loader` by hand.
 
+### Loaders that hold component values
+
+A loader whose payloads keep decoded component values, such as an `ecs::entity_archive` of a level chunk, also
+overrides `release_component_values(object, stage, componentIds)`. A module's components that are not trivially
+copyable carry its binary's code, so before that binary closes the asset manager hands every published, retired and
+fallback payload of your type (`asset_payload_stage::PUBLISHED`) and every `load_cpu` output still waiting for
+finalise (`asset_payload_stage::INTERMEDIATE`) to the override, with the ids of the module's components. The ids
+are `ecs::component_id` values passed as `u16`; the assets module never reads them. The override:
+
+- runs on the main thread, while no load job can be decoding component values;
+- destroys every value of those components inside `object`, so that the module's own code destroys them while the
+  binary is still mapped;
+- returns `true` when it destroyed any, and the manager then decodes the asset again: an output starts its stage
+  again from the blob, and a loaded asset reloads (C++ guide:
+  [Referencing and loading](referencing-and-loading.md#a-modules-component-values)).
+
+A payload that holds a const archive cannot change it in place. The scene and prefab loaders
+(`engine/src/scene/scene_loader.cpp`) swap their `std::shared_ptr<const ecs::entity_archive>` for the copy
+`entity_archive::without_components(components)` returns, which is `nullopt` when no entry holds any of them, and
+let the old archive go. The default override changes nothing and returns `false`, which is right for a loader whose
+payloads hold no component values.
+
+> [!WARNING]
+> The values die only when the last owner lets go. An archive the payload shares with anything else outlives the
+> call, and with it the values the closing binary made.
+
 ### Registering
 
 `asset_type_registry` (`conjure/assets/asset_type_registry.h`) holds one `asset_type_desc` per type: `id`,
 `name`, `version` (bump to invalidate every cooked blob of the type), `flags` and the `loader`.
 `make_asset_type_desc<T>(loader, version = 1, flags = NONE)` fills it from the traits. `register_type(desc)` fails
 with `TYPE_DUPLICATE` for a taken id and `OUT_OF_RANGE` past `MAX_ASSET_TYPES` (256); `unregister_type(id)` is
-refused with `INVALID_STATE` while any slot of the type is loaded or in flight. Registering and unregistering
+refused with `INVALID_STATE` while any slot of the type is loaded or in flight, and a first load whose type no
+source can tell yet counts for every type while its job runs. Registering and unregistering
 are main-thread only. `find(id)`, `find(name)`, `find_loader(id)`, `find_loader_and_version(id)` and `size()` are
 safe from any thread at any time, also while the main thread registers or unregisters a type; `types()` is
 main-thread only (C++ guide: [Referencing and loading](referencing-and-loading.md#the-type-registry)).
@@ -372,6 +399,7 @@ again.
 | `class import_context`: `source_bytes`, `settings`, `read_side_file`, `sub_asset_id`, `find_asset_by_path`, `add_warning` | what an importer may touch |
 | `class importer_registry`: `register_importer`, `unregister_importer`, `find`, `find_for_extension` | importers by id and extension |
 | `class asset_loader` / `typed_asset_loader<T, Intermediate>`: `load_cpu[_typed]`, `finalise[_typed]`, `create_fallback[_typed]` | cooked payload to published value |
+| `bool asset_loader::release_component_values(asset_payload &, asset_payload_stage, span<const u16>) const` | destroy a module's component values inside a payload before its binary closes; default `false` |
 | `asset_payload`, `make_payload`, `make_null_payload`, `payload_as<T>` | the one type erasure |
 | `asset_type_registry`: `register_type`, `unregister_type`, `find`, `find_loader`, `types`; `make_asset_type_desc<T>` | type registration |
 | `binary_asset`, `binary_importer`, `binary_loader`, `register_binary_asset_type` | the built-in type |

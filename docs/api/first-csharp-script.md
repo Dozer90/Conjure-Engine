@@ -38,7 +38,9 @@ that folder empty.
 | the C# project the editor builds | `scripts/Game.csproj`, written by the editor with your first script |
 | what a build writes | `scripts/bin/` and `scripts/obj/`; your compiled scripts are `scripts/bin/Debug/Game.dll` |
 
-Leave `Game.csproj` as the editor wrote it. Files under `scripts/bin/` and `scripts/obj/` are never part of your code.
+Leave `Game.csproj` as the editor wrote it, except to add the NuGet packages your scripts use (a `PackageReference`
+each): a build copies their assemblies beside `Game.dll`, where your scripts load them. Files under `scripts/bin/` and
+`scripts/obj/` are never part of your code.
 
 ### A code editor
 

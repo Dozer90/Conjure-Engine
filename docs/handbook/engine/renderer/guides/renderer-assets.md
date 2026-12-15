@@ -84,8 +84,12 @@ Types, fields, and state are described in the reference sections below.
 | `conjure.renderer.model` | `model_asset` | `.gltf .glb` (the primary asset) | `gltf_asset_importer` | the node tree; the scene module turns it into a prefab |
 | `conjure.renderer.environment` | `environment_asset` | `.hdr` (a JPEG XL through "import as") | `environment_importer` (`environment_bake_options`) | sky cubemap, prefiltered specular mips, SH9 irradiance, baked on the CPU at import |
 
-Every type has a loader (`mesh_loader`, `texture_loader`,...) that parses the cooked blob on a job and a fallback
-the renderer draws for a missing asset; none of them touches the GPU (that is `renderer::upload_*`).
+Every type has a loader (`mesh_loader`, `texture_loader`,...) that parses the cooked blob on a job; none of them
+touches the GPU (that is `renderer::upload_*`). Each loader but the model's also creates the fallback that
+`asset_manager::get_or_fallback` returns for an asset that is not loaded: the unit cube, a 1x1 white texture, the
+magenta unlit material (`material_asset::fallback()`) and the uniform grey environment. The renderer keeps GPU
+copies of its own: a broken material reference draws the same magenta, and an empty material slot draws the
+renderer's default grey material, which is not an asset ([Material slots](rendering-a-frame.md#material-slots)).
 
 ### Meshes
 
@@ -210,6 +214,11 @@ both axes, because a `texture_asset` holds one wrap mode; a sampler whose `wrapT
 > [!WARNING]
 > The derived range is fixed at import: raising the light's intensity later, in the editor or a script, does not
 > lengthen it. Set `range` yourself when you change the intensity a lot.
+
+An imported light keeps the file's `intensity` unchanged, in glTF's units (lux for a directional light, candela for
+a point or spot light). The engine's own scenes are lit at an EV 0 scale, so a file authored at physical scale, such
+as a sun of about 100000 lux, needs automatic exposure or a manual EV100 of about 12
+([Light units and exposure](rendering-a-frame.md#light-units-and-exposure)).
 
 ### Tangents and `generateTangents`
 

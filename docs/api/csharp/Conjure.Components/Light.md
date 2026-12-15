@@ -22,7 +22,8 @@ public struct Light : IComponent
 ```
 
 <!-- doc-content:notes:start -->
-
+How bright a light looks depends on the camera's exposure too: the notes of [`LightData`](LightData.md) give the
+intensities Conjure's scenes use and the exposure each scale needs.
 <!-- doc-content:notes:end -->
 
 ## Fields

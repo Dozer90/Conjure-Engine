@@ -411,14 +411,37 @@ calls `asset_manager::load_blocking` on a scene or prefab whose load is already 
 `blockingTimeoutSeconds` (30 s by default) and gets `TIMEOUT`. A load that is not in flight runs inline on the
 main thread, which holds the registry, and does not wait.
 
-Known limit: an `entity_archive` decoded before a FULL reload (a loaded scene or prefab asset) keeps values the old
-binary made. Once `attach` rebinds the type, the new binary's copy and destroy run on them. The layout is the same,
-but a member that carries a code pointer into the old binary (a `std::function`, a `shared_ptr` deleter, a
-polymorphic member) then calls unmapped code. Worlds are safe, because non-trivial instances are stripped before
-the binary closes; cached archives are not, until the asset manager drops or re-decodes the archives that hold a
-reloaded module's non-trivial types. An archive decoded before a plain unload cannot be instantiated while the type
-is unavailable, and destroying it leaks those values' heap memory instead of calling the unloaded destructor
-(amended 2026-12-11, code sweep A14-3).
+**Decoded archives across unload and reload.** An `entity_archive` decoded from a scene or prefab asset holds
+values the supplying binary's code made. A member that carries a code pointer into that binary (a `std::function`,
+a `shared_ptr` deleter, a polymorphic member) would call unmapped code once another binary's copy or destroy ran on
+it. Worlds are safe, because non-trivial instances are stripped before the binary closes. For the asset cache,
+`detach` passes every non-trivial type whose code the module supplies to an archive-release hook
+(`ecs_module_consumer::set_archive_release_hook`), after it strips the world and before it hands the types on or
+takes their code out. It does so on every detach, a plain unload as well as a reload, since after an unload another
+binary's code, or none, would meet those values. The engine's modules subsystem points the hook at
+`assets::asset_manager::release_component_values`. The asset manager drains its finished load jobs, then asks each
+type's loader (`assets::asset_loader::release_component_values`, which answers false by default) to destroy those
+values in every published, retired and fallback payload and in every `load_cpu` output waiting for finalise, while
+the binary is still mapped. The scene and prefab loaders replace the payload's const archive with the copy
+`entity_archive::without_components` makes, so dropping the old archive destroys the values with the binary's own
+code. Then:
+
+- An output waiting for finalise that held such values is dropped and its load starts again from its blob.
+- A `LOADED` asset that held such values reloads, with one `WARN`. Until that reload publishes, its payload lacks
+  those components; a pointer to the payload stays valid, a pointer into the archive it held does not.
+- The reload decodes at a later asset update, after the module request has run: after a FULL reload with the
+  rebuilt binary's code, after a plain unload with the type unavailable, so the data stays as an unresolved
+  component (`01_ecs.md` 4.7).
+- At engine shutdown the modules subsystem passes `component_release_reason::SHUTDOWN` instead: the values are
+  destroyed the same way, but a loaded asset keeps the payload without them, nothing reloads and nothing warns.
+
+Two gaps remain. Archives held outside the asset manager are not reached: a `scene::scene_snapshot` or an
+`entity_archive` that other code keeps across a module request still holds the old binary's values. After a FULL
+reload the new binary's copy and destroy run on them; after a plain unload, destroying them leaks those values' heap
+memory instead of calling the unloaded destructor. The editor keeps none across its own module requests: it stops
+Play first, which restores and drops the play session's snapshot, and its undo history holds JSON, not decoded
+values. And a load job that has left its loader's registry read scope but has not yet queued its completion escapes
+the drain, so its output can still hold the closing binary's values when it lands (amended 2026-12-15).
 
 ### 3.7 Export layout
 
@@ -893,7 +916,10 @@ and reported in the module-state event) until what uses the type is closed; a fo
 `unload_all` at shutdown with a pinned, script-held or in-flight asset) stays in the record and `live_use_count`
 keeps counting it, so the manager faults the module and its binary stays mapped until the process exits, past
 `~module_manager` (3.4): the asset manager, destroyed later, frees those payloads and loaders in mapped code
-(amended 2026-12-11, code sweep A14-2, A9-1, L-conc-1).
+(amended 2026-12-11, code sweep A14-2, A9-1, L-conc-1). The ECS consumer's `detach` also needs
+`asset_manager::release_component_values` and the loaders' `release_component_values`, which the engine reaches
+through the consumer's archive-release hook, so the cached scene and prefab payloads drop a module's component
+values before its binary closes (3.6; amended 2026-12-15).
 
 **Needs from `scripting` (C).** `native_binding_desc { EXTENSION_POINT{ "scripting.binding" }; const char
 *entryName; void *function; }` filling an existing null slot of the fixed native table (new slots need an

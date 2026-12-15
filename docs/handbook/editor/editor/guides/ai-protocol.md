@@ -88,6 +88,15 @@ line still parses.
   `sync_in_batch`: inside `editor.batch`, or an undo or redo step, they answer at once. Every other asynchronous
   command is `not_in_batch`. A `project.open` restarts the engine and answers every pending request with
   `CANCELLED`.
+- Requests pipelined behind a `project.open` run on the new project. `project.open` answers at once (`pending:
+  true`) and the engine restarts at the end of the frame, so once a request leaves an open pending, the requests
+  polled after it in that frame are held, in order, and dispatched first in the next frame, after the restart,
+  within the same per-frame cap (256 by default). When the open does not happen, they run on the project that is
+  open then, and a `PROJECT_OPEN_FAILED` warning says so ([Warnings](#warnings)). The held requests of a client
+  that disconnects meanwhile are dropped, as the server drops its backlog.
+- `editor.exec_file` stops dispatching while a `project.open` is pending, its own file's or another client's, so the
+  rest of the file never runs on the project about to close: the restart cancels it (`CANCELLED`). An open dropped
+  before its restart lets the file go on.
 - `editor.state` answers `{project, scene, playState, revision, selection, headless, offscreen, port, clients,
   agents, frame, trustPrompt}`. `clients` counts every connection of the server, in-process loopback clients such
   as the AI session panel included. `agents` counts only the TCP and stdio clients, the [agents](../../../project-reference/glossary.md)
@@ -239,6 +248,34 @@ defaults; until then both types start with their own defaults.
   `"ambient_occlusion"`, the ambient-occlusion term alone as grey, white where nothing occludes and without shadows,
   for tuning SSAO. The panel's Shaded menu sends it. `view.debug_view` answers `{mode}`.
 
+### Components the scene keeps
+
+The scene keeps state of its own beside some components: its hierarchy, its guid index, its list of root entities and
+the inactive tags below a disabled entity. `component.set`, `component.add` and `component.remove` never change those
+components behind its back. What would leave that state stale is refused with `INVALID_ARGS`, and the message names
+the command to use instead; the rest goes through the scene.
+
+| Component | `component.set` | `component.add` | `component.remove` |
+|---|---|---|---|
+| `parent`, `children` | refused: `entity.set_parent` | refused: `entity.set_parent` | refused: `entity.set_parent` |
+| `prefab_instance`, `prefab_link` | refused: `prefab.apply`, `prefab.revert` or `prefab.unpack` | allowed | allowed |
+| `guid` | through the scene's guid index | the guid given, or a new one | refused: the guid identifies the entity |
+| `name`, `layer` | through the scene | through the scene | as any component |
+| `disabled` | (a tag: nothing to set) | switches the entity off, as `entity.set_enabled` does | switches it on again |
+
+- A guid another entity carries, and the null uuid, are `INVALID_ARGS`; a new guid is indexed at once, so the entity
+  is found under it, and undo gives the old one back.
+- The disabled tag goes through the scene's own switch, so the entity's descendants become inactive, and active again
+  on removal; each is one undo entry.
+- A prefab marker may be added and removed: undoing `prefab.unpack` puts the markers back with `component.add`, and
+  the undo of that add is a `component.remove`. The scene keeps no index of the markers that either would leave
+  stale. Change an instance's link to its prefab with the prefab commands.
+- `component.add` checks its `value` as part of the add, so it may give a marker its value.
+- `entity.create` and `entity.create_many` write their `components` and `overrides` by the same rules: a guid there
+  goes through the index, and the parent comes from their `parent` argument, never from a `parent` component.
+- `entity.get` and `component.list` still show the guid, the parent link and the markers (the children list is never
+  shown).
+
 ### Prefabs
 
 `prefab.create`, `prefab.instantiate`, `prefab.apply` and `prefab.revert` wait for their prefab asset to load, so
@@ -382,12 +419,25 @@ running game and undoing it after the session is the intended use:
 <- {"id":53,"ok":true,"result":{"applied":1,"labels":["File changes during play"],"canUndo":false,"canRedo":true,"revision":19}}
 ```
 
+### Warnings
+
 `warning` events carry `{code, message}`. Two belong to play mode and are sent once per play session each:
 `UNRECORDED_PLAY_EDIT` after the first scene edit (it will be discarded; the message names the `on_disk` commands, whose
 changes are kept) and `PLAY_FILE_EDIT` (with `cmd`) after the first file edit (it will stay, and becomes undoable at
 `play.stop`). `STARTUP_SCENE_DELETED` (with `path`) follows an `asset.delete` of the project's startup scene.
 `STARTUP_SCENE_FAILED` says the engine started without the project's startup scene: it is the first line of an `--exec`
 output (see [the headless runner](#the-headless-runner)) and follows a `project.open` into such a project.
+
+`PROJECT_OPEN_FAILED` (with `project`, the folder that did not open) goes to every client when a `project.open` that
+was answered did not open its project. The answer went out when the request was accepted, so this event is the only
+word of the failure. The message says why; what runs afterwards depends on the case:
+
+- the answer for the project was taken back before the restart (`project.revoke_trust`, or another editor of this
+  user): "project.open was dropped: ...", and the open project stays open;
+- the new project's engine did not start: "project.open failed: ...", and the previous project is open again, or no
+  project when there was none or it is no longer trusted;
+- the previous project did not start again either: the editor quits with `EXIT_STARTUP_FAILURE` (2) after this
+  frame, and the event reaches a client only if the server still flushes it.
 
 ### Keeping values from play
 
@@ -540,6 +590,12 @@ One that lacks the runtime executable, `conjure_shared`, `nethost.dll` (where th
 installed editor never exports a game that cannot start; `copyRuntime: false` exports without the runtime instead,
 and a named `distributionDirectory` still wins. An editor built from source has no `player/`: its export copies no
 runtime and its warning names the folder where the player was looked for.
+
+The answer's `steps` lists the export steps that did work, in order; a step that had nothing to do, such as the
+native module of a project without one, is not in it, and the answer has no list of the skipped steps. Its
+`warnings` carry the export's own, for example the names an earlier export left in a folder the export did not clear
+([Exporting into the same folder
+again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)).
 
 > [!NOTE]
 > `project.export` no longer takes `config` and `project.create` no longer takes `template`: neither ever selected

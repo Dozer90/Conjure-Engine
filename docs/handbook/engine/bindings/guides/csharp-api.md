@@ -15,8 +15,8 @@ behind them are declared by `conjure/bindings/native_api_entries.h` and counted 
 `conjure/bindings/call_counters.h`. Your game project references `Conjure.Managed.dll`. The editor's `script.create`
 writes `scripts/Game.csproj` from the engine's template, `managed/Conjure.Templates/Game/Game.csproj`, when your
 project has none. `ConjureManagedDir` names the folder that holds the DLL: the `managed` folder beside
-`conjure_editor` (`bin/managed` in an engine build). `Conjure.Managed.xml` beside the DLL gives your IDE the API's
-summaries; an exported game leaves it out.
+`conjure_editor` (`bin/managed` in an engine build, `bin/<Config>/managed` in a multi-config one such as Visual
+Studio's). `Conjure.Managed.xml` beside the DLL gives your IDE the API's summaries; an exported game leaves it out.
 <!-- doc-content:purpose:end -->
 
 ## Syntax

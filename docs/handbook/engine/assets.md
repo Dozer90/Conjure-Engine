@@ -142,7 +142,13 @@ main thread only as well. The manager's hooks run outside the lock, so they may 
 
 `unregister_type` refuses with `INVALID_STATE` while the `isInUse` hook reports a loaded or in-flight asset of the type;
 `is_in_use(id)` asks the same hook, so the engine's assets module consumer can refuse a module unload (`IN_USE`) before
-it unregisters anything. Loads start only on the main thread, so none can start between that check and the removal. Next
+it unregisters anything. Loads start only on the main thread, so none can start between that check and the removal.
+The manager's `type_in_use` looks only at `LOADED` and in-flight slots. A first load queued before any source knew
+its uuid keeps the slot's type `INVALID` until `accept_stage` stores the type the blob header names, after the job
+ran the loader;
+for such a slot whose job is outstanding (`slot_data::jobOutstanding`) it asks the sources again
+(`source_type_of`), and when none can tell the type the slot counts as a use of every type, since its loader may be
+the one going. A queued untyped slot does not count: its job looks the loader up when it runs. Next
 the `onUnregistering` hook runs while the description is still registered; the manager installs it as
 `release_retired(type)`, which frees that type's retired payloads at once (see [Publish, retire and
 collect](#publish-retire-and-collect)). Then the description is taken out under the lock and destroyed after the lock is
@@ -295,6 +301,31 @@ registered the type, and the module may close its binary right after the call; a
 usable only by code that knows the type, and that code goes with the module. Retired payloads of other types keep
 their `RETIRE_FRAMES`, and retired payloads never count as in use, so they cannot veto an unload.
 
+A payload of another module's type can still hold values that a closing binary made: a scene or prefab archive
+holds the values of a module's components. `release_component_values(componentIds, reason)` serves that case. The
+engine's ECS module consumer calls it through the archive-release hook that the modules subsystem installs, with the
+module's non-trivial component ids, on every unload and reload, before the binary closes. It returns 0 at once for
+an empty list or after `shutdown()`. Otherwise `drain_completions()` runs first, so a finished job's output is in
+its slot and a stale one is destroyed while the binary is still mapped. Then every slot whose type has a loader
+offers its `cpuOutput` (`asset_payload_stage::INTERMEDIATE`) and its published payload (`PUBLISHED`) to
+`asset_loader::release_component_values`:
+
+- An output that held values goes through `restart_stage`: it is destroyed, the slot leaves the `finalising` list,
+  and the stage is queued again from the blob (a first load back to `QUEUED`; a reload stays `RELOADING` with the
+  published payload's dependency list restored, as when it is abandoned).
+- A published payload that held values is kept, stripped. For `component_release_reason::MODULE_CHANGE` a `LOADED`
+  slot is `reload()`ed, so it decodes again at a later `update()`, after the module request has run; a `RELOADING`
+  slot decodes again anyway.
+- Each slot that held values counts once in the result and, for `MODULE_CHANGE`, logs one `WARN`. For `SHUTDOWN` one
+  `DEBUG` line counts them instead, and nothing reloads.
+
+The retired payloads and the fallbacks are offered as `PUBLISHED` too; they are stripped and nothing is rebuilt. A
+pointer to a payload stays valid across the call; a pointer into the archive it held does not, because the scene and
+prefab loaders swap the payload's const archive for the copy `entity_archive::without_components` makes. The call
+relies on no loader being inside its registry read scope, which the engine's registry hold around module requests
+guarantees. A job that has left that scope but has not yet pushed its completion escapes the drain, so its output
+can still hold the closing binary's values when it lands (a known gap).
+
 `collect()` loops until no change: every `LOADED` slot with `strongRefs == 0` and not `pinned` gets
 `object = nullptr`, `version++`, `UNLOADED`, its payload retired, its dependency handles released (which can
 make the dependencies collectable in the next iteration) and the error of an earlier failed reload cleared.
@@ -436,6 +467,7 @@ here; everything goes through `core::jobs::job_system` (0 workers = inline, whic
 | New blob provider | derive `asset_source` (`contains`, `type_of`, `find_by_path`, `read`; `read` must be thread-safe) and pass it to `swap_source` / `add_source` |
 | Native file watching | derive `file_watcher` (`add_root`, `snapshot`, `poll`); the controller only needs debounced changes |
 | Plugin modules | `importer_extension_desc` / `asset_type_extension_desc` records instantiated by the engine's assets consumer through `register_*_extension` |
+| Loaders that hold component values | override `asset_loader::release_component_values` (default `false`) so a module's component values leave the payloads before its binary closes; see C++ guide: [Database, importers and hot reload](assets/guides/database-and-import.md#loaders-that-hold-component-values) |
 | Manager plumbing | `asset_type_registry::set_hooks` (`isInUse`, `onRegistered`, `onUnregistering`, `onUnregistered`) is installed by the manager; not for general use. `is_in_use` exposes the `isInUse` hook to the engine's assets module consumer |
 <!-- doc-content:extensions:end -->
 
@@ -460,7 +492,7 @@ and `test_export_roundtrip` cover the cross-cutting topics. Everything is headle
 | File | Proves |
 |---|---|
 | `test_asset_ref`, `test_asset_handle_lifetime`, `test_asset_slot` | 24-byte layout and the reflect contract, strong count exactness, unbound behaviour, the destructor assert |
-| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers |
+| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers, a first load queued before its source knew the uuid keeping its type (or, with no source to tell, every type) in use while its job runs; `release_component_values` through a holding loader (a first load and a reload waiting for finalise restarted, a loaded asset reloaded or kept by reason, retired and fallback payloads reached) |
 | `test_asset_type_registry` | registration rules, stable description pointers, the refused removal, the hook order (`onUnregistering` with the description present, `onUnregistered` after it is gone, neither on a refusal), `is_in_use`, `find_loader_and_version`, hooks that look types up while the registry changes, lookups on workers while the main thread registers and removes types |
 | `test_asset_database`, `test_import_cache` | scan, duplicate policy, moves, `MISSING_SOURCE`, refused uuid change (and the re-created and moved-here exceptions, with the WARN for a lost meta), CSR graphs, a 200-member Tarjan component, side files, snapshot round trip and a forged record count, parallel import of 1,000 sources equal to serial byte for byte, staleness on each input, dropped sub-assets, a source rewritten mid-import, unwritable metas, paths leaving the mount |
 | `test_asset_cache`, `test_cooked_blob` | path layout, `is_valid` per field, truncation, flipped bytes, mislabelled uuid, the wrap-around regressions, the owning parse overload |

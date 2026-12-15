@@ -264,7 +264,14 @@ editor's Scene panel sets it to show its picture over its themed backdrop and gr
 ### Resource cache and uploads
 
 `gpu_resource_cache` keeps one slot map per mirror type plus the fallbacks (unit cube, white texture, magenta
-unlit material, grey environment) and a graveyard. `upload_*` copies the payload at enqueue time, reserves
+unlit material, grey environment), the default material and a graveyard. The default material is what the null
+material id draws, that is an empty material slot: linear grey 0.18, metallic 0, roughness 1, lit by the diffuse
+term alone through the renderer-internal `gpu::MATERIAL_FLAG_DIFFUSE_ONLY`, for which `forward_pbr.hlsl` skips the
+specular lobe and the specular IBL. A material id whose upload has not run yet draws it too; neither is counted in
+`fallbacksUsed` or logged. Its draws key their material as `DEFAULT_MATERIAL_DRAW_KEY_INDEX`
+(`draw_list_builder.h`), so they never batch with a live material or with the fallback. `failed_material_id()`,
+which the engine's extraction gives a slot whose material asset failed to load, is not loaded, is not in the asset
+database or is not a material, draws the magenta fallback. `upload_*` copies the payload at enqueue time, reserves
 the slot under a mutex and returns the id; the GPU objects are created in `flush_uploads` at the start of the
 next frame, never elsewhere. Releasing a texture only marks the materials that used it; the next flush rebinds
 them. An entry released during a frame is retired (its GPU handles get an extra graveyard reference) and freed at
@@ -361,9 +368,12 @@ data without the PNG signature, so no engine path hands a Radiance file to stb_i
 3. `ssao_blur_v` does the same along y, clamps the mean, applies `pow(ao, intensity)` (intensity 0 turns the term
    off) and writes `ao_blurred`, the term the forward pass reads.
 
-The estimator is `shared/gtao.hlsli`: 2 slices of 4 steps per side, rotated by a 4x4 pattern that cycles over 16
-frames. The header stays in the subset `tests/renderer/hlsl_shim.h` maps, so `test_gtao_reference.cpp` compiles the
-code the GPU runs and checks it on analytic depth.
+The estimator is `shared/gtao.hlsli`: 2 slices of 4 steps per side, rotated by a fixed 4x4 pattern
+(`ordered_dither_4x4` of the AO texel, `shared/noise.hlsli`). The pattern is the same in every frame: without a
+temporal filter nothing would average a rotation that followed the frame index, so an unchanged scene would shimmer.
+The view constants still carry the frame index for a later temporal filter, but no shader reads it. The header stays
+in the subset `tests/renderer/hlsl_shim.h` maps, so `test_gtao_reference.cpp` compiles the code the GPU runs and
+checks it on analytic depth.
 
 - Angles in a slice are measured from V, the direction from the surface to the camera, and are positive toward
   the slice's +direction. The horizon found along +direction bounds the positive side and the one along
@@ -436,9 +446,12 @@ directory lacks is found when that stage is loaded, with the same code. `render`
 present, or when the device is found lost after the present. The renderer then stays lost (`is_lost()`) and every
 later `render` fails the same way. Everything else about a scene is clamped and counted (views beyond `MAX_VIEWS`,
 lights beyond `MAX_LIGHTS_PER_VIEW`, sprite and debug caps, atlas overflow). A stale gpu id draws the fallback and
-WARNs once per id (for the first 1024 such ids). A swapchain refused as `OUT_OF_DATE` is not a failure either: the
-frame is skipped at the acquire, or recorded and executed but not presented, and `render_stats::swapchainOutOfDate`
-asks the caller for a resize.
+WARNs once per id (for the first 1024 such ids). An empty material slot is not a failure and draws the default
+material; a broken material (`failed_material_id()`, or one the device refused to build) draws the magenta
+fallback, counted, with one WARN per renderer for every `failed_material_id()` draw (the engine also WARNs each
+time a material asset fails to load) or the upload's ERROR for a refused build. A swapchain refused as
+`OUT_OF_DATE` is not a failure either: the frame is skipped at the acquire, or recorded and executed but not
+presented, and `render_stats::swapchainOutOfDate` asks the caller for a resize.
 
 Warnings of the frame path follow one rule: a WARN is logged when its condition
 starts, not again while it lasts, and is armed again once a frame has seen the condition end. The condition is
@@ -540,7 +553,16 @@ every platform. On WARP, `test_renderer_gpu.cpp` checks the AO of a floor seen f
 dark at a wall's foot, even out to the screen's edges, off at intensity 0) and a point light's shadow across two
 cube edges under `HARD`, `PCF` and `PCSS`. On the software Vulkan adapter it draws lit spheres in perspective and
 a cube's shadows under a sun, a spot and a point light. `test_shader_asset.cpp` scans every built SPIR-V blob for
-the matrix layout, push-constant bindings and stored textures.
+the matrix layout, push-constant bindings and stored textures. A golden case in `tests/golden/test_golden_scenes.cpp`
+renders `ssao_only` after three and after four frames and requires the two pictures to be equal byte for byte, so
+the AO pattern cannot start turning with the frame again.
+
+What a material slot draws is checked at both ends. `test_gpu_resource_cache.cpp` resolves the null id and a
+material whose upload is pending or held back by the byte budget to the default material, uncounted and silent, and
+a stale id and `failed_material_id()` to the magenta fallback, counted; `test_renderer_null_frame.cpp` checks that
+an empty slot draws in a batch of its own. `tests/engine/test_renderer_subsystem.cpp` checks what the engine's
+extraction gives an empty slot, a loading, loaded and broken material, one nothing loaded, an unknown uuid and the
+uuid of a mesh, and the WARN each time a material fails to load.
 
 The display encoding is covered at three levels. `test_display_encoding.cpp` checks the pure decisions and the
 shader's sRGB functions. On the null device, `test_renderer.cpp` checks the back-buffer clear (its order, the

@@ -192,6 +192,13 @@ Descriptor types belong to the subsystem that consumes them (the ECS defines `co
 EXTENSION_POINT`. Both properties are `static_assert`ed. Strings inside a descriptor may point at literals in your
 module because every subsystem copies what it keeps.
 
+The component types you register keep their ids across a reload, and the world keeps the columns of the trivially
+copyable ones in place. A component that is not trivially copyable runs your binary's code for every value, so its
+values do not outlive the binary: on every unload and reload the engine strips its instances from the world, and the
+scene and prefab assets it has cached destroy their copies with your code before the binary closes, then decode
+them again from their files (C++ guide:
+[Loading and managing modules](loading-and-managing.md#component-values-in-cached-assets)).
+
 A system's `name` must be unique within its phase, so prefix it with your module's name. A name its phase already
 holds, or one your module registers twice in one phase, fails the load with `REGISTRATION_CONFLICT`. Never use an
 engine prefix (`scene.`, `physics.`, `scripting.`, `engine.`): a module loaded at startup that takes an engine

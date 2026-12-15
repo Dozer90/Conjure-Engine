@@ -21,7 +21,26 @@ public struct LightData
 ```
 
 <!-- doc-content:notes:start -->
+How bright a light looks depends on the camera's exposure as much as on [`Intensity`](#field-intensity). Conjure's
+own scenes are lit on an EV 0 scale, with small intensities meant for an exposure value of 0: a new light's
+`Intensity` is 10 (candela for the point light it starts as, lux once you make it
+[`Directional`](LightType.md#member-directional)), and the feature_test sample's Sun is a directional light of 3
+lux. Manual exposure defaults to EV100 0 to match, so a scene on this scale shows as you lit it when **Exposure** is
+**Manual**, and **Automatic**, the default, adapts to it too.
 
+A physically scaled scene, lit like the outdoors with a sun of about 100000 lux, needs **Automatic** exposure or
+**Manual** exposure with **Manual EV100** around 12. At the default of 0 it shows white.
+
+**Exposure** and **Manual EV100** are in the **Post process** settings, which you set in three places. Each one
+replaces the whole **Post process** group of the one before it:
+
+1. **Project settings** > **Rendering** > **Defaults** > **Post process**: the project's default.
+2. A **Render settings** component on any entity of the scene, with **Override post process** ticked.
+3. A **Post process** component on a camera's entity, with **Override post process** ticked: that camera alone.
+
+A script reaches the same fields as [`PostProcessSettings.Exposure`](PostProcessSettings.md#field-exposure) and
+[`PostProcessSettings.ManualEv100`](PostProcessSettings.md#field-manualev100), in
+[`RenderSettingsData`](RenderSettingsData.md) and [`PostProcessData`](PostProcessData.md).
 <!-- doc-content:notes:end -->
 
 ## Fields

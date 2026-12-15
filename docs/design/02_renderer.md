@@ -34,7 +34,7 @@ rhi (wave 2): device / swapchain / shader_library over nvrhi backends null | d3d
 | R7 | **One PBR material model (glTF metallic-roughness).** Texture presence, double-sided, unlit, UV transform are **uniform-driven**. The static shader permutation axes are `ALPHA_MASK` (forward PS, prepass PS, shadow VS/PS) and `ENCODE_SRGB` on the blit PS, which encodes the linear LDR sample for an `RGBA8_UNORM` target such as every swapchain, the editor's and (since U0) the runtime's (as built 2026-11-17, code sweep F400 option B). Blend mode is pipeline state, not a shader permutation. Every permutation is enumerated in CMake and created at `renderer::create` ("fail at init, never mid-frame"); the C++ list of what is loaded is `shader_asset`'s table (R18). | Branches on constant-buffer values are coherent and free; permutation explosion is the classic source of untested shader paths. |
 | R8 | **Vertex layout: two streams.** Stream 0 = position `RGB32_FLOAT` (12 B). Stream 1 = normal `RGBA16_SNORM` (w = tangent sign), tangent `RGBA16_SNORM`, uv0 `RG32_FLOAT`, uv1 `RG16_FLOAT`, colour `RGBA8_UNORM` (32 B). Indices `R32_UINT`. | Shadow and depth-only passes bind stream 0 only (one third of the bandwidth of an interleaved layout) while keeping full-precision positions and UV0. Meshes without colours get white, without uv1 get zero, so no permutations. |
 | R9 | **Shadows**: directional = 4 stabilised cascades in a `D32_FLOAT` `Texture2DArray` (2048^2 per slice, tunable), practical split lambda 0.7, texel snapping; spot/point = one 4096^2 `D32_FLOAT` atlas with a quadtree tile allocator (1024 / 512 / 256 tiles), point lights take 6 tiles. Filter is **per light**: `HARD`, `PCF` (16-tap rotated Poisson), `PCSS`; `DEFAULT` resolves to `shadow_settings::defaultFilter` so the editor can flip all lights at once. | Two shadow SRVs for the whole scene; fixed budgets mean no in-frame allocation; per-light filter lets the sun use PCSS while cheap point lights stay hard. |
-| R10 | **SSAO = GTAO-style horizon search at half resolution** (2 slices x 4 steps), 4x4 interleaved rotation pattern, separable depth-aware 4-tap blur, bilateral upsample in the forward shader. The GTAO pass and the horizontal blur hold the unclamped visibility in `R16_FLOAT`; the vertical blur clamps the mean, applies the intensity and writes the `R8_UNORM` term the forward pass reads (as built 2026-12-09, 3.7). No temporal filter in v1. | Matches the brief; temporal filtering needs motion vectors and history, deferred to the TAA work item. A tilted unoccluded surface exceeds 1 in some rotations of the pattern and falls below it in others; only the mean over the 16 rotations is 1, so clamping each rotation before the blur would grey open surfaces. |
+| R10 | **SSAO = GTAO-style horizon search at half resolution** (2 slices x 4 steps), a fixed 4x4 interleaved rotation pattern that is the same in every frame (amended 2026-12-15), separable depth-aware 4-tap blur, bilateral upsample in the forward shader. The GTAO pass and the horizontal blur hold the unclamped visibility in `R16_FLOAT`; the vertical blur clamps the mean, applies the intensity and writes the `R8_UNORM` term the forward pass reads (as built 2026-12-09, 3.7). No temporal filter in v1. | Matches the brief; temporal filtering needs motion vectors and history, deferred to the TAA work item. Without a temporal filter nothing averages a pattern that turns from frame to frame, so such a cycle only makes an unchanged scene shimmer; the blur averages the fixed pattern over space instead, and no effect may require TAA (R23). A tilted unoccluded surface exceeds 1 in some rotations of the pattern and falls below it in others; only the mean over the 16 rotations is 1, so clamping each rotation before the blur would grey open surfaces. |
 | R11 | **HDR chain**: 256-bin log-luminance histogram auto-exposure (50th-90th percentile) with up/down adaptation speeds, or manual EV100; 6-mip bloom (13-tap downsample with Karis average on mip 0, 3x3 tent upsample); tonemap `ACES_FITTED`, `REINHARD_EXTENDED`, `AGX`, `NONE`, chosen by uniform. Tonemap curves live in `tonemap.hlsli`, written in a C++-compilable subset and unit-tested natively. | All three customer operators plus a pass-through for pixel-exact 2D games. CPU-testable curves catch regressions without a GPU. |
 | R12 | **2D**: `WORLD` sprites draw into HDR after blended meshes (depth-tested, premultiplied alpha); `SCREEN` sprites draw after tonemap into the LDR target in pixel space. Orthographic cameras are `projection_type::ORTHOGRAPHIC`; every 3D pass is projection-agnostic. A view with `view_flags::NO_POST_PROCESS` skips exposure, bloom and the operator (exposure 1, sRGB encode only). | No second renderer. A Pac-Man-class game is a 3D frame whose 3D passes are culled by the graph because they have no inputs, with colours untouched. |
 | R13 | **IBL baked on the CPU inside the environment importer** (equirect -> 512^2 cubemap -> SH9 irradiance -> 128^2 x 6-mip GGX prefiltered specular; job-parallel per face; deterministic) and stored in the cooked `.cenv`; the 256^2 `RG16_FLOAT` split-sum BRDF LUT is baked once on the GPU at renderer creation. (Cross-area resolution R34: importers run on worker threads without a device and must be deterministic, so a GPU bake at import is impossible under the asset pipeline's rules.) | Load is upload-only; cooked projects never re-bake; the bake is unit-testable headless and byte-identical across runs and worker counts, and across machines for a source whose decode has no CPU-dependent step (a Radiance `.hdr`, a lossless linear-sRGB JPEG XL; 3.13 item 6, which proposes how every JPEG XL sky gets there), which the content-hash cache requires. |
@@ -85,6 +85,35 @@ mirrored in `gpu_types.hlsli`; it sizes `render_stats::passNames`). The other va
 satisfying the `slot_key_type` concept (`slot_map<T, my_id>`), in which case the slot retires after 65535 reuses.
 A stale id resolves to the fallback object (unit cube, white texture, magenta material, grey environment) and
 logs `WARN` once.
+
+**Material slots (amended 2026-12-15).** Magenta means broken; an empty slot is not broken. The null
+`gpu_material_id` means "no material" and is not a fallback: it draws the renderer's **default material**, linear
+base colour 0.18 (photographic middle grey, sRGB about 118), metallic 0, roughness 1, lit by the diffuse (Lambert)
+term alone, with no `WARN` and no `render_stats::fallbacksUsed` count. The diffuse-only lighting is the
+renderer-internal material flag `MATERIAL_FLAG_DIFFUSE_ONLY` (4, `CONJURE_MATERIAL_DIFFUSE_ONLY` in
+`gpu_types.hlsli`), for which `forward_pbr.hlsl` skips the specular lobe and the specular IBL: roughness 1 alone
+would still add the 0.04 `F0` specular. The default material is not an asset and not in the `.cmat` schema; the
+slot stays empty in the scene data and the Inspector. Its draws have a material key of their own
+(`DEFAULT_MATERIAL_DRAW_KEY_INDEX`, 2.8), so they never batch with the live material of index 0 or with fallback
+draws. `failed_material_id()` (index `0xFFFFFFFF`, generation `0xFFFF`) is the reserved id of a broken material
+asset; a slot map never issues that index, and the id is valid, so it is never taken for the null id.
+
+| A material slot... | Holds | Draws |
+|---|---|---|
+| is empty (null asset id) | null id | default material |
+| names a material asset on its way: QUEUED, LOADING, FINALISING, RELOADING, or LOADED with its upload not queued yet | null id | default material |
+| names a material uploaded but not yet built (queued, or held back by the per-frame upload byte budget) | its id | default material |
+| names a material asset that FAILED, that is UNLOADED (nothing loaded it, or the asset database does not know the uuid: a deleted `.cmat`, a dangling uuid in a scene), or a uuid of another asset type (a texture or mesh) | `failed_material_id()` | magenta fallback, counted |
+| names a material whose build the device refused | its id | magenta fallback, counted |
+| holds a stale or unknown id | that id | magenta fallback, counted, `WARN` once per id |
+
+The engine's extraction fills the slot (`renderer_subsystem`: the uploaded id when `renderer::find_material` has
+one, otherwise by the asset's type and state); the renderer's `gpu_resource_cache::resolve_material` draws it.
+The engine logs one `WARN` each time a material asset fails to load (a `retry_failed` that fails again warns
+again), and the cache logs one `WARN` per renderer for every `failed_material_id()` draw; a refused build logged
+its `ERROR` at the upload. In v1 no material has a shader of its own: a missing or broken built-in program fails
+`renderer::create` with `SHADER_NOT_FOUND` (6), so nothing draws grey by mistake. When custom material shaders
+arrive (11), a material whose custom shader fails to build draws the magenta fallback too.
 
 ### 2.3 Render scene (the extraction contract, `render_scene.h`)
 
@@ -188,7 +217,7 @@ struct light {
 | `gpu_instance` | 96 B | structured `t0, space0` | worldFromLocal (3x4), normalFromLocal (3x3 padded), entityId, flags (receivesShadows) |
 | `gpu_light` | 64 B | structured `t1, space0` | position, range, direction, spotCosOuter, colour, intensity, spotCosInner, type, shadowTileIndex or cascade marker, filter, atlas uv rect, lightFromWorld index |
 | `gpu_shadow_matrix` | 64 B | structured `t2, space0` | one `clipFromWorld` per atlas tile (6 per point light) |
-| `gpu_material_constants` | 64 B | static CB `b0, space1` | baseColourFactor, emissiveFactor + strength, metallic, roughness, normalScale, occlusionStrength, alphaCutoff, textureFlags, flags (DOUBLE_SIDED, UNLIT), pad |
+| `gpu_material_constants` | 64 B | static CB `b0, space1` | baseColourFactor, emissiveFactor + strength, metallic, roughness, normalScale, occlusionStrength, alphaCutoff, textureFlags, flags (DOUBLE_SIDED, UNLIT, and the renderer-internal DIFFUSE_ONLY of the default material, 2.2), pad |
 | `gpu_draw_constants` | 16 B | push constants `b1, space0` | firstInstance, materialSlot, viewIndex, pad |
 | `imgui_constants` | 32 B | push constants `b1, space0` (imgui.hlsl only) | display rectangle (scale, translate), flags (`IMGUI_FLAG_ENCODE_SRGB`), pad |
 | `gpu_sprite_vertex` | 32 B | vertex stream | position (xyz), uv, colour (RGBA8), pad |
@@ -210,7 +239,10 @@ on Vulkan, so every draw uses `startInstanceLocation = 0` and reads
 Texture mips are generated on the CPU at import (box filter, sRGB-aware) and stored in `.ctex`, so
 the GPU path is upload-only. Fallback textures: slot 0 white, 1 flat normal (0.5, 0.5, 1), 2 black,
 3 magenta checker. A material whose texture id is invalid binds the matching fallback and clears its
-`textureFlags` bit.
+`textureFlags` bit. Beside them `renderer::create` builds two materials that no asset owns: the magenta fallback
+(`material_asset::fallback()`: base colour (1, 0, 1), unlit, the material loader's fallback too), which stale ids
+and broken materials draw, and the default material that an empty slot draws (2.2). A device that refuses either
+fails `create` with `RESOURCE_CREATION_FAILED`.
 
 ### 2.7 Render graph (private, `src/renderer/render_graph.h`)
 
@@ -251,6 +283,13 @@ needs its own field so an overflow can never merge different meshes into one bat
 `firstInstance` in push constants. Blended key = `[layer:8][inverseDepth:24][material:32]` (24-bit depth), no
 instancing across different depths. Shadow lists reuse the builder with a `castsShadows` filter and
 the cascade or tile frustum. Sorting uses `core::radix_sort_u64`.
+
+A live material keys on its slot index. Every id that resolves to the magenta fallback (stale, unknown, refused or
+`failed_material_id()`) keys as `MAX_DRAW_KEY_INDEX`, because a released id frees its slot at once and would
+otherwise merge with the live id that reuses it; the default material of an empty slot keys as
+`DEFAULT_MATERIAL_DRAW_KEY_INDEX` (`MAX_DRAW_KEY_INDEX - 1`), so it never batches with live material 0 or with the
+fallback (2.2; amended 2026-12-15). A mesh keys the same way in its own field: its slot index when live,
+`MAX_DRAW_KEY_INDEX` when it resolves to the fallback cube.
 
 ---
 
@@ -425,7 +464,7 @@ null device produces identical draw lists and stats because nothing depends on G
 
 ### 3.7 GTAO
 Half resolution. Per pixel: view position from reverse-Z depth, normal from `view_normals`, 2 slice
-directions rotated by the 4x4 interleaved pattern (16-frame cycle), 4 horizon steps per side with
+directions rotated by the fixed 4x4 interleaved pattern (the same in every frame, R10), 4 horizon steps per side with
 world radius `ssao.radius` (default 1.0 m) projected and clamped to 128 px, thickness heuristic
 `ssao.thickness` (default 0.5), cosine-weighted visibility integral, `pow(ao, ssao.intensity)`. Blur: 4-tap
 depth-aware per axis. Forward shader upsamples with 4 bilinear taps weighted by depth proximity.
@@ -434,6 +473,13 @@ As built (2026-12-09). The estimator is `shared/gtao.hlsli`, kept in the subset 
 maps, so `tests/renderer/test_gtao_reference.cpp` compiles the code the GPU runs and checks it on analytic depth.
 `ssao_gtao.hlsl` evaluates each AO texel at the full-resolution texel `2i + 1` on each axis, with that texel's own
 depth and normal.
+
+The rotation is `ordered_dither_4x4` (`shared/noise.hlsli`, a 4x4 Bayer matrix) of the AO texel alone: a fraction
+of a half turn added to every slice's angle. Nothing of the frame enters it (amended 2026-12-15). The view constants
+still carry the frame index, for a later temporal filter, but no shader reads it. A golden case
+(`tests/golden/test_golden_scenes.cpp`) renders `ssao_only` after three and after four frames and requires the two
+pictures to be equal byte for byte. It compares consecutive frames because a half-turn shift only swaps the two
+slices, so frames eight apart would not show a rotation that followed the frame index.
 
 - Angles in a slice are measured from V (surface to camera) and are positive toward the slice's +direction. The
   horizon found along +direction bounds the positive side, the one along -direction the negative side, and the
@@ -478,12 +524,13 @@ are pure functions in `tonemap.hlsli` restricted to `float`, `float3`, `float3x3
 `pow`, `exp2`, `log2`, `max`, `min`, `dot`, `mul`, `lerp`; `tests/renderer/hlsl_shim.h` maps those to
 glm so the same file compiles natively.
 
-**Content scale and the manual default (#264).** Lights are lux (directional) and candela (point, spot) by name,
-but every scene the engine makes is lit at an EV 0 scale: the default light is 10 lux, the golden scenes' Suns are
-3.0 at an explicit manual EV100 of 0, and feature_test's Sun is 3.0. `post_process_settings::manualEv100` defaults
-to 0 to match, so a MANUAL camera or settings override that leaves it alone shows such a scene as authored (at the
-old default of 12 it drew black). A physically scaled scene, such as a sun of about 100000 lux, uses AUTOMATIC
-exposure or a manual EV100 of about 12; at the default it blows out to white.
+**Content scale and the manual default (amended 2026-12-15).** Lights are lux (directional) and candela (point,
+spot) by name, but every scene the engine makes is lit at an EV 0 scale: the default light is a point light of
+intensity 10 (10 lux once directional, as stress_test's Sun is), the golden scenes' Suns are 3.0 at an explicit
+manual EV100 of 0, and feature_test's Sun is 3.0.
+`post_process_settings::manualEv100` defaults to 0 to match, so a MANUAL camera or settings override that leaves it
+alone shows such a scene as authored (at the old default of 12 it drew black). A physically scaled scene, such as a
+sun of about 100000 lux, uses AUTOMATIC exposure or a manual EV100 of about 12; at the default it blows out to white.
 
 ### 3.9 Sprites (`sprite_batcher`, pure CPU, public for tests)
 Sorts by `(space, layer, order, texture)`, emits 4 vertices + 6 indices per sprite into a CPU array
@@ -892,7 +939,7 @@ next compiled backend and finally `NULL_DEVICE` in headless mode.
 |---|---|
 | `log_category.h` | `CONJURE_LOG_CATEGORY_RENDERER` |
 | `limits.h` | constants from 2.1 |
-| `gpu_ids.h` | `gpu_mesh_id`, `gpu_texture_id`, `gpu_material_id`, `gpu_environment_id`, `render_target_id` |
+| `gpu_ids.h` | `gpu_mesh_id`, `gpu_texture_id`, `gpu_material_id`, `gpu_environment_id`, `render_target_id`, `failed_material_id()` (2.2) |
 | `camera.h` | `enum class projection_type : std::uint8_t { PERSPECTIVE, ORTHOGRAPHIC }`, `struct camera`, projection helpers |
 | `light.h` | `light_type`, `shadow_filter`, `struct light` |
 | `render_settings.h` | `enum class tonemap_operator : std::uint8_t { ACES_FITTED, REINHARD_EXTENDED, AGX, NONE }`, `enum class exposure_mode : std::uint8_t { AUTOMATIC, MANUAL }`, `struct post_process_settings`, `struct shadow_settings`, `struct ssao_settings`, `struct environment_settings` |
@@ -1183,6 +1230,8 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | glTF parse error, missing buffer, bad accessor, non-triangle topology | `gltf_importer::import` -> `error_code::PARSE_FAILURE` / `error_code::NOT_FOUND` / `error_code::UNSUPPORTED`; unknown extensions are `warnings`, never failures, and so is a mesh imported with `generateTangents = false` whose lit material has a normal texture (R20). |
 | Texture decode failure, zero-sized image, > `maxTextureDimension2d` | `texture_asset::load_from_file` -> `error::DECODE_FAILED` / `error::INVALID_ARGUMENT`. |
 | Stale or invalid gpu id in `render_scene` | Fallback object + `WARN` once per id for the first 1024 such ids of a renderer, never armed again; `render_stats::fallbacksUsed` counts every frame. |
+| An empty material slot (the null `gpu_material_id`), or one whose material is still loading or waiting for its upload (2.2) | Not a failure: the default grey material draws it, with no `WARN` and no `fallbacksUsed` count (amended 2026-12-15). |
+| A material slot whose asset failed to load, is not loaded, is unknown to the asset database or is not a material (`failed_material_id()`), or whose material the device refused to build (2.2) | The magenta fallback material, counted in `fallbacksUsed` every frame. The engine logs one `WARN` each time a material asset fails to load; the cache logs one `WARN` per renderer for all `failed_material_id()` draws; a refused build logs an `ERROR` at its upload (amended 2026-12-15). |
 | More than `MAX_VIEWS`, `MAX_LIGHTS_PER_VIEW`, `MAX_SPRITES_PER_FRAME` | Clamped by order / importance / sort order. `WARN` when the overflow starts, silent while it lasts whatever the count does, armed again by a frame within the budget (R19); no assert. Every frame counts: `render_stats::viewsSkipped`, `lightsDropped` (summed over the prepared views), `spritesDropped`. The light budget is looked at when a view is prepared, so a frame that prepares none neither starts nor ends that overflow. |
 | More than `MAX_DEBUG_VERTICES` in a debug list | The vertices are refused and counted in `debug_draw_buffer::dropped_count()`; nothing is logged and nothing asserts. |
 | A view names a render target the renderer does not know (destroyed, or never created by it) | The view is skipped and counted in `viewsSkipped` every frame. `WARN` per view index when it starts; a frame in which the view at that index names a known target or the swapchain arms it again (R19). The state belongs to the index: another unknown id at the same index is the same problem, and a frame whose scene has no view at the index leaves it as it was. Views beyond `MAX_VIEWS` are never looked at. |
@@ -1192,7 +1241,7 @@ conjure::thirdparty::cgltf conjure::thirdparty::stb conjure::thirdparty::jxl con
 | `swapchain::present` refuses without device loss | The frame was recorded and executed; `render()` succeeds. `OUT_OF_DATE` sets `render_stats::swapchainOutOfDate`, as at the acquire. `WARN` when it starts; the next present that succeeds arms it again (R19). A frame skipped at the acquire does not present and leaves this warning as it was. (Amended 2026-12-11, code sweep L-port-1.) |
 | A game UI list (`render_scene::add_ui_list`) whose target is not display-referred (`ui_target_is_display_referred`: not `RGBA8_UNORM` or `BGRA8_UNORM`), that no view of the frame renders into, or that would take one view past 2^32 UI vertices or indices; a UI pipeline or UI buffer the device refuses (as built, U0, 19_ui_system.md 13.3, 13.8) | The list is not drawn and counts in `render_stats::uiListsRefused` every frame; one `WARN` per condition when it starts, armed again by a frame without it (R19); the format warning names `renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED`, which is never returned. A command with an index range past its list, an index past the list's vertices, an unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused on its own and counted in `uiCommandsRefused` (the same latch rule), so the rest of the list draws; an `SDF_TEXT` command whose glyph page is not ready draws nothing. |
 | Shadow atlas exhausted | Least important lights render unshadowed; `shadowTilesDropped` counts them. |
-| Upload budget exceeded in a frame | Remaining uploads wait for the next frame; the asset keeps its fallback until then. |
+| Upload budget exceeded in a frame | Remaining uploads wait for the next frame; the asset keeps its fallback until then, except a material, which draws the default material meanwhile (2.2). |
 | Graph validation (read before write, write to an unknown resource, missing depth target for a depth-tested pass) | `CONJURE_ASSERT` in Debug; in Development/Distribution the pass is skipped and `ERROR` logged once. |
 | Readback on the null device | Zero-filled `core::image` of the right size; never an error. |
 | NVRHI validation / runtime messages | `message_callback` routes `Info/Warning/Error` to `CONJURE_LOG_*(RHI, ...)`. An `Error` whose text is exactly NVRHI's `Device Removed!` (`NVRHI_DEVICE_REMOVED_MESSAGE`) also sets `is_lost()`, and so does any `Fatal` message; an `Error` that only quotes the text does not (amended 2026-12-11, code sweep A5-2). |
@@ -1348,8 +1397,8 @@ the receiver's face, an atlas tap at a tile's edge stays half a texel inside it)
 `test_shader_asset` (the table's programs, lookup by name and permutation, every program validates against the compiled index and the index holds nothing else but the rhi fullscreen-triangle pair, `validate` names the missing key,
 every built SPIR-V blob reads its matrices row by row, binds no push-constant block and stores no texture or sampler,
 3.12),
-`test_gpu_resource_cache` (upload from a worker thread resolves after one frame, stale generation -> fallback and one WARN, deferred release after `bufferCount + 1` frames),
-`test_renderer_null_frame` (10,000 instances, 64 lights, 4 shadowed: expected `passNames` in order, draw/instance counts, zero views is a no-op, `NO_POST_PROCESS` culls exposure/bloom, headless view targeting the swapchain is skipped),
+`test_gpu_resource_cache` (upload from a worker thread resolves after one frame, stale generation -> fallback and one WARN, deferred release after `bufferCount + 1` frames; 2.2: the null material id -> the default material with no WARN and no count, a material whose upload is pending or deferred by the byte budget -> the default until it is built, a stale material id and `failed_material_id()` -> the magenta fallback, counted, the latter with one WARN for all),
+`test_renderer_null_frame` (10,000 instances, 64 lights, 4 shadowed: expected `passNames` in order, draw/instance counts, zero views is a no-op, `NO_POST_PROCESS` culls exposure/bloom, headless view targeting the swapchain is skipped, an empty material slot draws in a batch of its own apart from live material 0 and from the fallback, 2.8),
 `test_renderer_failures` (missing shader -> `SHADER_NOT_FOUND` naming the key, `MAX_LIGHTS_PER_VIEW` clamp, device lost -> `DEVICE_LOST` and no further recording; R19: view and light overflows warn when they start and not when their count changes, an unknown render target warns once per view index, `spritesDropped` counts every frame),
 `test_render_target` (create/resize/destroy, the colour id kept across a resize, `read_back` size and zero fill),
 `test_imgui_renderer` (two command lists -> two draws, `WantCreate/WantUpdates/WantDestroy` handled, scissor clamp, texture registration).
@@ -1378,7 +1427,7 @@ benchmarks (`tests/benchmarks`): `bench_culling_10k`, `bench_draw_list_10k` (< 2
 - Bindless material textures behind `material_binding` (removes per-material binding-set switches) once MoltenVK descriptor indexing is verified in CI.
 - Clustered light culling replacing the tiled pass; manual barriers derived from graph declarations with NVRHI tracking as a validation mode; parallel command-list recording per pass group; transient memory aliasing.
 - TAA with motion vectors (`previousWorldFromLocal` slot is reserved in `gpu_instance` padding), temporal GTAO/PCSS filtering.
-- Skinning, GPU-driven culling, indirect draws, BC texture compression at cook time, `KHR_texture_transform`, custom user materials/shaders via `shader_asset`, text rendering, order-independent transparency, infinite far plane.
+- Skinning, GPU-driven culling, indirect draws, BC texture compression at cook time, `KHR_texture_transform`, custom user materials/shaders via `shader_asset` (a material whose custom shader fails to build draws the magenta fallback, 2.2), text rendering, order-independent transparency, infinite far plane.
 - GPU id-buffer picking (`id_pass`, `request_pick`): the editor picks on the CPU in v1 (`04_editor.md` D10, R11); the `entityId` slot in `gpu_instance` is kept so the pass can return for skinned/instanced meshes.
 - Device-loss recovery (recreate device, swapchain, renderer and re-upload resident assets); v1 quits with `exit_code::DEVICE_LOST` (R8).
 - GPU IBL bake (compute equirect/irradiance/prefilter shaders) as an optional fast path for the editor; the CPU importer bake is the cached source of truth (R34).

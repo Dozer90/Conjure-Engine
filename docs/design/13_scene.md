@@ -110,11 +110,21 @@ tag, layer, guid, disabled, inactive, localBounds, prefabInstance, prefabLink`, 
 ### 2.2 Scene-side state (`scene.h`, private members)
 
 `scene` holds: `ecs::world &mWorld`, `scene_component_ids mIds`, `std::vector<root_entry> mRoots`
-(`root_entry { ecs::entity entity; scene_id owner; }`, ordered), `guid_index mGuids`, `core::json::document
+(`root_entry { ecs::entity entity; scene_id owner; }`, in root order, with holes), `usize mRootHoles`,
+`core::flat_hash_map<u64, usize> mRootSlots` (each packed root to its slot), `guid_index mGuids`, `core::json::document
 mSettings`, `std::string mName`, `u64 mStructureVersion = 1`, `std::vector<ecs::entity> mDestroyQueue`,
 `mRepairQueue` (S7), `ecs::command_buffer mScratch` (retag flushes), `core::small_vector<ecs::entity, 64>
 mWalkStack` (iterative traversals), `u8 mMaxDepthInUse`, observer ids, `bool mInOperation` (observers skip
 bookkeeping while the scene itself mutates), events `on_structure_changed`, `on_settings_changed`.
+
+The root list keeps its order with holes (amended 2026-12-15). Removing a root leaves a null entry, so a destroy in
+any order shifts nothing; removing the last slot pops it and the holes behind it. `mRootSlots` makes finding a root,
+or learning that an entity is none (every raw destroy and every adoption check asks, 3.7), a lookup.
+`compact_roots` closes the holes in one pass and reindexes the moved slots before `roots()` or a root position is
+read, and at once when the holes are at least 64 and at least as many as the roots, so a removal costs O(1)
+amortised in any order and the list never holds more than twice its roots plus 64 entries. Appending a root leaves
+the holes open; inserting one before the end closes them first and costs O(n) in the roots. The three members are
+`mutable` because the `const` `roots()` closes the holes (owner thread only, as every scene call).
 
 `scene_id { u32 index = 0; u32 generation = 0; }` identifies a loaded scene asset (generation 0 = none;
 `SCENE_ID_AUTHORED` = `{0, 1}` is the implicit owner of entities created by hand).
@@ -339,6 +349,11 @@ Observers (registered in the `scene` constructor, owner thread, enqueue-only):
   depth are fixed by 3.7 when the entity survives (raw `remove<parent>`).
 - `observe(parent, ADDED)`, `!mInOperation`: push `e` to `mRepairQueue`, WARN once per frame.
 - `observe(guid, ADDED/REMOVED)`: 3.8. `observe(localTransform, ADDED)`, `!mInOperation`: companions (3.1).
+- `observe(name / tag / layer / disabled, ADDED)` and the guid ADDED observer, `!mInOperation`, when `e` is loose
+  (alive, without `parent`, not a root and not part of an archive copy announced with `expect_adoption`): push an
+  adoption entry for `e` to `mRepairQueue`, unless the last entry already names `e` (a flush adding a name and a
+  guid queues one). An adoption entry counts no raw edit, so it never raises the WARN; 3.7 lists the entity
+  (amended 2026-12-15).
 
 ### 3.7 Hierarchy repair (`scene.apply_hierarchy_changes`, TRANSFORM, EXCLUSIVE, before propagation)
 
@@ -355,13 +370,33 @@ and increments `mExpectedRepairs`. The `parent` observers decrement that counter
 originate here are silent; everything else in this section applies unchanged, and the tree is correct by the end
 of the same frame's TRANSFORM phase.
 
+**Adopting raw entities (amended 2026-12-15).** A loose entity (a raw ECS entity: alive, without `parent` and not a
+root) that gains a scene component joins the tree as the last authored root (`SCENE_ID_AUTHORED`), so `roots()`,
+`find_path`, saving and `validate` treat it like an entity `create_entity` made. There are two routes:
+
+- The mutators adopt at once. `add_transform`, `ensure_guid`, `set_guid`, `set_name`, `set_tag`, `set_layer` and
+  `set_enabled(e, false)` list a loose entity inside their own operation, so their observers stay quiet, and bump
+  the structure version.
+- The repair pass adopts raw adds. A raw add of `name`, `tag`, `layer`, `disabled` or `guid` outside a scene
+  operation (a raw `world.add`, or a command buffer's flush: the bindings' deferred names, tags and layers and the
+  components recorded on the entities a query scope reserved) queues an adoption entry (3.6), and this pass lists the
+  entity without the raw-edit WARN. Until then `validate` reports the entity. The pass skips an entry whose entity
+  is no longer loose (a mutator, `set_sibling_index` or the bindings' deferred `ATTACH` fixup placed it first), so
+  it keeps its position.
+
+A `local_transform` alone adopts nothing: the bare entities of `entity_spawn` (no `SCENE_ENTITIES` flag,
+`15_bindings.md`) stay raw by design, and adopting every spawned transform would cost a repair per entity. A raw
+transform-only entity therefore still fails `validate`. A child never counts as loose, and an archive copy announced
+with `expect_adoption` is left to `prefab::adopt_deferred`.
+
 ### 3.8 Guid index
 
 `guid_index` is a `core::flat_hash_map<core::uuid, ecs::entity>` reserved to 1024 and grown by the link
 pass before instantiation (`reserve(size + count)`), so observers never allocate during a batch. `ADDED`
-observer: `insert(value, e)`, first mapping wins on collision (WARN with both entities); `REMOVED` observer:
-`erase` if the mapping points at `e`. Duplicates are prevented, not repaired: every instantiation path
-validates archive guids against the index first (3.9).
+observer: `insert(value, e)`, first mapping wins on collision (WARN with both entities), and outside a scene
+operation it queues the adoption of a loose `e` (3.6, 3.7); `REMOVED` observer: `erase` if the mapping points at
+`e`. `ensure_guid` and `set_guid` adopt a loose entity themselves (3.7). Duplicates are prevented, not repaired:
+every instantiation path validates archive guids against the index first (3.9).
 
 ### 3.9 Instantiating an archive (shared by load, prefab, duplicate, snapshot restore)
 

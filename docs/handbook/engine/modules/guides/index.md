@@ -82,7 +82,10 @@ found         order         validate, attach        generation of the id advance
    valid; lifecycle callbacks (`onActivated`, `onDeactivating`) bracket the loaded period.
 5. **Unload or reload.** Unloading refuses while something still uses the module (or strips the instances, your
    choice) and while loaded modules depend on it. The editor reloads a rebuilt module in place: state is
-   snapshotted, the binary is swapped, state is restored.
+   snapshotted, the binary is swapped, state is restored. Values of a component that is not trivially copyable are
+   the exception: they are destroyed before the old binary closes, in the world and in cached scene and prefab
+   assets, and those assets decode again with the new binary
+   ([Loading and managing modules](loading-and-managing.md#component-values-in-cached-assets)).
 
 > [!WARNING]
 > Loading, unloading and reloading happen on the main thread between frames. Code that runs during a frame

@@ -69,7 +69,9 @@ directory is in the tree; `tests/integration/` adds cross-module scenarios
 (`conjure_integration_tests`, plus `conjure_integration_plugin_tests` with `LINK_ENGINE_SHARED` for the sample plugin
 scenario), `tests/downloaded/` the scenarios over downloaded assets ([Downloaded-asset tests](#downloaded-asset-tests)),
 `tests/runtime/` the process tests of the runtime, `tests/third_party/` the probes of the third-party pins
-(section 10), and `tests/benchmarks/` the benchmark harness (section 11).
+(section 10), `tests/cmake/` the configure probes of the root `CMakeLists.txt` that a throwaway project cannot stand in
+for (`build.renderer_off_configure`, [section 9](#9-header-style-export-and-documentation-checks)), and
+`tests/benchmarks/` the benchmark harness (section 11).
 
 `LINK_ENGINE_SHARED` (used by `tests/modules/`) links the umbrella `conjure::shared` and
 `conjure::test_support_shared` (the support library compiled against it) instead of the static libraries, so
@@ -517,6 +519,24 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
   message`, exit code 0 clean, 1 findings, 2 usage error. CTest runs it as `exports.check_annotations`, its
   `--self-test` as `exports.check_tool` and `--count-exports` over the built `conjure_shared` as
   `exports.count_shared_library` (labels `exports;style`); see [Modules module](../engine/modules.md) 7.2.
+- **Renderer-off configure.** `build.renderer_off_configure` (`tests/cmake/`, labels `build;slow`, 300 s timeout)
+  runs `tests/cmake/renderer_off_configure.cmake`, which configures the repository itself four times into the tree's
+  own scratch folder, with this tree's generator and compilers and `FETCHCONTENT_FULLY_DISCONNECTED` on, so it never
+  downloads. With the renderer, physics and audio off, the runtime only, the editor only and both must fail with
+  the error that names exactly the options that were on, before `third_party/` declares any dependency
+  ([Options and consistency rules](building-and-configuration.md#3-options-and-consistency-rules)); with the runtime
+  and the editor off too (the options of the nightly `renderer-off-linux` job) the configure must get past the
+  check. Its four configures take about 8 s on Windows, hence `slow`: the pull-request presets leave it out and the
+  nightly runs include it. Unlike the other entries, it needs the compilers' environment at test time on a Ninja
+  tree, as any configure does (on Windows a Visual Studio developer shell or vcvars; `tools/build.py --test` and CI
+  set it up): without it every case fails with "the nested configure failed before the renderer-off check". A
+  Visual Studio tree's generator finds its compilers itself.
+- **Managed layout.** `conjure_managed_layout.beside_executables` (`managed/CMakeLists.txt`, label `managed`, with the
+  managed build and the tests on) runs `managed/check_managed_layout.cmake`: the folder of `conjure_scripting_tests`
+  plus `managed`, where an executable looks for the managed SDK by default, must be the SDK output of the
+  configuration under test and must hold `Conjure.Managed.dll`. It fails a multi-config tree that writes the SDK
+  to `bin/managed` instead of `bin/<Config>/managed`, and guards the Ninja trees CI uses
+  ([Additional build targets](building-and-configuration.md#10-additional-build-targets)).
 - **Documentation checks.** `python -I tools/check_docs.py` (CTest `docs.check`, label `docs`) checks local links,
   anchors, wiki boundaries, alerts, markers, every public header's code span, and scoped handbook module pages;
   `tools/tests/test_check_docs.py`
@@ -551,10 +571,10 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `style` | `style.check`, `style.check_tool`; also the `exports.*` entries (labels `exports;style`, section 9) | run |
 | `kit_conformance` | the widget kit's conformance suite: the editor cases tagged `[kit_conformance]` or `[kit_visual]`, plus `style.check` and `style.check_tool` ([Editor and widget kit tests](#editor-and-widget-kit-tests)) | run, except the `kit_visual` cases among them |
 | `kit_visual` | the widget kit's goldens, the editor cases tagged `[kit_visual]` (timeout 600 s; [Widget kit goldens](#widget-kit-goldens)) | excluded by every test preset; pull-request CI runs them on its Windows legs |
-| `build` | `editor.kit_labels` (the kit's labels checked against their tags in the build tree), `build.abi_identity_non_ascii_path` (the ABI identity script over a non-ASCII path), `build.managed_project_references` (the managed `<ProjectReference>` parser through the source-tree check), the configure probes `build.missing_engine_module_fails_configure`, `build.missing_core_area_fails_configure`, `build.missing_test_module_fails_configure`, `build.missing_core_test_area_fails_configure`, `build.missing_benchmarks_fail_configure`, `build.missing_integration_fails_configure` (a listed directory without its CMakeLists.txt stops the configure) `build.development_links_without_incremental` (Development links with /INCREMENTAL:NO), `build.msvc_flag_rules` (the MSVC flag rules for cl/clang-cl defaults, hand-set flags and poisoned caches, and the repair command's preset and options) and `build.msvc_flags_without_environment_fail_configure` (a cache with empty MSVC flags stops the configure with the repair command); the fourteen notices probes of `cmake/ConjureNotices.cmake` (`notices.configure_*`, `notices.*_fails_configure`, `notices.host_files_without_flag_fail_configure`, `notices.ship_places_and_restores_the_file`); `runtime.msvc_runtime_folder_rules` (labels `runtime;build`: which Visual C++ redistributable folder a Distribution build ships, probed over fake folders on every platform) | run |
+| `build` | `editor.kit_labels` (the kit's labels checked against their tags in the build tree), `build.abi_identity_non_ascii_path` (the ABI identity script over a non-ASCII path), `build.managed_project_references` (the managed `<ProjectReference>` parser through the source-tree check), the configure probes `build.missing_engine_module_fails_configure`, `build.missing_core_area_fails_configure`, `build.missing_test_module_fails_configure`, `build.missing_core_test_area_fails_configure`, `build.missing_benchmarks_fail_configure`, `build.missing_integration_fails_configure` (a listed directory without its CMakeLists.txt stops the configure) `build.development_links_without_incremental` (Development links with /INCREMENTAL:NO), `build.msvc_flag_rules` (the MSVC flag rules for cl/clang-cl defaults, hand-set flags and poisoned caches, and the repair command's preset and options) and `build.msvc_flags_without_environment_fail_configure` (a cache with empty MSVC flags stops the configure with the repair command); `build.renderer_off_configure` (labels `build;slow`, so only the nightly presets run it: a renderer-off configure that asks for the runtime or the editor stops, section 9); the fourteen notices probes of `cmake/ConjureNotices.cmake` (`notices.configure_*`, `notices.*_fails_configure`, `notices.host_files_without_flag_fail_configure`, `notices.ship_places_and_restores_the_file`); `runtime.msvc_runtime_folder_rules` (labels `runtime;build`: which Visual C++ redistributable folder a Distribution build ships, probed over fake folders on every platform) | run |
 | `tools` | `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`, `native_api.generator_tool`, `agents.skills_tool`, `runtime.check_distribution_symbols_tool` and `runtime.check_distribution_paths_tool` (both labelled `runtime;tools`): the tool self-tests; `build.driver_tool` and `build.prune_tool` are not under `build` | run |
 | `third_party` | the libjxl pin probes `third_party.jxl_*` (also labelled `build`), listed in [JPEG XL](../project-reference/third-party-dependencies/jpeg-xl.md#5-checks) | run |
-| `managed` | `conjure_managed_sources_match.<name>` and `conjure_managed_source_tree_clean.<name>`, registered per managed project by `cmake/ConjureManaged.cmake` | run |
+| `managed` | `conjure_managed_sources_match.<name>` and `conjure_managed_source_tree_clean.<name>`, registered per managed project by `cmake/ConjureManaged.cmake`; `conjure_managed_layout.beside_executables` (the SDK beside the executables, section 9), registered by `managed/CMakeLists.txt` | run |
 | `docs` | `docs.check`, `docs.check_tool`, `docs.driver_tool`, `docs.regeneration_tool`, `docs.generated_up_to_date` | run |
 | `generated` | `conjure_scripting_api_generated_up_to_date`, `brand.icons_up_to_date`, `brand.icons_tool`, `agents.skills_up_to_date` (section 9), `notices.up_to_date` (`python -I tools/third_party_notices.py --check --manifest <build>/notices/third_party_notices.json`: fails while `THIRD_PARTY_NOTICES.md` differs from the licence files the tree fetched), `notices.tool` (the tool's self-test); both need a Python interpreter | run |
 | `integration`, `engine`, `bindings`, `editor`, `runtime`, `benchmarks` | the suites (`benchmarks` is the harness self-test, not the scenarios) | run |

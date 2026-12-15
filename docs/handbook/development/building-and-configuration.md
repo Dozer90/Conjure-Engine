@@ -114,6 +114,7 @@ The option table is in [Build Options](building-and-configuration.md#7-build-opt
 |---|---|
 | `CONJURE_BUILD_EDITOR` requires `CONJURE_PLATFORM_GLFW` | the editor renders through Dear ImGui's GLFW backend |
 | `CONJURE_WITH_RENDERER` requires `CONJURE_RHI_D3D12` or `CONJURE_RHI_VULKAN` | a renderer with no backend is a configure error |
+| `CONJURE_WITH_RENDERER=OFF` requires `CONJURE_BUILD_RUNTIME` and `CONJURE_BUILD_EDITOR` off | without the renderer the `rhi` module is skipped, and `conjure_engine`, the runtime, the editor and the bindings go with it, so a configure that still asks for the runtime or the editor would build no executable. It stops with a `FATAL_ERROR` that names the options to turn off (`-DCONJURE_BUILD_RUNTIME=OFF`, `-DCONJURE_BUILD_EDITOR=OFF`, whichever of the two is on), before `third_party/`, so nothing is fetched. A renderer-off build is a modules-only tree: the modules that do not need the renderer and their tests, as the nightly `renderer-off-linux` job builds it ([Continuous Integration](continuous-integration.md#6-the-nightly-workflow)); CTest `build.renderer_off_configure` holds the rule ([Testing and Benchmarks](testing-and-benchmarks.md#9-header-style-export-and-documentation-checks)) |
 | `CONJURE_RHI_D3D12` is `OFF` (cache `INTERNAL`) off Windows | D3D12 is Windows only |
 | `CONJURE_ENABLE_TSAN` excludes `CONJURE_ENABLE_ASAN` and MSVC | `cmake/ConjureSanitizers.cmake` |
 | `CONJURE_WITH_SCRIPTING` needs the .NET host pack | `cmake/FindNetHost.cmake` fails with the install hint or `-DCONJURE_WITH_SCRIPTING=OFF` |
@@ -343,6 +344,10 @@ chapter documents them in full; the build-relevant facts are:
   hand-set and poisoned MSVC flags and for the GNU front end, and `conjure_msvc_repair_command()` the expected
   preset, generator and options; `build.msvc_flags_without_environment_fail_configure` only on the refusal and its
   repair command.
+- `tests/cmake/` registers `build.renderer_off_configure` (labels `build;slow`), which configures the repository
+  itself four times with the renderer off and holds the renderer-off rule of section 3. Unlike the probes above it
+  needs the compilers' environment at test time on a Ninja tree ([Testing and
+  Benchmarks](testing-and-benchmarks.md#9-header-style-export-and-documentation-checks)).
 
 <a id="8-third-party-dependencies"></a>
 
@@ -490,7 +495,7 @@ produced at build time, not configure time, because its header hash must follow 
 
 | Target area | Build integration |
 |---|---|
-| Managed assemblies | `conjure_add_managed_project()` and `managed/CMakeLists.txt`. The root `CMakeLists.txt` includes `cmake/ConjureManaged.cmake`, so `managed/` and `samples/` can both call the function. A call from a directory that `include(ConjureManaged)` does not enclose, where `CONJURE_MANAGED_CMAKE_FILE`, `CONJURE_DOTNET_EXECUTABLE` or `CONJURE_DOTNET_COMMAND` reads empty, stops the configure with an error. The SDK and the commands are in [The .NET SDK](#the-net-sdk). |
+| Managed assemblies | `conjure_add_managed_project()` and `managed/CMakeLists.txt`. The root `CMakeLists.txt` includes `cmake/ConjureManaged.cmake`, so `managed/` and `samples/` can both call the function. A call from a directory that `include(ConjureManaged)` does not enclose, where `CONJURE_MANAGED_CMAKE_FILE`, `CONJURE_DOTNET_EXECUTABLE` or `CONJURE_DOTNET_COMMAND` reads empty, stops the configure with an error. The function's comment block lists its arguments; its `CLEAN_OUTPUT` option empties `OUTPUT` (`cmake -E rm -rf`) before every build of the project, for a folder the project alone writes, so a file an earlier build left there that the project no longer produces does not survive (MSBuild's own incremental clean removes only the files of the current build's artifacts path); the three test-script variants use it. The managed SDK (`conjure_managed_sdk`) lies beside the executables, in the `managed` folder where they look for it: `bin/managed` on a single-config generator, `bin/<Config>/managed` on a multi-config one such as Visual Studio's (the `windows-vs` preset). There its output folder holds `$<CONFIG>`, so the target properties that carry it (`CONJURE_MANAGED_OUTPUT_DIR`) are read only where generator expressions are evaluated, never with `if(EXISTS)` or `file()`; CTest `conjure_managed_layout.beside_executables` holds the layout. The SDK and the commands are in [The .NET SDK](#the-net-sdk). |
 | Export | `engine::export_pipeline`, called by the editor's `--export` option and `project.export` command. |
 | Benchmarks | `tests/benchmarks`, with one CTest entry per scenario under label `benchmark`. |
 | Engine-level test fixtures | `conjure_add_test_module()` with `ENGINE`, or `ENGINE` plus `LINK_ENGINE_SHARED` for the shared-library variant. |

@@ -21,7 +21,10 @@ public static class Physics
 ```
 
 <!-- doc-content:notes:start -->
-
+Gravity has a limit: a vector at most 1000 m/s² long, about 100 g. That is far beyond what any game needs and well
+short of the values that would break the physics simulation. Setting [`Gravity`](#property-gravity) past the limit
+throws `ArgumentException` and the gravity in effect stays, so a script that scales gravity keeps the length at
+1000 or less, or catches the exception. The gravity in **Project settings**, under **Physics**, has the same limit.
 <!-- doc-content:notes:end -->
 
 ## Properties

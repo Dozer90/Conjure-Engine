@@ -21,7 +21,10 @@ public ref struct ComponentQuery
 ```
 
 <!-- doc-content:notes:start -->
-
+[`Entity.AddScript`](../Conjure/Entity.md#function-addscript) works inside the scope on any live entity too, not only
+on an entity `Entity.Create` reserved here. Like the other structural requests, it waits for the scope to close, and
+the engine creates the script at the end of the phase; until then
+[`Entity.GetScript`](../Conjure/Entity.md#function-getscript) returns `null` for it.
 <!-- doc-content:notes:end -->
 
 ## Properties

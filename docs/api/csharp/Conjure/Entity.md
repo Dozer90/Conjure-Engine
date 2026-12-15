@@ -22,7 +22,12 @@ public readonly struct Entity : IEquatable<Entity>
 ```
 
 <!-- doc-content:notes:start -->
-
+[`AddScript`](#function-addscript) works inside a [`ComponentQuery`](../Conjure.Dod/ComponentQuery.md) scope on any
+live entity, whether it has scripts already or not, as well as on an entity [`Create`](#function-create) reserved
+in the scope. As with the other structural requests, nothing happens before the scope closes: the engine then
+creates the script at the end of the phase, as it does for a script added outside a scope. Until then
+[`GetScript`](#function-getscript) returns `null` for it. If the scope also destroys the entity, the destroy wins and
+the script is never created.
 <!-- doc-content:notes:end -->
 
 ## Constructors

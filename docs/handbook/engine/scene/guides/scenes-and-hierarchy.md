@@ -60,6 +60,7 @@ core::result<void> spawn_crate(scene::scene &level, ecs::entity shelf) {
 | Edit the local transform | `scene.set_local_transform(entity, value)` (a `local_transform`, or the `math::transform` that `local_transform_of` returns), `scene.set_world_transform(entity, value)` |
 | Read a transform | `scene.local_transform_of(entity)`, `scene.world_transform_of(entity)` (fresh walk) or the `world_transform` component (last frame's pass) |
 | Name, tag, layer, enabled | `set_name`, `set_tag`, `set_layer`, `set_enabled`; `name_of`, `tag_of`, `layer_of`, `is_enabled`, `is_active` |
+| List a raw ECS entity in the scene | `set_name`, `add_transform` and the other adopting mutators ([Raw entities join the scene](#raw-entities-join-the-scene)) |
 | Find entities | `scene.find_path("Root/Child")`, `find_by_name`, `find_by_tag`, `find_by_layer`, `find_guid`, `resolve_guid` |
 | Walk the tree | `scene.tree().parent_of(e)`, `children_of(e)`, `depth_of(e)`, `root_of(e)`, `for_each_in_subtree(e, fn)` |
 | Add the four scene systems to a scheduler | `register_systems(scheduler, sceneManager)` |
@@ -136,6 +137,44 @@ components that have their own copy hooks (scripts included).
 > [!WARNING]
 > Every method of `scene` is for the world's owner thread while the world is unlocked, exactly like structural
 > ECS calls. Inside a system use the command buffer route (`deferred_set_parent`, `context.commands()`).
+
+## Raw entities join the scene
+
+An entity made straight through the ECS (`world.create_entity()`, or the bare entities a script creates) is not in
+the tree yet: it has no `parent` and is not a root, so `roots()`, `find_path` and saving skip it. It becomes the
+last root, owned by `SCENE_ID_AUTHORED` like an entity `create_entity` made, as soon as it gains a name, tag, layer,
+`disabled` or guid, or a transform through the scene:
+
+- **The scene's mutators adopt it at once:** `add_transform`, `ensure_guid`, `set_guid`, `set_name`, `set_tag`,
+  `set_layer` and `set_enabled(entity, false)`.
+- **A raw add is adopted by the next `scene.apply_hierarchy_changes`.** Adding `name`, `tag`, `layer`, `disabled` or
+  `guid` yourself (`world.add`, or a command buffer's flush, such as a script naming an entity inside a query scope)
+  queues the entity, and the pass lists it at the start of the TRANSFORM phase, without a warning. Until then
+  `validate()` reports it.
+- **A `local_transform` alone adopts nothing.** The bare entities a script spawns in bulk stay raw, so a raw entity
+  that carries only a transform still fails `validate()`.
+
+Only a live entity without a `parent` that is not a root yet is adopted: a child keeps its place, and an entity you
+have already placed among the roots (with a mutator, then `set_sibling_index`) keeps its position.
+
+## The cost of the root list
+
+The scene keeps its roots in order in a list that may hold holes, with a hash map from each root to its slot.
+
+| Operation | Cost |
+|---|---|
+| Find a root, or learn that an entity is none | a lookup |
+| Remove a root (`destroy_now`, a raw destroy, `set_parent` under an entity) | O(1) amortised, in any order |
+| Append a root (`create_entity`, `set_parent(e, NULL_ENTITY)`, an adoption) | O(1) amortised |
+| Insert a root before the end (an `index` short of it, `set_sibling_index`) | O(n) in the roots |
+| Read the list (`roots()`) or a root's position | one O(n) pass when holes are open |
+
+A removal leaves a hole instead of shifting the roots behind it, and an append leaves the holes open. Reading the
+list or a position, and inserting before the end, close the holes first.
+
+The holes also close by themselves once there are at least 64 of them and at least as many as the roots, so the list
+never holds more than twice its roots plus 64 entries. A game that creates and destroys thousands of named roots a
+frame therefore pays no quadratic cost, and `roots()` never shows a hole.
 
 ## Finding things
 

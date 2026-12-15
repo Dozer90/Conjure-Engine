@@ -174,6 +174,13 @@ void tick(asset_manager &manager, u64 frameIndex) {
 | `asset_loader_lookup find_loader_and_version(asset_type_id)` | the loader and the type's version from one lookup | any |
 | `std::span<const asset_type_desc *const> types()` | every registered type, in registration order | main |
 
+A first load asked for before any source knew its uuid (a pack or a cache entry added later) has no type until its
+blob header names one, and the header is read by the job that runs the loader. While that job runs, `is_in_use()`
+asks the sources for the type again. When one knows it, only that type is in use. When none can tell (the blob was
+removed meanwhile), the load counts as a use of every type, because the loader it runs may be the one being removed,
+so `unregister_type()` refuses for every type until the job has drained. From then on only the asset's real type is
+in use.
+
 `asset_loader_lookup` is `{ const asset_loader *loader; u32 version; }`, with `loader` null and `version` 0 for a
 type that is not registered. A load needs both: the loader decodes the blob, and the version says which blobs it
 can decode. Every load compares the blob header's `typeVersion` with that version and fails the asset with
@@ -265,7 +272,7 @@ is a hitch, not a hazard.
 
 | Signature (short) | Purpose |
 |---|---|
-| `T *fallback<T>()` | the type's placeholder (magenta texture, silent clip), created once and pinned; `nullptr` while the type is unregistered or if it has none |
+| `T *fallback<T>()` | the type's placeholder (a 1x1 white texture, the magenta material, a silent clip), created once and pinned; `nullptr` while the type is unregistered or if it has none |
 | `T *get_or_fallback(const asset_ref<T> &)` | `ref.get()` while loaded, else the fallback |
 | `const core::error *last_error(id)` | why a slot is FAILED (or why its last reload failed, until `collect()` unloads it); valid until the slot changes state |
 | `asset_state state_of(id)` | `UNLOADED` for unknown uuids |
@@ -345,6 +352,45 @@ load on, and `collect()` unloads them once nothing holds them. It returns `false
 > Destroy every `asset_handle` before the `asset_manager`. The destructor asserts (and logs in Distribution)
 > when a strong reference is still alive, and a handle that outlives the manager points at freed memory.
 
+### A module's component values
+
+A scene or prefab payload holds decoded component values, and a value of a component that is not trivially
+copyable carries code of the module that registered it. Before that module's binary closes, on every unload and
+reload, the engine calls `release_component_values(componentIds, reason)` with the module's non-trivial component
+ids: the values of `ecs::component_id`, passed as `u16` so that the assets module does not depend on the ECS; only
+the loaders read them. On the main thread, the manager:
+
+1. drains the load jobs that have finished, so their outputs are in their slots;
+2. asks each type's loader to destroy those values (`asset_loader::release_component_values`, C++ guide:
+   [Database, importers and hot reload](database-and-import.md#loaders-and-payloads)) in every published, retired
+   and fallback payload and in every `load_cpu` output waiting for finalise, with the module's binary still mapped;
+3. drops each output waiting for finalise that held some and runs its stage again from the blob: a first load goes
+   back to `QUEUED`, a reload stays `RELOADING`;
+4. returns how many assets held such values: 0 for an empty list, and after `shutdown()`.
+
+What happens next depends on the `component_release_reason`:
+
+| Reason | When the engine passes it | A `LOADED` asset that held values | Log |
+|---|---|---|---|
+| `MODULE_CHANGE` | a module unloads or reloads while the engine runs on | reloads, and decodes again once the module request has run; until that reload publishes, its payload lacks those components | one `WARN` for each asset that held values |
+| `SHUTDOWN` | the engine is closing | keeps the payload without them; nothing reloads | one `DEBUG` line counting the assets, when any held values |
+
+Under either reason a `RELOADING` asset decodes again anyway, and a retired or fallback payload keeps the copy
+without those values; the fallback is not built again. The engine makes the call while it holds the component
+registry for the module request, so no load job is inside a loader's registry read scope; make it only at such a
+point.
+
+> [!WARNING]
+> A pointer to a payload from `get()` stays valid across the call, but a pointer into the archive the payload held
+> does not: the scene and prefab loaders replace the archive with a copy without those components. Read the payload
+> again after a module request.
+
+> [!NOTE]
+> A known gap: a load job that has left its loader's registry read scope but has not yet queued its completion is
+> out of reach of the drain, so its output can still hold the closing binary's values when it lands. Archives the
+> manager does not hold are not reached at all (C++ guide:
+> [Loading and managing modules](../../modules/guides/loading-and-managing.md#component-values-in-cached-assets)).
+
 ## The slot
 
 `asset_slot` (`conjure/assets/asset_slot.h`) is what both reference types point at: one per uuid, created on
@@ -387,6 +433,7 @@ uuid that no source can type asks the sources again on each call, until one can.
 | `T *fallback<T>()` / `T *get_or_fallback(ref)` / `const error *last_error(id)` / `asset_state state_of(id)` | queries |
 | `void begin_frame(u64)` / `void update()` / `void end_frame()` / `u32 collect()` / `void flush()` / `void shutdown()` | frame and lifetime |
 | `bool cancel_load(const asset_id &)` | give up a first load nothing waits for; main thread |
+| `u32 release_component_values(span<const u16>, component_release_reason)` | before a module's binary closes: destroy its component values in every payload ([A module's component values](#a-modules-component-values)); main thread |
 | `asset_subscription subscribe(asset_event_callback)` / `void unsubscribe(asset_subscription)` | events |
 | `asset_manager_stats stats()` / `u64 frame_index()` / `bool is_shut_down()` | statistics |
 | `asset_load_batch`: `is_complete()`, `progress()`, `loaded_count()`, `handles()`, `size()` | a group of handles |

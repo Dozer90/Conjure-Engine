@@ -148,6 +148,9 @@ scale:
   after ten forced frames), without the `maxStepsPerFrame` cap, after resetting the accumulator. The fraction of a step
   left over is kept in `application::mForcedStepCarry` and shown as `interpolationAlpha`; at a time scale of 0 the
   frame runs no step.
+- Above a time scale of one the count stops at the larger of `n` and `MAX_SCALED_FIXED_STEPS` (100000): the steps past
+  it and the carry are dropped, the frame sets `droppedFixedTime` and logs one WARN ([A capped
+  step](engine/guides/frame-layers-and-time.md#a-capped-step)). At a scale of one or less the count is exact.
 - The carry is dropped by `cancel_fixed_steps()`, by `initialise()` and by any frame that is not forced: resuming
   restarts the accumulator from zero.
 - `fixed_steps_pending()` is true from `step_fixed()` until the forced frame takes the request as it starts; the
@@ -162,9 +165,10 @@ writes it into `engine_time::timeScale` before `begin_frame` reads it, so `engin
 and `engine_config::time.timeScale` keeps the configured value. A negative or non-finite request fails with core
 `INVALID_ARGUMENT` and changes nothing. `restore_configured_time_scale()` requests the configured scale again; the
 editor's play.start calls it before the scripts' `OnCreate` and play.stop after their `OnDestroy`.
-`set_time_scale(scale)` still writes `engine_time::timeScale` and the configured scale at once, and leaves a pending
-request in place. `engine_time::simulatedThisFrame` is cleared by `begin_frame` and set at frame step 7 when the
-simulation branch runs (`RUNNING`, a `STEP_ONCE` frame or forced fixed steps), also at a scale of 0.
+`set_time_scale(scale)` still writes `engine_time::timeScale` and the configured scale at once, and drops a request
+or restore that no frame has applied yet: the call wins. `engine_time::simulatedThisFrame` is cleared by `begin_frame`
+and set at frame step 7 when the simulation branch runs (`RUNNING`, a `STEP_ONCE` frame or forced fixed steps), also at
+a scale of 0.
 
 #### Swapchain resizes
 
@@ -249,6 +253,11 @@ registered (`... module 'm': system 's' names component 'c' (reads[0]), which is
 printed as `#<hash>` when the module never interned it), the module loads, and the access is added when a
 component of that name is registered. A misspelt name stays a warning and the system keeps running without that
 access, so treat the warning as a defect unless the name belongs to a module that is not loaded.
+When a detach strips a module's component types that are not trivially copyable, `ecs_module_consumer` also calls the
+archive-release hook the modules subsystem installs, which has the asset manager release the cached archives holding
+values of those types (`asset_manager::release_component_values`, with the reason `MODULE_CHANGE`, or `SHUTDOWN` while
+the engine stops): [Component values in cached
+assets](modules/guides/loading-and-managing.md#component-values-in-cached-assets).
 `assets_module_consumer` validates importer and asset-type records and mounts module content as
 `modules://<name>/` (`module_content_file_system`); `scripting_module_consumer` records a module's managed
 assemblies (appending them to the game load context is section 12); the scripting subsystem clears its runtime
@@ -286,19 +295,21 @@ renders on the null device).
 
 `export_pipeline::run` performs six export steps through the context's project, database, module manager
 and jobs: the native game module in Distribution through CMake, `asset_cooker::cook` into `cooked/content.cpak` +
-`manifest.json`, `dotnet publish` / `dotnet build` into `managed/` (then every XML documentation file there, an
-`.xml` beside a `.dll` of its stem, is removed: only IDEs read them, and a file that cannot be removed fails
-the step), `module_manager::export_layout`, the copy of the
-Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (with the licence notices, and from an MSVC build
-also `nethost.dll` and the Visual C++ runtime DLLs, both below), and `project.json` with `cooked: true`.
-`EXPORT_FAILED` names the step; the steps before it keep their output, and step 5 copies file by file
-(`std::filesystem::copy_file`, so a folder where a file belongs is an error), keeping the files copied before the one
-that failed. The output may not be the project directory itself (step 6 would replace the source `project.json`) nor
-lie inside the assets root (the next scan would import it): both are `BAD_ARGUMENTS`. The editor's `--export` and
-`project.export` call it; `tests/runtime/test_runtime_boot.cpp` and `tests/downloaded/test_export_roundtrip.cpp`
-prove the round trip. The second (label `downloaded`, tagged `[slow]`) exports the staged `samples/feature_test`,
-checks that both roots (the startup scene and `sub_scene`) were cooked and boots the exported runtime headless for
-60 frames; the CI Development export smoke exports and boots `feature_test` with `--scripting`.
+`manifest.json` (after removing what an earlier export left in the folder: [Exporting into the same folder
+again](engine/guides/export-and-diagnostics.md#exporting-into-the-same-folder-again)), `dotnet publish` / `dotnet build`
+into `managed/` (then every XML documentation file there, an `.xml` beside a `.dll` of its stem, is removed: only IDEs
+read them, and a file that cannot be removed fails the step), `module_manager::export_layout`, the copy of the
+Distribution `conjure_runtime`, `conjure_shared` and `shaders/` (with the licence notices, and from an MSVC build also
+`nethost.dll` and the Visual C++ runtime DLLs, both below), and `project.json` with `cooked: true`.
+`export_report::steps` lists the steps that did work and `skippedSteps` those that had nothing to do. `EXPORT_FAILED`
+names the step; the steps before it keep their output, and step 5 copies file by file (`std::filesystem::copy_file`, so
+a folder where a file belongs is an error), keeping the files copied before the one that failed. The output may not be
+the project directory itself (step 6 would replace the source `project.json`) nor lie inside the assets root (the next
+scan would import it): both are `BAD_ARGUMENTS`. The editor's `--export` and `project.export` call it;
+`tests/runtime/test_runtime_boot.cpp` and `tests/downloaded/test_export_roundtrip.cpp` prove the round trip. The second
+(label `downloaded`, tagged `[slow]`) exports the staged `samples/feature_test`, checks that both roots (the startup
+scene and `sub_scene`) were cooked and boots the exported runtime headless for 60 frames; the CI Development export
+smoke exports and boots `feature_test` with `--scripting`.
 
 Step 5 also ships the Visual C++ runtime: `copy_msvc_runtime_libraries` in `export_pipeline.cpp` copies every
 `vcruntime140*.dll` and `msvcp140*.dll` that lies directly in the distribution directory (regular files only, no

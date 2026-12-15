@@ -86,6 +86,13 @@ every parent is finished in the previous level's join. `scene` itself holds the 
 (`root_entry {entity, owner}`), the guid index, the opaque settings document, the name, the destroy and repair
 queues and a scratch `command_buffer`.
 
+The root list keeps holes: a removal leaves a null entry instead of shifting the list, and a hash map from each
+packed root to its slot makes finding a root, or learning that an entity is none, a lookup. `compact_roots` closes
+the holes in one pass before `roots()` or a root position is read, and at once when they are at least 64 and at
+least as many as the roots. Removals cost O(1) amortised in any order, appending leaves the holes open, and a middle
+insert closes them first and costs O(n)
+([The cost of the root list](scene/guides/scenes-and-hierarchy.md#the-cost-of-the-root-list)).
+
 Membership of a loaded scene asset is "the root it hangs under": a root reparented under another scene's root
 changes owner implicitly; detaching it again gives it the owner of the tree it came from.
 
@@ -107,6 +114,14 @@ per frame. `deferred_set_parent` (the bindings' locked-scope route) records the 
 entry that names the parent the flush installs; the entry waits while the caller's buffer is unflushed and is
 applied silently by the first pass after it, counted against an expected-repairs counter. Repairs are applied one
 flush each because `retag_subtree` and `refresh_inactive_subtree` decide from the live mask.
+
+Raw entities are adopted. A loose entity (alive, without `parent` and not a root) becomes the last authored root
+when a scene mutator gives it a scene component (`add_transform`, `ensure_guid`, `set_guid`, `set_name`, `set_tag`,
+`set_layer`, `set_enabled(e, false)`: at once, inside the operation), or when a raw add of `name`, `tag`, `layer`,
+`disabled` or `guid` outside a scene operation fires their ADDED observers, which queue an adoption entry that
+`scene.apply_hierarchy_changes` applies without the raw-edit WARN. A `local_transform` alone adopts nothing, so the
+bare entities of a script's batch spawn stay raw
+([Raw entities join the scene](scene/guides/scenes-and-hierarchy.md#raw-entities-join-the-scene)).
 
 ### Transform propagation
 

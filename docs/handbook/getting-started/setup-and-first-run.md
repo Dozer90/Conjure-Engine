@@ -158,7 +158,8 @@ build/<preset>/bin/conjure_runtime --project build/minimal_project --headless --
 A windowed start opens `shaders/index.json` next to the executable, which is where `conjure_shaders` builds it
 (`build/<preset>/bin/shaders/`), so both executables run from a fresh single-configuration build tree as they are.
 The multi-configuration `windows-vs` tree is the exception: its executables land in `bin/<Config>/` and do not find
-the shaders. The editor's fonts are copied next to them, into `bin/<Config>/fonts/`.
+the shaders. The editor's fonts are copied next to them, into `bin/<Config>/fonts/`, and the managed SDK into
+`bin/<Config>/managed/`.
 
 The first editor line opens a window over the project; the second runs the requests of a
 JSON array or NDJSON file without a window and exits with 0 when every command succeeded and 1 when one failed

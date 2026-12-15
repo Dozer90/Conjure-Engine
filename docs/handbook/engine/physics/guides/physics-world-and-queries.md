@@ -56,7 +56,7 @@ void report_hits(const physics::physics_world &physics, ecs::entity player) {
 | Set a velocity | `set_linear_velocity`, `set_angular_velocity` |
 | Move a body instantly / smoothly | `teleport(entity, pose)` / `move_kinematic(entity, pose)` (over one fixed step, after which the body stops; kinematic bodies that do not follow their transform) |
 | Sleep and wake | `wake`, `sleep`, `is_sleeping` |
-| Change gravity | `set_gravity(vec3)`, `gravity()` |
+| Change gravity | `set_gravity(vec3)` (at most `MAX_GRAVITY_MAGNITUDE` long), `gravity()` |
 | Move a character | `character_move(entity, velocity)`, `character_ground(entity)` |
 | Read collisions | `contact_events()` after `collect_contact_events()` |
 | Cast a ray | `raycast(ray, maxDistance, filter)`, `raycast_all(ray, maxDistance, out, filter)` |
@@ -77,7 +77,8 @@ Types, fields, and state are described in the reference sections below.
 ## Creating and stepping
 
 `physics_world(settings, jobs)` builds the Jolt system from validated `physics_settings` (call `validate()`
-first; an invalid value is clamped with one ERROR) and runs Jolt's jobs on the engine `job_system` (0 workers =
+first; invalid settings are replaced by the defaults, keeping their layer table when it is valid, with one ERROR)
+and runs Jolt's jobs on the engine `job_system` (0 workers =
 everything inline, same results). `attach(ecsWorld)` installs the component observers and queues every entity
 that already carries a body component; it fails with `ALREADY_ATTACHED`, with `INVALID_STATE` when the registry
 lacks the scene or physics components, and with `WRONG_THREAD` (after an assert) off the thread that built the
@@ -114,7 +115,7 @@ A command is refused at the call, and never queued, for the first of these that 
 | Error | When |
 |---|---|
 | `WRONG_THREAD` (after an assert) | the call is not on the thread that built the world |
-| `INVALID_ARGUMENT` (a core error) | a vector or rotation holds a NaN or an infinity |
+| `INVALID_ARGUMENT` (a core error) | a vector or rotation holds a NaN or an infinity, or `set_gravity`'s vector is longer than `MAX_GRAVITY_MAGNITUDE` |
 | `NO_BODY` | the entity has no body and none is pending (`character_move` reports `NOT_A_CHARACTER`) |
 | `WRONG_BODY_KIND` | the entity has a body, but not of a kind the command acts on (`character_move` reports `NOT_A_CHARACTER`) |
 | `COMMAND_QUEUE_FULL` | `physics_settings::maxQueuedCommands` commands are already queued |
@@ -199,6 +200,20 @@ layersSection)`): `gravity`, the Jolt sizes (`maxBodies`, `maxBodyPairs`, `maxCo
 `speculativeContactDistance`, `penetrationSlop`, `estimateContactImpulses` and the `layers` table. `validate()`
 names the offending field (`INVALID_SETTINGS`).
 
+### The gravity bound
+
+[`MAX_GRAVITY_MAGNITUDE`](../physics-settings.md#variable-MAX_GRAVITY_MAGNITUDE)
+(`conjure/physics/physics_settings.h`) is 1000 m/s², about 100 g: far above what a game
+needs and far below the magnitudes that abort Jolt's solver, whose `SetGravity` takes any finite vector. It is the
+one bound for both routes to the gravity:
+
+- `physics_settings::validate()` rejects a `gravity` longer than it (a `project.json` `physics.gravity` included),
+  with an `INVALID_SETTINGS` message that names the field and the bound.
+- `physics_world::set_gravity()` refuses a longer vector with `INVALID_ARGUMENT` at the call, on the owner thread,
+  and the gravity in effect stays. C# `Physics.Gravity` turns that refusal into an `ArgumentException`.
+
+Both read the constant, so a change to the bound changes them together.
+
 ## Debug drawing
 
 Implement `physics_debug_draw` (`line(from, to, rgba)`, `triangle(a, b, c, rgba)` and optionally `text(position, text,
@@ -222,7 +237,7 @@ drawn while a step is in progress. The renderer's `debug_draw_buffer` is the nat
 | `result<void> add_force(entity, const vec3 &)`, `add_force_at(entity, const vec3 &force, const vec3 &point)`, `add_impulse(...)`, `add_impulse_at(...)`, `add_torque(...)`, `add_angular_impulse(...)` | queued forces (dynamic bodies) |
 | `result<void> set_linear_velocity(entity, const vec3 &)`, `set_angular_velocity(entity, const vec3 &)` | queued velocities (dynamic and kinematic bodies) |
 | `result<void> teleport(entity, const math::transform &)`, `move_kinematic(entity, const math::transform &)` | poses (`teleport`: every kind; `move_kinematic`: kinematic bodies that do not follow their transform) |
-| `result<void> set_gravity(const vec3 &)`, `vec3 gravity() const` | gravity |
+| `result<void> set_gravity(const vec3 &)`, `vec3 gravity() const` | gravity; `INVALID_ARGUMENT` beyond `MAX_GRAVITY_MAGNITUDE` |
 | `result<void> wake(entity)`, `sleep(entity)`, `bool is_sleeping(entity) const` | sleeping (`wake` and `sleep` are no-ops on static bodies and characters; `is_sleeping` is true for every static body) |
 | `result<void> character_move(entity, const vec3 &velocity)`, `optional<ground_state> character_ground(entity) const` | characters; the velocity is the character's own, [moving ground carries it](bodies-and-colliders.md#the-character-controller) |
 | `optional<raycast_hit> raycast(const ray &, f32 maxDistance, const query_filter & = {}) const` | rays |

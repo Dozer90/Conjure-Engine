@@ -106,7 +106,8 @@ they grow ([The game UI's draw path](#the-game-uis-draw-path)).
 
 `upload_mesh(assetId, mesh)` and friends copy the payload bytes immediately, reserve a slot and return a
 `gpu_mesh_id` (`gpu_texture_id`, `gpu_material_id`, `gpu_environment_id`) that is valid at once; until the upload
-runs at the start of a later frame the id draws the fallback. Uploading under an asset id already known replaces
+runs at the start of a later frame a mesh, texture or environment id draws the fallback, and a material id draws
+the default material ([Material slots](#material-slots)). Uploading under an asset id already known replaces
 the GPU mirror and keeps the id. `release_*` makes the id stale now and frees the GPU objects a few frames later.
 A stale id draws the fallback and WARNs once. Uploads are budgeted (`UPLOAD_BUDGET_BYTES_PER_FRAME`, 64 MB per
 frame); `render_stats::uploadsPending` says how many wait.
@@ -114,6 +115,29 @@ frame); `render_stats::uploadsPending` says how many wait.
 > [!TIP]
 > Upload textures before the materials that use them: a material resolves its textures by asset id at upload
 > time (`find_texture`), and a texture that arrives later is picked up at the next flush.
+
+### Material slots
+
+Magenta means something is broken; an empty slot is not broken. A `mesh_instance` material slot left at the null
+`gpu_material_id` draws the renderer's **default material**: a lit grey (linear base colour 0.18, metallic 0,
+roughness 1) shaded by the diffuse term alone, with no specular highlight or reflection. It is not an asset and
+nothing names it; the slot stays empty. `failed_material_id()` (`conjure/renderer/gpu_ids.h`) is the reserved id of
+a broken material, which draws the magenta fallback.
+
+| The slot holds | It draws | Counted in `fallbacksUsed`, logged |
+|---|---|---|
+| the null id (an empty slot) | the default material | no |
+| a material id whose upload has not run yet (queued, or held back by the upload budget) | the default material | no |
+| a material id the device built | that material | no |
+| `failed_material_id()` | the magenta fallback | yes; one WARN per renderer for all such draws |
+| a material id the device refused to build | the magenta fallback | yes; the upload logged an ERROR |
+| a stale or unknown id | the magenta fallback | yes; a WARN once per id (the first 1024 ids) |
+
+The engine's extraction fills each slot of a `mesh_renderer_component`: the uploaded id when `find_material` has
+one; the null id while the material asset is still loading, so a scene that is opening draws grey, not magenta;
+and `failed_material_id()` when the asset failed to load, was never loaded, is not in the asset database (a
+deleted `.cmat`, a dangling uuid) or is not a material. The engine also logs a WARN each time a material asset
+fails to load. Draws of the default material batch apart from every real material and from the fallback.
 
 ## Describing a frame
 
@@ -124,7 +148,7 @@ frame); `render_stats::uploadsPending` says how many wait.
 | `lights` | `light`: `type` (`DIRECTIONAL`, `POINT`, `SPOT`), `position`, `direction`, `colour`, `intensity` (lux or candela), `range`, cone angles, `sourceRadius`, `castsShadows`, `filter`, `shadowResolution` (256, 512 or 1024) |
 | `sprites` | `sprite` values in `WORLD` or `SCREEN` space; sorted and batched by the renderer |
 | `environment` | `environment_settings`: the environment id, intensity and rotation |
-| `postProcess`, `shadows`, `ssao` | `post_process_settings` (`exposure_mode::AUTOMATIC` or `MANUAL`, EV limits, bloom, `tonemap_operator::ACES_FITTED`, `REINHARD_EXTENDED`, `AGX` or `NONE`), `shadow_settings` (cascades, filtering), `ssao_settings` |
+| `postProcess`, `shadows`, `ssao` | `post_process_settings` (`exposure_mode::AUTOMATIC`, the default, or `MANUAL` at `manualEv100`, 0 by default ([Light units and exposure](#light-units-and-exposure)), EV limits, bloom, `tonemap_operator::ACES_FITTED`, `REINHARD_EXTENDED`, `AGX` or `NONE`), `shadow_settings` (cascades, filtering), `ssao_settings` |
 | `debugDraw` | a `debug_draw_buffer` of lines for this frame |
 | `uiLists`, `uiListCount` | the game UI's `ui_draw_list`s; fill them through `add_ui_list()` and read them through `ui_lists()` ([The game UI's draw path](#the-game-uis-draw-path)) |
 | `frameIndex`, `deltaSeconds` | timing for exposure adaptation |
@@ -165,6 +189,19 @@ is drawn again once at each change of caster set along the view order. The edito
 > [!NOTE]
 > Every view sees the local-light shadows of its own casters, whatever the view order. A view may also see the
 > shadows of casters on layers that only another view renders.
+
+### Light units and exposure
+
+A light's `intensity` is lux for a directional light and candela for a point or spot light, but every scene the
+engine makes is lit at an EV 0 scale: a default `light` is a point light of intensity 10 (10 candela; 10 lux once it
+is directional, as the stress-test sample's Sun is), and the Suns of the feature-test sample and of the golden scenes
+are 3.0. `post_process_settings::manualEv100` defaults to 0 to match, so `exposure_mode::MANUAL` shows such a scene
+as it was authored. A physically scaled scene, such as a sun of about 100000 lux, uses `exposure_mode::AUTOMATIC`
+(the default mode) or a manual EV100 of about 12.
+
+> [!WARNING]
+> Exposure and light values must come from the same scale. A physically scaled scene under `MANUAL` at the default
+> EV100 of 0 blows out to white, and an EV 0 scene under a manual EV100 of 12 is black.
 
 ## The window: clearing and colour encoding
 

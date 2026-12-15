@@ -154,6 +154,12 @@ therefore opens a project only after an explicit answer, and opening never impli
   or what the command names (the entity, its subtree, the parent, a requested guid) changed while the prefab
   loaded. `asset.import` is synchronous. A `project.open` restarts the engine and answers every request still
   pending with `CANCELLED` (an `editor.exec_file` whose file opens a project ends there).
+- Requests you pipeline behind a `project.open` (in the same packet, without waiting) run on the new project: the
+  open answers at once with `pending: true`, and the requests read after it in that frame are held, in order, and
+  run first in the next frame, after the restart. If the open does not happen they run on whatever project is open
+  then, and `warning {code:"PROJECT_OPEN_FAILED"}` says so (section 5). A client that disconnects loses its held
+  requests. `editor.exec_file` stops at a pending `project.open` (its own file's or another client's), so the rest of
+  its file never runs on the old project: the restart cancels it.
 - Error codes (listed after these points): `UNKNOWN_COMMAND` details carry `didYouMean`; `INVALID_ARGS` names
   the offending `args.<path>`; `COMPILE_FAILED` details carry `diagnostics`.
 - Three codes that are easy to confuse: `PATH_NOT_FOUND` is a file or folder that does not exist (an
@@ -336,6 +342,18 @@ Each command's arguments and result are in `commands.md` (section 8).
 
 Notes on particular commands:
 
+- `component.set`, `component.add` and `component.remove` do not write what the scene keeps itself. Each refusal
+  is `INVALID_ARGS` naming the command to use instead:
+  - `parent` and `children`, by all three: `entity.set_parent`;
+  - a `component.set` of a prefab marker (`prefab_instance`, `prefab_link`): `prefab.apply`, `prefab.revert` or
+    `prefab.unpack`;
+  - a `component.remove` of `guid`, which identifies the entity.
+
+  `guid`, `name`, `layer` and `disabled` go through the scene: a new guid is indexed (one another entity carries is
+  refused, and `component.add` without a value makes one), and adding or removing `disabled` switches the entity
+  off or on with its descendants, as `entity.set_enabled` does. A marker can still be added and removed: undoing
+  `prefab.unpack` puts the markers back that way. The components and overrides of `entity.create` and
+  `entity.create_many` follow the same rules.
 - `editor.layout.reset` rebuilds the default docked layout of the windowed UI: `NOT_AVAILABLE` headless, and it
   needs a project (`PROJECT_NOT_OPEN` on the start screen).
 - `editor.theme.set` needs the windowed UI as well (`NOT_AVAILABLE` headless, after the name is checked); the
@@ -366,7 +384,13 @@ Events (`session.subscribe` chooses which a client gets):
 <!-- END GENERATED events -->
 
 `warning` carries `{code, message}`; its codes are `UNRECORDED_PLAY_EDIT`, `PLAY_FILE_EDIT` with `cmd`,
-`STARTUP_SCENE_DELETED` with `path`, and `STARTUP_SCENE_FAILED`.
+`STARTUP_SCENE_DELETED` with `path`, `STARTUP_SCENE_FAILED`, and `PROJECT_OPEN_FAILED` with `project`.
+
+`PROJECT_OPEN_FAILED {message, project}` goes to every client when a `project.open` that was answered (`pending:
+true`) did not open `project`: the trust answer was taken back before the restart ("project.open was dropped",
+the open project stays), or the new project's engine did not start ("project.open failed": the previous project is
+open again, or none). If the previous project cannot start again either, the editor quits with exit code 2 and the
+warning arrives only if the server still flushes. Check `editor.state` before you go on after a `project.open`.
 
 When the project's startup scene does not load (missing, corrupt), the editor still starts, over an empty
 world, and an `--exec` run still exits by its requests alone. The first line of the output is then

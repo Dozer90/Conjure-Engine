@@ -43,7 +43,8 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   lookup. A removal leaves a hole (a null entry) instead of shifting the list, so destroying roots in any
   order costs O(1) amortised; the last root is popped, with the holes behind it. `compact_roots` closes the
   holes (one pass, then the moved slots are reindexed) before `roots()` or a root position is read, and at
-  once when they are at least 64 and at least as many as the roots left; appending a root leaves them open.
+  once when they are at least 64 and at least as many as the roots left; appending a root leaves them open, and
+  inserting one before the end closes them first (O(n), as before).
   The three members are `mutable` because `roots()` closes the holes (owner thread only, as every call).
 - **Raw entities given a scene component are adopted (code sweep F042).** The mutators `add_transform`,
   `ensure_guid`, `set_guid`, `set_name`, `set_tag`, `set_layer` and `set_enabled(false)` list a live,

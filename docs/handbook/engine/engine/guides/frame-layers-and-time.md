@@ -78,8 +78,11 @@ one frame and returns to PAUSED.
 
 `application::step_fixed(n)` asks the next frame for `n` fixed steps' worth of time, even while PAUSED, and leaves
 the mode PAUSED after that frame. The time scale applies to the request: the frame runs
-`floor(n * timeScale + carry)` steps, with no step cap, and carries the fraction of a step left over to the next
-such frame (see [Time](#time)). At a time scale of 0 it runs no step at all. `fixed_steps_pending()` is true until
+`floor(n * timeScale + carry)` steps and carries the fraction of a step left over to the next such frame (see
+[Time](#time)). At a time scale of 0 it runs no step at all. At a scale of one or less the count is exact. Above
+one it stops at the larger of `n` and `MAX_SCALED_FIXED_STEPS` (100000, the editor's `play.step` bound), so a game's
+huge time scale cannot turn one Step into billions of fixed steps on the main thread (see
+[A capped step](#a-capped-step)). `fixed_steps_pending()` is true until
 the frame has taken the request, and `cancel_fixed_steps()` drops a request before that frame consumes it, with the
 carried fraction (the editor's `play.stop` does, so a step never runs over the restored editing scene).
 
@@ -319,9 +322,10 @@ first user (C++ guide: [Scripting from C#](../../bindings/guides/index.md)).
 frame), `deltaTime` and `unscaledDeltaTime` (clamped to `maxFrameDeltaSeconds`), `fixedDeltaTime`, `fixedTime`,
 `timeScale`, `interpolationAlpha` (where the frame sits between the last two fixed steps, valid from UPDATE on),
 `frameIndex`, `fixedStepIndex`, `fixedStepsThisFrame`, `inFixedStep`, `droppedFixedTime` (the spiral-of-death
-guard fired) and `simulatedThisFrame`. That last one says the frame ran the simulation branch (`RUNNING`, a
-`STEP_ONCE` frame or a `step_fixed` frame), not that time moved: it is true at a time scale of 0 too, false while
-`PAUSED`, and set only after `FRAME_BEGIN`, when that branch starts (`begin_frame` clears it). The first frame
+guard fired, or a `step_fixed` frame stopped at its cap) and `simulatedThisFrame`. That last one says the frame
+ran the simulation branch (`RUNNING`, a `STEP_ONCE` frame or a `step_fixed` frame), not that time moved: it is true
+at a time scale of 0 too, false while `PAUSED`, and set only after `FRAME_BEGIN`, when that branch starts
+(`begin_frame` clears it). The first frame
 of an application uses the fixed delta whatever the clock says, so every run starts the same way.
 `make_frame_info(time)` builds the `ecs::frame_info` a system sees.
 
@@ -333,11 +337,29 @@ therefore advance together only while fixed steps run, and never exactly:
 - In a RUNNING or STEP_ONCE frame the accumulator holds back less than one fixed step, and time the step cap drops
   is never simulated.
 - A `step_fixed` frame carries the fraction of a step it could not run to the next `step_fixed` frame, so a run of
-  them stays within one step too. Moving between forced and ordinary frames drops the fraction left over.
+  them stays within one step too. Moving between forced and ordinary frames drops the fraction left over, and so
+  does a `step_fixed` frame that stops at its cap, which also drops the steps past it.
 - A PAUSED frame advances `time` and not `fixedTime`, and the paused time is never made up.
 
 Use `fixedTime` for simulation timing and do not expect it to equal `time`;
 [Time and the fixed step](../../engine.md#time-and-the-fixed-step) has the exact rules.
+
+### A capped step
+
+A game may request any finite time scale of 0 or more (`request_time_scale(1.0e9f)`, or
+`Time.TimeScale = float.MaxValue` from C#), and a `step_fixed` frame honours it. Above a scale of one the frame
+therefore runs at most the larger of `n` and `MAX_SCALED_FIXED_STEPS` (100000) fixed steps. A request already past
+the cap keeps its own count, so a capped step never runs fewer steps than the same request at a scale of one. When
+the scaled count is cut short, the frame:
+
+- runs the capped count and drops the steps past it, with the fraction it would have carried
+  (`interpolationAlpha` is 0, and the next `step_fixed` frame starts from no carry);
+- sets `engine_time::droppedFixedTime`, which `frame_stats` counts like a frame the spiral-of-death guard cut;
+- logs one `WARN` with the request, the time scale and the steps it ran.
+
+`fixedTime` then falls behind `time` by what was dropped, and the mode stays `PAUSED`. This cap is not the
+accumulator's `maxStepsPerFrame`, which a `step_fixed` frame never applies. At a scale of one or less nothing is
+capped: the count is exactly `floor(n * timeScale + carry)`, never more than `n`.
 
 ### Changing the time scale
 
@@ -357,8 +379,15 @@ Play calls it before the scripts' `OnCreate` and Stop after their `OnDestroy`, s
 play session. C#'s `Time.TimeScale` setter goes through `request_time_scale`.
 
 `set_time_scale(scale)` is the other path, for tools and hosts. It writes `engine_time::timeScale` and the
-configured scale at once (the frame's delta follows from the next frame), stores a negative or non-finite scale as
-0, and leaves a pending request in place, which the next frame still applies.
+configured scale at once (the frame's delta follows from the next frame) and stores a negative or non-finite scale
+as 0. It also drops a request or a restore that no frame has applied yet, so whichever call is made last wins:
+
+| Calls before the next frame | That frame's scale | The configured scale |
+|---|---|---|
+| `request_time_scale(0.25f)`, then `set_time_scale(0.5f)` | 0.5 | 0.5 |
+| `restore_configured_time_scale()`, then `set_time_scale(0.5f)` | 0.5 | 0.5 |
+| `set_time_scale(0.5f)`, then `request_time_scale(0.25f)` | 0.25 | 0.5 |
+| `set_time_scale(0.5f)`, then `restore_configured_time_scale()` | 0.5, the scale just set | 0.5 |
 
 ```cpp
 #include "conjure/engine/application.h"
@@ -393,7 +422,8 @@ and the `FIXED_PHASES` span.
 `phaseMilliseconds[phase]`, `submitMilliseconds`, `pacerSleepMilliseconds`, `fixedSteps`, `jobsExecuted`,
 `frameMemoryHighWater`, `droppedFixedTime`. `latest()`, `sample_at(age)`, `history()`,
 `average_frame_milliseconds(count)`, `total_committed()` and `total_frames_with_dropped_time()` (the number of
-frames in which the spiral-of-death guard dropped fixed time, one per frame) read it; the editor's profiler panel
+frames that dropped fixed time, one per frame: the spiral-of-death guard fired, or a `step_fixed` frame stopped at
+its cap) read it; the editor's profiler panel
 and the C# `Diagnostics.Stats` show the same numbers. `frameMilliseconds` includes the pacer sleep: the debug
 overlay prints `cpu` as `frameMilliseconds - pacerSleepMilliseconds` next to the whole `frame` time.
 
@@ -429,6 +459,8 @@ frame. Jobs of the scheduler may allocate from it; an overflow falls back to the
 | `void application::set_game_ui_surface(const game_ui_surface &)` / `const game_ui_surface &current_game_ui_surface() const` | where the game's picture is; main thread |
 | `game_ui_surface make_game_ui_surface(math::rect windowRect, math::vec2 surfacePixels)` / `game_ui_surface::hidden()` / `to_surface(math::vec2)` / `is_empty()` | build a `PICTURE` or `HIDDEN` surface, map a window point into surface pixels |
 | `result<void> application::request_time_scale(f32)` / `void restore_configured_time_scale()` | the time scale from the next frame on; main thread |
+| `void application::set_time_scale(f32)` | the scale and the configured scale at once; drops a request no frame has applied |
+| `void application::step_fixed(u32)` / `MAX_SCALED_FIXED_STEPS` | `n` fixed steps' worth of time in the next frame, also while `PAUSED`; above a time scale of one at most the larger of `n` and 100000 steps |
 <!-- doc-content:functions:end -->
 
 ------------------------------------------

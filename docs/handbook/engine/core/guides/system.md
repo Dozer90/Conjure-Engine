@@ -10,8 +10,8 @@
 | Overview | [Core](../../core.md) |
 
 <!-- doc-content:purpose:start -->
-Four small operating-system services, all in `conjure::core`: run external tools with
-`conjure/core/process.h`, load plugins and modules at runtime with `conjure/core/dynamic_library.h`, and
+Four small operating-system services, all in `conjure::core`: run external tools, or start a program and let it
+go, with `conjure/core/process.h`, load plugins and modules at runtime with `conjure/core/dynamic_library.h`, and
 load, inspect and save PNG images with `conjure/core/image.h`. `conjure/core/file_lock.h` holds a file locked
 against other processes. Nothing here needs a window, a GPU or a shell.
 <!-- doc-content:purpose:end -->
@@ -51,6 +51,7 @@ result<bool> build_scripts(const std::filesystem::path &projectRoot) {
 | Run a tool and collect its output | `process::run(desc)` |
 | Run a tool while the editor keeps drawing | `process::start(desc)`, `is_running()`, `read_output()`, `wait()` |
 | Stop a tool and everything it spawned | `process.kill()` or `process_desc::timeoutSeconds` |
+| Start a program that runs on its own, such as a code editor | `process::start_detached(desc)` |
 | Load a plugin and call into it | `dynamic_library::load(path)`, `symbol_as<Fn>(name)` |
 | Name a library file portably | `dynamic_library::decorate_name("conjure_foo")` |
 | Load or save a PNG | `image::load_file(path)`, `image.save_png(path)` |
@@ -159,6 +160,75 @@ child itself), so a lost status never reads as success. Timeouts above
 > thread at a time. While a child with captured output runs, the engine drains its pipes on threads of its
 > own, which a debugger or profiler lists as `process-stdout` and `process-stderr` on Windows and as
 > `process-pipes` on Linux and macOS. They end with the child and are gone once `wait()` returns.
+
+### Starting a program and letting it go
+
+`process::start_detached(desc)` starts a program and returns its process id without keeping a link to it: the
+child is not captured, waited for, nor killed by this process, and there is no `process` object to poll or destroy.
+It is for a program the person goes on using once the engine has started it, such as the code editor a script
+opens in.
+
+`process_detached_desc` has the four launch fields of `process_desc`, with the same meanings and checks:
+`executable`, `arguments`, `workingDirectory` and `environment` (an empty value removes a variable). It has no
+output capture, no standard error merge and no timeout. The call fails as `run()` does, with the same codes and
+messages: `INVALID_ARGUMENT` for a description `run()` refuses, `NOT_FOUND` for a missing executable or working
+directory, and `PERMISSION_DENIED` or `BACKEND_FAILURE` when the operating system refuses to start the program.
+Nothing is started when the description is refused. It may be called from any thread.
+
+```cpp
+#include "conjure/core/process.h"
+
+using namespace conjure;
+using namespace conjure::core;
+
+// Opens a project folder and one of its scripts in Visual Studio Code, which then runs on its own.
+result<u32> open_in_code(
+  const std::string &codeExecutable,
+  const std::string &projectRoot,
+  const std::string &script
+) {
+    process_detached_desc desc = {};
+    desc.executable = codeExecutable;          // the full path of Code.exe on Windows, never bin\code.cmd
+    desc.arguments = {projectRoot, script};
+    desc.workingDirectory = projectRoot;
+    return process::start_detached(desc);      // the child's id: nothing to wait for or release
+}
+```
+
+> [!IMPORTANT]
+> On Windows a bare name resolves to `name.exe` only, and a `.bat` or `.cmd` file is `INVALID_ARGUMENT`, as for
+> `run()`. So a launcher that `PATH` offers as a script is refused: Visual Studio Code's `code` command is
+> `bin\code.cmd`. Pass the full path of `Code.exe`, in the folder above `bin`, instead.
+
+What the child gets from this process differs by platform. On Windows:
+
+- **No handles.** The child inherits no handle: none of this process's files, pipes or sockets, and none of its
+  standard streams.
+- **Out of the job.** The child is created with `CREATE_BREAKAWAY_FROM_JOB`, so it leaves the job object this
+  process runs in (a CI runner, for example, may start the editor inside one) and lives on when that job
+  ends. A job that does not allow breakaway refuses the flag with `ERROR_ACCESS_DENIED`; `start_detached()` then
+  starts the child again without it, so the child stays in the job and ends with it.
+- **No console window** (`CREATE_NO_WINDOW`). A GUI program such as `Code.exe` ignores the flag and shows its window
+  as usual. A console program, a terminal editor such as nvim among them, runs hidden and writes to a console of its
+  own that nobody sees.
+
+On Linux and macOS:
+
+- **Null-device streams.** The child's standard input, output and error are the null device. Every other
+  descriptor is closed where the C library can do it (`posix_spawn_file_actions_addclosefrom_np`, glibc 2.34 and
+  later; `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS); elsewhere (older glibc, musl) only the close-on-exec descriptors
+  stay out, as for `start()`.
+- **Its own session**, where the C library offers `POSIX_SPAWN_SETSID` (glibc 2.26 and later, macOS), so a signal
+  for this process's terminal or process group (Ctrl+C in the terminal that started the editor, for example) does
+  not reach it. Its signal mask is empty and every signal has its default action, as for the children of
+  `start()`.
+- **Reaped on the next call.** Nothing waits for a detached child, so one that exited stays a zombie until the next
+  `start_detached()` call: each call first reaps every child of the earlier calls that has finished. At most one
+  zombie remains per child launched.
+
+> [!WARNING]
+> Do not start a terminal program with `start_detached()` on Windows when a person should see it: it runs, but in
+> no window. Start a program that opens a window of its own.
 
 ## Shared libraries
 
@@ -278,6 +348,7 @@ and identical bytes. `pixels()` exposes the raw bytes; pixel `(x, y)` starts at 
 |---|---|
 | `static result<process_result> process::run(const process_desc &)` | start and wait |
 | `static result<process> process::start(const process_desc &)` | start and return immediately |
+| `static result<u32> process::start_detached(const process_detached_desc &)` | start and keep no link; the child's id |
 | `bool process::is_running() const` | child alive and not yet waited for |
 | `result<process_result> process::wait()` | exit code and remaining output; once only |
 | `void process::kill()` | kill the child and its process tree |

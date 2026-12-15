@@ -190,7 +190,7 @@ Limits, stated where the files are listed
 part of Windows 10 and later and is not copied; `concrt140.dll`, `vccorlib140.dll` and the OpenMP runtime are
 not copied, so a native game module that imports one ships it itself; app-local copies are not serviced by
 Windows Update, so a fixed runtime reaches players only with a new export; an export into the folder of an earlier
-export removes that export's runtime files first (code sweep F461), but in any other folder it removes nothing, so
+export removes that export's runtime files first (amended 2026-12-15), but in any other folder it removes nothing, so
 libraries found there stay until the folder is emptied. Each export grows by about
 1.3 MB (eight files with the 14.51 toolset; the four the engine imports are 0.9 MB of it, and the other four are
 there for a native game module that uses them).
@@ -892,12 +892,22 @@ One owner for `conjure_editor --export <dir>` and the editor's `project.export` 
 `export_pipeline::run(const export_settings &settings, progress_fn progress) -> core::result<export_report>`,
 synchronous, main thread, outside a frame (the editor runs it from `editor_application::run` before frames, or
 pumps `progress` into protocol events when invoked as a command). Steps, each logged; the first that fails ends
-the export with `EXPORT_FAILED` and the steps before it keep their output:
+the export with `EXPORT_FAILED` and the steps before it keep their output. The steps are not all-or-nothing: a failed
+export can leave `<dir>` partly cleared and partly written (amended 2026-12-15).
 
 1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
-2. `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
-   + `manifest.json` (`05_assets.md` 3.8).
+2. Clear what an earlier export left in `<dir>`, then cook. Only a `<dir>` whose `project.json` says `"cooked": true`
+   (step 6 writes it) holds an earlier export, and only what an export writes there goes: `cooked/`, `managed/`,
+   `modules/`, `shaders/` and the files of step 5, a link removed as a link while what it points at stays. Every
+   other entry stays, and so does `project.json` until step 6 replaces it, so an export that fails later leaves a
+   folder the next one still clears. A `<dir>` without such a `project.json`, or one that is or holds a folder
+   the export reads from (the distribution directory, the prebuilt SDK, the project, the running program's folder),
+   loses nothing, and the report warns when it holds any of those names; it also warns when the clear removed the
+   earlier runtime and step 5 copies none. A file that cannot be removed (a running exported game holds its
+   executable on Windows) is `EXPORT_FAILED` naming it, with the folder partly cleared. Then
+   `assets::asset_cooker::cook` with roots = startup scene + `always_include` -> `<dir>/cooked/content.cpak`
+   + `manifest.json` (`05_assets.md` 3.8) (amended 2026-12-15).
 3. When scripting is enabled: `dotnet publish managed/Conjure.Bootstrap -c Release -r <rid>
    --self-contained <export_mode == self-contained>` and `dotnet build <project>/Scripts -c Release` into
    `<dir>/managed` (`03_scripting.md` 3.11).
@@ -910,7 +920,11 @@ the export with `EXPORT_FAILED` and the steps before it keep their output:
    `msvcp140.dll`, `msvcp140_1.dll`, `msvcp140_2.dll`, `msvcp140_atomic_wait.dll` and `msvcp140_codecvt_ids.dll`;
    D14). With them goes `THIRD_PARTY_NOTICES.txt`, the licence notices the build wrote next to the runtime (D15).
    The step copies file by file: a copy that fails is `EXPORT_FAILED` and leaves the files copied before it.
-6. Write `<dir>/project.json` with `"cooked": true` and `cooked_root = "cooked"`.
+6. Write `<dir>/project.json` with `"cooked": true` and `cooked_root = "cooked"`. When step 3 published managed code,
+   `scripting.assembly` names the game assembly in `<dir>/managed`: the file name the project's own value ends in,
+   or, when the project names none, `<stem>.dll` of the scripts project once step 3 published it, and otherwise
+   none; the report warns when step 3 did not publish the file the project names or the default one
+   (amended 2026-12-15).
 
 The exported folder runs standalone (`conjure_runtime --project <dir>`); on Windows without the Microsoft Visual
 C++ Redistributable when the distribution directory held the runtime DLLs of step 5, and with a warning in the

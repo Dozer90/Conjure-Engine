@@ -64,6 +64,13 @@ children shows how many it has, and an arrow that expands or collapses it. A dis
 icons mark cameras, entities with a script, groups and prefab instances. The footer counts the scene's entities and
 how many are selected.
 
+An entity a script creates is listed too, at the end of the root entities, once the script names it
+(`Entity.Create("Bullet")`, or its `Name`), gives it a `Tag`, puts it on a `Layer` or switches it off
+(`Enabled = false`): it then belongs to the scene like an entity you made in the editor. Scripts run while the game
+plays, so it shows in the Hierarchy until you press Stop, which takes it away with the game's other changes
+([What Play and Stop do to your scene](#what-play-and-stop-do-to-your-scene)). An unnamed entity that a script only
+gives other components, such as a Transform or a sprite, stays out of the list.
+
 What you can do here:
 
 - **Select.** Click a row to select its entity. Ctrl+click adds a row to the selection or takes it out. Shift+click
@@ -115,12 +122,15 @@ From the top:
 1. **The entity block.** A checkbox that switches the entity on or off, and its name, which you can edit in place.
    At the end of the row, the settings button (**Inspector settings**) opens a menu with one item, **Advanced**.
 2. **The Entity section.** The entity's **Layer**, chosen by the layer names of your project. With **Advanced** on,
-   it also shows the entity's **Guid** (its unique id) and its parent and prefab links. **Advanced** is off each time
-   the editor starts.
+   it also shows the entity's **Guid** (its unique id) and, where the entity has them, its **Parent** link and its
+   prefab links (**Prefab instance** and **Prefab link**). They are read only: the editor keeps them, and they change
+   when you move the entity in the Hierarchy or work with its prefab. **Advanced** is off each time the editor
+   starts.
 3. **One section per component**, such as Transform, a mesh renderer, a camera or a light. Click a section's header to
    collapse or expand it.
 4. **Add component**, at the bottom. It opens a list of every component the entity does not have yet, with a
-   **Filter components** field that takes your typing at once. Click one to add it.
+   **Filter components** field that takes your typing at once. Click one to add it. The list never offers the guid,
+   the parent link or the prefab links, which the editor sets itself.
 
 Right-click a component's header for **Remove** (every component except Transform) and **Copy as JSON**, which copies
 the component's values as text.
