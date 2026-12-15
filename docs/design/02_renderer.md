@@ -526,11 +526,24 @@ glm so the same file compiles natively.
 
 **Content scale and the manual default (amended 2026-12-15).** Lights are lux (directional) and candela (point,
 spot) by name, but every scene the engine makes is lit at an EV 0 scale: the default light is a point light of
-intensity 10 (10 lux once directional, as stress_test's Sun is), the golden scenes' Suns are 3.0 at an explicit
-manual EV100 of 0, and feature_test's Sun is 3.0.
+intensity 10 (10 lux once directional, as stress_test's Sun is) and the golden scenes' Suns are 3.0 at an explicit
+manual EV100 of 0.
 `post_process_settings::manualEv100` defaults to 0 to match, so a MANUAL camera or settings override that leaves it
 alone shows such a scene as authored (at the old default of 12 it drew black). A physically scaled scene, such as a
 sun of about 100000 lux, uses AUTOMATIC exposure or a manual EV100 of about 12; at the default it blows out to white.
+
+The lights are not the whole content scale. An environment's `intensity` is part of it, and so is any sun disc in its
+HDR, which lights the scene without a shadow through the environment's ambient (SH9 diffuse and prefiltered
+specular). feature_test's sky
+(`kloofendal_48d_partly_cloudy_puresky_1k.hdr` at intensity 1) puts an irradiance of about 4.7 on the ground, two
+thirds of it from the HDR's sun, against its Sun light's 1.9, and its ground is 0.35 albedo. Its MainCamera therefore
+sets a manual EV100 of 0.75 (#270), at which a 0.18 grey reads about sRGB 112 and the ground about 162.
+
+AUTOMATIC and MANUAL EV 0 agree only when the metered average luminance is 0.125 (`EV100 = log2(L * 8)` is 0
+there). AUTOMATIC shows a frame with a brighter average darker than MANUAL EV 0 by `log2(L / 0.125)` EV, and a frame
+with a darker average brighter by the same rule (once adapted, with the same `exposureCompensation` in both modes
+and inside AUTOMATIC's `[minEv100, maxEv100]` clamp). A view without a camera override, such as the editor's Scene
+view, uses the scene-level settings, so it can differ from a camera whose post-process override is MANUAL.
 
 ### 3.9 Sprites (`sprite_batcher`, pure CPU, public for tests)
 Sorts by `(space, layer, order, texture)`, emits 4 vertices + 6 indices per sprite into a CPU array

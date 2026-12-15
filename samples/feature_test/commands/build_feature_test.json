@@ -367,7 +367,8 @@
           "postProcess": {
             "tonemap": "ACES_FITTED",
             "bloomEnabled": true,
-            "exposure": "MANUAL"
+            "exposure": "MANUAL",
+            "manualEv100": 0.75
           },
           "ssao": {
             "enabled": true

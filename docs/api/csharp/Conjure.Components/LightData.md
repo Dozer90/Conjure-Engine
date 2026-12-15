@@ -24,9 +24,16 @@ public struct LightData
 How bright a light looks depends on the camera's exposure as much as on [`Intensity`](#field-intensity). Conjure's
 own scenes are lit on an EV 0 scale, with small intensities meant for an exposure value of 0: a new light's
 `Intensity` is 10 (candela for the point light it starts as, lux once you make it
-[`Directional`](LightType.md#member-directional)), and the feature_test sample's Sun is a directional light of 3
-lux. Manual exposure defaults to EV100 0 to match, so a scene on this scale shows as you lit it when **Exposure** is
-**Manual**, and **Automatic**, the default, adapts to it too.
+[`Directional`](LightType.md#member-directional)). Manual exposure defaults to EV100 0 to match, so a scene on this
+scale shows as you lit it when **Exposure** is **Manual**.
+
+The lights are not all that makes a scene bright. An **Environment**'s **Intensity** lights every surface too, and so
+does any sun in its sky image, without a shadow. A scene under a bright sky can need a **Manual EV100** above 0: the
+feature_test sample's sky gives its ground more light than its Sun does, and its camera uses 0.75.
+
+**Automatic**, the default, measures how bright the picture is on average and adjusts to it. It matches **Manual** at
+EV100 0 only for a picture of about middle brightness. A brighter picture shows darker than at **Manual** EV100 0,
+and a darker one brighter.
 
 A physically scaled scene, lit like the outdoors with a sun of about 100000 lux, needs **Automatic** exposure or
 **Manual** exposure with **Manual EV100** around 12. At the default of 0 it shows white.

@@ -194,10 +194,20 @@ is drawn again once at each change of caster set along the view order. The edito
 
 A light's `intensity` is lux for a directional light and candela for a point or spot light, but every scene the
 engine makes is lit at an EV 0 scale: a default `light` is a point light of intensity 10 (10 candela; 10 lux once it
-is directional, as the stress-test sample's Sun is), and the Suns of the feature-test sample and of the golden scenes
-are 3.0. `post_process_settings::manualEv100` defaults to 0 to match, so `exposure_mode::MANUAL` shows such a scene
-as it was authored. A physically scaled scene, such as a sun of about 100000 lux, uses `exposure_mode::AUTOMATIC`
-(the default mode) or a manual EV100 of about 12.
+is directional, as the stress-test sample's Sun is), and the golden scenes' Suns are 3.0 at an explicit manual EV100
+of 0. `post_process_settings::manualEv100` defaults to 0 to match, so `exposure_mode::MANUAL` shows such a scene as
+it was authored. A physically scaled scene, such as a sun of about 100000 lux, uses `exposure_mode::AUTOMATIC` (the
+default mode) or a manual EV100 of about 12.
+
+The lights are not the whole scale. An environment's `intensity` is part of it, and so is any sun disc in its HDR,
+which lights the scene without a shadow through the environment's ambient (SH9 diffuse and prefiltered specular). A
+bright sky therefore needs a higher EV100: the feature-test sample's sky puts more light on its ground than its Sun
+does, and its camera sets a manual EV100 of 0.75.
+
+`exposure_mode::AUTOMATIC` agrees with `MANUAL` at EV100 0 only when the metered average luminance `L` is 0.125. A
+frame with a brighter average shows darker than `MANUAL` at EV100 0 by `log2(L / 0.125)` EV, and a frame with a
+darker average shows brighter by the same rule. This holds once adaptation has settled, with the same
+`exposureCompensation` in both modes, and inside the `[minEv100, maxEv100]` range `AUTOMATIC` is clamped to.
 
 > [!WARNING]
 > Exposure and light values must come from the same scale. A physically scaled scene under `MANUAL` at the default
