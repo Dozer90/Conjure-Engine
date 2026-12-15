@@ -446,13 +446,15 @@ namespace {
 
     /// <summary>
     /// Writes 'text' to 'path', creating its folders; temp_directory::write_text takes a narrow name, which cannot
-    /// spell a non-ASCII folder on Windows.
+    /// spell a non-ASCII folder on Windows. The calls go through extended_length_path() (#281): the case's temp
+    /// directory lies in the build tree, and from a deep checkout a fixture passes Windows' MAX_PATH. The messages
+    /// name the classic path.
     /// </summary>
     void write_file(const std::filesystem::path &path, std::string_view text) {
         std::error_code error = {};
-        std::filesystem::create_directories(path.parent_path(), error);
+        std::filesystem::create_directories(extended_length_path(path.parent_path()), error);
         REQUIRE_MESSAGE(!error, "creating the folder of " << utf8(path) << ": " << error.message());
-        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+        std::ofstream stream(extended_length_path(path), std::ios::binary | std::ios::trunc);
         REQUIRE_MESSAGE(stream.is_open(), "opening " << utf8(path));
         stream.write(text.data(), static_cast<std::streamsize>(text.size()));
         stream.close();
@@ -460,15 +462,24 @@ namespace {
     }
 
     /// <summary>
-    /// Copies a file or a folder (with everything in it) of the source tree to 'destination'.
+    /// Copies a file or a folder (with everything in it) of the source tree to 'destination', which may lie past
+    /// Windows' MAX_PATH: the calls go through extended_length_path(), as write_file's do (#281). The messages name
+    /// the classic paths.
     /// </summary>
     void copy_from_source(std::string_view relative, const std::filesystem::path &destination) {
         const std::filesystem::path source = std::filesystem::path(CONJURE_ENGINE_TEST_SOURCE_DIR) / relative;
         std::error_code error = {};
-        std::filesystem::create_directories(destination.parent_path(), error);
+        std::filesystem::create_directories(extended_length_path(destination.parent_path()), error);
         REQUIRE_MESSAGE(!error, "creating " << destination.parent_path().string() << ": " << error.message());
-        std::filesystem::copy(source, destination, std::filesystem::copy_options::recursive, error);
-        REQUIRE_MESSAGE(!error, "copying " << source.string() << ": " << error.message());
+        std::filesystem::copy(
+          extended_length_path(source),
+          extended_length_path(destination),
+          std::filesystem::copy_options::recursive,
+          error
+        );
+        REQUIRE_MESSAGE(
+          !error, "copying " << source.string() << " to " << destination.string() << ": " << error.message()
+        );
     }
 
     /// <summary>
@@ -572,7 +583,9 @@ namespace {
     /// <summary>
     /// Runs the git found at configure time in 'repository' and requires it to succeed. Neither the system's nor the
     /// user's git configuration is read (no hook, signing or line-ending rule of the machine applies) and the
-    /// identity of the commit is given on the command line.
+    /// identity of the commit is given on the command line. core.longpaths, which Git for Windows otherwise takes
+    /// from the system's configuration, lets it reach a file past MAX_PATH in a fixture of a deep checkout (#281);
+    /// git elsewhere ignores the key.
     /// </summary>
     void run_git(const std::filesystem::path &repository, const std::vector<std::string> &arguments) {
         core::process_desc desc = {};
@@ -586,6 +599,8 @@ namespace {
             "commit.gpgsign=false",
             "-c",
             "core.hooksPath=.git/no_hooks",
+            "-c",
+            "core.longpaths=true",
         };
         desc.arguments.insert(desc.arguments.end(), arguments.begin(), arguments.end());
         desc.workingDirectory = repository;
@@ -3070,6 +3085,49 @@ TEST_SUITE("engine/export") {
     }
 
 #if CONJURE_ENGINE_TEST_HAS_DOTNET
+    TEST_CASE("regression - #281 the fixtures of the dotnet export cases are copied and written past MAX_PATH") {
+        // The [dotnet][slow] cases lay out their fixture below the case's temp directory, which lies in the build
+        // tree; from a deep checkout a copied file passed Windows' classic limit and the case failed in its setup,
+        // before any export ran. A folder past PAST_MAX_PATH fails without the extended-length form wherever the
+        // checkout lies. Elsewhere paths have no such limit and the case checks the copies all the same. It runs no
+        // dotnet; it is compiled where the [dotnet] cases are because copy_from_source reads the source tree.
+        temp_directory directory("engine_export_long");
+        const std::filesystem::path deep = long_directory(directory, PAST_MAX_PATH);
+        const std::filesystem::path managedCopy = deep / "engine" / "managed" / "Conjure.Managed";
+        copy_from_source("managed/Conjure.Managed", managedCopy);
+        copy_from_source("global.json", deep / "global.json");
+        write_file(deep / "project" / "assets" / "data" / "notes.bytes", "gold:10");
+
+        const std::filesystem::path source = std::filesystem::path(CONJURE_ENGINE_TEST_SOURCE_DIR);
+        const std::filesystem::path managedSource = source / "managed" / "Conjure.Managed";
+        usize copied = 0;
+        for (const auto &entry : std::filesystem::recursive_directory_iterator(managedSource)) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            const std::filesystem::path relative = entry.path().lexically_relative(managedSource);
+            CAPTURE(utf8(relative));
+            CHECK(file_text(extended_length_path(managedCopy / relative)) == file_text(entry.path()));
+            ++copied;
+        }
+        CHECK(copied > 0);
+        CHECK(file_text(extended_length_path(deep / "global.json")) == file_text(source / "global.json"));
+        CHECK(file_text(extended_length_path(deep / "project" / "assets" / "data" / "notes.bytes")) == "gold:10");
+
+        // FU-PDB commits such a fixture (commit_everything), from a repository at the temp directory's root (a
+        // process cannot start in a folder past MAX_PATH): git has to reach the files below it all the same. Without
+        // core.longpaths Git for Windows' add only warns that it cannot open the deep folder and leaves it out, so
+        // the commit is what fails: it finds nothing to commit.
+        const std::string_view git = CONJURE_ENGINE_TEST_GIT;
+        if (git.empty()) {
+            MESSAGE("no git was found at configure time: committing a fixture past MAX_PATH is not checked");
+            return;
+        }
+        run_git(directory.path(), {"init", "-q"});
+        run_git(directory.path(), {"add", "-A"});
+        run_git(directory.path(), {"commit", "-q", "-m", "long fixture"});
+    }
+
     TEST_CASE(
       "regression - code sweep FU-PDB an export ships managed assemblies naming no folder of the machine, outside git "
       "and in a repository with a commit [dotnet][slow]" * doctest::timeout(3.0 * DOTNET_SUBCASE_SECONDS)
