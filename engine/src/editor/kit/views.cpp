@@ -2,6 +2,7 @@
 
 #include "conjure/editor/kit/controls.h"
 #include "conjure/editor/kit/kit_context.h"
+#include "editor/kit/view_frame.h"
 #include "editor/kit/widget_look.h"
 
 #include "conjure/core/assert.h"
@@ -39,10 +40,6 @@ namespace conjure::editor::kit {
         [[nodiscard]] f32 cells_width(f32 cell, f32 cells) noexcept {
             return std::ceil(std::max(0.0f, cell * cells - FIT_TOLERANCE));
         }
-
-        // The ellipsis list_view ends the first line of a message of several lines with (U+2026, baked for every
-        // role).
-        constexpr std::string_view LOG_ELLIPSIS = "\xE2\x80\xA6";
 
         [[nodiscard]] f32 text_width(const text_metrics &metrics, type_role role, std::string_view text) {
             return text.empty() ? 0.0f : metrics.measure(role, text).x;
@@ -281,12 +278,9 @@ namespace conjure::editor::kit {
     }
 
     f32 log_line_width(std::string_view message, bool showTime, const text_metrics &metrics, const token_set &tokens) {
-        // As list_view::line shows it: the first line of several, with the ellipsis after it.
-        const usize lineBreak = message.find_first_of("\r\n");
-        f32 width = text_width(metrics, type_role::LOG, message.substr(0, lineBreak));
-        if (lineBreak != std::string_view::npos) {
-            width += text_width(metrics, type_role::LOG, LOG_ELLIPSIS);
-        }
+        // As list_view::line shows it: the first line of several, cut where the row cuts it, with the ellipsis.
+        detail::log_line_buffer firstLine = {};
+        const f32 width = text_width(metrics, type_role::LOG, detail::shown_log_message(message, firstLine));
         return std::ceil(log_line_layout(showTime, width, metrics, tokens).minimum_extent());
     }
 

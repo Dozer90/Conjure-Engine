@@ -963,12 +963,11 @@ namespace {
         "dock_chrome", "dockspace_scope", "dragged_tile", "draw", "empty_state_text_size", "first_floating_place",
         "format_number", "gradient_colour", "gradient_handle", "grid_columns", "grid_tile_rect", "grid_tile_size",
         "hdr_intensity", "height_of", "intensity_text", "is_popup_open", "log_line_width", "log_time_width", "measure",
-        "menu_bar_height",
-        "menu_row_width", "open_popup", "paint_checkerboard", "paint_mixed_mark", "panel_chrome", "parse_number",
-        "place_overlay", "popup_id", "popup_list_size", "popup_px", "property_label_room", "property_label_width",
-        "property_reveal", "reveal_strength", "shown_colour", "shown_hdr_colour", "size_of", "sparkline_points",
-        "sparkline_range", "sparkline_sample_at", "spell_window_name", "tab_width", "to_hsv", "to_rgb", "to_string",
-        "tooltip_due", "tooltip_size", "view_px",
+        "menu_bar_height", "menu_row_width", "open_popup", "paint_checkerboard", "paint_mixed_mark", "panel_chrome",
+        "parse_number", "place_overlay", "popup_id", "popup_list_size", "popup_px", "property_label_room",
+        "property_label_width", "property_reveal", "reveal_strength", "shown_colour", "shown_hdr_colour", "size_of",
+        "sparkline_points", "sparkline_range", "sparkline_sample_at", "spell_window_name", "tab_width", "to_hsv",
+        "to_rgb", "to_string", "tooltip_due", "tooltip_size", "view_px",
     };
 
     /// <summary>

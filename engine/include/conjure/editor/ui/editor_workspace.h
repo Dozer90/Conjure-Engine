@@ -196,7 +196,19 @@ namespace conjure::editor::ui {
                 std::string location = "";              // "<file>(<line>,<column>)", the file relative to
                                                         // <project>/scripts when inside it; "" when none is named
                 std::string message = "";
+                std::string text = "";                  // the line's message: "<location>: <message>", or the
+                                                        // message alone without a location
                 bool isError = false;                   // the severity: an error, or else a warning
+            };
+
+            /// <summary>
+            /// The width of the Script errors list's widest line (kit::log_line_width), measured once per set of
+            /// diagnostics and again only when the LOG font's advance or the UI scale it was measured at changes.
+            /// </summary>
+            struct script_errors_width {
+                f32 cell = -1.0f;                       // the LOG font's advance at the measure; below 0 before one
+                f32 scale = -1.0f;                      // the UI scale at the measure
+                f32 widest = 0.0f;
             };
 
             panel_registry mPanels = {};
@@ -217,6 +229,7 @@ namespace conjure::editor::ui {
             // Braces, not '= nullptr': GCC needs tracked_command complete for the copy-initialised form.
             std::unique_ptr<support::tracked_command> mCompileRequest{};
             std::vector<script_diagnostic> mScriptDiagnostics = {};    // the last failed compile's, for Script errors
+            script_errors_width mScriptErrorsWidth = {};    // of mScriptDiagnostics, reset whenever they change
             std::string mScriptMessageWaiting = "";     // a compile's message held while another dialog is up
             // Create prefab's prefab.create, answered once the new prefab loaded; made by the first Create.
             std::unique_ptr<support::tracked_command> mPrefabRequest{};

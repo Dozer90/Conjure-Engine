@@ -486,6 +486,9 @@ TEST_SUITE("editor/kit/popups") {
         // At 150 %: 630 less 18 at each side; the share is of the work area's pixels, so it does not scale.
         const token_set larger = make_token_set(kit_test::builtin("Midnight"), 1.5f);
         CHECK(dialog_body_span_of(420.0f, 1920.0f, larger) == dialog_body_span{.least = 594.0f, .most = 1404.0f});
+        // Without a kit context there is no work area to measure: no span.
+        REQUIRE(current() == nullptr);
+        CHECK(dialog_body_span_of(420.0f) == dialog_body_span{});
     }
 
     TEST_CASE("menu_row_width - padding, the optional columns, the label and the shortcut after its gap") {

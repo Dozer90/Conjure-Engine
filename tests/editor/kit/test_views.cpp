@@ -802,6 +802,12 @@ TEST_SUITE("editor/kit/views") {
         // A message of several lines shows its first and the ellipsis (one cell).
         CHECK(log_line_width("abc\ndefghijkl", false, metrics, tokens) == 172.0f);
         CHECK(log_line_width("abc\r\nd", false, metrics, tokens) == 172.0f);
+        // A first line longer than the 512 bytes a row draws of it is measured as cut there: 512 cells and the
+        // ellipsis, 144 + 513 * 6.9. A cut that would split a character ends before it: 511 bytes, then the ellipsis.
+        CHECK(log_line_width(std::string(600, 'a') + "\nrest", false, metrics, tokens) == 3684.0f);
+        CHECK(log_line_width(std::string(511, 'a') + "\xC3\xA9" + "\nrest", false, metrics, tokens) == 3677.0f);
+        // A single line is never cut: a list as wide as it shows it whole.
+        CHECK(log_line_width(std::string(601, 'a'), false, metrics, tokens) == 4291.0f);
         // A row that wide gives the message its whole width, so it is not cut.
         const std::string_view message = "Mover.cs(3,1): ; expected";
         const f32 width = log_line_width(message, false, metrics, tokens);

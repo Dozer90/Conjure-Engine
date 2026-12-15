@@ -971,8 +971,8 @@ As built (2026-11-17), the shell around the panels (code sweep F105, F107):
     `scripts/<name>.cs` in the `Game` namespace.
   - *Script errors*: "The build found N error(s) and M warning(s)." over a console-look list (code, location relative
     to `scripts/`, message), up to 10 rows before it scrolls, and a Close button. The list is as wide as its widest
-    line, at least the body of the workspace's 420 px dialog and at most three quarters of the work area (a longer
-    line ends in an ellipsis and shows whole in its tooltip); the dialog sizes itself from it, so it narrows again
+    line, at least the body of the workspace's 420 px dialog and at most the body of a dialog three quarters of the
+    work area wide (a longer line ends in an ellipsis and shows whole in its tooltip); the dialog sizes itself from it, so it narrows again
     when a later build's lines are shorter (#278: it was at least 640 px and its list took the width available).
   - *Attach script*: the sorted, de-duplicated union of `script.list`'s `scripts[].className` and `loadedClasses`.
     With no class, Attach is disabled and the hint "This project has no script yet" shows; when `script.list` was

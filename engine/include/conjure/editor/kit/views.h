@@ -819,8 +819,8 @@ namespace conjure::editor::kit {
 
     /// <summary>
     /// The width of a LOG row that shows 'message' whole: the columns arrange_log_line places before the message, the
-    /// message as list_view draws it (its first line, then the ellipsis, for a message of several lines) and the
-    /// padding after it, in whole pixels. A list as wide as its widest line cuts none of them. Pure.
+    /// message as list_view draws it (for a message of several lines its first line, at most 512 bytes of it, then the
+    /// ellipsis) and the padding after it, in whole pixels. A list as wide as its widest line cuts none of them. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API f32 log_line_width(
       std::string_view message,

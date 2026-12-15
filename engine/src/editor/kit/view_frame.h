@@ -246,4 +246,27 @@ namespace conjure::editor::kit::detail {
     /// A row's fill: its rectangle inset VIEW_ROW_INSET on the left and right.
     /// </summary>
     [[nodiscard]] rect fill_of_row(const rect &row, const token_set &tokens) noexcept;
+
+    /// <summary>
+    /// The ellipsis a LOG row ends the first line of a message of several lines with (U+2026, baked for every role).
+    /// </summary>
+    inline constexpr std::string_view LOG_ELLIPSIS = "\xE2\x80\xA6";
+
+    /// <summary>
+    /// The most bytes of a message's first line a LOG row draws before that ellipsis: more than any column shows, so a
+    /// longer first line is cut by its column before the bytes run out.
+    /// </summary>
+    inline constexpr usize LOG_FIRST_LINE_BYTES = 512;
+
+    /// <summary>
+    /// Room for what a LOG row shows of a message of several lines: its first line's bytes and the ellipsis.
+    /// </summary>
+    using log_line_buffer = std::array<char, LOG_FIRST_LINE_BYTES + LOG_ELLIPSIS.size()>;
+
+    /// <summary>
+    /// What a LOG row shows of 'message' (list_view::line draws it, log_line_width measures it): a message of one line
+    /// whole; of several, its first line, at most LOG_FIRST_LINE_BYTES ending on a character boundary, then
+    /// LOG_ELLIPSIS, written into 'buffer', which the view returned points into.
+    /// </summary>
+    [[nodiscard]] std::string_view shown_log_message(std::string_view message, log_line_buffer &buffer) noexcept;
 }

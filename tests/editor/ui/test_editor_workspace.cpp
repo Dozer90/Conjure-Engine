@@ -894,20 +894,22 @@ namespace {
     /// <summary>
     /// Opens Script errors the way a failed build does: Assets > Compile scripts, whose request the stand-in of
     /// park_script_compile (installed first, with a scripts/Game.csproj there) holds in 'parked', answered
-    /// COMPILE_FAILED with one diagnostic, an error in Mover.cs at 3,1 saying 'message'. Requires the dialog up
-    /// afterwards.
+    /// COMPILE_FAILED with one diagnostic per message, in order, each an error in Mover.cs at 3,1 (so each line reads
+    /// "Mover.cs(3,1): <message>"). Requires the dialog up afterwards.
     /// </summary>
     void force_script_errors(
       editor_test::headless_editor &editor,
       editor_workspace &workspace,
       imgui_frame_scope &scope,
       async_reply &parked,
-      std::string_view message = "; expected"
+      const std::vector<std::string> &messages = {"; expected"}
     ) {
         click_menu(editor, workspace, scope, "Assets", "Compile scripts");
         REQUIRE(parked.is_valid());
         core::json::document diagnostics = core::json::document::array();
-        diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", message));
+        for (const std::string &message : messages) {
+            diagnostics.push_back(compile_diagnostic("Mover.cs", 3, 1, true, "CS1002", message));
+        }
         core::json::document details = core::json::object({{"diagnostics", diagnostics}});
         parked.fail(protocol_error_code::COMPILE_FAILED, "dotnet build exited with 1 (1 error(s))", std::move(details));
         pump_answer(editor, workspace, scope);
@@ -5488,13 +5490,13 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const kit::dialog_body_span span = kit::dialog_body_span_of(support::DIALOG_WIDTH);
         CHECK(span.least == doctest::Approx(leastDialog - padding));
         CHECK(span.most == doctest::Approx(mostDialog - padding));
-        // The width of the dialog and of its one row once it has settled (its first frame is measured).
-        const auto settled = [&]() {
+        // The width of the dialog and of its first row once it has settled (its first frame is measured).
+        const auto settled = [&](usize shownRows = 1) {
             for (int frame = 0; frame < 3; ++frame) {
                 draw_frame(editor, workspace, scope);
             }
             const std::vector<const kit::record_item *> rows = dialog_log_rows("script_errors");
-            REQUIRE(rows.size() == 1);
+            REQUIRE(rows.size() == shownRows);
             return std::pair<f32, f32>(dialog_window("script_errors")->Size.x, rows[0]->bounds.width());
         };
         const auto close = [&]() {
@@ -5514,7 +5516,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const f32 middleWidth = kit::log_line_width("Mover.cs(3,1): " + middle, false, uiKit.kit().metrics(), tokens);
         REQUIRE(middleWidth > span.least);
         REQUIRE(middleWidth < span.most);
-        force_script_errors(editor, workspace, scope, parked, middle);
+        force_script_errors(editor, workspace, scope, parked, {middle});
         const auto [middleDialog, middleRow] = settled();
         CHECK(middleRow == doctest::Approx(middleWidth));
         CHECK(middleDialog == doctest::Approx(middleWidth + padding));
@@ -5523,7 +5525,7 @@ TEST_SUITE("editor/ui/editor_workspace") {
         // A very long message stops at the cap: the dialog DIALOG_MAX_SHARE of the work area wide, the row cut (its
         // record keeps the message whole, for the tooltip).
         const std::string longest(1000, 'w');
-        force_script_errors(editor, workspace, scope, parked, longest);
+        force_script_errors(editor, workspace, scope, parked, {longest});
         const auto [longDialog, longRow] = settled();
         CHECK(longDialog == doctest::Approx(mostDialog));
         CHECK(longRow == doctest::Approx(span.most));
@@ -5535,6 +5537,20 @@ TEST_SUITE("editor/ui/editor_workspace") {
         const auto [againDialog, againRow] = settled();
         CHECK(againDialog == doctest::Approx(leastDialog));
         CHECK(againRow == doctest::Approx(span.least));
+        close();
+
+        // Of several lines, the widest sets the width wherever it sits: here the eleventh of twelve, past the ten rows
+        // shown before the list scrolls (so it is never drawn), with a short one after it.
+        std::vector<std::string> several(12, "; expected");
+        const std::string widest(70, 'w');
+        several[10] = widest;
+        const f32 widestWidth = kit::log_line_width("Mover.cs(3,1): " + widest, false, uiKit.kit().metrics(), tokens);
+        REQUIRE(widestWidth > span.least);
+        REQUIRE(widestWidth < span.most);
+        force_script_errors(editor, workspace, scope, parked, several);
+        const auto [severalDialog, severalRow] = settled(10);
+        CHECK(severalRow == doctest::Approx(widestWidth));
+        CHECK(severalDialog == doctest::Approx(widestWidth + padding));
         close();
     }
 #else

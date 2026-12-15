@@ -123,11 +123,11 @@ namespace conjure::editor::kit {
     inline constexpr f32 DIALOG_MIN_WIDTH = 360.0f;
 
     /// <summary>
-    /// The widest a dialog's body grows with its content, as a share of the main viewport's work area (the dialog then
-    /// adds its padding): three quarters leaves the dimmed editor showing at both sides, so a wide dialog still reads as
-    /// one over the editor rather than as a window of its own, and at 1280 px it still holds a compiler message and its
-    /// location (about 110 cells of the LOG font at 100 %). Content wider than that is cut (a list's lines end in an
-    /// ellipsis and show whole in a tooltip).
+    /// The widest a dialog grows with its content, padding included, as a share of the main viewport's work area (its
+    /// body is that less DIALOG_PADDING at both sides, dialog_body_span_of): three quarters leaves the dimmed editor
+    /// showing at both sides, so a wide dialog still reads as one over the editor rather than as a window of its own,
+    /// and at 1280 px its body still holds a compiler message and its location (about 110 cells of the LOG font at
+    /// 100 %). Content wider than the body is cut (a list's lines end in an ellipsis and show whole in a tooltip).
     /// </summary>
     inline constexpr f32 DIALOG_MAX_SHARE = 0.75f;
 
@@ -153,8 +153,8 @@ namespace conjure::editor::kit {
     [[nodiscard]] CONJURE_API f32 popup_px(f32 base, const token_set &tokens) noexcept;
 
     /// <summary>
-    /// The widths a dialog's body may take, in pixels: 'least' that of a dialog at its least width, 'most' at most
-    /// DIALOG_MAX_SHARE of the work area, never below 'least'.
+    /// The widths a dialog's body may take, in pixels: 'least' that of a dialog at its least width, 'most' that of a
+    /// dialog DIALOG_MAX_SHARE of the work area wide, never below 'least'.
     /// </summary>
     struct dialog_body_span {
         f32 least = 0.0f;
@@ -164,9 +164,10 @@ namespace conjure::editor::kit {
     };
 
     /// <summary>
-    /// The widths the body of a dialog 'minWidth' wide at least (at 100 %, as dialog_props::minWidth) may take in a work
-    /// area 'workWidth' wide: each less DIALOG_PADDING at both sides, at the tokens' scale. A body sized from its
-    /// content within them (a list from its widest line) sizes the dialog, which grows and narrows with it. Pure.
+    /// The widths the body of a dialog may take in a work area 'workWidth' wide: from that of the dialog at its least
+    /// width 'minWidth' (at 100 %, as dialog_props::minWidth) to that of the dialog at DIALOG_MAX_SHARE of the work
+    /// area, each less DIALOG_PADDING at both sides at the tokens' scale. A body sized from its content within them (a
+    /// list from its widest line) sizes the dialog, which grows and narrows with it. Pure.
     /// </summary>
     [[nodiscard]] CONJURE_API dialog_body_span dialog_body_span_of(
       f32 minWidth,

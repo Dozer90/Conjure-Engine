@@ -26,13 +26,6 @@ namespace conjure::editor::kit {
         // A text is cut when it is wider than its column by more than this (painter::text_in's own tolerance).
         constexpr f32 CUT_TOLERANCE = 1.0f / 16.0f;
 
-        // The ellipsis a message of several lines ends its first line with (U+2026, baked for every role).
-        constexpr std::string_view ELLIPSIS_TEXT = "\xE2\x80\xA6";
-
-        // The most bytes of a message's first line drawn before that ellipsis: more than any column shows, so a longer
-        // first line is cut by its column before the bytes run out.
-        constexpr usize FIRST_LINE_BYTES = 512;
-
         /// <summary>
         /// The longest start of 'text' of at most 'length' bytes that ends on a character boundary.
         /// </summary>
@@ -159,16 +152,9 @@ namespace conjure::editor::kit {
         const rect message = moved(mColumns.message);
         // A log line is one line (the clipper's rows are even): a message of several shows its first, ending in an
         // ellipsis, drawn without recording it, so the record and the tooltip keep the message whole.
-        const usize lineBreak = line.message.find_first_of("\r\n");
-        const bool several = lineBreak != std::string_view::npos;
-        std::array<char, FIRST_LINE_BYTES + ELLIPSIS_TEXT.size()> firstLine = {};
-        std::string_view shown = line.message;
-        if (several) {
-            const usize length = character_start(line.message, std::min(lineBreak, FIRST_LINE_BYTES));
-            std::memcpy(firstLine.data(), line.message.data(), length);
-            std::memcpy(firstLine.data() + length, ELLIPSIS_TEXT.data(), ELLIPSIS_TEXT.size());
-            shown = std::string_view(firstLine.data(), length + ELLIPSIS_TEXT.size());
-        }
+        const bool several = line.message.find_first_of("\r\n") != std::string_view::npos;
+        detail::log_line_buffer firstLine = {};
+        const std::string_view shown = detail::shown_log_message(line.message, firstLine);
         if (paint.draw_list() != nullptr) {
             painter(*paint.draw_list(), kit).text_in(type_role::LOG, message, ink(colours.message), shown);
         }
@@ -253,6 +239,23 @@ namespace conjure::editor::kit {
         if (mProps.follow && mAtBottom) {
             ImGui::SetScrollHereY(1.0f);
             detail::note_follow_scroll(*mFrame->window);
+        }
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // What a LOG row shows
+
+    namespace detail {
+        std::string_view shown_log_message(std::string_view message, log_line_buffer &buffer) noexcept {
+            const usize lineBreak = message.find_first_of("\r\n");
+            if (lineBreak == std::string_view::npos) {
+                return message;
+            }
+            const usize length = character_start(message, std::min(lineBreak, LOG_FIRST_LINE_BYTES));
+            std::memcpy(buffer.data(), message.data(), length);
+            std::memcpy(buffer.data() + length, LOG_ELLIPSIS.data(), LOG_ELLIPSIS.size());
+            return std::string_view(buffer.data(), length + LOG_ELLIPSIS.size());
         }
     }
 }

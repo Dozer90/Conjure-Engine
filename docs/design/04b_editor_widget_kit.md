@@ -1964,8 +1964,8 @@ date below, and since then the approved editor, not the mockup, is the reference
     beyond), at least its opener's width, 12 rows before it scrolls; Enter chooses the focused row also while ImGui's
     keyboard cursor is hidden (ImGui alone activates only with it showing);
   - a dialog's title row is a panel header (`HEADER`, `head`, `HEADING` `strong`, a line2 rule), its padding 12 px and
-    least width 360 px (a body sized from its content grows to at most `DIALOG_MAX_SHARE`, three quarters, of the work
-    area: `dialog_body_span_of`), its buttons right-aligned, the default (`PRIMARY`) first and Cancel last (the
+    least width 360 px (a dialog sized from its content grows to at most `DIALOG_MAX_SHARE`, three quarters, of the
+    work area, padding included: `dialog_body_span_of`), its buttons right-aligned, the default (`PRIMARY`) first and Cancel last (the
     Windows order);
     it opens centred and cannot be moved (no named use case); Enter and Escape are its own only while it holds the
     keyboard itself and nothing was open above it as the frame began; its title row is ImGui's title bar, in which

@@ -20,6 +20,7 @@ kind: header
 | [`ui::editor_workspace::panel_instance`](editor-workspace/ui-editor-workspace-panel-instance.md) |  |
 | [`ui::editor_workspace::pending_action`](editor-workspace/ui-editor-workspace-pending-action.md) |  |
 | [`ui::editor_workspace::script_diagnostic`](editor-workspace/ui-editor-workspace-script-diagnostic.md) | One diagnostic of the build Compile scripts ran and that failed (<code>script.compile</code>&#x27;s <code>COMPILE_FAILED</code>), as the Script errors dialog lists it. |
+| [`ui::editor_workspace::script_errors_width`](editor-workspace/ui-editor-workspace-script-errors-width.md) | The width of the Script errors list&#x27;s widest line (<code>kit::log_line_width</code>), measured once per set of diagnostics and again only when the <code>LOG</code> font&#x27;s advance or the UI scale it was measured at changes. |
 | [`ui::menu_request`](editor-workspace/ui-menu-request.md) | A command the menu bar fires with a fixed argument set. |
 
 ## Classes

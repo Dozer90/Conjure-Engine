@@ -254,7 +254,7 @@ CONJURE_ENUM_FLAGS(tree_drop_flags)
 
 <div class="function-declaration" id="function-kit-log-line-width-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../../../engine/core/types.html#symbol-f32">f32</a> log_line_width( std::string_view message, <span class="k">bool</span> showTime, <span class="k">const</span> <a href="paint/kit-text-metrics.html">text_metrics</a> &amp;metrics, <span class="k">const</span> <a href="tokens/kit-token-set.html">token_set</a> &amp;tokens );</code></pre></div>
 
-<p>The width of a <code>LOG</code> row that shows <code>message</code> whole: the columns <code>arrange_log_line</code> places before the message, the message as <code><a href="views/kit-list-view.html">list_view</a></code> draws it (its first line, then the ellipsis, for a message of several lines) and the padding after it, in whole pixels. A list as wide as its widest line cuts none of them. Pure.</p>
+<p>The width of a <code>LOG</code> row that shows <code>message</code> whole: the columns <code>arrange_log_line</code> places before the message, the message as <code><a href="views/kit-list-view.html">list_view</a></code> draws it (for a message of several lines its first line, at most 512 bytes of it, then the ellipsis) and the padding after it, in whole pixels. A list as wide as its widest line cuts none of them. Pure.</p>
 
 #### `kit::log_time_width` {#function-kit-log-time-width}
 
