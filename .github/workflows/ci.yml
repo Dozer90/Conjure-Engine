@@ -3,19 +3,26 @@
 # noisy checks (TSan, GPU golden images, benchmarks, the Distribution export) run in nightly.yml; the widget kit's
 # CPU goldens run here, on the Windows legs.
 #
-# The jobs run on the owner's two self-hosted runners, which share one 24-core PC: GitHub-hosted runners are not
-# available to this account. build-test and style-and-headers run on the Windows runner (labels self-hosted,
-# Windows, X64), where no step uses bash: on that runner it is the WSL launcher. build-test-linux runs on the Linux
-# runner (labels self-hosted, Linux, X64: Ubuntu 26.04 in WSL with 15 GB of memory), where every step uses bash. Its
-# user has no sudo, so no step installs a package: the compilers, CMake, Ninja, git-lfs and the libraries the old
-# apt step installed are on the machine. Its builds and tests run 12 jobs wide (CMAKE_BUILD_PARALLEL_LEVEL,
-# ctest -j 12), which fits that memory. The two build-test jobs run the same steps in the same order, each written
-# for its shell, except Set up MSVC and the Development leg's Export smoke, which only build-test has (the Linux job
-# has no Development leg), and the sanitizer options the Linux test steps set: a step changed in one is changed in
+# Where the jobs run: a push to main, a pull request from a branch of this repository and a manual run use the
+# self-hosted runners (labels self-hosted, Windows, X64 and self-hosted, Linux, X64); a pull request from a fork,
+# and a manual run with runners: github-hosted, run the same jobs on GitHub-hosted runners: windows-2025 (Visual
+# Studio 2026) and ubuntu-26.04, the systems of the self-hosted runners, named so that no image migration moves them.
+# Every job's runs-on holds the same rule, an allowlist: the self-hosted labels for a push, for a manual run that does
+# not ask for GitHub-hosted runners and for a pull request whose head repository is this one, a GitHub-hosted image
+# for every other event. A change to the rule is made in every job.
+#
+# build-test and style-and-headers run on Windows, where no step uses bash (on the self-hosted Windows runner bash is
+# not Git's). build-test-linux runs on Linux, where every step uses bash. The self-hosted Linux runner's user has no
+# sudo, so no step installs a package there: the compilers, CMake, Ninja, git-lfs and the libraries are on the
+# machine; on GitHub's image one step installs the libraries. Its builds and tests run 12 jobs wide on the self-hosted
+# runner (CMAKE_BUILD_PARALLEL_LEVEL, ctest -j), which fits that runner's memory, and 4 on GitHub's, which has 4
+# cores. The two build-test jobs run the same steps in the same order, each written for its shell, except Set up MSVC
+# and the Development leg's Export smoke, which only build-test has (the Linux job has no Development leg), the
+# sanitizer options the Linux test steps set and the Linux job's package step: a step changed in one is changed in
 # the other. The macOS leg (macos-debug) was removed until a macOS runner exists; it is restored from git history
 # (commit 2189d97 removed it) with runs-on set to that runner's labels. A job reuses no build state from an earlier
-# one: checkout cleans the workspace. Each runner runs its jobs one after another, each from a clean checkout, hence
-# the 120-minute timeouts.
+# one: checkout cleans the workspace. Each self-hosted runner runs its jobs one after another, each from a clean
+# checkout, hence the 120-minute timeouts.
 
 name: CI
 
@@ -23,6 +30,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A manual run picks its runners: github-hosted runs the jobs a pull request from a fork gets.
+  workflow_dispatch:
+    inputs:
+      runners:
+        description: "self-hosted, or github-hosted (the runners of pull requests from forks)"
+        type: choice
+        options: [self-hosted, github-hosted]
+        default: self-hosted
 
 # Nothing here writes to the repository: checkout, the caches and the artefact uploads need read access only.
 permissions:
@@ -51,7 +66,7 @@ env:
 jobs:
   build-test:
     name: ${{ matrix.name }}
-    runs-on: [self-hosted, Windows, X64]
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -94,8 +109,9 @@ jobs:
         with:
           path: build/${{ matrix.preset }}/_deps
           # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
-          # repository name: a renamed repository must not restore another path's sub-builds.
-          key: deps-${{ matrix.name }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
+          # repository name and differs between self-hosted and GitHub-hosted runners: a renamed repository or the
+          # other kind of runner must not restore another path's sub-builds.
+          key: deps-${{ matrix.name }}-${{ runner.environment }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
 
       - name: Cache downloaded test assets
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -205,14 +221,11 @@ jobs:
   # The Linux twin of build-test (the header comment says what differs and why).
   build-test-linux:
     name: ${{ matrix.name }}
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Linux", "X64"]') || 'ubuntu-26.04' }}
     timeout-minutes: 120
     defaults:
       run:
         shell: bash
-    env:
-      # cmake --build reads it only when no --parallel is given, so the Build step passes none.
-      CMAKE_BUILD_PARALLEL_LEVEL: 12
     strategy:
       fail-fast: false
       matrix:
@@ -247,13 +260,28 @@ jobs:
         with:
           python-version: "3.12"
 
+      # GitHub's image lacks libraries the self-hosted runner has, and its user may use sudo. mesa-vulkan-drivers is
+      # lavapipe, the software Vulkan driver.
+      - name: Install packages
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build xorg-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev \
+            libasound2-dev libpulse-dev libvulkan-dev mesa-vulkan-drivers
+
+      # cmake --build reads CMAKE_BUILD_PARALLEL_LEVEL only when no --parallel is given, so the Build step passes
+      # none; the test steps pass it to ctest -j.
+      - name: Job count
+        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=${{ runner.environment == 'github-hosted' && 4 || 12 }}" >> "$GITHUB_ENV"
+
       - name: Cache dependency sources
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: build/${{ matrix.preset }}/_deps
           # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
-          # repository name: a renamed repository must not restore another path's sub-builds.
-          key: deps-${{ matrix.name }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
+          # repository name and differs between self-hosted and GitHub-hosted runners: a renamed repository or the
+          # other kind of runner must not restore another path's sub-builds.
+          key: deps-${{ matrix.name }}-${{ runner.environment }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
 
       - name: Cache downloaded test assets
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -291,12 +319,12 @@ jobs:
         if: matrix.preset == 'linux-clang-sanitize'
         run: echo "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json" >> "$GITHUB_ENV"
 
-      # -j 12 on the command line replaces the preset's 4 jobs.
+      # -j on the command line replaces the preset's 4 jobs.
       - name: Test
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-        run: ctest --preset ${{ matrix.preset }} -j 12 --output-junit junit.xml
+        run: ctest --preset ${{ matrix.preset }} -j "$CMAKE_BUILD_PARALLEL_LEVEL" --output-junit junit.xml
 
       # --no-tests=error: a label run that matches nothing is a broken registration, not a pass. The report of this
       # run goes through the skip check as well, so a [process] or [downloaded] case that exits 77 is examined.
@@ -305,7 +333,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
         run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 12 -L "downloaded|process"
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j "$CMAKE_BUILD_PARALLEL_LEVEL" -L "downloaded|process"
           --no-tests=error --output-junit junit_labels.xml
 
       - name: Check skips
@@ -327,7 +355,7 @@ jobs:
 
   style-and-headers:
     name: style-and-headers
-    runs-on: [self-hosted, Windows, X64]
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.runners != 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "Windows", "X64"]') || 'windows-2025' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -404,8 +432,9 @@ jobs:
         with:
           path: build/windows-msvc-debug/_deps
           # The FetchContent sub-builds under _deps record the absolute workspace path, which holds the
-          # repository name: a renamed repository must not restore another path's sub-builds.
-          key: deps-style-and-headers-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
+          # repository name and differs between self-hosted and GitHub-hosted runners: a renamed repository or the
+          # other kind of runner must not restore another path's sub-builds.
+          key: deps-style-and-headers-${{ runner.environment }}-${{ github.repository }}-${{ hashFiles('third_party/CMakeLists.txt', 'third_party/*.cmake') }}
 
       - name: Header check
         shell: cmd

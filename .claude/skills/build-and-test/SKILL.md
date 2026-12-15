@@ -137,15 +137,17 @@ only when no one else is building.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request. Its jobs run on the owner's two
-self-hosted runners, which share one PC:
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request. A push, a pull request from a branch
+of this repository and a manual run use the self-hosted runners below; a pull request from a fork, and a manual run
+asking for GitHub-hosted runners, run the same jobs on GitHub-hosted Windows Server 2025 and Ubuntu 26.04 runners
+(each job's runs-on holds that rule):
 
 - the Windows runner (`self-hosted, Windows, X64`): the legs `windows-msvc-debug` and `windows-msvc-dev` (the
   Development leg also runs the export smoke: a copy of `samples/feature_test` with the downloaded assets its
   `samples/feature_test/downloaded_assets.json` lists staged into it, exported by `conjure_editor --headless
   --trust-project --export` and booted by `conjure_runtime --headless --scripting --frames 120`, so the exported
   `Game.dll` runs on the CLR; the step fails on either exit code) and the `style-and-headers` job;
-- the Linux runner (`self-hosted, Linux, X64`, Ubuntu in WSL): the legs `linux-gcc-debug` and `linux-clang-sanitize`
+- the Linux runner (`self-hosted, Linux, X64`, Ubuntu 26.04): the legs `linux-gcc-debug` and `linux-clang-sanitize`
   (Clang Debug with ASan + UBSan, sanitizer failures fatal; scripting is off through the leg's
   `-DCONJURE_WITH_SCRIPTING=OFF` configure argument, not through the preset);
 - no macOS leg until a macOS runner exists.
