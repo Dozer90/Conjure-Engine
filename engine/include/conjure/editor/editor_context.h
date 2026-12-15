@@ -733,7 +733,7 @@ namespace conjure::editor {
             /// The Conjure.Bootstrap project of the engine source this editor was built from, which project.export
             /// publishes while the file exists and prebuilt_managed_directory() holds no prebuilt SDK manifest (an
             /// editor run from its build tree); empty for an editor built without scripting, and for one built to be
-            /// installed (CONJURE_TRIM_BUILD_PATHS keeps no path of the machine that built it, ticket #101). An
+            /// installed (CONJURE_TRIM_BUILD_PATHS keeps no path of the machine that built it). An
             /// installed editor exports with prebuilt_managed_directory(), which wins even where the path is known and
             /// still exists (owner decision OWN-INSTALL).
             /// </summary>

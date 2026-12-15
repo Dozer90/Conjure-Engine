@@ -847,6 +847,37 @@ namespace {
     }
 
     /// <summary>
+    /// What the exported game does at start-up when the exported project.json names a game assembly that is not there,
+    /// the end of step 6's warning. The scripting subsystem loads no assembly while scripting is off (the project's
+    /// scripting.enabled false, --no-scripting, or a headless run without --scripting). With scripting on, including a
+    /// run with --scripting of a project that turns it off, a missing assembly stops the start with
+    /// SCRIPT_ASSEMBLY_LOAD_FAILED while scripting.required is true (its default), and only warns and runs without
+    /// scripts while it is false.
+    /// </summary>
+    [[nodiscard]] std::string_view missing_game_assembly_outcome(const scripting_settings &scripting) {
+        if (!scripting.enabled) {
+            if (scripting.required) {
+                return "the project turns scripting off (scripting.enabled is false), so the exported game starts "
+                       "without its scripts, and a run with --scripting stops at start-up with "
+                       "SCRIPT_ASSEMBLY_LOAD_FAILED while scripting.required is true (its default); before scripting "
+                       "is turned on, scripting.assembly in project.json must name the assembly the game's scripts "
+                       "project builds";
+            }
+            return "the project turns scripting off (scripting.enabled is false), so the exported game starts without "
+                   "its scripts, and as scripting.required is false a run with --scripting starts without them too; "
+                   "before scripting is turned on, scripting.assembly in project.json must name the assembly the "
+                   "game's scripts project builds";
+        }
+        if (scripting.required) {
+            return "while scripting.required is true (its default), every run of the exported game with scripting on "
+                   "stops at start-up with SCRIPT_ASSEMBLY_LOAD_FAILED until scripting.assembly in project.json names "
+                   "the assembly the game's scripts project builds";
+        }
+        return "as scripting.required is false, the exported game starts without its scripts until scripting.assembly "
+               "in project.json names the assembly the game's scripts project builds";
+    }
+
+    /// <summary>
     /// The runtime components the exported game may load (docs/CONVENTIONS.md section 9, doc 19 D64), which step 6
     /// writes into project.json as "runtime_components": each native module binary step 4 shipped ('moduleBinaries',
     /// relative to 'output') with its file_identity(); the C# runtime when step 3 published managed code, as the
@@ -1431,10 +1462,9 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
                 shipped.description().scripting.gameAssembly = assembly;
                 if (!published) {
                     report.warnings.push_back(std::format(
-                      "the exported project.json names the game assembly '{}', which step 3 did not publish; the "
-                      "exported game runs without its scripts until scripting.assembly in project.json names the "
-                      "assembly the game's scripts project builds",
-                      display_utf8(assembly)
+                      "the exported project.json names the game assembly '{}', which step 3 did not publish; {}",
+                      display_utf8(assembly),
+                      missing_game_assembly_outcome(shipped.description().scripting)
                     ));
                 }
             } else if (published) {

@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-// The runtime-loading gate (docs/CONVENTIONS.md section 9, #222). A Distribution build loads code at run time only
+// The runtime-loading gate (docs/CONVENTIONS.md section 9). A Distribution build loads code at run time only
 // from the allowlist of runtime-loaded components in tools/portability/runtime_components.json, which
 // CONVENTIONS.md section 9 links, and each listed component only
 //

@@ -329,8 +329,13 @@ renderer runs, its `render_frame` verdict is replaced for the next `frames` fram
   without those values, so the old binary's code destroys them while it is mapped, and decode again from their
   blobs at the next asset update, after the rebuilt binary attached (before-U0 review W1 S3). At shutdown
   `modules_subsystem` passes `component_release_reason::SHUTDOWN` instead, so the values still die with their binary
-  but nothing decodes again or warns. Archives outside the asset manager (the editor's undo history) are not reached,
-  and a load job between its registry read scope and its completion escapes the drain (LATER items).
+  and nothing warns; a load waiting for finalise is requeued as for a module change, but no asset update or blocking
+  load runs before the assets subsystem shuts the manager down, which drops the queue, so nothing decodes again.
+  Archives outside the asset manager (a `scene_snapshot`, such as the editor's play snapshot, which its play-mode
+  persist reads too) are not reached; the editor stops Play, restoring and dropping that snapshot, before every module
+  unload or reload and before it shuts the engine down, so only a snapshot other code keeps across a detach is exposed
+  (the undo history holds JSON inverses, no archive). And a load job between its registry read scope and its completion
+  escapes the drain (LATER items).
 - Extraction is serial on the main thread (R8 v1: job-parallel preparation lives inside the renderer).
 - `frame_memory` warns about overflow once per `OVERFLOW_WARNING_INTERVAL` (60) resets rather than once per
   wall-clock second, so the rule holds under a manual clock.

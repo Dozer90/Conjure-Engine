@@ -180,7 +180,7 @@ namespace conjure::core::vfs {
             /// <summary>
             /// Moves a file or directory. An existing file at 'to' is replaced (even while a
             /// reader holds it open); a backend may refuse a read-only file there (IO_FAILURE), as
-            /// native_file_system does (#214). An existing directory there is ALREADY_EXISTS. The
+            /// native_file_system does. An existing directory there is ALREADY_EXISTS. The
             /// parent of 'to' must exist (NOT_FOUND). Renaming an entry onto itself succeeds and
             /// changes nothing; renaming it onto another spelling of itself on a case-insensitive
             /// volume changes the case. 'to' is a name this call creates, so it must be portable

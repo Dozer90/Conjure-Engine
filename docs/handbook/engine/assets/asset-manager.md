@@ -65,7 +65,7 @@ enum class component_release_reason : u8 {
 };
 ```
 
-Why <code>asset_manager::release_component_values</code> is called. <code>MODULE_CHANGE</code>: a module is reloading or unloading while the engine runs on, so each <code>LOADED</code> asset that held values decodes again and logs one <code>WARN</code>. <code>SHUTDOWN</code>: the engine is closing, so the values are destroyed and nothing decodes again or warns.
+Why <code>asset_manager::release_component_values</code> is called. <code>MODULE_CHANGE</code>: a module is reloading or unloading while the engine runs on, so each <code>LOADED</code> asset that held values decodes again and logs one <code>WARN</code>. <code>SHUTDOWN</code>: the engine is closing, so the values are destroyed, a <code>LOADED</code> asset keeps its payload without them and nothing warns. A load waiting for finalise goes back to its queue under either reason; the engine runs no <code>update()</code> or <code>load_blocking()</code> between a <code>SHUTDOWN</code> release and <code>shutdown()</code>, which drops the queue, so nothing decodes again.
 
 ## Type Aliases
 

@@ -225,10 +225,11 @@ public readonly partial struct Entity : IEquatable<Entity>
     /// dead entity and InvalidOperationException when the entity already has it (or, with it absent, when the
     /// world refuses the structural change). Inside a ComponentQuery scope the add is deferred to the scope end
     /// and cannot fail at the call, also on an entity Create reserved in that scope, which is then created with
-    /// the component: at the flush the add overwrites a component the entity holds by then, as SetComponent would
-    /// (a second add of T in the scope included), and one the flush cannot apply (the entity died meanwhile) is
-    /// skipped with a DEBUG count; after a Destroy recorded in the scope the add is dropped with the entity, without
-    /// a count.
+    /// the component: at the flush the add writes its whole value over a component the entity holds by then (a
+    /// second add of T in the scope included), the fields the engine keeps for itself (AudioSourceData's
+    /// PlaybackRequest, IsPlaying and Handle) too, where SetComponent keeps their live values; one the flush cannot
+    /// apply (the entity died meanwhile) is skipped with a DEBUG count; after a Destroy recorded in the scope the add
+    /// is dropped with the entity, without a count.
     /// </summary>
     public unsafe void AddComponent<T>(in T value) where T : unmanaged
     {

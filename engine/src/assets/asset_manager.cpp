@@ -761,6 +761,9 @@ struct asset_manager::state {
             }
             const asset_state current = slot.state.load(std::memory_order_acquire);
             bool held = false;
+            // Under either reason: the slot stays a consistent queued load. After a SHUTDOWN release the engine
+            // runs no update() or load_blocking() before shutdown(), which drops the queue entry, so nothing decodes
+            // again.
             if (data.cpuOutput != nullptr &&
                 loader->release_component_values(data.cpuOutput, asset_payload_stage::INTERMEDIATE, componentIds)) {
                 restart_stage(slot, data);

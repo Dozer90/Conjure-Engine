@@ -1407,6 +1407,41 @@ TEST_SUITE("assets/asset_manager_load") {
         manager->shutdown();
     }
 
+    TEST_CASE("asset_manager - a first load that release_component_values restarts at shutdown is discarded by "
+              "shutdown() without decoding again (before-U0 W1 S3)") {
+        // The engine's order: modules_subsystem releases with SHUTDOWN and nothing updates the manager or loads
+        // blocking before the assets subsystem shuts it down. The restarted stage only waits in a queue, so
+        // shutdown() drops it.
+        conjure::testing::log_capture logs = {};
+        load_fixture fixture = {};
+        std::unique_ptr<asset_manager> manager = make_holding_manager(fixture);
+        reset_holding_counters();
+        asset_handle first = manager->load(test_id(1), asset_load_priority::HIGH);
+        asset_handle second = manager->load(test_id(2), asset_load_priority::LOW);
+        manager->update();
+        REQUIRE(first.state() == asset_state::LOADED);
+        REQUIRE(second.state() == asset_state::FINALISING);
+        const u32 loadsBefore = sHoldingLoads;
+        const u32 finalisesBefore = sHoldingFinalises;
+
+        const std::array<u16, 1> held = {HELD_COMPONENT};
+        CHECK(manager->release_component_values(held, component_release_reason::SHUTDOWN) == 2);
+        CHECK(sHeldValuesDestroyed == 2);
+        CHECK(second.state() == asset_state::QUEUED);
+        CHECK(first.state() == asset_state::LOADED);
+
+        manager->shutdown();
+        CHECK(second.state() == asset_state::UNLOADED);
+        CHECK(sHoldingLoads == loadsBefore);
+        CHECK(sHoldingFinalises == finalisesBefore);
+        CHECK(sHeldValuesDestroyed == 2);
+        CHECK(manager->stats().jobsInFlight == 0);
+        CHECK(manager->stats().pending == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        first.reset();
+        second.reset();
+    }
+
     TEST_CASE("asset_manager - release_component_values restarts a reload waiting for finalise and reaches retired "
               "and fallback payloads (before-U0 W1 S3)") {
         conjure::testing::log_capture logs = {};

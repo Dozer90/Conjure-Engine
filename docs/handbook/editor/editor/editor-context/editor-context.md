@@ -127,7 +127,7 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-bootstrap-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::filesystem::path &amp;bootstrap_project() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The <code>Conjure.Bootstrap</code> project of the engine source this editor was built from, which <code>project.export</code> publishes while the file exists and <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code> holds no prebuilt SDK manifest (an editor run from its build tree); empty for an editor built without scripting, and for one built to be installed (<code>CONJURE_TRIM_BUILD_PATHS</code> keeps no path of the machine that built it, ticket #101). An installed editor exports with <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code>, which wins even where the path is known and still exists.</p>
+<p>The <code>Conjure.Bootstrap</code> project of the engine source this editor was built from, which <code>project.export</code> publishes while the file exists and <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code> holds no prebuilt SDK manifest (an editor run from its build tree); empty for an editor built without scripting, and for one built to be installed (<code>CONJURE_TRIM_BUILD_PATHS</code> keeps no path of the machine that built it). An installed editor exports with <code><a href="#function-prebuilt-managed-directory-1">prebuilt_managed_directory</a>()</code>, which wins even where the path is known and still exists.</p>
 
 #### `bump_revision` {#function-bump-revision}
 

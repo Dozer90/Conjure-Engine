@@ -98,8 +98,9 @@ namespace conjure::engine {
             }
 
             /// <summary>
-            /// Frames in which the spiral-of-death guard dropped fixed time, since construction (one per frame,
-            /// however much time that frame dropped).
+            /// Frames that dropped fixed time (frame_sample::droppedFixedTime) since construction: the spiral-of-death
+            /// guard fired, or a forced Step above a time scale of one stopped at MAX_SCALED_FIXED_STEPS. One per
+            /// frame, however much time that frame dropped.
             /// </summary>
             [[nodiscard]] u64 total_frames_with_dropped_time() const noexcept {
                 return mTotalFramesWithDroppedTime;

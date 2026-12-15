@@ -114,7 +114,7 @@ namespace conjure::core::vfs {
     /// new file again; should that removal fail as well, it stays beside 'path'.
     ///
     /// Replacing is not writing through. A read-only file is not replaced on any platform (IO_FAILURE naming the
-    /// file "read-only", the file and the folder left as they were; #214): on POSIX a regular file whose mode has
+    /// file "read-only", the file and the folder left as they were): on POSIX a regular file whose mode has
     /// no write bit for anyone, whoever the process runs as (root included), on Windows a file with the read-only
     /// attribute. POSIX: the file at 'path' afterwards is a new one with mode 0666 less the umask; the old file's
     /// custom mode, access control lists, extended attributes and hard links are not kept; a symbolic link to a

@@ -60,10 +60,12 @@
 // values, destroyed by the binary's own code while it is still mapped, and decode again once the module is back
 // (a FULL reload) or keep the data unresolved (an unload). Worlds are stripped as before. Two gaps remain (LATER
 // items). Archives held outside the asset manager are not reached by the hook: their values are copied or destroyed
-// by the next binary's code and can call unmapped code. The editor's undo history is the live case (Play is stopped,
-// and its snapshot restored, before a module request). And a load job that has left its loader's registry read
-// scope but not yet queued its completion escapes the asset manager's drain, so its decoded output can still hold
-// the closing binary's values when it lands.
+// by the next binary's code and can call unmapped code. Those are scene_snapshots (scene::capture), such as the
+// editor's play snapshot, which its play-mode persist reads too; the editor stops Play, restoring and dropping that
+// snapshot, before every module unload or reload and before it shuts the engine down, so only a snapshot other code
+// keeps across a detach is exposed (the editor's undo history holds JSON inverses, no archive). And a load job that has
+// left its loader's registry read scope but not yet queued its completion escapes the asset manager's drain, so its
+// decoded output can still hold the closing binary's values when it lands.
 
 namespace conjure::engine {
 

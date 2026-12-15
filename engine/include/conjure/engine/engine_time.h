@@ -52,9 +52,11 @@ namespace conjure::engine {
     /// already decided how many fixed steps a frame runs. Over a run of ordinary frames, or of forced frames,
     /// fixedTime trails time by less than one fixed step at any scale, except that fixedTime falls further behind
     /// when: a PAUSED frame runs no step but still advances time; the spiral-of-death guard drops the leftover
-    /// (droppedFixedTime); or play switches between ordinary and forced frames, which drops one leftover fraction
-    /// each time (a forced frame resets the fixed clock's accumulator, and an ordinary frame drops the forced
-    /// frames' carried fraction).
+    /// (droppedFixedTime); a forced frame above a time scale of one whose scaled step count exceeds the larger of
+    /// its request and MAX_SCALED_FIXED_STEPS stops there and drops the rest and the carried fraction
+    /// (droppedFixedTime, application::step_fixed); or play switches between ordinary and forced frames, which drops
+    /// one leftover fraction each time (a forced frame resets the fixed clock's accumulator, and an ordinary frame
+    /// drops the forced frames' carried fraction).
     /// </summary>
     CONJURE_API void advance_fixed_step(engine_time &time) noexcept;
 

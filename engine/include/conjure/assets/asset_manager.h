@@ -79,7 +79,10 @@ namespace conjure::assets {
     /// <summary>
     /// Why asset_manager::release_component_values is called. MODULE_CHANGE: a module is reloading or unloading
     /// while the engine runs on, so each LOADED asset that held values decodes again and logs one WARN.
-    /// SHUTDOWN: the engine is closing, so the values are destroyed and nothing decodes again or warns.
+    /// SHUTDOWN: the engine is closing, so the values are destroyed, a LOADED asset keeps its payload without them
+    /// and nothing warns. A load waiting for finalise goes back to its queue under either reason; the engine runs
+    /// no update() or load_blocking() between a SHUTDOWN release and shutdown(), which drops the queue, so nothing
+    /// decodes again.
     /// </summary>
     enum class component_release_reason : u8 {
         MODULE_CHANGE = 0,
@@ -310,15 +313,18 @@ namespace conjure::assets {
             /// 'componentIds' names (ecs::component_id values, passed to the loaders unread). Drains the finished
             /// load jobs first, then asks each type's loader (asset_loader::release_component_values) to destroy
             /// those values, with the binary still mapped, in every published, retired and fallback payload and in
-            /// every load_cpu output waiting for finalise. A load waiting for finalise that held some is decoded
-            /// again. For MODULE_CHANGE, a LOADED asset that held some is reloaded, so it decodes again once the
-            /// module is back (or keeps the data unresolved when it is not), and logs one WARN; until that reload
-            /// publishes, the published payload lacks those components. A RELOADING asset whose job has not run
-            /// decodes again anyway. For SHUTDOWN, a LOADED asset keeps the payload without them, and one DEBUG
-            /// line counts the assets. A pointer to a payload stays valid; a pointer into the archive it held
-            /// does not. Returns the assets that held such values; 0 after shutdown(). Known gap: a job that has
-            /// left its loader (and the registry read scope) but has not yet queued its completion is out of reach
-            /// of the drain, so its output can still hold the closing binary's values when it lands.
+            /// every load_cpu output waiting for finalise. A load waiting for finalise that held some goes back to its
+            /// queue to decode again, for either reason (a first load to QUEUED; a reload stays RELOADING); after a
+            /// SHUTDOWN release the engine calls shutdown() before any update() or load_blocking(), and shutdown()
+            /// drops that queue entry with every other in-flight load. For MODULE_CHANGE, a LOADED asset that held some
+            /// is reloaded, so it decodes again once the module is back (or keeps the data unresolved when it is not),
+            /// and logs one WARN; until that reload publishes, the published payload lacks those components. A
+            /// RELOADING asset whose job has not run decodes again anyway. For SHUTDOWN, a LOADED asset keeps the
+            /// payload without them, and one DEBUG line counts the assets. A pointer to a payload stays valid; a
+            /// pointer into the archive it held does not. Returns the assets that held such values; 0 after shutdown().
+            /// Known gap: a job that has left its loader (and the registry read scope) but has not yet queued its
+            /// completion is out of reach of the drain, so its output can still hold the closing binary's values when
+            /// it lands.
             /// </summary>
             u32 release_component_values(std::span<const u16> componentIds, component_release_reason reason);
 

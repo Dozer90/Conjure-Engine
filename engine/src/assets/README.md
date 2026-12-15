@@ -77,11 +77,13 @@ payloads of the type it removes at once, because their deleter is the registerin
 asset of the type, and otherwise runs the manager's `onUnregistering` hook before the description goes. A first
 load queued before any source knew its id has no type until its blob header names one; while its job runs, the
 sources are asked again, and a job whose type no source can tell counts as a use of every type (its loader may be the
-one going). `release_component_values` serves a module's unload (before-U0 W1 S3): with the finished jobs drained,
-each loader's `release_component_values` drops the named component values from published, retired and fallback
-payloads and from outputs waiting for finalise; an output that held some decodes again, and for `MODULE_CHANGE` a
-LOADED asset that held some reloads (one WARN), while for `SHUTDOWN` it keeps the stripped payload (one DEBUG line in
-all). A pointer to a payload stays valid across it; a pointer into the archive the payload held does not. Known gap (a
+one going). `release_component_values` serves a module's unload (before-U0 W1 S3): with the finished jobs drained, each
+loader's `release_component_values` drops the named component values from published, retired and fallback payloads and
+from outputs waiting for finalise; an output that held some is destroyed and its load goes back to the queue to decode
+again, for either reason, and for `MODULE_CHANGE` a LOADED asset that held some reloads (one WARN), while for `SHUTDOWN`
+it keeps the stripped payload (one DEBUG line in all). The engine runs no `update` or `load_blocking` between a
+`SHUTDOWN` release and `shutdown`, which drops the queue with every other in-flight load, so at shutdown nothing decodes
+again. A pointer to a payload stays valid across it; a pointer into the archive the payload held does not. Known gap (a
 LATER item): a job that has left its loader's registry read scope but not yet queued its completion escapes the drain,
 so its output can still hold the closing binary's values when it lands.
 

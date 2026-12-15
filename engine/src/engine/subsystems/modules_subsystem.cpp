@@ -317,7 +317,9 @@ void modules_subsystem::shutdown(engine_context &context) {
                 );
             }
         }
-        // The engine is closing: the payloads still drop the closing binaries' values, but nothing decodes again.
+        // The engine is closing: the payloads still drop the closing binaries' values, but nothing decodes again (a
+        // stage the release restarts only waits in the asset queue: no asset update or blocking load runs before the
+        // assets subsystem's shutdown drops it).
         if (mServices->ecsConsumer != nullptr) {
             mServices->ecsConsumer->set_archive_release_hook(
               modules_subsystem_release_hook(mServices, assets::component_release_reason::SHUTDOWN)

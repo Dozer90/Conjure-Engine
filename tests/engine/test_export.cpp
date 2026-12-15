@@ -2614,9 +2614,35 @@ TEST_SUITE("engine/export") {
             scripting = R"("scripting": {"enabled": true, "assembly": "managed/Game.dll"})";
         }
         SUBCASE("the project names no assembly, and its scripts project builds Game.dll") {}
+        // The warning for a named assembly step 3 did not publish says what the exported game does at start-up, which
+        // follows the project's scripting.enabled and scripting.required.
+        std::string_view outcome = {};
         SUBCASE("the assembly the project names was not built") {
             scripting = R"("scripting": {"enabled": true, "assembly": "scripts/bin/Release/Game.dll"})";
             built = false;
+            outcome = "stops at start-up with SCRIPT_ASSEMBLY_LOAD_FAILED";
+        }
+        SUBCASE("the assembly the project names was not built, and the project does not require scripts") {
+            scripting =
+              R"("scripting": {"enabled": true, "required": false, "assembly": "scripts/bin/Release/Game.dll"})";
+            built = false;
+            outcome = "as scripting.required is false, the exported game starts without its scripts";
+        }
+        SUBCASE("the assembly the project names was not built, and the project turns scripting off") {
+            scripting = R"("scripting": {"enabled": false, "assembly": "scripts/bin/Release/Game.dll"})";
+            built = false;
+            outcome = "the project turns scripting off (scripting.enabled is false), so the exported game starts "
+                      "without its scripts, and a run with --scripting stops at start-up with "
+                      "SCRIPT_ASSEMBLY_LOAD_FAILED";
+        }
+        SUBCASE("the assembly the project names was not built, and the project turns scripting off and does not "
+                "require scripts") {
+            scripting =
+              R"("scripting": {"enabled": false, "required": false, "assembly": "scripts/bin/Release/Game.dll"})";
+            built = false;
+            outcome = "the project turns scripting off (scripting.enabled is false), so the exported game starts "
+                      "without its scripts, and as scripting.required is false a run with --scripting starts without "
+                      "them too";
         }
         SUBCASE("the project names no assembly and its scripts project built another one") {
             built = false;
@@ -2649,6 +2675,10 @@ TEST_SUITE("engine/export") {
         CHECK(std::filesystem::is_regular_file(outputDir / "managed" / "Game.dll") == built);
         CHECK(count_warnings(ran.value(), "did not publish") == (built ? 0u : 1u));
         CHECK(count_warnings(ran.value(), "names no scripting.assembly") == (expected.empty() ? 1u : 0u));
+        if (!outcome.empty()) {
+            CHECK(count_warnings(ran.value(), outcome) == 1);
+        }
+        CHECK(count_warnings(ran.value(), "runs without its scripts") == (expected.empty() ? 1u : 0u));
     }
 
     TEST_CASE("export_pipeline - without managed code the exported project.json keeps the project's "

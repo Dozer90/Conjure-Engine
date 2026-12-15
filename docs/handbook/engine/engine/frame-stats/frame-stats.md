@@ -115,7 +115,7 @@ class CONJURE_API frame_stats
 
 <div class="function-declaration" id="function-total-frames-with-dropped-time-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u64">u64</a> total_frames_with_dropped_time() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Frames in which the spiral-of-death guard dropped fixed time, since construction (one per frame, however much time that frame dropped).</p>
+<p>Frames that dropped fixed time (<code>frame_sample::droppedFixedTime</code>) since construction: the spiral-of-death guard fired, or a forced Step above a time scale of one stopped at <code>MAX_SCALED_FIXED_STEPS</code>. One per frame, however much time that frame dropped.</p>
 
 ## Operator Overloads
 
