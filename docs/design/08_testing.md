@@ -130,7 +130,12 @@ allocatedBytes }` (cumulative; `core::memory::memory_snapshot`). Counters come f
 `tracked_global_new.cpp`, by engine allocators' block acquisition,
 and by the Jolt hooks the physics module installs (`JPH::Allocate`, `JPH::Reallocate`, `JPH::Free`,
 `JPH::AlignedAllocate`, `JPH::AlignedFree`). Live bytes are not tracked (sized `operator delete` is
-not guaranteed); counts are what the gates need.
+not guaranteed); counts are what the gates need. The counts are the build's own allocations: on Linux,
+where symbol interposition sends every shared library's `operator new` to the test executable's, a thread
+started by code from outside the build (a graphics driver's, such as lavapipe's LLVM shader compiler) is
+not counted, and a header on each block keeps its free uncounted wherever it happens (#262;
+`tracked_global_new.cpp` has the rule and its limits). On Windows a DLL keeps the C runtime's `operator new`,
+so a driver's allocations never reach the counters there.
 
 ### 2.3 Engine support types (`conjure_test_support_engine`)
 

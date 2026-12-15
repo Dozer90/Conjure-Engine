@@ -37,6 +37,24 @@ target_compile_definitions(conjure_support_tests PRIVATE
     CONJURE_SUPPORT_CHILD_PATH="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_support_child>>"
 )
 
+# On Linux, a shared library built outside the executables' directory stands in for code from outside the
+# build (a graphics driver): the self-tests of tracked_global_new.cpp load it and run work on a thread it
+# starts, whose allocations are not counted (#262). It is loaded with dlopen, never linked.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Threads REQUIRED)
+    add_library(conjure_support_foreign_thread SHARED foreign_thread.cpp)
+    set_target_properties(conjure_support_foreign_thread PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/foreign_thread"
+        CXX_VISIBILITY_PRESET hidden
+    )
+    target_link_libraries(conjure_support_foreign_thread PRIVATE conjure::warnings Threads::Threads)
+    add_dependencies(conjure_support_tests conjure_support_foreign_thread)
+    target_compile_definitions(conjure_support_tests PRIVATE
+        CONJURE_SUPPORT_FOREIGN_THREAD_PATH="$<TARGET_FILE:conjure_support_foreign_thread>"
+    )
+    target_link_libraries(conjure_support_tests PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
 # Self-tests of the engine-level support library (conjure_support_engine_tests); the directory skips
 # itself when conjure::test_support_engine was not built.
 add_subdirectory(engine)

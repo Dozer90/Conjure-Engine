@@ -20,8 +20,24 @@
 // thread exit releases. Limits: a set that is full (UNCOUNTED_CAPACITY blocks) counts further
 // allocations normally; a remembered block released on another thread is counted as a free there.
 // The process's main thread is unchanged: its thread_locals are constructed before main() runs. POSIX
-// constructs thread_locals lazily on first use from the thread's own code, so there everything is
+// constructs thread_locals lazily on first use from the thread's own code, so there that set-up is
 // counted.
+//
+// Not counted (Linux only, #262): what a thread started by code from outside the build allocates. ELF
+// symbol interposition sends every shared library's operator new here, not only the executable's (on
+// Windows a DLL keeps the C runtime's), so a graphics driver's own C++ (Mesa's lavapipe and its LLVM,
+// which JIT-compiles shaders on lavapipe's threads and keeps some of what it allocated there for the
+// life of the process) counted as if the engine had allocated it. Each thread is placed once, at its
+// first allocation, by the code it started in: the outermost frame of its stack outside the C and C++
+// runtimes (libc, libstdc++, libgcc_s, the loader, the sanitizer runtimes and the thread trampoline a
+// sanitizer linked into the executable adds, found once with a probe thread). A thread that started in
+// the executable or in a shared library in or below the executable's directory (the build's own, such
+// as libconjure_shared.so) is the build's and counted, as are the main thread and a thread whose start
+// cannot be seen; any other thread is foreign and its allocations are not counted. Every block carries
+// a header saying which it was, so its free matches wherever it happens: a foreign thread's block freed
+// by the engine is not counted either, and an engine block a foreign thread frees is. Limit: what the
+// engine's own code allocates on a foreign thread (a callback a driver or a system library runs on a
+// thread of its own) is not counted; what driver code allocates on an engine thread still is.
 //
 // Engine code never throws, so an exhausted heap ends the process instead of raising
 // std::bad_alloc; a test that runs out of memory has failed in any case.
@@ -55,6 +71,21 @@
 #if CONJURE_PLATFORM_WINDOWS
     #include <Windows.h>
     #include <malloc.h>
+#endif
+
+#if CONJURE_PLATFORM_LINUX
+    #include "conjure/core/memory/allocation_counters.h"
+
+    #include <dlfcn.h>
+    #include <execinfo.h>
+    #include <limits.h>
+    #include <pthread.h>
+    #include <stdlib.h>     // posix_memalign and realpath are POSIX, not ISO C
+    #include <unistd.h>
+
+    #include <cstdint>
+    #include <cstring>
+    #include <string_view>
 #endif
 
 namespace {
@@ -169,6 +200,235 @@ extern "C" __declspec(allocate(".CRT$XLY")) const PIMAGE_TLS_CALLBACK CONJURE_TE
 
 /*===========================================================================*/
 /*===========================================================================*/
+// Threads started by code from outside the build (Linux)
+
+#if CONJURE_PLATFORM_LINUX
+
+namespace {
+    enum class thread_origin : unsigned char {
+        UNKNOWN,
+        BUILD,
+        FOREIGN
+    };
+
+    // Enough frames for a thread's first allocation to see where the thread started; a deeper stack is
+    // taken as the build's (counted), never as foreign.
+    constexpr int ORIGIN_FRAMES = 256;
+
+    // Written in the last 8 bytes of every block's header, so its free knows how the block was allocated;
+    // anything else there is a block this operator new never made.
+    constexpr std::uint64_t COUNTED_BLOCK = 0xC0A7'C0DE'0000'0001ULL;
+    constexpr std::uint64_t UNCOUNTED_BLOCK = 0xC0A7'C0DE'0000'0002ULL;
+
+    // The least header in front of a block: the tag's room, rounded to operator new's alignment. A block
+    // aligned more strongly has a header as long as its alignment, so the block keeps it.
+    constexpr std::size_t HEADER_BYTES = NEW_ALIGNMENT;
+
+    constinit thread_local thread_origin sThreadOrigin = thread_origin::UNKNOWN;
+    constinit thread_local bool sPlacingThread = false;
+
+    // Filled before main() by build_objects (below): the executable's load address and the directory the
+    // build's own shared libraries are found in (the executable's, resolved).
+    constinit const void *sExecutableBase = nullptr;
+    constinit std::array<char, PATH_MAX> sBuildDirectory = {};
+    constinit std::size_t sBuildDirectoryLength = 0;
+
+    // The frames a thread start passes through between libc and the routine pthread_create was given, when
+    // that code is linked into the executable: a sanitizer runtime's thread trampoline (Clang links ASan's
+    // statically, and its pthread_create starts every thread in asan_thread_start, which then calls the
+    // routine). build_objects finds them once with a probe thread; a frame at one of these return addresses
+    // says nothing about who started the thread.
+    constexpr std::size_t MAX_TRAMPOLINE_FRAMES = 8;
+    constinit std::array<const void *, MAX_TRAMPOLINE_FRAMES> sTrampolineFrames = {};
+    constinit std::size_t sTrampolineFrameCount = 0;
+
+    std::size_t block_alignment(std::size_t alignment) noexcept {
+        return std::max(alignment, conjure::core::memory::DEFAULT_ALIGNMENT);
+    }
+
+    std::size_t header_bytes(std::size_t alignment) noexcept {
+        return std::max(alignment, HEADER_BYTES);
+    }
+
+    /// <summary>
+    /// The C and C++ runtimes a thread passes through before its own code runs (libc's start_thread,
+    /// libstdc++'s std::thread trampoline), and the sanitizer runtimes: a frame in one of them says nothing
+    /// about who started the thread.
+    /// </summary>
+    bool is_runtime_object(std::string_view path) noexcept {
+        constexpr std::array<std::string_view, 11> RUNTIMES = {
+            "libc.so", "libstdc++.so", "libgcc_s.so", "libm.so", "libpthread.so", "ld-linux", "libasan.so",
+            "libubsan.so", "libtsan.so", "liblsan.so", "libc++"
+        };
+        const std::size_t slash = path.rfind('/');
+        const std::string_view name = slash == std::string_view::npos ? path : path.substr(slash + 1);
+        return std::any_of(RUNTIMES.begin(), RUNTIMES.end(), [&](std::string_view runtime) {
+            return name.starts_with(runtime);
+        });
+    }
+
+    /// <summary>
+    /// True when the shared object at 'path' lies in the build's directory or below it.
+    /// </summary>
+    bool is_build_object(const char *path) noexcept {
+        if (sBuildDirectoryLength == 0 || path == nullptr || path[0] == '\0') {
+            return false;
+        }
+        std::array<char, PATH_MAX> resolved = {};
+        if (realpath(path, resolved.data()) == nullptr) {
+            return false;
+        }
+        return std::strncmp(resolved.data(), sBuildDirectory.data(), sBuildDirectoryLength) == 0
+          && resolved[sBuildDirectoryLength] == '/';
+    }
+
+    /// <summary>
+    /// Where the calling thread started: from the outermost frame inwards, the first frame outside the
+    /// runtimes decides. The main thread is the build's, and so is a thread whose stack is too deep to see
+    /// its start or whose frames are all in the runtimes or in no shared object.
+    /// </summary>
+    thread_origin place_thread() noexcept {
+        if (gettid() == getpid()) {
+            return thread_origin::BUILD;
+        }
+        std::array<void *, ORIGIN_FRAMES> frames = {};
+        const int count = backtrace(frames.data(), ORIGIN_FRAMES);
+        if (count <= 0 || count == ORIGIN_FRAMES) {
+            return thread_origin::BUILD;
+        }
+        for (int index = count - 1; index >= 0; --index) {
+            Dl_info info = {};
+            if (dladdr(frames[static_cast<std::size_t>(index)], &info) == 0) {
+                continue;   // code in no shared object (a JIT's output) tells nothing
+            }
+            const void *frame = frames[static_cast<std::size_t>(index)];
+            const auto trampolineEnd = sTrampolineFrames.begin() + static_cast<std::ptrdiff_t>(sTrampolineFrameCount);
+            if (std::find(sTrampolineFrames.begin(), trampolineEnd, frame) != trampolineEnd) {
+                continue;
+            }
+            if (info.dli_fbase == sExecutableBase) {
+                return thread_origin::BUILD;
+            }
+            if (info.dli_fname != nullptr && is_runtime_object(info.dli_fname)) {
+                continue;
+            }
+            return is_build_object(info.dli_fname) ? thread_origin::BUILD : thread_origin::FOREIGN;
+        }
+        return thread_origin::BUILD;
+    }
+
+    /// <summary>
+    /// Whether an allocation on the calling thread is counted; the thread is placed at its first one.
+    /// Allocations made while it is being placed are counted.
+    /// </summary>
+    bool counts_allocations() noexcept {
+        if (sThreadOrigin == thread_origin::UNKNOWN) {
+            if (sPlacingThread) {
+                return true;
+            }
+            sPlacingThread = true;
+            sThreadOrigin = place_thread();
+            sPlacingThread = false;
+        }
+        return sThreadOrigin != thread_origin::FOREIGN;
+    }
+
+    void *allocate_tagged(std::size_t size, std::size_t alignment) noexcept {
+        const std::size_t actualAlignment = block_alignment(alignment);
+        const std::size_t header = header_bytes(actualAlignment);
+        if (size > conjure::core::memory::MAX_ALLOCATION_BYTES - header) {
+            return nullptr;
+        }
+        void *block = nullptr;
+        if (posix_memalign(&block, actualAlignment, header + std::max<std::size_t>(size, 1)) != 0) {
+            return nullptr;
+        }
+        const bool counted = counts_allocations();
+        if (counted) {
+            conjure::core::memory::record_allocation(size);
+        }
+        unsigned char *pointer = static_cast<unsigned char *>(block) + header;
+        const std::uint64_t tag = counted ? COUNTED_BLOCK : UNCOUNTED_BLOCK;
+        std::memcpy(pointer - sizeof(tag), &tag, sizeof(tag));
+        return pointer;
+    }
+
+    void release_tagged(void *pointer, std::size_t alignment) noexcept {
+        if (pointer == nullptr) {
+            return;
+        }
+        unsigned char *bytes = static_cast<unsigned char *>(pointer);
+        std::uint64_t tag = 0;
+        std::memcpy(&tag, bytes - sizeof(tag), sizeof(tag));
+        if (tag != COUNTED_BLOCK && tag != UNCOUNTED_BLOCK) {
+            std::fprintf(stderr, "conjure tests: operator delete of a block operator new did not make\n");
+            std::fflush(stderr);
+            std::abort();
+        }
+        if (tag == COUNTED_BLOCK) {
+            conjure::core::memory::record_free();
+        }
+        std::free(bytes - header_bytes(block_alignment(alignment)));
+    }
+
+    /// <summary>
+    /// The routine of build_objects' probe thread: records the frames outside it up to the first one in a
+    /// runtime library (libc's start_thread), which are the trampolines every started thread passes through.
+    /// </summary>
+    void *find_trampolines(void *) noexcept {
+        std::array<void *, MAX_TRAMPOLINE_FRAMES + 8> frames = {};
+        const int count = backtrace(frames.data(), static_cast<int>(frames.size()));
+        // frames[0] is in this routine; the trampolines, if any, follow until the runtime's start_thread.
+        for (int index = 1; index < count && sTrampolineFrameCount < MAX_TRAMPOLINE_FRAMES; ++index) {
+            Dl_info info = {};
+            if (dladdr(frames[static_cast<std::size_t>(index)], &info) == 0) {
+                break;
+            }
+            if (info.dli_fname != nullptr && is_runtime_object(info.dli_fname)) {
+                break;
+            }
+            sTrampolineFrames[sTrampolineFrameCount] = frames[static_cast<std::size_t>(index)];
+            ++sTrampolineFrameCount;
+        }
+        return nullptr;
+    }
+
+    /// <summary>
+    /// Finds the executable's load address, the build's directory and the thread trampolines (with a probe
+    /// thread that allocates nothing) before any other thread exists, and loads the unwinder backtrace()
+    /// uses, so placing a thread later never loads a library from inside operator new.
+    /// </summary>
+    struct build_objects {
+        build_objects() noexcept {
+            Dl_info info = {};
+            if (dladdr(reinterpret_cast<const void *>(&header_bytes), &info) != 0) {
+                sExecutableBase = info.dli_fbase;
+            }
+            std::array<char, PATH_MAX> executable = {};
+            if (realpath("/proc/self/exe", executable.data()) != nullptr) {
+                const char *slash = std::strrchr(executable.data(), '/');
+                if (slash != nullptr) {
+                    sBuildDirectoryLength = static_cast<std::size_t>(slash - executable.data());
+                    std::memcpy(sBuildDirectory.data(), executable.data(), sBuildDirectoryLength);
+                }
+            }
+            std::array<void *, 4> frames = {};
+            static_cast<void>(backtrace(frames.data(), static_cast<int>(frames.size())));
+            pthread_t probe = {};
+            if (pthread_create(&probe, nullptr, &find_trampolines, nullptr) == 0) {
+                pthread_join(probe, nullptr);
+            }
+        }
+    };
+
+    const build_objects sBuildObjects = {};
+}
+
+#endif
+
+
+/*===========================================================================*/
+/*===========================================================================*/
 // Routing
 
 namespace {
@@ -179,16 +439,26 @@ namespace {
             return uncounted;
         }
 #endif
+#if CONJURE_PLATFORM_LINUX
+        return allocate_tagged(size, alignment);
+#else
         return conjure::core::memory::tracked_allocate(size, alignment);
+#endif
     }
 
-    void release(void *pointer, std::size_t size) noexcept {
+    void release(void *pointer, std::size_t size, std::size_t alignment) noexcept {
 #if CONJURE_PLATFORM_WINDOWS
         if (try_free_uncounted(pointer)) {
             return;
         }
 #endif
+#if CONJURE_PLATFORM_LINUX
+        static_cast<void>(size);
+        release_tagged(pointer, alignment);
+#else
+        static_cast<void>(alignment);
         conjure::core::memory::tracked_free(pointer, size);
+#endif
     }
 
     void *allocate_or_terminate(std::size_t size, std::size_t alignment) noexcept {
@@ -245,49 +515,49 @@ void *operator new[](std::size_t size, std::align_val_t alignment, const std::no
 // Deallocation (the size is informational for tracked_free, so the unsized forms pass 0)
 
 void operator delete(void *pointer) noexcept {
-    release(pointer, 0);
+    release(pointer, 0, NEW_ALIGNMENT);
 }
 
 void operator delete[](void *pointer) noexcept {
-    release(pointer, 0);
+    release(pointer, 0, NEW_ALIGNMENT);
 }
 
 void operator delete(void *pointer, std::size_t size) noexcept {
-    release(pointer, size);
+    release(pointer, size, NEW_ALIGNMENT);
 }
 
 void operator delete[](void *pointer, std::size_t size) noexcept {
-    release(pointer, size);
+    release(pointer, size, NEW_ALIGNMENT);
 }
 
-void operator delete(void *pointer, std::align_val_t) noexcept {
-    release(pointer, 0);
+void operator delete(void *pointer, std::align_val_t alignment) noexcept {
+    release(pointer, 0, static_cast<std::size_t>(alignment));
 }
 
-void operator delete[](void *pointer, std::align_val_t) noexcept {
-    release(pointer, 0);
+void operator delete[](void *pointer, std::align_val_t alignment) noexcept {
+    release(pointer, 0, static_cast<std::size_t>(alignment));
 }
 
-void operator delete(void *pointer, std::size_t size, std::align_val_t) noexcept {
-    release(pointer, size);
+void operator delete(void *pointer, std::size_t size, std::align_val_t alignment) noexcept {
+    release(pointer, size, static_cast<std::size_t>(alignment));
 }
 
-void operator delete[](void *pointer, std::size_t size, std::align_val_t) noexcept {
-    release(pointer, size);
+void operator delete[](void *pointer, std::size_t size, std::align_val_t alignment) noexcept {
+    release(pointer, size, static_cast<std::size_t>(alignment));
 }
 
 void operator delete(void *pointer, const std::nothrow_t &) noexcept {
-    release(pointer, 0);
+    release(pointer, 0, NEW_ALIGNMENT);
 }
 
 void operator delete[](void *pointer, const std::nothrow_t &) noexcept {
-    release(pointer, 0);
+    release(pointer, 0, NEW_ALIGNMENT);
 }
 
-void operator delete(void *pointer, std::align_val_t, const std::nothrow_t &) noexcept {
-    release(pointer, 0);
+void operator delete(void *pointer, std::align_val_t alignment, const std::nothrow_t &) noexcept {
+    release(pointer, 0, static_cast<std::size_t>(alignment));
 }
 
-void operator delete[](void *pointer, std::align_val_t, const std::nothrow_t &) noexcept {
-    release(pointer, 0);
+void operator delete[](void *pointer, std::align_val_t alignment, const std::nothrow_t &) noexcept {
+    release(pointer, 0, static_cast<std::size_t>(alignment));
 }
