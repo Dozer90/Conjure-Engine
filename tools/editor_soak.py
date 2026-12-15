@@ -77,11 +77,13 @@ held button with no frame, a crash or a failed capture is an incident, which let
 editor's last KEPT_ACTIONS actions, the log's tail and a picture (none of an editor that crashed or that Windows takes
 for hung), then starts the editor again on the same project copy, up to INCIDENT_CAP incidents. A refused layout reset
 is an incident that ends the run, since the map's points may then name other widgets. Every METRICS_SECONDS metrics.csv
-gets the editor's working set, private bytes, handles and GDI and USER objects, and the log's new warnings and errors;
-after each action frames.csv gets profiler.frame_stats' frame times. A picture is taken every --picture-minutes
-(MIN_PICTURE_MINUTES or more) and at each incident, each file numbered so none overwrites another. report.md sums it up:
-the seed, the time, the actions by target, the incidents, memory at the start, end and peak with its slope per hour,
-frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the pictures.
+gets the editor's working set, private bytes, handles and GDI and USER objects, the live entities the last action's
+profiler.frame_stats counted (during Play, what the game made too: memory is read against the scene's growth), and the
+log's new warnings and errors; after each action frames.csv gets profiler.frame_stats' frame times. A picture is taken
+every --picture-minutes (MIN_PICTURE_MINUTES or more) and at each incident, each file numbered so none overwrites
+another. report.md sums it up: the seed, the time, the actions by target, the incidents, memory at the start, end and
+peak with its slope per hour, the live entities, frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the
+pictures.
 
 Exit code 0 when the run ended at its time or stop with no incident, 1 after an incident or a guard's stop, 2 on usage
 errors.
@@ -1085,6 +1087,7 @@ class Soak:
         self.notes: list[str] = []
         self.metrics: list[dict] = []
         self.frames: list[tuple[float, float]] = []
+        self.entities: int | None = None  # the live entities the last action's profiler.frame_stats counted
         self.pictures: list[pathlib.Path] = []
         self.log = LogCounter()
         self.next_metrics = self.started
@@ -1275,8 +1278,11 @@ class Soak:
         # The watchdog: the editor must go on drawing (and the reset settles).
         self.session.wait_frames(ACTION_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
         stats = self.request("profiler.frame_stats", {})
-        if stats["ok"] and isinstance((stats.get("result") or {}).get("cpuMs"), (int, float)):
-            self.frames.append((self.elapsed(), float(stats["result"]["cpuMs"])))
+        result = (stats.get("result") or {}) if stats["ok"] else {}
+        if isinstance(result.get("cpuMs"), (int, float)):
+            self.frames.append((self.elapsed(), float(result["cpuMs"])))
+        count = result.get("entityCount")  # none when the answer has none, so that no row carries an older count
+        self.entities = count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else None
 
     def next_action(self) -> dict | None:
         if self.queue:
@@ -1306,6 +1312,8 @@ class Soak:
         except docs_window.CaptureError as error:
             self.notes.append(f"{self.stamp()} no memory counts: {error}")
         row.update({"warnings": self.log.warnings, "errors": self.log.errors})
+        if self.entities is not None:
+            row["entities"] = self.entities
         self.metrics.append(row)
         self.next_metrics = self.clock() + METRICS_SECONDS
 
@@ -1538,6 +1546,9 @@ def write_report(soak: Soak) -> None:
             flag = " (FLAGGED: above " f"{MEMORY_SLOPE_FLAG_MB_PER_HOUR:.0f} MB/h)" \
                 if slope > MEMORY_SLOPE_FLAG_MB_PER_HOUR else ""
             lines.append(f"- Private bytes slope over the last launch: {slope:+.1f} MB/h{flag}")
+        counted = [row["entities"] for row in rows if "entities" in row]
+        if counted:  # beside memory, so that a slope can be read against the scene's growth
+            lines.append(f"- Live entities: start {counted[0]}, end {counted[-1]}, peak {max(counted)}")
         for name, label in (("handles", "Handles"), ("gdiObjects", "GDI objects"), ("userObjects", "USER objects")):
             values = [row[name] for row in rows]
             lines.append(f"- {label}: start {values[0]}, end {values[-1]}, peak {max(values)}")

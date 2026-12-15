@@ -47,9 +47,12 @@ FAKE_EDITOR = textwrap.dedent("""\
     # driver failed to bound (or to guard) then ends there, so its case fails instead of the suite hanging. Longer
     # than every case's own bound (30 s at most), so that no case passes by the stand-in's exit.
     # FAKE_SOAK_REFUSE_RESET: its n-th editor.layout.reset is refused, as an editor without a layout would.
+    # profiler.frame_stats counts 90 live entities and one more at each answer; FAKE_SOAK_ENTITY_COUNT (JSON) gives
+    # every answer's entityCount instead, and "omit" leaves entityCount out, as an editor without it would (not an
+    # empty value: Windows drops an empty variable from the environment).
     HANG_SECONDS = 45
     refuse_reset = int(os.environ.get("FAKE_SOAK_REFUSE_RESET", "0"))
-    resets = 0
+    resets = stats = 0
     quit_at = int(os.environ.get("FAKE_SOAK_QUIT_AT", "0"))
     hang_at = int(os.environ.get("FAKE_SOAK_HANG_AT", "0"))
     once = os.environ.get("FAKE_SOAK_ONCE")
@@ -86,7 +89,15 @@ FAKE_EDITOR = textwrap.dedent("""\
                 error = {"code": "NOT_AVAILABLE", "message": "no layout to reset"}
                 print(json.dumps({"id": request["id"], "ok": False, "error": error}), flush=True)
                 continue
-        result = {"cpuMs": 4.0 + count % 3} if request["cmd"] == "profiler.frame_stats" else {}
+        result = {}
+        if request["cmd"] == "profiler.frame_stats":
+            stats += 1
+            result = {"cpuMs": 4.0 + count % 3, "entityCount": 90 + stats}
+            if "FAKE_SOAK_ENTITY_COUNT" in os.environ:
+                given = os.environ["FAKE_SOAK_ENTITY_COUNT"]
+                result.pop("entityCount")
+                if given != "omit":
+                    result["entityCount"] = json.loads(given)
         print(json.dumps({"event": "command.executed", "seq": count, "frame": 1, "data": {}}), flush=True)
         print(json.dumps({"id": request["id"], "ok": True, "result": result}), flush=True)
         if request["cmd"] == "editor.quit":
@@ -1527,14 +1538,35 @@ class RunTests(SoakCase):
         frames = (self.out / "frames.csv").read_text(encoding="utf-8").splitlines()
         self.assertEqual(frames[0], "seconds,cpuMs")
         self.assertGreater(len(frames), 3)
+        # Each row's live entities are the last action's profiler.frame_stats': one answer after each action, the
+        # stand-in counting 91 at the first.
+        self.assertEqual([int(row["entities"]) for row in rows], [90 + int(row["actions"]) for row in rows])
         report = self.report()
         self.assertIn("- Private bytes: start 201 MB", report)
         self.assertRegex(report, r"Private bytes slope over the last launch: \+[0-9.]+ MB/h \(FLAGGED")
+        self.assertIn(f"- Live entities: start {rows[0]['entities']}, end {rows[-1]['entities']}, peak "
+                      f"{rows[-1]['entities']}", report)
         self.assertIn("- Handles: start 401", report)
         self.assertIn("| 0-10 |", report)
         self.assertIn("- Warnings: 1; errors: 1", report)
         self.assertIn("[ERROR] [assets] broken", report)
         self.assertTrue(list((self.out / "pictures").glob("*periodic.png")))
+
+    def test_a_live_entity_count_that_is_no_count_is_left_out(self) -> None:
+        for value in ("true", "-1", '"5"', "2.5", "null", "omit"):
+            with self.subTest(entityCount=value):
+                self.setUp()
+                code = self.run_soak("--replay", str(self.replay([wait_action()] * 2)), FAKE_SOAK_ENTITY_COUNT=value)
+                self.assertEqual(code, 0)
+                with (self.out / "metrics.csv").open(encoding="utf-8") as file:
+                    rows = list(csv.DictReader(file))
+                self.assertTrue(rows)
+                self.assertNotIn("entities", rows[0])
+                self.assertNotIn("Live entities", self.report())
+        self.setUp()
+        code = self.run_soak("--replay", str(self.replay([wait_action()] * 2)), FAKE_SOAK_ENTITY_COUNT="0")
+        self.assertEqual(code, 0)
+        self.assertIn("- Live entities: start 0, end 0, peak 0", self.report())
 
     def test_a_scenario_runs_its_steps_then_its_tail(self) -> None:
         scenario = pathlib.Path(self.folder.name) / "scenario.json"
