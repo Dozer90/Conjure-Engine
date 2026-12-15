@@ -3,7 +3,7 @@
 checks (docs/design/08_testing.md 7.5). Tooling outside the engine (AGENTS.md rule 12): it drives the editor through
 its protocol and the operating system's input and adds no engine or editor code.
 
-    python tools/editor_soak.py --editor <conjure_editor> --minutes N [--seed S] [--focus AREA[,AREA]]
+    python tools/editor_soak.py --editor <conjure_editor> [--minutes N] [--seed S] [--focus AREA[,AREA]]
         [--scenario FILE] [--replay actions.jsonl] [--project samples/<x>] [--out FOLDER] [--run-root FOLDER]
         [--stop-at HH:MM] [--picture-minutes M]
     python tools/editor_soak.py --areas          the layout map's areas, which --focus names
@@ -11,7 +11,9 @@ its protocol and the operating system's input and adds no engine or editor code.
 The editor starts as tools/docs_screenshots.py starts it (its EditorSession, run root and staging, the window placed
 with a WINDOW_SIZE client area at 100 % scale, a fresh user configuration), on a copy of the project in the run root:
 every file the run makes, saved scenes included, stays in the run root, which is emptied when the run ends. The run
-root may neither hold nor lie in the repository, the editor's folder, the project or --out.
+root may neither hold nor lie in the repository, the editor's folder, the project or --out. The copy's scenes lose the
+scripts of OUTSIDE_SCRIPTS' entities, which reach outside the editor at Play (feature_test's InputProbe writes the
+clipboard), since a soak presses Play over and over.
 
 What it does comes from the layout map (LAYOUT_FILE): hand-measured window points of the default layout
 (editor.layout.reset), since the editor cannot say where a panel is and no command is added for tests. Each target of
@@ -21,28 +23,39 @@ item, or Escape), rows and their context menus, typed fields, scrubbed numbers, 
 the scene view, gizmo drags (a row selected, F to frame it, a drag from the view's centre), dock tab and splitter drags
 (the layout is reset after each), and key chords (undo, redo, save, play and stop, the gizmo's keys, Delete, F). Menu
 items that leave the run (Quit, New project, Open project, Recent projects), that reach outside it (Import, Export) or
-that touch the user's clipboard (Copy UUID) are marked "avoid" in the map and never chosen. Typed text never holds a
-path. --focus keeps the targets of the areas it names ("menu" names every menu: area, "dock" every dock: area) and
-refuses an unknown one before the editor starts. --scenario runs a short list of steps first, in the docs command
-files' words (click, move, drag, text, key, requests, "shot" for a picture, "waitFrames"), plus "chord" and "wheel",
-with "repeat" groups; a point may be a target of the map ("toolbar:play", "toolbar:play#2", "menu:File/Save scene",
-or {"target": name, "offset": [dx, dy]}); its optional "tail" runs random actions in its own focus for its minutes.
-MAP_CHECK_FILE is the scenario of a new or changed map's first run, and of a desktop the driver has not run on: it
-opens every menu and context menu and takes their pictures, clicking no item, so the map's points are seen to land
-where it says before a random run clicks them.
-Every action goes to actions.jsonl in --out before it runs, and --replay runs such a file again.
+that touch the user's clipboard (Copy UUID) are marked "avoid" in the map and never chosen; a row's context menu
+holds only the items every row's menu has in the same place. Typed text never holds a path. --focus keeps the targets
+of the areas it names ("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before the
+editor starts. --scenario runs a short list of steps first, in the docs command files' words (click, move, drag,
+text, key, "cmd" for a request, "shot" for a picture, "waitFrames"), plus "chord" and "wheel", with "repeat" groups
+(an action per repetition); a point may be a target of the map ("toolbar:play", "toolbar:play#2", "menu:File/Save
+scene", "hierarchy:rows#3/Duplicate", or {"target": name, "offset": [dx, dy]}); its optional "tail" runs random
+actions in its own focus for its minutes. MAP_CHECK_FILE is the scenario of a new or changed map's first run, and of
+a desktop the driver has not run on: it opens every menu and context menu and takes their pictures, clicking no item,
+so the map's points are seen to land where it says before a random run clicks them.
+Every action goes to actions.jsonl in --out before it runs, with the launch of the editor it ran in, and --replay runs
+such a file again, starting the editor again where its run did. A scenario and a replay are checked as strictly as the
+picker's own actions before the editor starts (check_actions): every value, requests from ALLOWED_REQUESTS alone, no
+chord Windows takes itself, and, step by step, no move or click that reaches an avoided item of an open menu or
+context menu, and nothing but moves, clicks, waits, pictures and Escape while one is open.
 
 The guards are docs_window's: the run stops at once, letting go of every button, once anyone else uses the mouse or
-keyboard, moves the pointer, or brings another window to the front or over the editor. A dialog window of the editor's
-own process gets Escape alone, noted in the report; one that stays is an incident. Between actions the run ends at
---minutes, at --stop-at, when a file named STOP_FILE appears in --out, or on Ctrl+C; the report is written however it
-ends. After each action the editor must draw ACTION_WAIT_FRAMES frames within WATCHDOG_SECONDS: a hang, a crash or a
-failed capture is an incident, which keeps the last KEPT_ACTIONS actions, the log's tail and a picture, then starts
-the editor again on the same project copy, up to INCIDENT_CAP incidents. Every METRICS_SECONDS metrics.csv gets the
-editor's working set, private bytes, handles and GDI and USER objects, and the log's new warnings and errors; after
-each action frames.csv gets profiler.frame_stats' frame times. A picture is taken every --picture-minutes and at each
-incident. report.md sums it up: the seed, the time, the actions by target, the incidents, memory at the start, end
-and peak with its slope per hour, frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the pictures.
+keyboard, moves the pointer, or brings another window to the front or over the editor; a stop that only saw the
+editor end (its process or its window gone, and nobody's input) is a crash. A dialog window of the editor's own
+process gets Escape alone, noted in the report, every DIALOG_ESCAPE_SECONDS; one that stays DIALOG_ATTEMPTS Escapes,
+or comes while a button is held, is an incident. The guard sends the editor nothing, since it runs while a request
+waits for its answer. Before each action and each start of the editor the run ends at --minutes (60 by default, none
+when --stop-at alone is given), at --stop-at, when a file named STOP_FILE appears in --out, or on Ctrl+C; the report
+says which, and is written however it ends. Every wait is bounded and guarded: after each action the editor must draw
+ACTION_WAIT_FRAMES frames within WATCHDOG_SECONDS, and with a button held each frame within HELD_WAIT_SECONDS. A hang,
+a held button with no frame, a crash or a failed capture is an incident, which lets go of every button first, keeps
+this editor's last KEPT_ACTIONS actions, the log's tail and a picture (none of an editor that crashed or that Windows
+takes for hung), then starts the editor again on the same project copy, up to INCIDENT_CAP incidents. Every
+METRICS_SECONDS metrics.csv gets the editor's working set, private bytes, handles and GDI and USER objects, and the
+log's new warnings and errors; after each action frames.csv gets profiler.frame_stats' frame times. A picture is taken
+every --picture-minutes (above 0) and at each incident, each file numbered so none overwrites another. report.md sums
+it up: the seed, the time, the actions by target, the incidents, memory at the start, end and peak with its slope per
+hour, frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the pictures.
 
 Exit code 0 when the run ended at its time or stop with no incident, 1 after an incident or a guard's stop, 2 on usage
 errors.
@@ -61,6 +74,7 @@ import pathlib
 import random
 import shutil
 import statistics
+import subprocess
 import sys
 import time
 
@@ -86,7 +100,10 @@ INCIDENT_CAP = 5
 KEPT_ACTIONS = 20
 LOG_TAIL_LINES = 60
 DIALOG_ATTEMPTS = 3
+DIALOG_ESCAPE_SECONDS = 2.0  # between the Escapes a dialog of the editor's own gets
+GONE_SECONDS = 1.0  # how long a guard's stop waits to see whether the editor ended under it
 METRICS_SECONDS = 10.0
+DEFAULT_MINUTES = 60.0
 DEFAULT_PICTURE_MINUTES = 15.0
 FRAME_WINDOW_MINUTES = 10
 MEMORY_SLOPE_FLAG_MB_PER_HOUR = 50.0
@@ -101,16 +118,37 @@ WEIGHTS = {"click": 3.0, "menu": 2.0, "rows": 3.0, "field": 2.0, "scrub": 1.5, "
            "splitter": 0.5, "keys": 1.5}
 CONTEXT_CHANCE = 0.35  # how often a rows action opens the row's context menu
 ESCAPE_CHANCE = 0.2  # how often a menu or context menu is closed with Escape instead of an item
-# What an action's steps do (actions.jsonl's "do"), and the kinds of a scenario's steps.
-STEP_KINDS = ("click", "move", "drag", "text", "key", "chord", "wheel", "request", "picture", "wait")
+# What an action's steps do (actions.jsonl's "do") and the keys each takes besides "do"; the kinds of a scenario's
+# steps, and the keys of those the docs runner's parse_input does not check.
+STEP_KEYS = {"click": {"at", "button"}, "move": {"at", "button"}, "drag": {"from", "to", "button"}, "text": {"text"},
+             "key": {"key"}, "chord": {"keys"}, "wheel": {"at", "notches"}, "request": {"cmd", "args"},
+             "picture": {"name"}, "wait": {"frames"}}
 SCENARIO_KINDS = ("click", "move", "drag", "text", "key", "chord", "wheel", "shot", "cmd", "repeat", "waitFrames")
+SCENARIO_KEYS = {"chord": {"chord"}, "wheel": {"wheel", "at"}, "shot": {"shot"}, "cmd": {"cmd", "args"},
+                 "repeat": {"repeat", "steps"}, "waitFrames": {"waitFrames"}}
+# The only requests a run sends, a scenario's and a replay's too: none opens, imports, exports, saves, quits or
+# writes outside the editor's frame.
+ALLOWED_REQUESTS = ("editor.layout.reset", "editor.state", "profiler.frame_stats")
+PATH_CHARACTERS = ("/", "\\", ":")  # typed text holds none of them, nor "..", so it never names a path
+MAX_WAIT_FRAMES = 600  # 10 s of frames: a longer wait is no step of a soak
+MAX_NOTCHES = 10
+MAX_REPEAT = 1000
+MAX_ACTION_STEPS = 10000
+# How near a point must come to a menu's title to open it (half the titles' spacing), and to an item to reach it
+# (half the items' pitch, and the menus' width either way).
+MENU_TITLE_REACH = (26, 12)
+MENU_ITEM_REACH = (150, 11)
+# The room a context menu needs right of and below the pointer to open there, where the map measures its offsets.
+CONTEXT_MENU_ROOM = (200, 120)
+ROW_REACH = 250  # how far right or left of a table's measured column a right click still lands on its rows
 
 
 UsageError = shots.UsageError  # one kind of usage error, the run root's check included
 
 
 class Incident(Exception):
-    """The editor hung, quit, or could not be followed: 'kind' is hang, crash, capture or dialog."""
+    """The editor hung, quit, or could not be followed: 'kind' is hang, hold (no frame while a button was held),
+    crash, capture or dialog."""
 
     def __init__(self, kind: str, message: str):
         super().__init__(message)
@@ -145,6 +183,8 @@ def load_layout(path: pathlib.Path) -> list[dict]:
         problems += [f"{where}: the chord {chord} is not [modifier, ..., key] in docs_window's names"
                      for chord in target.get("chords", []) if not chord or chord[-1] not in docs_window.CHORD_KEYS
                      or any(name not in docs_window.MODIFIERS for name in chord[:-1])]
+        problems += [f"{where}: the chord {chord} is one Windows takes itself" for chord in target.get("chords", [])
+                     if chord and docs_window.system_chord(chord[:-1], chord[-1])]
         entries = target.get("items", []) + target.get("context", [])
         thens = [target.get("then")] + [entry.get("then") for entry in entries]
         problems += [f"{where}: then must be escape or text, not {then!r}" for then in thens
@@ -345,27 +385,42 @@ class Picker:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Scenarios
+# Scenarios and replays: checked before the editor starts, as strictly as the picker's own actions
 
 def target_point(value, targets: dict, where: str, problems: list[str]):
-    """A scenario's point: [x, y] as it is, or a target of the map by name ("name", "name#n" for its n-th point,
-    "menu:X/Item" for a menu's item), or {"target": name, "offset": [dx, dy]}."""
+    """A scenario's point: [x, y] as it is, or a target of the map by name ("name", or "name#n" for its n-th point or
+    row), a menu's item ("menu:X/Item"), a row's context item ("rows/Item" on the first row, "rows#n/Item" on the
+    n-th), or {"target": name, "offset": [dx, dy]}. An item the map avoids is refused, as is a name the map lacks."""
     offset = [0, 0]
     if isinstance(value, dict):
         offset = value.get("offset", [0, 0])
         value = value.get("target")
     if not isinstance(value, str):
         return value
-    name, _, index = value.partition("#")
-    name, _, item = name.partition("/")
+    if not isinstance(offset, list) or len(offset) != 2 \
+            or any(isinstance(number, bool) or not isinstance(number, int) for number in offset):
+        problems.append(f"{where}: an offset is [dx, dy] in whole pixels")
+        return None
+    named, _, label = value.partition("/")
+    name, _, index = named.partition("#")
+    number = int(index) if index.isdigit() else 1
     target = targets.get(name)
     point = None
-    if target is not None and item:
-        point = next((entry.get("sub", entry["at"]) for entry in target.get("items", [])
-                      if entry["label"] == item), None)
+    if target is not None and label:
+        entries = [entry for entry in target.get("items", []) + target.get("context", []) if entry["label"] == label]
+        if entries and entries[0].get("avoid"):
+            problems.append(f"{where}: {value!r} is an item the map avoids")
+            return None
+        if entries and "offset" in entries[0] and 0 < number <= target["count"]:
+            row = row_point(target, number - 1)
+            point = [row[0] + entries[0]["offset"][0], row[1] + entries[0]["offset"][1]]
+        elif entries and "at" in entries[0]:
+            point = entries[0].get("sub", entries[0]["at"])
     elif target is not None:
-        found = target.get("points") or [target.get("at") or target.get("from") or target.get("center")]
-        number = int(index) if index.isdigit() else 1
+        if "pitch" in target:
+            found = [row_point(target, row) for row in range(target["count"])]
+        else:
+            found = target.get("points") or [target.get("at") or target.get("from") or target.get("center")]
         point = found[number - 1] if 0 < number <= len(found) and found[number - 1] is not None else None
     if point is None:
         problems.append(f"{where}: {value!r} names no point of the layout map")
@@ -373,47 +428,56 @@ def target_point(value, targets: dict, where: str, problems: list[str]):
     return [point[0] + offset[0], point[1] + offset[1]]
 
 
-def scenario_step(entry: dict, targets: dict, where: str, problems: list[str]) -> list[dict]:
-    """One scenario entry as steps; a repeat group as its steps over and over."""
+def scenario_steps(entry: dict, targets: dict, where: str, problems: list[str]) -> list[dict]:
+    """One scenario entry as steps; a repeat group inside another as its steps over and over. The steps' values are
+    checked with every other action's (check_actions)."""
     kinds = [kind for kind in SCENARIO_KINDS if kind in entry]
     if not kinds:
         problems.append(f"{where}: a step is one of {', '.join(SCENARIO_KINDS)}")
         return []
     kind = kinds[0]
+    if kind in SCENARIO_KEYS:
+        unknown = sorted(set(entry) - SCENARIO_KEYS[kind])
+        if unknown:
+            problems.append(f"{where}: a {kind} step takes {', '.join(sorted(SCENARIO_KEYS[kind]))} "
+                            f"(not {', '.join(unknown)})")
+            return []
     if kind == "repeat":
         count = entry["repeat"]
-        if isinstance(count, bool) or not isinstance(count, int) or count < 1:
-            problems.append(f"{where}: repeat must be a whole number from 1")
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_REPEAT:
+            problems.append(f"{where}: repeat must be a whole number from 1 to {MAX_REPEAT}")
+            return []
+        if not isinstance(entry.get("steps"), list) or not all(isinstance(item, dict) for item in entry["steps"]):
+            problems.append(f"{where}: a repeat's steps are a list of steps")
             return []
         inner = [step for index, item in enumerate(entry.get("steps", []), start=1)
-                 for step in scenario_step(item, targets, f"{where} step {index}", problems)]
+                 for step in scenario_steps(item, targets, f"{where} step {index}", problems)]
+        if len(inner) * count > MAX_ACTION_STEPS:
+            problems.append(f"{where}: a repeat inside another makes more than {MAX_ACTION_STEPS} steps of one action")
+            return []
         return inner * count
     if kind == "cmd":
         return [{"do": "request", "cmd": entry["cmd"], "args": entry.get("args", {})}]
     if kind == "shot":
         return [{"do": "picture", "name": entry["shot"]}]
     if kind == "chord":
-        names = entry["chord"]
-        if not isinstance(names, list) or not names or names[-1] not in docs_window.CHORD_KEYS \
-                or any(name not in docs_window.MODIFIERS for name in names[:-1]):
-            problems.append(f"{where}: chord must be [modifier, ..., key] with modifiers of "
-                            f"{', '.join(docs_window.MODIFIERS)}")
-            return []
-        return [{"do": "chord", "keys": names}]
+        return [{"do": "chord", "keys": entry["chord"]}]
     if kind == "wheel":
-        point = shots.window_point(target_point(entry.get("at"), targets, where, problems))
-        notches = entry["wheel"]
-        if point is None or isinstance(notches, bool) or not isinstance(notches, int) or not notches:
-            problems.append(f"{where}: wheel must be a whole number of notches, not 0, with \"at\" a window point")
-            return []
-        return [{"do": "wheel", "at": list(point), "notches": notches}]
-    if kind == "waitFrames" and len(entry) == 1:
+        return [{"do": "wheel", "at": target_point(entry.get("at"), targets, where, problems),
+                 "notches": entry["wheel"]}]
+    if kind == "waitFrames":
         return [wait(entry["waitFrames"])]
+    if "until" in entry:
+        problems.append(f"{where}: until is the docs runner's: a soak step waits for frames, not events")
+        return []
     resolved = dict(entry)
+    known = len(problems)
     if kind in ("click", "move"):
         resolved[kind] = target_point(entry[kind], targets, where, problems)
     elif kind == "drag" and isinstance(entry["drag"], list):
         resolved["drag"] = [target_point(point, targets, where, problems) for point in entry["drag"]]
+    if len(problems) > known:  # a name the map lacks or avoids: said once
+        return []
     step, found = shots.parse_input(resolved, where)
     problems += found
     if step is None:
@@ -427,26 +491,174 @@ def scenario_step(entry: dict, targets: dict, where: str, problems: list[str]) -
     return [done, wait(step.wait_frames)]
 
 
+def named(value, names) -> bool:
+    """Whether 'value' is one of 'names': a string, so a list or an object is no name rather than an error."""
+    return isinstance(value, str) and value in names
+
+
+def step_problem(step) -> str:
+    """What is wrong with one step of an action, as actions.jsonl writes it; empty when nothing is."""
+    if not isinstance(step, dict) or not named(step.get("do"), STEP_KEYS):
+        return f"a step is an object whose \"do\" is one of {', '.join(STEP_KEYS)}"
+    do = step["do"]
+    unknown = sorted(set(step) - {"do"} - STEP_KEYS[do])
+    if unknown:
+        return f"a {do} step takes {', '.join(sorted(STEP_KEYS[do]))} (not {', '.join(unknown)})"
+    if do in ("click", "move", "wheel") and shots.window_point(step.get("at")) is None:
+        return f"a {do} step's \"at\" must be [x, y] in whole pixels inside the window"
+    if do == "drag" and (shots.window_point(step.get("from")) is None or shots.window_point(step.get("to")) is None):
+        return "a drag's \"from\" and \"to\" must be [x, y] in whole pixels inside the window"
+    if do in ("click", "move", "drag") and not named(step.get("button", "left"), docs_window.BUTTONS):
+        return f"button must be one of {', '.join(docs_window.BUTTONS)}"
+    if do == "text":
+        text = step.get("text")
+        if not isinstance(text, str) or not text:
+            return "text must be a string to type"
+        if set(text) & set(PATH_CHARACTERS) or ".." in text:
+            return f"text {text!r} could name a path ({' '.join(PATH_CHARACTERS)} or ..), which the run never types"
+    if do == "key" and not named(step.get("key"), docs_window.KEYS):
+        return f"key must be one of {', '.join(sorted(docs_window.KEYS))}"
+    if do == "chord":
+        keys = step.get("keys")
+        if not isinstance(keys, list) or not keys or not named(keys[-1], docs_window.CHORD_KEYS) \
+                or not all(named(name, docs_window.MODIFIERS) for name in keys[:-1]):
+            return f"a chord is [modifier, ..., key] with modifiers of {', '.join(docs_window.MODIFIERS)}"
+        if docs_window.system_chord(keys[:-1], keys[-1]):
+            return f"{'+'.join(keys)} is a chord Windows takes itself"
+    if do == "wheel":
+        notches = step.get("notches")
+        if isinstance(notches, bool) or not isinstance(notches, int) or not 0 < abs(notches) <= MAX_NOTCHES:
+            return f"a wheel turn is a whole number of notches from 1 to {MAX_NOTCHES} either way"
+    if do == "request":
+        if not named(step.get("cmd"), ALLOWED_REQUESTS):
+            return f"{step.get('cmd')!r} is no request a soak sends (it sends {', '.join(ALLOWED_REQUESTS)})"
+        if not isinstance(step.get("args", {}), dict):
+            return "a request's args are an object"
+    if do == "picture":
+        name = step.get("name")
+        if not isinstance(name, str) or not shots.ID.fullmatch(name):
+            return f"{name!r} is no picture name (lower-case words and digits joined by hyphens)"
+    if do == "wait":
+        frames = step.get("frames")
+        if isinstance(frames, bool) or not isinstance(frames, int) or not 0 <= frames <= MAX_WAIT_FRAMES:
+            return f"a wait is a whole number of frames from 0 to {MAX_WAIT_FRAMES}"
+    return ""
+
+
+def near(point, other, reach: tuple[int, int]) -> bool:
+    return abs(point[0] - other[0]) <= reach[0] and abs(point[1] - other[1]) <= reach[1]
+
+
+def title_under(menus: list[dict], point) -> dict | None:
+    """The menu whose title lies nearest 'point' within MENU_TITLE_REACH, if any."""
+    found = [menu for menu in menus if near(point, menu["at"], MENU_TITLE_REACH)]
+    return min(found, key=lambda menu: abs(point[0] - menu["at"][0]), default=None)
+
+
+def rows_under(targets: list[dict], point) -> list[dict]:
+    """The rows targets whose measured rows lie under 'point' (within ROW_REACH of their column), or, when none does,
+    every rows target with a context menu: a right click elsewhere may open any of them."""
+    tables = [target for target in targets if "pitch" in target and target.get("context")]
+    under = [rows for rows in tables if abs(point[0] - rows["at"][0]) <= ROW_REACH
+             and rows["at"][1] - rows["pitch"] / 2 <= point[1]
+             <= row_point(rows, rows["count"] - 1)[1] + rows["pitch"] / 2]
+    return under or tables
+
+
+def check_actions(actions: list[dict], targets: list[dict], wheres: list[str]) -> list[str]:
+    """The problems of a scenario's or a replay's actions, each named by its 'wheres' entry: every step as step_problem
+    checks it, and, followed in order, every step that could reach an item the map avoids. A left click on a menu's
+    title opens it, as does a move onto another title while one is open; while it is open no move or click may come
+    near an item of its that the map avoids (hovering one may open its submenu, as Recent projects does). A right click
+    opens a context menu, which no click may reach at an avoided item's offset, and which must have room to open
+    below and right of the pointer, where the offsets are measured. While either is open only moves, clicks, waits,
+    pictures and Escape go, so nothing else can reach an item (Enter on a hovered one, say). Escape closes a submenu,
+    or else the menu; a click closes them, unless it opens one."""
+    problems = []
+    menus = [target for target in targets if target["kind"] == "menu"]
+    menu, submenu, context = None, False, None  # the open menu, whether one of its submenus may be, the right click
+    for action, where in zip(actions, wheres):
+        steps = action.get("steps") if isinstance(action, dict) else None
+        if not isinstance(steps, list):
+            problems.append(f"{where}: an action is an object with a list of steps")
+            continue
+        for step in steps:
+            problem = step_problem(step)
+            if problem:
+                problems.append(f"{where}: {problem}")
+                continue
+            do = step["do"]
+            if (menu or context) and do not in ("move", "click", "wait", "picture") and step != key("escape"):
+                problems.append(f"{where}: while a menu is open a step only moves, clicks, waits, takes a picture or "
+                                f"presses Escape (not {do})")
+            if do == "key" and step["key"] == "escape":
+                menu, submenu, context = (menu, False, None) if submenu else (None, False, None)
+            if do not in ("move", "click"):
+                continue
+            at, button = step["at"], step.get("button", "left")
+            if menu is not None:
+                problems += [f"{where}: {at} reaches {item['label']}, an item the map avoids, in the open "
+                             f"{menu['name']}" for item in menu["items"]
+                             if item.get("avoid") and near(at, item["at"], MENU_ITEM_REACH)]
+            if context is not None and do == "click":
+                problems += [f"{where}: {at} clicks {entry['label']}, an item the map avoids, in {rows['name']}'s "
+                             "context menu" for rows in rows_under(targets, context) for entry in rows["context"]
+                             if entry.get("avoid") and near(at, [context[0] + entry["offset"][0],
+                                                                 context[1] + entry["offset"][1]], MENU_ITEM_REACH)]
+            title = title_under(menus, at)
+            opens_sub = menu is not None and any("sub" in item and near(at, item["at"], MENU_ITEM_REACH)
+                                                 for item in menu["items"])
+            if do == "move":
+                if menu is not None and title is not None:
+                    menu, submenu = title, False
+                submenu = submenu or opens_sub
+                continue
+            if button == "right":
+                room = (shots.WINDOW_SIZE[0] - CONTEXT_MENU_ROOM[0], shots.WINDOW_SIZE[1] - CONTEXT_MENU_ROOM[1])
+                if at[0] > room[0] or at[1] > room[1]:
+                    problems.append(f"{where}: {at} right-clicks too near the window's edge for its menu to open "
+                                    "below and right of the pointer, where the map measures it")
+                menu, submenu, context = None, False, at
+            elif opens_sub:
+                submenu, context = True, None
+            else:
+                menu, submenu, context = (title if button == "left" else None), False, None
+    return problems
+
+
 def load_scenario(path: pathlib.Path, targets: list[dict]) -> tuple[list[dict], dict | None]:
-    """A scenario's actions, one per entry, and its tail ({"minutes": M, "focus": [areas]}), checked against the map
-    before the editor starts. Its "vars" work as in a command file."""
+    """A scenario's actions and its tail ({"minutes": M, "focus": [areas]}), checked against the map before the editor
+    starts: an action per entry, and per repetition of a repeat group. Its "vars" work as in a command file."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise UsageError(f"the scenario {path} cannot be read: {error}") from error
+    if not isinstance(data, dict) or not isinstance(data.get("steps", []), list):
+        raise UsageError(f"the scenario {path} is no object with a list of steps")
     problems: list[str] = []
     variables = data.get("vars", {})
     by_name = {target["name"]: target for target in targets}
-    actions = []
+    actions, wheres = [], []
     for index, entry in enumerate(data.get("steps", []), start=1):
         where = f"{path.name} step {index}"
         entry = shots.expand(entry, variables, where, problems)
         if not isinstance(entry, dict):
             problems.append(f"{where}: a step is an object")
             continue
-        steps = scenario_step(entry, by_name, where, problems)
+        count = entry.get("repeat")
+        if next((kind for kind in SCENARIO_KINDS if kind in entry), None) == "repeat" \
+                and not isinstance(count, bool) and isinstance(count, int) and 1 <= count <= MAX_REPEAT:
+            # Each repetition is an action of its own, so a stop or the run's end comes between them.
+            steps = scenario_steps({**entry, "repeat": 1}, by_name, where, problems)
+            for repetition in range(1, count + 1 if steps else 1):
+                actions.append({"target": f"scenario#{index}.{repetition}", "area": "scenario", "steps": steps})
+                wheres.append(f"{where} repetition {repetition}")
+            continue
+        steps = scenario_steps(entry, by_name, where, problems)
         if steps:
             actions.append({"target": f"scenario#{index}", "area": "scenario", "steps": steps})
+            wheres.append(where)
+    problems += check_actions(actions, targets, wheres)
     tail = data.get("tail")
     if tail is not None:
         if not isinstance(tail, dict) or isinstance(tail.get("minutes"), bool) \
@@ -462,25 +674,61 @@ def load_scenario(path: pathlib.Path, targets: list[dict]) -> tuple[list[dict], 
     return actions, tail
 
 
-def load_replay(path: pathlib.Path) -> list[dict]:
+def load_replay(path: pathlib.Path, targets: list[dict]) -> list[dict]:
+    """The actions of an actions.jsonl, checked as a scenario's are, each with the launch it ran in when it says."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-        actions = [json.loads(line) for line in lines if line.strip()]
-    except (OSError, json.JSONDecodeError) as error:
+        records = [(number, json.loads(line)) for number, line in enumerate(lines, start=1) if line.strip()]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise UsageError(f"--replay {path} cannot be read: {error}") from error
-    if not all(isinstance(action, dict) and isinstance(action.get("steps"), list)
-               and all(isinstance(step, dict) and step.get("do") in STEP_KINDS for step in action["steps"])
-               for action in actions):
-        raise UsageError(f"--replay {path} holds a line that is no action of actions.jsonl")
-    return [{key: action[key] for key in ("target", "area", "steps") if key in action} for action in actions]
+    wheres = [f"{path.name} line {number}" for number, _ in records]
+    problems = [f"{where}: a line is an action of actions.jsonl, an object with a list of steps"
+                for where, (_, record) in zip(wheres, records)
+                if not isinstance(record, dict) or not isinstance(record.get("steps"), list)
+                or not isinstance(record.get("launch", 1), int) or isinstance(record.get("launch"), bool)]
+    if not problems:
+        problems = check_actions([record for _, record in records], targets, wheres)
+    if problems:
+        raise UsageError(f"--replay {path} is no action list the run sends: " + "; ".join(problems))
+    return [{key: record[key] for key in ("target", "area", "launch", "steps") if key in record}
+            for _, record in records]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The run
 
-def stage(root: pathlib.Path, source: pathlib.Path, editor: pathlib.Path) -> pathlib.Path:
+# Entities of the samples whose scripts reach outside the editor at Play, which a soak presses over and over: their
+# script component is dropped from the staged copy's scenes. InputProbe (samples/feature_test) writes the clipboard.
+OUTSIDE_SCRIPTS = ("InputProbe",)
+SCRIPT_COMPONENT = "conjure.scripting.script_component"
+
+
+def drop_outside_scripts(project: pathlib.Path) -> list[str]:
+    """Drops the script component of each entity OUTSIDE_SCRIPTS names from the scenes of the project's copy. What it
+    dropped, as "scene: entity"."""
+    dropped = []
+    for scene in sorted((project / "assets").rglob("*.scene.json")):
+        data = json.loads(scene.read_text(encoding="utf-8"))
+        archive = data.get("archive") if isinstance(data, dict) else None
+        entities = archive.get("entities") if isinstance(archive, dict) else None
+        found = []
+        for entity in entities if isinstance(entities, list) else []:
+            components = entity.get("components") if isinstance(entity, dict) else None
+            if not isinstance(components, dict):
+                continue
+            name = (components.get("conjure.scene.name") or {}).get("value")
+            if name in OUTSIDE_SCRIPTS and components.pop(SCRIPT_COMPONENT, None) is not None:
+                found.append(f"{scene.name}: {name}")
+        if found:
+            scene.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            dropped += found
+    return dropped
+
+
+def stage(root: pathlib.Path, source: pathlib.Path, editor: pathlib.Path) -> tuple[pathlib.Path, list[str]]:
     """Empties the run root, writes the editor's fresh user configuration, and copies the project into it as the
-    screenshot runs stage a sample (downloaded assets, the built game assembly). The project's copy."""
+    screenshot runs stage a sample (downloaded assets, the built game assembly), without the scripts that reach
+    outside the editor. The project's copy, and the scripts dropped (drop_outside_scripts)."""
     run = shots.fresh_root(root)
     user = run / "user"
     user.mkdir(parents=True)
@@ -492,7 +740,7 @@ def stage(root: pathlib.Path, source: pathlib.Path, editor: pathlib.Path) -> pat
     shots.stage_downloaded(source, project,
                            pathlib.Path(os.environ.get(shots.DOWNLOADED_ROOT_VARIABLE) or shots.DOWNLOADED_ROOT))
     shots.stage_game_assembly(editor, source, project)
-    return project
+    return project, drop_outside_scripts(project)
 
 
 class LogCounter:
@@ -541,15 +789,25 @@ class Soak:
         self.clock = clock
         self.started = clock()
         self.wall_start = datetime.datetime.now()
-        self.ends = self.started + options.minutes * 60
+        # --minutes, else 60 minutes unless --stop-at gives the end alone; the earlier of the two when both are given.
+        self.limits = []
+        if options.minutes is not None or options.stop_at is None:
+            minutes = options.minutes if options.minutes is not None else DEFAULT_MINUTES
+            self.limits.append((self.started + minutes * 60, f"its {minutes:g} minutes ran out"))
         if options.stop_at is not None:
-            self.ends = min(self.ends, self.started + seconds_until(options.stop_at, self.wall_start))
+            self.limits.append((self.started + seconds_until(options.stop_at, self.wall_start),
+                                f"it reached --stop-at {options.stop_at.strftime('%H:%M')}"))
         self.session = None
         self.window = 0
         self.pointer = None
         self.project = None
         self.launches = 0
+        self.acted_launch = 0  # the launch the last action ran in
+        self.replayed_launch = None  # the launch of the replayed run the last replayed action ran in
         self.count = 0
+        self.escapes = 0  # the Escapes the dialog in front got
+        self.next_escape = self.started
+        self.picture_count = 0
         self.kept = collections.deque(maxlen=KEPT_ACTIONS)
         self.by_target = collections.Counter()
         self.incidents: list[dict] = []
@@ -574,15 +832,17 @@ class Soak:
     def launch(self) -> None:
         self.launches += 1
         self.log.restart()
+        self.kept.clear()  # an incident's evidence is this editor's actions alone
+        self.window, self.escapes, self.next_escape = 0, 0, self.clock()
         self.session = shots.EditorSession(
             shots.editor_arguments(self.options.editor, self.options.run_root, self.project),
             self.options.run_root / shots.TOOL_FOLDER)
         self.window = self.capture.attach(self.session.process.pid, shots.WINDOW_SIZE, shots.EDITOR_START_SECONDS)
         self.pointer = self.capture.pointer(self.window)
         self.pointer.park()
-        self.session.wait_frames(shots.SETTLE_FRAMES, WATCHDOG_SECONDS)
+        self.session.wait_frames(shots.SETTLE_FRAMES, WATCHDOG_SECONDS, self.check)
         self.request("editor.layout.reset", {})
-        self.session.wait_frames(SETTLE_WAIT_FRAMES, WATCHDOG_SECONDS)
+        self.session.wait_frames(SETTLE_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
 
     def shut(self) -> None:
         """Lets go of every button and ends the editor, keeping its log in --out."""
@@ -612,37 +872,54 @@ class Soak:
     # Acting --------------------------------------------------------------------------------------------------------
 
     def check(self) -> None:
-        """The pointer's guard, once a dialog window of the editor's own process in front got Escape: the guard takes
-        any window in front but the editor's for someone else's, which stops the run, but a dialog the editor opened
-        (a file dialog, a message box) is the editor's to close. Someone's input still stops the run first."""
+        """The run's guard, which sends the editor nothing, since it runs inside a request's wait for its answer:
+        someone's input stops the run first; a dialog window of the editor's own in front gets its Escape (dialog);
+        else the pointer's guard, which takes any other window in front for someone else's."""
         self.capture.check()
-        self.dialogs()
+        if not self.dialog():
+            self.pointer.check()
+
+    def held_check(self) -> None:
+        """The guard while a button is held: a dialog of the editor's own in front is an incident, since its Escape
+        cannot go while the button is down, and the incident lets go of it first."""
+        self.capture.check()
+        if self.capture.editor_dialog(self.window):
+            raise Incident("dialog", "a dialog window of the editor's own came to the front while a button was held")
         self.pointer.check()
 
-    def dialogs(self) -> None:
-        """Escape to a dialog of the editor's own in front, noted; an incident when it stays."""
-        for _ in range(DIALOG_ATTEMPTS):
-            dialog = self.capture.editor_dialog(self.window)
-            if not dialog:
-                return
+    def dialog(self) -> bool:
+        """Whether a dialog window of the editor's own (a file dialog, a message box) is in front, the editor's to
+        close: it gets Escape, noted, at most once every DIALOG_ESCAPE_SECONDS, and is an incident once
+        DIALOG_ATTEMPTS Escapes went unheeded."""
+        dialog = self.capture.editor_dialog(self.window)
+        if not dialog:
+            self.escapes = 0
+            return False
+        if self.clock() >= self.next_escape:
+            if self.escapes >= DIALOG_ATTEMPTS:
+                raise Incident("dialog", f"a dialog window of the editor's own stayed after {DIALOG_ATTEMPTS} Escapes")
+            self.escapes += 1
             self.notes.append(f"{self.stamp()} a dialog window of the editor's own came to the front: Escape")
             self.capture.dismiss(dialog)
-            self.session.wait_frames(SETTLE_WAIT_FRAMES, WATCHDOG_SECONDS)
-            self.capture.check()
-        if self.capture.editor_dialog(self.window):
-            raise Incident("dialog", f"a dialog window of the editor's own stayed after {DIALOG_ATTEMPTS} Escapes")
+            self.next_escape = self.clock() + DIALOG_ESCAPE_SECONDS
+        return True
+
+    def settle(self) -> None:
+        """Before each step: the guard, and the frames a dialog of the editor's own needs to go once it got Escape."""
+        self.check()
+        while self.dialog():
+            self.session.wait_frames(STEP_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
 
     def step(self, step: dict) -> None:
         do = step["do"]
-        if do in ("click", "move", "drag", "text", "key"):
-            value = {"click": step.get("at"), "move": step.get("at"), "drag": (step.get("from"), step.get("to")),
-                     "text": step.get("text"), "key": step.get("key")}[do]
-            if do == "drag":
-                value = (tuple(value[0]), tuple(value[1]))
-            elif do in ("click", "move"):
-                value = tuple(value)
-            shots.give_input(shots.Input(do, value, step.get("button", "left"), 0), self.window, self.capture,
-                             self.pointer, self.session)
+        if do in ("click", "drag"):
+            self.press(step)
+        elif do == "move":
+            self.pointer.move(*step["at"])
+        elif do == "text":
+            self.capture.type(self.window, step["text"])
+        elif do == "key":
+            self.capture.press(self.window, step["key"])
         elif do == "chord":
             *modifiers, name = step["keys"]
             self.pointer.chord(modifiers, name)
@@ -659,15 +936,47 @@ class Soak:
             return
         self.session.wait_frames(STEP_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
 
+    def press(self, step: dict) -> None:
+        """A click or a drag as the docs runner gives one (shots.give_input), every wait bounded and guarded: the
+        hover frame by WATCHDOG_SECONDS and the run's guard, the waits with the button down by HELD_WAIT_SECONDS and
+        the held-button guard. The button is let go wherever the step stops (incident, shut)."""
+        button = step.get("button", "left")
+        start = step["at"] if step["do"] == "click" else step["from"]
+        self.pointer.move(*start)
+        self.session.wait_frames(shots.HOVER_FRAMES, WATCHDOG_SECONDS, self.check)
+        self.pointer.press(button)
+        if step["do"] == "click":
+            self.hold(shots.CLICK_HOLD_FRAMES)
+        else:
+            (from_x, from_y), (to_x, to_y) = step["from"], step["to"]
+            self.hold(shots.DRAG_HOLD_FRAMES)
+            for index in range(1, shots.DRAG_STEPS + 1):
+                self.pointer.move(from_x + (to_x - from_x) * index // shots.DRAG_STEPS,
+                                  from_y + (to_y - from_y) * index // shots.DRAG_STEPS)
+                self.hold(1)
+            self.hold(shots.DRAG_HOLD_FRAMES)
+        self.pointer.release(button)
+
+    def hold(self, frames: int) -> None:
+        """Frames drawn while a button is down; an incident ("hold") when they do not come within HELD_WAIT_SECONDS."""
+        try:
+            self.session.wait_frames(frames, shots.HELD_WAIT_SECONDS, self.held_check)
+        except shots.SessionError as error:
+            if "got no answer within" not in str(error):  # EditorSession.request's timeout
+                raise
+            raise Incident("hold", f"the editor drew no frame for {shots.HELD_WAIT_SECONDS} seconds while a button "
+                                   f"was held: {error}") from error
+
     def act(self, action: dict) -> None:
         self.count += 1
-        record = {"n": self.count, "at": round(self.elapsed(), 3), **action}
+        self.acted_launch = self.launches
+        record = {"n": self.count, "at": round(self.elapsed(), 3), "launch": self.launches, **action}
         self.actions_file.write(json.dumps(record) + "\n")
         self.actions_file.flush()
         self.kept.append(record)
         self.by_target[action.get("target", "?")] += 1
         for step in action["steps"]:
-            self.check()
+            self.settle()
             self.step(step)
         # The watchdog: the editor must go on drawing.
         self.session.wait_frames(ACTION_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
@@ -681,15 +990,15 @@ class Soak:
         if self.tail is not None:  # the scenario's random tail, once its steps ran
             tail, self.tail = self.tail, None
             self.picker = Picker(focused(self.targets, tail.get("focus", [])), self.options.seed)
-            self.ends = min(self.ends, self.clock() + tail["minutes"] * 60)
+            self.limits.append((self.clock() + tail["minutes"] * 60,
+                                f"its scenario's tail's {tail['minutes']:g} minutes ran out"))
         return self.picker.next() if self.picker is not None else None
 
     def stop_reason(self) -> str:
         if (self.out / STOP_FILE).exists():
             return f"the {STOP_FILE} file in the output folder stopped it"
-        if self.clock() >= self.ends:
-            return "it reached its time"
-        return ""
+        now = self.clock()
+        return next((reason for end, reason in sorted(self.limits) if now >= end), "")
 
     # Watching ------------------------------------------------------------------------------------------------------
 
@@ -707,7 +1016,8 @@ class Soak:
         self.next_metrics = self.clock() + METRICS_SECONDS
 
     def picture(self, reason: str) -> pathlib.Path | None:
-        name = f"{int(self.elapsed()):06d}s-{reason}.png"
+        self.picture_count += 1  # so a repeated scenario picture keeps every file
+        name = f"{self.picture_count:04d}-{int(self.elapsed()):06d}s-{reason}.png"
         try:
             picture = self.capture.capture(self.window, True)
         except docs_window.Interrupted:
@@ -721,12 +1031,18 @@ class Soak:
         return path
 
     def incident(self, error: Incident) -> None:
+        """Keeps the evidence: every button let go first, then this editor's last actions, a picture unless the editor
+        crashed or Windows takes its window for hung (a capture may wait on it), and the log's tail once it ended."""
         number = len(self.incidents) + 1
+        if self.pointer is not None:
+            self.pointer.let_go()
         folder = self.out / "incidents" / f"{number}-{error.kind}"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "actions.jsonl").write_text("".join(json.dumps(record) + "\n" for record in self.kept),
                                               encoding="utf-8")
-        picture = self.picture(f"incident-{number}") if error.kind != "crash" else None
+        picture = None
+        if error.kind != "crash" and self.window and not self.capture.hung(self.window):
+            picture = self.picture(f"incident-{number}")
         self.shut()
         log = self.out / "logs" / f"editor-{self.launches}.log"
         with contextlib.suppress(OSError):
@@ -735,6 +1051,31 @@ class Soak:
         self.incidents.append({"at": self.stamp(), "kind": error.kind, "message": str(error),
                                "folder": folder.relative_to(self.out).as_posix(),
                                "picture": picture.relative_to(self.out).as_posix() if picture else None})
+
+    def ended_under_guard(self) -> bool:
+        """Whether a guard's stop only saw the editor end: nobody's input came (the capture's own check passes), and
+        the editor's process ended or its window went, so that another window took the front or the pointer's place."""
+        if self.session is None:
+            return False
+        try:
+            self.capture.check()
+        except docs_window.Interrupted:
+            return False
+        if self.session.process.poll() is None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.session.process.wait(GONE_SECONDS)
+        if self.session.process.poll() is not None:
+            return True
+        return bool(self.window) and not self.capture.exists(self.window)  # no window yet: none went
+
+    def guarded(self, error: docs_window.Interrupted) -> bool:
+        """After a guard's stop, every button let go: whether the run ends (it goes on, as after an incident, when the
+        stop only saw the editor end)."""
+        if self.pointer is not None:
+            self.pointer.let_go()
+        if not self.ended_under_guard():
+            raise error
+        return self.cap(Incident("crash", f"the editor ended, which a guard saw first: {error}"))
 
     def classify(self, error: Exception) -> Incident:
         if self.session is not None and self.session.process.poll() is not None:
@@ -747,7 +1088,10 @@ class Soak:
 
     def run(self) -> int:
         try:
-            self.project = stage(self.options.run_root, self.options.project, self.options.editor)
+            project, dropped = stage(self.options.run_root, self.options.project, self.options.editor)
+            self.project = project
+            self.notes += [f"the project's copy runs without the script of {entity}, which reaches outside the editor"
+                           for entity in dropped]
             self.loop()
         except (OSError, ValueError) as error:
             if self.project is not None:
@@ -772,11 +1116,17 @@ class Soak:
 
     def loop(self) -> None:
         while True:
+            reason = self.stop_reason()  # before any start of the editor, so a stop never waits for one
+            if reason:
+                self.ended = reason
+                return
             if self.session is None:
                 try:
                     self.launch()
-                except docs_window.Interrupted:
-                    raise
+                except docs_window.Interrupted as error:
+                    if self.guarded(error):
+                        return
+                    continue
                 except Incident as error:  # a dialog of the editor's own that stayed as it started
                     if self.cap(error):
                         return
@@ -785,14 +1135,20 @@ class Soak:
                     if self.cap(Incident("crash", f"the editor did not start: {error}")):
                         return
                     continue
-            reason = self.stop_reason()
-            if reason:
-                self.ended = reason
-                return
             action = self.next_action()
             if action is None:
                 self.ended = "its listed actions ran out"
                 return
+            launch = action.pop("launch", None)
+            if launch is not None:  # a replayed action, with the launch of the run it came from
+                restarted = self.replayed_launch is not None and launch != self.replayed_launch
+                self.replayed_launch = launch
+                if restarted and self.acted_launch == self.launches:
+                    # The replayed run started its editor again here, and this one has not yet: so it does.
+                    self.notes.append(f"{self.stamp()} the replayed run started its editor again here: so does this")
+                    self.shut()
+                    self.queue.appendleft(action)
+                    continue
             try:
                 self.act(action)
                 if self.clock() >= self.next_metrics:
@@ -800,8 +1156,9 @@ class Soak:
                 if self.clock() >= self.next_picture:
                     self.picture("periodic")
                     self.next_picture = self.clock() + self.options.picture_minutes * 60
-            except docs_window.Interrupted:
-                raise
+            except docs_window.Interrupted as error:
+                if self.guarded(error):
+                    return
             except Incident as error:
                 if self.cap(error):
                     return
@@ -919,8 +1276,10 @@ def check_options(options, targets: list[dict]) -> tuple[list[dict], Picker | No
     """The run's first actions, its picker and its scenario's tail, once every option is checked; UsageError."""
     if options.editor is None or not options.editor.is_file():
         raise UsageError(f"no editor at {options.editor}" if options.editor else "pass --editor")
-    if options.minutes <= 0:
+    if options.minutes is not None and options.minutes <= 0:
         raise UsageError("--minutes must be above 0")
+    if options.picture_minutes <= 0:
+        raise UsageError("--picture-minutes must be above 0")
     project = options.project if options.project.is_absolute() else ROOT / options.project
     if not (project / "project.json").is_file():
         raise UsageError(f"--project {options.project} holds no project.json")
@@ -942,7 +1301,7 @@ def check_options(options, targets: list[dict]) -> tuple[list[dict], Picker | No
     if options.replay is not None:
         if focus or options.scenario:
             raise UsageError("--replay runs its file's actions alone, without --focus or --scenario")
-        return load_replay(options.replay), None, None
+        return load_replay(options.replay, targets), None, None
     if options.scenario is not None:
         if focus:
             raise UsageError("--focus and --scenario do not go together: a scenario's tail names its own focus")
@@ -955,7 +1314,8 @@ def main(argv: list[str] | None = None, capture=None, clock=time.monotonic) -> i
     """The command line. 'capture' stands in for docs_window.WindowsCapture in the tests."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--editor", type=pathlib.Path, help="the conjure_editor to soak")
-    parser.add_argument("--minutes", type=float, default=60.0, help="how long the run lasts (default 60)")
+    parser.add_argument("--minutes", type=float, default=None,
+                        help=f"how long the run lasts (default {DEFAULT_MINUTES:g}, or until --stop-at alone)")
     parser.add_argument("--seed", type=int, default=None, help="the picker's seed (default: from the clock)")
     parser.add_argument("--project", type=pathlib.Path, default=DEFAULT_PROJECT, help="the project, copied first")
     parser.add_argument("--focus", action="append", default=[], help="areas of the layout map to act on")

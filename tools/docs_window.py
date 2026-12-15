@@ -332,6 +332,15 @@ class WindowsCapture:
         """The process's memory and handle counts (process_metrics)."""
         return process_metrics(win32(), process_id)
 
+    def exists(self, window: int) -> bool:
+        """Whether the window is still there: an editor that crashed has none."""
+        return bool(win32().user32.IsWindow(window))
+
+    def hung(self, window: int) -> bool:
+        """Whether Windows takes the window for hung (it has not taken its messages for 5 seconds): a capture of it
+        may wait on it."""
+        return bool(win32().user32.IsHungAppWindow(window))
+
 
 class Guard:
     """The run's hold on the desktop, shared by the Pointer of every page. The run touches the desktop only while it is
@@ -360,6 +369,12 @@ class Guard:
     def leave(self) -> None:
         """Notes the window in front once a page's editor closed: Windows chose it, not the user."""
         self.front = self.desk.settled_foreground()
+
+
+def system_chord(modifiers: list[str], key: str) -> bool:
+    """Whether Windows' shell takes the chord itself, whatever window is in front: Ctrl+Esc opens Start and
+    Ctrl+Shift+Esc opens Task Manager (elevated, for an administrator, with no prompt)."""
+    return key == "escape" and "ctrl" in modifiers
 
 
 class Pointer:
@@ -438,7 +453,11 @@ class Pointer:
         """Presses 'key' (one of CHORD_KEYS) with 'modifiers' (of MODIFIERS) held, every key down and up in one
         SendInput call (WindowsDesk.chord), so nothing stays down between calls and no one's input comes between them.
         SendInput gives keys to the window in front, so the editor must be there: front, whose guard stops the run
-        before anything goes when another window is."""
+        before anything goes when another window is. CaptureError, with nothing sent, for a chord Windows itself
+        takes (system_chord)."""
+        if system_chord(modifiers, key):
+            raise CaptureError(f"{'+'.join([*modifiers, key])} is a chord Windows takes itself, whatever window is in "
+                               "front: the run sends none")
         codes = [MODIFIERS[name] for name in modifiers]
         self.front()
         with self.desk.lock:
@@ -1048,14 +1067,14 @@ class WindowsDesk:
         keys = [(code, False) for code in codes] + [(code, True) for code in reversed(codes)]
         sent = self.insert_keys(keys)
         if sent != len(keys):
+            error = self.api.ctypes.get_last_error()  # the refusal's, before the release below can change it
             # Windows inserts in order: whatever the part that went pressed and did not let up is let up now, tried
             # once and passed over when refused too (Windows resets the keys when it switches desktops).
             went = keys[:sent]
             down = [code for index, (code, up) in enumerate(went) if not up and (code, True) not in went[index + 1:]]
             if down:
                 self.insert_keys([(code, True) for code in reversed(down)])
-            raise Refused(f"Windows refused the keyboard input (error {self.api.ctypes.get_last_error()}): the run "
-                          "stopped")
+            raise Refused(f"Windows refused the keyboard input (error {error}): the run stopped")
         return seen
 
     def insert_keys(self, keys: list[tuple[int, bool]]) -> int:
@@ -1269,6 +1288,7 @@ def win32():
     declare(user32.GetWindowThreadProcessId, [HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD)
     declare(user32.IsWindowVisible, [HWND], BOOL)
     declare(user32.IsWindow, [HWND], BOOL)
+    declare(user32.IsHungAppWindow, [HWND], BOOL)
     declare(user32.GetWindow, [HWND, UINT], HWND)
     declare(user32.GetDpiForWindow, [HWND], UINT)
     declare(user32.IsIconic, [HWND], BOOL)
@@ -1332,6 +1352,7 @@ def win32():
     declare(kernel32.CloseHandle, [wintypes.HANDLE], BOOL)
     declare(kernel32.K32GetProcessMemoryInfo, [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD], BOOL)
     declare(kernel32.GetProcessHandleCount, [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], BOOL)
+    declare(kernel32.GetExitCodeProcess, [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], BOOL)
     declare(user32.GetGuiResources, [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD)
 
     # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2. It fails when the process already chose; that choice stands.
@@ -1341,24 +1362,39 @@ def win32():
 
 
 def process_metrics(api, process_id: int) -> dict:
-    """The memory and handle counts of a process: its working set and private bytes (GetProcessMemoryInfo), its kernel
-    handles (GetProcessHandleCount) and its GDI and USER objects (GetGuiResources). CaptureError when the process
-    cannot be opened or read, as once it ended."""
+    """The memory and handle counts of a running process: its working set and private bytes (GetProcessMemoryInfo),
+    its kernel handles (GetProcessHandleCount) and its GDI and USER objects (GetGuiResources). CaptureError when the
+    process cannot be opened or read, or has ended: one whose handle the caller still holds (as subprocess.Popen does)
+    opens and reads, with counts near nothing, so its exit code is asked first."""
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ = 0x1000, 0x0010
+    STILL_ACTIVE = 259
     GR_GDIOBJECTS, GR_USEROBJECTS = 0, 1
     handle = api.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, process_id)
     if not handle:
         raise CaptureError(f"process {process_id} cannot be opened (error {api.ctypes.get_last_error()})")
     try:
+        code = api.wintypes.DWORD()
+        if not api.kernel32.GetExitCodeProcess(handle, api.ctypes.byref(code)):
+            raise CaptureError(f"process {process_id} cannot be read (error {api.ctypes.get_last_error()})")
+        if code.value != STILL_ACTIVE:
+            raise CaptureError(f"process {process_id} has ended (exit code {code.value})")
         counters = api.PROCESS_MEMORY_COUNTERS_EX()
         counters.cb = api.ctypes.sizeof(counters)
         handles = api.wintypes.DWORD()
         if not api.kernel32.K32GetProcessMemoryInfo(handle, api.ctypes.byref(counters), counters.cb) \
                 or not api.kernel32.GetProcessHandleCount(handle, api.ctypes.byref(handles)):
             raise CaptureError(f"process {process_id} cannot be read (error {api.ctypes.get_last_error()})")
+        objects = []
+        for kind in (GR_GDIOBJECTS, GR_USEROBJECTS):
+            # 0 is a count or a failure; only the last error, cleared first, tells them apart.
+            api.ctypes.set_last_error(0)
+            count = api.user32.GetGuiResources(handle, kind)
+            if not count and api.ctypes.get_last_error():
+                raise CaptureError(f"process {process_id}'s GUI objects cannot be read "
+                                   f"(error {api.ctypes.get_last_error()})")
+            objects.append(count)
         return {"workingSetBytes": counters.WorkingSetSize, "privateBytes": counters.PrivateUsage,
-                "handles": handles.value, "gdiObjects": api.user32.GetGuiResources(handle, GR_GDIOBJECTS),
-                "userObjects": api.user32.GetGuiResources(handle, GR_USEROBJECTS)}
+                "handles": handles.value, "gdiObjects": objects[0], "userObjects": objects[1]}
     finally:
         api.kernel32.CloseHandle(handle)
 

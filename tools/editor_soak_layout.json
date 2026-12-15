@@ -3,7 +3,11 @@
     "Where tools/editor_soak.py clicks: window pixels of the editor's default layout (editor.layout.reset) with",
     "samples/feature_test open, a 1920x1080 client area at 100 % UI scale in the Midnight theme, measured by hand on",
     "the docs screenshot runs' whole-window and menu pictures. The editor cannot say where a panel is, and no command",
-    "is added for tests (AGENTS.md rule 12). Each U-wave adds its new widgets here."
+    "is added for tests (AGENTS.md rule 12). Each U-wave adds its new widgets here.",
+    "A row's context menu holds only the items every row's menu has in the same place: an entity row's first five",
+    "(hierarchy_panel.cpp draw_menu: a child adds Move to root above Delete, the scene's row has Create child alone)",
+    "and an asset row's first (asset_browser_panel.cpp draw_row_menu: scene rows add Open scene and prefab rows",
+    "Instantiate before Copy UUID, so Copy UUID, which writes the user's clipboard, is avoided in both its places)."
   ],
   "window": [1920, 1080],
   "targets": [
@@ -80,8 +84,7 @@
        {"label": "Duplicate", "offset": [47, 36]},
        {"label": "Rename", "offset": [47, 58], "then": "text"},
        {"label": "Disable", "offset": [47, 80]},
-       {"label": "Focus", "offset": [47, 102]},
-       {"label": "Delete", "offset": [47, 133]}
+       {"label": "Focus", "offset": [47, 102]}
      ]},
     {"name": "hierarchy:controls", "area": "hierarchy", "kind": "click",
      "points": [[80, 149], [15, 149], [31, 391], [31, 435]]},
@@ -107,9 +110,8 @@
     {"name": "assets:rows", "area": "assets", "kind": "rows", "at": [300, 922], "pitch": 30, "count": 2,
      "context": [
        {"label": "Reimport", "offset": [45, 15]},
-       {"label": "Instantiate", "offset": [45, 37]},
-       {"label": "Copy UUID", "offset": [45, 59], "avoid": true},
-       {"label": "Delete", "offset": [45, 89]}
+       {"label": "Copy UUID", "offset": [45, 37], "avoid": true},
+       {"label": "Copy UUID (scene and prefab rows)", "offset": [45, 59], "avoid": true}
      ]},
     {"name": "assets:controls", "area": "assets", "kind": "click",
      "points": [[31, 834], [95, 834], [21, 894], [838, 894]]},

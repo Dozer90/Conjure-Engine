@@ -748,6 +748,7 @@ class FakeDesktop32:
         self.gone = set()
         self.closing = set()  # windows gone between the measure of their client area and that of the whole window
         self.entries = []  # every SendInput entry, as sent
+        self.errors = []  # the last error each SendInput call leaves, in turn (else last_error stays)
 
     def MapVirtualKeyW(self, code, kind):  # noqa: N802
         assert kind == 0, kind
@@ -758,6 +759,8 @@ class FakeDesktop32:
 
     def SendInput(self, count, entries, size):  # noqa: N802
         assert len(entries) == count and size == 40
+        if self.errors:
+            self.last_error = self.errors.pop(0)
         inserted = count if self.sent is None else min(self.sent, count)
         for entry in entries:
             self.entries.append(entry)
@@ -1962,8 +1965,9 @@ class ChordAndWheelTests(unittest.TestCase):
         for sent, released in ((1, [0xA2]), (2, [0x5A, 0xA2]), (3, [0xA2])):
             with self.subTest(sent=sent):
                 api = desktop_api(sent=sent)
+                api.user32.errors = [5, 87]  # the refusal's error, then the release attempt's
                 desk = docs_window.WindowsDesk(api, api.user32.watch, self.marker)
-                with self.assertRaisesRegex(docs_window.Refused, "refused the keyboard input"):
+                with self.assertRaisesRegex(docs_window.Refused, r"refused the keyboard input \(error 5\)"):
                     desk.chord([0xA2], 0x5A)
                 again = [(call[2], call[4]) for call in api.user32.calls[4:]]
                 self.assertEqual(again, [(code, 2) for code in released])
@@ -2004,6 +2008,54 @@ class ChordAndWheelTests(unittest.TestCase):
             self.pointer.chord(["ctrl"], "z")
         self.assertEqual(self.fake.actions, [])
 
+    def test_a_chord_windows_takes_itself_never_goes(self) -> None:
+        for modifiers in (["ctrl"], ["ctrl", "shift"], ["shift", "ctrl"]):
+            with self.subTest(modifiers=modifiers):
+                with self.assertRaisesRegex(docs_window.CaptureError, "a chord Windows takes itself"):
+                    self.pointer.chord(modifiers, "escape")
+        self.assertEqual(self.fake.actions, [])
+        self.assertTrue(docs_window.system_chord(["ctrl"], "escape"))
+        self.assertFalse(docs_window.system_chord(["shift"], "escape"))
+        self.assertFalse(docs_window.system_chord([], "escape"))
+        self.pointer.chord(["shift"], "escape")
+        self.assertEqual(self.fake.actions[-1], ("chord", [0xA0], 0x1B))
+
+    def test_no_wheel_turn_goes_once_someone_used_the_desktop(self) -> None:
+        self.pointer.move(10, 10)
+        self.fake.foreign = True
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse"):
+            self.pointer.wheel(1)
+        self.fake.foreign = False
+        self.fake.pointer = (1, 1)  # someone moved the pointer
+        with self.assertRaisesRegex(docs_window.Interrupted, "the pointer was moved"):
+            self.pointer.wheel(1)
+        self.assertNotIn("wheel", [action[0] for action in self.fake.actions])
+
+    def test_a_wheel_turn_goes_only_while_the_watch_sees_the_run(self) -> None:
+        self.api.user32.watch.foreign = True
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse or the keyboard"):
+            self.desk.wheel(1)
+        self.assertEqual(self.api.user32.calls, [])
+        api = desktop_api(blind=True)
+        desk = docs_window.WindowsDesk(api, api.user32.watch, self.marker)
+        with self.assertRaisesRegex(docs_window.Interrupted, "did not see the run's own input"):
+            desk.wheel(1)
+
+    def test_a_dialog_gets_escape_and_nothing_else(self) -> None:
+        api = fake_api()
+        capture = object.__new__(docs_window.WindowsCapture)
+        with unittest.mock.patch.object(docs_window, "win32", return_value=api):
+            capture.dismiss(9)
+        self.assertEqual([(window, message, wparam) for window, message, wparam, _ in api.user32.posted],
+                         [(9, docs_window.WM_KEYDOWN, 0x1B), (9, docs_window.WM_KEYUP, 0x1B)])
+
+    def test_the_editor_s_window_is_asked_whether_it_is_there_and_whether_it_hangs(self) -> None:
+        user32 = types.SimpleNamespace(IsWindow=lambda window: window == 7, IsHungAppWindow=lambda window: window == 8)
+        capture = object.__new__(docs_window.WindowsCapture)
+        with unittest.mock.patch.object(docs_window, "win32", return_value=types.SimpleNamespace(user32=user32)):
+            self.assertEqual((capture.exists(7), capture.exists(6), capture.hung(8), capture.hung(7)),
+                             (True, False, True, False))
+
     def test_a_wheel_turn_needs_the_pointer_on_the_editor_s_window(self) -> None:
         with self.assertRaisesRegex(docs_window.CaptureError, "before the pointer was moved"):
             self.pointer.wheel(1)
@@ -2025,15 +2077,26 @@ class ChordAndWheelTests(unittest.TestCase):
 
 class FakeProcess32:
     """kernel32 and user32 as process_metrics uses them: process 700 is open as handle 70; 'unreadable' makes
-    GetProcessMemoryInfo fail. 'closed' holds the handles closed."""
+    GetProcessMemoryInfo fail, 'ended' gives its exit code, 'counts' are the GDI and USER objects, and 'no_gui' makes
+    GetGuiResources fail as Windows does (0, with error 87). 'closed' holds the handles closed; 'last_error' is the
+    thread's last error, left over from an earlier call at first."""
 
     def __init__(self):
         self.unreadable = False
+        self.ended = None
+        self.counts = {0: 145, 1: 61}
+        self.no_gui = False
         self.closed = []
+        self.last_error = 87
 
     def OpenProcess(self, access, inherit, process):  # noqa: N802 (Windows' names, here and below)
         assert (access, inherit) == (0x1010, False)
         return 70 if process == 700 else 0
+
+    def GetExitCodeProcess(self, handle, code):  # noqa: N802
+        assert handle == 70
+        code.value = 259 if self.ended is None else self.ended
+        return 1
 
     def K32GetProcessMemoryInfo(self, handle, counters, size):  # noqa: N802
         assert handle == 70 and size == ctypes.sizeof(counters) == counters.cb
@@ -2041,11 +2104,16 @@ class FakeProcess32:
         return 0 if self.unreadable else 1
 
     def GetProcessHandleCount(self, handle, count):  # noqa: N802
+        assert handle == 70
         count.value = 812
         return 1
 
     def GetGuiResources(self, handle, kind):  # noqa: N802
-        return {0: 145, 1: 61}[kind]
+        assert handle == 70
+        if self.no_gui:
+            self.last_error = 87
+            return 0
+        return self.counts[kind]
 
     def CloseHandle(self, handle):  # noqa: N802
         self.closed.append(handle)
@@ -2059,7 +2127,9 @@ class ProcessMetricsTests(unittest.TestCase):
         return types.SimpleNamespace(
             kernel32=system, user32=system, PROCESS_MEMORY_COUNTERS_EX=counters,
             wintypes=types.SimpleNamespace(DWORD=Dword),
-            ctypes=types.SimpleNamespace(byref=lambda value: value, sizeof=ctypes.sizeof, get_last_error=lambda: 87))
+            ctypes=types.SimpleNamespace(byref=lambda value: value, sizeof=ctypes.sizeof,
+                                         get_last_error=lambda: system.last_error,
+                                         set_last_error=lambda value: setattr(system, "last_error", value)))
 
     def test_the_memory_and_handle_counts_of_the_process(self) -> None:
         api = self.api()
@@ -2076,6 +2146,25 @@ class ProcessMetricsTests(unittest.TestCase):
         with self.assertRaisesRegex(docs_window.CaptureError, "process 700 cannot be read"):
             docs_window.process_metrics(api, 700)
         self.assertEqual(api.kernel32.closed, [70])
+
+    def test_a_process_that_ended_is_an_error_though_its_handle_still_reads(self) -> None:
+        api = self.api()
+        api.kernel32.ended = 3
+        with self.assertRaisesRegex(docs_window.CaptureError, r"process 700 has ended \(exit code 3\)"):
+            docs_window.process_metrics(api, 700)
+        self.assertEqual(api.kernel32.closed, [70])
+
+    def test_no_gui_objects_is_a_count_whatever_error_an_earlier_call_left(self) -> None:
+        api = self.api()
+        api.kernel32.counts = {0: 0, 1: 0}
+        metrics = docs_window.process_metrics(api, 700)
+        self.assertEqual((metrics["gdiObjects"], metrics["userObjects"]), (0, 0))
+
+    def test_gui_objects_windows_cannot_count_are_an_error_not_none(self) -> None:
+        api = self.api()
+        api.kernel32.no_gui = True
+        with self.assertRaisesRegex(docs_window.CaptureError, r"GUI objects cannot be read \(error 87\)"):
+            docs_window.process_metrics(api, 700)
 
 
 class StructureTests(unittest.TestCase):
