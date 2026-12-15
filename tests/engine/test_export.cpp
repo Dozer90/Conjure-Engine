@@ -604,9 +604,16 @@ namespace {
     }
 
     /// <summary>
+    /// The owner and name of the GitHub remote commit_everything gives its repository. In a CI build Source Link
+    /// would write them into every .pdb, as part of the URL its map derives from the remote (#279), so no binary an
+    /// export ships may hold them.
+    /// </summary>
+    constexpr std::string_view FIXTURE_REMOTE_REPOSITORY = "conjure-engine/export-fixture";
+
+    /// <summary>
     /// Turns the stand-in .git of stage_engine_managed into a real repository holding one commit of everything in
-    /// 'directory', with a GitHub remote (never contacted) from which Source Link derives its URLs: the layout in
-    /// which source control gives the SDK a source root of its own.
+    /// 'directory', with a GitHub remote (never contacted, FIXTURE_REMOTE_REPOSITORY) from which Source Link would
+    /// derive its URLs: the layout in which source control gives the SDK a source root of its own.
     /// </summary>
     void commit_everything(const temp_directory &directory) {
         std::error_code error = {};
@@ -615,7 +622,8 @@ namespace {
         run_git(directory.path(), {"init", "-q"});
         run_git(directory.path(), {"add", "-A"});
         run_git(directory.path(), {"commit", "-q", "-m", "export fixture"});
-        run_git(directory.path(), {"remote", "add", "origin", "https://github.com/conjure-engine/export-fixture.git"});
+        const std::string remote = std::format("https://github.com/{}.git", FIXTURE_REMOTE_REPOSITORY);
+        run_git(directory.path(), {"remote", "add", "origin", remote});
     }
 
     /// <summary>
@@ -637,8 +645,10 @@ namespace {
     }
 
     /// <summary>
-    /// Checks that no binary holds one of 'roots': in the bytes of each file (holds_root), then, when Python was found
-    /// at configure time, in the documents of the .pdb files too, with tools/check_distribution_paths.py.
+    /// Checks that no binary holds one of 'roots' or a SourceLink map (#279): in the bytes of each file (holds_root,
+    /// and the remote of commit_everything, which a map would name), then, when Python was found at configure time,
+    /// with tools/check_distribution_paths.py --no-source-link, which also reads the documents of the .pdb files and
+    /// finds a SourceLink map by its kind.
     /// </summary>
     void check_no_machine_paths(
       const std::vector<std::filesystem::path> &binaries,
@@ -651,6 +661,7 @@ namespace {
                 CAPTURE(root.string());
                 CHECK_FALSE(holds_root(data, root));
             }
+            CHECK(data.find(FIXTURE_REMOTE_REPOSITORY) == std::string::npos);
         }
 
         const std::string_view python = CONJURE_ENGINE_TEST_PYTHON;
@@ -673,6 +684,7 @@ namespace {
             check.arguments.emplace_back("--binary");
             check.arguments.push_back(utf8(binary));
         }
+        check.arguments.emplace_back("--no-source-link");
         check.mergeStderr = true;
         check.timeoutSeconds = TOOL_SECONDS;
         const core::result<core::process_result> checked = core::process::run(check);
@@ -1779,6 +1791,8 @@ TEST_SUITE("engine/export") {
         for (usize index = 0; index < commands.size(); ++index) {
             CAPTURE(index);
             CHECK(count_argument(commands[index], "-p:ContinuousIntegrationBuild=true") == 1);
+            // #279: without it the CI build has Source Link write the URL of the repository's remote into every .pdb.
+            CHECK(count_argument(commands[index], "-p:EnableSourceLink=false") == 1);
             CHECK(arguments_with_prefix(commands[index], "-p:ArtifactsPivots=") == expectedPivots);
         }
     }
@@ -2506,6 +2520,7 @@ TEST_SUITE("engine/export") {
         REQUIRE(managedDir.size() == 1);
         CHECK(managedDir.front() == "-p:ConjureManagedDir=" + utf8(prebuilt));
         CHECK(count_argument(build, "-p:ContinuousIntegrationBuild=true") == 1);
+        CHECK(count_argument(build, "-p:EnableSourceLink=false") == 1);
 
         settings.scriptsProject.clear();
         CHECK(managed_export_commands(settings, scripting_settings{}, managed, targets, artifacts, prebuilt).empty());
@@ -3067,7 +3082,9 @@ TEST_SUITE("engine/export") {
         // (follow-up FU-ARTIFACTS). In a repository with a commit source control gives the root, and the export's
         // source roots file must not add the project's directory: the SDK maps the repository to /_/, the path Source
         // Link's URLs start from, and a root of the project's would take the longer match. It adds the intermediate
-        // directory, which lies outside the repository and gets a root of its own.
+        // directory, which lies outside the repository and gets a root of its own. The repository's remote is on
+        // GitHub, so a .pdb of the CI build would carry a SourceLink map naming it unless the export turns Source Link
+        // off (#279); check_no_machine_paths looks for both.
         log_capture logs = {};
         temp_directory directory("engine_export_managed_paths");
         bool exportDebugSymbols = false;

@@ -23,10 +23,14 @@ namespace {
 
     // Code sweep F776: only an export builds as a CI build. The SDK then turns on DeterministicSourcePaths and maps
     // every source root to /_/, /_1/, ... in the paths the compiler records (the .pdb path in the assembly, the
-    // documents of the .pdb, CallerFilePath), and Source Link embeds the URL of the repository's remote when it has
-    // one, so no folder of the exporting machine ships with the game. Local builds never pass it, so they keep the
-    // real paths a debugger needs (cmake/ConjureManaged.cmake, managed_build_runner).
+    // documents of the .pdb, CallerFilePath), so no folder of the exporting machine ships with the game. Local builds
+    // never pass it, so they keep the real paths a debugger needs (cmake/ConjureManaged.cmake, managed_build_runner).
     constexpr const char *CONTINUOUS_INTEGRATION_BUILD = "-p:ContinuousIntegrationBuild=true";
+
+    // #279: a CI build would also make Source Link write the URL of the repository's remote into every .pdb, and a
+    // game that keeps its debug symbols would ship the address of its repository, a private one too. Source control
+    // still gives the repository's root without it, so the paths stay mapped as above.
+    constexpr const char *NO_SOURCE_LINK = "-p:EnableSourceLink=false";
 
     // Follow-up FU-PDB: source control supplies a source root only in a git repository with at least one commit, so
     // a project outside one kept every path. The export makes each project it builds import this file (MSBuild
@@ -135,10 +139,12 @@ namespace {
     }
 
     /// <summary>
-    /// The arguments that make a command map the source paths: the CI build and the import of the source roots file.
+    /// The arguments that make a command map the source paths: the CI build without Source Link and the import of the
+    /// source roots file.
     /// </summary>
     void map_source_roots(std::vector<std::string> &arguments, const std::filesystem::path &sourceRootsTargets) {
         arguments.emplace_back(CONTINUOUS_INTEGRATION_BUILD);
+        arguments.emplace_back(NO_SOURCE_LINK);
         arguments.push_back("-p:CustomAfterMicrosoftCommonTargets=" + property_value(sourceRootsTargets));
     }
 

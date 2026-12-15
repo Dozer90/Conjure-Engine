@@ -138,7 +138,8 @@ target_compile_definitions(conjure_engine_tests PRIVATE
 
 # The [dotnet][slow] export cases of test_export.cpp run export step 3 with the real dotnet over copies of the engine's
 # managed projects. The first (follow-up FU-PDB) exports the game template and checks the managed assemblies with
-# tools/check_distribution_paths.py, outside git and, with git, in a repository with a commit; the second (follow-up
+# tools/check_distribution_paths.py, outside git and, with git, in a repository with a commit and a GitHub remote,
+# whose URL no .pdb may carry as a SourceLink map (#279, --no-source-link); the second (follow-up
 # FU-MANAGEDDIR) exports the scripts project the editor's script.create writes, built from
 # managed/Conjure.Templates/Game/Game.csproj and Scripts/Behaviour.cs.template, the files the editor embeds; the third
 # (follow-up FU-ARTIFACTS) exports the game template into the default artifacts directory and into one the caller names,
