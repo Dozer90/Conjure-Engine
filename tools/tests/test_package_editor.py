@@ -4,7 +4,9 @@
 Asserts that a release tag gives its label only when its version is the project's, that a label CMake would refuse is
 refused, that the package name is read from a CPack configuration, that the checksum file has the format CPack writes,
 that the layout check names what an unpacked package lacks and every debug Visual C++ runtime it carries (fake
-folders, for both platforms), and that unpacking a .zip and a .tar.gz gives their single top folder.
+folders, for both platforms), and that unpacking a .zip and a .tar.gz gives their single top folder. It also reads
+.github/workflows/release.yml, which runs the script: each package job deletes the fixed release folder its copy step
+made, never a folder an inherited RELEASE_ROOT names.
 Runs as the CTest entry `build.package_tool`; no third-party test framework is needed.
 """
 
@@ -16,6 +18,7 @@ import hashlib
 import importlib.util
 import io
 import pathlib
+import re
 import sys
 import tarfile
 import tempfile
@@ -23,6 +26,7 @@ import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 TOOL = HERE.parent / "package_editor.py"
+RELEASE_WORKFLOW = HERE.parent.parent / ".github" / "workflows" / "release.yml"
 
 
 def load_tool():
@@ -570,6 +574,40 @@ def response_read(tool) -> None:
 tool_module = load_tool()
 
 
+def workflow_steps(text: str) -> dict[str, list[str]]:
+    """The steps of each job of a workflow, keyed by the job's name, as text without comment lines."""
+    jobs: dict[str, list[str]] = {}
+    job = None
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        header = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if header:
+            job = header.group(1)
+            jobs[job] = []
+        elif job is not None and line.startswith("      - "):
+            jobs[job].append(line + "\n")
+        elif job is not None and jobs[job]:
+            jobs[job][-1] += line + "\n"
+    return jobs
+
+
+def release_cleanup_fixed(_tool) -> None:
+    """An always() cleanup that read RELEASE_ROOT would delete what the runner's environment names when the copy step
+    never ran: each package job's cleanup sets the copy step's path itself and deletes that."""
+    jobs = workflow_steps(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    for job, delete in (("package-windows", 'cmd /c rd /s /q "$root"'), ("package-linux", 'rm -rf "$root"')):
+        copy_steps = [step for step in jobs[job] if "name: Copy the checkout to the release folder" in step]
+        cleanups = [step for step in jobs[job] if "name: Delete the release folder" in step]
+        assert len(copy_steps) == 1 and len(cleanups) == 1, f"{job}: {len(copy_steps)} copy, {len(cleanups)} cleanup"
+        root = re.search(r"^\s*(\$root = .+|root=.+)$", copy_steps[0], re.MULTILINE)
+        assert root, f"{job}: the copy step sets no root"
+        cleanup = cleanups[0]
+        assert re.search(rf"^\s*{re.escape(root.group(1))}$", cleanup, re.MULTILINE), f"{job}: another root"
+        assert "RELEASE_ROOT" not in cleanup, f"{job}: the cleanup reads RELEASE_ROOT"
+        assert delete in cleanup and "if: always()" in cleanup, f"{job}: no always() delete of $root"
+
+
 def main() -> int:
     cases = [
         ("package_editor - a release tag gives its label only for the project's version", tag_gives_label),
@@ -596,6 +634,8 @@ def main() -> int:
         ("package_editor - the everyday Development tree is refused unless asked for", everyday_tree_refused),
         ("package_editor - the .tar.gz is rewritten so that no header names an owner", tar_owners_normalized),
         ("package_editor - the result of one --exec response is read past events", response_read),
+        ("package_editor - release.yml deletes the release folder of its copy step, never RELEASE_ROOT's",
+         release_cleanup_fixed),
     ]
     failures: list[str] = []
     for title, case in cases:

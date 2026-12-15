@@ -136,6 +136,11 @@ jobs:
     if: needs.preflight.outputs.skip != 'true'
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 180
+    env:
+      # No MSBuild node or C# compiler server outlives the build: one would hold files of the release folder open,
+      # which the last step could then not delete.
+      MSBUILDDISABLENODEREUSE: "1"
+      UseSharedCompilation: "false"
     steps:
       # clean: git clean -ffdx and a hard reset, so no untracked file or build tree of an earlier job is there when
       # the job starts.
@@ -192,11 +197,20 @@ jobs:
           path: ${{ env.RELEASE_ROOT }}/build/package-windows-msvc-dev/packages/Conjure-*
           if-no-files-found: error
           retention-days: 1
+      # The release folder's path again, never RELEASE_ROOT: when the copy step did not run, that name may come from
+      # the runner's own environment. A build server of the release SDK is stopped first: rd /s leaves the files a
+      # process holds open behind and still exits 0, hence the check after it.
       - name: Delete the release folder
         if: always()
         shell: powershell
         run: |
-          if ($env:RELEASE_ROOT -and (Test-Path -LiteralPath $env:RELEASE_ROOT)) { cmd /c rd /s /q "$env:RELEASE_ROOT" }
+          $root = Join-Path $env:SystemDrive 'conjure-release'
+          $dotnet = Join-Path $root 'build\release-dotnet\dotnet.exe'
+          if (Test-Path -LiteralPath $dotnet) { & $dotnet build-server shutdown }
+          if (Test-Path -LiteralPath $root) { cmd /c rd /s /q "$root" }
+          if (Test-Path -LiteralPath $root) {
+            Write-Output "::warning::Files of $root are left; the next release run deletes the folder first."
+          }
           git worktree prune
 
   package-linux:
@@ -210,6 +224,9 @@ jobs:
         shell: bash
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 12
+      # As in package-windows: here a server would go on running from the deleted release folder.
+      MSBUILDDISABLENODEREUSE: "1"
+      UseSharedCompilation: "false"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -248,10 +265,17 @@ jobs:
           path: ${{ env.RELEASE_ROOT }}/build/package-linux-gcc-dev/packages/Conjure-*
           if-no-files-found: error
           retention-days: 1
+      # As in package-windows: the release folder's path again, never RELEASE_ROOT.
       - name: Delete the release folder
         if: always()
         run: |
-          if [ -n "${RELEASE_ROOT:-}" ]; then rm -rf "$RELEASE_ROOT"; fi
+          root=/tmp/conjure-release
+          dotnet="$root/build/release-dotnet/dotnet"
+          if [ -x "$dotnet" ]; then "$dotnet" build-server shutdown || true; fi
+          rm -rf "$root" || true
+          if [ -e "$root" ]; then
+            echo "::warning::Files of $root are left; the next release run deletes the folder first."
+          fi
           git worktree prune
 
   # Creates the draft with GitHub's REST API (no tool beyond PowerShell) and uploads every package and checksum. An

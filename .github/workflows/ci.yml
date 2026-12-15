@@ -11,18 +11,17 @@
 # not ask for GitHub-hosted runners and for a pull request whose head repository is this one, a GitHub-hosted image
 # for every other event. A change to the rule is made in every job.
 #
-# build-test and style-and-headers run on Windows, where no step uses bash (on the self-hosted Windows runner bash is
-# not Git's). build-test-linux runs on Linux, where every step uses bash. The self-hosted Linux runner's user has no
-# sudo, so no step installs a package there: the compilers, CMake, Ninja, git-lfs and the libraries are on the
-# machine; on GitHub's image one step installs the libraries. Its builds and tests run 12 jobs wide on the self-hosted
-# runner (CMAKE_BUILD_PARALLEL_LEVEL, ctest -j), which fits that runner's memory, and 4 on GitHub's, which has 4
-# cores. The two build-test jobs run the same steps in the same order, each written for its shell, except Set up MSVC
-# and the Development leg's Export smoke, which only build-test has (the Linux job has no Development leg), the
-# sanitizer options the Linux test steps set and the Linux job's package step: a step changed in one is changed in
-# the other. The macOS leg (macos-debug) was removed until a macOS runner exists; it is restored from git history
-# (commit 2189d97 removed it) with runs-on set to that runner's labels. A job reuses no build state from an earlier
-# one: checkout cleans the workspace. Each self-hosted runner runs its jobs one after another, each from a clean
-# checkout, hence the 120-minute timeouts.
+# build-test and style-and-headers run on Windows, where steps use PowerShell or cmd, never bash. build-test-linux runs
+# on Linux, where every step uses bash. The self-hosted Linux runner's user has no sudo, so no step installs a package
+# there: the compilers, CMake, Ninja, git-lfs and the libraries are on the machine; on GitHub's image one step installs
+# the libraries. Its builds and tests run 12 jobs wide on the self-hosted runner (CMAKE_BUILD_PARALLEL_LEVEL, ctest -j),
+# which fits that runner's memory, and 4 on GitHub's, which has 4 cores. The two build-test jobs run the same steps in
+# the same order, each written for its shell, except Set up MSVC and the Development leg's Export smoke, which only
+# build-test has (the Linux job has no Development leg), the sanitizer options the Linux test steps set and the Linux
+# job's package step: a step changed in one is changed in the other. The macOS leg (macos-debug) was removed until a
+# macOS runner exists; it is restored from git history (commit 2189d97 removed it) with runs-on set to that runner's
+# labels. A job reuses no build state from an earlier one: checkout cleans the workspace. Each self-hosted runner runs
+# its jobs one after another, each from a clean checkout, hence the 120-minute timeouts.
 
 name: CI
 
@@ -43,9 +42,13 @@ on:
 permissions:
   contents: read
 
+# A manual run has a group of its own, so it neither waits behind the runs of pushes nor cancels one of them. A newer
+# push to a pull request cancels the running check. A push to main never cancels a running check, but a group holds
+# one pending run, so a newer push to main replaces a pending one.
 concurrency:
-  group: ci-${{ github.ref }}
-  # A newer push to a pull request supersedes the running check; every push to main keeps its own result.
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.run_id)
+    || format('ci-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

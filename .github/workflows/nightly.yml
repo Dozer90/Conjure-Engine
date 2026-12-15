@@ -5,11 +5,11 @@
 # short set of unit suites (#221), a modules-only build without the renderer and the benchmarks at the ci machine class.
 # Nothing here gates a pull request; a red nightly is a ticket for the module owner.
 #
-# The runners are the two of ci.yml. The Windows jobs run on [self-hosted, Windows, X64], where no step uses bash:
-# on that runner it is the WSL launcher. The Linux jobs (full-matrix-nightly-linux, linux-clang-tsan,
+# The runners are the self-hosted runners of ci.yml. The Windows jobs run on [self-hosted, Windows, X64], where steps
+# use PowerShell or cmd, never bash. The Linux jobs (full-matrix-nightly-linux, linux-clang-tsan,
 # distribution-export-linux, golden-vulkan-lavapipe, renderer-off-linux, benchmarks-linux) run on
 # [self-hosted, Linux, X64] with bash, install no package (the runner's user has no sudo) and build and test 12 jobs
-# wide (CMAKE_BUILD_PARALLEL_LEVEL, ctest -j 12) to fit its 15 GB of memory. full-matrix-nightly-linux,
+# wide (CMAKE_BUILD_PARALLEL_LEVEL, ctest -j 12), which fits that runner's memory. full-matrix-nightly-linux,
 # distribution-export-linux and benchmarks-linux are the twins of full-matrix-nightly, distribution-export and
 # benchmarks-ci-class: the same steps in the same order written for bash, without Set up MSVC and with the sanitizer
 # options in the Linux test steps; a step changed in one is changed in the other. The macOS leg (macos-debug) was

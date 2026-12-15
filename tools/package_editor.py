@@ -88,7 +88,8 @@ PATH_CHECK_FINDINGS = 1
 # The environment variables that name the account this script runs as: USERNAME on Windows, USER on Linux. The names
 # are read at run time to look for them in the packages and the symbols. The script writes them into no file and
 # shows them redacted in its findings and errors (redact()); the paths it prints, as every build tool's output does,
-# still name the account where the checkout lies in the home folder (a local run, the Linux runner).
+# still name the account where the checkout lies in the home folder (a local run, a runner whose work folder lies
+# there).
 ACCOUNT_VARIABLES = ("USERNAME", "USER")
 # An account name shorter than this would match the bytes of any large binary as a plain pattern: it is looked for as
 # a whole path component instead.
@@ -327,8 +328,8 @@ def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str,
         files = sorted(path for path in staging.rglob("*") if path.is_file())
         if not files:
             raise PackagingError("the symbols component installed no file: the tree wrote no .pdb files")
-        # The .pdb files name the build tree by nature (the release runner's work folder holds no account name), but
-        # never this machine's account or its own folders.
+        # The .pdb files name the build tree by nature (in a release, the release folder outside the runner's work
+        # folder), but never this machine's account or its own folders.
         findings = machine_findings(staging, machine_folders(), account_names())
         if findings:
             report = "\n".join(findings)
@@ -644,7 +645,7 @@ def response_result(ndjson: str, request_id: int) -> dict:
 def scratch_parent(dev_dir: pathlib.Path) -> pathlib.Path:
     """The folder of this script's scratch folders, in the Development tree: a scratch folder in the temp folder
     would put the account's temp path into the log of every command that names it, also where the checkout does not
-    lie in the home folder (the Windows runner)."""
+    lie in the home folder."""
     folder = dev_dir / "package_scratch"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
