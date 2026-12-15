@@ -4,7 +4,8 @@ Counted heap allocation and the engine's allocators. Everything that needs heap 
 standard library and the core containers goes through this area, so the process-wide counters see every
 block the engine acquires by hand. The core containers (`small_vector`, `stable_vector`,
 `flat_hash_map`) allocate through `std::allocator` from isolated private functions and are not counted
-(test executables count them anyway, because `tracked_global_new.cpp` routes `operator new` here).
+(test executables count them anyway, because `tracked_global_new.cpp` counts `operator new`: through
+`tracked_allocate` on Windows and macOS, through `record_allocation` on Linux, for the threads it counts there).
 Design: `docs/design/10_core.md` section 2.5. Public headers: `conjure/core/memory/`, umbrella
 `conjure/core/memory/memory.h`. Namespace `conjure::core::memory`.
 

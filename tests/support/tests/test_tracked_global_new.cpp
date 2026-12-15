@@ -18,7 +18,9 @@
     #include <dlfcn.h>
 
     #include <cstdint>
+    #include <memory>
     #include <new>
+    #include <string>
 #endif
 
 // Self-tests of the global operator new/delete replacement every test executable is built with
@@ -67,25 +69,31 @@ namespace {
 #endif
 
 #if CONJURE_PLATFORM_LINUX
-    using foreign_thread_run = int (*)(void (*)(void *), void *);
+    using library_thread_run = int (*)(void (*)(void *), void *);
 
     /// <summary>
-    /// conjure_foreign_thread_run of the stand-in for a library from outside the build (foreign_thread.cpp,
-    /// built outside the executables' directory), loaded once and kept for the process.
+    /// conjure_foreign_thread_run of a build of foreign_thread.cpp: CONJURE_SUPPORT_FOREIGN_THREAD_PATH,
+    /// built outside the executables' directory (code from outside the build), or
+    /// CONJURE_SUPPORT_BUILD_THREAD_PATH, built in a folder below it (the build's own). The library stays
+    /// loaded for the rest of the process.
     /// </summary>
-    foreign_thread_run load_foreign_thread_run() {
-        static void *sLibrary = dlopen(CONJURE_SUPPORT_FOREIGN_THREAD_PATH, RTLD_NOW | RTLD_LOCAL);
-        REQUIRE_MESSAGE(sLibrary != nullptr, "dlopen failed: " << dlerror());
-        void *symbol = dlsym(sLibrary, "conjure_foreign_thread_run");
+    library_thread_run load_library_thread_run(const char *path) {
+        void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        if (library == nullptr) {
+            const char *error = dlerror();
+            const std::string text = error == nullptr ? std::string("no error text") : std::string(error);
+            FAIL("dlopen failed: " << text);
+        }
+        void *symbol = dlsym(library, "conjure_foreign_thread_run");
         REQUIRE(symbol != nullptr);
-        return reinterpret_cast<foreign_thread_run>(symbol);
+        return reinterpret_cast<library_thread_run>(symbol);
     }
 
     /// <summary>
-    /// Runs 'work' on a thread the foreign library starts, and requires that it ran.
+    /// Runs 'work' on a thread the loaded library starts, and requires that it ran.
     /// </summary>
-    template<typename Work>
-    void run_on_foreign_thread(foreign_thread_run run, Work &work) {
+    template <typename Work>
+    void run_on_library_thread(library_thread_run run, Work &work) {
         const auto trampoline = [](void *argument) {
             (*static_cast<Work *>(argument))();
         };
@@ -184,87 +192,6 @@ TEST_SUITE("testing/tracked_global_new") {
         CHECK(frees == expectedFrees);
     }
 
-#if CONJURE_PLATFORM_LINUX
-
-    /*-----------------------------------------------------------------------*/
-    // Threads started by code from outside the build (Linux, #262)
-
-    TEST_CASE("operator new - a thread a library from outside the build started counts no allocation") {
-        const foreign_thread_run run = load_foreign_thread_run();
-        u64 allocations = 1;
-        u64 frees = 1;
-        usize size = 0;
-        auto work = [&allocations, &frees, &size] {
-            allocation_scope scope = {};
-            size = make_and_drop_vector();
-            allocations = scope.allocation_count();
-            frees = scope.free_count();
-        };
-
-        memory_guard guard = {};
-        run_on_foreign_thread(run, work);
-        CHECK(size == 64);
-        CHECK(allocations == 0);
-        CHECK(frees == 0);
-        CHECK(guard.live_delta() == 0);
-    }
-
-    TEST_CASE("operator new - a foreign thread's block is not counted when the test thread frees it") {
-        const foreign_thread_run run = load_foreign_thread_run();
-        int *values = nullptr;
-        auto work = [&values] {
-            values = new int[16]();
-        };
-        run_on_foreign_thread(run, work);
-        REQUIRE(values != nullptr);
-
-        allocation_scope scope = {};
-        memory_guard guard = {};
-        delete[] values;
-        CHECK(scope.free_count() == 0);
-        CHECK(guard.live_delta() == 0);
-    }
-
-    TEST_CASE("operator new - a block the test thread allocated is counted when a foreign thread frees it") {
-        const foreign_thread_run run = load_foreign_thread_run();
-        memory_guard guard = {};
-        int *values = new int[16]();
-        CHECK(guard.live_delta() == 1);
-
-        auto work = [&values] {
-            delete[] values;
-            values = nullptr;
-        };
-        run_on_foreign_thread(run, work);
-        CHECK(values == nullptr);
-        CHECK(guard.live_delta() == 0);
-    }
-
-    TEST_CASE("operator new - an over-aligned block keeps its alignment and its count, on either kind of thread") {
-        constexpr std::size_t ALIGNMENT = 256;
-        const foreign_thread_run run = load_foreign_thread_run();
-
-        allocation_scope scope = {};
-        void *counted = ::operator new(40, std::align_val_t{ALIGNMENT});
-        CHECK(reinterpret_cast<std::uintptr_t>(counted) % ALIGNMENT == 0);
-        CHECK(scope.allocation_count() == 1);
-        CHECK(scope.allocated_bytes() == 40);
-
-        void *uncounted = nullptr;
-        auto work = [&uncounted] {
-            uncounted = ::operator new(40, std::align_val_t{ALIGNMENT});
-        };
-        run_on_foreign_thread(run, work);
-        CHECK(reinterpret_cast<std::uintptr_t>(uncounted) % ALIGNMENT == 0);
-        CHECK(scope.allocation_count() == 1);
-
-        ::operator delete(uncounted, std::align_val_t{ALIGNMENT});
-        ::operator delete(counted, 40, std::align_val_t{ALIGNMENT});
-        CHECK(scope.free_count() == 1);
-    }
-
-#endif
-
     TEST_CASE("operator new - a thread_local the thread grew and released at its exit leaves no live allocation") {
         memory_guard guard = {};
 
@@ -276,4 +203,140 @@ TEST_SUITE("testing/tracked_global_new") {
         const i64 afterExit = guard.live_delta();
         CHECK(afterExit == 0);
     }
+
+#if CONJURE_PLATFORM_LINUX
+
+    /*-----------------------------------------------------------------------*/
+    // Threads started by code from outside the build (Linux, #262)
+
+    TEST_CASE("regression - #262 a thread a library from outside the build started counts no allocation") {
+        const library_thread_run run = load_library_thread_run(CONJURE_SUPPORT_FOREIGN_THREAD_PATH);
+        u64 allocations = 1;
+        u64 frees = 1;
+        usize size = 0;
+        auto work = [&allocations, &frees, &size] {
+            allocation_scope scope = {};
+            size = make_and_drop_vector();
+            allocations = scope.allocation_count();
+            frees = scope.free_count();
+        };
+
+        memory_guard guard = {};
+        run_on_library_thread(run, work);
+        CHECK(size == 64);
+        CHECK(allocations == 0);
+        CHECK(frees == 0);
+        CHECK(guard.live_delta() == 0);
+    }
+
+    TEST_CASE("operator new - a thread a library in the build's directory started is counted") {
+        const library_thread_run run = load_library_thread_run(CONJURE_SUPPORT_BUILD_THREAD_PATH);
+        allocation_scope reference = {};
+        const usize referenceSize = make_and_drop_vector();
+        const u64 expectedAllocations = reference.allocation_count();
+
+        u64 allocations = 0;
+        usize size = 0;
+        auto work = [&allocations, &size] {
+            allocation_scope scope = {};
+            size = make_and_drop_vector();
+            allocations = scope.allocation_count();
+        };
+        run_on_library_thread(run, work);
+        CHECK(referenceSize == 64);
+        CHECK(size == 64);
+        CHECK(expectedAllocations >= 1);
+        CHECK(allocations == expectedAllocations);
+    }
+
+    TEST_CASE("operator new - a foreign thread's block is not counted when the test thread frees it") {
+        const library_thread_run run = load_library_thread_run(CONJURE_SUPPORT_FOREIGN_THREAD_PATH);
+        std::unique_ptr<int[]> values = nullptr;
+        auto work = [&values] {
+            values = std::make_unique<int[]>(16);
+        };
+        run_on_library_thread(run, work);
+        REQUIRE(values != nullptr);
+
+        allocation_scope scope = {};
+        memory_guard guard = {};
+        values.reset();
+        CHECK(scope.free_count() == 0);
+        CHECK(guard.live_delta() == 0);
+    }
+
+    TEST_CASE("operator new - a block the test thread allocated is counted when a foreign thread frees it") {
+        const library_thread_run run = load_library_thread_run(CONJURE_SUPPORT_FOREIGN_THREAD_PATH);
+        memory_guard guard = {};
+        std::unique_ptr<int[]> values = std::make_unique<int[]>(16);
+        CHECK(guard.live_delta() == 1);
+
+        auto work = [&values] {
+            values.reset();
+        };
+        run_on_library_thread(run, work);
+        CHECK(values == nullptr);
+        CHECK(guard.live_delta() == 0);
+    }
+
+    // The two limits of classifying by thread (tracked_global_new.cpp, "Limit:"): a block reallocated on
+    // the other kind of thread than the one that allocated it moves a gate by one. Pinned so a change to
+    // the rule shows here.
+
+    TEST_CASE("operator new - a test-thread vector a foreign thread grows reads as one free too many") {
+        const library_thread_run run = load_library_thread_run(CONJURE_SUPPORT_FOREIGN_THREAD_PATH);
+        std::vector<int> values = {};
+        values.reserve(4);
+
+        memory_guard guard = {};
+        auto work = [&values] {
+            values.reserve(64);
+        };
+        run_on_library_thread(run, work);
+        CHECK(values.capacity() >= 64);
+        CHECK(guard.live_delta() == -1);
+        guard.reset_baseline();
+        values = std::vector<int>();
+    }
+
+    TEST_CASE("operator new - a foreign-thread vector the test thread grows reads as one leak") {
+        const library_thread_run run = load_library_thread_run(CONJURE_SUPPORT_FOREIGN_THREAD_PATH);
+        std::vector<int> values = {};
+        auto work = [&values] {
+            values.reserve(4);
+        };
+        run_on_library_thread(run, work);
+
+        memory_guard guard = {};
+        values.reserve(64);
+        CHECK(values.capacity() >= 64);
+        CHECK(guard.live_delta() == 1);
+        values = std::vector<int>();
+        CHECK(guard.live_delta() == 0);
+    }
+
+    TEST_CASE("operator new - an over-aligned block keeps its alignment and its count, on either kind of thread") {
+        constexpr std::size_t ALIGNMENT = 256;
+        const library_thread_run run = load_library_thread_run(CONJURE_SUPPORT_FOREIGN_THREAD_PATH);
+
+        allocation_scope scope = {};
+        void *counted = ::operator new(40, std::align_val_t{ALIGNMENT});
+        CHECK(reinterpret_cast<std::uintptr_t>(counted) % ALIGNMENT == 0);
+        CHECK(scope.allocation_count() == 1);
+        CHECK(scope.allocated_bytes() == 40);
+
+        void *uncounted = nullptr;
+        auto work = [&uncounted] {
+            uncounted = ::operator new(40, std::align_val_t{ALIGNMENT});
+        };
+        run_on_library_thread(run, work);
+        CHECK(reinterpret_cast<std::uintptr_t>(uncounted) % ALIGNMENT == 0);
+        CHECK(scope.allocation_count() == 1);
+
+        ::operator delete(uncounted, std::align_val_t{ALIGNMENT});
+        ::operator delete(counted, 40, std::align_val_t{ALIGNMENT});
+        CHECK(scope.free_count() == 1);
+    }
+
+#endif
 }

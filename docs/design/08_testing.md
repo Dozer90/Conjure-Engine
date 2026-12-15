@@ -130,12 +130,16 @@ allocatedBytes }` (cumulative; `core::memory::memory_snapshot`). Counters come f
 `tracked_global_new.cpp`, by engine allocators' block acquisition,
 and by the Jolt hooks the physics module installs (`JPH::Allocate`, `JPH::Reallocate`, `JPH::Free`,
 `JPH::AlignedAllocate`, `JPH::AlignedFree`). Live bytes are not tracked (sized `operator delete` is
-not guaranteed); counts are what the gates need. The counts are the build's own allocations: on Linux,
-where symbol interposition sends every shared library's `operator new` to the test executable's, a thread
-started by code from outside the build (a graphics driver's, such as lavapipe's LLVM shader compiler) is
-not counted, and a header on each block keeps its free uncounted wherever it happens (#262;
-`tracked_global_new.cpp` has the rule and its limits). On Windows a DLL keeps the C runtime's `operator new`,
-so a driver's allocations never reach the counters there.
+not guaranteed); counts are what the gates need. On Linux, where symbol interposition sends every shared
+library's `operator new` to the test executable's, the counts follow where each thread started (#262): a
+thread started in the executable or in a library in or below its directory is counted, and so are the main
+thread and a thread whose start cannot be seen; a thread started by code from outside the build (a graphics
+driver's, such as lavapipe's LLVM shader compiler) is not, and a header on each block keeps its free matched
+to its allocation wherever it happens. Both directions have limits: engine code that allocates on a foreign
+thread (a callback a driver runs on a thread of its own) is not counted, and driver code that allocates on an
+engine thread is; and a block reallocated on the other kind of thread moves a gate by one (`tracked_global_new.cpp`
+has the rule and the limits). On Windows a DLL keeps the C runtime's `operator new`, so a driver's allocations
+never reach the counters there.
 
 ### 2.3 Engine support types (`conjure_test_support_engine`)
 

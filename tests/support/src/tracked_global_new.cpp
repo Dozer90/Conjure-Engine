@@ -1,10 +1,12 @@
 // Global operator new/delete replacement for test executables (docs/design/08_testing.md D3).
 //
 // Compiled into every test executable by conjure_add_test_module(), never into the engine or the
-// support library: here every heap allocation of the process (std containers included) goes through
-// core::memory::tracked_allocate / tracked_free and therefore bumps the allocation counters, which
-// gives memory_guard and allocation_scope exact counts. Shipped binaries keep the C runtime's
-// operator new.
+// support library: here every operator new of the process (std containers included) bumps the
+// allocation counters, which gives memory_guard and allocation_scope exact counts. On Windows and
+// macOS it allocates through core::memory::tracked_allocate / tracked_free; on Linux it allocates with
+// posix_memalign behind a header that records whether the block was counted, and counts with
+// core::memory::record_allocation / record_free (the rule is below). Shipped binaries keep the C
+// runtime's operator new.
 //
 // Not counted (Windows only, code sweep FT5): what the C runtime allocates while it constructs a new
 // thread's thread_local objects and while it destroys them at that thread's exit. On Windows the C
@@ -37,7 +39,12 @@
 // a header saying which it was, so its free matches wherever it happens: a foreign thread's block freed
 // by the engine is not counted either, and an engine block a foreign thread frees is. Limit: what the
 // engine's own code allocates on a foreign thread (a callback a driver or a system library runs on a
-// thread of its own) is not counted; what driver code allocates on an engine thread still is.
+// thread of its own) is not counted; what driver code allocates on an engine thread still is. Limit: a
+// block reallocated on the other kind of thread than the one that allocated it moves a gate by one, as
+// the new block follows the thread and the free follows the old block's header: a std::vector the
+// test thread made and a foreign thread grows reads as one free too many (-1), and one a foreign thread
+// made and the test thread grows as one leak (+1). Classifying each allocation by its call site rather
+// than by its thread's start would remove both limits, at a cost per allocation.
 //
 // Engine code never throws, so an exhausted heap ends the process instead of raising
 // std::bad_alloc; a test that runs out of memory has failed in any case.
@@ -55,11 +62,18 @@
 // _aligned_malloc/_aligned_free only for the align_val_t overloads (matching the CRT's aligned
 // operator new/delete). That needs either a tracked_free that knows the alignment or counting hooks
 // (record_allocation / record_free) the delete overloads can pair with the matching system free;
-// it is an open core::memory API request. On POSIX posix_memalign memory is free()-compatible, so
-// only the counters would skew there.
+// it is an open core::memory API request. On macOS posix_memalign memory is free()-compatible, so
+// only the counters would skew there. On Linux it is not: every block starts after a header, so free()
+// of a block from operator new corrupts the heap, and operator delete of a pointer it never made (one
+// from malloc) finds no header and ends the process with a message.
 
 #include "conjure/core/memory/tracked_allocation.h"
 #include "conjure/core/platform_detect.h"
+
+#if CONJURE_PLATFORM_LINUX
+    #include "conjure/core/assert.h"
+    #include "conjure/core/memory/allocation_counters.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -74,8 +88,6 @@
 #endif
 
 #if CONJURE_PLATFORM_LINUX
-    #include "conjure/core/memory/allocation_counters.h"
-
     #include <dlfcn.h>
     #include <execinfo.h>
     #include <limits.h>
@@ -227,7 +239,7 @@ namespace {
     constinit thread_local thread_origin sThreadOrigin = thread_origin::UNKNOWN;
     constinit thread_local bool sPlacingThread = false;
 
-    // Filled before main() by build_objects (below): the executable's load address and the directory the
+    // Filled once by find_build_objects (below): the executable's load address and the directory the
     // build's own shared libraries are found in (the executable's, resolved).
     constinit const void *sExecutableBase = nullptr;
     constinit std::array<char, PATH_MAX> sBuildDirectory = {};
@@ -236,11 +248,13 @@ namespace {
     // The frames a thread start passes through between libc and the routine pthread_create was given, when
     // that code is linked into the executable: a sanitizer runtime's thread trampoline (Clang links ASan's
     // statically, and its pthread_create starts every thread in asan_thread_start, which then calls the
-    // routine). build_objects finds them once with a probe thread; a frame at one of these return addresses
+    // routine). find_build_objects finds them once with a probe thread; a frame at one of these return addresses
     // says nothing about who started the thread.
     constexpr std::size_t MAX_TRAMPOLINE_FRAMES = 8;
     constinit std::array<const void *, MAX_TRAMPOLINE_FRAMES> sTrampolineFrames = {};
     constinit std::size_t sTrampolineFrameCount = 0;
+
+    bool build_objects_known() noexcept;
 
     std::size_t block_alignment(std::size_t alignment) noexcept {
         return std::max(alignment, conjure::core::memory::DEFAULT_ALIGNMENT);
@@ -284,11 +298,12 @@ namespace {
 
     /// <summary>
     /// Where the calling thread started: from the outermost frame inwards, the first frame outside the
-    /// runtimes decides. The main thread is the build's, and so is a thread whose stack is too deep to see
-    /// its start or whose frames are all in the runtimes or in no shared object.
+    /// runtimes decides. The main thread is the build's, and so is a thread whose start cannot be seen: its
+    /// stack too deep, its frames all in the runtimes or in no shared object, or the executable or the
+    /// build's directory unknown (build_objects_known).
     /// </summary>
     thread_origin place_thread() noexcept {
-        if (gettid() == getpid()) {
+        if (gettid() == getpid() || !build_objects_known()) {
             return thread_origin::BUILD;
         }
         std::array<void *, ORIGIN_FRAMES> frames = {};
@@ -296,13 +311,13 @@ namespace {
         if (count <= 0 || count == ORIGIN_FRAMES) {
             return thread_origin::BUILD;
         }
+        const auto trampolineEnd = sTrampolineFrames.begin() + static_cast<std::ptrdiff_t>(sTrampolineFrameCount);
         for (int index = count - 1; index >= 0; --index) {
+            const void *frame = frames[static_cast<std::size_t>(index)];
             Dl_info info = {};
-            if (dladdr(frames[static_cast<std::size_t>(index)], &info) == 0) {
+            if (dladdr(frame, &info) == 0) {
                 continue;   // code in no shared object (a JIT's output) tells nothing
             }
-            const void *frame = frames[static_cast<std::size_t>(index)];
-            const auto trampolineEnd = sTrampolineFrames.begin() + static_cast<std::ptrdiff_t>(sTrampolineFrameCount);
             if (std::find(sTrampolineFrames.begin(), trampolineEnd, frame) != trampolineEnd) {
                 continue;
             }
@@ -334,6 +349,12 @@ namespace {
     }
 
     void *allocate_tagged(std::size_t size, std::size_t alignment) noexcept {
+        // As tracked_allocate: an alignment that is not a power of two asserts, then fails.
+        const bool validAlignment = conjure::core::memory::is_power_of_two(alignment);
+        CONJURE_ASSERT(validAlignment, "alignment {} is not a power of two", alignment);
+        if (!validAlignment) {
+            return nullptr;
+        }
         const std::size_t actualAlignment = block_alignment(alignment);
         const std::size_t header = header_bytes(actualAlignment);
         if (size > conjure::core::memory::MAX_ALLOCATION_BYTES - header) {
@@ -376,6 +397,8 @@ namespace {
     /// runtime library (libc's start_thread), which are the trampolines every started thread passes through.
     /// </summary>
     void *find_trampolines(void *) noexcept {
+        // Room for the trampolines, this routine's own frame and the runtime frames past them (libc's
+        // start_thread and clone), with some to spare: the walk stops at the first runtime frame.
         std::array<void *, MAX_TRAMPOLINE_FRAMES + 8> frames = {};
         const int count = backtrace(frames.data(), static_cast<int>(frames.size()));
         // frames[0] is in this routine; the trampolines, if any, follow until the runtime's start_thread.
@@ -395,33 +418,43 @@ namespace {
 
     /// <summary>
     /// Finds the executable's load address, the build's directory and the thread trampolines (with a probe
-    /// thread that allocates nothing) before any other thread exists, and loads the unwinder backtrace()
-    /// uses, so placing a thread later never loads a library from inside operator new.
+    /// thread that allocates nothing), and loads the unwinder backtrace() uses, so placing a thread never
+    /// loads a library from inside operator new. Runs once, through build_objects_known.
     /// </summary>
-    struct build_objects {
-        build_objects() noexcept {
-            Dl_info info = {};
-            if (dladdr(reinterpret_cast<const void *>(&header_bytes), &info) != 0) {
-                sExecutableBase = info.dli_fbase;
-            }
-            std::array<char, PATH_MAX> executable = {};
-            if (realpath("/proc/self/exe", executable.data()) != nullptr) {
-                const char *slash = std::strrchr(executable.data(), '/');
-                if (slash != nullptr) {
-                    sBuildDirectoryLength = static_cast<std::size_t>(slash - executable.data());
-                    std::memcpy(sBuildDirectory.data(), executable.data(), sBuildDirectoryLength);
-                }
-            }
-            std::array<void *, 4> frames = {};
-            static_cast<void>(backtrace(frames.data(), static_cast<int>(frames.size())));
-            pthread_t probe = {};
-            if (pthread_create(&probe, nullptr, &find_trampolines, nullptr) == 0) {
-                pthread_join(probe, nullptr);
+    void find_build_objects() noexcept {
+        Dl_info info = {};
+        if (dladdr(reinterpret_cast<const void *>(&header_bytes), &info) != 0) {
+            sExecutableBase = info.dli_fbase;
+        }
+        std::array<char, PATH_MAX> executable = {};
+        if (realpath("/proc/self/exe", executable.data()) != nullptr) {
+            const char *slash = std::strrchr(executable.data(), '/');
+            if (slash != nullptr) {
+                sBuildDirectoryLength = static_cast<std::size_t>(slash - executable.data());
+                std::memcpy(sBuildDirectory.data(), executable.data(), sBuildDirectoryLength);
             }
         }
-    };
+        std::array<void *, 4> frames = {};
+        static_cast<void>(backtrace(frames.data(), static_cast<int>(frames.size())));
+        pthread_t probe = {};
+        if (pthread_create(&probe, nullptr, &find_trampolines, nullptr) == 0) {
+            pthread_join(probe, nullptr);
+        }
+    }
 
-    const build_objects sBuildObjects = {};
+    constinit pthread_once_t sBuildObjectsOnce = PTHREAD_ONCE_INIT;
+
+    /// <summary>
+    /// Finds the build's objects on the first call, from whichever thread makes it, and says whether the
+    /// executable and the build's directory are known; when they are not, every thread is the build's.
+    /// </summary>
+    bool build_objects_known() noexcept {
+        pthread_once(&sBuildObjectsOnce, &find_build_objects);
+        return sExecutableBase != nullptr && sBuildDirectoryLength != 0;
+    }
+
+    // Found at start-up too, while the main thread is the only one, so the probe thread runs then.
+    [[maybe_unused]] const bool sBuildObjectsFound = build_objects_known();
 }
 
 #endif

@@ -11,8 +11,9 @@
 // Everything in the engine that needs heap memory outside the standard library and the core
 // containers goes through these three functions. The core containers (small_vector, stable_vector,
 // flat_hash_map) allocate through std::allocator from isolated private functions instead, so their
-// memory is not counted outside test executables (there, tracked_global_new.cpp routes operator new
-// through tracked_allocate). These functions are the only place core::memory touches the system
+// memory is not counted outside test executables (there, tracked_global_new.cpp's operator new counts
+// them: through tracked_allocate on Windows and macOS, and on Linux through record_allocation, for the
+// threads its placement rule counts). These functions are the only place core::memory touches the system
 // allocator, and every call bumps the process-wide allocation_counters. Alignment is honoured exactly
 // (up to any power of two the system allocator accepts; 4096 is tested) and the implementation is the
 // platform's aligned allocator (_aligned_malloc on Windows, posix_memalign elsewhere), so the result

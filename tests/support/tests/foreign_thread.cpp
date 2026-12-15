@@ -1,7 +1,10 @@
-// A shared library that stands in for code from outside the build, such as a graphics driver, in the
-// self-tests of tracked_global_new.cpp (test_tracked_global_new.cpp, Linux only). It is built outside the
-// executables' directory, so a thread it starts is foreign there: allocations on it are not counted (#262).
-// It allocates nothing itself; the work it runs is the test's.
+// A shared library whose threads the self-tests of tracked_global_new.cpp place (test_tracked_global_new.cpp,
+// Linux only, #262). Built twice: outside the executables' directory it stands in for code from outside the
+// build, such as a graphics driver, so a thread it starts is foreign and its allocations are not counted;
+// in a folder below that directory it is the build's own, and they are. It allocates nothing itself; the
+// work it runs is the test's.
+
+#include "conjure/core/platform_detect.h"
 
 #include <pthread.h>
 
@@ -22,7 +25,7 @@ namespace {
 /// Runs 'work' with 'argument' on a thread this library starts and returns once the thread has ended: 0, or
 /// the error pthread_create or pthread_join gave.
 /// </summary>
-extern "C" __attribute__((visibility("default"))) int conjure_foreign_thread_run(
+extern "C" CONJURE_SYMBOL_EXPORT int conjure_foreign_thread_run(
   void (*work)(void *),
   void *argument
 ) {

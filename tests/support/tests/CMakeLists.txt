@@ -37,20 +37,29 @@ target_compile_definitions(conjure_support_tests PRIVATE
     CONJURE_SUPPORT_CHILD_PATH="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_support_child>>"
 )
 
-# On Linux, a shared library built outside the executables' directory stands in for code from outside the
-# build (a graphics driver): the self-tests of tracked_global_new.cpp load it and run work on a thread it
-# starts, whose allocations are not counted (#262). It is loaded with dlopen, never linked.
+# On Linux, the self-tests of tracked_global_new.cpp load two builds of one small shared library and run work
+# on a thread each starts (#262): one outside the executables' directory stands in for code from outside the
+# build (a graphics driver), whose threads' allocations are not counted; one in a folder below that directory
+# is the build's own, whose are. They are loaded with dlopen, never linked.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)
     add_library(conjure_support_foreign_thread SHARED foreign_thread.cpp)
+    add_library(conjure_support_build_thread SHARED foreign_thread.cpp)
     set_target_properties(conjure_support_foreign_thread PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/foreign_thread"
-        CXX_VISIBILITY_PRESET hidden
     )
-    target_link_libraries(conjure_support_foreign_thread PRIVATE conjure::warnings Threads::Threads)
-    add_dependencies(conjure_support_tests conjure_support_foreign_thread)
+    set_target_properties(conjure_support_build_thread PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/support_build_thread"
+    )
+    foreach(library conjure_support_foreign_thread conjure_support_build_thread)
+        set_target_properties(${library} PROPERTIES CXX_VISIBILITY_PRESET hidden)
+        target_include_directories(${library} PRIVATE "${PROJECT_SOURCE_DIR}/engine/include")
+        target_link_libraries(${library} PRIVATE conjure::warnings Threads::Threads)
+        add_dependencies(conjure_support_tests ${library})
+    endforeach()
     target_compile_definitions(conjure_support_tests PRIVATE
         CONJURE_SUPPORT_FOREIGN_THREAD_PATH="$<TARGET_FILE:conjure_support_foreign_thread>"
+        CONJURE_SUPPORT_BUILD_THREAD_PATH="$<TARGET_FILE:conjure_support_build_thread>"
     )
     target_link_libraries(conjure_support_tests PRIVATE ${CMAKE_DL_LIBS})
 endif()

@@ -15,10 +15,12 @@
 // Not counted, on Windows only: the blocks the C runtime allocates while it constructs a thread's
 // thread_local objects as the thread starts, and their frees as it exits, so a thread the system
 // starts inside a guard leaves no live delta; what the thread's own code allocates stays counted
-// (tracked_global_new.cpp has the details and limits). Not counted, on Linux only: what a thread
-// started by code from outside the build allocates (a graphics driver's own threads, which every
-// shared library's operator new reaches there through symbol interposition), wherever the block is
-// freed (#262; same file).
+// (tracked_global_new.cpp has the details and limits). Not counted, on Linux only: the blocks a
+// thread started by code from outside the build allocates (a graphics driver's own threads, whose
+// operator new reaches the counters there through symbol interposition), wherever they are freed
+// (#262; same file). Limit: a block reallocated on the other kind of thread than the one that
+// allocated it moves the delta by one (-1 when a foreign thread grows a test-thread container, +1
+// the other way).
 //
 // Because the counter is process-wide it also sees doctest's own bookkeeping, and doctest keeps
 // some of it alive past the point where a guard checks:

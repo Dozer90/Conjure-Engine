@@ -24,8 +24,10 @@ kit's tests and goldens, the GPU golden images, and the benchmarks.
   `build/<preset>/bin` with `--conjure-isolated`. A crash takes down exactly one entry.
 - One static support library `conjure_test_support` (`conjure::test_support`, namespace `conjure::testing`,
   depends on `conjure::core` only). `tests/support/src/test_main.cpp` and `tracked_global_new.cpp` are
-  compiled into every test executable, not into the library, so every heap allocation of a test process is
-  counted and the shared `main` owns seed, thread count, log sink and assert handler.
+  compiled into every test executable, not into the library, so the heap allocations of a test process are
+  counted (on Linux not those of threads started by code from outside the build, such as a graphics driver's;
+  `tracked_global_new.cpp` has the rule) and the shared `main` owns seed, thread count, log sink and assert
+  handler.
 - Tests run against a real job system (default `clamp(hardware_concurrency(), 2, 8)` workers, `0` = inline)
   and the `null` backends of `platform`, `rhi` and `audio`; nothing may need a GPU, window, audio device or
   network. The few cases that exercise real hardware guard themselves with a precondition (section 6).

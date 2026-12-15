@@ -22,7 +22,8 @@ hand.
 | `tests/` | `conjure_benchmarks_tests` (label `unit;benchmarks`): `test_benchmark.cpp`, `test_bench_runner.cpp`, the self-tests of 08 section 11 |
 
 The executable links `tests/support/src/tracked_global_new.cpp` like every test executable (08 D3), so
-`conjure::testing::allocation_scope` counts every heap allocation of the process, std containers included.
+`conjure::testing::allocation_scope` counts the process's heap allocations, std containers included (on Linux not
+those of threads started by code from outside the build, such as a graphics driver's; `tracked_global_new.cpp`).
 Jolt's allocations arrive through the physics module's `core::memory` hooks, so the physics gates see them too.
 
 ## Running
