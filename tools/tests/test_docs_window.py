@@ -109,6 +109,8 @@ class PictureFileTests(unittest.TestCase):
 # 0xE0 prefix the dedicated keys might be expected to get, for MAPVK_VK_TO_VSC_EX (4).
 MEASURED_SCAN_CODES = {0x0D: 0x1C, 0x1B: 0x01, 0x09: 0x0F, 0x08: 0x0E, 0x2E: 0x53, 0x20: 0x39, 0x25: 0x4B, 0x26: 0x48,
                        0x27: 0x4D, 0x28: 0x50, 0x24: 0x47, 0x23: 0x4F}
+# The scan codes of the chords' keys: left Ctrl and Shift, Z, Y and F5.
+CHORD_SCAN_CODES = {**MEASURED_SCAN_CODES, 0xA2: 0x1D, 0xA0: 0x2A, 0x5A: 0x2C, 0x59: 0x15, 0x74: 0x3F}
 
 
 class FakeUser32:
@@ -295,6 +297,16 @@ class FakeDesk:
         if self.blind:
             raise docs_window.Interrupted("the input watch did not see the run's own input, so it would not see the "
                                           "user's either: the run stopped")
+
+    def chord(self, modifiers: list[int], key: int) -> int:
+        reason = self.interruption()
+        if reason:
+            raise docs_window.Interrupted(f"{reason}: the run stopped and released the pointer")
+        self.actions.append(("chord", modifiers, key))
+        return 0
+
+    def wheel(self, notches: int) -> None:
+        self.actions.append(("wheel", notches))
 
 
 class PointerTests(unittest.TestCase):
@@ -690,7 +702,8 @@ class FakeInputType(type):
 class FakeInput(metaclass=FakeInputType):
     def __init__(self):
         self.type = None
-        self.mi = types.SimpleNamespace(dx=0, dy=0, dwFlags=0, dwExtraInfo=0)
+        self.mi = types.SimpleNamespace(dx=0, dy=0, mouseData=0, dwFlags=0, dwExtraInfo=0)
+        self.ki = types.SimpleNamespace(wVk=0, wScan=0, dwFlags=0, dwExtraInfo=0)
 
 
 class Rect:
@@ -734,6 +747,11 @@ class FakeDesktop32:
         self.client_rects = {}
         self.gone = set()
         self.closing = set()  # windows gone between the measure of their client area and that of the whole window
+        self.entries = []  # every SendInput entry, as sent
+
+    def MapVirtualKeyW(self, code, kind):  # noqa: N802
+        assert kind == 0, kind
+        return CHORD_SCAN_CODES[code]
 
     def GetSystemMetrics(self, index):  # noqa: N802 (Windows' names, here and below)
         return {76: -1920, 77: 0, 78: 3840, 79: 1080, 23: int(self.swapped)}[index]
@@ -742,10 +760,18 @@ class FakeDesktop32:
         assert len(entries) == count and size == 40
         inserted = count if self.sent is None else min(self.sent, count)
         for entry in entries:
+            self.entries.append(entry)
+            if entry.type == 1:  # INPUT_KEYBOARD
+                self.calls.append(("key", count, entry.ki.wVk, entry.ki.wScan, entry.ki.dwFlags, entry.ki.dwExtraInfo))
+                continue
             self.calls.append(("send", count, entry.type, entry.mi.dx, entry.mi.dy, entry.mi.dwFlags,
                                entry.mi.dwExtraInfo))
         for entry in entries[:inserted]:
             self.tick += 1
+            if entry.type == 1:
+                if not self.blind:
+                    self.watch.saw_key(True, entry.ki.dwExtraInfo)
+                continue
             if not self.blind:
                 message = docs_window.WM_MOUSEMOVE if entry.mi.dwFlags & 0x0001 else 0x0201
                 self.watch.saw_mouse(message, True, entry.mi.dwExtraInfo)
@@ -1909,6 +1935,149 @@ class Msg(ctypes.Structure):
                 ("lParam", ctypes.c_ssize_t)]
 
 
+class ChordAndWheelTests(unittest.TestCase):
+    """The soak driver's keys with modifiers and wheel turns: SendInput entries against the stand-in desktop, and the
+    guards of Pointer against the stand-in desk."""
+
+    def setUp(self) -> None:
+        self.marker = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "held.json"
+        self.api = desktop_api()
+        self.desk = docs_window.WindowsDesk(self.api, self.api.user32.watch, self.marker)
+        self.fake = FakeDesk()
+        self.pointer = docs_window.Pointer(self.fake, 7, docs_window.Guard(self.fake))
+
+    def test_a_chord_is_one_call_of_tagged_presses_then_releases_in_reverse(self) -> None:
+        seen = self.desk.chord([0xA2], 0x5A)
+        tag = docs_window.RUN_TAG
+        self.assertEqual(self.api.user32.calls, [("key", 4, 0xA2, 0x1D, 0, tag), ("key", 4, 0x5A, 0x2C, 0, tag),
+                                                 ("key", 4, 0x5A, 0x2C, 2, tag), ("key", 4, 0xA2, 0x1D, 2, tag)])
+        self.assertEqual((seen, self.api.user32.watch.ours), (0, 4))
+        self.desk.confirm(seen)
+
+    def test_a_chord_s_dedicated_key_carries_the_extended_flag(self) -> None:
+        self.desk.chord([0xA0], docs_window.KEYS["delete"])
+        self.assertEqual([call[4] for call in self.api.user32.calls], [0, 1, 3, 2])
+
+    def test_a_chord_windows_takes_in_part_lets_up_what_it_pressed_and_stops(self) -> None:
+        for sent, released in ((1, [0xA2]), (2, [0x5A, 0xA2]), (3, [0xA2])):
+            with self.subTest(sent=sent):
+                api = desktop_api(sent=sent)
+                desk = docs_window.WindowsDesk(api, api.user32.watch, self.marker)
+                with self.assertRaisesRegex(docs_window.Refused, "refused the keyboard input"):
+                    desk.chord([0xA2], 0x5A)
+                again = [(call[2], call[4]) for call in api.user32.calls[4:]]
+                self.assertEqual(again, [(code, 2) for code in released])
+
+    def test_no_chord_goes_once_the_run_may_not_touch_the_desktop(self) -> None:
+        self.api.user32.watch.foreign = True
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse or the keyboard"):
+            self.desk.chord([0xA2], 0x5A)
+        self.assertEqual(self.api.user32.calls, [])
+
+    def test_a_wheel_turn_is_one_tagged_input_with_its_notches(self) -> None:
+        self.desk.wheel(-2)
+        self.assertEqual(self.api.user32.calls, [("send", 1, 0, 0, 0, 0x0800, docs_window.RUN_TAG)])
+        self.assertEqual(self.api.user32.entries[0].mi.mouseData, (-240) & 0xFFFFFFFF)
+        self.assertEqual(self.api.user32.watch.ours, 1)
+
+    def test_the_chord_keys_name_letters_digits_and_function_keys(self) -> None:
+        keys = docs_window.CHORD_KEYS
+        self.assertEqual((keys["z"], keys["y"], keys["s"], keys["5"], keys["f5"], keys["f12"]),
+                         (0x5A, 0x59, 0x53, 0x35, 0x74, 0x7B))
+        self.assertTrue(all(keys[name] == code for name, code in docs_window.KEYS.items()))
+        self.assertEqual(set(docs_window.MODIFIERS), {"ctrl", "shift"})
+
+    def test_a_chord_brings_the_editor_to_the_front_and_goes_as_one(self) -> None:
+        self.pointer.chord(["ctrl", "shift"], "z")
+        self.assertEqual(self.fake.actions, [("front", 7), ("chord", [0xA2, 0xA0], 0x5A)])
+
+    def test_a_chord_never_goes_while_another_window_is_in_front(self) -> None:
+        self.pointer.chord(["ctrl"], "y")
+        self.fake.front = 3
+        with self.assertRaisesRegex(docs_window.Interrupted, "another window came to the front"):
+            self.pointer.chord(["ctrl"], "z")
+        self.assertEqual([action[0] for action in self.fake.actions], ["front", "chord"])
+
+    def test_a_chord_after_someone_s_input_does_not_go(self) -> None:
+        self.fake.foreign = True
+        with self.assertRaisesRegex(docs_window.Interrupted, "someone used the mouse"):
+            self.pointer.chord(["ctrl"], "z")
+        self.assertEqual(self.fake.actions, [])
+
+    def test_a_wheel_turn_needs_the_pointer_on_the_editor_s_window(self) -> None:
+        with self.assertRaisesRegex(docs_window.CaptureError, "before the pointer was moved"):
+            self.pointer.wheel(1)
+        self.pointer.move(10, 10)
+        self.pointer.wheel(3)
+        self.fake.under = 5
+        with self.assertRaisesRegex(docs_window.Interrupted, "another window lies under the pointer"):
+            self.pointer.wheel(-1)
+        self.assertEqual(self.fake.actions[-1], ("wheel", 3))
+
+    def test_a_dialog_is_only_another_window_of_the_editor_s_process_in_front(self) -> None:
+        capture = object.__new__(docs_window.WindowsCapture)
+        capture.desk = self.fake
+        for front, dialog in ((8, 8), (7, 0), (3, 0), (5, 0), (0, 0)):
+            with self.subTest(front=front):
+                self.fake.front = front
+                self.assertEqual(capture.editor_dialog(7), dialog)
+
+
+class FakeProcess32:
+    """kernel32 and user32 as process_metrics uses them: process 700 is open as handle 70; 'unreadable' makes
+    GetProcessMemoryInfo fail. 'closed' holds the handles closed."""
+
+    def __init__(self):
+        self.unreadable = False
+        self.closed = []
+
+    def OpenProcess(self, access, inherit, process):  # noqa: N802 (Windows' names, here and below)
+        assert (access, inherit) == (0x1010, False)
+        return 70 if process == 700 else 0
+
+    def K32GetProcessMemoryInfo(self, handle, counters, size):  # noqa: N802
+        assert handle == 70 and size == ctypes.sizeof(counters) == counters.cb
+        counters.WorkingSetSize, counters.PrivateUsage = 300 << 20, 500 << 20
+        return 0 if self.unreadable else 1
+
+    def GetProcessHandleCount(self, handle, count):  # noqa: N802
+        count.value = 812
+        return 1
+
+    def GetGuiResources(self, handle, kind):  # noqa: N802
+        return {0: 145, 1: 61}[kind]
+
+    def CloseHandle(self, handle):  # noqa: N802
+        self.closed.append(handle)
+        return 1
+
+
+class ProcessMetricsTests(unittest.TestCase):
+    def api(self) -> types.SimpleNamespace:
+        system = FakeProcess32()
+        counters = docs_window.structures().PROCESS_MEMORY_COUNTERS_EX
+        return types.SimpleNamespace(
+            kernel32=system, user32=system, PROCESS_MEMORY_COUNTERS_EX=counters,
+            wintypes=types.SimpleNamespace(DWORD=Dword),
+            ctypes=types.SimpleNamespace(byref=lambda value: value, sizeof=ctypes.sizeof, get_last_error=lambda: 87))
+
+    def test_the_memory_and_handle_counts_of_the_process(self) -> None:
+        api = self.api()
+        self.assertEqual(docs_window.process_metrics(api, 700),
+                         {"workingSetBytes": 300 << 20, "privateBytes": 500 << 20, "handles": 812, "gdiObjects": 145,
+                          "userObjects": 61})
+        self.assertEqual(api.kernel32.closed, [70])
+
+    def test_a_process_that_cannot_be_opened_or_read_is_an_error(self) -> None:
+        api = self.api()
+        with self.assertRaisesRegex(docs_window.CaptureError, "process 701 cannot be opened"):
+            docs_window.process_metrics(api, 701)
+        api.kernel32.unreadable = True
+        with self.assertRaisesRegex(docs_window.CaptureError, "process 700 cannot be read"):
+            docs_window.process_metrics(api, 700)
+        self.assertEqual(api.kernel32.closed, [70])
+
+
 class StructureTests(unittest.TestCase):
     """The structures the run hands Windows and Windows hands the hooks, as a run builds them: their layout is what
     user32 reads and writes (64-bit Windows; a 32-bit Python lays them out for 32-bit Windows)."""
@@ -1951,6 +2120,16 @@ class StructureTests(unittest.TestCase):
                           "dwExtraInfo": (16, p)})
         self.assertEqual((ctypes.sizeof(self.kinds.LASTINPUTINFO), self.layout(self.kinds.LASTINPUTINFO)),
                          (8, {"cbSize": (0, 4), "dwTime": (4, 4)}))
+
+    def test_the_memory_counters_getprocessmemoryinfo_fills(self) -> None:
+        p = self.pointer  # SIZE_T's size
+        kind = self.kinds.PROCESS_MEMORY_COUNTERS_EX
+        self.assertEqual(ctypes.sizeof(kind), 8 + 9 * p)
+        self.assertEqual({name: offset for name, (offset, _) in self.layout(kind).items()},
+                         {"cb": 0, "PageFaultCount": 4, "PeakWorkingSetSize": 8, "WorkingSetSize": 8 + p,
+                          "QuotaPeakPagedPoolUsage": 8 + 2 * p, "QuotaPagedPoolUsage": 8 + 3 * p,
+                          "QuotaPeakNonPagedPoolUsage": 8 + 4 * p, "QuotaNonPagedPoolUsage": 8 + 5 * p,
+                          "PagefileUsage": 8 + 6 * p, "PeakPagefileUsage": 8 + 7 * p, "PrivateUsage": 8 + 8 * p})
 
     def test_the_hook_procedure_s_type(self) -> None:
         procedure = self.kinds.HOOKPROC

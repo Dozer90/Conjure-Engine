@@ -7,8 +7,9 @@ mouse or keyboard (a low-level input watch: a person's input, any key, another p
 that stopped stops the run too), moves the pointer or the foreground, or puts a window over the editor, text and keys
 posted to the window, the display kept awake while a run lasts, picture files written and read with the standard
 library (PPM for cjxl, PAM and PPM from djxl, PNG for the site), and the comparison that decides whether a picture
-taken again changed. The picture functions
-work on every OS; the window functions call user32, gdi32 and kernel32 through ctypes and need Windows.
+taken again changed. For tools/editor_soak.py also: keys with Ctrl or Shift held and the wheel, both through
+SendInput under the same guards, and the editor's memory and handle counts. The picture functions work on every OS;
+the window functions call user32, gdi32 and kernel32 through ctypes and need Windows.
 """
 
 from __future__ import annotations
@@ -81,7 +82,7 @@ MARKER_LOCK_SECONDS = 2.0
 WM_MOUSEMOVE = 0x0200
 WM_CAUGHT_UP = 0x8000  # WM_APP: the run's question to the input watch's thread, InputWatch.caught_up
 # The keys a command file may press, by name, with their virtual-key codes. No modifiers: GLFW reads the state of Ctrl,
-# Shift and Alt from the real keyboard, which posted messages do not change.
+# Shift and Alt from the real keyboard, which posted messages do not change (a chord goes through SendInput instead).
 KEYS = {"enter": 0x0D, "escape": 0x1B, "tab": 0x09, "backspace": 0x08, "delete": 0x2E, "space": 0x20, "left": 0x25,
         "up": 0x26, "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23}
 # The keys of KEYS that sit on their own keys rather than the numeric keypad, whose messages carry the extended-key
@@ -89,6 +90,13 @@ KEYS = {"enter": 0x0D, "escape": 0x1B, "tab": 0x09, "backspace": 0x08, "delete":
 # keypad key, which a text field ignores. MapVirtualKeyW cannot say which is meant, even asked for an extended scan
 # code (Windows 11 answers 0x4F, not 0xE04F, for End), so the set is fixed here.
 EXTENDED_KEYS = frozenset(KEYS[name] for name in ("delete", "left", "up", "right", "down", "home", "end"))
+# The keys a chord (Pointer.chord) may press: those of KEYS, the letters, the digits and F1 to F12. And the modifiers it
+# may hold, the left-hand keys: Alt is left out, since Windows gives a lone Alt to the window's system menu.
+CHORD_KEYS = {**KEYS, **{chr(code).lower(): code for code in range(0x41, 0x5B)},
+              **{str(digit): 0x30 + digit for digit in range(10)},
+              **{f"f{number}": 0x6F + number for number in range(1, 13)}}
+MODIFIERS = {"ctrl": 0xA2, "shift": 0xA0}
+WHEEL_DELTA = 120  # one notch of the wheel, as Windows counts it
 BUTTONS = ("left", "right")
 
 # A rectangle: x, y, width, height, in pixels.
@@ -310,6 +318,20 @@ class WindowsCapture:
         """Posts a press and release of the key named 'key' (one of KEYS)."""
         post_key(win32(), window, KEYS[key])
 
+    def editor_dialog(self, window: int) -> int:
+        """The window in front when it is another window of the editor's process (a dialog of the editor's own); 0
+        otherwise."""
+        front = self.desk.foreground()
+        return front if front and front != window and self.desk.same_process(front, window) else 0
+
+    def dismiss(self, dialog: int) -> None:
+        """Posts Escape to a dialog of the editor's own (editor_dialog): the one input such a window may get."""
+        post_key(win32(), dialog, KEYS["escape"])
+
+    def metrics(self, process_id: int) -> dict:
+        """The process's memory and handle counts (process_metrics)."""
+        return process_metrics(win32(), process_id)
+
 
 class Guard:
     """The run's hold on the desktop, shared by the Pointer of every page. The run touches the desktop only while it is
@@ -412,6 +434,27 @@ class Pointer:
             self.desk.release(button)
             self.held.remove(button)
 
+    def chord(self, modifiers: list[str], key: str) -> None:
+        """Presses 'key' (one of CHORD_KEYS) with 'modifiers' (of MODIFIERS) held, every key down and up in one
+        SendInput call (WindowsDesk.chord), so nothing stays down between calls and no one's input comes between them.
+        SendInput gives keys to the window in front, so the editor must be there: front, whose guard stops the run
+        before anything goes when another window is."""
+        codes = [MODIFIERS[name] for name in modifiers]
+        self.front()
+        with self.desk.lock:
+            seen = self.desk.chord(codes, CHORD_KEYS[key])
+        self.desk.confirm(seen)
+
+    def wheel(self, notches: int) -> None:
+        """Turns the wheel 'notches' notches where the pointer is (away from the user when positive), once a move put
+        it onto the editor and with the editor's window under it."""
+        if not self.moved:
+            raise CaptureError("a wheel turn before the pointer was moved onto the editor")
+        self.check()
+        if self.desk.window_at(self.guard.placed) != self.window:
+            raise Interrupted("another window lies under the pointer: the run stopped and released it")
+        self.desk.wheel(notches)
+
     def let_go(self) -> None:
         """Releases every button still held. A release Windows refuses (another desktop, such as the sign-in screen,
         has the input) is passed over: Windows resets the buttons when it switches desktops. A console handler's thread
@@ -477,7 +520,7 @@ class Pointer:
 class InputLedger:
     """What the input watch saw. 'ours' counts the input this tool sent (injected and tagged RUN_TAG), which shows the
     watch still sees input. 'foreign' turns on at the first other input, and stays on: anything no program sent through
-    SendInput (a person's hands), any key (the tool sends none), and any mouse button or wheel input another program
+    SendInput (a person's hands), any key but the run's chords, and any mouse button or wheel input another program
     sent (a remote-desktop or KVM program, another agent's computer use). Only another program's pointer moves are
     left to the guard, which sees the pointer move."""
 
@@ -976,24 +1019,69 @@ class WindowsDesk:
         finally:
             self.unmark(button)
 
-    def send(self, dx: int, dy: int, flags: int) -> None:
+    def send(self, dx: int, dy: int, flags: int, data: int = 0) -> None:
         """One checked mouse input: it goes only while the watch has seen no one else's input, and the watch must then
         see it."""
         reason = self.interruption()
         if reason:
             raise Interrupted(f"{reason}: the run stopped and released the pointer")
         seen = self.watch.ours
-        self.insert([(dx, dy, flags)])
+        self.insert([(dx, dy, flags, data)])
         self.confirm(seen)
 
-    def insert(self, inputs: list[tuple[int, int, int]]) -> None:
-        """Mouse inputs (dx, dy, flags) through one SendInput call, each tagged RUN_TAG. Interrupted unless Windows
-        inserted them all; it inserts them in order, so a press last in the call went only when all went."""
+    def wheel(self, notches: int) -> None:
+        """A checked turn of the wheel by 'notches' notches (send)."""
+        MOUSEEVENTF_WHEEL = 0x0800
+        self.send(0, 0, MOUSEEVENTF_WHEEL, notches * WHEEL_DELTA)
+
+    def chord(self, modifiers: list[int], key: int) -> int:
+        """Sends the modifiers' and the key's presses, then their releases in the reverse order, through one SendInput
+        call, each tagged RUN_TAG, with its scan code and, for the keys of EXTENDED_KEYS, the extended-key flag (GLFW
+        names a key by its scan code). Interrupted, with nothing sent, when the run may not touch the desktop; Refused
+        when Windows inserts only a part, after the keys that part pressed are let up again. The count of the run's own
+        input the watch saw before, for confirm. The caller holds the desk's lock."""
+        reason = self.interruption()
+        if reason:
+            raise Interrupted(f"{reason}: the run stopped and released the pointer")
+        seen = self.watch.ours
+        codes = [*modifiers, key]
+        keys = [(code, False) for code in codes] + [(code, True) for code in reversed(codes)]
+        sent = self.insert_keys(keys)
+        if sent != len(keys):
+            # Windows inserts in order: whatever the part that went pressed and did not let up is let up now, tried
+            # once and passed over when refused too (Windows resets the keys when it switches desktops).
+            went = keys[:sent]
+            down = [code for index, (code, up) in enumerate(went) if not up and (code, True) not in went[index + 1:]]
+            if down:
+                self.insert_keys([(code, True) for code in reversed(down)])
+            raise Refused(f"Windows refused the keyboard input (error {self.api.ctypes.get_last_error()}): the run "
+                          "stopped")
+        return seen
+
+    def insert_keys(self, keys: list[tuple[int, bool]]) -> int:
+        """Key presses and releases (virtual-key code, released) through one SendInput call; how many Windows
+        inserted."""
+        INPUT_KEYBOARD, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC = 1, 0x0001, 0x0002, 0
+        entries = (self.api.INPUT * len(keys))()
+        for entry, (code, up) in zip(entries, keys):
+            entry.type = INPUT_KEYBOARD
+            entry.ki.wVk = code
+            entry.ki.wScan = self.api.user32.MapVirtualKeyW(code, MAPVK_VK_TO_VSC) & 0xFF
+            entry.ki.dwFlags = (KEYEVENTF_EXTENDEDKEY if code in EXTENDED_KEYS else 0) | (KEYEVENTF_KEYUP if up else 0)
+            entry.ki.dwExtraInfo = RUN_TAG
+        return self.api.user32.SendInput(len(keys), entries, self.api.ctypes.sizeof(self.api.INPUT))
+
+    def insert(self, inputs: list[tuple[int, ...]]) -> None:
+        """Mouse inputs (dx, dy, flags, and the wheel's data when there is one) through one SendInput call, each tagged
+        RUN_TAG. Interrupted unless Windows inserted them all; it inserts them in order, so a press last in the call
+        went only when all went."""
         INPUT_MOUSE = 0
         entries = (self.api.INPUT * len(inputs))()
-        for entry, (dx, dy, flags) in zip(entries, inputs):
+        for entry, (dx, dy, flags, *data) in zip(entries, inputs):
             entry.type = INPUT_MOUSE
             entry.mi.dx, entry.mi.dy, entry.mi.dwFlags, entry.mi.dwExtraInfo = dx, dy, flags, RUN_TAG
+            if data:
+                entry.mi.mouseData = data[0] & 0xFFFFFFFF  # a DWORD: a turn towards the user is negative
         # Windows refuses input while another desktop has it (the sign-in screen, an elevation prompt) or the window
         # in front runs elevated: the user's, so the run stops.
         if self.api.user32.SendInput(len(inputs), entries, self.api.ctypes.sizeof(self.api.INPUT)) != len(inputs):
@@ -1054,8 +1142,9 @@ WM_CHAR, WM_KEYDOWN, WM_KEYUP = 0x0102, 0x0100, 0x0101
 
 @functools.cache
 def structures():
-    """The structures and callback type the run's input passes through: SendInput's INPUT (with MOUSEINPUT), the
-    low-level hooks' MSLLHOOKSTRUCT, KBDLLHOOKSTRUCT and HOOKPROC, and GetLastInputInfo's LASTINPUTINFO. Built once,
+    """The structures and callback type the run's input passes through: SendInput's INPUT (with MOUSEINPUT and
+    KEYBDINPUT), the low-level hooks' MSLLHOOKSTRUCT, KBDLLHOOKSTRUCT and HOOKPROC, GetLastInputInfo's LASTINPUTINFO,
+    and GetProcessMemoryInfo's PROCESS_MEMORY_COUNTERS_EX for the soak driver. Built once,
     loading no library, of fixed-width fields (wintypes' LONG and DWORD are 8 bytes off Windows), so that the tests
     use the very types a run uses and check their layout on any OS."""
     import ctypes
@@ -1092,12 +1181,19 @@ def structures():
     class LASTINPUTINFO(ctypes.Structure):
         _fields_ = [("cbSize", ctypes.c_uint32), ("dwTime", DWORD)]
 
+    class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+        _fields_ = [("cb", DWORD), ("PageFaultCount", DWORD)] + [(name, ctypes.c_size_t) for name in (
+            "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+            "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage",
+            "PrivateUsage")]
+
     # Windows calls a hook procedure as stdcall (on x64 the one calling convention); off Windows, where no hook is set,
     # the C type serves the tests.
     callback = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
     return types.SimpleNamespace(
         POINT=POINT, INPUT=INPUT, MOUSEINPUT=MOUSEINPUT, KEYBDINPUT=KEYBDINPUT, MSLLHOOKSTRUCT=MSLLHOOKSTRUCT,
         KBDLLHOOKSTRUCT=KBDLLHOOKSTRUCT, LASTINPUTINFO=LASTINPUTINFO,
+        PROCESS_MEMORY_COUNTERS_EX=PROCESS_MEMORY_COUNTERS_EX,
         HOOKPROC=callback(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t))
 
 
@@ -1158,6 +1254,7 @@ def win32():
     api.MSLLHOOKSTRUCT = kinds.MSLLHOOKSTRUCT
     api.KBDLLHOOKSTRUCT = kinds.KBDLLHOOKSTRUCT
     api.LASTINPUTINFO = kinds.LASTINPUTINFO
+    api.PROCESS_MEMORY_COUNTERS_EX = kinds.PROCESS_MEMORY_COUNTERS_EX
     api.WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     api.HOOKPROC = kinds.HOOKPROC
     api.HANDLER_ROUTINE = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
@@ -1233,11 +1330,37 @@ def win32():
     declare(kernel32.WaitForSingleObject, [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD)
     declare(kernel32.ReleaseMutex, [wintypes.HANDLE], BOOL)
     declare(kernel32.CloseHandle, [wintypes.HANDLE], BOOL)
+    declare(kernel32.K32GetProcessMemoryInfo, [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD], BOOL)
+    declare(kernel32.GetProcessHandleCount, [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)], BOOL)
+    declare(user32.GetGuiResources, [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD)
 
     # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2. It fails when the process already chose; that choice stands.
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     _API = api
     return api
+
+
+def process_metrics(api, process_id: int) -> dict:
+    """The memory and handle counts of a process: its working set and private bytes (GetProcessMemoryInfo), its kernel
+    handles (GetProcessHandleCount) and its GDI and USER objects (GetGuiResources). CaptureError when the process
+    cannot be opened or read, as once it ended."""
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ = 0x1000, 0x0010
+    GR_GDIOBJECTS, GR_USEROBJECTS = 0, 1
+    handle = api.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, process_id)
+    if not handle:
+        raise CaptureError(f"process {process_id} cannot be opened (error {api.ctypes.get_last_error()})")
+    try:
+        counters = api.PROCESS_MEMORY_COUNTERS_EX()
+        counters.cb = api.ctypes.sizeof(counters)
+        handles = api.wintypes.DWORD()
+        if not api.kernel32.K32GetProcessMemoryInfo(handle, api.ctypes.byref(counters), counters.cb) \
+                or not api.kernel32.GetProcessHandleCount(handle, api.ctypes.byref(handles)):
+            raise CaptureError(f"process {process_id} cannot be read (error {api.ctypes.get_last_error()})")
+        return {"workingSetBytes": counters.WorkingSetSize, "privateBytes": counters.PrivateUsage,
+                "handles": handles.value, "gdiObjects": api.user32.GetGuiResources(handle, GR_GDIOBJECTS),
+                "userObjects": api.user32.GetGuiResources(handle, GR_USEROBJECTS)}
+    finally:
+        api.kernel32.CloseHandle(handle)
 
 
 def on_console_end(callback) -> bool:
