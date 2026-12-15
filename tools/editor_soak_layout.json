@@ -8,8 +8,7 @@
     "(hierarchy_panel.cpp draw_menu: a child adds Move to root above Delete, the scene's row has Create child alone)",
     "and an asset row's first (asset_browser_panel.cpp draw_row_menu: scene rows add Open scene and prefab rows",
     "Instantiate before Copy UUID, so Copy UUID, which writes the user's clipboard, is avoided in both its places).",
-    "A rows target's span is the pixels across its panel (from the window's edge to the splitter): no drag starts",
-    "there. The scene view's rect starts below its overlay's buttons (the toolbar at y 174 opens a popup), so a click",
+    "The scene view's rect starts below its overlay's buttons (the toolbar at y 174 opens a popup), so a click",
     "anywhere in it opens none. An item that opens a dialog is closed with two Escapes (the first may end only the",
     "edit of a field it opened with): nothing is typed into it, since a disabled item (Save scene as during Play)",
     "leaves its menu open, where a letter or Enter could reach another item."
@@ -84,7 +83,6 @@
     {"name": "toolbar:snap", "area": "toolbar", "kind": "field", "points": [[240, 47]]},
     {"name": "toolbar:play", "area": "toolbar", "kind": "click", "points": [[990, 47], [1026, 47], [1062, 47]]},
     {"name": "hierarchy:rows", "area": "hierarchy", "kind": "rows", "at": [100, 171], "pitch": 22, "count": 29,
-     "span": [0, 262],
      "context": [
        {"label": "Create child", "offset": [47, 14]},
        {"label": "Duplicate", "offset": [47, 36]},
@@ -114,7 +112,6 @@
                 [1518, 113], [1558, 113], [1534, 174]]},
     {"name": "scene-view:tabs", "area": "scene-view", "kind": "click", "points": [[305, 81], [383, 81]]},
     {"name": "assets:rows", "area": "assets", "kind": "rows", "at": [300, 922], "pitch": 30, "count": 2,
-     "span": [0, 1136],
      "context": [
        {"label": "Reimport", "offset": [45, 15]},
        {"label": "Copy UUID", "offset": [45, 37], "avoid": true},
