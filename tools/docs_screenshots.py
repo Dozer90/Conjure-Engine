@@ -62,8 +62,10 @@ editor too. The display is kept awake while a run lasts; a screen saver set in W
 still start and stop the run. {"text": "My Game"} and
 {"key": "enter"} (one of docs_window.KEYS) are posted to the editor's window alone, so they cannot reach another window;
 there are no modifier keys, which GLFW reads from the real keyboard. Each input waits "waitFrames" frames after (default
-DEFAULT_INPUT_WAIT_FRAMES). A shot whose last input since the shot before is a click, move or drag shows the pointer;
-"cursor": true or false says otherwise.
+DEFAULT_INPUT_WAIT_FRAMES). A click or a drag also lets the editor draw a frame between moving and pressing, and a
+click one between pressing and releasing: ImGui takes a press on a tab, a table row or the viewport only when the
+pointer was over it the frame before (HOVER_FRAMES). A shot whose last input since the shot before is a click, move or
+drag shows the pointer; "cursor": true or false says otherwise.
 
 Every path a picture may show (the start screen's folders, Recent projects, the Console's lines) is under the run root,
 --run-root, by default DEFAULT_RUN_ROOT. The pages are public, so the tool refuses a root whose path holds the Windows
@@ -202,6 +204,15 @@ POINTER_KINDS = ("click", "move", "drag")
 # targets appear on the way); it waits DRAG_HOLD_FRAMES after the press and before the release.
 DRAG_STEPS = 12
 DRAG_HOLD_FRAMES = 3
+# ImGui counts an item that allows overlap (a docked panel's tab, a table row, a section header, the viewport) as
+# hovered only when it was the hovered item the frame before (ItemHoverable and HoveredIdPreviousFrame), and its input
+# queue hands a move and the press after it to the same frame: a press sent with its move is lost on such an item
+# whenever the pointer came from another one. So a click or a drag lets the editor draw HOVER_FRAMES frames between its
+# move and its press. One is enough: a frame polls the window's events before editor.wait_frames answers in it, so the
+# move reaches the editor by the answering frame and the press, sent after the answer, only in a later one. A click
+# also holds its button CLICK_HOLD_FRAMES frames before the release, as a drag does.
+HOVER_FRAMES = 1
+CLICK_HOLD_FRAMES = 1
 SETTINGS_FILE_NAME = "editor_settings.json"
 SETTINGS_SCHEMA_VERSION = 1
 
@@ -1150,13 +1161,16 @@ def give_input(step: Input, window: int, capture, pointer, session: EditorSessio
     """One input step: the real pointer for a click, move or drag; posted messages for text and keys."""
     if step.kind == "click":
         pointer.move(*step.value)
+        session.wait_frames(HOVER_FRAMES)
         pointer.press(step.button)
+        session.wait_frames(CLICK_HOLD_FRAMES, HELD_WAIT_SECONDS, pointer.check)
         pointer.release(step.button)
     elif step.kind == "move":
         pointer.move(*step.value)
     elif step.kind == "drag":
         (from_x, from_y), (to_x, to_y) = step.value
         pointer.move(from_x, from_y)
+        session.wait_frames(HOVER_FRAMES)
         pointer.press(step.button)
         session.wait_frames(DRAG_HOLD_FRAMES, HELD_WAIT_SECONDS, pointer.check)
         for index in range(1, DRAG_STEPS + 1):

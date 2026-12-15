@@ -1106,11 +1106,13 @@ class RunTests(TestCase):
         self.assertEqual(record["arguments"][0], "--ai-stdio")
         requests = record["requests"]
         self.assertEqual([request["cmd"] for request in requests],
-                         ["editor.wait_frames"] * 3 + ["selection.set"] + ["editor.wait_frames"] * 5 + ["editor.quit"])
+                         ["editor.wait_frames"] * 3 + ["selection.set"] + ["editor.wait_frames"] * 7 + ["editor.quit"])
         frames = [request["args"]["frames"] for request in requests if request["cmd"] == "editor.wait_frames"]
-        # The first shot waits for exposure first: the fake's pictures hold still at the first check.
+        # The first shot waits for exposure first: the fake's pictures hold still at the first check. The click waits
+        # before its press and before its release.
         self.assertEqual(frames, [shots.SETTLE_FRAMES, shots.EXPOSURE_CHECK_FRAMES, shots.DEFAULT_WAIT_FRAMES, 2,
-                                  shots.DEFAULT_INPUT_WAIT_FRAMES, shots.DEFAULT_INPUT_WAIT_FRAMES, 1, 3])
+                                  shots.HOVER_FRAMES, shots.CLICK_HOLD_FRAMES, shots.DEFAULT_INPUT_WAIT_FRAMES,
+                                  shots.DEFAULT_INPUT_WAIT_FRAMES, 1, 3])
         self.assertEqual(requests[3]["args"]["where"], f"{self.root.as_posix()}/x")
         self.assertEqual(requests[4]["id"], "tour#3")
 
@@ -1280,34 +1282,73 @@ class RunTests(TestCase):
         self.assertEqual(moves[shots.DRAG_STEPS // 2], ("move", 160, 170))
         frames = [request["args"]["frames"] for request in self.tree.recorded()["requests"]
                   if request["cmd"] == "editor.wait_frames"]
-        # The exposure settle comes first, before the first input.
-        self.assertEqual(frames[1:4 + shots.DRAG_STEPS], [shots.EXPOSURE_CHECK_FRAMES, shots.DRAG_HOLD_FRAMES]
+        # The exposure settle comes first, before the first input; the drag lets a frame pass before its press.
+        self.assertEqual(frames[1:5 + shots.DRAG_STEPS],
+                         [shots.EXPOSURE_CHECK_FRAMES, shots.HOVER_FRAMES, shots.DRAG_HOLD_FRAMES]
                          + [1] * shots.DRAG_STEPS + [shots.DRAG_HOLD_FRAMES])
 
-    def test_waits_while_a_button_is_held_are_short_and_check_the_guard(self) -> None:
+    def recorded_waits(self, requests: list, capture: FakeCapture) -> list:
+        """Takes the page with these requests and returns each frame wait as (frames, timeout, check, buttons held
+        then), the buttons counted from the inputs the capture saw before the wait."""
         waits = []
-        checks = []
         wait_frames = shots.EditorSession.wait_frames
 
         def recording(session, frames, timeout=shots.REQUEST_TIMEOUT_SECONDS, check=None):
-            waits.append((frames, timeout))
-            checks.append(check)
+            held = sum({"down": 1, "up": -1, "let go": -1}.get(entry[0], 0) for entry in capture.posted)
+            waits.append((frames, timeout, check, held))
             return wait_frames(session, frames, timeout, check)
 
         with unittest.mock.patch.object(shots.EditorSession, "wait_frames", recording):
-            summary, problems, _ = self.run_commands([{"drag": [[100, 50], [220, 290]]}, {"shot": "main-window"},
-                                                      {"shot": "inspector", "crop": INSPECTOR_CROP}], FakeCapture())
+            summary, problems, _ = self.run_commands(requests, capture)
         self.assertEqual(problems, [])
-        held = waits[2:4 + shots.DRAG_STEPS]  # after the start's settle and the exposure check
-        self.assertEqual(held, [(shots.DRAG_HOLD_FRAMES, shots.HELD_WAIT_SECONDS)]
+        return waits
+
+    def test_waits_while_a_button_is_held_are_short_and_check_the_guard(self) -> None:
+        waits = self.recorded_waits([{"click": [5, 5]}, {"drag": [[100, 50], [220, 290]]}, {"shot": "main-window"},
+                                     {"shot": "inspector", "crop": INSPECTOR_CROP}], FakeCapture())
+        held = [(frames, timeout) for frames, timeout, _, buttons in waits if buttons]
+        self.assertEqual(held, [(shots.CLICK_HOLD_FRAMES, shots.HELD_WAIT_SECONDS),
+                                (shots.DRAG_HOLD_FRAMES, shots.HELD_WAIT_SECONDS)]
                          + [(1, shots.HELD_WAIT_SECONDS)] * shots.DRAG_STEPS
                          + [(shots.DRAG_HOLD_FRAMES, shots.HELD_WAIT_SECONDS)])
-        others = waits[:2] + waits[4 + shots.DRAG_STEPS:]
-        self.assertTrue(all(timeout == shots.REQUEST_TIMEOUT_SECONDS for _, timeout in others), others)
-        held_checks = checks[2:4 + shots.DRAG_STEPS]
+        held_checks = [check for _, _, check, buttons in waits if buttons]
         self.assertTrue(all(getattr(check, "__func__", None) is FakePointer.check for check in held_checks),
                         held_checks)
-        self.assertEqual(checks[:2] + checks[4 + shots.DRAG_STEPS:], [None] * len(others))
+        # The rest hold nothing, the waits before a press among them: they take the usual time and no guard.
+        others = [(timeout, check) for _, timeout, check, buttons in waits if not buttons]
+        self.assertEqual(others, [(shots.REQUEST_TIMEOUT_SECONDS, None)] * len(others))
+        self.assertEqual(len(others), 2 + 2 * 2 + 2)  # the settles, each input's hover and after-wait, the shots
+
+    def test_the_editor_sees_the_pointer_a_frame_before_each_press_and_a_press_before_its_release(self) -> None:
+        # A stand-in for the editor's frames: each wait lets it draw that many, so inputs with no wait between them
+        # reach it in the same frame. ImGui takes a press on a tab, a table row or the viewport only when the pointer
+        # was over it the frame before, so a press must come a frame after the move to its point, and a release a
+        # frame after its press.
+        capture = FakeCapture()
+        waits = []
+        wait_frames = shots.EditorSession.wait_frames
+
+        def drawing(session, frames, timeout=shots.REQUEST_TIMEOUT_SECONDS, check=None):
+            waits.append((len(capture.posted), frames))
+            return wait_frames(session, frames, timeout, check)
+
+        with unittest.mock.patch.object(shots.EditorSession, "wait_frames", drawing):
+            summary, problems, _ = self.run_commands([
+                {"click": [5, 5], "waitFrames": 0}, {"click": [40, 5], "button": "right", "waitFrames": 0},
+                {"drag": [[100, 50], [220, 290]], "waitFrames": 0}, {"click": [9, 9]}, {"shot": "main-window"},
+                {"shot": "inspector", "crop": INSPECTOR_CROP}], capture)
+        self.assertEqual(problems, [])
+        frame_of = [sum(frames for at, frames in waits if at <= index) for index in range(len(capture.posted))]
+        pointer = [(entry, frame_of[index]) for index, entry in enumerate(capture.posted)]
+        presses = [index for index, (entry, _) in enumerate(pointer) if entry[0] == "down"]
+        self.assertEqual([pointer[index][0] for index in presses],
+                         [("down", "left"), ("down", "right"), ("down", "left"), ("down", "left")])
+        for index in presses:
+            (move, moved), (press, pressed) = pointer[index - 1], pointer[index]
+            release, released = next((entry, frame) for entry, frame in pointer[index:] if entry[0] == "up")
+            self.assertEqual((move[0], release[1]), ("move", press[1]))
+            self.assertGreater(pressed, moved, f"{press} reaches the editor in the frame of {move}")
+            self.assertGreater(released, pressed, f"{release} reaches the editor in the frame of {press}")
 
     def session_waiting(self, *lines: str) -> shots.EditorSession:
         """An editor session whose editor sends 'lines' and then nothing more."""
