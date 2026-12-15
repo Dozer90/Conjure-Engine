@@ -240,9 +240,10 @@ with a project, the default layout.
    `python tools/docs_screenshots.py --markers [PAGE ...]`. On a page with a command file, every shot must have a
    marker and every marker a shot, and a picture that no shot takes any more must be deleted. A page without a
    command file is not matched yet.
-5. **Take the pictures** only when the maintainer says when. A run moves the real pointer, so nobody may touch the
-   mouse or keyboard while it goes; the run stops at its next step when anyone does, or when another window comes to
-   the front. Taking runs on Windows on a logged-in desktop and needs:
+5. **Take the pictures** only when `python -I tools/desktop_idle.py` exits 0, checked just before each run (both
+   self-hosted runners idle and five minutes with no input; 1 means wait, 2 that it cannot tell). A run moves the
+   real pointer, so nobody may touch the mouse or keyboard while it goes; the run stops at its next step when anyone
+   does, or when another window comes to the front. Taking runs on Windows on a logged-in desktop and needs:
    - an editor copied to a folder whose path holds no user name, passed as `--editor` (the Console shows the
      editor's own folder);
    - libjxl's `cjxl` and `djxl`, in the folder `--jxl-tools` or `CONJURE_JXL_TOOLS` names (built once outside the

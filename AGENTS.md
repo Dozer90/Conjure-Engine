@@ -204,4 +204,5 @@ Configure Windows trees only through `tools/build.py`: a tree configured from a 
   U-wave, before the demo games) a full code sweep runs, then a 24-hour real-mouse stress test covers everything
   else and tries to break the editor. The driver, `tools/editor_soak.py`, is tooling outside the engine (rule 12);
   `docs/design/08_testing.md` 7.5 has its command lines. These runs take over the maintainer's desktop, so each one
-  waits for the maintainer's go before the editor's window opens.
+  starts only when `python -I tools/desktop_idle.py` exits 0 (both self-hosted runners idle, five minutes with no
+  input); the 24-hour stress test still waits for the maintainer's go.

@@ -1160,7 +1160,12 @@ The automated suites prove behaviour; they do not show how the editor feels and 
    to five times. A refused layout reset is an incident that ends the run, since the map's points may then name other
    widgets than it measured. The run stops at once when anyone else uses the mouse or keyboard, and a file named
    `STOP` in its folder ends it before the next step.
-4. **The runs take over the owner's desktop**, so each one waits for his go before the editor's window opens.
+4. **The runs take over the maintainer's desktop**, so each one starts only when `python -I tools/desktop_idle.py`
+   exits 0, checked just before each start: both of the repository's self-hosted runners idle (`busy` false in
+   GitHub's list of them) and five minutes with no mouse or keyboard input, a run's own input included. Exit 1 means
+   wait and 2 that the tool cannot tell (no input clock, no answer it can read, fewer than two runners listed); it
+   fails closed, so a run starts on neither. A docs picture run takes the same gate. The 24-hour stress test at the
+   end of a wave is not covered: it still waits for the maintainer's go.
 5. **A small change outside a check round does not set them off** (`AGENTS.md` section 7: checks match the change).
 
 ---

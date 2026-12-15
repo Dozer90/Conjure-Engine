@@ -235,8 +235,10 @@ python tools/docs_screenshots.py --markers
 ```
 
 Taking pictures runs on Windows only and moves the real pointer, so nobody may use the mouse or keyboard while a run
-goes. It needs libjxl's `cjxl` and `djxl`, built once outside the engine, in the folder `--jxl-tools` or the
-environment variable `CONJURE_JXL_TOOLS` names.
+goes. A run starts only when `python -I tools/desktop_idle.py` exits 0, checked just before each run: both of the
+repository's self-hosted runners idle and five minutes with no mouse or keyboard input. Exit 1 means wait and 2 that
+the tool cannot tell; a run starts on neither. It needs libjxl's `cjxl` and `djxl`, built once outside the engine,
+in the folder `--jxl-tools` or the environment variable `CONJURE_JXL_TOOLS` names.
 
 The site build serves every `.jxl` picture with a PNG copy, which `tools/docs_pictures.py` decodes with `djxl`. Once a
 page shows a picture, `python tools/docs.py build` needs `CONJURE_JXL_TOOLS` too. The documentation CI step has no
@@ -245,7 +247,7 @@ page shows a picture, `python tools/docs.py build` needs `CONJURE_JXL_TOOLS` too
 `tools/tests/test_docs_screenshots.py`, `tools/tests/test_docs_window.py` and `tools/tests/test_docs_pictures.py`,
 which use only the standard library. `tools/docs_window.py` also serves the editor's soak driver,
 `tools/editor_soak.py`: after a change to it, run `tools/tests/test_editor_soak.py` as well, which CI runs in its tool
-self-tests.
+self-tests. The idle gate's tests, `tools/tests/test_desktop_idle.py`, run there too.
 
 <a id="5-the-site"></a>
 
