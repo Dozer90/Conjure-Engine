@@ -28,6 +28,12 @@ namespace {
     constexpr std::array<character_range, 1> ASCII = {{{0x20, 0x7E}}};
     constexpr std::array<character_range, 1> UNMAPPED = {{{0x62, 0x66}}};     // 'b' to 'f'
 
+    // The font's header and each record of its table directory, which the helpers below read in place. Each one
+    // first requires that the bytes are there: a font too short fails the case instead of reading past the end, and
+    // gcc -O2 (-Wnull-dereference) then sees no path that reads an empty font.
+    constexpr std::size_t FONT_HEADER_SIZE = 12;
+    constexpr std::size_t TABLE_RECORD_SIZE = 16;
+
     /// <summary>
     /// The error message of a refused check, failing the case when the check passes.
     /// </summary>
@@ -48,9 +54,11 @@ namespace {
     /// Renames a table in the font's directory (the tags compared as bytes).
     /// </summary>
     void rename_table(std::vector<std::byte> &font, std::string_view from, std::string_view to) {
+        REQUIRE(font.size() >= FONT_HEADER_SIZE);
         const std::size_t count = (static_cast<std::size_t>(font[4]) << 8) | static_cast<std::size_t>(font[5]);
         for (std::size_t index = 0; index < count; ++index) {
-            const std::size_t record = 12 + index * 16;
+            const std::size_t record = FONT_HEADER_SIZE + index * TABLE_RECORD_SIZE;
+            REQUIRE(record + TABLE_RECORD_SIZE <= font.size());
             if (std::string_view(reinterpret_cast<const char *>(font.data() + record), 4) == from) {
                 write_tag(font, record, to);
                 return;
@@ -63,9 +71,11 @@ namespace {
     /// The offset of a table in the font (the tags compared as bytes).
     /// </summary>
     std::size_t table_offset(const std::vector<std::byte> &font, std::string_view tag) {
+        REQUIRE(font.size() >= FONT_HEADER_SIZE);
         const std::size_t count = (static_cast<std::size_t>(font[4]) << 8) | static_cast<std::size_t>(font[5]);
         for (std::size_t index = 0; index < count; ++index) {
-            const std::size_t record = 12 + index * 16;
+            const std::size_t record = FONT_HEADER_SIZE + index * TABLE_RECORD_SIZE;
+            REQUIRE(record + TABLE_RECORD_SIZE <= font.size());
             if (std::string_view(reinterpret_cast<const char *>(font.data() + record), 4) == tag) {
                 std::size_t offset = 0;
                 for (std::size_t byte = 8; byte < 12; ++byte) {
