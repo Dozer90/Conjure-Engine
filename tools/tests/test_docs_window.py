@@ -105,8 +105,14 @@ class PictureFileTests(unittest.TestCase):
         self.assertEqual(rows, b"".join(b"\x00" + PIXELS[row * stride:(row + 1) * stride] for row in range(HEIGHT)))
 
 
+# The scan codes Windows 11 gives for the keys of KEYS, measured: the same for MAPVK_VK_TO_VSC (0) and, without the
+# 0xE0 prefix the dedicated keys might be expected to get, for MAPVK_VK_TO_VSC_EX (4).
+MEASURED_SCAN_CODES = {0x0D: 0x1C, 0x1B: 0x01, 0x09: 0x0F, 0x08: 0x0E, 0x2E: 0x53, 0x20: 0x39, 0x25: 0x4B, 0x26: 0x48,
+                       0x27: 0x4D, 0x28: 0x50, 0x24: 0x47, 0x23: 0x4F}
+
+
 class FakeUser32:
-    """Records posted messages; MapVirtualKeyW answers as Windows does for the keys the tests press."""
+    """Records posted messages; MapVirtualKeyW answers as Windows 11 does (MEASURED_SCAN_CODES)."""
 
     def __init__(self, fail: bool = False):
         self.posted = []
@@ -117,7 +123,8 @@ class FakeUser32:
         return 0 if self.fail else 1
 
     def MapVirtualKeyW(self, code, kind):  # noqa: N802
-        return {(0x26, 4): 0xE048, (0x0D, 4): 0x001C}[(code, kind)]
+        assert kind in (0, 4), kind
+        return MEASURED_SCAN_CODES[code]
 
 
 def fake_api(fail: bool = False):
@@ -141,6 +148,20 @@ class InputTests(unittest.TestCase):
         self.assertEqual(api.user32.posted, [(7, 0x0100, 0x26, up_pressed), (7, 0x0101, 0x26, up_pressed | released),
                                              (7, 0x0100, 0x0D, enter_pressed),
                                              (7, 0x0101, 0x0D, enter_pressed | released)])
+
+    def test_the_dedicated_keys_carry_the_extended_flag_and_the_others_do_not(self) -> None:
+        # Without the flag GLFW reads End as the keypad's 1, Home as its 7, the arrows as 4, 8, 6 and 2 and Delete as
+        # its point, which a text field ignores: the night run's End left the Assets filter's caret where it was.
+        dedicated = {"end", "home", "left", "up", "right", "down", "delete"}
+        for name, virtual_key in docs_window.KEYS.items():
+            with self.subTest(key=name):
+                api = fake_api()
+                docs_window.post_key(api, 7, virtual_key)
+                (_, down, _, pressed), (_, up, _, released) = api.user32.posted
+                self.assertEqual((down, up), (0x0100, 0x0101))
+                self.assertEqual((pressed >> 16) & 0xFF, MEASURED_SCAN_CODES[virtual_key])
+                self.assertEqual(bool(pressed & (1 << 24)), name in dedicated)
+                self.assertEqual(released, pressed | (1 << 30) | (1 << 31))
 
     def test_a_message_that_cannot_be_posted_is_an_error(self) -> None:
         with self.assertRaisesRegex(docs_window.CaptureError, "could not be posted.*error 1400"):

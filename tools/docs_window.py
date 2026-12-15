@@ -84,6 +84,11 @@ WM_CAUGHT_UP = 0x8000  # WM_APP: the run's question to the input watch's thread,
 # Shift and Alt from the real keyboard, which posted messages do not change.
 KEYS = {"enter": 0x0D, "escape": 0x1B, "tab": 0x09, "backspace": 0x08, "delete": 0x2E, "space": 0x20, "left": 0x25,
         "up": 0x26, "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23}
+# The keys of KEYS that sit on their own keys rather than the numeric keypad, whose messages carry the extended-key
+# flag. The flag is the only thing that tells End from the keypad's 1 (one scan code, 0x4F): without it GLFW reads the
+# keypad key, which a text field ignores. MapVirtualKeyW cannot say which is meant, even asked for an extended scan
+# code (Windows 11 answers 0x4F, not 0xE04F, for End), so the set is fixed here.
+EXTENDED_KEYS = frozenset(KEYS[name] for name in ("delete", "left", "up", "right", "down", "home", "end"))
 BUTTONS = ("left", "right")
 
 # A rectangle: x, y, width, height, in pixels.
@@ -1436,10 +1441,11 @@ def post_text(api, window: int, text: str) -> None:
 
 def post_key(api, window: int, virtual_key: int) -> None:
     """A key's press and release. GLFW names a key by the scan code in the message, not by its virtual-key code, so
-    the message carries the scan code and the extended-key flag (arrows, Home, End and Delete have it)."""
-    MAPVK_VK_TO_VSC_EX = 4
-    scan = api.user32.MapVirtualKeyW(virtual_key, MAPVK_VK_TO_VSC_EX)
-    extended = 1 if (scan & 0xFF00) in (0xE000, 0xE100) else 0
+    the message carries the scan code and, for the keys in EXTENDED_KEYS (arrows, Home, End and Delete), the
+    extended-key flag."""
+    MAPVK_VK_TO_VSC = 0
+    scan = api.user32.MapVirtualKeyW(virtual_key, MAPVK_VK_TO_VSC)
+    extended = 1 if virtual_key in EXTENDED_KEYS else 0
     pressed = 1 | ((scan & 0xFF) << 16) | (extended << 24)
     post(api, window, WM_KEYDOWN, virtual_key, pressed)
     post(api, window, WM_KEYUP, virtual_key, pressed | (1 << 30) | (1 << 31))
