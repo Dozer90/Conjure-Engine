@@ -239,7 +239,9 @@ def on_post_page(output, *, page, config):
     redirect = docs_redirects.metadata(pathlib.Path(page.file.abs_src_path).read_text(encoding="utf-8"))
     if not redirect:
         return output
-    source = pathlib.Path(page.file.abs_src_path)
+    # Resolved, as resolve_target's destinations are: MkDocs keeps the docs folder's own spelling, which may use a
+    # short Windows name such as C:\Users\RUNNER~1, and os.path.relpath between two spellings climbs out and back.
+    source = pathlib.Path(page.file.abs_src_path).resolve()
 
     def rendered(target):
         destination, fragment, error = check_docs.resolve_target(source, target)
@@ -268,7 +270,8 @@ def page_heading(markdown):
 
 
 def on_page_markdown(markdown, *, page, config, files):
-    source = pathlib.Path(page.file.abs_src_path)
+    # Resolved for the same reason as on_post_page's: the link destinations below are resolved.
+    source = pathlib.Path(page.file.abs_src_path).resolve()
     # The same rules apply to `check`, `build`, and the live preview.
     problems = []
     check_docs.check_page(source, problems)

@@ -127,8 +127,11 @@ def api_references(page: pathlib.Path, header: pathlib.Path, root: pathlib.Path,
     originals may be every page or only the module's guides folder (docs_engineering.guide_folders); the answer is
     the same as long as it holds every page of that folder.
     """
-    include = header.relative_to(root / "engine/include").as_posix()
-    module = header.relative_to(root / "engine/include/conjure").parts[0]
+    # Both sides resolved, as docs_model.SourceIndex resolves its headers: the root may still use a short Windows
+    # name such as C:\Users\RUNNER~1. The guides folder keeps the root's own spelling, as the originals' paths do.
+    header, include_root = header.resolve(), root.resolve() / "engine/include"
+    include = header.relative_to(include_root).as_posix()
+    module = header.relative_to(include_root / "conjure").parts[0]
     guides = create_doc.guides_dir(root / "docs", module)
     matches = []
     for candidate, text in originals.items():

@@ -145,7 +145,9 @@ class SourceModel:
     def __init__(self, index, header):
         self.index = index
         self.root = index.root
-        self.header = Path(header)
+        # The index keys its headers under its resolved root, so the header is resolved too: a caller's path may
+        # still use a short Windows name such as C:\Users\RUNNER~1.
+        self.header = Path(header).resolve()
         self.scope, self.module, self.header_page, self.physical = index.locations[self.header]
         self.header_name = self.header.name
         self.scope_page = Path("handbook") / (self.scope + ".md")

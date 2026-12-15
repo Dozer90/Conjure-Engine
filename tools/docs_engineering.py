@@ -349,7 +349,7 @@ def plan(root, originals, index, legacy):
                 + cell(docs_render.prose(description, page, model)) + " |")
         values = {"title": header.name, "breadcrumbs": docs_render.link(page, model.scope_page,
             model.scope.capitalize()) + " → " + docs_render.link(page, model.component_page,
-            model.component_title), "include_path": header.relative_to(root).as_posix(),
+            model.component_title), "include_path": header.relative_to(model.root).as_posix(),
             "api": api, "purpose": purpose, "structs": "\n".join(indexes["struct"]),
             "classes": "\n".join(indexes["class"])}
         body = render("header", values, old, legacy)
@@ -373,7 +373,7 @@ def plan(root, originals, index, legacy):
                 model.component_title) + " → " + docs_render.link(target, page, model.header_name),
                 "kind": docs_model.entity_kind(entity), "type": docs_model.entity_kind(entity).capitalize(),
                 "namespace": "std" if entity.name.startswith("std::") else model.namespace,
-                "include_path": header.relative_to(root).as_posix(),
+                "include_path": header.relative_to(model.root).as_posix(),
                 "source_path": source_path(model), "api": ", ".join(legacy.api_references(
                     docs / target, header, root, wiki)) or "N/A", "syntax": entity.signature,
                 "inheritance": docs_render.inheritance(entity, target, hierarchy),

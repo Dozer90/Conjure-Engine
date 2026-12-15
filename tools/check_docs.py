@@ -327,7 +327,9 @@ def heading_anchors(text: str) -> set[str]:
 
 def check_page(page: pathlib.Path, problems: list[str]) -> None:
     text = page.read_text(encoding="utf-8")
-    relative = page.relative_to(ROOT).as_posix()
+    # Both sides resolved, as the checks below compare: a page from MkDocs keeps the docs folder's spelling, which
+    # may use a short Windows name such as C:\Users\RUNNER~1, while ROOT is resolved.
+    relative = page.resolve().relative_to(ROOT.resolve()).as_posix()
     try:
         redirect = docs_redirects.metadata(text)
     except ValueError as error:

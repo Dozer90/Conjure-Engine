@@ -144,7 +144,7 @@ def relative_link(page: pathlib.Path, target: pathlib.Path, label: str) -> str:
     return f"[{label}]({quote(path, safe='/')})"
 
 
-def create_component_page(page, args):
+def create_component_page(page, args, root):
     import docs_components
     import docs_engineering
     import docs_model
@@ -153,13 +153,13 @@ def create_component_page(page, args):
     component = docs_components.BY_SLUG.get(getattr(args, "component", ""))
     if args.scope != "editor" or component is None:
         raise ValueError("component pages require --scope editor and a recognised --component")
-    if page != ROOT / "docs" / component.page:
+    if page != root / "docs" / component.page:
         raise ValueError("use docs/" + component.page.as_posix() + " for this component")
     if page.exists():
         raise FileExistsError("Page already exists: " + str(page))
     originals = {path: path.read_text(encoding="utf-8")
-                 for folder in ("api", "handbook") for path in (ROOT / "docs" / folder).rglob("*.md")}
-    planned = docs_engineering.plan(ROOT, originals, docs_model.SourceIndex(ROOT), regenerate_docs)
+                 for folder in ("api", "handbook") for path in (root / "docs" / folder).rglob("*.md")}
+    planned = docs_engineering.plan(root, originals, docs_model.SourceIndex(root), regenerate_docs)
     if page not in planned:
         raise ValueError("the component must own at least one public header")
     page.parent.mkdir(parents=True, exist_ok=True)
@@ -169,17 +169,27 @@ def create_component_page(page, args):
 
 
 def create_page(args) -> pathlib.Path:
+    """Writes the draft 'args' describes and returns its path, spelled under ROOT as ROOT is spelled."""
+    # Every path is compared with resolved ones (the page, docs/, the header), and resolving spells out a short Windows
+    # name such as C:\Users\RUNNER~1: the drafting works under the resolved root, so both sides use one spelling, and
+    # the page goes back under ROOT's own, so a caller's ROOT.relative_to holds.
+    root = ROOT.resolve()
+    return ROOT / draft_page(args, root).relative_to(root)
+
+
+def draft_page(args, root: pathlib.Path) -> pathlib.Path:
+    """create_page's work under 'root', the resolved ROOT; returns the resolved page."""
     supplied = pathlib.Path(args.path)
     if supplied.is_absolute() or pathlib.PureWindowsPath(args.path).drive or "\\" in args.path:
         raise ValueError("use a repository-relative URL path with forward slashes")
-    page = (ROOT / supplied).resolve()
-    docs = (ROOT / "docs").resolve()
+    page = (root / supplied).resolve()
+    docs = (root / "docs").resolve()
     if docs not in page.parents:
         raise ValueError("the page must be inside docs/")
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*\.md", page.name):
         raise ValueError("page filenames must be lower-case with hyphens and end in .md")
     if args.kind == "component":
-        return create_component_page(page, args)
+        return create_component_page(page, args, root)
     if args.kind == "module" and args.scope == "editor" and args.module == "editor":
         raise ValueError("use an Editor component page; the editor application is not an engine module")
     if args.kind != "scope" and not args.module:
@@ -193,19 +203,19 @@ def create_page(args) -> pathlib.Path:
     module_page = handbook / args.scope / f"{args.module}.md"
     expected = {"scope": handbook / f"{args.scope}.md", "module": module_page}
     if args.kind in expected and page != expected[args.kind]:
-        raise ValueError(f"use {expected[args.kind].relative_to(ROOT).as_posix()} for this page type")
+        raise ValueError(f"use {expected[args.kind].relative_to(root).as_posix()} for this page type")
     base = guides_dir(docs, args.module) if args.kind == "guide" else handbook / args.scope / args.module
     if args.kind == "guide" and page.parent != base:
-        raise ValueError(f"this page must be directly under {base.relative_to(ROOT).as_posix()}/")
+        raise ValueError(f"this page must be directly under {base.relative_to(root).as_posix()}/")
     if args.kind in {"header", "type"} and base not in page.parents:
-        raise ValueError(f"this page must be under {base.relative_to(ROOT).as_posix()}/")
+        raise ValueError(f"this page must be under {base.relative_to(root).as_posix()}/")
     if args.kind in {"guide", "header", "type"} and not args.header:
         raise ValueError("--header is required for guide and header pages")
 
     source_scope = "engine" if args.scope == "editor" and args.module == "editor" else args.scope
-    include_root = ROOT / source_scope / "include" / "conjure" / args.module
+    include_root = root / source_scope / "include" / "conjure" / args.module
     include = include_root
-    source_root = ROOT / source_scope / "src" / args.module
+    source_root = root / source_scope / "src" / args.module
     source_text = "<!-- Name the implementation file, if this header has one. -->"
     if args.header:
         include = (include_root / args.header).resolve()
@@ -213,7 +223,7 @@ def create_page(args) -> pathlib.Path:
             raise ValueError("--header must name an existing .h file inside the module's include directory")
         sources = sorted(source_root.rglob(include.stem + ".cpp"))
         if len(sources) == 1:
-            source_text = f"`{sources[0].relative_to(ROOT).as_posix()}`"
+            source_text = f"`{sources[0].relative_to(root).as_posix()}`"
 
     api_pages = sorted(guides_dir(docs, args.module).glob("*.md")) if args.module else []
     preferred = [candidate for candidate in api_pages if candidate.stem == page.stem]
@@ -244,8 +254,8 @@ def create_page(args) -> pathlib.Path:
         if not symbol:
             raise ValueError("--symbol is required for structure/class pages")
         import docs_model
-        model = docs_model.SourceIndex(ROOT).model(include)
-        target = ROOT / "docs" / model.type_pages.get(symbol, pathlib.Path("invalid"))
+        model = docs_model.SourceIndex(root).model(include)
+        target = root / "docs" / model.type_pages.get(symbol, pathlib.Path("invalid"))
         if page != target:
             raise ValueError("--symbol must name a fully defined type and the path must match its header hierarchy")
         if page.exists():
@@ -254,11 +264,11 @@ def create_page(args) -> pathlib.Path:
         import docs_engineering
         import regenerate_docs
         originals = {path: path.read_text(encoding="utf-8")
-                     for directory in ("api", "handbook") for path in (ROOT / "docs" / directory).rglob("*.md")}
+                     for directory in ("api", "handbook") for path in (root / "docs" / directory).rglob("*.md")}
         helpers = SimpleNamespace(content_region=regenerate_docs.content_region,
             existing_region=regenerate_docs.existing_region, document_parts=regenerate_docs.document_parts,
             sections=regenerate_docs.sections, api_references=regenerate_docs.api_references, link=regenerate_docs.link)
-        planned = docs_engineering.plan(ROOT, originals, model.index, helpers)
+        planned = docs_engineering.plan(root, originals, model.index, helpers)
         text = planned[page]
         page.parent.mkdir(parents=True, exist_ok=True)
         with page.open("x", encoding="utf-8", newline="\n") as output:
@@ -268,10 +278,10 @@ def create_page(args) -> pathlib.Path:
         "title": title, "breadcrumbs": breadcrumbs, "module": module_title(args.module),
         "scope_title": scope_title, "name": include.stem,
         "namespace": "conjure::" + args.module if args.module else "conjure",
-        "include_path": (include.relative_to(ROOT / source_scope / "include").as_posix()
-                         if args.kind == "guide" else include.relative_to(ROOT).as_posix()),
-        "source_path": source_text if args.kind == "header" else source_root.relative_to(ROOT).as_posix(),
-        "readme_path": (source_root / "README.md").relative_to(ROOT).as_posix(),
+        "include_path": (include.relative_to(root / source_scope / "include").as_posix()
+                         if args.kind == "guide" else include.relative_to(root).as_posix()),
+        "source_path": source_text if args.kind == "header" else source_root.relative_to(root).as_posix(),
+        "readme_path": (source_root / "README.md").relative_to(root).as_posix(),
         "api_link": api_link, "handbook_link": handbook_link,
     }
     if args.kind == "header":
