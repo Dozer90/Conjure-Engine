@@ -1151,8 +1151,11 @@ The automated suites prove behaviour; they do not show how the editor feels and 
    scroll, a collapsed section and the selection stay as earlier actions left them.
 
    Each run writes a folder of its own, `build/soak/<date>-<time>/` unless `--out` names one. `report.md` sums up the
-   seed, the actions, the incidents, and the memory, handles and frame times; beside it are `actions.jsonl`,
-   `metrics.csv`, `frames.csv`, `pictures/`, `incidents/` and `logs/`. A hang, a held button with no new frame, a
+   seed, the actions, the incidents, the memory with the live entities beside it, and the handles and frame times;
+   beside it are `actions.jsonl`, `metrics.csv`, `frames.csv`, `pictures/`, `incidents/` and `logs/`. The `entities`
+   column of `metrics.csv` is the `entityCount` of the `profiler.frame_stats` the driver requests after each action
+   (during Play it counts what the game made too), so a rise in memory is read against the scene's growth; a row
+   whose answer carried no count leaves it empty. A hang, a held button with no new frame, a
    crash, a failed capture or a dialog that stays is an incident: its evidence is kept and the editor starts again, up
    to five times. A refused layout reset is an incident that ends the run, since the map's points may then name other
    widgets than it measured. The run stops at once when anyone else uses the mouse or keyboard, and a file named
