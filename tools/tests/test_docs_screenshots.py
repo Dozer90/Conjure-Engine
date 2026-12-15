@@ -820,6 +820,11 @@ class GameAssemblyTests(TestCase):
         self.assertEqual(sorted(path.name for path in (copy / "managed").iterdir()), sorted(GAME_FILES))
         self.assertEqual((copy / "managed" / "Game.dll").read_bytes(), b"Game.dll")
 
+    def test_the_runtimeconfig_the_build_writes_stays_behind(self) -> None:
+        # stage_sample_project copies no runtimeconfig either: the host never reads a game's own (F447).
+        copy = self.stage(built=GAME_FILES + ("Game.runtimeconfig.json",))
+        self.assertEqual(sorted(path.name for path in (copy / "managed").iterdir()), sorted(GAME_FILES))
+
     def test_a_missing_companion_is_passed_over(self) -> None:
         copy = self.stage(built=("Game.dll",))
         self.assertEqual([path.name for path in (copy / "managed").iterdir()], ["Game.dll"])

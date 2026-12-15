@@ -201,7 +201,9 @@ DOWNLOADED_ASSETS_FILE = "downloaded_assets.json"
 DOWNLOADED_ROOT = ROOT / "tests" / ".downloaded"
 DOWNLOADED_ROOT_VARIABLE = "CONJURE_TEST_DOWNLOADED_ASSET_ROOT"
 # The game assembly a build makes for a sample, beside its editor (<bin>/samples/<sample>/managed), and the files
-# conjure::testing::stage_sample_project copies of it into a copy's managed folder.
+# conjure::testing::stage_sample_project copies of it into a copy's managed folder. The build also writes
+# Game.runtimeconfig.json (EnableDynamicLoading, code sweep F447); stage_sample_project leaves it out, and so does the
+# tool: the host starts .NET from Conjure.Bootstrap.runtimeconfig.json, so a game's own runtimeconfig is never read.
 GAME_ASSEMBLY_FILES = ("Game.dll", "Game.pdb", "Game.deps.json")
 # The requests a command file may not send, with what to write instead.
 REFUSED_COMMANDS = {
