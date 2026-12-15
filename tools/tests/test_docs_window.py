@@ -962,6 +962,12 @@ def desktop_api(**options):
         ICONINFO=lambda: types.SimpleNamespace(xHotspot=0, yHotspot=0, hbmMask=None, hbmColor=None))
 
 
+# How far past docs_window's OWN_INPUT_WAIT_SECONDS deadline a stall sleeps. time.monotonic on Windows moves in steps of
+# the system timer (about 15.6 ms before Python 3.13), so a sleep 10 ms past the deadline can read as short of it; one
+# well over a step past it ends past it wherever in their steps the deadline's read and the next fall.
+PAST_DEADLINE_SECONDS = 0.05
+
+
 class DesktopTests(unittest.TestCase):
     def setUp(self) -> None:
         self.marker = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())) / "held.json"
@@ -1536,7 +1542,7 @@ class DesktopTests(unittest.TestCase):
 
         def stall():
             api.kernel32.on_clock = None
-            time.sleep(docs_window.OWN_INPUT_WAIT_SECONDS + 0.01)
+            time.sleep(docs_window.OWN_INPUT_WAIT_SECONDS + PAST_DEADLINE_SECONDS)
 
         api.kernel32.on_clock = stall  # the clock then reads 31 ms past the move
         desk.move((300, 40))
@@ -1549,7 +1555,7 @@ class DesktopTests(unittest.TestCase):
 
         def stalled(info):
             api.user32.GetLastInputInfo = read
-            time.sleep(docs_window.OWN_INPUT_WAIT_SECONDS + 0.01)
+            time.sleep(docs_window.OWN_INPUT_WAIT_SECONDS + PAST_DEADLINE_SECONDS)
             return read(info)
 
         api.user32.GetLastInputInfo = stalled
