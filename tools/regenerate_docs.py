@@ -97,14 +97,6 @@ def source_summary(text: str) -> str:
     return html.escape(" ".join(docs_policy.sanitize(html.unescape(text)).split()), quote=False)
 
 
-def header_page(root: pathlib.Path, header: pathlib.Path) -> pathlib.Path:
-    relative = header.relative_to(root / "engine/include/conjure")
-    module = relative.parts[0]
-    scope = "editor" if module == "editor" else "engine"
-    slug = pathlib.Path(*(part.replace("_", "-") for part in relative.parts[1:])).with_suffix(".md")
-    return root / "docs/handbook" / scope / module / slug
-
-
 def module_page(root: pathlib.Path, module: str) -> pathlib.Path:
     return root / "docs/handbook" / ("editor" if module == "editor" else "engine") / (module + ".md")
 
