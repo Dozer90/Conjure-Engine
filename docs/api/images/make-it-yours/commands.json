@@ -1,0 +1,393 @@
+{
+  "project": "samples/feature_test",
+  "vars": {
+    "hero": "Helmet"
+  },
+  "requests": [
+    {
+      "click": [
+        69,
+        13
+      ]
+    },
+    {
+      "move": [
+        100,
+        147
+      ]
+    },
+    {
+      "shot": "preferences-menu",
+      "crop": [
+        0,
+        0,
+        640,
+        300
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "move": [
+        1618,
+        81
+      ]
+    },
+    {
+      "click": [
+        1618,
+        81
+      ],
+      "button": "right"
+    },
+    {
+      "shot": "tab-menu",
+      "crop": [
+        1500,
+        68,
+        420,
+        140
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        305
+      ]
+    },
+    {
+      "shot": "theme-list",
+      "cursor": false
+    },
+    {
+      "move": [
+        811,
+        255
+      ]
+    },
+    {
+      "click": [
+        811,
+        255
+      ]
+    },
+    {
+      "shot": "theme-editor",
+      "cursor": false
+    },
+    {
+      "move": [
+        1205,
+        255
+      ]
+    },
+    {
+      "click": [
+        1205,
+        255
+      ]
+    },
+    {
+      "move": [
+        1140,
+        255
+      ]
+    },
+    {
+      "click": [
+        1140,
+        255
+      ]
+    },
+    {
+      "id": "r1",
+      "cmd": "editor.theme.save",
+      "args": {
+        "theme": {
+          "schema_version": 1,
+          "name": "Midnight copy",
+          "chrome": {
+            "status": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "#2f4b7f",
+                    0
+                  ],
+                  [
+                    "#7a3f8c",
+                    0.5
+                  ],
+                  [
+                    "#203050",
+                    1
+                  ]
+                ]
+              },
+              "text": "#ffffff"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "editor.theme.set",
+      "args": {
+        "name": "Midnight copy"
+      }
+    },
+    {
+      "move": [
+        797,
+        255
+      ]
+    },
+    {
+      "click": [
+        797,
+        255
+      ]
+    },
+    {
+      "move": [
+        760,
+        488
+      ]
+    },
+    {
+      "click": [
+        760,
+        488
+      ]
+    },
+    {
+      "move": [
+        760,
+        517
+      ]
+    },
+    {
+      "click": [
+        760,
+        517
+      ]
+    },
+    {
+      "move": [
+        760,
+        546
+      ]
+    },
+    {
+      "click": [
+        760,
+        546
+      ]
+    },
+    {
+      "move": [
+        760,
+        608
+      ]
+    },
+    {
+      "click": [
+        760,
+        608
+      ]
+    },
+    {
+      "move": [
+        760,
+        635
+      ]
+    },
+    {
+      "click": [
+        760,
+        635
+      ]
+    },
+    {
+      "move": [
+        760,
+        851
+      ]
+    },
+    {
+      "click": [
+        760,
+        851
+      ]
+    },
+    {
+      "move": [
+        1032,
+        760
+      ]
+    },
+    {
+      "click": [
+        1032,
+        760
+      ]
+    },
+    {
+      "shot": "gradient-stops",
+      "cursor": false
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        305
+      ]
+    },
+    {
+      "id": "r3",
+      "cmd": "editor.theme.save",
+      "args": {
+        "theme": {
+          "schema_version": 1,
+          "name": "Midnight Glow",
+          "chrome": {
+            "title": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "#121418",
+                    0
+                  ],
+                  [
+                    "#3a1f5c",
+                    1
+                  ]
+                ]
+              }
+            },
+            "status": {
+              "radial": {
+                "centre": [
+                  0.25,
+                  0.75
+                ],
+                "stops": [
+                  [
+                    "#9a4a00",
+                    0
+                  ],
+                  [
+                    "#3a1f5c",
+                    1
+                  ]
+                ]
+              },
+              "text": "#ffffff"
+            },
+            "viewportBackdrop": {
+              "linear": {
+                "stops": [
+                  [
+                    "#000000",
+                    0
+                  ],
+                  [
+                    "#111111",
+                    1
+                  ]
+                ]
+              }
+            }
+          },
+          "fonts": {
+            "mono": "JetBrains Mono"
+          }
+        }
+      }
+    },
+    {
+      "id": "r4",
+      "cmd": "editor.theme.set",
+      "args": {
+        "name": "Midnight Glow"
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "${hero}"
+        ]
+      }
+    },
+    {
+      "shot": "custom-theme",
+      "cursor": false
+    },
+    {
+      "id": "r6",
+      "cmd": "editor.theme.set",
+      "args": {
+        "name": "Midnight"
+      }
+    },
+    {
+      "move": [
+        1170,
+        834
+      ]
+    },
+    {
+      "drag": [
+        [
+          1170,
+          834
+        ],
+        [
+          130,
+          81
+        ]
+      ]
+    },
+    {
+      "move": [
+        1618,
+        81
+      ]
+    },
+    {
+      "drag": [
+        [
+          1618,
+          81
+        ],
+        [
+          1250,
+          300
+        ]
+      ]
+    },
+    {
+      "shot": "rearranged-layout"
+    }
+  ]
+}

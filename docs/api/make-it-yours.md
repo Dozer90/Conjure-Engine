@@ -38,7 +38,8 @@ with gradients.
 
 Built-in themes are read-only. You cannot change or delete them, but you can copy one and change the copy.
 
-<!-- screenshot: make-it-yours/theme-list: the Themes panel floating over the editor, its list scrolled to the top with Midnight selected and marked "built-in, active", every section of the value grid closed except Theme; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+<!-- screenshot: make-it-yours/theme-list: the Themes panel floating over the editor, its list scrolled to the top with Midnight selected and marked "built-in, active", the Theme, Files and Colours sections open, and Chrome, Fonts and Metrics, open as well, below them out of view; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+![The Themes panel open over the editor, with Midnight selected in its list](images/make-it-yours/theme-list.jxl)
 
 ### Switch themes
 
@@ -68,7 +69,8 @@ The **Themes** panel is the Theme editor. From top to bottom it holds:
 
 The tooltip of a colour or a fill names its place in the theme file, such as `colours.accentSoft in the theme file`.
 
-<!-- screenshot: make-it-yours/theme-editor: the Themes panel just after Duplicate on Midnight: the working copy "Midnight copy" with unsaved changes, the buttons Set active, Duplicate, Delete, Discard and Save showing, the Theme, Files and Colours sections open and Chrome, Fonts and Metrics closed, no colour picker open; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+<!-- screenshot: make-it-yours/theme-editor: the Themes panel just after Duplicate on Midnight: the working copy "Midnight copy" with unsaved changes, the buttons Set active, Duplicate, Delete, Discard and Save showing, the Theme, Files and Colours sections open, and Chrome, Fonts and Metrics, open as well, below them out of view, no colour picker open; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+![The Themes panel just after Duplicate, editing the working copy Midnight copy](images/make-it-yours/theme-editor.jxl)
 
 ### Make your own theme
 
@@ -165,6 +167,7 @@ colours: a flat colour becomes two equal stops, and a gradient made flat keeps i
   adds a stop halfway to its neighbour.
 
 <!-- screenshot: make-it-yours/gradient-stops: the Themes panel's Chrome section with the working copy "Midnight copy": the Status group open with Kind set to Linear, Angle 90 and three stops, the middle stop selected so its colour, position and remove button show under the bar; the other fill groups closed; the editor behind it previewing the copy; the feature_test sample project open, nothing selected; 100 % scale -->
+![The Status fill in the Chrome section: a linear gradient at 90 degrees with three stops, the middle one selected](images/make-it-yours/gradient-stops.jxl)
 
 ### Share, import and delete themes
 
@@ -198,8 +201,8 @@ editor:
   "schema_version": 1,
   "name": "Midnight Glow",
   "chrome": {
-    "title": "#101010",
-    "status": {"radial": {"centre": [0.25, 0.75], "stops": [["#2f4b7f", 0], ["#203050", 1]]}, "text": "#ffffff"},
+    "title": {"linear": {"angle": 90, "stops": [["#121418", 0], ["#3a1f5c", 1]]}},
+    "status": {"radial": {"centre": [0.25, 0.75], "stops": [["#9a4a00", 0], ["#3a1f5c", 1]]}, "text": "#ffffff"},
     "viewportBackdrop": {"linear": {"stops": [["#000000", 0], ["#111111", 1]]}}
   },
   "fonts": {"mono": "JetBrains Mono"}
@@ -218,7 +221,8 @@ editor:
 > [!TIP]
 > To see a file with every value in it, export a built-in theme and open the file.
 
-<!-- screenshot: make-it-yours/custom-theme: the whole editor in the user theme "Midnight Glow" from the example on this page, saved and set active, the Themes panel closed; the feature_test sample project open on its startup scene with one entity selected, so the status bar, menu bar and Scene view backdrop all show; 100 % scale -->
+<!-- screenshot: make-it-yours/custom-theme: the whole editor in the user theme "Midnight Glow" from the example on this page, saved and set active, the Themes panel closed: the menu bar fades from dark grey to violet and the status bar glows amber towards violet; the feature_test sample project open on its startup scene with one entity selected; 100 % scale -->
+![The whole editor in the Midnight Glow theme, its menu bar fading to violet and its status bar glowing amber](images/make-it-yours/custom-theme.jxl)
 
 ### When a theme file is broken
 
@@ -344,8 +348,10 @@ The right-click menu opens on a panel's tab, on its header when it is alone in i
 title bar.
 
 <!-- screenshot: make-it-yours/tab-menu: the right-click menu of the Inspector tab, showing Close, Close others, Undock and Reset layout; default layout; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+![The right-click menu of the Inspector tab](images/make-it-yours/tab-menu.jxl)
 
 <!-- screenshot: make-it-yours/rearranged-layout: the whole editor after rearranging: the Console moved into the left area as a tab beside the Hierarchy, and the Inspector undocked as a floating panel over the right half of the Scene view, leaving Project settings alone in the right area; the feature_test sample project open on its startup scene with one entity selected; Midnight theme, 100 % scale -->
+![The editor after rearranging: the Console beside the Hierarchy, and the Inspector floating over the Scene view](images/make-it-yours/rearranged-layout.jxl)
 
 ### How your layout is kept
 
@@ -377,6 +383,7 @@ The editor has no preferences window. Your preferences are in three places: the 
 (**Themes...** and **Code ligatures**), the start screen's recent projects, and one settings file.
 
 <!-- screenshot: make-it-yours/preferences-menu: the Edit menu open with its Preferences submenu open, showing Themes... and Code ligatures with its tick; the feature_test sample project open on its startup scene, nothing selected; Midnight theme, 100 % scale -->
+![The Edit menu with its Preferences submenu open](images/make-it-yours/preferences-menu.jxl)
 
 ### Every preference
 
