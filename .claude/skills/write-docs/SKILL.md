@@ -225,11 +225,12 @@ with a project, the default layout.
      `vars` and use it as `${name}`, so another scene changes the vars and not every shot.
    - The tool refuses `view.screenshot`, `editor.quit`, `project.trust` and `project.open` in a command file.
 3. **Write input the way a person moves.**
-   - Rest the pointer on a target before clicking it: a `move` to the same point first. ImGui lets a tab take a press
-     only when, on the frame before, the pointer was over that tab or over nothing, so a click that jumps straight
-     from one tab to another is lost.
+   - A click or a drag needs no `move` to its point first: the tool rests the pointer on the target for a frame
+     before every press, since ImGui lets a tab, a table row or the viewport take a press only when the pointer
+     was over it on the frame before.
    - A right-click menu opens with its top-left at the pointer.
-   - Clear a text field by clicking to the right of its text, then sending backspaces: End does not move the caret.
+   - Clear a text field by clicking in it, then `end` and a backspace for each character: the keys of
+     `docs_window.KEYS` (End, Home, Delete, the arrows) move and edit as a person's do.
    - Close a floating panel with the control that opened it (the Window menu item toggles its panel), not Escape.
 4. **Check the markers and command files** on any OS; this starts no editor:
    `python tools/docs_screenshots.py --markers [PAGE ...]`. On a page with a command file, every shot must have a
