@@ -52,6 +52,12 @@ only actions the driver builds itself. After every action the driver closes what
 point, then Escape twice), and before every Escape it moves to REST_POINT, since a hovered submenu row opens again at
 once: each action starts with nothing open.
 
+So, by construction, a scenario cannot: click a widget the map does not name and measure (a new widget gets a target,
+and the map check's pictures, first); work a widget from the keyboard (no arrow, and Enter or Space only in a
+field's text); carry state from one entry to the next (each closes what it opened, so no picture shows a hover state or
+half-typed text); keep panels where a drag left them (the layout is reset after it); or replay a run made under another
+map (its lines no longer build the same steps).
+
 The guards are docs_window's: the run stops at once, letting go of every button, once anyone else uses the mouse or
 keyboard, moves the pointer, or brings another window to the front or over the editor; a stop that only saw the
 editor end (its process or its window gone, and nobody's input) is a crash. A dialog window of the editor's own
