@@ -136,12 +136,12 @@ look for it there.
 
 | The project's `scripting.assembly` | The exported `scripting.assembly` | Warning in the report |
 |---|---|---|
-| names a file | `managed/<the file name it ends in>`, published or not: the project's own path lies outside the export, so this one is never worse | when `publish_managed` did not publish that file, saying that `scripting.assembly` must name the assembly the scripts project builds; while `scripting.required` is true, its default, the exported game then stops at start-up with `SCRIPT_ASSEMBLY_LOAD_FAILED` |
+| names a file | `managed/<the file name it ends in>`, published or not: the project's own path lies outside the export, so this one is never worse | when `publish_managed` did not publish that file. It says that `scripting.assembly` must name the assembly the scripts project builds, and ends with what the exported game then does. With scripting on, it stops at start-up with `SCRIPT_ASSEMBLY_LOAD_FAILED` while `scripting.required` is true, its default, and starts without its scripts while it is false. With `scripting.enabled` false, it starts without its scripts; a run with `--scripting` stops with `SCRIPT_ASSEMBLY_LOAD_FAILED` while `scripting.required` is true and starts without them while it is false |
 | empty (as in every project the editor creates), with a `scriptsProject` | `managed/<stem of scriptsProject>.dll` (`managed/Game.dll` for `scripts/Game.csproj`), only when `publish_managed` published that file | when it did not: the key stays empty and the game runs without its scripts |
 | empty, without a `scriptsProject` | empty | none |
 
-A game whose `scripting.assembly` is empty starts without scripts, while a named assembly that is missing stops its
-start while `scripting.required` is true; so for a project that names none, the exported key stays empty rather than
+A game whose `scripting.assembly` is empty starts without scripts, while a named assembly that is missing stops a
+start with scripting on while `scripting.required` is true; so for a project that names none, the exported key stays empty rather than
 name a file that is not there. Without published managed code the project's value ships unchanged.
 
 ### The Visual C++ runtime on Windows
