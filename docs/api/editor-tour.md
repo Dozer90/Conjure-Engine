@@ -14,6 +14,7 @@ know where everything is and what it is for.
 ## The window at a glance
 
 <!-- screenshot: editor-tour/whole-window: the whole editor window in its default layout, nothing selected; the feature_test sample project open with scenes/feature_test.scene.json loaded and no unsaved changes, editing (not playing), Window > Reset layout applied first; Midnight theme, 100 % scale, window 1920x1080 -->
+![The whole editor window in its default layout](images/editor-tour/whole-window.jxl)
 
 The first time you open a project, the editor arranges its panels like this:
 
@@ -27,7 +28,7 @@ The first time you open a project, the editor arranges its panels like this:
 +-------------+-------------------------------------+------------------------------+
 | Assets | Persist                                  | Console                      |
 +-----------------------------------------------------------------------------------+
- Status bar  ● AI port 47820                          Debug · D3D12 · your GPU   60 fps · 16.7 ms
+ Status bar  ● AI port 47820                          build · D3D12 · your GPU   60 fps · 16.7 ms
 ```
 
 - **The menu bar** runs along the top. After the menus it names what is open: the project, a slash, then the scene.
@@ -39,8 +40,9 @@ The first time you open a project, the editor arranges its panels like this:
   and arrange your scene. **Game** shows what the player will see.
 - **The right column** holds the **Inspector**, in front, and **Project settings** behind it.
 - **The bottom row** holds **Assets** and **Persist** on the left, and the **Console** on the right.
-- **The status bar** runs along the bottom. From the left it shows whether an AI agent can reach the editor, then
-  from the right the build, the graphics backend and your GPU, and the frame rate with the time a frame takes.
+- **The status bar** runs along the bottom. From the left it shows whether an AI agent can reach the editor and how
+  many are connected, then from the right the build, the graphics backend and your GPU, and the frame rate with the
+  time a frame takes.
 
 The toolbar and the status bar are fixed: you cannot close or move them. Every other part is a panel you can move,
 close and reopen ([Moving panels](#moving-panels)).
@@ -58,6 +60,7 @@ Each panel's name is on its tab. Hover over any button in a panel to see its nam
 ### Hierarchy
 
 <!-- screenshot: editor-tour/hierarchy: the Hierarchy panel alone, scene row expanded, the SphereGrid entity expanded to show its children and Helmet selected; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+![The Hierarchy panel, with SphereGrid expanded and Helmet selected](images/editor-tour/hierarchy.jxl)
 
 The Hierarchy lists every entity in the scene as a tree. Its top row is the scene itself, by name. An entity with
 children shows how many it has, and an arrow that expands or collapses it. A disabled entity is drawn dimmed. Small
@@ -106,6 +109,7 @@ Right-clicking a row that is not selected selects it first, so the menu acts on 
 own row offers **Create child**, which adds a new root entity.
 
 <!-- screenshot: editor-tour/hierarchy-menu: the Hierarchy's row menu open over the Helmet row, pointer on Rename; feature_test sample project with scenes/feature_test.scene.json open, Helmet selected, editing; Midnight theme, 100 % scale -->
+![The Hierarchy's row menu open over the Helmet row, with Rename highlighted](images/editor-tour/hierarchy-menu.jxl)
 
 Selection is shared by the whole editor. An entity you click in the Scene view is selected in the Hierarchy too, which
 expands its parents and scrolls to it.
@@ -113,6 +117,7 @@ expands its parents and scrolls to it.
 ### Inspector
 
 <!-- screenshot: editor-tour/inspector: the Inspector showing the Helmet entity, every section expanded, Advanced off; feature_test sample project with scenes/feature_test.scene.json open, Helmet the only selected entity, editing; Midnight theme, 100 % scale -->
+![The Inspector showing the Helmet entity's sections](images/editor-tour/inspector.jxl)
 
 The Inspector shows the selected entity and lets you change it. With several entities selected, it shows the one you
 selected last and says so at the top. It does not edit several entities at once.
@@ -136,6 +141,7 @@ Right-click a component's header for **Remove** (every component except Transfor
 the component's values as text.
 
 <!-- screenshot: editor-tour/inspector-add-component: the Add component list open under its button, "light" typed in Filter components; feature_test sample project with scenes/feature_test.scene.json open, Helmet selected, editing; Midnight theme, 100 % scale -->
+![The Add component list, filtered to light](images/editor-tour/inspector-add-component.jxl)
 
 Each value has a field that suits it:
 
@@ -163,6 +169,7 @@ them.
 ### Scene
 
 <!-- screenshot: editor-tour/scene-panel: the Scene panel alone showing the scene through the editor camera, the Helmet selected with the Move gizmo showing, Grid and Gizmos on, Info off; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+![The Scene panel, with the Helmet selected and the Move gizmo on it](images/editor-tour/scene-panel.jxl)
 
 The **Scene** panel is the viewport: your scene seen through the editor's own camera, which the game never uses.
 Here you look around, click entities to select them and move them with the gizmo. Its strip of icons across the
@@ -171,10 +178,12 @@ top sets how the view is drawn. [The Scene view](#the-scene-view) covers all of 
 ### Game
 
 <!-- screenshot: editor-tour/game-panel: the Game tab in front of the centre region showing the game camera's picture while playing (play outline visible); feature_test sample project with scenes/feature_test.scene.json open, play started with F5, Game tab clicked; Midnight theme, 100 % scale -->
+![The Game panel showing the game camera's picture while playing](images/editor-tour/game-panel.jxl)
 
 The **Game** panel shows what the player sees: the scene through the game's main camera, with that camera's own
 post-processing. It shows no editor marks, no gizmo and no grid, and you cannot select anything in it. Where the game
-draws nothing it shows black, as the finished game does.
+draws nothing it shows black, as the finished game does. In the picture, the **FEATURE_TEST** label and the coloured
+wire shapes are the sample game's own debug drawing, not editor marks.
 
 The Game panel works while you edit too, so you can check the game camera's view without playing. When no enabled
 entity has a camera component, it says **No camera shows the game: give an enabled entity a camera component**.
@@ -190,7 +199,8 @@ panel, the mouse pointer is the editor's again.
 
 ### Assets
 
-<!-- screenshot: editor-tour/assets: the Assets panel showing the table of the project's assets, the assets://scenes/feature_test.scene.json row selected; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/assets: the Assets panel with scenes/feature typed in Filter and the assets://scenes/feature_test.scene.json row selected; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+![The Assets panel filtered to scenes/feature, with the scene file's row selected](images/editor-tour/assets.jxl)
 
 The **Assets** panel lists your project's assets in a table with three columns: **Path**, **Type** and **Status**.
 Each path starts with `assets://`, which stands for your project's `assets` folder: `assets://scenes/main.scene.json`
@@ -217,13 +227,15 @@ closes the scene and deletes its file. Undo restores the file but does not reope
 open scene while the game plays.
 
 <!-- screenshot: editor-tour/assets-menu: the Assets panel's row menu open over a prefab row, pointer on Instantiate; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+![The Assets panel's row menu open over a prefab, with Instantiate highlighted](images/editor-tour/assets-menu.jxl)
 
 The table is flat: it has no folder tree and no thumbnails, and you cannot drag an asset out of it. To make folders,
 materials and scripts, use the **Assets** menu ([The menus](#the-menus)).
 
 ### Console
 
-<!-- screenshot: editor-tour/console: the Console panel showing a mix of Info and Warning lines, level All levels, no category filter, Auto-scroll on; feature_test sample project with scenes/feature_test.scene.json open after one play and stop; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/console: the Console panel showing a mix of Info and Warning lines, level Info, no category filter, Auto-scroll on; feature_test sample project with scenes/feature_test.scene.json open, the Console cleared, then one play and stop; Midnight theme, 100 % scale -->
+![The Console with Info and Warning lines](images/editor-tour/console.jxl)
 
 The **Console** lists the editor's and the game's log lines, newest at the bottom, each with its time, level and
 category. Messages your scripts log appear here under the category `scripting`.
@@ -238,15 +250,18 @@ The Console's tab shows a badge with the number of warnings and errors since the
 
 ### Persist
 
-<!-- screenshot: editor-tour/persist: the Persist panel while paused, listing two pins (Helmet > Transform > Position and the Sun's light colour) with their before and now values; feature_test sample project with scenes/feature_test.scene.json open, play started, Helmet moved with the gizmo, pins made by Alt+click in the Inspector, then paused; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/persist: the Persist panel while paused, listing two pins (Helmet > Transform > Position and the Sun's light colour) with their before and now values; feature_test sample project with scenes/feature_test.scene.json open, play started and paused, then the Helmet's position and the Sun's light colour changed and pinned by an AI agent; Midnight theme, 100 % scale -->
+![The Persist panel listing two pinned values with their before and now values](images/editor-tour/persist.jxl)
 
 The **Persist** panel lists the values you have chosen to keep when play stops. While you edit, it explains how pins
 work and shows what the last Stop kept. [Keeping values with Persist](#keeping-values-with-persist) explains how to
-use it.
+use it. **Changed by** says how each value changed, such as **gizmo drag**, **inspector** or **game**; **AI client**
+means an AI agent changed it, as in the picture.
 
 ### Project settings
 
 <!-- screenshot: editor-tour/project-settings: the Project settings panel with the Project and Window sections expanded; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+![The Project settings panel with its Project and Window sections open](images/editor-tour/project-settings.jxl)
 
 **Project settings** shows your project's settings, which live in its `project.json` file. The first section,
 **Project**, holds the project itself: its folder, name, version and **Startup scene**, among others. Then come one
@@ -259,7 +274,8 @@ A value the project cannot use keeps the old value and shows why under its row.
 
 ### History
 
-<!-- screenshot: editor-tour/history: the History panel listing Start and five entries, the third one current so two are greyed as undone; feature_test sample project with scenes/feature_test.scene.json open, five edits made then Ctrl+Z pressed twice, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/history: the History panel listing Start and five entries, the third one current so two are greyed as undone; feature_test sample project with scenes/feature_test.scene.json open, the Helmet moved five times with the Move gizmo, then Edit > Undo chosen twice, editing; Midnight theme, 100 % scale -->
+![The History panel with five entries, the last two greyed as undone](images/editor-tour/history.jxl)
 
 **History** (closed at first: **Window > History**) lists everything you can undo, oldest first, under a **Start**
 row. Each entry names the change and who made it: **Editor** for you, or an AI agent or another client. Entries you
@@ -271,7 +287,8 @@ nothing.
 
 ### Profiler
 
-<!-- screenshot: editor-tour/profiler: the Profiler panel with its frame-time plot and the Frame, Phases, World and Scripts sections expanded; feature_test sample project with scenes/feature_test.scene.json open, playing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/profiler: the Profiler panel with Pause and its Frame section: the frame-time plot, Time and Average (Phases, World and Scripts are below it, out of view); feature_test sample project with scenes/feature_test.scene.json open, playing; Midnight theme, 100 % scale -->
+![The Profiler's Frame section: the frame-time plot, Time and Average](images/editor-tour/profiler.jxl)
 
 The **Profiler** (closed at first: **Window > Profiler**) plots how long each frame takes. Its sections show the latest
 frame (**Frame**), the time each stage of the frame took (**Phases**), the number of entities and the frame's
@@ -283,6 +300,7 @@ The Scene panel keeps drawing behind the Game tab, so close the Scene panel when
 ### AI session
 
 <!-- screenshot: editor-tour/ai-session: the AI session panel after sending "editor.state", showing the sent line and the response in the transcript; feature_test sample project with scenes/feature_test.scene.json open, editing; Midnight theme, 100 % scale -->
+![The AI session panel after sending editor.state](images/editor-tour/ai-session.jxl)
 
 The editor can be driven by AI agents and other tools, which send it commands. The **AI session** panel (closed at
 first: **Window > AI session**) lets you send those commands yourself, and see the answers.
@@ -309,7 +327,8 @@ Every command an agent can send is listed in Learn the Source:
 
 ### Moving the camera
 
-<!-- screenshot: editor-tour/view-axes: close-up of the top-right corner of the Scene view showing the view-axes disc with its X, Y and Z balls, pointer over the Y ball with its tooltip "Look along the Y axis"; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/view-axes: close-up of the top-right corner of the Scene view showing the view-axes disc with its X, Y and Z balls; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+![The view-axes disc with its X, Y and Z balls](images/editor-tour/view-axes.jxl)
 
 The editor camera turns around a point in front of it. Use the mouse over the Scene view:
 
@@ -341,8 +360,11 @@ To select an entity that draws nothing, use the Hierarchy.
 ### Move, rotate and scale
 
 <!-- screenshot: editor-tour/gizmo-move: close-up of the Scene view with the Helmet selected and the Move gizmo showing its three arrows and planes, pointer over the Y arrow; feature_test sample project with scenes/feature_test.scene.json open, Move tool, Global space, Snap off, editing; Midnight theme, 100 % scale -->
+![The Move gizmo's arrows and planes on the Helmet](images/editor-tour/gizmo-move.jxl)
 <!-- screenshot: editor-tour/gizmo-rotate: the same close-up with the Rotate gizmo showing its rings; Rotate tool, Global space; otherwise as editor-tour/gizmo-move -->
+![The Rotate gizmo's rings on the Helmet](images/editor-tour/gizmo-rotate.jxl)
 <!-- screenshot: editor-tour/gizmo-scale: the same close-up with the Scale gizmo showing its handles; Scale tool, Local space; otherwise as editor-tour/gizmo-move -->
+![The Scale gizmo's handles on the Helmet](images/editor-tour/gizmo-scale.jxl)
 
 The gizmo is the set of handles drawn on the selection. Drag a handle to change the selected entities. Pick the tool
 on the toolbar, or with a key while the pointer is over the Scene panel or it has the focus:
@@ -378,7 +400,11 @@ The step field is greyed while snapping is off. Snapping is off each time the ed
 
 ### The view options strip
 
-<!-- screenshot: editor-tour/view-options: close-up of the Scene panel's strip of icons, Grid and Gizmos lit, the others off, pointer over Bounds with its tooltip; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/view-options-left: close-up of the left end of the Scene panel's strip: 2D and Orthographic off, the Shading button showing Lit; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+![The left end of the Scene panel's strip: 2D, Orthographic and Shading](images/editor-tour/view-options-left.jxl)
+
+<!-- screenshot: editor-tour/view-options-right: close-up of the right end of the Scene panel's strip, from Grid to Focus, Grid and Gizmos lit, the others off, pointer over Bounds with its tooltip; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+![The right end of the strip, from Grid to Focus, with the Bounds tooltip showing](images/editor-tour/view-options-right.jxl)
 
 The strip across the top of the Scene panel holds icons without text. Hover over one to see its name.
 
@@ -398,6 +424,15 @@ The **Shading** icon takes the accent colour while it shows Ambient occlusion, s
 normally.
 
 <!-- screenshot: editor-tour/shading-menu: the Shading menu open under its icon, Lit checked; feature_test sample project with scenes/feature_test.scene.json open, 3D view, editing; Midnight theme, 100 % scale -->
+![The Shading menu, with Lit checked](images/editor-tour/shading-menu.jxl)
+
+The same Helmet close up, drawn **Lit** and with **Ambient occlusion**:
+
+<!-- screenshot: editor-tour/shading-lit: close-up of the Helmet in the Scene view with Shading on Lit, nothing selected; feature_test sample project with scenes/feature_test.scene.json open, 3D view, the camera moved close to the Helmet, editing; Midnight theme, 100 % scale -->
+![The Helmet close up in the Scene view, lit](images/editor-tour/shading-lit.jxl)
+
+<!-- screenshot: editor-tour/shading-occlusion: the same close-up with Shading on Ambient occlusion, nearly white, grey only in the Helmet's creases; feature_test sample project with scenes/feature_test.scene.json open, 3D view, the camera moved close to the Helmet, editing; Midnight theme, 100 % scale -->
+![The same close-up with Ambient occlusion: nearly white, with grey only where the Helmet shades itself](images/editor-tour/shading-occlusion.jxl)
 
 These marks belong to the editor. The Game panel, screenshots of the game and your exported game never show them.
 
@@ -405,15 +440,24 @@ These marks belong to the editor. The Game panel, screenshots of the game and yo
 
 ### The toolbar
 
-<!-- screenshot: editor-tour/toolbar: close-up of the whole toolbar while editing, Move tool chosen, Global space, Snap off, Play in the play colour, Stop and Step greyed; feature_test sample project with scenes/feature_test.scene.json open; Midnight theme, 100 % scale -->
+The toolbar has three groups. At its left end:
 
-From left to right:
+<!-- screenshot: editor-tour/toolbar-tools: close-up of the toolbar's left end while editing: Select, Move, Rotate and Scale with Move chosen, the space button on Global, Snap off and its step greyed; feature_test sample project with scenes/feature_test.scene.json open; Midnight theme, 100 % scale -->
+![The toolbar's left end: the gizmo's tools, the space button and Snap](images/editor-tour/toolbar-tools.jxl)
 
-1. **Select**, **Move**, **Rotate** and **Scale**: the gizmo's tools ([Move, rotate and scale](#move-rotate-and-scale)).
-2. The space button: global or local axes.
-3. Snap and its step ([Snapping](#snapping)).
-4. **Play**, **Stop** and **Step**, in the middle ([Play, Pause and Step](#play-pause-and-step)).
-5. **Layout**, at the right end. It opens a menu with **Reset layout**, which puts every panel back where it started.
+- **Select**, **Move**, **Rotate** and **Scale**: the gizmo's tools ([Move, rotate and scale](#move-rotate-and-scale)).
+- The space button: global or local axes.
+- Snap and its step ([Snapping](#snapping)).
+
+In the middle, **Play**, **Stop** and **Step** ([Play, Pause and Step](#play-pause-and-step)):
+
+<!-- screenshot: editor-tour/toolbar-play: close-up of the play controls in the middle of the toolbar while editing: Play in the play colour, Stop and Step greyed; feature_test sample project with scenes/feature_test.scene.json open; Midnight theme, 100 % scale -->
+![The play controls while editing: Play in the play colour, Stop and Step greyed](images/editor-tour/toolbar-play.jxl)
+
+At the right end, **Layout** opens a menu with **Reset layout**, which puts every panel back where it started:
+
+<!-- screenshot: editor-tour/toolbar-layout: close-up of the toolbar's right end: the Layout button, its menu closed; feature_test sample project with scenes/feature_test.scene.json open, default layout, editing; Midnight theme, 100 % scale -->
+![The Layout button at the toolbar's right end](images/editor-tour/toolbar-layout.jxl)
 
 Undo and Redo are not on the toolbar: they are in the **Edit** menu and on Ctrl+Z and Ctrl+Y.
 
@@ -432,6 +476,7 @@ The same commands are in the **Play** menu. Play is greyed while no scene is ope
 While the game plays or is paused, the Scene view and the Game panel are framed in the play colour.
 
 <!-- screenshot: editor-tour/playing: the whole editor window while paused, the Scene tab in front with its play outline, Pause lit on the toolbar; feature_test sample project with scenes/feature_test.scene.json open, F5 pressed then Pause clicked; Midnight theme, 100 % scale, window 1920x1080 -->
+![The whole editor window while paused, with the play outline around the Scene view](images/editor-tour/playing.jxl)
 
 ### What Play and Stop do to your scene
 
@@ -454,7 +499,8 @@ change survive Stop:
 
 ### Keeping values with Persist
 
-<!-- screenshot: editor-tour/inspector-pins: the Inspector while paused showing the Helmet, with the entity pin beside its name, a pin on each component header, a filled pin on the Position row and a change dot on the Rotation row; feature_test sample project with scenes/feature_test.scene.json open, play started, Helmet moved and rotated with the gizmo, Position pinned with Alt+click, then paused; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/inspector-pins: the Inspector's Transform section while paused showing the Helmet's, with the pin on its header, a filled pin on the Position row, a change dot on the Rotation row and Scale unchanged; feature_test sample project with scenes/feature_test.scene.json open, play started, Helmet moved and rotated with the gizmo, Position pinned with Alt+click, then paused; Midnight theme, 100 % scale -->
+![The Transform section while paused: a filled pin on Position, a change dot on Rotation and Scale unchanged](images/editor-tour/inspector-pins.jxl)
 
 Tuning a value while the game runs is often easiest. Persist lets you keep the values you choose when play stops:
 you pin them. Pins exist only while the game plays or is paused.
@@ -464,8 +510,9 @@ While playing, the Inspector shows:
 - **A pin beside the entity's name.** Click it to keep the whole entity. Right-click it for **Pin with children**,
   **Unpin entity** and **Unpin everything on it**.
 - **A pin on each component's header.** Click it to keep that whole component.
-- **A change dot** on each section and row that the game or you changed since Play. Its tooltip says that Stop puts
-  back the value of before play unless it is pinned.
+- **A change dot** on each row that the game or you changed since Play (a pinned row shows its pin instead). A
+  section's header shows one while the section is collapsed, or when the change is to a value none of its rows shows.
+  Its tooltip says that Stop puts back the value of before play unless it is pinned.
 
 To pin one value, hold Alt and click its row. Alt+click on one number of a vector, such as the Y of a position, pins
 that number alone. Alt+click a pinned row again to unpin it. Of a script, only its fields can be pinned. On an entity
@@ -485,12 +532,19 @@ For example, a pin on an entity destroyed during play is skipped. Pins are clear
 ### The menus
 
 <!-- screenshot: editor-tour/menu-file: the File menu open, pointer on Save scene; feature_test sample project with scenes/feature_test.scene.json open with unsaved changes, editing; Midnight theme, 100 % scale -->
+![The File menu](images/editor-tour/menu-file.jxl)
 <!-- screenshot: editor-tour/menu-edit: the Edit menu open with its Preferences submenu showing; otherwise as editor-tour/menu-file -->
+![The Edit menu with its Preferences submenu open](images/editor-tour/menu-edit.jxl)
 <!-- screenshot: editor-tour/menu-assets: the Assets menu open; otherwise as editor-tour/menu-file -->
+![The Assets menu](images/editor-tour/menu-assets.jxl)
 <!-- screenshot: editor-tour/menu-entity: the Entity menu open with Helmet selected; otherwise as editor-tour/menu-file -->
+![The Entity menu](images/editor-tour/menu-entity.jxl)
 <!-- screenshot: editor-tour/menu-play: the Play menu open while paused (Play and Resume enabled, Pause greyed); feature_test sample project with scenes/feature_test.scene.json open, F5 pressed then Pause clicked; Midnight theme, 100 % scale -->
+![The Play menu while paused](images/editor-tour/menu-play.jxl)
 <!-- screenshot: editor-tour/menu-window: the Window menu open, check marks beside the open panels; otherwise as editor-tour/menu-file -->
+![The Window menu, with ticks beside the open panels](images/editor-tour/menu-window.jxl)
 <!-- screenshot: editor-tour/menu-help: the Help menu open showing About Conjure... and the AI protocol line; otherwise as editor-tour/menu-file -->
+![The Help menu](images/editor-tour/menu-help.jxl)
 
 An item that cannot be used right now is greyed. A menu whose items are all greyed has a greyed title. Items whose
 names end in "..." open a dialog first. The editor has no system file picker: dialogs that need a file or folder take
@@ -535,6 +589,7 @@ adds `.scene.json` for you.
 4. Press **Save**.
 
 <!-- screenshot: editor-tour/save-scene-as: the Save scene as dialog with Path "scenes/main" typed; a new project with a new scene made with File > New scene and one entity created, Ctrl+S pressed; Midnight theme, 100 % scale -->
+![The Save scene as dialog with scenes/main typed in Path](images/editor-tour/save-scene-as.jxl)
 
 **File > Save scene as...** saves the scene under a new path, which becomes its file from then on.
 
@@ -554,6 +609,7 @@ the scene and what you asked for, and offers three answers:
 - **Cancel** does nothing.
 
 <!-- screenshot: editor-tour/unsaved-changes: the Unsaved changes dialog asking about the scene 'scenes/feature_test.scene.json' before quitting; feature_test sample project with scenes/feature_test.scene.json open, Helmet moved, then File > Quit chosen; Midnight theme, 100 % scale -->
+![The Unsaved changes dialog asking whether to save the scene before quitting](images/editor-tour/unsaved-changes.jxl)
 
 ### Where your files live
 
@@ -575,6 +631,7 @@ under the assets folder, such as `scenes/main.scene.json`.
 ## Moving panels
 
 <!-- screenshot: editor-tour/tab-menu: the menu of the Inspector's tab open after a right click (Close, Close others, Undock, Reset layout); feature_test sample project with scenes/feature_test.scene.json open, default layout, editing; Midnight theme, 100 % scale -->
+![The right-click menu of the Inspector tab](images/editor-tour/tab-menu.jxl)
 
 Every panel can move:
 
@@ -594,7 +651,8 @@ Tabs have no close button. Right-click a tab, or the header of a panel that is a
 | **Undock** | takes the panel out and floats it |
 | **Reset layout** | puts every panel back as it started |
 
-<!-- screenshot: editor-tour/floating-panel: the Console panel undocked and floating over the centre of the window; feature_test sample project with scenes/feature_test.scene.json open, Console's tab menu > Undock chosen, editing; Midnight theme, 100 % scale -->
+<!-- screenshot: editor-tour/floating-panel: the Console panel undocked and floating over the centre of the window; feature_test sample project with scenes/feature_test.scene.json open, Console's tab menu > Undock chosen, then the panel dragged by its title bar to the centre, editing; Midnight theme, 100 % scale -->
+![The Console undocked, floating over the centre of the window](images/editor-tour/floating-panel.jxl)
 
 To bring back a panel you closed, choose it from the **Window** menu. **Window > Reset layout**, or **Reset layout**
 in the toolbar's **Layout** menu, puts every panel back where it started.

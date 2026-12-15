@@ -1,0 +1,344 @@
+{
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "My Game"
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "scene.new",
+      "args": {
+        "name": "Main"
+      }
+    },
+    {
+      "id": "r3",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Player"
+      }
+    },
+    {
+      "id": "r4",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Player",
+        "type": "sprite"
+      }
+    },
+    {
+      "id": "r5",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Camera"
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "component.add",
+      "args": {
+        "entity": "Camera",
+        "type": "camera"
+      }
+    },
+    {
+      "id": "r7",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "Camera",
+        "position": [
+          0,
+          0,
+          3
+        ]
+      }
+    },
+    {
+      "id": "r8",
+      "cmd": "selection.clear"
+    },
+    {
+      "click": [
+        121,
+        13
+      ]
+    },
+    {
+      "click": [
+        145,
+        116
+      ]
+    },
+    {
+      "text": "Mover"
+    },
+    {
+      "shot": "new-script-dialog",
+      "crop": [
+        738,
+        416,
+        444,
+        248
+      ]
+    },
+    {
+      "key": "enter"
+    },
+    {
+      "id": "r9",
+      "cmd": "script.write",
+      "args": {
+        "path": "Mover.cs",
+        "source": "using System;\nusing System.Numerics;\nusing Conjure;\n\nnamespace Game;\n\npublic sealed class Mover : ScriptBehaviour\n{\n    public float Speed = 5.0f;          // units per second\n    public float TurnSpeed = 120.0f;    // degrees per second\n\n    protected override void OnStart()\n    {\n        Log.Info(\"Mover started on \" + Entity.Name);\n    }\n\n    protected override void OnUpdate(float deltaTime)\n    {\n        float move = Axis(Key.W, Key.S);\n        float turn = Axis(Key.A, Key.D);\n        float radians = turn * TurnSpeed * MathF.PI / 180.0f * deltaTime;\n        Transform.Rotate(Quaternion.CreateFromAxisAngle(Vector3.UnitY, radians));\n        Transform.Translate(Transform.Forward * (move * Speed * deltaTime));\n    }\n\n    private static float Axis(Key positive, Key negative)\n    {\n        float value = 0.0f;\n        if (Input.IsKeyDown(positive))\n        {\n            value += 1.0f;\n        }\n        if (Input.IsKeyDown(negative))\n        {\n            value -= 1.0f;\n        }\n        return value;\n    }\n}\n"
+      }
+    },
+    {
+      "id": "r10",
+      "cmd": "console.clear"
+    },
+    {
+      "click": [
+        121,
+        13
+      ]
+    },
+    {
+      "click": [
+        145,
+        138
+      ],
+      "until": "script.reloaded"
+    },
+    {
+      "shot": "console-compile-success",
+      "crop": [
+        1137,
+        820,
+        783,
+        236
+      ],
+      "ignore": [
+        [
+          1140,
+          884,
+          96,
+          172
+        ]
+      ],
+      "cursor": false
+    },
+    {
+      "id": "r11",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Player"
+        ]
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          10,
+          13,
+          10
+        ],
+        "target": [
+          0,
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "click": [
+        179,
+        13
+      ]
+    },
+    {
+      "click": [
+        205,
+        138
+      ]
+    },
+    {
+      "shot": "attach-script-dialog",
+      "crop": [
+        738,
+        449,
+        444,
+        181
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r13",
+      "cmd": "script.attach",
+      "args": {
+        "entity": "Player",
+        "className": "Game.Mover"
+      }
+    },
+    {
+      "id": "r14",
+      "cmd": "scene.save_as",
+      "args": {
+        "path": "scenes/main"
+      }
+    },
+    {
+      "id": "r15",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r16",
+      "cmd": "play.start"
+    },
+    {
+      "move": [
+        388,
+        81
+      ]
+    },
+    {
+      "click": [
+        388,
+        81
+      ]
+    },
+    {
+      "click": [
+        921,
+        444
+      ]
+    },
+    {
+      "id": "r17",
+      "cmd": "input.inject",
+      "args": {
+        "key": "W",
+        "holdFrames": 60
+      }
+    },
+    {
+      "id": "r18",
+      "cmd": "input.inject",
+      "args": {
+        "key": "A",
+        "holdFrames": 15
+      }
+    },
+    {
+      "shot": "game-running",
+      "waitFrames": 90,
+      "cursor": false
+    },
+    {
+      "id": "r19",
+      "cmd": "play.stop"
+    },
+    {
+      "id": "r20",
+      "cmd": "script.write",
+      "args": {
+        "path": "Mover.cs",
+        "source": "using System;\nusing System.Numerics;\nusing Conjure;\n\nnamespace Game;\n\npublic sealed class Mover : ScriptBehaviour\n{\n    // Public fields: saved with the scene and shown in the Inspector.\n    public float Speed = 5.0f;\n    public bool CanMove = true;\n    public string Title = \"Hero\";\n    public Vector3 StartOffset = Vector3.Zero;\n\n    [SerializeField]\n    private float _turnSpeed = 120.0f;  // private, but [SerializeField]: saved and shown\n\n    // Neither saved nor shown: a [NonSerialized] field and a plain private one.\n    [NonSerialized]\n    public float Travelled;\n    private int _framesMoved;\n\n    protected override void OnStart()\n    {\n        Transform transform = Transform;    // copy it to a local before you set a property\n        transform.Position += StartOffset;\n        Log.Info(Title + \" turns at \" + _turnSpeed + \" degrees a second\");\n    }\n\n    protected override void OnUpdate(float deltaTime)\n    {\n        if (CanMove)\n        {\n            Transform.Translate(Transform.Forward * (Speed * deltaTime));\n            Travelled += Speed * deltaTime;\n            ++_framesMoved;\n        }\n    }\n}\n"
+      }
+    },
+    {
+      "id": "r21",
+      "cmd": "script.compile"
+    },
+    {
+      "id": "r22",
+      "cmd": "script.reload"
+    },
+    {
+      "id": "r23",
+      "cmd": "play.start"
+    },
+    {
+      "id": "r24",
+      "cmd": "play.pause"
+    },
+    {
+      "id": "r25",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "Player"
+        ]
+      }
+    },
+    {
+      "move": [
+        310,
+        81
+      ]
+    },
+    {
+      "click": [
+        310,
+        81
+      ]
+    },
+    {
+      "shot": "inspector-script-fields",
+      "crop": [
+        1580,
+        565,
+        340,
+        176
+      ],
+      "cursor": false
+    },
+    {
+      "id": "r26",
+      "cmd": "play.stop"
+    },
+    {
+      "id": "r27",
+      "cmd": "script.write",
+      "args": {
+        "path": "Mover.cs",
+        "source": "using System;\nusing System.Numerics;\nusing Conjure;\n\nnamespace Game;\n\npublic sealed class Mover : ScriptBehaviour\n{\n    public float Speed = 5.0f;          // units per second\n    public float TurnSpeed = 120.0f;    // degrees per second\n\n    protected override void OnStart()\n    {\n        Log.Info(\"Mover started on \" + Entity.Name);\n    }\n\n    protected override void OnUpdate(float deltaTime)\n    {\n        float move = Axis(Key.W, Key.S)\n        float turn = Axis(Key.A, Key.D);\n        float radians = turn * TurnSpeed * MathF.PI / 180.0f * deltaTime;\n        Transform.Rotate(Quaternion.CreateFromAxisAngle(Vector3.UnitY, radians));\n        Transform.Translate(Transform.Forward * (move * Speed * deltaTime));\n    }\n\n    private static float Axis(Key positive, Key negative)\n    {\n        float value = 0.0f;\n        if (Input.IsKeyDown(positive))\n        {\n            value += 1.0f;\n        }\n        if (Input.IsKeyDown(negative))\n        {\n            value -= 1.0f;\n        }\n        return value;\n    }\n}\n"
+      }
+    },
+    {
+      "id": "r28",
+      "cmd": "selection.clear"
+    },
+    {
+      "click": [
+        121,
+        13
+      ]
+    },
+    {
+      "click": [
+        145,
+        138
+      ],
+      "until": "script.compiled"
+    },
+    {
+      "shot": "script-errors",
+      "crop": [
+        628,
+        466,
+        664,
+        148
+      ],
+      "cursor": false
+    }
+  ]
+}

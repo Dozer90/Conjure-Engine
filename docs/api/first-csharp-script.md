@@ -64,6 +64,7 @@ does not open or edit them: open the files in `scripts/` from your code editor.
 4. Choose **Create**.
 
 <!-- screenshot: first-csharp-script/new-script-dialog: the New script dialog with Mover typed in Name and Template set to Behaviour; a new project whose open scene holds an entity named Player with a Sprite component and an entity named Camera with a Camera component, nothing selected, Assets > New script... clicked and Mover typed; Midnight theme, 100 % scale -->
+![The New script dialog with Mover typed in Name](images/first-csharp-script/new-script-dialog.jxl)
 
 The editor writes `scripts/Mover.cs`. With your first script it also writes `scripts/Game.csproj`. If the name is
 not a class name, or `scripts/Mover.cs` exists already, the dialog says so and stays open. Ctrl+Z straight after
@@ -332,7 +333,8 @@ tagged with its namespace, **Game**.
   attached has none, so its section says **No fields.** Every field then starts from the value written in the code,
   such as `5.0f` for `Speed`.
 
-<!-- screenshot: first-csharp-script/inspector-script-fields: the Inspector with Player selected and the Mover section open, listing Speed, Can move, Title, Start offset and Turn speed with their values; scripts/Mover.cs holding the field example of this page, compiled and attached to Player, F5 pressed, then Pause clicked; Midnight theme, 100 % scale -->
+<!-- screenshot: first-csharp-script/inspector-script-fields: the Inspector's Mover section alone, Player selected, listing Speed, Can move, Title, Start offset and Turn speed with their values; scripts/Mover.cs holding the field example of this page, compiled and attached to Player, F5 pressed, then Pause clicked; Midnight theme, 100 % scale -->
+![The Inspector's Mover section listing the script's fields](images/first-csharp-script/inspector-script-fields.jxl)
 
 ### Changing a value
 
@@ -365,7 +367,8 @@ game assembly '.../scripts/bin/Debug/Game.dll' loaded: 1 class(es)
 Scripts compiled: 0 error(s), 0 warning(s) in 2.4 s
 ```
 
-<!-- screenshot: first-csharp-script/console-compile-success: the Console panel after a build that succeeded, its last two lines the scripting line game assembly ... loaded: 1 class(es) and the editor line Scripts compiled: 0 error(s), 0 warning(s) in ... s; scripts/Mover.cs holding the steering example of this page, Assets > Compile scripts clicked and the build finished; level Info, no category filter, Auto-scroll on; Midnight theme, 100 % scale -->
+<!-- screenshot: first-csharp-script/console-compile-success: the Console panel after a build that succeeded, its last two lines the scripting line game assembly ... loaded: 1 class(es) and the editor line Scripts compiled: 0 error(s), 0 warning(s) in ... s; scripts/Mover.cs holding the steering example of this page, the Console cleared, Assets > Compile scripts clicked and the build finished; level Info, no category filter, Auto-scroll on; Midnight theme, 100 % scale -->
+![The Console after a successful build, ending with Scripts compiled: 0 error(s), 0 warning(s)](images/first-csharp-script/console-compile-success.jxl)
 
 When the build fails, the **Script errors** dialog opens with the errors, and the Console shows a warning that the
 build failed. [Compile errors](#compile-errors) explains them.
@@ -378,6 +381,7 @@ build failed. [Compile errors](#compile-errors) explains them.
 4. Choose **Attach**.
 
 <!-- screenshot: first-csharp-script/attach-script-dialog: the Attach script dialog saying Adds the script to 'Player'., with Script set to Game.Mover; scripts/Mover.cs holding the steering example of this page and compiled, Player selected in the Hierarchy, Entity > Attach script... clicked; Midnight theme, 100 % scale -->
+![The Attach script dialog with Script set to Game.Mover](images/first-csharp-script/attach-script-dialog.jxl)
 
 The Inspector now shows a **Mover** section on the entity. Save the scene with Ctrl+S: the script is saved with it.
 To take the script off again, right-click the section's header and choose **Remove**.
@@ -398,7 +402,8 @@ To take the script off again, right-click the section's header and choose **Remo
 5. Press Shift+F5, or click **Stop (Shift+F5)** on the toolbar, to stop. Your scene goes back to how it was before
    you pressed Play.
 
-<!-- screenshot: first-csharp-script/game-running: the whole editor window while playing, the Game tab in front showing Player moved forward and turned left from its start, the Console showing the line Mover started on Player; scripts/Mover.cs holding the steering example of this page, compiled and attached to Player, F5 pressed, the Game panel clicked, W and A held for one second; Midnight theme, 100 % scale, window 1920x1080 -->
+<!-- screenshot: first-csharp-script/game-running: the whole editor window while playing, the Game tab in front showing Player moved forward and turned left from its start, the Console showing the line Mover started on Player; scripts/Mover.cs holding the steering example of this page, compiled and attached to Player, the scene saved, the Console cleared, F5 pressed, the Game panel clicked, W held for one second and A for a quarter of a second; Midnight theme, 100 % scale, window 1920x1080 -->
+![The editor while playing, with Player moved and turned in the Game panel and Mover started on Player in the Console](images/first-csharp-script/game-running.jxl)
 
 [The editor tour](editor-tour.md) explains the Game panel and the play controls in more detail.
 
@@ -488,6 +493,7 @@ column, and the message, for example `CS1002` and `Mover.cs(19,40): ; expected`.
 your code editor, save and compile again.
 
 <!-- screenshot: first-csharp-script/script-errors: the Script errors dialog listing one error, CS1002 with Mover.cs(19,40): ; expected; scripts/Mover.cs holding the steering example of this page with the semicolon removed from the end of its line float move = Axis(Key.W, Key.S);, Assets > Compile scripts clicked and the build finished; Midnight theme, 100 % scale -->
+![The Script errors dialog listing error CS1002, ; expected, in Mover.cs](images/first-csharp-script/script-errors.jxl)
 
 The errors you will meet most often:
 

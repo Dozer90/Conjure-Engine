@@ -1,0 +1,1508 @@
+{
+  "project": "samples/feature_test",
+  "vars": {
+    "scene": "scenes/feature_test.scene.json",
+    "hero": "Helmet",
+    "light": "Sun",
+    "sceneFilter": "scenes/feature",
+    "prefabFilter": "prefabs/",
+    "heroRow": [
+      100,
+      370
+    ],
+    "heroRowRename": [
+      140,
+      428
+    ],
+    "heroRowRenameRest": [
+      200,
+      423
+    ],
+    "groupArrow": [
+      31,
+      392
+    ],
+    "addComponent": [
+      1750,
+      600
+    ],
+    "heroYArrow": [
+      921,
+      385
+    ],
+    "heroGizmoCrop": [
+      771,
+      316,
+      300,
+      240
+    ],
+    "heroMovedTo": [
+      1.0,
+      1.5,
+      0.5
+    ]
+  },
+  "requests": [
+    {
+      "id": "r1",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 300
+      }
+    },
+    {
+      "id": "r2",
+      "cmd": "console.clear"
+    },
+    {
+      "shot": "whole-window"
+    },
+    {
+      "shot": "toolbar-tools",
+      "crop": [
+        0,
+        27,
+        278,
+        41
+      ]
+    },
+    {
+      "shot": "toolbar-play",
+      "crop": [
+        960,
+        27,
+        134,
+        41
+      ]
+    },
+    {
+      "shot": "toolbar-layout",
+      "crop": [
+        1776,
+        27,
+        144,
+        41
+      ]
+    },
+    {
+      "click": [
+        110,
+        863
+      ]
+    },
+    {
+      "text": "${sceneFilter}"
+    },
+    {
+      "click": [
+        300,
+        922
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "assets",
+      "crop": [
+        0,
+        820,
+        1137,
+        236
+      ],
+      "cursor": false
+    },
+    {
+      "click": [
+        200,
+        863
+      ]
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "text": "${prefabFilter}"
+    },
+    {
+      "click": [
+        125,
+        922
+      ],
+      "button": "right"
+    },
+    {
+      "move": [
+        165,
+        958
+      ]
+    },
+    {
+      "move": [
+        205,
+        958
+      ]
+    },
+    {
+      "shot": "assets-menu",
+      "crop": [
+        0,
+        880,
+        230,
+        159
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        200,
+        863
+      ]
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "backspace"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "key": "delete"
+    },
+    {
+      "id": "r3",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r4",
+      "cmd": "play.start"
+    },
+    {
+      "id": "r5",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 120
+      }
+    },
+    {
+      "id": "r6",
+      "cmd": "play.stop"
+    },
+    {
+      "shot": "console",
+      "crop": [
+        1137,
+        820,
+        783,
+        236
+      ],
+      "ignore": [
+        [
+          1140,
+          884,
+          96,
+          172
+        ]
+      ],
+      "cursor": false
+    },
+    {
+      "move": [
+        1715,
+        81
+      ]
+    },
+    {
+      "click": [
+        1715,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "project-settings",
+      "crop": [
+        1580,
+        68,
+        340,
+        752
+      ],
+      "cursor": false
+    },
+    {
+      "move": [
+        1618,
+        81
+      ]
+    },
+    {
+      "click": [
+        1618,
+        81
+      ]
+    },
+    {
+      "id": "r7",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "${hero}"
+        ]
+      }
+    },
+    {
+      "click": "${groupArrow}"
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "hierarchy",
+      "crop": [
+        0,
+        68,
+        263,
+        752
+      ],
+      "cursor": false
+    },
+    {
+      "click": "${heroRow}",
+      "button": "right"
+    },
+    {
+      "move": "${heroRowRename}"
+    },
+    {
+      "move": "${heroRowRenameRest}"
+    },
+    {
+      "shot": "hierarchy-menu",
+      "crop": [
+        0,
+        337,
+        221,
+        198
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "shot": "inspector",
+      "crop": [
+        1580,
+        68,
+        340,
+        752
+      ],
+      "cursor": false
+    },
+    {
+      "click": "${addComponent}"
+    },
+    {
+      "text": "light"
+    },
+    {
+      "shot": "inspector-add-component",
+      "crop": [
+        1580,
+        330,
+        340,
+        486
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "shot": "scene-panel",
+      "crop": [
+        263,
+        68,
+        1317,
+        752
+      ],
+      "cursor": false
+    },
+    {
+      "move": "${heroYArrow}"
+    },
+    {
+      "shot": "gizmo-move",
+      "crop": "${heroGizmoCrop}"
+    },
+    {
+      "click": [
+        86,
+        47
+      ]
+    },
+    {
+      "shot": "gizmo-rotate",
+      "crop": "${heroGizmoCrop}",
+      "cursor": false
+    },
+    {
+      "click": [
+        116,
+        47
+      ]
+    },
+    {
+      "click": [
+        157,
+        47
+      ]
+    },
+    {
+      "shot": "gizmo-scale",
+      "crop": "${heroGizmoCrop}",
+      "cursor": false
+    },
+    {
+      "click": [
+        55,
+        47
+      ]
+    },
+    {
+      "click": [
+        157,
+        47
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "view-axes",
+      "crop": [
+        1420,
+        130,
+        160,
+        98
+      ],
+      "cursor": false
+    },
+    {
+      "move": [
+        1430,
+        113
+      ]
+    },
+    {
+      "shot": "view-options-right",
+      "crop": [
+        1366,
+        97,
+        213,
+        52
+      ],
+      "waitFrames": 60
+    },
+    {
+      "shot": "view-options-left",
+      "crop": [
+        263,
+        97,
+        134,
+        33
+      ],
+      "cursor": false
+    },
+    {
+      "click": [
+        352,
+        113
+      ]
+    },
+    {
+      "shot": "shading-menu",
+      "crop": [
+        323,
+        97,
+        177,
+        92
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r8",
+      "cmd": "selection.clear"
+    },
+    {
+      "id": "r9",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          2.2,
+          3.7,
+          2.2
+        ],
+        "target": [
+          0,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "shading-lit",
+      "crop": [
+        681,
+        300,
+        480,
+        440
+      ],
+      "cursor": false,
+      "waitFrames": 30
+    },
+    {
+      "id": "r10",
+      "cmd": "view.set_debug_view",
+      "args": {
+        "mode": "ambient_occlusion"
+      }
+    },
+    {
+      "shot": "shading-occlusion",
+      "crop": [
+        681,
+        300,
+        480,
+        440
+      ],
+      "cursor": false,
+      "waitFrames": 30
+    },
+    {
+      "id": "r11",
+      "cmd": "view.set_debug_view",
+      "args": {
+        "mode": "lit"
+      }
+    },
+    {
+      "id": "r12",
+      "cmd": "view.set_camera",
+      "args": {
+        "position": [
+          10,
+          10,
+          10
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r13",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "${hero}"
+        ]
+      }
+    },
+    {
+      "move": [
+        1600,
+        92
+      ]
+    },
+    {
+      "click": [
+        1600,
+        92
+      ],
+      "button": "right"
+    },
+    {
+      "shot": "tab-menu",
+      "crop": [
+        1580,
+        68,
+        133,
+        141
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r14",
+      "cmd": "play.start"
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        239
+      ]
+    },
+    {
+      "move": [
+        1136,
+        950
+      ]
+    },
+    {
+      "drag": [
+        [
+          1136,
+          950
+        ],
+        [
+          440,
+          950
+        ]
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "profiler",
+      "crop": [
+        0,
+        820,
+        440,
+        236
+      ],
+      "waitFrames": 120,
+      "cursor": false
+    },
+    {
+      "id": "r15",
+      "cmd": "editor.layout.reset"
+    },
+    {
+      "id": "r16",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "move": [
+        388,
+        81
+      ]
+    },
+    {
+      "click": [
+        388,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "game-panel",
+      "crop": [
+        263,
+        68,
+        1317,
+        752
+      ],
+      "cursor": false
+    },
+    {
+      "move": [
+        310,
+        81
+      ]
+    },
+    {
+      "click": [
+        310,
+        81
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "id": "r17",
+      "cmd": "console.clear"
+    },
+    {
+      "id": "r18",
+      "cmd": "play.pause"
+    },
+    {
+      "shot": "playing",
+      "cursor": false
+    },
+    {
+      "click": [
+        230,
+        13
+      ]
+    },
+    {
+      "shot": "menu-play",
+      "crop": [
+        197,
+        0,
+        136,
+        157
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r19",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "${hero}",
+        "position": "${heroMovedTo}",
+        "rotation": [
+          0,
+          45,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r20",
+      "cmd": "play.persist",
+      "args": {
+        "entity": "${hero}",
+        "path": "transform.position"
+      }
+    },
+    {
+      "shot": "inspector-pins",
+      "crop": [
+        1580,
+        211,
+        340,
+        122
+      ],
+      "cursor": false
+    },
+    {
+      "id": "r21",
+      "cmd": "component.set",
+      "args": {
+        "entity": "${light}",
+        "path": "light.lightData.colour",
+        "value": [
+          1.0,
+          0.85,
+          0.7
+        ]
+      }
+    },
+    {
+      "id": "r22",
+      "cmd": "play.persist",
+      "args": {
+        "entity": "${light}",
+        "path": "light.lightData.colour"
+      }
+    },
+    {
+      "move": [
+        95,
+        834
+      ]
+    },
+    {
+      "click": [
+        95,
+        834
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "persist",
+      "crop": [
+        0,
+        820,
+        1137,
+        236
+      ],
+      "cursor": false
+    },
+    {
+      "id": "r23",
+      "cmd": "play.stop"
+    },
+    {
+      "id": "r24",
+      "cmd": "entity.set_transform",
+      "args": {
+        "entity": "${hero}",
+        "position": [
+          0,
+          1.5,
+          0
+        ]
+      }
+    },
+    {
+      "id": "r25",
+      "cmd": "selection.set",
+      "args": {
+        "entities": [
+          "${hero}"
+        ]
+      }
+    },
+    {
+      "id": "r26",
+      "cmd": "history.clear"
+    },
+    {
+      "move": [
+        921,
+        385
+      ]
+    },
+    {
+      "drag": [
+        [
+          921,
+          385
+        ],
+        [
+          921,
+          370
+        ]
+      ]
+    },
+    {
+      "move": [
+        921,
+        370
+      ]
+    },
+    {
+      "drag": [
+        [
+          921,
+          370
+        ],
+        [
+          921,
+          355
+        ]
+      ]
+    },
+    {
+      "move": [
+        921,
+        355
+      ]
+    },
+    {
+      "drag": [
+        [
+          921,
+          355
+        ],
+        [
+          921,
+          340
+        ]
+      ]
+    },
+    {
+      "move": [
+        921,
+        340
+      ]
+    },
+    {
+      "drag": [
+        [
+          921,
+          340
+        ],
+        [
+          921,
+          325
+        ]
+      ]
+    },
+    {
+      "move": [
+        921,
+        325
+      ]
+    },
+    {
+      "drag": [
+        [
+          921,
+          325
+        ],
+        [
+          921,
+          310
+        ]
+      ]
+    },
+    {
+      "click": [
+        69,
+        13
+      ]
+    },
+    {
+      "click": [
+        100,
+        41
+      ]
+    },
+    {
+      "click": [
+        69,
+        13
+      ]
+    },
+    {
+      "click": [
+        100,
+        41
+      ]
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        217
+      ]
+    },
+    {
+      "move": [
+        1136,
+        950
+      ]
+    },
+    {
+      "drag": [
+        [
+          1136,
+          950
+        ],
+        [
+          210,
+          950
+        ]
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "history",
+      "crop": [
+        0,
+        820,
+        210,
+        236
+      ],
+      "cursor": false
+    },
+    {
+      "id": "r27",
+      "cmd": "editor.layout.reset"
+    },
+    {
+      "id": "r28",
+      "cmd": "editor.wait_frames",
+      "args": {
+        "frames": 30
+      }
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        217
+      ]
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "click": [
+        300,
+        261
+      ]
+    },
+    {
+      "click": [
+        1500,
+        863
+      ]
+    },
+    {
+      "text": "editor.state"
+    },
+    {
+      "key": "enter"
+    },
+    {
+      "shot": "ai-session",
+      "crop": [
+        1137,
+        820,
+        783,
+        236
+      ],
+      "waitFrames": 30
+    },
+    {
+      "click": [
+        26,
+        13
+      ]
+    },
+    {
+      "move": [
+        60,
+        160
+      ]
+    },
+    {
+      "move": [
+        155,
+        155
+      ]
+    },
+    {
+      "shot": "menu-file",
+      "crop": [
+        0,
+        0,
+        183,
+        294
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        69,
+        13
+      ]
+    },
+    {
+      "move": [
+        100,
+        147
+      ]
+    },
+    {
+      "move": [
+        160,
+        142
+      ]
+    },
+    {
+      "shot": "menu-edit",
+      "crop": [
+        36,
+        0,
+        323,
+        197
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        121,
+        13
+      ]
+    },
+    {
+      "shot": "menu-assets",
+      "crop": [
+        82,
+        0,
+        135,
+        166
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        179,
+        13
+      ]
+    },
+    {
+      "shot": "menu-entity",
+      "crop": [
+        140,
+        0,
+        143,
+        219
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        287,
+        13
+      ]
+    },
+    {
+      "shot": "menu-window",
+      "crop": [
+        241,
+        0,
+        160,
+        386
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "click": [
+        346,
+        13
+      ]
+    },
+    {
+      "shot": "menu-help",
+      "crop": [
+        310,
+        0,
+        200,
+        91
+      ],
+      "cursor": false
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "move": [
+        31,
+        834
+      ]
+    },
+    {
+      "click": [
+        31,
+        834
+      ]
+    },
+    {
+      "id": "r29",
+      "cmd": "console.clear"
+    },
+    {
+      "move": [
+        1170,
+        834
+      ]
+    },
+    {
+      "click": [
+        1170,
+        834
+      ],
+      "button": "right"
+    },
+    {
+      "move": [
+        1210,
+        892
+      ]
+    },
+    {
+      "click": [
+        1210,
+        892
+      ]
+    },
+    {
+      "move": [
+        1300,
+        833
+      ]
+    },
+    {
+      "drag": [
+        [
+          1300,
+          833
+        ],
+        [
+          703,
+          436
+        ]
+      ]
+    },
+    {
+      "shot": "floating-panel"
+    },
+    {
+      "id": "r30",
+      "cmd": "editor.layout.reset"
+    },
+    {
+      "click": [
+        26,
+        13
+      ]
+    },
+    {
+      "click": [
+        40,
+        266
+      ]
+    },
+    {
+      "shot": "unsaved-changes",
+      "crop": [
+        738,
+        468,
+        444,
+        144
+      ]
+    },
+    {
+      "key": "escape"
+    },
+    {
+      "id": "r31",
+      "cmd": "scene.open",
+      "args": {
+        "path": "${scene}",
+        "discard": true
+      }
+    },
+    {
+      "id": "r32",
+      "cmd": "project.create",
+      "args": {
+        "path": "${work}",
+        "name": "My Game"
+      }
+    },
+    {
+      "click": [
+        26,
+        13
+      ]
+    },
+    {
+      "click": [
+        60,
+        116
+      ]
+    },
+    {
+      "id": "r33",
+      "cmd": "entity.create",
+      "args": {
+        "name": "Player"
+      }
+    },
+    {
+      "click": [
+        26,
+        13
+      ]
+    },
+    {
+      "click": [
+        60,
+        160
+      ]
+    },
+    {
+      "text": "scenes/main"
+    },
+    {
+      "shot": "save-scene-as",
+      "crop": [
+        738,
+        449,
+        444,
+        181
+      ]
+    },
+    {
+      "key": "escape"
+    }
+  ]
+}

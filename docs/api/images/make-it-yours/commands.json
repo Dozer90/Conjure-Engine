@@ -17,38 +17,54 @@
       ]
     },
     {
+      "move": [
+        160,
+        142
+      ]
+    },
+    {
       "shot": "preferences-menu",
       "crop": [
+        36,
         0,
-        0,
-        640,
-        300
+        323,
+        197
+      ]
+    },
+    {
+      "move": [
+        1200,
+        13
       ]
     },
     {
       "key": "escape"
     },
     {
+      "key": "escape"
+    },
+    {
       "move": [
-        1618,
-        81
+        1600,
+        92
       ]
     },
     {
       "click": [
-        1618,
-        81
+        1600,
+        92
       ],
       "button": "right"
     },
     {
       "shot": "tab-menu",
       "crop": [
-        1500,
+        1580,
         68,
-        420,
-        140
-      ]
+        133,
+        141
+      ],
+      "cursor": false
     },
     {
       "key": "escape"
@@ -387,7 +403,14 @@
       ]
     },
     {
-      "shot": "rearranged-layout"
+      "move": [
+        1200,
+        13
+      ]
+    },
+    {
+      "shot": "rearranged-layout",
+      "cursor": false
     }
   ]
 }

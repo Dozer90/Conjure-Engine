@@ -252,7 +252,9 @@ with a project, the default layout.
    A picture is written as lossless JPEG XL, `docs/api/images/<page>/<id>.jxl`, only when it changed, and the tool
    lists what is new or changed.
 6. **Have the maintainer review** every new or changed picture before it is committed. Look at each one yourself
-   first, against its marker.
+   first, against its marker. Crop each picture to its subject (a menu with its title and any open submenu, a
+   dialog, a panel or one section of it) with about 12 px around it and no dead space; background text or icons
+   outside the subject may be cut at the crop's edge.
 7. **Show the picture**: put `![<what it shows>](images/<page>/<id>.jxl)` on the line below its marker, and keep the
    marker. The site build (`tools/docs_pictures.py`, a MkDocs hook) serves each `.jxl` picture with a PNG copy that
    `djxl` decodes, so a local build of a page with pictures needs `CONJURE_JXL_TOOLS`, and a build for the live
