@@ -48,11 +48,15 @@ Modes:
                                           other file byte by byte), against the repository that holds this tool
 
 Options: --root <dir> (repeatable: another root to look for, in either mode), --no-shared (skip the conjure_shared
-library next to the runtime), --any-config, --max-findings <n> (printed per binary, default 20).
+library next to the runtime), --any-config, --max-findings <n> (printed per binary, default 20), --no-source-link (a
+portable PDB, the file or one a PE image embeds, whose #GUID heap names SourceLink custom debug information is a
+finding: its map names the URL of the checkout's remote, and so its owner; one whose metadata cannot be read is a
+finding too).
 
 Exit code 0 when no binary contains a root, 1 when one does (one `<binary>: 0x<offset> [<section>] <encoding>:
-<string>` line per distinct string), 2 on usage errors (missing directory, cache, binary or root, disagreeing
---config), 77 when the build directory is not a Distribution one.
+<string>` line per distinct string) or, with --no-source-link, a portable PDB carries a SourceLink map, 2 on usage
+errors (missing directory, cache, binary or root, disagreeing --config), 77 when the build directory is not a
+Distribution one.
 
 Tests: python tools/tests/test_check_distribution_paths.py. CI runs them in the style-and-headers job of ci.yml.
 The distribution-export job of nightly.yml runs the check over the Distribution tree as the CTest entry
@@ -70,7 +74,8 @@ While that project has scripting disabled, the end-to-end proof for managed code
 exports with (owner decision OWN-INSTALL: the build target conjure_managed_sdk_export publishes it into
 <build>/bin/managed_export) is checked in every tree with a .NET SDK and Python by the CTest entry
 conjure_managed_sdk_export_paths.sdk_export (label "managed", managed/CMakeLists.txt): --binary over its two
-assemblies and their .pdb files, with the build tree as a --root.
+assemblies and their .pdb files, with the build tree as a --root and --no-source-link (a CI checkout's remote is on
+GitHub, where the .NET SDK would write a SourceLink map).
 
 tests/runtime/CMakeLists.txt registers both with CTest: runtime.check_distribution_paths_tool (the tests, in every
 tree) and runtime.distribution_paths (the check, label "process", in a Distribution tree or on the tree that
@@ -86,6 +91,7 @@ import pathlib
 import re
 import struct
 import sys
+import uuid
 import zlib
 from types import ModuleType
 
@@ -138,6 +144,11 @@ METADATA_EXTRA_DATA = 0x40
 SECTION_CODEVIEW = "CodeView PDB path"
 SECTION_DOCUMENT = "portable PDB document"
 SECTION_EMBEDDED = "embedded portable PDB"
+SECTION_PORTABLE_PDB = "portable PDB"
+
+# The kind of SourceLink custom debug information (the Portable PDB format): a JSON map from the source roots to URLs
+# of the checkout's remote, which the .NET SDK writes into the .pdb of a CI build unless EnableSourceLink is false.
+SOURCE_LINK_KIND = uuid.UUID("CC110556-A091-4D38-9FEC-25AB9A351A6A").bytes_le
 
 # The name in project() of Conjure's root CMakeLists.txt: CMake caches its directories as <name>_SOURCE_DIR and
 # <name>_BINARY_DIR, also when a parent project adds Conjure with add_subdirectory().
@@ -653,10 +664,41 @@ def scan_bytes(binary: pathlib.Path, data: bytes, roots: list[str]) -> tuple[lis
     return findings, len(places)
 
 
-def check_binaries(binaries: list[pathlib.Path], roots: list[str], max_findings: int) -> int:
+def has_source_link(pdb: bytes) -> bool:
+    """Whether the portable PDB 'pdb' holds SourceLink custom debug information: its #GUID heap, which stores the kind
+    of every piece of custom debug information the PDB holds, names the SourceLink kind. Raises ValueError (or
+    struct.error) when its metadata cannot be read."""
+    offset, size = metadata_streams(pdb).get("#GUID", (0, 0))
+    return any(pdb[start:start + 16] == SOURCE_LINK_KIND for start in range(offset, offset + size - 15, 16))
+
+
+def source_link_findings(binary: pathlib.Path, data: bytes) -> list[finding]:
+    """A finding for each portable PDB of a file (the file itself, or one its PE image embeds) that carries a
+    SourceLink map, or whose metadata cannot be read to rule one out. An embedded PDB that does not decompress is a
+    finding of scan_bytes() already."""
+    pdbs: list[tuple[int, str, bytes]] = []
+    if data[:4] == METADATA_SIGNATURE:
+        pdbs.append((0, SECTION_PORTABLE_PDB, data))
+    pdbs += [(offset, SECTION_EMBEDDED, pdb) for offset, pdb in embedded_portable_pdbs(data) if pdb is not None]
+    findings: list[finding] = []
+    for offset, section, pdb in pdbs:
+        try:
+            if not has_source_link(pdb):
+                continue
+            text = "a SourceLink map, which names the URL of the checkout's remote"
+        except (ValueError, struct.error) as error:
+            text = f"its metadata cannot be read ({error}), so a SourceLink map cannot be ruled out"
+        findings.append(finding(binary, offset, section, "SourceLink", text))
+    return findings
+
+
+def check_binaries(binaries: list[pathlib.Path], roots: list[str], max_findings: int,
+                   source_link: bool = False) -> int:
     print("check_distribution_paths: roots " + ", ".join(roots))
     total = 0
     managed_findings = False
+    path_findings = False
+    linked_findings = False
     for binary in binaries:
         try:
             data = binary.read_bytes()
@@ -664,7 +706,11 @@ def check_binaries(binaries: list[pathlib.Path], roots: list[str], max_findings:
             print(f"check_distribution_paths: cannot read {binary}: {error}", file=sys.stderr)
             return EXIT_USAGE
         findings, matches = scan_bytes(binary, data, roots)
+        path_findings = path_findings or bool(findings)
         managed_findings = managed_findings or (bool(findings) and is_managed(data))
+        linked = source_link_findings(binary, data) if source_link else []
+        linked_findings = linked_findings or bool(linked)
+        findings = sorted(findings + linked, key=lambda item: item.offset)
         verdict = "clean" if not findings else f"{len(findings)} finding(s), a root at {matches} place(s)"
         print(f"check_distribution_paths: {binary.name}: {len(data)} byte(s) scanned, {verdict}")
         for item in findings[:max_findings]:
@@ -675,13 +721,22 @@ def check_binaries(binaries: list[pathlib.Path], roots: list[str], max_findings:
 
     if total:
         sys.stdout.flush()
-        print(
-            "check_distribution_paths: a Distribution binary must not name the checkout that built it (code sweep "
-            "F613). Compile it with the Distribution path options of cmake/ConjureDistributionPaths.cmake (a target "
-            "that replaces its directory's compile options loses them) and without debug information (-g, /DEBUG and "
-            "a PDB path bring the roots back).",
-            file=sys.stderr,
-        )
+        if path_findings:
+            print(
+                "check_distribution_paths: a Distribution binary must not name the checkout that built it (code sweep "
+                "F613). Compile it with the Distribution path options of cmake/ConjureDistributionPaths.cmake (a "
+                "target that replaces its directory's compile options loses them) and without debug information (-g, "
+                "/DEBUG and a PDB path bring the roots back).",
+                file=sys.stderr,
+            )
+        if linked_findings:
+            print(
+                "check_distribution_paths: a shipped portable PDB must carry no SourceLink map, which names the URL "
+                "of the checkout's remote (its owner, and a fork's other one). The .NET SDK writes one into every "
+                "CI build (ContinuousIntegrationBuild=true) of a repository with such a remote; build with "
+                "-p:EnableSourceLink=false, as managed/CMakeLists.txt publishes the export-flavoured SDK.",
+                file=sys.stderr,
+            )
         if managed_findings:
             print(
                 "check_distribution_paths: a managed assembly or portable PDB gets its paths mapped only by the "
@@ -715,6 +770,7 @@ def run_build_dir(
   with_shared: bool,
   extra_roots: list[str],
   max_findings: int,
+  source_link: bool = False,
 ) -> int:
     build_dir = pathlib.Path(build_dir_argument)
     cache = symbols.read_build_cache(build_dir, PROGRAM)
@@ -732,10 +788,11 @@ def run_build_dir(
     tree_roots = expand_roots([source_dir, cache_dir, str(build_dir)])
     project_roots = outer_roots(expand_roots(project_directories(cache)), tree_roots)
     roots = expand_roots(tree_roots + project_roots + extra_roots)
-    return check_binaries(binaries, roots, max_findings)
+    return check_binaries(binaries, roots, max_findings, source_link)
 
 
-def run_binaries(binary_arguments: list[str], extra_roots: list[str], max_findings: int) -> int:
+def run_binaries(binary_arguments: list[str], extra_roots: list[str], max_findings: int,
+                 source_link: bool = False) -> int:
     binaries: list[pathlib.Path] = []
     for argument in binary_arguments:
         binary = pathlib.Path(argument)
@@ -744,7 +801,7 @@ def run_binaries(binary_arguments: list[str], extra_roots: list[str], max_findin
             return EXIT_USAGE
         binaries.append(binary)
     roots = expand_roots([str(ROOT)] + extra_roots)
-    return check_binaries(binaries, roots, max_findings)
+    return check_binaries(binaries, roots, max_findings, source_link)
 
 
 #------------------------------------------------------------------------------
@@ -764,6 +821,8 @@ def main(argv: list[str]) -> int:
                         help="check the runtime executable only, not the conjure_shared library next to it")
     parser.add_argument("--any-config", action="store_true",
                         help="check a build directory even when it is not a Distribution build")
+    parser.add_argument("--no-source-link", action="store_true",
+                        help="a portable PDB (a .pdb, or one an assembly embeds) must carry no SourceLink map")
     parser.add_argument("--max-findings", type=int, default=DEFAULT_MAX_FINDINGS,
                         help=f"distinct strings printed per binary (default: {DEFAULT_MAX_FINDINGS})")
     args = parser.parse_args(argv)
@@ -778,10 +837,10 @@ def main(argv: list[str]) -> int:
         print("check_distribution_paths: --build-dir and --binary are exclusive", file=sys.stderr)
         return EXIT_USAGE
     if args.binary:
-        return run_binaries(args.binary, extra_roots, args.max_findings)
+        return run_binaries(args.binary, extra_roots, args.max_findings, args.no_source_link)
     if args.build_dir:
         return run_build_dir(args.build_dir, args.config, args.any_config, not args.no_shared, extra_roots,
-                             args.max_findings)
+                             args.max_findings, args.no_source_link)
     parser.print_usage(sys.stderr)
     print("check_distribution_paths: pass --build-dir <dir> or --binary <file>", file=sys.stderr)
     return EXIT_USAGE

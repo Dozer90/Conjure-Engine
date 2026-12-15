@@ -556,6 +556,43 @@ def tar_owners_normalized(tool) -> None:
             assert bundle.extractfile(members[3]).read() == b"a long name"
 
 
+def account_names_in_tar_streams(tool) -> None:
+    # The account name is found anywhere in a tar stream, in a header or in a member's content, also inside a longer
+    # word and in either case, as in a URL a .pdb carries. normalize_tar_owners() clears the headers, never a
+    # member's content, and a stream that names no one is no finding. The findings never quote the name.
+    with tempfile.TemporaryDirectory() as scratch:
+        dev = pathlib.Path(scratch) / "dev"
+        packages = dev / "packages"
+        packages.mkdir(parents=True)
+        named = packages / "Conjure-0.1.0-dev-linux-x64.tar.gz"
+        clean = packages / "Conjure-0.1.0-dev-linux-x64-clean.tar.gz"
+        source_link = b'{"documents":{"/_/*":"https://raw.githubusercontent.com/XRUNNER7x/Conjure/0123/*"}}'
+
+        def write_tar(archive: pathlib.Path, owner: str, members: list[tuple[str, bytes]]) -> None:
+            with tarfile.open(archive, "w:gz") as bundle:
+                for name, content in members:
+                    member = tarfile.TarInfo(name)
+                    member.size = len(content)
+                    member.uname = owner
+                    member.gname = owner
+                    bundle.addfile(member, io.BytesIO(content))
+
+        write_tar(named, "runner7", [("Conjure/managed/Conjure.Bootstrap.pdb", source_link),
+                                     ("Conjure/managed/Conjure.Managed.pdb", source_link),
+                                     ("Conjure/bin/clean", b"nothing")])
+        write_tar(clean, "", [("Conjure/bin/clean", b"nothing")])
+        names = ["runner7"]
+        findings = tool.package_findings(packages, dev, [], names, (), [])
+        # Three headers name the owner twice (user and group), and two members' content once each.
+        assert findings == ["Conjure-0.1.0-dev-linux-x64.tar.gz (its tar stream): the account name at 8 place(s)"], \
+            findings
+        tool.normalize_tar_owners(named)
+        findings = tool.package_findings(packages, dev, [], names, (), [])
+        assert findings == ["Conjure-0.1.0-dev-linux-x64.tar.gz (its tar stream): the account name at 2 place(s)"], \
+            findings
+        assert all("runner7" not in line.lower() for line in findings), findings
+
+
 def response_read(tool) -> None:
     # The result of one request among the --out lines, past events and blank lines; a failed or missing response is
     # refused.
@@ -633,6 +670,8 @@ def main() -> int:
         ("package_editor - --use-everyday-tree prints its undo also when a step fails", undo_printed_on_failure),
         ("package_editor - the everyday Development tree is refused unless asked for", everyday_tree_refused),
         ("package_editor - the .tar.gz is rewritten so that no header names an owner", tar_owners_normalized),
+        ("package_editor - the account name in a tar stream is a finding, in a header or a member's content",
+         account_names_in_tar_streams),
         ("package_editor - the result of one --exec response is read past events", response_read),
         ("package_editor - release.yml deletes the release folder of its copy step, never RELEASE_ROOT's",
          release_cleanup_fixed),

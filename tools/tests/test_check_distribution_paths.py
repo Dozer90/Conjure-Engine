@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Self-test for tools/check_distribution_paths.py (code sweep F613, follow-ups FU-PDB and FU-ROOTS).
 
-Builds small binaries in a temporary directory: raw bytes, PE images and ELF files (32 and 64 bit, both byte
-orders, with compressed and NOBITS sections, and with broken headers), managed PE images (PE32 and PE32+ with a CLR
-header and a debug directory holding a CodeView entry and an embedded portable PDB) and portable PDBs (2- and
-4-byte heap indices) that do or do not contain a root, and fake build directories (single- and multi-config
+Builds small binaries in a temporary directory: raw bytes, PE images and ELF files (32 and 64 bit, both byte orders,
+with compressed and NOBITS sections, and with broken headers), managed PE images (PE32 and PE32+ with a CLR header
+and a debug directory holding a CodeView entry and an embedded portable PDB) and portable PDBs (2- and 4-byte heap
+indices) that do or do not contain a root or a SourceLink map, and fake build directories (single- and multi-config
 CMakeCache.txt, bin/ with a runtime and a shared library, and the cache of a parent project that adds Conjure from a
-checkout of its own). It asserts what the tool finds, how it names the place,
-and its exit codes. It also runs
+checkout of its own). It asserts what the tool finds, how it names the place, and its exit codes. It also runs
 cmake/ConjureDistributionPathsProbe.cmake (cmake -P with the CMake that CONJURE_CMAKE_COMMAND names, else the one on
 PATH; without either the case prints a MESSAGE and returns), which checks the compile options that keep the roots
 out of a Distribution binary. What those options do to a real build is proved by the case "regression - code sweep
@@ -29,6 +28,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import uuid
 import zlib
 from types import ModuleType
 from typing import Callable
@@ -45,6 +45,8 @@ ELF_SHF_COMPRESSED = 0x800
 
 PE_DEBUG_CODEVIEW = 2
 PE_DEBUG_EMBEDDED_PORTABLE_PDB = 17
+# The kind of SourceLink custom debug information, spelt out here rather than taken from the tool.
+SOURCE_LINK_KIND = uuid.UUID("CC110556-A091-4D38-9FEC-25AB9A351A6A").bytes_le
 
 notes: list[str] = []
 
@@ -162,11 +164,13 @@ def padded(data: bytes) -> bytes:
     return data + bytes(-len(data) % 4)
 
 
-def portable_pdb(documents: list[tuple[str, list[str]]], wide: bool = False, padding: int = 0) -> bytes:
+def portable_pdb(documents: list[tuple[str, list[str]]], wide: bool = False, padding: int = 0,
+                 guids: list[bytes] | None = None) -> bytes:
     """A portable PDB with a Document table and nothing else: each document is (separator, parts), stored the way
     the compiler stores a path, its parts as blobs of their own. 'wide' makes the blob and GUID indices 4 bytes.
     'padding' puts a blob of that many bytes first, so that the parts that follow lie at heap indices that take two
-    (0x80 to 0x3FFF) or four (from 0x4000) bytes as compressed integers, as in the large heap of a real PDB."""
+    (0x80 to 0x3FFF) or four (from 0x4000) bytes as compressed integers, as in the large heap of a real PDB. 'guids'
+    fills the #GUID heap (default: one GUID of zeros), as the kinds of custom debug information fill a real one's."""
     heap = bytearray(b"\x00")
 
     def add_blob(content: bytes) -> int:
@@ -185,7 +189,8 @@ def portable_pdb(documents: list[tuple[str, list[str]]], wide: bool = False, pad
         rows += add_blob(name).to_bytes(width, "little") + (1).to_bytes(width, "little")
         rows += (0).to_bytes(width, "little") + (1).to_bytes(width, "little")
     tables = struct.pack("<IBBBBQQI", 0, 2, 0, 0x06 if wide else 0x00, 1, 1 << 0x30, 0, len(documents)) + bytes(rows)
-    streams = [("#Pdb", bytes(32)), ("#~", padded(tables)), ("#Blob", padded(bytes(heap))), ("#GUID", bytes(16))]
+    streams = [("#Pdb", bytes(32)), ("#~", padded(tables)), ("#Blob", padded(bytes(heap))),
+               ("#GUID", b"".join(guids or [bytes(16)]))]
     version = padded(b"PDB v1.0\x00")
     headers_size = sum(8 + len(padded(name.encode("ascii") + b"\x00")) for name, _ in streams)
     offset = 16 + len(version) + 4 + headers_size
@@ -589,6 +594,42 @@ def embedded_portable_pdbs_are_scanned(tool: ModuleType, temporary: pathlib.Path
               f"{label}: {[item.format() for item in findings]}")
 
 
+def source_link_maps_are_findings(tool: ModuleType, temporary: pathlib.Path) -> None:
+    other = uuid.UUID("6DA9A61E-F8C7-4874-BE62-68BC5630DF71").bytes_le
+    document = [("/", ["", "_", "Game", "Player.cs"])]
+    linked = portable_pdb(document, guids=[other, SOURCE_LINK_KIND])
+    clean = portable_pdb(document, guids=[other])
+    check(tool.has_source_link(linked) and not tool.has_source_link(clean), "the #GUID heap is read")
+    # A SourceLink kind that straddles two GUIDs of the heap is not one of its GUIDs.
+    straddling = portable_pdb(document, guids=[other[:8] + SOURCE_LINK_KIND[:8], SOURCE_LINK_KIND[8:] + other[8:]])
+    check(not tool.has_source_link(straddling), "a GUID was read off its 16-byte boundary")
+    binary = temporary / "Game.pdb"
+    findings = tool.source_link_findings(binary, linked)
+    check([(item.offset, item.section, item.encoding) for item in findings] == [(0, "portable PDB", "SourceLink")]
+          and "remote" in findings[0].text, str([item.format() for item in findings]))
+    check(not tool.source_link_findings(binary, clean), "a clean .pdb is a finding")
+    image = managed_pe_image([codeview(b"Game.pdb"), embedded_pdb(linked)])
+    records = tool.pe_debug_records(image)
+    findings = tool.source_link_findings(temporary / "Game.dll", image)
+    check([(item.offset, item.section) for item in findings] == [(records[1].offset, "embedded portable PDB")],
+          str([item.format() for item in findings]))
+    check(not tool.source_link_findings(temporary / "Game.dll", managed_pe_image([embedded_pdb(clean)])),
+          "a clean embedded PDB is a finding")
+    check(not tool.source_link_findings(temporary / "native.bin", bytes(64)), "a native binary is a finding")
+    findings = tool.source_link_findings(binary, b"BSJB")
+    check([item.encoding for item in findings] == ["SourceLink"] and "cannot be ruled out" in findings[0].text,
+          str([item.format() for item in findings]))
+
+    linked_file = write(temporary / "linked.pdb", linked)
+    clean_file = write(temporary / "clean.pdb", clean)
+    result = run_tool(tool, ["--binary", str(linked_file), "--no-source-link"])
+    expect_exit(result, 1, ["[portable PDB] SourceLink", "EnableSourceLink=false"], "--no-source-link, a linked .pdb")
+    check("F613" not in result.errors, f"a SourceLink finding alone printed the path advice: {result.describe()}")
+    expect_exit(run_tool(tool, ["--binary", str(linked_file)]), 0, ["clean"], "a linked .pdb without the option")
+    expect_exit(run_tool(tool, ["--binary", str(clean_file), "--no-source-link"]), 0, ["clean"],
+                "--no-source-link over a clean .pdb")
+
+
 def repeated_strings_are_reported_once(tool: ModuleType, temporary: pathlib.Path) -> None:
     binary = temporary / "repeated.bin"
     text = b"/home/ci/conjure/build/dist/generated/abi.h"
@@ -901,6 +942,8 @@ def main() -> int:
          unreadable_portable_pdbs_are_findings),
         ("check_distribution_paths - an embedded portable PDB is decompressed and scanned, or is a finding",
          embedded_portable_pdbs_are_scanned),
+        ("check_distribution_paths - --no-source-link finds a SourceLink map in a .pdb and in an embedded PDB",
+         source_link_maps_are_findings),
         ("check_distribution_paths - a repeated string is reported once and a shared place counted once",
          repeated_strings_are_reported_once),
         ("check_distribution_paths - --binary looks for the repository that holds the tool",

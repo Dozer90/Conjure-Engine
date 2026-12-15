@@ -181,11 +181,14 @@ endif()
 # bin/managed_export. An installed editor carries this folder as the managed/ folder beside it: it runs its scripts
 # from it and project.export copies it instead of publishing the bootstrap from a source tree, which it does not
 # have. The assemblies must match the native table of the editor that ships them, so the folder belongs to the same
-# build; a packaging step copies it. It is rebuilt from scratch, and conjure_managed_sdk.json (the manifest
+# build; a packaging step copies it. It is rebuilt from scratch, its intermediate files too (MSBuild's incremental
+# compile does not see a changed property such as EnableSourceLink), and conjure_managed_sdk.json (the manifest
 # export_pipeline::MANAGED_SDK_MANIFEST_NAME, naming CONJURE_NATIVE_API_HASH) is written last, so a failed publish
 # leaves no folder an export would take for a complete SDK. The .pdb files and Conjure.Managed.xml stay, for debuggers
 # and IDEs: the export always leaves the xml out, and the .pdb files out unless the project keeps its debug symbols
-# (scripting.debug_symbols in project.json, scripting_settings::exportDebugSymbols).
+# (scripting.debug_symbols in project.json, scripting_settings::exportDebugSymbols). They carry no SourceLink map
+# (EnableSourceLink=false): the .NET SDK would write the URL of the checkout's remote into every .pdb of a CI build,
+# so the packages would name whoever owns that remote and differ between a fork and the repository.
 set(CONJURE_MANAGED_SDK_EXPORT_OUTPUT "${PROJECT_BINARY_DIR}/bin/managed_export")
 set(managedNativeApiHashHeader "${PROJECT_SOURCE_DIR}/engine/include/conjure/scripting/native_api_hash.h")
 set(managedSourceRootsTargets "${PROJECT_SOURCE_DIR}/engine/src/engine/export_source_roots.targets")
@@ -217,12 +220,14 @@ list(TRANSFORM managedSdkExportSources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
     OUTPUT "${managedSdkExportStamp}"
     COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}"
+            "${CMAKE_CURRENT_BINARY_DIR}/artifacts/sdk_export"
     COMMAND ${CONJURE_DOTNET_COMMAND} publish
             "${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Bootstrap/Conjure.Bootstrap.csproj"
             -c Release -o "${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}" --self-contained false
             --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/artifacts/sdk_export"
             -p:ArtifactsPivots=release_export_framework_dependent
             -p:ContinuousIntegrationBuild=true
+            -p:EnableSourceLink=false
             "-p:CustomAfterMicrosoftCommonTargets=${managedSourceRootsTargets}"
             -p:UseAppHost=false
             --nologo -clp:NoSummary
@@ -250,8 +255,9 @@ set_target_properties(conjure_managed_sdk_export PROPERTIES
 add_dependencies(conjure_managed_sdk_export conjure_managed_sdk)
 set(CONJURE_MANAGED_SDK_EXPORT_DIR "${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}" CACHE INTERNAL
     "directory holding the export-flavoured Conjure.Managed.dll and bootstrap with their manifest")
-# The published assemblies and .pdb files name neither the checkout nor this build tree
-# (tools/check_distribution_paths.py --binary looks for both). Without Python there is no entry.
+# The published assemblies and .pdb files name neither the checkout nor this build tree, and carry no SourceLink map
+# (tools/check_distribution_paths.py --binary looks for both roots, --no-source-link for the map; a CI checkout's
+# remote is on GitHub, where the SDK would write one). Without Python there is no entry.
 if(CONJURE_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
@@ -264,7 +270,7 @@ if(CONJURE_BUILD_TESTS)
         endforeach()
         add_test(NAME conjure_managed_sdk_export_paths.sdk_export
             COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check_distribution_paths.py"
-                ${managedSdkExportBinaries} --root "${PROJECT_BINARY_DIR}"
+                ${managedSdkExportBinaries} --root "${PROJECT_BINARY_DIR}" --no-source-link
         )
         set_tests_properties(conjure_managed_sdk_export_paths.sdk_export PROPERTIES LABELS "managed" TIMEOUT 120)
     else()
