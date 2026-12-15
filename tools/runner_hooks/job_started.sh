@@ -7,20 +7,38 @@
 #   - a pull_request* event's head repository is the repository the job runs for (GITHUB_REPOSITORY).
 # A missing variable, an empty list, a missing event file or a payload that is not a JSON object refuses. A failed hook
 # only fails the job: a step whose if: is always() or failure() still runs. So a refusal also stops the runner's worker
-# process, the parent of this script, which ends the job there. With --check the script prints its decision and exits
-# 1 on a refusal without stopping anything (the tests; the runner passes no argument). Needs bash and python3; the
-# runner starts it as bash -e <path>.
+# process, the nearest ancestor named Runner.Worker at most ANCESTOR_LEVELS levels up (its child, unless a launcher
+# stands between them), which ends the job there. With --check the script prints its decision and exits 1 on a refusal
+# without stopping anything (the tests; the runner passes no argument). Needs bash and python3; the runner starts it as
+# bash -e <path>.
 set -u
 set -f
+ANCESTOR_LEVELS=5
+
+stop_worker() {
+    local pid=$PPID level name reason="no Runner.Worker process is among the hook's $ANCESTOR_LEVELS nearest ancestors"
+    for ((level = 1; level <= ANCESTOR_LEVELS; level++)); do
+        if [ "$pid" -le 1 ] || ! name=$(cat "/proc/$pid/comm" 2>/dev/null); then
+            break
+        fi
+        if [ "$name" = "Runner.Worker" ]; then
+            if kill -KILL "$pid"; then
+                echo "Stopped the runner's worker process ($pid)." >&2
+                return
+            fi
+            reason="kill -KILL $pid failed"
+            break
+        fi
+        pid=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status" 2>/dev/null) && [ -n "$pid" ] || break
+    done
+    echo "WARNING: The runner's worker process was not stopped: $reason. Only the exit code refuses the job: a step" \
+        "whose if: is always() or failure() still runs." >&2
+}
 
 refuse() {
     echo "Refused by the runner's job-started hook: $1" >&2
     if [ "$check_only" = false ]; then
-        if [ "$(cat "/proc/$PPID/comm" 2>/dev/null)" = "Runner.Worker" ]; then
-            kill -KILL "$PPID"
-        else
-            echo "The parent process is not Runner.Worker, so only the exit code refuses the job." >&2
-        fi
+        stop_worker
     fi
     exit 1
 }
