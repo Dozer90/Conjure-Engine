@@ -247,6 +247,17 @@ The editor's binaries and shaders name no build path because the Development tre
 trims its paths in every tree. The symbols are the exception to the first rule: a `.pdb` names the build tree it was
 built in by nature. They are never the exception to the second.
 
+The `.pdb` files of the managed SDK in `managed/` carry no SourceLink map. In a CI build
+(`ContinuousIntegrationBuild=true`) the .NET SDK would write the URL of the checkout's remote into every `.pdb`, so a
+package would name whoever owns that remote, and a package built from a fork would differ from one built from the
+repository. `conjure_managed_sdk_export` therefore publishes with `EnableSourceLink=false`; the source paths stay
+mapped as before. It deletes its intermediate folder before each publish, because MSBuild's incremental compile does
+not see a changed property and would keep `.pdb` files built with the map. The CTest entry
+`conjure_managed_sdk_export_paths.sdk_export` (label `managed`, in every tree with a .NET SDK and Python) runs
+`tools/check_distribution_paths.py --binary` over the two assemblies and their `.pdb` files, with the build tree as a
+`--root` and `--no-source-link`: it fails on a SourceLink map in a `.pdb` or in a portable PDB that an assembly
+embeds.
+
 ### The account and its folders
 
 The account names are read at run time from `USERNAME` and `USER`. A name of four characters or more is looked for
