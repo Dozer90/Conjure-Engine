@@ -1015,12 +1015,16 @@ offline `bindings.call_counters` case applies them to the committed file on ever
 the scene test (6.1) applies them before its run, failing on each broken rule. The scene test also fails when an
 excluded entry is called: the entry is reachable, so its exclusion is removed.
 
-### 7.3 CI (`.github/workflows/ci.yml`: push to `main` and pull requests; `fail-fast: false`, 120 min)
+### 7.3 CI (`.github/workflows/ci.yml`: push to `main`, pull requests and manual runs; `fail-fast: false`, 120 min)
 
-Every job runs on one of the owner's two self-hosted runners, which share one PC: GitHub-hosted runners are not
-available to the account. The Windows runner has the labels `self-hosted, Windows, X64`; the Linux runner,
-`self-hosted, Linux, X64`, is Ubuntu 26.04 in WSL with 15 GB of memory, runs every step in bash, installs no package
-(its user has no sudo) and builds and tests 12 jobs wide (`CMAKE_BUILD_PARALLEL_LEVEL`, `ctest -j 12`). Each runner
+A push to `main`, a pull request from a branch of this repository and a manual run use the self-hosted runners; every
+other event, a pull request from a fork included, and a manual run with the input `runners: github-hosted` run the
+same jobs on the GitHub-hosted images `windows-2025` and `ubuntu-26.04`. Every job's `runs-on` holds that rule as an
+allowlist (amended 2026-12-15). The self-hosted Windows runner has the labels `self-hosted, Windows, X64`; the
+self-hosted Linux runner, `self-hosted, Linux, X64`, runs Ubuntu 26.04 and every step in bash, installs no package
+(its user has no sudo) and builds and tests 12 jobs wide (`CMAKE_BUILD_PARALLEL_LEVEL`, `ctest -j`). On
+`ubuntu-26.04` one step installs the libraries and the jobs run 4 wide. The self-hosted runners run only the
+maintainer's jobs (a job-started hook, `tools/runner_hooks/`, tested by `ci.runner_hook`). Each self-hosted runner
 runs its jobs one after another from a clean checkout, hence the 120-minute timeouts. There is no macOS leg: it was
 removed (commit 2189d97) until a macOS runner exists.
 
@@ -1028,14 +1032,15 @@ removed (commit 2189d97) until a macOS runner exists.
 |---|---|---|---|
 | `windows-msvc-debug` (`build-test`) | Windows | `windows-msvc-debug` | full unit + integration incl. `[scripting]`; the configure must report scripting on |
 | `windows-msvc-dev` (`build-test`) | Windows | `windows-msvc-dev` | Development config; plus the export smoke: `conjure_editor --headless --trust-project --export` of a copy of `samples/feature_test` given the assets its `downloaded_assets.json` lists (each from `tests/.downloaded`, with the sample's `.meta` beside it; no sample plugin), which publishes its scripts into `managed/Game.dll`, then `conjure_runtime --headless --scripting --frames 120` on the result, which runs that `Game.dll` on the CLR; the step fails on either exit code and reads no log (the editor's export names no `alwaysInclude`, so `sub_scene` is not cooked and its load logs an ERROR that leaves the exit code alone) |
-| `linux-gcc-debug` (`build-test-linux`) | Linux | `linux-gcc-debug` | the configure must report scripting on; compilers, CMake, Ninja, git-lfs and the libraries are on the machine (no apt step) |
+| `linux-gcc-debug` (`build-test-linux`) | Linux | `linux-gcc-debug` | the configure must report scripting on; on the self-hosted runner the compilers, CMake, Ninja, git-lfs and the libraries are on the machine (no apt step), and on `ubuntu-26.04` the Install packages step installs the libraries |
 | `linux-clang-sanitize` (`build-test-linux`) | Linux | `linux-clang-sanitize` + `-DCONJURE_WITH_SCRIPTING=OFF` through the leg's `configure-args` (D13) | `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`, `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`; no suppression files; `VK_DRIVER_FILES` names Mesa's lavapipe alone (the workaround for a leak in that driver) |
 | `style-and-headers` | Windows | - | Set up MSVC, `python tools/check_style.py --tests-mirror-headers`, the Distribution path check tests, `tools/check_exports.py` and its self-test, the tool self-tests, the documentation checks (`check_docs.py`, the documentation tools' self-tests, `regenerate_docs.py --check`, `mkdocs build --strict`), `cmake --build --preset windows-msvc-debug --target conjure_header_check`, then as the last step, run after a failed step too, `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.TestScripts` with the SDK the repository's `global.json` selects (blocking; C++ has no formatter step, D17) |
 
 Steps of `build-test` and `build-test-linux`, the same in the same order: `actions/checkout` (`lfs: true`),
 `actions/setup-dotnet` with `dotnet-version: "10.0.x"` (installed into the runner's tool cache), `actions/setup-python`
-(3.12), Set up MSVC (Windows only), `actions/cache` on `build/<preset>/_deps` keyed by the leg, the repository and the
-hash of `third_party/CMakeLists.txt` and `third_party/*.cmake`, a cache on `tests/.downloaded` and
+(3.12), Set up MSVC (Windows only), Install packages (Linux on `ubuntu-26.04` only) and the job count (Linux),
+`actions/cache` on `build/<preset>/_deps` keyed by the leg, the kind of runner, the repository and the hash of
+`third_party/CMakeLists.txt` and `third_party/*.cmake`, a cache on `tests/.downloaded` and
 `tests/.assets_ready` keyed by the hash of `tools/test_assets.json` and `tools/test_assets.lock`,
 `python tools/download_test_assets.py --locked` (hashes verified against the committed lock), configure (a leg that
 requires scripting fails when the configure turned it off), build, `ctest --preset <preset> --output-junit junit.xml`,

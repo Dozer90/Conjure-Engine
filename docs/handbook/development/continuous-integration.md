@@ -17,15 +17,19 @@ release workflow drafts a release.
 
 ## Workflow
 
-- Triggers: `push` to `main` and `pull_request`.
+- Triggers: `push` to `main`, `pull_request`, and `workflow_dispatch` (a manual run) with one input, `runners`:
+  `self-hosted` (the default) or `github-hosted`, which runs the jobs on the runners of a pull request from a fork
+  ([Runners](#runners)).
 - `permissions: contents: read` at workflow level (nightly too): no job needs more than checkout, so the
   `GITHUB_TOKEN` never carries write access whatever the repository default is.
-- `concurrency: ci-${{ github.ref }}` with `cancel-in-progress` for pull requests only
-  (`github.event_name == 'pull_request'`): a newer push to a pull request supersedes the running check, while
-  every push to `main` keeps its own result.
+- `concurrency`: the group `ci-<ref>` (`github.ref`) for pushes and pull requests, and a group of its own for each
+  manual run (`ci-dispatch-<run id>`), so a manual run neither waits behind the runs of pushes nor cancels one;
+  `cancel-in-progress` for pull requests only (`github.event_name == 'pull_request'`). A newer push to a pull request
+  cancels the running check. A push to `main` never cancels a running check, but a group holds one pending run, so a
+  newer push to `main` replaces a pending one.
 - Two build-and-test jobs with a matrix and `fail-fast: false`, so every leg reports even when one fails:
   `build-test` runs the Windows legs and `build-test-linux` the Linux legs. One job `style-and-headers` runs on
-  the Windows runner.
+  Windows.
 - `CONJURE_TEST_ALLOWED_SKIPS: golden` at workflow level: the only label a pull request may skip wholesale; the
   case-name tags a leg may skip (`skip-tags` in the matrix) are `window`, `downloaded` and `audio_device` on
   every leg plus `gpu` on the Linux legs (section 3, "Check skips").
@@ -37,17 +41,33 @@ release workflow drafts a release.
   lacks them.
 - No secrets or deployments; JUnit reports and `test_output` are uploaded as artefacts when a leg fails.
 
-Every job runs on one of two self-hosted runners that share one PC; no job uses a GitHub-hosted runner.
+### Runners
 
-| Runner | Labels | Runs | Notes |
-|---|---|---|---|
-| Windows | `self-hosted`, `Windows`, `X64` | `build-test`, `style-and-headers`, the Windows nightly jobs, and `preflight`, `package-windows` and `draft-release` of the release workflow | Steps use PowerShell or `cmd`, never `bash`: on this runner `bash` starts WSL. |
-| Linux | `self-hosted`, `Linux`, `X64` | `build-test-linux`, the Linux nightly jobs, and `package-linux` of the release workflow | Ubuntu 26.04 under WSL with 15 GB of memory; every step uses `bash`. Its user has no `sudo`, so no step installs a package: the compilers, CMake, Ninja, git-lfs and the libraries are installed on the machine. Builds and tests run 12 jobs wide (`CMAKE_BUILD_PARALLEL_LEVEL: 12`, `ctest -j 12`), which fits that memory. |
+The `runs-on` of every job in `ci.yml` holds the same rule, which picks a self-hosted runner or a GitHub-hosted one:
 
-Each runner runs its jobs one after another. Every job that checks out the repository starts from a clean checkout
-([What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps)), so no job reuses an earlier
-job's build state. Every job of `ci.yml` and `nightly.yml` has a 120-minute timeout, except `unity-build-windows`
-with 90 minutes and `renderer-off-linux` with 60; the release jobs have their own
+- a push to `main`, a pull request from a branch of this repository, and a manual run with `runners: self-hosted`
+  run on the self-hosted runners;
+- every other event, a pull request from a fork included, and a manual run with `runners: github-hosted` run on
+  GitHub-hosted runners, `windows-2025` and `ubuntu-26.04`, images named by version so that no image migration
+  moves them.
+
+The rule is an allowlist: an event it does not name runs on a GitHub-hosted runner. A change to the rule is made in
+every job. `nightly.yml` and `release.yml` run on the self-hosted runners only; neither runs for a pull request.
+
+| Runner | Self-hosted labels | GitHub-hosted image | Runs | Notes |
+|---|---|---|---|---|
+| Windows | `self-hosted`, `Windows`, `X64` | `windows-2025` | `build-test`, `style-and-headers`, the Windows nightly jobs, and `preflight`, `package-windows` and `draft-release` of the release workflow | Steps use PowerShell or `cmd`, never `bash`. |
+| Linux | `self-hosted`, `Linux`, `X64` | `ubuntu-26.04` | `build-test-linux`, the Linux nightly jobs, and `package-linux` of the release workflow | Ubuntu 26.04; every step uses `bash`. The self-hosted runner's user has no `sudo`, so no step installs a package there: the compilers, CMake, Ninja, git-lfs and the libraries are installed on the machine. On `ubuntu-26.04` one step, Install packages, installs the libraries with `apt-get`. Builds and tests run 12 jobs wide on the self-hosted runner and 4 on GitHub's, which has 4 cores: the Job count step sets `CMAKE_BUILD_PARALLEL_LEVEL`, which the Build step reads and the test steps pass to `ctest -j`. |
+
+The self-hosted runners run only the maintainer's jobs: a job-started hook, `tools/runner_hooks/`, ends any other
+job before its first step, and before any container action, job container or service container the job names is
+pulled or started. It runs also for a job cancelled before it. Its README says how to install it, which shells the
+runner may find on its `PATH`, and how to check it once after installing; the CTest case `ci.runner_hook` tests it.
+
+Each self-hosted runner runs its jobs one after another. Every job that checks out the repository starts from a clean
+checkout ([What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps)), so no job reuses an
+earlier job's build state. Every job of `ci.yml` and `nightly.yml` has a 120-minute timeout, except
+`unity-build-windows` with 90 minutes and `renderer-off-linux` with 60; the release jobs have their own
 ([The release workflow](#the-release-workflow)). There is no macOS leg: it returns when a macOS runner exists.
 
 <a id="2-the-matrix"></a>
@@ -89,9 +109,9 @@ and report *Not Run* where the runner lacks the software GPU adapter, a playback
 skip check allows exactly those tags per leg. Most `[gpu]` cases need D3D12's WARP adapter; the few on a CPU Vulkan
 device need a CPU driver such as Mesa's lavapipe (`SOFTWARE_VULKAN_ADAPTER`) and are compiled only where the Vulkan
 backend is, so the Windows legs, built with the default D3D12-only backend, have none. `[gpu]` is allowed on the
-Linux legs only: the Windows runner has the D3D12 WARP adapter, so the WARP cases run there.
-`[audio_device]` is allowed everywhere, because neither runner is guaranteed a playback endpoint (the Linux runner
-runs as a systemd service, and the Windows runner may run as a Windows service). On the legs that require scripting
+Linux legs only: the Windows runners have the D3D12 WARP adapter, so the WARP cases run there.
+`[audio_device]` is allowed everywhere, because no runner is guaranteed a playback endpoint (a runner that runs as a
+service may have none). On the legs that require scripting
 the `[dotnet]` cases run, because
 `actions/setup-dotnet` installs the SDK and the Configure step refuses a tree without scripting
 ([Testing and Benchmarks](testing-and-benchmarks.md#6-preconditions-and-skipping)).
@@ -145,15 +165,17 @@ version beside it is the release that SHA tags.
 | Step | Action | Notes |
 |---|---|---|
 | Checkout | `actions/checkout` (`v4.4.0`) with `lfs: true` | the repository tracks no file in Git LFS (`.gitattributes` has no `filter=lfs` rule), so the option fetches nothing: the binary fixtures and the golden references are committed directly; checkout cleans the workspace ([What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps)) |
-| .NET | `actions/setup-dotnet` (`v4.3.1`) with `dotnet-version: "10.0.x"`, installed into the runner's tool cache (`DOTNET_INSTALL_DIR`) | `cmake/FindNetHost.cmake`, the managed build and the `[dotnet]` cases; the runners' users cannot write the default install directories, and the tool cache persists between jobs |
-| Python | `actions/setup-python` (`v5.6.0`) with `3.12` | the `tools/*.py` checks and `download_test_assets.py`; the Linux runner's own `python3` has no `python` command |
+| .NET | `actions/setup-dotnet` (`v4.3.1`) with `dotnet-version: "10.0.x"`, installed into the runner's tool cache (`DOTNET_INSTALL_DIR`) | `cmake/FindNetHost.cmake`, the managed build and the `[dotnet]` cases; the self-hosted runners' users cannot write the default install directories, and their tool cache persists between jobs |
+| Python | `actions/setup-python` (`v5.6.0`) with `3.12` | the `tools/*.py` checks and `download_test_assets.py`; the self-hosted Linux runner's own `python3` has no `python` command |
 | MSVC | Windows only: `ilammy/msvc-dev-cmd` (`v1.13.0`) with `arch: x64` | the equivalent of `vcvars64.bat`, which `tools/build.py` does locally |
-| Dependency cache | `actions/cache` (`v4.3.0`) on `build/<preset>/_deps`, key `deps-<leg>-<repository>-<hash of third_party/CMakeLists.txt and third_party/*.cmake>` | changing a pin or a licence notice registered in those files (`conjure_third_party_notice()`) invalidates the cache; the FetchContent sub-builds record the absolute workspace path, which holds the repository name, so a renamed repository does not restore another path's sub-builds |
+| Install packages | Linux on `ubuntu-26.04` only (`runner.environment == 'github-hosted'`): `sudo apt-get install` of Ninja, the X11, Wayland, xkbcommon, OpenGL, ALSA, PulseAudio and Vulkan development packages, and `mesa-vulkan-drivers` | GitHub's image lacks libraries the self-hosted runner has; `mesa-vulkan-drivers` is lavapipe, the software Vulkan driver |
+| Job count | Linux only: writes `CMAKE_BUILD_PARALLEL_LEVEL` to the job's environment, 12 on the self-hosted runner and 4 on `ubuntu-26.04` | `cmake --build` reads it because the Build step passes no `--parallel`; the test steps pass it to `ctest -j` |
+| Dependency cache | `actions/cache` (`v4.3.0`) on `build/<preset>/_deps`, key `deps-<leg>-<runner kind>-<repository>-<hash of third_party/CMakeLists.txt and third_party/*.cmake>`, where `<runner kind>` is `runner.environment` (`self-hosted` or `github-hosted`) | changing a pin or a licence notice registered in those files (`conjure_third_party_notice()`) invalidates the cache; the FetchContent sub-builds record the absolute workspace path, which holds the repository name and differs between the two kinds of runner, so neither a renamed repository nor the other kind of runner restores another path's sub-builds |
 | Test asset cache and download | `actions/cache` on `tests/.downloaded` and `tests/.assets_ready`, key from `tools/test_assets.json` and `tools/test_assets.lock`; `python tools/download_test_assets.py --locked` | the `downloaded` label runs on every leg; every file is verified against the committed `tools/test_assets.lock`, and a mismatch or an asset the lock does not pin fails the step (run the script without `--locked` to pin a new asset, and commit the lock with the change) |
 | Configure | `cmake --preset <preset> <configure-args>`, its output saved to `configure.log` | `<configure-args>` is `-DCONJURE_WITH_SCRIPTING=OFF` on `linux-clang-sanitize` and empty elsewhere; a leg that requires scripting fails unless the summary reports it on (section 2) |
 | Build | `cmake --build --preset <preset>`, with `--parallel` on Windows and `CMAKE_BUILD_PARALLEL_LEVEL` on Linux | warnings are errors |
 | Vulkan driver | `linux-clang-sanitize` only: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json` for the later steps | the Vulkan loader loads Mesa's lavapipe alone (section 4) |
-| Test | `ctest --preset <preset> --output-junit junit.xml`, with `-j 12` on Linux in place of the preset's 4 jobs | the preset's label filter excludes `benchmark|golden|kit_visual|downloaded|slow|process`; output on failure; the Linux steps set the sanitizer options (section 4) |
+| Test | `ctest --preset <preset> --output-junit junit.xml`, with `-j "$CMAKE_BUILD_PARALLEL_LEVEL"` on Linux (12 or 4, from the Job count step) in place of the preset's 4 jobs | the preset's label filter excludes `benchmark|golden|kit_visual|downloaded|slow|process`; output on failure; the Linux steps set the sanitizer options (section 4) |
 | Downloaded-asset and process tests | `ctest --test-dir build/<preset> -L "downloaded|process" --no-tests=error --output-junit junit_labels.xml` | the runtime and editor process tests, and the cases over the assets the download step fetched (the import scenarios and the `feature_test` replay, scene run and export round trip; the `[slow]` ones among them carry `unit;downloaded;slow` and still match); a label that matches no test fails the step instead of passing with nothing run |
 | Kit goldens | Windows legs only: `ctest --test-dir build/<preset> -L kit_visual --no-tests=error --output-junit junit_kit_golden.xml` | the widget kit's CPU-rasterised goldens ([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens)); they need no GPU, but their references were made with MSVC, so they gate the Windows legs alone; a failure leaves `actual.png` and `diff.png` under `test_output/conjure_editor_tests/kit_golden`, uploaded with the reports |
 | Check skips | `python tools/ctest_check_skips.py --build-dir ... --junit junit.xml --junit junit_labels.xml [--junit junit_kit_golden.xml] <skip-tags>` | reads every report of the leg (the kit goldens' on Windows) and fails on any *Not Run* outside `CONJURE_TEST_ALLOWED_SKIPS` and the leg's name tags: `window`, `downloaded`, `audio_device` everywhere, plus `gpu` on Linux. The tool's self-test, run by `style-and-headers`, checks that every `--allow-tag` set in `ci.yml` and `nightly.yml` is the policy of its workflow, job and runner: this pull-request policy, the nightly and Distribution policies, and the golden policy of no tag for a `nightly.yml` job whose id starts with `golden-` ([The nightly workflow](#6-the-nightly-workflow)) |
@@ -216,8 +238,8 @@ nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_de
    For a red `package-windows` or `package-linux` job of the release workflow, run the packaging locally as
    [Packaging and Releases](packaging-and-releases.md) describes.
 
-   Compilers on the runners: MSVC on the Windows runner, set up by `ilammy/msvc-dev-cmd`; the GCC (`g++`) and
-   Clang (`clang++`) installed on the Linux runner (Ubuntu 26.04). A warning that only one compiler emits is
+   Compilers on the runners: MSVC on the Windows runners, set up by `ilammy/msvc-dev-cmd`; the GCC (`g++`) and
+   Clang (`clang++`) installed on the Linux runners (Ubuntu 26.04). A warning that only one compiler emits is
    still an error; read the first `error:` / `error C` line of the failing leg and fix the code.
 
 2. **Find the case.** The CTest summary names the entry: `<module>.<case>`. Rerun it alone:
@@ -262,8 +284,8 @@ nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_de
 
 ## The nightly workflow
 
-`.github/workflows/nightly.yml` runs at 03:00 UTC (`schedule`) and on `workflow_dispatch`, on the two runners
-of `ci.yml`, with `CONJURE_TEST_ALLOWED_SKIPS` empty: a nightly may skip nothing by label. Nothing in it gates a
+`.github/workflows/nightly.yml` runs at 03:00 UTC (`schedule`) and on `workflow_dispatch`, on the self-hosted
+runners of `ci.yml`, with `CONJURE_TEST_ALLOWED_SKIPS` empty: a nightly may skip nothing by label. Nothing in it gates a
 pull request; a red nightly is a ticket for the module owner. `full-matrix-nightly-linux`,
 `distribution-export-linux` and `benchmarks-linux` are the twins of `full-matrix-nightly`, `distribution-export`
 and `benchmarks-ci-class`: the same steps in the same order, written for `bash` and without the MSVC step; the
@@ -320,11 +342,13 @@ release, marked as a pre-release. It never publishes anything: only people who c
 draft, and a maintainer reviews the draft and publishes it by hand on the repository's Releases page, which creates
 its tag. Nothing in the workflow gates a pull request.
 
-- Triggers: `push` of a tag that matches `v*`, and `workflow_dispatch` with one input, `label` (required, default
-  `preview.1`), the pre-release label of the version, as in `0.1.0-<label>`. A release tag is `v<version>-<label>`,
-  such as `v0.1.0-preview.1`, where `<version>` is the project's (`project(Conjure VERSION ...)` in
-  `CMakeLists.txt`); the package jobs refuse a tag of another version. A manual run builds the commit it runs on and
-  names its draft `v<version>-<label>`; that tag does not exist until a maintainer publishes the draft.
+- Triggers: `push` of a tag that matches `v*`, and `workflow_dispatch` with two inputs: `label` (required, default
+  `preview.1`), the pre-release label of the version, as in `0.1.0-<label>`, and `draft` (default `true`). A manual
+  run with `draft: false` is a dry run: it builds and checks the packages and makes no draft. A release tag is
+  `v<version>-<label>`, such as `v0.1.0-preview.1`, where `<version>` is the project's
+  (`project(Conjure VERSION ...)` in `CMakeLists.txt`); the package jobs refuse a tag of another version. A manual
+  run builds the commit it runs on and names its draft `v<version>-<label>`; that tag does not exist until a
+  maintainer publishes the draft.
 - `permissions: contents: read` at workflow level. `draft-release` alone has `contents: write`, and it runs no code
   of the repository: it checks nothing out. No job reads a repository secret; `preflight` and `draft-release` pass
   the job's own token (`github.token`) to their steps as `GH_TOKEN`.
@@ -336,13 +360,17 @@ its tag. Nothing in the workflow gates a pull request.
 | Job | Runner | Needs | Timeout | What it runs |
 |---|---|---|---|---|
 | `preflight` | Windows | none | 10 minutes | one step, `Decide`, which applies [the preflight rules](#the-preflight-rules) to the repository's tags and releases through the GitHub REST API and sets the job output `skip`; it checks nothing out |
-| `package-windows` | Windows | `preflight` | 180 minutes | [the package steps](#the-package-jobs) with `windows-msvc-dist` and `windows-msvc-dev`; uploads `build/package-windows-msvc-dev/packages/Conjure-*` (the `.zip`, the NSIS installer `-setup.exe`, the `-symbols.zip` and a `.sha256` beside each) as the artefact `packages-windows` |
-| `package-linux` | Linux | `preflight` | 180 minutes | the same steps in `bash`, without the MSVC step and with `CMAKE_BUILD_PARALLEL_LEVEL: 12`, with `linux-gcc-dist` and `linux-gcc-dev`; uploads `build/package-linux-gcc-dev/packages/Conjure-*` (the `.tar.gz` and its `.sha256`) as the artefact `packages-linux` |
-| `draft-release` | Windows | `preflight`, `package-windows`, `package-linux` | 30 minutes | [creates the draft](#the-draft) from both artefacts |
+| `package-windows` | Windows | `preflight` | 180 minutes | [the package steps](#the-package-jobs) with `windows-msvc-dist` and `windows-msvc-dev`; uploads `build/package-windows-msvc-dev/packages/Conjure-*` of the release folder (the `.zip`, the NSIS installer `-setup.exe`, the `-symbols.zip` and a `.sha256` beside each) as the artefact `packages-windows` |
+| `package-linux` | Linux | `preflight` | 180 minutes | the same steps in `bash`, without the MSVC step and with `CMAKE_BUILD_PARALLEL_LEVEL: 12`, with `linux-gcc-dist` and `linux-gcc-dev`; uploads `build/package-linux-gcc-dev/packages/Conjure-*` of the release folder (the `.tar.gz` and its `.sha256`) as the artefact `packages-linux` |
+| `draft-release` | Windows | `preflight`, `package-windows`, `package-linux` | 30 minutes | [creates the draft](#the-draft) from both artefacts, on a tag push or a manual run with `draft: true` |
 
-`package-windows`, `package-linux` and `draft-release` run only when the `skip` output of `preflight` is not `true`.
-The release jobs run on the same self-hosted runners as `ci.yml` and `nightly.yml` ([Workflow](#1-workflow)); their
-isolation from the jobs of pull requests from forks is an open decision.
+Both package jobs set `MSBUILDDISABLENODEREUSE: "1"` and `UseSharedCompilation: "false"`, so no MSBuild node or C#
+compiler server outlives the build and holds files of the release folder open.
+
+`package-windows`, `package-linux` and `draft-release` run only when the `skip` output of `preflight` is not `true`,
+and `draft-release` only on a tag push or a manual run with `draft: true`. The release jobs run on the self-hosted
+runners ([Runners](#runners)): only a tag push or a manual run starts the workflow, and `ci.yml` runs pull requests
+from forks on GitHub-hosted runners.
 
 ### The preflight rules
 
@@ -369,17 +397,19 @@ it takes `project(Conjure VERSION x.y.z)`.
 | Step | Action | Notes |
 |---|---|---|
 | Checkout | `actions/checkout` (`v4.4.0`) with `clean: true` | [What a clean checkout removes and keeps](#what-a-clean-checkout-removes-and-keeps); the jobs have no dependency cache, so their build trees fetch every pinned dependency on every run |
-| .NET | `actions/setup-dotnet` (`v4.3.1`) with `dotnet-version: "10.0.x"`, and `DOTNET_INSTALL_DIR` set to the checkout's `build/release-dotnet` (`${{ github.workspace }}\build\release-dotnet` on Windows, `${{ github.workspace }}/build/release-dotnet` on Linux) | the SDK is installed anew on every run, inside the checkout rather than in the runner's temp folder: the `.pdb` files name the folder of the .NET host headers, and the symbols may name no temp folder of the runner; the next clean checkout removes it with the rest of `build/` |
+| Copy the checkout to the release folder | deletes the release folder, then `git worktree add --detach` of the checkout's commit into it, with `GIT_LFS_SKIP_SMUDGE=1`; the folder is `conjure-release` at the root of the system drive on Windows and `/tmp/conjure-release` on Linux, and the step writes it to `RELEASE_ROOT` | the release folder lies outside the runner's work folder, and the later steps build in it, so the packages and the symbols name it rather than the runner's folders ([What packages and symbols may name](packaging-and-releases.md#what-packages-and-symbols-may-name)); LFS files stay pointers, as in the checkout |
+| .NET | `actions/setup-dotnet` (`v4.3.1`) with `dotnet-version: "10.0.x"`, and `DOTNET_INSTALL_DIR` set to the release folder's `build/release-dotnet` (`${{ env.RELEASE_ROOT }}\build\release-dotnet` on Windows, `${{ env.RELEASE_ROOT }}/build/release-dotnet` on Linux) | the SDK is installed anew on every run, inside the release folder rather than the tool cache every job of the runner shares: the `.pdb` files name the folder of the .NET host headers, and the symbols may name no folder of the runner |
 | Python | `actions/setup-python` (`v5.6.0`) with `3.12` | runs `tools/package_editor.py` |
 | Set up MSVC | `package-windows` only: `ilammy/msvc-dev-cmd` (`v1.13.0`) with `arch: x64` | the equivalent of `vcvars64.bat`, as in `ci.yml` |
-| Build, package and smoke-test | `python tools/package_editor.py --tag <tag>` on a tag push, `--label <label>` on a manual run | the tag or the label reaches the script as an argument, through the step's `RELEASE_TAG` and `RELEASE_LABEL` variables, never as text of the script; on Windows the step runs in `shell: powershell` and exits with the script's exit code |
-| Upload the packages | `actions/upload-artifact` (`v4.6.2`) with `if-no-files-found: error` | `packages-windows` or `packages-linux`; a job that wrote no package fails here |
+| Build, package and smoke-test | `python tools/package_editor.py --tag <tag>` on a tag push, `--label <label>` on a manual run, in the release folder | the tag or the label reaches the script as an argument, through the step's `RELEASE_TAG` and `RELEASE_LABEL` variables, never as text of the script; on Windows the step runs in `shell: powershell` and exits with the script's exit code |
+| Upload the packages | `actions/upload-artifact` (`v4.6.2`) with `if-no-files-found: error` and `retention-days: 1` | `packages-windows` or `packages-linux`; a job that wrote no package fails here. Anyone who can read the repository can download a run's artefacts, so the packages are kept for one day, long enough for `draft-release` |
+| Delete the release folder | `if: always()`: stops the release SDK's build servers (`dotnet build-server shutdown`), deletes the release folder by its fixed path, warns when files of it are left, then runs `git worktree prune` | runs whether the job passed or failed; it names the folder itself rather than reading `RELEASE_ROOT`, which the runner's own environment may hold when the copy step never ran; on Windows `rd /s` removes a link inside the folder without following it, and a leftover folder is deleted by the next run's copy step |
 
 `tools/package_editor.py` builds the Distribution player and the Development editor in their own trees
 (`build/package-<preset>`), runs cpack, writes the symbols zip on Windows and a `.sha256` beside every package, and
 smoke-tests the unpacked archive ([Packaging and Releases](packaging-and-releases.md)). A package file or a `.pdb` of
-the symbols zip that names the account the runner runs as, or one of its folders, fails the job, since the jobs never
-pass `--local-symbols`
+the symbols zip that names the account the runner runs as, one of its folders, or the runner's temp folder, work
+folder or tool cache fails the job, since the jobs never pass `--local-symbols`
 ([What packages and symbols may name](packaging-and-releases.md#what-packages-and-symbols-may-name)).
 
 ### What a clean checkout removes and keeps
@@ -399,7 +429,8 @@ reset fails, or when the workspace has no `.git` directory or one that fetches f
 
 ### The draft
 
-`draft-release` downloads both artefacts and creates the draft with Windows PowerShell and the GitHub REST API alone:
+`draft-release` runs on a tag push and on a manual run with `draft: true`. It downloads both artefacts and creates
+the draft with Windows PowerShell and the GitHub REST API alone:
 
 | Step | Action | Notes |
 |---|---|---|

@@ -258,7 +258,9 @@ The folders:
 | the home folder, `<home>` | always |
 | its 8.3 short spelling, such as `C:\Users\ABCDEF~1` | on Windows, when the volume keeps one that differs |
 | the temp folder | only when it lies inside the home folder, as a Windows account's does. Whether it does is decided on the resolved paths, with links followed and short names spelled out, so a `TEMP` spelled with short names counts. It is looked for in its own spelling and, when that differs, in its resolved one |
-| `RUNNER_TEMP` | in a GitHub Actions job, where it is set |
+| `RUNNER_TEMP`, the runner's temp folder | in a GitHub Actions job, where it is set |
+| the runner's work folder, the parent of `RUNNER_WORKSPACE`, which holds every workspace of the runner, its temp folder, its tools and its actions | in a GitHub Actions job, where `RUNNER_WORKSPACE` is set |
+| `RUNNER_TOOL_CACHE`, the runner's tool cache, which may lie outside the work folder | in a GitHub Actions job, where it is set |
 
 A shared temp folder such as `/tmp`, `/var/tmp` or `C:\Windows\Temp` names no one, and a name as short as `/tmp`
 turns up in large files by chance, so it is not looked for.
@@ -305,8 +307,9 @@ headers, Visual Studio and the Windows SDK, and the temporary files of the linke
 `TMP` in `<development tree>/link_temp`. The symbols zip therefore names the build tree, never the account's temp
 folder. The binaries themselves name their `.pdb` by file name alone (`/PDBALTPATH:%_PDB%`, from
 `CONJURE_TRIM_BUILD_PATHS`). Because `conjure_shared.pdb` names the .NET host headers' folder, the release workflow
-installs .NET into the checkout's `build/` rather than the runner's temp folder
-([Continuous Integration](continuous-integration.md)).
+builds in a release folder outside the runner's work folder and installs .NET inside it, so the symbols name that
+folder, Visual Studio and the Windows SDK, and no folder of the runner
+([The package jobs](continuous-integration.md#the-package-jobs)).
 
 Before it zips them, the script reads every `.pdb` for the account and its folders and refuses symbols that name
 them. A temp folder in a finding means that the binaries were linked outside the script, as in a tree built by hand
@@ -353,10 +356,12 @@ describes its jobs.
     - push a tag `v<version>-<label>`, such as `v0.1.0-preview.1`, that names the commit to release; or
     - run the **Release** workflow by hand on that commit with a label (`preview.1` by default). The tag
       `v<version>-<label>` must not exist yet; the draft gets it when it is published.
-3. The package jobs build, package and check both platforms and upload the files of
-   `build/package-<dev preset>/packages/`. A draft-release job then creates a draft pre-release for the tag
-   `v<version>-<label>`, titled `Conjure <version>-<label>`, and uploads every package and checksum. A draft of the
-   same tag that already exists is refused: delete it on the Releases page and run the workflow again.
+3. The package jobs build, package and check both platforms in a release folder outside the runner's work folder and
+   upload the files of its `build/package-<dev preset>/packages/`, kept as artefacts of the run for one day. A
+   draft-release job then creates a draft pre-release for the tag `v<version>-<label>`, titled
+   `Conjure <version>-<label>`, and uploads every package and checksum. A draft of the same tag that already exists
+   is refused: delete it on the Releases page and run the workflow again. A manual run with `draft: false` (the box
+   **Make the draft release** cleared) builds and checks the packages and makes no draft.
 4. A maintainer reads the draft, the symbols zip included, and publishes it. Publishing a draft that a manual run made
    creates its tag; the run that tag starts finds the release published and builds nothing.
 
@@ -368,7 +373,7 @@ describes its jobs.
 
 | CTest entry | Label | What it holds |
 |---|---|---|
-| `build.package_tool` | `tools` | `tools/tests/test_package_editor.py`, on fake packages and trees with no build: the tag and label rules, the package name and checksums, the layout check, the everyday tree's refusal and the undo line printed after a failure, the build-path findings and dependency roots, the machine folders and both scans, how each package file is read, `--local-symbols`, the tar header rewrite, and the reading of the editor's responses |
+| `build.package_tool` | `tools` | `tools/tests/test_package_editor.py`, on fake packages and trees with no build: the tag and label rules, the package name and checksums, the layout check, the everyday tree's refusal and the undo line printed after a failure, the build-path findings and dependency roots, the machine folders and both scans, how each package file is read, `--local-symbols`, the tar header rewrite, the reading of the editor's responses, and that each release job's cleanup step deletes the folder its copy step made |
 | `build.package_managed_rule` | `build` | `cmake/ConjurePackagingChecksProbe.cmake` in script mode: when a missing managed SDK stops the configure and when it only says so |
 | `runtime.distribution_path_options` | `runtime`, `build` | `cmake/ConjureDistributionPathsProbe.cmake` in script mode: the path options of Distribution and of a trimmed tree for every compiler family, the dependency roots included |
 
