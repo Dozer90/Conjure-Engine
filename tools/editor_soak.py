@@ -19,15 +19,14 @@ What it does comes from the layout map (LAYOUT_FILE): hand-measured window point
 (editor.layout.reset), since the editor cannot say where a panel is and no command is added for tests. Each target of
 the map names its area and its kind (a menu and its items, table rows with their context menu, fields, a scene view,
 dock tabs, splitters, keys). A picker seeded with --seed chooses weighted actions on the targets: clicks, menus (an
-item, or Escape), rows and their context menus, typed fields, scrubbed numbers, clicks, orbit drags and wheel turns in
-the scene view, gizmo drags (a row selected, F to frame it, a drag from the view's centre), dock tab and splitter drags
-(the layout is reset after each), and key chords (undo, redo, save, play and stop, the gizmo's keys, Delete, F). Menu
-items that leave the run (Quit, New project, Open project, Recent projects), that reach outside it (Import, Export) or
-that touch the user's clipboard (Copy UUID) are marked "avoid" in the map and never chosen; a row's context menu
-holds only the items every row's menu has in the same place. An item that opens a dialog is closed with Escapes, never
-typed into. Typed text never holds a path, and no chord copies, cuts or pastes (clipboard_chord). --focus keeps the
-targets of the areas it names ("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before
-the editor starts.
+item, or left open), rows and their context menus, typed fields, scrubbed numbers, clicks, orbit drags and wheel turns
+in the scene view, gizmo drags (a row selected, F to frame it, a drag from the view's centre), dock tab and splitter
+drags, and key chords (undo, redo, save, play and stop, the gizmo's keys, Delete, F). Menu items that leave the run
+(Quit, New project, Open project, Recent projects), that reach outside it (Import, Export) or that touch the user's
+clipboard (Copy UUID) are marked "avoid" in the map and never chosen; a row's context menu holds only the items every
+row's menu has in the same place. An item that opens a dialog is closed with Escapes, never typed into. Typed text never
+holds a path, and no chord copies, cuts or pastes (clipboard_chord). --focus keeps the targets of the areas it names
+("menu" names every menu: area, "dock" every dock: area) and refuses an unknown one before the editor starts.
 
 --scenario runs a list of entries first, each built by the driver into one action from names of the map, never from raw
 points (a raw point could land on a menu the driver did not open, or on a panel a drag moved): "click" a target's point
@@ -43,24 +42,27 @@ The optional "tail" runs random actions in its own focus for its minutes. MAP_CH
 changed map's first run, and of a desktop the driver has not run on: it opens every menu and context menu and takes
 their pictures, clicking no item, so the map's points are seen to land where it says before a random run clicks them.
 
-Every action goes to actions.jsonl in --out before it runs, with the launch of the editor it ran in and how it was made:
-the picker's seed, focus and index, or the scenario's entry. --replay builds each again from that and the current map,
-refuses a line that does not say how it was made or whose steps differ from what it builds (the map changed since the
-run, or the line was edited), and runs them, starting the editor again where its run did. So a scenario or a replay runs
-only actions the driver builds itself. After every action, a picker's, a scenario's or a replay's, and between the
-entries of a repeat group, the driver puts the editor back as the map measured it (normalise): it closes what may be
-open (close_menus: the rest point, then Escape twice) and resets the layout (editor.layout.reset closes every panel the
-default layout does not show, such as the Themes panel Edit > Preferences floats, and brings each region's default tab
-to the front again). So no list says which steps open or move what, and each action starts with nothing open and every
-panel where the map measured it. Before every Escape key of a step (a chord ends in none) the driver moves to REST_POINT
-and lets the editor draw a frame, since a hovered submenu row opens again at once and a posted key comes before a move
-the editor has not yet seen.
+Every action goes to actions.jsonl in --out before it runs, with the launch of the editor it ran in, how it was made
+(the picker's seed, focus and index, or the scenario's entry) and the lines' format (ACTIONS_FORMAT). --replay builds
+each again from that and the current map, refuses a line that does not say how it was made, whose steps differ from what
+it builds (the map changed since the run, or the line was edited) or whose format is not this driver's (its steps ran
+otherwise), and runs them, starting the editor again where its run did. So a scenario or a replay runs only actions the
+driver builds itself. After every action, a picker's, a scenario's or a replay's, and between the entries of a repeat
+group, the driver normalises: it closes what may be open (close_menus: the rest point, then Escape twice) and resets the
+layout (editor.layout.reset closes every panel the default layout does not show, such as the Themes panel Edit >
+Preferences floats, and brings each region's default tab to the front again; refused, it is an incident that ends the
+run). So no list says which steps open or move what, and each action starts with nothing open and every dock, open panel
+and front tab where the map measured them. What lies inside a panel is not reset: a tree's expanded rows, a list's
+scroll, a collapsed section and the selection stay as earlier actions left them, so a panel's points name whatever lies
+there by then. Avoided items stay avoided by name, and everything stays inside the editor. Before every Escape key of a
+step (a chord ends in none) the driver moves to REST_POINT and lets the editor draw a frame, since a hovered submenu row
+opens again at once and a posted key comes before a move the editor has not yet seen.
 
 So, by construction, a scenario cannot: click a widget the map does not name and measure (a new widget gets a target,
 and the map check's pictures, first); work a widget from the keyboard (no key of FOCUS_KEYS but the Enter that ends a
-field's text); carry state from one entry to the next (normalise follows each, so no picture shows a hover state or
-half-typed text); keep panels where a drag or a tab left them; scroll a panel; or replay a run made under another map
-(its lines no longer build the same steps).
+field's text); carry an open menu, a hover state or half-typed text from one entry to the next (normalise follows each);
+keep docks, panels or tabs where a drag or a click left them; or replay a run made under another map or another format
+(its lines no longer build the same steps, or say another format).
 
 The guards are docs_window's: the run stops at once, letting go of every button, once anyone else uses the mouse or
 keyboard, moves the pointer, or brings another window to the front or over the editor; a stop that only saw the
@@ -70,15 +72,16 @@ or comes while a button is held, is an incident. The guard sends the editor noth
 waits for its answer. Before each step and each start of the editor the run ends at --minutes (60 by default, none
 when --stop-at alone is given), at --stop-at, when a file named STOP_FILE appears in --out, or on Ctrl+C; the report
 says which, and is written however it ends. Every wait is bounded and guarded: after each action the editor must draw
-ACTION_WAIT_FRAMES frames within WATCHDOG_SECONDS, and with a button held each frame within HELD_WAIT_SECONDS. A hang,
-a held button with no frame, a crash or a failed capture is an incident, which lets go of every button first, keeps
-this editor's last KEPT_ACTIONS actions, the log's tail and a picture (none of an editor that crashed or that Windows
-takes for hung), then starts the editor again on the same project copy, up to INCIDENT_CAP incidents. Every
-METRICS_SECONDS metrics.csv gets the editor's working set, private bytes, handles and GDI and USER objects, and the
-log's new warnings and errors; after each action frames.csv gets profiler.frame_stats' frame times. A picture is taken
-every --picture-minutes (MIN_PICTURE_MINUTES or more) and at each incident, each file numbered so none overwrites
-another. report.md sums it up: the seed, the time, the actions by target, the incidents, memory at the start, end and
-peak with its slope per hour, frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the pictures.
+ACTION_WAIT_FRAMES frames within WATCHDOG_SECONDS, and with a button held each frame within HELD_WAIT_SECONDS. A hang, a
+held button with no frame, a crash or a failed capture is an incident, which lets go of every button first, keeps this
+editor's last KEPT_ACTIONS actions, the log's tail and a picture (none of an editor that crashed or that Windows takes
+for hung), then starts the editor again on the same project copy, up to INCIDENT_CAP incidents. A refused layout reset
+is an incident that ends the run, since the map's points may then name other widgets. Every METRICS_SECONDS metrics.csv
+gets the editor's working set, private bytes, handles and GDI and USER objects, and the log's new warnings and errors;
+after each action frames.csv gets profiler.frame_stats' frame times. A picture is taken every --picture-minutes
+(MIN_PICTURE_MINUTES or more) and at each incident, each file numbered so none overwrites another. report.md sums it up:
+the seed, the time, the actions by target, the incidents, memory at the start, end and peak with its slope per hour,
+frame times per FRAME_WINDOW_MINUTES, handle growth, log counts and the pictures.
 
 Exit code 0 when the run ended at its time or stop with no incident, 1 after an incident or a guard's stop, 2 on usage
 errors.
@@ -143,7 +146,7 @@ TEXTS = ("0", "1", "-1", "0.5", "2.5", "-3.75", "10", "100", "1000", "1e6", "-1e
 WEIGHTS = {"click": 3.0, "menu": 2.0, "rows": 3.0, "field": 2.0, "scrub": 1.5, "view": 3.0, "gizmo": 1.5, "drag": 0.5,
            "splitter": 0.5, "keys": 1.5}
 CONTEXT_CHANCE = 0.35  # how often a rows action opens the row's context menu
-ESCAPE_CHANCE = 0.2  # how often a menu or context menu is closed with Escape instead of an item
+ESCAPE_CHANCE = 0.2  # how often a menu or context menu is left open, for normalise to close, instead of an item
 # What an action's steps do (actions.jsonl's "do") and the keys each takes besides "do".
 STEP_KEYS = {"click": {"at", "button"}, "move": {"at", "button"}, "drag": {"from", "to", "button"}, "text": {"text"},
              "key": {"key"}, "chord": {"keys"}, "wheel": {"at", "notches"}, "request": {"cmd", "args"},
@@ -155,6 +158,15 @@ PATH_CHARACTERS = ("/", "\\", ":")  # typed text holds none of them, nor "..", s
 MAX_WAIT_FRAMES = 600  # 10 s of frames: a longer wait is no step of a soak
 MAX_NOTCHES = 10
 MAX_REPEAT = 1000
+# Repeat groups inside one another, and how deep an entry's values may nest: a group is two levels (its object and its
+# steps), the deepest other entry four (a drag's end, {"target", "offset": [dx, dy]}, in its list in the entry).
+# Measured without recursion before anything recurses on an entry, so a deeper one is refused, never a RecursionError.
+MAX_REPEAT_DEPTH = 10
+MAX_ENTRY_DEPTH = 2 * MAX_REPEAT_DEPTH + 4
+# actions.jsonl's format: it changes whenever the driver would run a line's steps otherwise, so that a replay never
+# runs a line the way its run did not. 2: normalise after every action and between a group's entries, and a drawn frame
+# at the rest point before every Escape key (1, without "format": close_menus alone, Escape without the frame).
+ACTIONS_FORMAT = 2
 MAX_ACTION_STEPS = 10000
 # How far a view's rectangle keeps from a menu's title and from a point of a target that opens a popup, since a click
 # lands anywhere in it (the map's check): half the widest title's box across (Window's, x 254 to 320) and half the
@@ -168,11 +180,13 @@ UsageError = shots.UsageError  # one kind of usage error, the run root's check i
 
 class Incident(Exception):
     """The editor hung, quit, or could not be followed: 'kind' is hang, hold (no frame while a button was held),
-    crash, capture or dialog."""
+    crash, capture, dialog or reset (the editor refused editor.layout.reset). One that 'ends' ends the run: after a
+    refused reset the map's points may name other widgets than it measured."""
 
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, ends: bool = False):
         super().__init__(message)
         self.kind = kind
+        self.ends = ends
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -323,11 +337,12 @@ def close_menus() -> list[dict]:
 
 
 def normalise() -> list[dict]:
-    """What follows every action (Soak.act) and every entry of a repeat group, so that the next finds the editor as
-    the map measured it: nothing open (close_menus) and the default layout. editor.layout.reset puts every panel back
-    in its place, closes every panel the default layout does not show (a floating Themes panel, the Profiler) and
-    brings each region's default tab to the front, over the frames ACTION_WAIT_FRAMES gives it. No list of the steps
-    that open or move something is needed: whatever a step did to the panels, the reset undoes."""
+    """What follows every action (Soak.act) and every entry of a repeat group, so that the next finds nothing open
+    (close_menus) and the default layout. editor.layout.reset puts every dock back, closes every panel the default
+    layout does not show (a floating Themes panel, the Profiler) and brings each region's default tab to the front, over
+    the frames ACTION_WAIT_FRAMES gives it. No list of the steps that open or move something is needed: whatever a step
+    did to the docks, panels and tabs, the reset undoes. What a panel holds (expanded rows, scroll, a collapsed section,
+    the selection) it does not."""
     return [*close_menus(), {"do": "request", "cmd": "editor.layout.reset", "args": {}}]
 
 
@@ -387,10 +402,10 @@ def rows_steps(rng: random.Random, target: dict) -> list[dict]:
         return [click(point)]
     steps = [click(point, "right"), wait(STEP_WAIT_FRAMES)]
     if rng.random() < ESCAPE_CHANCE:
-        return steps + [key("escape")]
+        return steps  # left open: the action's normalise closes it
     item = rng.choice(items)
     steps.append(click([point[0] + item["offset"][0], point[1] + item["offset"][1]]))
-    return steps + then_steps(item.get("then")) + [key("escape")]  # the menu stays open if the item was disabled
+    return steps + then_steps(item.get("then"))  # a disabled item leaves the menu open, for normalise to close
 
 
 def field_steps(rng: random.Random, target: dict) -> list[dict]:
@@ -408,9 +423,9 @@ def view_steps(rng: random.Random, target: dict) -> list[dict]:
     roll = rng.random()
     if roll < 0.4:
         return [click(point)]
-    if roll < 0.75:  # an orbit: the right button looks around; its release may open a context menu there
+    if roll < 0.75:  # an orbit: the right button looks around; a context menu its release opens, normalise closes
         to = in_rect(rect, [point[0] + rng.randint(-300, 300), point[1] + rng.randint(-200, 200)])
-        return [{"do": "drag", "from": point, "to": to, "button": "right"}, *escape_unknown()]
+        return [{"do": "drag", "from": point, "to": to, "button": "right"}]
     return [{"do": "wheel", "at": point, "notches": rng.choice((-3, -2, -1, 1, 2, 3))}]
 
 
@@ -584,9 +599,9 @@ def click_entry(entry: dict, targets: dict, where: str, problems: list[str]) -> 
     if button != "left":
         problems.append(f"{where}: an item is clicked with the left button")
         return []
-    if found["row"] is not None:  # a row's context item: the menu stays open if the item was disabled
+    if found["row"] is not None:  # a row's context item: a disabled one leaves the menu open, for normalise to close
         return [click(found["row"], "right"), wait(STEP_WAIT_FRAMES), click(found["point"]), *after, *shot,
-                *then_steps(item.get("then")), key("escape")]
+                *then_steps(item.get("then"))]
     steps = [click(target["at"]), wait(STEP_WAIT_FRAMES)]
     if "sub" in item:
         steps += [{"do": "move", "at": list(item["at"])}, wait(STEP_WAIT_FRAMES)]
@@ -679,8 +694,8 @@ def other_entry(kind: str, entry: dict, targets: dict, where: str, problems: lis
 def entry_steps(entry, targets: dict, where: str, problems: list[str]) -> list[dict]:
     """One scenario entry as the steps the driver builds for it, each value checked as an action's step is
     (step_problem). A repeat group inside another is its entries over and over with normalise and ACTION_WAIT_FRAMES
-    between every two, so each finds the editor as the map measured it and no two clicks make a double click; the
-    action's own normalise follows its last (Soak.act)."""
+    between every two, so each finds nothing open and the default layout, and no two clicks make a double click; the
+    action's own normalise follows its last (Soak.act). The loaders measured how deep it nests first (nesting)."""
     kinds = [kind for kind in SCENARIO_KINDS if kind in entry] if isinstance(entry, dict) else []
     if not kinds:
         problems.append(f"{where}: an entry is an object, one of {', '.join(SCENARIO_KINDS)}")
@@ -809,7 +824,15 @@ def load_scenario(path: pathlib.Path, targets: list[dict]) -> tuple[list[dict], 
     actions = []
     for index, entry in enumerate(data.get("steps", []), start=1):
         where = f"{path.name} step {index}"
+        deep = nesting_problem(entry, where)  # before expand and entry_steps, which recurse
+        if deep:
+            problems.append(deep)
+            continue
         entry = shots.expand(entry, variables, where, problems)
+        deep = nesting_problem(entry, where)  # a variable may put a value of any depth in
+        if deep:
+            problems.append(deep)
+            continue
         count = entry.get("repeat") if isinstance(entry, dict) else None
         if isinstance(entry, dict) and next((kind for kind in SCENARIO_KINDS if kind in entry), None) == "repeat" \
                 and not isinstance(count, bool) and isinstance(count, int) and 1 <= count <= MAX_REPEAT:
@@ -842,6 +865,34 @@ def load_scenario(path: pathlib.Path, targets: list[dict]) -> tuple[list[dict], 
     return actions, tail
 
 
+def nesting(value) -> tuple[int, int]:
+    """How deep 'value' nests (a list or an object a level) and how deep repeat groups lie inside one another in it,
+    found without recursion: an entry nested past Python's recursion limit is measured, never a RecursionError."""
+    deepest, groups, stack = 0, 0, [(value, 1, 0)]
+    while stack:
+        item, depth, inside = stack.pop()
+        if isinstance(item, dict):
+            inside += "repeat" in item
+            groups = max(groups, inside)
+            children = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        deepest = max(deepest, depth)
+        stack.extend((child, depth + 1, inside) for child in children)
+    return deepest, groups
+
+
+def nesting_problem(entry, where: str) -> str:
+    """What is wrong with how deep a scenario's entry nests, before anything recurses on it; empty when nothing is."""
+    depth, groups = nesting(entry)
+    if groups > MAX_REPEAT_DEPTH or depth > MAX_ENTRY_DEPTH:
+        return (f"{where}: an entry nests at most {MAX_REPEAT_DEPTH} repeat groups and {MAX_ENTRY_DEPTH} levels of "
+                f"values (this one {groups} and {depth})")
+    return ""
+
+
 def rebuilt(made, targets: list[dict], pickers: dict, where: str, problems: list[str]) -> dict | None:
     """The action a record's "made" says the driver built: a scenario's entry built again, or a picker's action
     reached again from its seed and focus. None, with the problem, when it says nothing the driver builds."""
@@ -850,6 +901,10 @@ def rebuilt(made, targets: list[dict], pickers: dict, where: str, problems: list
                         "builds again from the map, never steps as a file gives them")
         return None
     if made["by"] == "scenario":
+        deep = nesting_problem(made.get("entry"), where)
+        if deep:
+            problems.append(deep)
+            return None
         known = len(problems)
         steps = entry_steps(made.get("entry"), {target["name"]: target for target in targets}, where, problems)
         if len(problems) > known:
@@ -889,6 +944,10 @@ def load_replay(path: pathlib.Path, targets: list[dict]) -> list[dict]:
         if not isinstance(record, dict) or not isinstance(record.get("steps"), list) \
                 or not isinstance(record.get("launch", 1), int) or isinstance(record.get("launch"), bool):
             problems.append(f"{where}: a line is an action of actions.jsonl, an object with a list of steps")
+            continue
+        if record.get("format", 1) != ACTIONS_FORMAT:
+            problems.append(f"{where}: its format is {record.get('format', 1)!r}, not {ACTIONS_FORMAT}: the driver "
+                            "that wrote it ran its steps otherwise (what follows each action, or before each Escape)")
             continue
         action = rebuilt(record.get("made"), targets, pickers, where, problems)
         if action is None:
@@ -1053,7 +1112,7 @@ class Soak:
         self.pointer = self.capture.pointer(self.window)
         self.pointer.park()
         self.session.wait_frames(shots.SETTLE_FRAMES, WATCHDOG_SECONDS, self.check)
-        self.request("editor.layout.reset", {})
+        self.reset()
         self.session.wait_frames(SETTLE_WAIT_FRAMES, WATCHDOG_SECONDS, self.check)
 
     def shut(self) -> None:
@@ -1077,6 +1136,13 @@ class Soak:
         if not answer["ok"]:
             self.notes.append(f"{self.stamp()} {command} failed: {shots.failure(answer)}")
         return answer
+
+    def reset(self) -> None:
+        """editor.layout.reset, which puts back what the map's points name: refused, an incident that ends the run."""
+        answer = self.request("editor.layout.reset", {})
+        if not answer["ok"]:
+            raise Incident("reset", f"the editor refused editor.layout.reset ({shots.failure(answer)}), so the map's "
+                                    "points may name other widgets than it measured", ends=True)
 
     def stamp(self) -> str:
         return str(datetime.timedelta(seconds=int(self.elapsed())))
@@ -1144,6 +1210,8 @@ class Soak:
             self.pointer.move(*step["at"])
             self.session.wait_frames(1, WATCHDOG_SECONDS, self.check)
             self.pointer.wheel(step["notches"])
+        elif do == "request" and step["cmd"] == "editor.layout.reset":
+            self.reset()
         elif do == "request":
             self.request(step["cmd"], step.get("args", {}))
         elif do == "picture":
@@ -1187,7 +1255,8 @@ class Soak:
     def act(self, action: dict) -> None:
         self.count += 1
         self.acted_launch = self.launches
-        record = {"n": self.count, "at": round(self.elapsed(), 3), "launch": self.launches, **action}
+        record = {"n": self.count, "at": round(self.elapsed(), 3), "launch": self.launches, "format": ACTIONS_FORMAT,
+                  **action}
         self.actions_file.write(json.dumps(record) + "\n")
         self.actions_file.flush()
         self.kept.append(record)
@@ -1200,7 +1269,7 @@ class Soak:
                 return
             self.settle()
             self.step(step)
-        for step in normalise():  # whatever an action opened or moved, the next finds the editor as the map measured it
+        for step in normalise():  # what an action opened, or did to the docks, panels and tabs, the next finds undone
             self.settle()
             self.step(step)
         # The watchdog: the editor must go on drawing (and the reset settles).
@@ -1392,8 +1461,11 @@ class Soak:
                     return
 
     def cap(self, error: Incident) -> bool:
-        """Records the incident; whether the run ends, at INCIDENT_CAP."""
+        """Records the incident; whether the run ends, at INCIDENT_CAP or with one that ends it."""
         self.incident(error)
+        if error.ends:
+            self.ended = f"an incident ended it: {error}"
+            return True
         if len(self.incidents) >= INCIDENT_CAP:
             self.ended = f"too many incidents ({INCIDENT_CAP})"
             return True

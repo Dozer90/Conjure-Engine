@@ -46,7 +46,10 @@ FAKE_EDITOR = textwrap.dedent("""\
     # stand-in exiting: a run whose waits are bounded found it and ended this editor long before, and a wait the
     # driver failed to bound (or to guard) then ends there, so its case fails instead of the suite hanging. Longer
     # than every case's own bound (30 s at most), so that no case passes by the stand-in's exit.
+    # FAKE_SOAK_REFUSE_RESET: its n-th editor.layout.reset is refused, as an editor without a layout would.
     HANG_SECONDS = 45
+    refuse_reset = int(os.environ.get("FAKE_SOAK_REFUSE_RESET", "0"))
+    resets = 0
     quit_at = int(os.environ.get("FAKE_SOAK_QUIT_AT", "0"))
     hang_at = int(os.environ.get("FAKE_SOAK_HANG_AT", "0"))
     once = os.environ.get("FAKE_SOAK_ONCE")
@@ -77,6 +80,12 @@ FAKE_EDITOR = textwrap.dedent("""\
             hanging = True
         if hanging:
             continue
+        if request["cmd"] == "editor.layout.reset":
+            resets += 1
+            if resets == refuse_reset:
+                error = {"code": "NOT_AVAILABLE", "message": "no layout to reset"}
+                print(json.dumps({"id": request["id"], "ok": False, "error": error}), flush=True)
+                continue
         result = {"cpuMs": 4.0 + count % 3} if request["cmd"] == "profiler.frame_stats" else {}
         print(json.dumps({"event": "command.executed", "seq": count, "frame": 1, "data": {}}), flush=True)
         print(json.dumps({"id": request["id"], "ok": True, "result": result}), flush=True)
@@ -347,8 +356,10 @@ class SoakCase(unittest.TestCase):
             return soak.main(self.arguments(*extra), self.capture, clock or FakeClock())
 
     def replay(self, actions: list[dict]) -> pathlib.Path:
+        """An actions.jsonl of 'actions', each line in this driver's format as a run writes it (unless it says one)."""
         path = pathlib.Path(self.folder.name) / "actions.jsonl"
-        path.write_text("".join(json.dumps(action) + "\n" for action in actions), encoding="utf-8")
+        path.write_text("".join(json.dumps({"format": soak.ACTIONS_FORMAT, **action}) + "\n" for action in actions),
+                        encoding="utf-8")
         return path
 
     def recorded(self) -> list[dict]:
@@ -549,8 +560,8 @@ class PickerTests(unittest.TestCase):
             actions = self.actions(seed, 3000, focus)
             self.assertEqual([action["made"] for action in actions[:2]],
                              [{"by": "picker", "focus": list(focus), "seed": seed, "index": index} for index in (0, 1)])
-            path.write_text("".join(json.dumps({"n": index + 1, "launch": 1, **action}) + "\n"
-                                    for index, action in enumerate(actions)), encoding="utf-8")
+            path.write_text("".join(json.dumps({"n": index + 1, "launch": 1, "format": soak.ACTIONS_FORMAT, **action})
+                                    + "\n" for index, action in enumerate(actions)), encoding="utf-8")
             self.assertEqual([{**action, "launch": 1} for action in json.loads(json.dumps(actions))],
                              soak.load_replay(path, self.targets))
 
@@ -592,21 +603,30 @@ class PickerTests(unittest.TestCase):
         self.assertFalse([entry for target in self.targets for entry in target.get("items", [])
                           + target.get("context", []) if entry.get("then") not in (None, "escape")])
 
-    def test_a_row_s_context_item_and_an_orbit_end_with_escape(self) -> None:
-        # A context item leaves its menu open when disabled, and a right button's release may open one where it ends.
+    def test_a_row_s_context_item_and_an_orbit_leave_closing_to_normalise(self) -> None:
+        # A context item leaves its menu open when disabled, and a right button's release may open one where it ends:
+        # the run's normalise closes either, so neither action repeats its Escapes. An item that opens a dialog keeps
+        # its own (then_steps).
         by_name = {target["name"]: target for target in self.targets}
-        items = orbits = 0
+        items = orbits = opened = 0
         for action in self.actions(10, 4000):
             steps = action["steps"]
-            kind = by_name[action["target"]]["kind"]
-            right = [step for step in steps if step.get("button") == "right"]
-            if kind == "rows" and len([step for step in steps if step["do"] == "click"]) > 1:
-                self.assertEqual(steps[-1], soak.key("escape"))
+            target = by_name[action["target"]]
+            clicks = [step["at"] for step in steps if step["do"] == "click"]
+            if target["kind"] == "rows" and len(clicks) > 1:
+                item = next(item for item in target["context"]
+                            if [clicks[0][0] + item["offset"][0], clicks[0][1] + item["offset"][1]] == clicks[1])
+                self.assertEqual(steps, [soak.click(clicks[0], "right"), soak.wait(soak.STEP_WAIT_FRAMES),
+                                         soak.click(clicks[1]), *soak.then_steps(item.get("then"))])
                 items += 1
-            if kind == "view" and right:
-                self.assertEqual(steps[-1], soak.key("escape"))
+            elif target["kind"] == "rows" and steps[0].get("button") == "right":
+                self.assertEqual(steps, [soak.click(clicks[0], "right"), soak.wait(soak.STEP_WAIT_FRAMES)])
+                opened += 1
+            if target["kind"] == "view" and any(step.get("button") == "right" for step in steps):
+                self.assertEqual([step["do"] for step in steps], ["drag"])
                 orbits += 1
         self.assertGreater(items, 20)
+        self.assertGreater(opened, 5)
         self.assertGreater(orbits, 20)
 
     def test_typed_text_never_holds_a_path(self) -> None:
@@ -690,7 +710,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(steps[3], [soak.click([69, 13]), soak.wait(4), {"do": "move", "at": [100, 147]},
                                     soak.wait(4), soak.click([270, 170]), soak.wait(5)])
         self.assertEqual(steps[4], [soak.click([100, 215], "right"), soak.wait(4), soak.click([147, 273]),
-                                    soak.wait(5), *soak.escape_unknown(), soak.key("escape")])
+                                    soak.wait(5), *soak.escape_unknown()])  # Rename's name field
         self.assertEqual(steps[5], [soak.click([287, 13]), soak.wait(4), soak.click([300, 85]), soak.wait(5)])
         self.assertEqual(steps[6], [soak.click([69, 13]), soak.wait(4), {"do": "move", "at": [100, 147]},
                                     soak.wait(4), soak.wait(5), {"do": "picture", "name": "preferences"}])
@@ -856,17 +876,46 @@ class ScenarioTests(unittest.TestCase):
             for entry in ({"key": name}, {"chord": ["shift", name]}, {"chord": ["ctrl", name], "at": "keys"}):
                 with self.subTest(entry=entry), self.assertRaisesRegex(soak.UsageError, re.escape(focus)):
                     self.load({"steps": [entry]})
-        for chord in (["shift", "escape"], ["ctrl", "shift", "escape"]):
-            with self.subTest(chord=chord), self.assertRaisesRegex(soak.UsageError, "escape"):
-                self.load({"steps": [{"chord": chord, "at": "keys"}]})
-        with self.assertRaisesRegex(soak.UsageError, "shift\\+escape ends in escape"):
-            self.load({"steps": [{"chord": ["shift", "escape"]}]})
+        for chord, reason in ((["shift", "escape"], "shift+escape ends in escape, which presses"),
+                              (["ctrl", "shift", "escape"], "ctrl+shift+escape is a chord Windows takes itself")):
+            for entry in ({"chord": chord}, {"chord": chord, "at": "keys"}):
+                with self.subTest(entry=entry), self.assertRaisesRegex(soak.UsageError, re.escape(reason)):
+                    self.load({"steps": [entry]})
         for at in ("inspector:fields", "inspector:fields#1", "hierarchy:rows#29", "assets:rows", "scene-view:tabs#2",
                    "keys", "toolbar:play"):
             with self.subTest(at=at), self.assertRaisesRegex(soak.UsageError, "a wheel turn goes only over a view"):
                 self.load({"steps": [{"wheel": -10, "at": at}]})
         self.assertEqual(self.load({"steps": [{"wheel": -10, "at": "scene-view:view"}]})[0][0]["steps"],
                          [{"do": "wheel", "at": [920, 505], "notches": -10}, soak.wait(5)])
+
+    def test_an_entry_nested_too_deep_is_refused_not_a_crash(self) -> None:
+        # About 500 repeat groups load as JSON but would end the driver with a RecursionError in what recurses on an
+        # entry (expand, entry_steps): the depth is measured first, without recursion. Literal bounds, so that a
+        # larger constant fails: 10 groups, and 24 levels, the deepest entry (a drag to an offset point) in 10 groups.
+        def nested(count: int, inner: str = '{"waitFrames": 1}') -> str:
+            return '{"repeat": 1, "steps": [' * count + inner + "]}" * count
+        reason = "an entry nests at most 10 repeat groups and 24 levels of values"
+        for count in (11, 500):
+            with self.subTest(count=count):
+                self.path.write_text('{"steps": [' + nested(count) + "]}", encoding="utf-8")
+                with self.assertRaisesRegex(soak.UsageError, re.escape(reason)):
+                    soak.load_scenario(self.path, self.targets)
+                self.path.write_text('{"format": %d, "made": {"by": "scenario", "entry": %s}, "steps": []}\n'
+                                     % (soak.ACTIONS_FORMAT, nested(count)), encoding="utf-8")
+                with self.assertRaisesRegex(soak.UsageError, re.escape(reason)):
+                    soak.load_replay(self.path, self.targets)
+        drag = '{"drag": ["inspector:scrub#2", {"target": "inspector:scrub#2", "offset": [40, 0]}]}'
+        self.path.write_text('{"steps": [' + nested(10, drag) + "]}", encoding="utf-8")
+        self.assertEqual(len(soak.load_scenario(self.path, self.targets)[0]), 1)
+        # Values nested past 24 levels (an entry and 24 lists is 25), in the entry or put there by a variable.
+        for levels in (24, 500):
+            deep = "[" * levels + "]" * levels
+            for text in ('{"steps": [{"click": ' + deep + "}]}",
+                         '{"vars": {"deep": ' + deep + '}, "steps": [{"click": "${deep}"}]}'):
+                with self.subTest(levels=levels, text=text[:40]):
+                    self.path.write_text(text, encoding="utf-8")
+                    with self.assertRaisesRegex(soak.UsageError, re.escape(f"{reason} (this one 0 and {levels + 1})")):
+                        soak.load_scenario(self.path, self.targets)
 
     def test_a_tail_s_focus_is_a_list_of_areas(self) -> None:
         for focus in (None, 0, False, "hierarchy", [1], ["hierarchy", None], {"a": 1}):
@@ -974,6 +1023,23 @@ class OptionTests(SoakCase):
                  "a picker's focus nowhere": ({**picked, "made": {**picked["made"], "focus": ["nowhere"]}},
                                               "--focus nowhere: no such area")}
         self.assertEqual(picked["steps"][0], soak.click([100, 259]))  # what "a point moved" moves
+        # Lines an older driver wrote ran their steps otherwise (close_menus alone after each action, no frame before
+        # an Escape): format 1, which a line without "format" is.
+        old = dict(click)
+        for name, line, reason in (("format 1", {**old, "format": 1}, "its format is 1, not 2"),
+                                   ("format '2'", {**old, "format": "2"}, "its format is '2', not 2")):
+            with self.subTest(name):
+                self.assertIn(reason, self.refused("--replay", str(self.replay([line]))))
+        unmarked = pathlib.Path(self.folder.name) / "unmarked.jsonl"
+        unmarked.write_text(json.dumps(old) + "\n", encoding="utf-8")
+        self.assertIn("its format is 1, not 2", self.refused("--replay", str(unmarked)))
+        # Two steps of one picker line swapped: the same steps, in another order.
+        picker = soak.Picker(map_targets(), 7)
+        mixed = next(action for action in (picker.next() for _ in range(200))
+                     if len(action["steps"]) > 2 and action["steps"][0] != action["steps"][2])
+        swapped = {**mixed, "steps": [mixed["steps"][2], mixed["steps"][1], mixed["steps"][0], *mixed["steps"][3:]]}
+        lines = [*(soak.Picker(map_targets(), 7).next() for _ in range(mixed["made"]["index"])), swapped]
+        self.assertIn("its steps are not those the driver builds", self.refused("--replay", str(self.replay(lines))))
         for name, (line, reason) in cases.items():
             with self.subTest(name):
                 self.assertIn(reason, self.refused("--replay", str(self.replay([line]))))
@@ -1022,6 +1088,8 @@ class RunTests(SoakCase):
         logged = [json.loads(line) for line in (self.out / "actions.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([{key: entry[key] for key in ("target", "area", "made", "steps")} for entry in logged],
                          actions)
+        self.assertEqual([entry["format"] for entry in logged], [soak.ACTIONS_FORMAT] * len(actions))
+        self.assertEqual(len(soak.load_replay(self.out / "actions.jsonl", map_targets())), len(actions))
         self.assertEqual({entry["launch"] for entry in logged}, {1})
         report = self.report()
         self.assertIn("seed: 7", report)
@@ -1045,6 +1113,24 @@ class RunTests(SoakCase):
         commands = [entry for entry in self.recorded() if "cmd" in entry]
         self.assertIn({"cmd": "editor.layout.reset", "args": {}}, commands[:3])
         self.assertEqual(commands[-1], {"cmd": "editor.quit", "args": {"discard": True}})
+
+    def test_a_refused_reset_is_an_incident_that_ends_the_run(self) -> None:
+        # At the launch (the 1st reset) and after the first action (the 2nd, its normalise): either way the map's points
+        # may name other widgets, so the run ends there, its editor started once and no later action run.
+        for refused, acted in ((1, 0), (2, 1)):
+            with self.subTest(refused=refused):
+                self.setUp()
+                capture = FakeCapture()
+                code = self.run_soak("--replay", str(self.replay([click_action(), wait_action(), wait_action()])),
+                                     capture=capture, FAKE_SOAK_REFUSE_RESET=str(refused))
+                self.assertEqual(code, 1)
+                report = self.report()
+                self.assertIn("an incident ended it: the editor refused editor.layout.reset (NOT_AVAILABLE: no layout "
+                              "to reset)", report)
+                self.assertIn("-reset", report)
+                self.assertEqual(capture.attached, 1)
+                lines = (self.out / "actions.jsonl").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines), acted)
 
     def test_a_random_run_ends_at_its_time(self) -> None:
         code = self.run_soak("--minutes", "1", "--focus", "keys,toolbar")

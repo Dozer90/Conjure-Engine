@@ -2,7 +2,7 @@
   "about": [
     "The first run of a new or changed layout map (tools/editor_soak_layout.json), and of a desktop the driver has",
     "not run on: opens every menu, the Preferences submenu and both row context menus the map names and takes a",
-    "picture of each, clicking no item (each entry closes what it opened), then frames the first row in the scene",
+    "picture of each, clicking no item (the driver closes what each opened), then frames the first row in the scene",
     "view as a gizmo drag would. Its pictures show whether the map's points land where the map says before a random",
     "run clicks them."
   ],
