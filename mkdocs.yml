@@ -1641,7 +1641,15 @@ nav:
                   - handbook/engine/ui/instance.md
                   - "instance_desc": handbook/engine/ui/instance/instance-desc.md
                   - "ui_instance": handbook/engine/ui/instance/ui-instance.md
+              - "layout_axis.h":
+                  - handbook/engine/ui/layout-axis.md
+                  - "axis_rule": handbook/engine/ui/layout-axis/axis-rule.md
+                  - "axis_span": handbook/engine/ui/layout-axis/axis-span.md
               - "log_category.h": handbook/engine/ui/log-category.md
+              - "providers.h":
+                  - handbook/engine/ui/providers.md
+                  - "image_metrics": handbook/engine/ui/providers/image-metrics.md
+                  - "image_metrics_provider": handbook/engine/ui/providers/image-metrics-provider.md
               - "register.h":
                   - handbook/engine/ui/register.md
                   - "registry_asset": handbook/engine/ui/register/registry-asset.md

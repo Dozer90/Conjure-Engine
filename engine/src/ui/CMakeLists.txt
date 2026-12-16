@@ -2,11 +2,12 @@
 # Depends on conjure::core, conjure::assets, conjure::platform and conjure::text, and never on the ECS, the scene,
 # scripting, physics, the renderer or audio: conjure_forbid_dependency (cmake/ConjureDependencyRules.cmake) fails the
 # configure if any of them reaches its link interface. The module holds handles, values, the presentation store,
-# instances, contexts, the registry document, UI documents with their importers and the draw data. The document
-# readers use yyjson directly (privately), because core::json keeps no positions and every diagnostic names the line
-# of its member. model/ holds the document model, reader and compiler: it includes only core, yyjson and core-only UI
-# headers (tests/ui/test_model_includes.cpp) and links outside the folder only to core, yyjson and handles.cpp's
-# ui_error_name, so it can become a library of its own that takes handles.cpp along.
+# instances, contexts, the registry document, UI documents with their importers, the elements with their layout, paint
+# and pointer routing, and the draw data. The document readers use yyjson directly (privately), because core::json keeps
+# no positions and every diagnostic names the line of its member. model/ holds the document model, reader and compiler:
+# it includes only core, yyjson and core-only UI headers (tests/ui/test_model_includes.cpp) and links outside the folder
+# only to core, yyjson and handles.cpp's ui_error_name, so it can become a library of its own that takes handles.cpp
+# along.
 
 conjure_add_module(ui
     PUBLIC_HEADERS
@@ -15,7 +16,9 @@ conjure_add_module(ui
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/draw_data.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/handles.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/instance.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/layout_axis.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/log_category.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/providers.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/register.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/store.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/ui/ui_document.h
@@ -26,15 +29,28 @@ conjure_add_module(ui
         draw_data.cpp
         handles.cpp
         importer.cpp
+        input_router.cpp
+        input_router.h
         instance.cpp
+        layout.cpp
+        layout.h
         loader.cpp
         log_category.cpp
+        paint.cpp
+        paint.h
+        providers.cpp
         register.cpp
         registry.cpp
         store.cpp
         ui_assets.h
         ui_document.cpp
         value.cpp
+        elements/button.cpp
+        elements/element_tree.cpp
+        elements/elements.h
+        elements/image.cpp
+        elements/label.cpp
+        elements/panel.cpp
         model/binding_compiler.cpp
         model/binding_compiler.h
         model/contract.cpp

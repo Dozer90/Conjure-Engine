@@ -19,7 +19,9 @@ its link interface, directly or through another library (acceptance 1's probe, 9
 | `draw_data.h` | `draw_data`, `draw_command`, `draw_vertex`, `draw_vertex_params`, `draw_material`, `glyph_page_ref`, `text_effect`, `pack_display_colour` |
 | `handles.h` | `instance_handle`, `element_handle`, `subscription_handle`, `renderer_target_ref`, `context_id`, `ui_error` |
 | `instance.h` | `ui_instance`, `instance_desc` |
+| `layout_axis.h` | `arrange_axis`, `axis_rule`, `axis_span`, `axis_mode`, `axis_size` |
 | `log_category.h` | `LOG_UI` |
+| `providers.h` | `image_metrics_provider`, `image_metrics`, `image_colour_space` |
 | `register.h` | `register_asset_types`, `registry_asset`, `registry_instance`, the type and importer ids |
 | `store.h` | `presentation_store`, `member_layout`, `member_flags`, `published_change`, `write_conflict`, `change_sink` |
 | `ui_document.h` | `ui_document`, `text_node`, `text_family_source`, `parse_ui_contract`, `read_text_nodes` |
@@ -28,8 +30,15 @@ its link interface, directly or through another library (acceptance 1's probe, 9
 
 Private files: `context.cpp`, `draw_data.cpp`, `handles.cpp` (the `ui` error category's names), `importer.cpp` and
 `loader.cpp` (the `.ui.json` and `.uiregistry.json` importers and loaders, declared in `ui_assets.h`), `instance.cpp`,
-`log_category.cpp`, `register.cpp`, `registry.cpp` (the registry document), `store.cpp`, `ui_document.cpp`,
-`value.cpp`.
+`log_category.cpp`, `providers.cpp`, `register.cpp`, `registry.cpp` (the registry document), `store.cpp`,
+`ui_document.cpp`, `value.cpp`.
+
+`elements/` holds an instance's elements: `element_tree` (one element per program node, the writes routes and
+bindings apply, the handle of each element and what needs layout or paint) and one file per element type (`panel`,
+`image`, `label`, `button`) with its measure and paint. `layout.cpp` is step 4.7 (`arrange_axis` per axis, FIT content
+measured only when it, the scale or a label's family changed), `paint.cpp` is step 4.8 (every label's glyphs looked
+up, rasterised once, then the draw list and the hit list built in tree order), and `input_router.cpp` is step 1's
+pointer routing against that hit list (a press arms a button, the release over it clicks).
 
 `model/` is the document model: `json_reader` (strict JSON on yyjson, in situ, so every diagnostic names its file,
 JSON pointer and line), `document` (the `.ui.json` reader), `binding_compiler` (bindings, converters and the reverse

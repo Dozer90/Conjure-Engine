@@ -10,24 +10,35 @@ conjure_add_test_module(ui
         test_contract.cpp
         test_draw_data.cpp
         test_handles.cpp
+        test_input_router.cpp
         test_instance.cpp
+        test_layout.cpp
+        test_layout_axis.cpp
         test_log_category.cpp
         test_model_includes.cpp
+        test_paint.cpp
+        test_providers.cpp
         test_register.cpp
         test_store.cpp
         test_ui_document.cpp
         test_ui_registry.cpp
         test_value.cpp
+        ui_paint_support.h
         ui_test_support.h
         model/test_binding_compiler.cpp
         model/test_importer.cpp
     DEPS
         conjure::thirdparty::yyjson
+        conjure::text_test_fakes
 )
 
-# The model tests reach the document model's private headers ("ui/model/document.h"); the fixtures are read from the
-# source tree, and the include rule's test reads the model's sources.
-target_include_directories(conjure_ui_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+# The model, layout and paint tests reach the module's private headers ("ui/model/document.h", "ui/paint.h"), and the
+# paint tests import fonts through the text tests' fixture with the fake glyph rasteriser; the fixtures are read from
+# the source tree, and the include rule's test reads the model's sources.
+target_include_directories(conjure_ui_tests PRIVATE
+    "${PROJECT_SOURCE_DIR}/engine/src"
+    "${PROJECT_SOURCE_DIR}/tests/text"
+)
 target_compile_definitions(conjure_ui_tests PRIVATE
     CONJURE_UI_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
     CONJURE_UI_MODEL_DIR="${PROJECT_SOURCE_DIR}/engine/src/ui/model"
