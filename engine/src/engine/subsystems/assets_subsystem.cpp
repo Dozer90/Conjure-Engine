@@ -10,6 +10,7 @@
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/text/register.h"
 
 #include <format>
 #include <utility>
@@ -68,6 +69,7 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
     desc.jobs = &mServices->jobs;
     mServices->assetManager = std::make_unique<assets::asset_manager>(std::move(desc));
     CONJURE_TRY(assets::register_binary_asset_type(mServices->assetManager->types(), &mServices->importers));
+    CONJURE_TRY(text::register_asset_types(mServices->assetManager->types(), mServices->importers));
 
     if (mServices->cooked) {
         // Exported project: the pack is the only source; no database, no importers at work.
@@ -112,6 +114,16 @@ core::result<void> assets_subsystem::startup(engine_context &context) {
         const core::result<void> mounted = mServices->assetDatabase->add_mount("assets", mAssetsMountRoot);
         if (!mounted.has_value()) {
             return database_error("mounting the assets root", mounted.get_error());
+        }
+        // The engine's content: <bin>/engine, an empty tree when the folder is absent. Only a project can name it (its
+        // project.json and documents), and an application with none keeps its cache in memory, so it would import
+        // the engine's content again at every start for nothing; engine:// stays a file-system mount there.
+        if (mServices->engineFileSystem != nullptr && context.project != nullptr) {
+            const core::result<void> engineMounted =
+              mServices->assetDatabase->add_mount("engine", "", *mServices->engineFileSystem, true);
+            if (!engineMounted.has_value()) {
+                return database_error("mounting the engine content", engineMounted.get_error());
+            }
         }
         if (!mAssetsMountRoot.empty()) {
             const core::result<void> created = databaseFileSystem->create_directories(mAssetsMountRoot);

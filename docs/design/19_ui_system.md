@@ -7488,6 +7488,9 @@ default (below).
   cooker drops from every pack (`asset_cooker.cpp:141`). And an engine document may not name a project asset: an
   `assets://` path in a `use` node, `extends`, `spawns`, a style, an image or a repeater template of a document in the
   engine mount is the import error `UI_ENGINE_REFERENCES_PROJECT`, since it would resolve into each user's project.
+  As built in U1 (amended 2026-12-16): only an application with a project adds the `engine` mount to its database. One
+  with none (a headless application, or the editor before a project opens) has no engine records and reads `engine://`
+  through the file system only, so it imports nothing at start.
 
 **Project settings.** Three keys in `project.json`. The file's keys are snake_case (all 58 that
 `project::to_json` writes, `main:engine/src/engine/project.cpp:533-640`), so revision 3's `ui.defaultFont` is

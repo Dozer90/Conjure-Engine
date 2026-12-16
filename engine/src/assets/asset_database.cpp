@@ -237,6 +237,15 @@ asset_database::~asset_database() {}
 // Setup
 
 core::result<void> asset_database::add_mount(std::string_view mountName, std::string_view rootPath) {
+    return add_mount(mountName, rootPath, *mFileSystem, false);
+}
+
+core::result<void> asset_database::add_mount(
+  std::string_view mountName,
+  std::string_view rootPath,
+  core::vfs::file_system &fileSystem,
+  bool readOnly
+) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_database::add_mount is main-thread only");
     if (
       mountName.empty() || mountName.find("://") != std::string_view::npos || mountName.find(
@@ -252,7 +261,7 @@ core::result<void> asset_database::add_mount(std::string_view mountName, std::st
         return core::error(core::error_code::ALREADY_EXISTS, std::format("mount '{}' already exists", mountName));
     }
     const std::unique_lock lock(mMutex);
-    mMounts.push_back(asset_mount{std::string(mountName), path_utils::normalize(rootPath)});
+    mMounts.push_back(asset_mount{std::string(mountName), path_utils::normalize(rootPath), &fileSystem, readOnly});
     return core::status::success();
 }
 
@@ -314,11 +323,11 @@ core::result<scan_report> asset_database::scan() {
     std::vector<scanned_source> sources = {};
     for (u32 mountIndex = 0; mountIndex < mMounts.size(); ++mountIndex) {
         const asset_mount &mount = mMounts[mountIndex];
-        if (!mFileSystem->exists(mount.rootPath)) {
+        if (!mount.fileSystem->exists(mount.rootPath)) {
             continue;
         }
         const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
-        core::result<void> enumerated = mFileSystem->enumerate(
+        core::result<void> enumerated = mount.fileSystem->enumerate(
           mount.rootPath,
           core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
           [&](std::string_view path, const core::vfs::file_stat &stat) {
@@ -352,6 +361,38 @@ core::result<scan_report> asset_database::scan() {
     std::vector<entry> next = {};
     core::flat_hash_map<asset_id, std::string> claimed = {};   // uuid -> first path that declared it
     std::vector<usize> toHash = {};                             // indices into 'next' (primaries)
+
+    // A read-only mount's committed uuids are what other content references (the engine's default font), so they
+    // are claimed before any writable mount's: a project copy of such a file with its meta is the one excluded.
+    core::flat_hash_map<asset_id, std::string> readOnlyClaims = {};   // uuid -> asset path, sub path included
+    for (const scanned_source &source : sources) {
+        const asset_mount &mount = mMounts[source.mountIndex];
+        if (!mount.readOnly) {
+            continue;
+        }
+        const core::result<asset_meta> declared =
+          read_asset_meta(*mount.fileSystem, meta_path_of(file_path_for(source.mountIndex, source.relativePath)));
+        if (!declared.has_value()) {
+            continue;   // the walk below logs it
+        }
+        readOnlyClaims.try_emplace(declared.value().id, make_asset_path(mount.name, source.relativePath));
+        for (const sub_asset_entry &sub : declared.value().subAssets) {
+            readOnlyClaims.try_emplace(sub.id, make_asset_path(mount.name, source.relativePath, sub.subPath));
+        }
+    }
+    // The path that owns 'id' when it is not 'assetPath': the first path that declared it in the walk, else a
+    // read-only mount's path that declares it.
+    auto owner_other_than = [&](const asset_id &id, const std::string &assetPath) -> const std::string * {
+        const auto claim = claimed.find(id);
+        if (claim != claimed.end()) {
+            return &claim->second;
+        }
+        const auto reserved = readOnlyClaims.find(id);
+        if (reserved != readOnlyClaims.end() && reserved->second != assetPath) {
+            return &reserved->second;
+        }
+        return nullptr;
+    };
 
     // A meta this scan created at a path whose asset had a persisted uuid. D1 makes the source a
     // new asset; a .meta lost through version control is the usual cause, so the identity that
@@ -392,7 +433,8 @@ core::result<scan_report> asset_database::scan() {
             return true;
         }
         const std::string knownMeta = meta_path_of(file_path_for(knownRecord.mountIndex, knownRecord.relativePath));
-        const core::result<asset_meta> declared = read_asset_meta(*mFileSystem, knownMeta);
+        const core::result<asset_meta> declared =
+          read_asset_meta(file_system_of(knownRecord.mountIndex), knownMeta);
         return !declared.has_value() || declared.value().id != id;
     };
 
@@ -409,11 +451,22 @@ core::result<scan_report> asset_database::scan() {
         primary.record.sourceSize = source.stat.size;
         primary.record.sourceWriteTime = static_cast<i64>(source.stat.writeTimeNanoseconds);
 
-        core::result<asset_meta> metaRead = read_asset_meta(*mFileSystem, metaPath);
+        core::result<asset_meta> metaRead = read_asset_meta(*mount.fileSystem, metaPath);
         std::optional<asset_meta> meta = std::nullopt;
         bool metaCreated = false;
         if (metaRead.has_value()) {
             meta = std::move(metaRead).value();
+        } else if (mount.readOnly) {
+            // Every file of a read-only mount ships with its meta: one missing or unreadable is a build fault,
+            // never a write.
+            CONJURE_LOG_ERROR(
+              LOG_ASSETS,
+              "{}: the meta '{}' of the read-only mount '{}' cannot be used: {}",
+              assetPath,
+              metaPath,
+              mount.name,
+              metaRead.get_error().message()
+            );
         } else if (metaRead.get_error().is(assets_error::NOT_FOUND)) {
             asset_meta fresh = {};
             fresh.id = asset_id::generate();
@@ -423,7 +476,7 @@ core::result<scan_report> asset_database::scan() {
                 fresh.importerVersion = importer->version();
                 fresh.settings = importer->default_settings();
             }
-            core::result<void> written = write_asset_meta(*mFileSystem, metaPath, fresh);
+            core::result<void> written = write_asset_meta(*mount.fileSystem, metaPath, fresh);
             if (written.has_value()) {
                 ++report.metasCreated;
                 metaCreated = true;
@@ -476,14 +529,14 @@ core::result<scan_report> asset_database::scan() {
             }
         }
 
-        const auto claim = claimed.find(meta->id);
-        if (claim != claimed.end()) {
+        const std::string *owner = owner_other_than(meta->id, assetPath);
+        if (owner != nullptr) {
             CONJURE_LOG_WARN(
               LOG_ASSETS,
               "{} declares uuid {} already owned by {}; excluded",
               assetPath,
               meta->id,
-              claim->second
+              *owner
             );
             const entry *old = previous_for(asset_id(), assetPath);
             const bool keepTransient = old != nullptr && old->record.status == asset_record_status::DUPLICATE_UUID;
@@ -499,14 +552,25 @@ core::result<scan_report> asset_database::scan() {
         // The importer named in the meta wins; a meta without one picks up an importer that was
         // registered since it was written.
         const asset_importer *importer = meta->importerId.empty() ? nullptr : mImporters->find(meta->importerId);
-        if (importer == nullptr && meta->importerId.empty()) {
+        if (importer == nullptr && mount.readOnly) {
+            CONJURE_LOG_ERROR(
+              LOG_ASSETS,
+              "{}: the meta '{}' of the read-only mount '{}' {}",
+              assetPath,
+              metaPath,
+              mount.name,
+              meta->importerId.empty()
+                ? std::string("names no importer")
+                : std::format("names importer '{}', which is not registered", meta->importerId)
+            );
+        } else if (importer == nullptr && meta->importerId.empty()) {
             importer = mImporters->find_for_path(source.relativePath);
             if (importer != nullptr) {
                 asset_meta pinned = *meta;
                 pinned.importerId = std::string(importer->id());
                 pinned.importerVersion = importer->version();
                 pinned.settings = importer->default_settings();
-                core::result<void> written = write_asset_meta(*mFileSystem, metaPath, pinned);
+                core::result<void> written = write_asset_meta(*mount.fileSystem, metaPath, pinned);
                 if (written.has_value()) {
                     *meta = std::move(pinned);
                 } else {
@@ -565,16 +629,18 @@ core::result<scan_report> asset_database::scan() {
         }
 
         for (const sub_asset_entry &sub : meta->subAssets) {
-            if (!claimed.try_emplace(sub.id, assetPath).second) {
+            const std::string subAssetPath = make_asset_path(mount.name, source.relativePath, sub.subPath);
+            if (owner_other_than(sub.id, subAssetPath) != nullptr) {
                 CONJURE_LOG_WARN(LOG_ASSETS, "{}#{} duplicates uuid {}; excluded", assetPath, sub.subPath, sub.id);
                 ++report.duplicateUuids;
                 continue;
             }
+            claimed.try_emplace(sub.id, assetPath);
 
             // The meta is append-only, the record table is not: a sub-asset the importer dropped
             // at its last import has neither a record nor a blob, and gets neither back until an
             // import produces it again. A fresh clone (no previous primary) creates every one.
-            const entry *oldSub = previous_for(sub.id, make_asset_path(mount.name, source.relativePath, sub.subPath));
+            const entry *oldSub = previous_for(sub.id, subAssetPath);
             if (oldSub == nullptr && primaryImported && !mCache->contains(sub.id)) {
                 continue;
             }
@@ -753,7 +819,8 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
     // The importer named in the meta is authoritative (design 3.7: an importer change in the meta
     // marks the owner dirty), so it is resolved here rather than taken from the record.
     for (source_job &job : sourceJobs) {
-        core::result<asset_meta> meta = read_asset_meta(*mFileSystem, meta_path_of(job.filePath));
+        core::result<asset_meta> meta =
+          read_asset_meta(file_system_of(job.mountIndex), meta_path_of(job.filePath));
         if (!meta.has_value()) {
             job.failure = meta.get_error();
             continue;
@@ -781,14 +848,17 @@ core::result<import_report> asset_database::import(std::span<const asset_id> ids
             return;
         }
 
-        core::result<std::vector<std::byte>> bytes = mFileSystem->read_file(job.filePath);
+        // The source and the side files it reads beside it come from its mount's file system; the blobs go to
+        // the cache in the database's.
+        core::vfs::file_system &sourceFileSystem = file_system_of(job.mountIndex);
+        core::result<std::vector<std::byte>> bytes = sourceFileSystem.read_file(job.filePath);
         if (!bytes.has_value()) {
             job.failure = io_error("read source", job.filePath, bytes.get_error());
             return;
         }
 
         import_context context(
-          *mFileSystem,
+          sourceFileSystem,
           job.assetPath,
           job.filePath,
           bytes.value(),
@@ -1016,9 +1086,20 @@ core::result<void> asset_database::apply_import_results(std::vector<source_job> 
             }
         }
 
-        if (job.subAssets->changed()) {
+        if (job.subAssets->changed() && mMounts[job.mountIndex].readOnly) {
+            CONJURE_LOG_ERROR(
+              LOG_ASSETS,
+              "{}: its meta lacks sub-assets the import produced, and the mount '{}' is read-only",
+              job.assetPath,
+              mMounts[job.mountIndex].name
+            );
+        } else if (job.subAssets->changed()) {
             job.meta.subAssets = job.subAssets->entries();
-            core::result<void> written = write_asset_meta(*mFileSystem, meta_path_of(job.filePath), job.meta);
+            core::result<void> written = write_asset_meta(
+              file_system_of(job.mountIndex),
+              meta_path_of(job.filePath),
+              job.meta
+            );
             if (!written.has_value()) {
                 CONJURE_LOG_WARN(LOG_ASSETS, "{}", written.get_error().message());
             }
@@ -1097,7 +1178,7 @@ core::result<asset_id> asset_database::add_file(std::string_view assetPath) {
         return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
     }
     const std::string filePath = file_path_for(*mountIndex, relative);
-    core::result<core::vfs::file_stat> stat = mFileSystem->stat(filePath);
+    core::result<core::vfs::file_stat> stat = file_system_of(*mountIndex).stat(filePath);
     if (!stat.has_value() || !stat.value().isRegular) {
         return core::make_error(assets_error::NOT_FOUND, std::format("no source file at '{}'", assetPath));
     }
@@ -1133,6 +1214,7 @@ core::result<asset_id> asset_database::create_asset(
     if (!mountIndex.has_value()) {
         return core::make_error(assets_error::NOT_FOUND, std::format("unknown mount '{}'", parts->mount));
     }
+    CONJURE_TRY(ensure_writable(*mountIndex, parts->relativePath));
     const std::string relative = path_utils::normalize(parts->relativePath);
     if (!stays_in_mount(relative)) {
         return leaves_mount(assetPath);
@@ -1154,11 +1236,12 @@ core::result<asset_id> asset_database::create_asset(
         return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", assetPath));
     }
     const std::string filePath = file_path_for(*mountIndex, relative);
-    if (mFileSystem->exists(filePath)) {
+    core::vfs::file_system &fileSystem = file_system_of(*mountIndex);
+    if (fileSystem.exists(filePath)) {
         return core::error(core::error_code::ALREADY_EXISTS, std::format("a file exists at '{}'", assetPath));
     }
 
-    core::result<void> written = mFileSystem->write_file_atomic(filePath, initialBytes);
+    core::result<void> written = fileSystem.write_file_atomic(filePath, initialBytes);
     if (!written.has_value()) {
         return io_error("write source", filePath, written.get_error());
     }
@@ -1167,11 +1250,11 @@ core::result<asset_id> asset_database::create_asset(
     meta.importerId = std::string(importer->id());
     meta.importerVersion = importer->version();
     meta.settings = importer->default_settings();
-    core::result<void> metaWritten = write_asset_meta(*mFileSystem, meta_path_of(filePath), meta);
+    core::result<void> metaWritten = write_asset_meta(fileSystem, meta_path_of(filePath), meta);
     if (!metaWritten.has_value()) {
         // A source without its meta would get a fresh uuid at the next scan: the pair is created
         // together or not at all.
-        core::result<void> removed = mFileSystem->remove(filePath);
+        core::result<void> removed = fileSystem.remove(filePath);
         if (!removed.has_value()) {
             CONJURE_LOG_WARN(
               LOG_ASSETS,
@@ -1203,16 +1286,27 @@ core::result<asset_id> asset_database::register_source(
     outMetaCreated = false;
     const std::string filePath = file_path_for(mountIndex, relativePath);
     const std::string metaPath = meta_path_of(filePath);
+    core::vfs::file_system &fileSystem = file_system_of(mountIndex);
 
-    core::result<core::vfs::file_stat> stat = mFileSystem->stat(filePath);
+    core::result<core::vfs::file_stat> stat = fileSystem.stat(filePath);
     if (!stat.has_value()) {
         return core::make_error(assets_error::NOT_FOUND, std::format("no source file at '{}'", filePath));
     }
 
-    core::result<asset_meta> metaRead = read_asset_meta(*mFileSystem, metaPath);
+    core::result<asset_meta> metaRead = read_asset_meta(fileSystem, metaPath);
     asset_meta meta = {};
     if (metaRead.has_value()) {
         meta = std::move(metaRead).value();
+    } else if (mMounts[mountIndex].readOnly) {
+        return core::make_error(
+          assets_error::META_INVALID,
+          std::format(
+            "the meta '{}' of the read-only mount '{}' cannot be used: {}",
+            metaPath,
+            mMounts[mountIndex].name,
+            metaRead.get_error().message()
+          )
+        );
     } else if (metaRead.get_error().is(assets_error::NOT_FOUND)) {
         meta.id = asset_id::generate();
         const asset_importer *byExtension = mImporters->find_for_path(relativePath);
@@ -1221,7 +1315,7 @@ core::result<asset_id> asset_database::register_source(
             meta.importerVersion = byExtension->version();
             meta.settings = byExtension->default_settings();
         }
-        CONJURE_TRY(write_asset_meta(*mFileSystem, metaPath, meta));
+        CONJURE_TRY(write_asset_meta(fileSystem, metaPath, meta));
         outMetaCreated = true;
     } else {
         return metaRead.get_error();
@@ -1310,18 +1404,27 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
     if (record->is_sub_asset()) {
         return core::error(core::error_code::INVALID_ARGUMENT, "sub-assets move with their primary");
     }
+    CONJURE_TRY(ensure_writable(record->mountIndex, record->relativePath));
+    CONJURE_TRY(ensure_writable(*mountIndex, newRelative));
+    if (mMounts[record->mountIndex].fileSystem != mMounts[*mountIndex].fileSystem) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          std::format("'{}' is on another file system than its asset", newAssetPath)
+        );
+    }
     if (find_by_path(newAssetPath).has_value()) {
         return core::error(core::error_code::ALREADY_EXISTS, std::format("'{}' is already known", newAssetPath));
     }
 
+    core::vfs::file_system &fileSystem = file_system_of(*mountIndex);
     const std::string oldFile = file_path_for(record->mountIndex, record->relativePath);
     const std::string newFile = file_path_for(*mountIndex, newRelative);
-    if (mFileSystem->exists(newFile)) {
+    if (fileSystem.exists(newFile)) {
         return core::error(core::error_code::ALREADY_EXISTS, std::format("a file exists at '{}'", newAssetPath));
     }
     const std::string_view parent = path_utils::parent(newFile);
     if (!parent.empty()) {
-        core::result<void> created = mFileSystem->create_directories(parent);
+        core::result<void> created = fileSystem.create_directories(parent);
         if (!created.has_value()) {
             return io_error("create directory", parent, created.get_error());
         }
@@ -1332,17 +1435,17 @@ core::result<void> asset_database::move_asset(const asset_id &id, std::string_vi
     // then fails, the meta goes back so the pair stays together.
     const std::string oldMeta = meta_path_of(oldFile);
     const std::string newMeta = meta_path_of(newFile);
-    const bool hasMeta = mFileSystem->exists(oldMeta);
+    const bool hasMeta = fileSystem.exists(oldMeta);
     if (hasMeta) {
-        core::result<void> metaRenamed = mFileSystem->rename(oldMeta, newMeta);
+        core::result<void> metaRenamed = fileSystem.rename(oldMeta, newMeta);
         if (!metaRenamed.has_value()) {
             return io_error("move meta", oldMeta, metaRenamed.get_error());
         }
     }
-    core::result<void> renamed = mFileSystem->rename(oldFile, newFile);
+    core::result<void> renamed = fileSystem.rename(oldFile, newFile);
     if (!renamed.has_value()) {
         if (hasMeta) {
-            core::result<void> restored = mFileSystem->rename(newMeta, oldMeta);
+            core::result<void> restored = fileSystem.rename(newMeta, oldMeta);
             if (!restored.has_value()) {
                 CONJURE_LOG_ERROR(
                   LOG_ASSETS,
@@ -1388,10 +1491,11 @@ core::result<void> asset_database::delete_asset(const asset_id &id) {
     if (record->is_sub_asset()) {
         return core::error(core::error_code::INVALID_ARGUMENT, "sub-assets are deleted with their primary");
     }
+    CONJURE_TRY(ensure_writable(record->mountIndex, record->relativePath));
 
     const std::string filePath = file_path_for(record->mountIndex, record->relativePath);
     for (const std::string &path : {filePath, meta_path_of(filePath)}) {
-        core::result<void> removed = mFileSystem->remove(path);
+        core::result<void> removed = file_system_of(record->mountIndex).remove(path);
         if (!removed.has_value() && removed.get_error().generic_code() != core::error_code::NOT_FOUND) {
             return io_error("remove", path, removed.get_error());
         }
@@ -1437,7 +1541,10 @@ core::result<asset_meta> asset_database::read_meta(const asset_id &id) const {
             return core::make_error(assets_error::NOT_FOUND, std::format("primary of {} is unknown", id));
         }
     }
-    return read_asset_meta(*mFileSystem, meta_path_of(file_path_for(record->mountIndex, record->relativePath)));
+    return read_asset_meta(
+      file_system_of(record->mountIndex),
+      meta_path_of(file_path_for(record->mountIndex, record->relativePath))
+    );
 }
 
 core::result<void> asset_database::write_meta(const asset_id &id, const asset_meta &meta) {
@@ -1465,8 +1572,9 @@ core::result<void> asset_database::write_meta(const asset_id &id, const asset_me
         );
     }
 
+    CONJURE_TRY(ensure_writable(record->mountIndex, record->relativePath));
     const std::string filePath = file_path_for(record->mountIndex, record->relativePath);
-    CONJURE_TRY(write_asset_meta(*mFileSystem, meta_path_of(filePath), meta));
+    CONJURE_TRY(write_asset_meta(file_system_of(record->mountIndex), meta_path_of(filePath), meta));
 
     const asset_importer *importer = meta.importerId.empty() ? nullptr : mImporters->find(meta.importerId);
     {
@@ -1690,6 +1798,9 @@ std::optional<asset_id> asset_database::find_by_file_path(std::string_view fileP
     const std::string normalized = path_utils::normalize(filePath);
     for (u32 mountIndex = 0; mountIndex < mMounts.size(); ++mountIndex) {
         const asset_mount &mount = mMounts[mountIndex];
+        if (mount.fileSystem != mFileSystem) {
+            continue;
+        }
         std::string_view relative = normalized;
         if (!mount.rootPath.empty()) {
             const std::string prefix = mount.rootPath + "/";
@@ -1830,6 +1941,28 @@ std::string asset_database::file_path_for(u32 mountIndex, std::string_view relat
     return path_utils::normalize(path_utils::join(mMounts[mountIndex].rootPath, relativePath));
 }
 
+core::vfs::file_system &asset_database::file_system_of(u32 mountIndex) const noexcept {
+    CONJURE_ASSERT(mountIndex < mMounts.size(), "mount index {} out of range", mountIndex);
+    if (mountIndex >= mMounts.size()) {
+        return *mFileSystem;
+    }
+    return *mMounts[mountIndex].fileSystem;
+}
+
+core::result<void> asset_database::ensure_writable(u32 mountIndex, std::string_view relativePath) const {
+    if (mountIndex < mMounts.size() && mMounts[mountIndex].readOnly) {
+        return core::error(
+          core::error_code::PERMISSION_DENIED,
+          std::format(
+            "'{}' is in the read-only mount '{}'",
+            make_asset_path(mMounts[mountIndex].name, relativePath),
+            mMounts[mountIndex].name
+          )
+        );
+    }
+    return core::status::success();
+}
+
 std::optional<u32> asset_database::mount_index(std::string_view mountName) const noexcept {
     for (u32 index = 0; index < mMounts.size(); ++index) {
         if (mMounts[index].name == mountName) {
@@ -1886,7 +2019,7 @@ core::result<void> asset_database::set_source_status(const asset_id &id, bool pr
             status = asset_record_status::MISSING_SOURCE;
         } else if (primary->record.status == asset_record_status::MISSING_SOURCE) {
             const std::string filePath = file_path_for(primary->record.mountIndex, primary->record.relativePath);
-            core::result<core::vfs::file_stat> stat = mFileSystem->stat(filePath);
+            core::result<core::vfs::file_stat> stat = file_system_of(primary->record.mountIndex).stat(filePath);
             if (!stat.has_value() || !stat.value().isRegular) {
                 return core::make_error(assets_error::NOT_FOUND, std::format("no source file at '{}'", filePath));
             }
@@ -1925,7 +2058,7 @@ u64 asset_database::hash_source(
   std::span<const std::string> sideFiles
 ) const {
     const std::string filePath = file_path_for(mountIndex, relativePath);
-    core::result<std::vector<std::byte>> bytes = mFileSystem->read_file(filePath);
+    core::result<std::vector<std::byte>> bytes = file_system_of(mountIndex).read_file(filePath);
     if (!bytes.has_value()) {
         return 0;
     }
@@ -1949,7 +2082,7 @@ u64 asset_database::hash_source_bytes(
         if (!sideMount.has_value()) {
             continue;
         }
-        core::result<std::vector<std::byte>> sideBytes = mFileSystem->read_file(
+        core::result<std::vector<std::byte>> sideBytes = file_system_of(*sideMount).read_file(
           file_path_for(*sideMount, parts->relativePath)
         );
         if (sideBytes.has_value()) {

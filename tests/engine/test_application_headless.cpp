@@ -61,10 +61,10 @@
 #include <vector>
 
 // The headless application (docs/design/06_engine_loop.md 7, 10 "test_application_headless", D8): null
-// backends everywhere, run() with a frame budget, the context pointers, the null-device render path and a
-// project booted from a temp directory with its startup scene, and the editor's module cache below the project
-// (one locked folder per module manager, docs/design/07_modules.md D9). Also what a build without the scripting
-// module says when a configuration asks it for scripts (D12).
+// backends everywhere, run() with a frame budget, the context pointers, the null-device render path, a project
+// booted from a temp directory with its startup scene, the engine content only a project's asset database mounts,
+// and the editor's module cache below the project (one locked folder per module manager, docs/design/07_modules.md
+// D9). Also what a build without the scripting module says when a configuration asks it for scripts (D12).
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -484,6 +484,44 @@ TEST_SUITE("engine/application_headless") {
         CHECK(app.context().filesystem->exists("assets://scenes/start.scene.json"));
         CHECK(app.run() == 0);
         CHECK(app.time().frameIndex == 5);
+    }
+
+    TEST_CASE("application_headless - the asset database mounts the engine's content only for a project") {
+        constexpr std::string_view INTER_DOCUMENT = "engine://fonts/inter/inter.font.json";
+        log_capture logs = {};
+        const auto engineRecords = [](const assets::asset_database &database) {
+            const std::vector<assets::asset_record> records = database.records();
+            return std::ranges::count_if(records, [&database](const assets::asset_record &record) {
+                const std::optional<std::string> path = database.asset_path_of(record.id);
+                return path.has_value() && path->starts_with("engine://");
+            });
+        };
+        const auto hasEngineMount = [](const assets::asset_database &database) {
+            return std::ranges::any_of(database.mounts(), [](const assets::asset_mount &mount) {
+                return mount.name == "engine";
+            });
+        };
+
+        // No project: nothing can name engine content and the cache is in memory, so the database leaves it out;
+        // engine:// stays readable as a file-system mount.
+        application scratch(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(scratch.initialise());
+        const assets::asset_database &scratchDatabase = CONJURE_REQUIRE_NOT_NULL(scratch.context().assetDatabase);
+        CHECK(scratch.context().filesystem->exists(INTER_DOCUMENT));
+        CHECK_FALSE(hasEngineMount(scratchDatabase));
+        CHECK_FALSE(scratchDatabase.find_by_path(INTER_DOCUMENT).has_value());
+        CHECK(engineRecords(scratchDatabase) == 0);
+        scratch.shutdown();
+
+        // A project: the read-only engine mount and its six records.
+        temp_directory directory("engine_project_engine_content");
+        application app(project_desc(engine_test::write_project(directory.path(), "engine_content"), 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        CHECK(hasEngineMount(database));
+        CHECK(database.find_by_path(INTER_DOCUMENT).has_value());
+        CHECK(engineRecords(database) == 6);
+        app.shutdown();
     }
 
     TEST_CASE("regression - review finding 3: an absolute assets_root indexes the assets directory, not the project") {

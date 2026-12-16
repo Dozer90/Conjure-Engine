@@ -32,6 +32,7 @@ set_target_properties(conjure_text_test_fakes PROPERTIES FOLDER "Tests/Text")
 conjure_add_test_module(text
     SOURCES
         test_byte_reader.cpp
+        test_engine_content.cpp
         test_font_check.cpp
         test_font_document.cpp
         test_font_importer.cpp
@@ -43,6 +44,12 @@ conjure_add_test_module(text
         text_test_support.h
     DEPS
         conjure::text_test_fakes
+)
+
+# The engine content (<bin>/engine) is installed beside every executable that links conjure_text; the cases that read
+# it (test_engine_content.cpp, the engine font's case of test_opentype_font.cpp) find it next to this one.
+target_compile_definitions(conjure_text_tests PRIVATE
+    CONJURE_TEST_ENGINE_CONTENT_DIRECTORY="$<TARGET_FILE_DIR:conjure_text_tests>/engine"
 )
 
 conjure_header_check(conjure_text)

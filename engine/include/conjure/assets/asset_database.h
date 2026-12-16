@@ -76,11 +76,15 @@ namespace conjure::assets {
     };
 
     /// <summary>
-    /// A root directory of sources, addressed as "<name>://<relative path>".
+    /// A root directory of sources, addressed as "<name>://<relative path>". Its sources, metas and side files are
+    /// read through its own file system; the cache and the snapshot stay in the database's. The database never writes
+    /// into a read-only mount: its metas are committed, and a missing or invalid one is an error naming the file.
     /// </summary>
     struct asset_mount {
-        std::string name = {};       // "assets", "engine"
-        std::string rootPath = {};   // directory inside the database's file system
+        std::string name = {};                             // "assets", "engine"
+        std::string rootPath = {};                         // directory inside fileSystem
+        core::vfs::file_system *fileSystem = nullptr;      // the database's own unless add_mount() named another
+        bool readOnly = false;
     };
 
     /// <summary>
@@ -202,10 +206,27 @@ namespace conjure::assets {
             // Setup
 
             /// <summary>
-            /// Adds a mount. ALREADY_EXISTS for a repeated name, INVALID_ARGUMENT for an empty one.
-            /// Mounts are scanned in the order they were added.
+            /// Adds a mount over a directory of the database's file system. ALREADY_EXISTS for a repeated
+            /// name, INVALID_ARGUMENT for an empty one. Mounts are scanned in the order they were added.
             /// </summary>
             [[nodiscard]] core::result<void> add_mount(std::string_view mountName, std::string_view rootPath);
+
+            /// <summary>
+            /// Adds a mount over a directory of another file system, which must outlive the database: the
+            /// engine's content is mounted this way, read-only. A read-only mount is never written: a missing
+            /// or unreadable meta leaves its record META_INVALID, a meta naming no registered importer leaves
+            /// it NO_IMPORTER, each logged as an error naming the meta; add_file of a file without its meta is
+            /// META_INVALID; every edit of its assets is refused with PERMISSION_DENIED. Its uuids are claimed
+            /// before a writable mount's, so a project copy of one of its files with the meta is the
+            /// DUPLICATE_UUID. move_asset between mounts on different file systems is INVALID_ARGUMENT.
+            /// Errors as the other form.
+            /// </summary>
+            [[nodiscard]] core::result<void> add_mount(
+              std::string_view mountName,
+              std::string_view rootPath,
+              core::vfs::file_system &fileSystem,
+              bool readOnly
+            );
 
             [[nodiscard]] std::span<const asset_mount> mounts() const noexcept {
                 return mMounts;
@@ -232,6 +253,10 @@ namespace conjure::assets {
                 return *mTypes;
             }
 
+            /// <summary>
+            /// The database's own file system: the cache, the snapshot and the mounts added without one. A
+            /// record's source lives in its mount's file system (mounts()[record.mountIndex].fileSystem).
+            /// </summary>
             [[nodiscard]] core::vfs::file_system &vfs() const noexcept {
                 return *mFileSystem;
             }
@@ -372,7 +397,8 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<asset_id> find_by_path(std::string_view assetPath) const;
 
             /// <summary>
-            /// The primary whose source is the given file-system path ("assets/a.png").
+            /// The primary whose source is the given path of the database's file system ("assets/a.png");
+            /// mounts over another file system are not searched.
             /// </summary>
             [[nodiscard]] std::optional<asset_id> find_by_file_path(std::string_view filePath) const;
 
@@ -382,7 +408,7 @@ namespace conjure::assets {
             [[nodiscard]] std::optional<std::string> asset_path_of(const asset_id &id) const;
 
             /// <summary>
-            /// File-system path of a record's source.
+            /// Path of a record's source inside its mount's file system.
             /// </summary>
             [[nodiscard]] std::optional<std::string> file_path_of(const asset_id &id) const;
 
@@ -403,6 +429,8 @@ namespace conjure::assets {
 
         private:
             [[nodiscard]] std::string file_path_for(u32 mountIndex, std::string_view relativePath) const;
+            [[nodiscard]] core::vfs::file_system &file_system_of(u32 mountIndex) const noexcept;
+            [[nodiscard]] core::result<void> ensure_writable(u32 mountIndex, std::string_view relativePath) const;
             [[nodiscard]] std::optional<u32> mount_index(std::string_view mountName) const noexcept;
             [[nodiscard]] const entry *find_entry_locked(const asset_id &id) const noexcept;
             [[nodiscard]] entry *find_entry_locked(const asset_id &id) noexcept;

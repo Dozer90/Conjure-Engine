@@ -1,0 +1,19 @@
+{
+  "format": "conjure.font",
+  "version": 1,
+  "name": "Inter",
+  "faces": {
+    "regular": "Inter-Regular.ttf"
+  },
+  "licence": {
+    "type": "OFL-1.1",
+    "file": "LICENSE.txt",
+    "copyright": "Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)"
+  },
+  "render": {
+    "mode": "DYNAMIC"
+  },
+  "glyphs": {
+    "sets": ["LATIN_1", "GENERAL_PUNCTUATION"]
+  }
+}

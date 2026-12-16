@@ -88,7 +88,15 @@ class CONJURE_API asset_database
     std::string_view mountName,
     std::string_view rootPath);</code></pre></div>
 
-<p>Adds a mount. <code>ALREADY_EXISTS</code> for a repeated name, <code>INVALID_ARGUMENT</code> for an empty one. Mounts are scanned in the order they were added.</p>
+<p>Adds a mount over a directory of the database&#x27;s file system. <code>ALREADY_EXISTS</code> for a repeated name, <code>INVALID_ARGUMENT</code> for an empty one. Mounts are scanned in the order they were added.</p>
+
+<div class="function-declaration" id="function-add-mount-2"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; add_mount(
+    std::string_view mountName,
+    std::string_view rootPath,
+    <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;fileSystem,
+    <span class="k">bool</span> readOnly);</code></pre></div>
+
+<p>Adds a mount over a directory of another file system, which must outlive the database: the engine&#x27;s content is mounted this way, read-only. A read-only mount is never written: a missing or unreadable meta leaves its record <code>META_INVALID</code>, a meta naming no registered importer leaves it <code>NO_IMPORTER</code>, each logged as an error naming the meta; <code>add_file</code> of a file without its meta is <code>META_INVALID</code>; every edit of its assets is refused with <code>PERMISSION_DENIED</code>. Its uuids are claimed before a writable mount&#x27;s, so a project copy of one of its files with the meta is the <code>DUPLICATE_UUID</code>. <code>move_asset</code> between mounts on different file systems is <code>INVALID_ARGUMENT</code>. Errors as the other form.</p>
 
 #### `asset_path_of` {#function-asset-path-of}
 
@@ -156,7 +164,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-file-path-of-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;std::string&gt; file_path_of(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id) <span class="k">const</span>;</code></pre></div>
 
-<p>File-system path of a record&#x27;s source.</p>
+<p>Path of a record&#x27;s source inside its mount&#x27;s file system.</p>
 
 #### `find` {#function-find}
 
@@ -168,7 +176,7 @@ class CONJURE_API asset_database
 <div class="function-declaration" id="function-find-by-file-path-1"><pre><code>[[<span class="na">nodiscard</span>]] std::optional&lt;<a href="../asset-types.html#symbol-asset-id">asset_id</a>&gt; find_by_file_path(
     std::string_view filePath) <span class="k">const</span>;</code></pre></div>
 
-<p>The primary whose source is the given file-system path (&quot;assets/a.png&quot;).</p>
+<p>The primary whose source is the given path of the database&#x27;s file system (&quot;assets/a.png&quot;); mounts over another file system are not searched.</p>
 
 #### `find_by_path` {#function-find-by-path}
 
@@ -296,6 +304,8 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-vfs-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;vfs() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
+<p>The database&#x27;s own file system: the cache, the snapshot and the mounts added without one. A record&#x27;s source lives in its mount&#x27;s file system (<code><a href="#function-mounts-1">mounts</a>()</code>[<code>record.mountIndex</code>].<code>fileSystem</code>).</p>
+
 #### `write_meta` {#function-write-meta}
 
 <div class="function-declaration" id="function-write-meta-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; write_meta(
@@ -320,11 +330,22 @@ class CONJURE_API asset_database
 
 <div class="function-declaration" id="function-ensure-open-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; ensure_open() <span class="k">const</span>;</code></pre></div>
 
+#### `ensure_writable` {#function-ensure-writable}
+
+<div class="function-declaration" id="function-ensure-writable-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; ensure_writable(
+    <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
+    std::string_view relativePath) <span class="k">const</span>;</code></pre></div>
+
 #### `file_path_for` {#function-file-path-for}
 
 <div class="function-declaration" id="function-file-path-for-1"><pre><code>[[<span class="na">nodiscard</span>]] std::string file_path_for(
     <a href="../../core/types.html#symbol-u32">u32</a> mountIndex,
     std::string_view relativePath) <span class="k">const</span>;</code></pre></div>
+
+#### `file_system_of` {#function-file-system-of}
+
+<div class="function-declaration" id="function-file-system-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/vfs/file-system/vfs-file-system.html">core::vfs::file_system</a> &amp;file_system_of(
+    <a href="../../core/types.html#symbol-u32">u32</a> mountIndex) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
 #### `find_entry_locked` {#function-find-entry-locked}
 

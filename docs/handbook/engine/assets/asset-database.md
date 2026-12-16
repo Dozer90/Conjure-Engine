@@ -18,7 +18,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_database::entry`](asset-database/asset-database-entry.md) |  |
-| [`asset_mount`](asset-database/asset-mount.md) | A root directory of sources, addressed as &quot;&lt;name&gt;://&lt;relative path&gt;&quot;. |
+| [`asset_mount`](asset-database/asset-mount.md) | A root directory of sources, addressed as &quot;&lt;name&gt;://&lt;relative path&gt;&quot;. Its sources, metas and side files are read through its own file system; the cache and the snapshot stay in the database&#x27;s. The database never writes into a read-only mount: its metas are committed, and a missing or invalid one is an error naming the file. |
 | [`asset_path_parts`](asset-database/asset-path-parts.md) | The pieces of &quot;mount://relative/path#sub/path&quot;. |
 | [`asset_record`](asset-database/asset-record.md) | One asset or sub-asset known to the database. |
 | [`import_failure`](asset-database/import-failure.md) | One source that failed to import. |

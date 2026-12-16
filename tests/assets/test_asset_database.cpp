@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -21,6 +22,38 @@ using namespace conjure::assets;
 using namespace conjure::assets::testing;
 
 namespace {
+    /// <summary>
+    /// A committed meta of the read-only mount's cases: a fixed uuid and test_importer.
+    /// </summary>
+    void write_committed_meta(core::vfs::file_system &fileSystem, std::string_view sourcePath, u64 index) {
+        asset_meta meta = {};
+        meta.id = test_id(index);
+        meta.importerId = std::string(test_importer::ID);
+        meta.importerVersion = 1;
+        CONJURE_REQUIRE_OK(write_asset_meta(fileSystem, meta_path_of(sourcePath), meta));
+    }
+
+    /// <summary>
+    /// Every file of a file system with its bytes, sorted by path: equal before and after means nothing was written.
+    /// </summary>
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> file_contents(core::vfs::file_system &fileSystem) {
+        std::vector<std::pair<std::string, std::string>> files = {};
+        CONJURE_REQUIRE_OK(fileSystem.enumerate(
+          "",
+          core::vfs::enumerate_flags::RECURSIVE | core::vfs::enumerate_flags::FILES,
+          [&](std::string_view path, const core::vfs::file_stat &) {
+              files.emplace_back(std::string(path), std::string());
+          }
+        ));
+        for (auto &[path, text] : files) {
+            core::result<std::vector<std::byte>> bytes = fileSystem.read_file(path);
+            CONJURE_REQUIRE_OK(bytes);
+            text = text_of(bytes.value());
+        }
+        std::sort(files.begin(), files.end());
+        return files;
+    }
+
     /// <summary>
     /// test_importer under another id that claims no extension and upper-cases by default: it reads the same
     /// sources but only gets one whose .meta names it, like the collision-mesh importer and a .glb.
@@ -1014,5 +1047,211 @@ TEST_SUITE("assets/asset_database") {
         CHECK_FALSE(fixture.database->create_asset("assets://new.ta", test_importer::ID, bytes_of("new")).has_value());
         CHECK_FALSE(fixture.fileSystem->exists("assets/new.ta"));
         CHECK_FALSE(fixture.database->find_by_path("assets://new.ta").has_value());
+    }
+
+    TEST_CASE("asset_database - a read-only mount on its own file system is read through it and never written") {
+        pipeline_fixture fixture = {};
+        core::vfs::memory_file_system content = {};
+        CONJURE_REQUIRE_OK(content.write_file("fonts/a.ta", bytes_of("side shared.ta\nalpha")));
+        CONJURE_REQUIRE_OK(content.write_file("fonts/shared.ta", bytes_of("shared")));
+        write_committed_meta(content, "fonts/a.ta", 1);
+        write_committed_meta(content, "fonts/shared.ta", 2);
+        const std::vector<std::pair<std::string, std::string>> before = file_contents(content);
+
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_CHECK_ERROR(database.add_mount("engine", "", content, true), core::error_code::ALREADY_EXISTS);
+        REQUIRE(database.mounts().size() == 2);
+        CHECK(database.mounts()[0].fileSystem == fixture.fileSystem.get());
+        CHECK_FALSE(database.mounts()[0].readOnly);
+        CHECK(database.mounts()[1].fileSystem == &content);
+        CHECK(database.mounts()[1].readOnly);
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+
+        core::result<scan_report> scanned = database.scan();
+        CONJURE_REQUIRE_OK(scanned);
+        CHECK(scanned.value().metasCreated == 0);
+        CHECK(scanned.value().invalidMetas == 0);
+        CHECK(database.find_by_path("engine://fonts/a.ta") == test_id(1));
+        CHECK(database.find_by_path("engine://fonts/shared.ta") == test_id(2));
+        CHECK(database.file_path_of(test_id(1)) == "fonts/a.ta");
+        CHECK_FALSE(database.find_by_file_path("fonts/a.ta").has_value());   // not a path of the project's files
+
+        core::result<import_report> imported = database.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        CHECK(imported.value().failures.empty());
+        CHECK(imported.value().sourcesImported == 2);
+        CHECK(database.type_of(test_id(1)) == asset_type_traits<test_asset>::id());
+        CHECK(database.owners_of_side_file("engine://fonts/shared.ta") == std::vector<asset_id>{test_id(1)});
+        CHECK(database.cache()->contains(test_id(1)));
+        CHECK(fixture.fileSystem->exists(database.cache()->blob_path(test_id(1))));
+        CONJURE_CHECK_OK(database.read_meta(test_id(1)));
+
+        // The hashes read the mount's files, so a second scan finds nothing stale; a changed side file does.
+        core::result<scan_report> rescanned = database.scan();
+        CONJURE_REQUIRE_OK(rescanned);
+        CHECK(rescanned.value().stale.empty());
+        CHECK(file_contents(content) == before);
+        CONJURE_REQUIRE_OK(content.write_file("fonts/shared.ta", bytes_of("shared, changed")));
+        rescanned = database.scan();
+        CONJURE_REQUIRE_OK(rescanned);
+        std::vector<asset_id> stale = rescanned.value().stale;
+        std::sort(stale.begin(), stale.end());
+        CHECK(stale == std::vector<asset_id>{test_id(1), test_id(2)});
+
+        // Every edit of a read-only mount's asset is refused before anything is written.
+        const std::vector<std::pair<std::string, std::string>> edited = file_contents(content);
+        CONJURE_CHECK_ERROR(
+          database.create_asset("engine://fonts/new.ta", test_importer::ID, bytes_of("new")),
+          core::error_code::PERMISSION_DENIED
+        );
+        CONJURE_CHECK_ERROR(database.move_asset(test_id(1), "assets://moved.ta"), core::error_code::PERMISSION_DENIED);
+        CONJURE_CHECK_ERROR(database.delete_asset(test_id(1)), core::error_code::PERMISSION_DENIED);
+        CONJURE_CHECK_ERROR(database.write_meta(test_id(1), database.read_meta(test_id(1)).value()),
+                            core::error_code::PERMISSION_DENIED);
+        CONJURE_REQUIRE_OK(fixture.importers.register_importer(std::make_unique<shout_importer>()));
+        CONJURE_CHECK_ERROR(database.set_importer(test_id(1), shout_importer::ID), core::error_code::PERMISSION_DENIED);
+        CHECK(file_contents(content) == edited);
+        CHECK_FALSE(fixture.fileSystem->exists("assets/moved.ta"));
+
+        // An asset of the writable mount cannot move onto the read-only one either.
+        const std::string own = fixture.write_source("own.ta", "own");
+        CONJURE_REQUIRE_OK(database.scan());
+        const std::optional<asset_id> ownId = database.find_by_path(own);
+        REQUIRE(ownId.has_value());
+        CONJURE_CHECK_ERROR(database.move_asset(*ownId, "engine://own.ta"), core::error_code::PERMISSION_DENIED);
+        CHECK(fixture.fileSystem->exists("assets/own.ta"));
+
+        // Nor onto a writable mount over another file system: a rename cannot cross file systems.
+        core::vfs::memory_file_system other = {};
+        CONJURE_REQUIRE_OK(database.add_mount("other", "", other, false));
+        CONJURE_CHECK_ERROR(database.move_asset(*ownId, "other://own.ta"), core::error_code::INVALID_ARGUMENT);
+        CHECK(fixture.fileSystem->exists("assets/own.ta"));
+        CHECK_FALSE(other.exists("own.ta"));
+        CHECK(database.find_by_path(own) == ownId);
+    }
+
+    TEST_CASE("asset_database - a read-only mount's missing or unusable meta is an error naming it, never a write") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        core::vfs::memory_file_system content = {};
+        CONJURE_REQUIRE_OK(content.write_file("lost.ta", bytes_of("lost")));
+        CONJURE_REQUIRE_OK(content.write_file("broken.ta", bytes_of("broken")));
+        CONJURE_REQUIRE_OK(content.write_file("broken.ta.meta", bytes_of("not a meta")));
+        CONJURE_REQUIRE_OK(content.write_file("bare.ta", bytes_of("bare")));
+        asset_meta bare = {};
+        bare.id = test_id(3);
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "bare.ta.meta", bare));
+        CONJURE_REQUIRE_OK(content.write_file("foreign.ta", bytes_of("foreign")));
+        asset_meta foreign = {};
+        foreign.id = test_id(4);
+        foreign.importerId = "unknown.importer";
+        foreign.importerVersion = 1;
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "foreign.ta.meta", foreign));
+        const std::vector<std::pair<std::string, std::string>> before = file_contents(content);
+
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        core::result<scan_report> scanned = database.scan();
+        CONJURE_REQUIRE_OK(scanned);
+        CHECK(scanned.value().metasCreated == 0);
+        CHECK(scanned.value().invalidMetas == 2);
+        CHECK(logs.contains(core::log_level::ERR, "'lost.ta.meta' of the read-only mount 'engine'"));
+        CHECK(logs.contains(core::log_level::ERR, "'broken.ta.meta' of the read-only mount 'engine'"));
+        CHECK(logs.contains(core::log_level::ERR, "'bare.ta.meta' of the read-only mount 'engine' names no importer"));
+        CHECK(logs.contains(
+          core::log_level::ERR,
+          "'foreign.ta.meta' of the read-only mount 'engine' names importer 'unknown.importer', which is not registered"
+        ));
+        CHECK(scanned.value().missingImporters == 2);
+        const std::optional<asset_id> lost = database.find_by_path("engine://lost.ta");
+        REQUIRE(lost.has_value());
+        CHECK(database.status_of(*lost) == asset_record_status::META_INVALID);
+        CHECK(database.status_of(test_id(3)) == asset_record_status::NO_IMPORTER);
+        CHECK(database.status_of(test_id(4)) == asset_record_status::NO_IMPORTER);
+
+        core::result<import_report> imported = database.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        CHECK(imported.value().sourcesImported == 0);
+
+        // A file registered later without its meta is refused the same way.
+        CONJURE_REQUIRE_OK(content.write_file("late.ta", bytes_of("late")));
+        const core::result<asset_id> late = database.add_file("engine://late.ta");
+        REQUIRE_FALSE(late.has_value());
+        CHECK(late.get_error().is(assets_error::META_INVALID));
+        CHECK(late.get_error().message().find("'late.ta.meta'") != std::string_view::npos);
+        CHECK_FALSE(content.exists("late.ta.meta"));
+        CONJURE_REQUIRE_OK(content.remove("late.ta"));
+        CHECK(file_contents(content) == before);
+    }
+
+    TEST_CASE("asset_database - a read-only mount's uuid stays its own when a writable mount repeats it") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        core::vfs::memory_file_system content = {};
+        CONJURE_REQUIRE_OK(content.write_file("fonts/a.ta", bytes_of("engine copy")));
+        write_committed_meta(content, "fonts/a.ta", 1);
+        fixture.write_source("fonts/a.ta", "project copy");
+        write_committed_meta(*fixture.fileSystem, "assets/fonts/a.ta", 1);
+
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        core::result<scan_report> scanned = database.scan();
+        CONJURE_REQUIRE_OK(scanned);
+        CHECK(scanned.value().duplicateUuids == 1);
+        CHECK(database.find_by_path("engine://fonts/a.ta") == test_id(1));
+        CHECK(database.status_of(test_id(1)) == asset_record_status::OK);
+        const std::optional<asset_id> copy = database.find_by_path("assets://fonts/a.ta");
+        REQUIRE(copy.has_value());
+        CHECK(*copy != test_id(1));
+        CHECK(database.status_of(*copy) == asset_record_status::DUPLICATE_UUID);
+        CHECK(logs.contains(core::log_level::WARN, "assets://fonts/a.ta declares uuid"));
+        CHECK(logs.contains(core::log_level::WARN, "already owned by engine://fonts/a.ta; excluded"));
+
+        // The rescan keeps the same owner.
+        CONJURE_REQUIRE_OK(database.scan());
+        CHECK(database.find_by_path("engine://fonts/a.ta") == test_id(1));
+        CHECK(database.find_by_path("assets://fonts/a.ta") == copy);
+    }
+
+    TEST_CASE("asset_database - a read-only mount's import that produces sub-assets its meta lacks is an error") {
+        pipeline_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        core::vfs::memory_file_system content = {};
+        CONJURE_REQUIRE_OK(content.write_file("robot.ta", bytes_of("sub Body\nrobot")));
+        write_committed_meta(content, "robot.ta", 1);
+        const std::vector<std::pair<std::string, std::string>> before = file_contents(content);
+
+        asset_database database(*fixture.fileSystem, fixture.importers, fixture.manager->types(), &fixture.jobs);
+        CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(database.add_mount("engine", "", content, true));
+        CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+        CONJURE_REQUIRE_OK(database.scan());
+        core::result<import_report> imported = database.import_stale(fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        CHECK(imported.value().failures.empty());
+        CHECK(logs.contains(
+          core::log_level::ERR,
+          "engine://robot.ta: its meta lacks sub-assets the import produced, and the mount 'engine' is read-only"
+        ));
+        CHECK(file_contents(content) == before);
+
+        // The sub-asset exists for this run only: the meta cannot keep its uuid, so the next import makes another.
+        const std::optional<asset_id> body = database.find_by_path("engine://robot.ta#Body");
+        REQUIRE(body.has_value());
+        CHECK(*body != test_id(1));
+        imported = database.import(std::vector<asset_id>{test_id(1)}, fixture.jobs);
+        CONJURE_REQUIRE_OK(imported);
+        const std::optional<asset_id> reimported = database.find_by_path("engine://robot.ta#Body");
+        REQUIRE(reimported.has_value());
+        CHECK(*reimported != *body);
+        CHECK(file_contents(content) == before);
     }
 }

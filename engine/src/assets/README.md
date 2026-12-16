@@ -99,6 +99,12 @@ members of the final closure can fail the cook. With `includeAll`, `NO_IMPORTER`
 that `roots` and `alwaysInclude` do not name are not roots: each one outside the final closure becomes a
 `cook_report::warnings` entry, so a stray or deleted file does not block an export.
 
+Mounts (`asset_mount`) address a root directory as `<name>://`. A mount added over another file system reads its
+sources, metas and side files there, while the cache and the snapshot stay in the database's: the engine's content is
+mounted that way as `engine://`, read-only, so its metas are committed, every edit of its assets is refused with
+`PERMISSION_DENIED`, and its uuids are claimed before a writable mount's. The hot reload controller and
+`find_by_file_path` see only the mounts on the database's own file system, the one the watcher watches.
+
 Cooked only when used (`docs/design/19_ui_system.md` 12.8, D65). Every `engine://` record is a root of a cook, except a
 record of a type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types): it is cooked only
 when the closure reaches it or `roots` / `alwaysInclude` name it, and `includeAll` skips it the same way, so an engine

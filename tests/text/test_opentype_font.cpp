@@ -5,15 +5,19 @@
 #include "conjure/text/byte_reader.h"
 #include "conjure/text/opentype_font.h"
 
+#include "conjure/core/vfs/native_file_system.h"
+
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // opentype_font.h (docs/design/19_ui_system.md 3.1; moved with its cases from the editor kit's tests, 04b 3.16.2): the
 // sfnt reading under the kit's code ligatures, on the hand-built test font (truetype_builder.h): the table directory,
 // the metrics, the character map as stb_truetype selects it, kerning (GPOS pair adjustment, else the legacy 'kern'
-// table; 12.1.5), and every refusal. The case that reads the bundled Fira
-// Code stays with the editor's tests, which install it (test_font_loader.cpp).
+// table; 12.1.5), and every refusal; and the kerning of the engine font, installed beside the executable. The case
+// that reads the bundled Fira Code stays with the editor's tests, which install it (test_font_loader.cpp).
 
 using namespace conjure;
 using namespace conjure::text;
@@ -730,5 +734,53 @@ TEST_SUITE("text/opentype_font") {
         std::vector<std::byte> subtableCount = extended;
         write_u16(subtableCount, lookup + 4, 3000);
         CHECK(refusal(subtableCount).find("'GPOS'") != std::string::npos);
+    }
+
+    TEST_CASE("opentype_font - the engine font's regular face kerns its known pairs") {
+        core::vfs::native_file_system content(CONJURE_TEST_ENGINE_CONTENT_DIRECTORY, true);
+        core::result<std::vector<std::byte>> bytes = content.read_file("fonts/inter/Inter-Regular.ttf");
+        REQUIRE(bytes.has_value());
+        core::result<opentype_font> parsed = opentype_font::parse(std::move(bytes).value());
+        REQUIRE(parsed.has_value());
+        const opentype_font &inter = parsed.value();
+        CHECK(inter.has_kerning());
+        CHECK(inter.metrics().unitsPerEm == 2048);
+        CHECK(inter.kerning(inter.glyph_for(U'A'), inter.glyph_for(U'V')) == -140);
+        CHECK(inter.kerning(inter.glyph_for(U'T'), inter.glyph_for(U'o')) == -160);
+        CHECK(inter.kerning(inter.glyph_for(U'H'), inter.glyph_for(U'H')) == 0);
+    }
+
+    TEST_CASE("opentype_font - kerning_pairs fills the engine font's kerning as kerning() reads it pair by pair") {
+        core::vfs::native_file_system content(CONJURE_TEST_ENGINE_CONTENT_DIRECTORY, true);
+        core::result<std::vector<std::byte>> bytes = content.read_file("fonts/inter/Inter-Regular.ttf");
+        REQUIRE(bytes.has_value());
+        core::result<opentype_font> parsed = opentype_font::parse(std::move(bytes).value());
+        REQUIRE(parsed.has_value());
+        const opentype_font &inter = parsed.value();
+
+        // The glyphs of the engine font's sets (Latin-1 and general punctuation), as the font importer kerns them.
+        std::vector<u16> glyphs = {};
+        for (const auto [first, last] : {std::pair{U'\x20', U'\xFF'}, std::pair{U'\x2000', U'\x206F'}}) {
+            for (char32_t character = first; character <= last; ++character) {
+                const u16 glyph = inter.glyph_for(character);
+                if (glyph != 0) {
+                    glyphs.push_back(glyph);
+                }
+            }
+        }
+        std::sort(glyphs.begin(), glyphs.end());
+        glyphs.erase(std::unique(glyphs.begin(), glyphs.end()), glyphs.end());
+
+        std::vector<glyph_kerning> expected = {};
+        for (const u16 left : glyphs) {
+            for (const u16 right : glyphs) {
+                const i16 value = inter.kerning(left, right);
+                if (value != 0) {
+                    expected.push_back({left, right, value});
+                }
+            }
+        }
+        CHECK(expected.size() > 1000);
+        CHECK(inter.kerning_pairs(glyphs) == expected);
     }
 }

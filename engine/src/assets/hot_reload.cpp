@@ -210,6 +210,9 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty) {
             std::string assetPath = {};
             for (u32 mountIndex = 0; mountIndex < mDatabase->mounts().size(); ++mountIndex) {
                 const asset_mount &mount = mDatabase->mounts()[mountIndex];
+                if (mount.fileSystem != &mDatabase->vfs()) {
+                    continue;   // the watcher reports paths of the database's file system only
+                }
                 const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
                 if (core::str::starts_with(path, prefix)) {
                     assetPath = make_asset_path(mount.name, path.substr(prefix.size()));
@@ -232,9 +235,13 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty) {
             }
         }
 
-        // A side file belongs to every source that read it.
+        // A side file belongs to every source that read it. A mount over another file system (the engine's
+        // content) shares no file with the watched one, even when its root path matches.
         for (u32 mountIndex = 0; mountIndex < mDatabase->mounts().size(); ++mountIndex) {
             const asset_mount &mount = mDatabase->mounts()[mountIndex];
+            if (mount.fileSystem != &mDatabase->vfs()) {
+                continue;
+            }
             const std::string prefix = mount.rootPath.empty() ? std::string() : mount.rootPath + "/";
             if (!core::str::starts_with(path, prefix)) {
                 continue;

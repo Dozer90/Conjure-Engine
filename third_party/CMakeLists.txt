@@ -560,13 +560,17 @@ endif()
 # the dependency's own licence file, which the third-party notices print too: Inter's and JetBrains Mono's come from
 # their pinned archives; the Fira Code archive carries none, so Fira Code's own LICENSE is fetched from the
 # repository's 6.2 tag, pinned by its SHA-256 like the archives (one small file, not extracted). As every declaration
-# is named by a notice, Fira Code has two: the fonts, and the licence text they ship under. The block is editor-only:
-# a Distribution tree (CONJURE_BUILD_EDITOR is off there) neither downloads nor installs the fonts, and an export
-# copies named runtime files only, never fonts/.
+# is named by a notice, Fira Code has two: the fonts, and the licence text they ship under. The block is editor-only,
+# except Inter's archive, which every tree fetches for the engine font (Engine content, below): a Distribution tree
+# (CONJURE_BUILD_EDITOR is off there) installs no editor fonts, and an export copies named runtime files only, never
+# fonts/ or engine/. Inter's notice keeps the EDITOR scope: its copy in engine/ reaches a game only as cooked content,
+# which carries its licence in the game's content notices.
 conjure_third_party_notice(font_inter
     NAME "Inter" VERSION v4.1 LICENSE_ID "OFL-1.1" SCOPE EDITOR
     URL "https://github.com/rsms/inter"
-    NOTE "The editor's interface font: Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf in bin/fonts."
+    NOTE "The editor's interface font: Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf in bin/fonts. The \
+engine font, which every project can use: Inter-Regular.ttf, Inter-Bold.ttf, Inter-Italic.ttf and \
+Inter-BoldItalic.ttf in bin/engine/fonts/inter."
     FETCH font_inter LICENSE_FILES LICENSE.txt
 )
 conjure_third_party_notice(font_fira_code
@@ -591,11 +595,12 @@ conjure_third_party_notice(font_jetbrains_mono
 JetBrainsMono-SemiBold.ttf in bin/fonts."
     FETCH font_jetbrains_mono LICENSE_FILES OFL.txt
 )
+FetchContent_Declare(font_inter  # tag v4.1
+    URL      https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+    URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+)
+FetchContent_MakeAvailable(font_inter)
 if(CONJURE_BUILD_EDITOR)
-    FetchContent_Declare(font_inter  # tag v4.1
-        URL      https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
-        URL_HASH SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
-    )
     FetchContent_Declare(font_fira_code  # tag 6.2
         URL      https://github.com/tonsky/FiraCode/releases/download/6.2/Fira_Code_v6.2.zip
         URL_HASH SHA256=0949915ba8eb24d89fd93d10a7ff623f42830d7c5ffc3ecbf960e4ecad3e3e79
@@ -609,7 +614,7 @@ if(CONJURE_BUILD_EDITOR)
         URL      https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
         URL_HASH SHA256=6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf
     )
-    FetchContent_MakeAvailable(font_inter font_fira_code font_fira_code_license font_jetbrains_mono)
+    FetchContent_MakeAvailable(font_fira_code font_fira_code_license font_jetbrains_mono)
 
     # "<source>|<name in fonts/>": the font files keep their release names, which the loader's file name rule reads.
     set(editorFontFiles
@@ -668,6 +673,73 @@ if(CONJURE_BUILD_EDITOR)
     add_library(conjure::thirdparty::editor_fonts ALIAS conjure_thirdparty_editor_fonts)
     add_dependencies(conjure_thirdparty_editor_fonts conjure_thirdparty_editor_font_files)
 endif()
+
+#------------------------------------------------------------------------------
+# Engine content: <bin>/engine, the files behind the engine:// mount - every tree, data (no code)
+#------------------------------------------------------------------------------
+# The application opens <bin>/engine as a read-only file system and the asset database mounts it as engine://
+# (docs/design/19_ui_system.md 12.8), so every project can use the engine font with no import. Two sources: every
+# file under engine/content/ except its READMEs (the font document and the committed .meta of each installed file;
+# the database never writes a meta there), and the engine font's faces and licence from Inter's pinned archive. No
+# file that no importer reads is installed. The copies are declared outputs, so a removed bin/engine is filled again;
+# the folder is emptied before every copy, so a file dropped from the list does not stay behind in it.
+if(CMAKE_CONFIGURATION_TYPES)
+    set(engineContentDirectory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/engine")
+else()
+    set(engineContentDirectory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/engine")
+endif()
+# "<source>|<path under engine/>".
+set(engineContentFiles
+    "${font_inter_SOURCE_DIR}/extras/ttf/Inter-Regular.ttf|fonts/inter/Inter-Regular.ttf"
+    "${font_inter_SOURCE_DIR}/extras/ttf/Inter-Bold.ttf|fonts/inter/Inter-Bold.ttf"
+    "${font_inter_SOURCE_DIR}/extras/ttf/Inter-Italic.ttf|fonts/inter/Inter-Italic.ttf"
+    "${font_inter_SOURCE_DIR}/extras/ttf/Inter-BoldItalic.ttf|fonts/inter/Inter-BoldItalic.ttf"
+    "${font_inter_SOURCE_DIR}/LICENSE.txt|fonts/inter/LICENSE.txt"
+)
+set(engineContentRoot "${PROJECT_SOURCE_DIR}/engine/content")
+file(GLOB_RECURSE engineContentTracked LIST_DIRECTORIES false CONFIGURE_DEPENDS RELATIVE "${engineContentRoot}"
+    "${engineContentRoot}/*")
+list(SORT engineContentTracked)
+foreach(relativePath IN LISTS engineContentTracked)
+    cmake_path(GET relativePath FILENAME fileName)
+    if(NOT fileName STREQUAL "README.md")
+        list(APPEND engineContentFiles "${engineContentRoot}/${relativePath}|${relativePath}")
+    endif()
+endforeach()
+set(engineContentSources "")
+set(engineContentOutputs "")
+set(engineContentCommands COMMAND "${CMAKE_COMMAND}" -E rm -rf "${engineContentDirectory}")
+foreach(entry IN LISTS engineContentFiles)
+    string(REPLACE "|" ";" entryParts "${entry}")
+    list(GET entryParts 0 contentSource)
+    list(GET entryParts 1 contentPath)
+    if(NOT EXISTS "${contentSource}")
+        message(FATAL_ERROR "third_party: the engine content needs '${contentSource}': the pinned archive does not "
+                            "hold it, or it was never downloaded (FETCHCONTENT_FULLY_DISCONNECTED needs it there)")
+    endif()
+    cmake_path(GET contentPath PARENT_PATH contentFolder)
+    list(APPEND engineContentSources "${contentSource}")
+    list(APPEND engineContentOutputs "${engineContentDirectory}/${contentPath}")
+    list(APPEND engineContentCommands
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${engineContentDirectory}/${contentFolder}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${contentSource}" "${engineContentDirectory}/${contentPath}"
+    )
+endforeach()
+add_custom_command(
+    OUTPUT ${engineContentOutputs}
+    ${engineContentCommands}
+    DEPENDS ${engineContentSources}
+    COMMENT "third_party: installing the engine content into bin/engine"
+    VERBATIM
+)
+add_custom_target(conjure_thirdparty_engine_content_files DEPENDS ${engineContentOutputs})
+set_target_properties(conjure_thirdparty_engine_content_files PROPERTIES FOLDER "ThirdParty")
+
+# Linking the interface target orders the copy before the consumer: conjure_text links it, so every executable that
+# links the text module (the engine, the runtime, the editor and their tests) finds engine/ next to it.
+add_library(conjure_thirdparty_engine_content INTERFACE)
+add_library(conjure::thirdparty::engine_content ALIAS conjure_thirdparty_engine_content)
+add_dependencies(conjure_thirdparty_engine_content conjure_thirdparty_engine_content_files)
 
 #------------------------------------------------------------------------------
 # .NET hosting (nethost / hostfxr) - scripting only

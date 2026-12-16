@@ -16,6 +16,9 @@
 <circle cx="296" cy="286" r="8" fill="black"/>
 <circle cx="280" cy="286" r="8" fill="black"/>
 </mask>
+<mask id="node-thirdparty::engine_content" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="438" style="mask-type:luminance"><rect width="576" height="438" fill="white"/>
+<circle cx="324" cy="110" r="8" fill="black"/>
+</mask>
 <mask id="node-thirdparty::yyjson" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="438" style="mask-type:luminance"><rect width="576" height="438" fill="white"/>
 <circle cx="324" cy="186" r="8" fill="black"/>
 </mask>
@@ -24,11 +27,12 @@
 </defs>
 <path data-dependency="assets" data-consumer="text" d="M252,110 L280,138" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
 <path data-dependency="core" data-consumer="text" d="M252,186 L280,214" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
+<path data-dependency="thirdparty::engine_content" data-consumer="text" d="M324,110 L296,138" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-dependency="thirdparty::yyjson" data-consumer="text" d="M324,186 L296,214" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-dependency="text" data-consumer="ui" d="M280,286 L280,350 L272,358 L265.5,358" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)"/>
 <path data-dependency="text" data-consumer="engine" d="M296,286 L296,350 L304,358 L310.5,358" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
 <path data-trunk="public" data-consumer="text" d="M280,138 L280,224.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)"/>
-<path data-trunk="private" data-consumer="text" d="M296,214 L296,224.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
+<path data-trunk="private" data-consumer="text" d="M296,138 L296,224.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
 <text x="144" y="30" text-anchor="middle" fill="#c8c8c8" font-family="Futura Bk BT, sans-serif" font-size="19">Public</text>
 <text x="432" y="30" text-anchor="middle" fill="#c8c8c8" font-family="Futura Bk BT, sans-serif" font-size="19">Private</text>
 <a href="../../handbook/engine/text.html" target="_top">
@@ -43,6 +47,8 @@
 <rect x="32" y="138" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-core)"/>
 <text x="144" y="172" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">core</text>
 </a>
+<rect x="320" y="62" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-thirdparty::engine_content)"/>
+<text x="432" y="96" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">engine_content</text>
 <rect x="320" y="138" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-thirdparty::yyjson)"/>
 <text x="432" y="172" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">yyjson</text>
 <a href="../../handbook/engine/ui.html" target="_top">
@@ -57,5 +63,6 @@
 <circle data-port="core" data-access="public" cx="252" cy="186" r="4" fill="#8c8c8c"/>
 <circle data-port="text" data-access="private" cx="296" cy="286" r="4" fill="#8c8c8c"/>
 <circle data-port="text" data-access="public" cx="280" cy="286" r="4" fill="#8c8c8c"/>
+<circle data-port="thirdparty::engine_content" data-access="private" cx="324" cy="110" r="4" fill="#8c8c8c"/>
 <circle data-port="thirdparty::yyjson" data-access="private" cx="324" cy="186" r="4" fill="#8c8c8c"/>
 </svg>

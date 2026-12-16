@@ -2,8 +2,10 @@
 #include "conjure/testing/log_capture.h"
 #include "assets_test_support.h"
 
+#include "conjure/assets/asset_meta.h"
 #include "conjure/assets/file_watcher.h"
 #include "conjure/assets/hot_reload.h"
+#include "conjure/core/vfs/memory_file_system.h"
 
 #include <algorithm>
 #include <array>
@@ -239,6 +241,73 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(otherHandle.get<test_asset>()->content == "other|B");
         CHECK(fixture.count(asset_event_kind::RELOADED, fixture.texture) == 1);
         CHECK(fixture.count(asset_event_kind::RELOADED, other) == 1);
+    }
+
+    TEST_CASE("hot_reload - a side-file change leaves a mount over another file system alone") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        // A read-only mount over a file system of its own, as the engine's content is; this one has the same root
+        // path as the watched one and a side file of the same name. Every file of it has its committed meta.
+        core::vfs::memory_file_system content = {};
+        CONJURE_REQUIRE_OK(content.write_file("assets/shared.bin", bytes_of("E")));
+        CONJURE_REQUIRE_OK(content.write_file("assets/vendored.ta", bytes_of("side shared.bin\nvendored")));
+        asset_meta meta = {};
+        meta.id = test_id(1);
+        meta.importerId = std::string(test_importer::ID);
+        meta.importerVersion = 1;
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "assets/vendored.ta.meta", meta));
+        meta.id = test_id(2);
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "assets/shared.bin.meta", meta));
+        CONJURE_REQUIRE_OK(fixture.pipeline.database->add_mount("vendor", "assets", content, true));
+        CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->write_file("assets/shared.bin", bytes_of("A")));
+        fixture.pipeline.write_source("texture.ta", "side shared.bin\npixels");
+        fixture.pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        REQUIRE(fixture.pipeline.database->find_by_path("vendor://vendored.ta") == test_id(1));
+        asset_handle vendored = fixture.pipeline.manager->load(test_id(1));
+        fixture.pipeline.manager->reload(fixture.texture);
+        fixture.pipeline.manager->flush();
+        REQUIRE(vendored.state() == asset_state::LOADED);
+        CHECK(vendored.get<test_asset>()->content == "vendored|E");
+        fixture.events.clear();
+
+        CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->write_file("assets/shared.bin", bytes_of("B")));
+        CHECK(fixture.tick() == 1);
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(fixture.textureHandle.get<test_asset>()->content == "pixels|B");
+        CHECK(fixture.count(asset_event_kind::RELOADED, fixture.texture) == 1);
+        CHECK(fixture.count(asset_event_kind::RELOADED, test_id(1)) == 0);
+        CHECK(vendored.get<test_asset>()->content == "vendored|E");
+    }
+
+    TEST_CASE("hot_reload - a file added under the root path of a mount over another file system is not its asset") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        // A read-only mount over a file system of its own, rooted where the watched file system has a folder no
+        // project mount covers. A file the project adds there is not the mount's asset.
+        core::vfs::memory_file_system content = {};
+        CONJURE_REQUIRE_OK(content.write_file("extra/vendored.ta", bytes_of("vendored")));
+        asset_meta meta = {};
+        meta.id = test_id(1);
+        meta.importerId = std::string(test_importer::ID);
+        meta.importerVersion = 1;
+        CONJURE_REQUIRE_OK(write_asset_meta(content, "extra/vendored.ta.meta", meta));
+        CONJURE_REQUIRE_OK(fixture.pipeline.database->add_mount("vendor", "extra", content, true));
+        fixture.pipeline.scan_and_import();
+        REQUIRE(fixture.pipeline.database->find_by_path("vendor://vendored.ta") == test_id(1));
+        CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->write_file("extra/notes.txt", bytes_of("notes")));
+        fixture.watcher.add_root("extra");
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        fixture.events.clear();
+
+        CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->write_file("extra/vendored.ta", bytes_of("project")));
+        CHECK(fixture.tick() == 0);
+        CHECK(fixture.controller.last_report().sourcesReimported == 0);
+        CHECK(fixture.events.empty());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        const core::result<std::string> kept = content.read_text_file("extra/vendored.ta");
+        CONJURE_REQUIRE_OK(kept);
+        CHECK(kept.value() == "vendored");
     }
 
     TEST_CASE("hot_reload - removing a source keeps the payload loaded and marks the record MISSING_SOURCE") {

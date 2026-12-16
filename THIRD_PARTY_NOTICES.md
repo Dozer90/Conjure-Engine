@@ -2110,7 +2110,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-<!-- notice: {"hostProvided": false, "id": "font_inter", "license": "OFL-1.1", "name": "Inter", "note": "The editor's interface font: Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf in bin/fonts.", "scope": "editor", "url": "https://github.com/rsms/inter", "version": "v4.1"} -->
+<!-- notice: {"hostProvided": false, "id": "font_inter", "license": "OFL-1.1", "name": "Inter", "note": "The editor's interface font: Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf in bin/fonts. The engine font, which every project can use: Inter-Regular.ttf, Inter-Bold.ttf, Inter-Italic.ttf and Inter-BoldItalic.ttf in bin/engine/fonts/inter.", "scope": "editor", "url": "https://github.com/rsms/inter", "version": "v4.1"} -->
 <a id="notice-font_inter"></a>
 
 ## Inter
@@ -2120,7 +2120,7 @@ SOFTWARE.
 - Source: <https://github.com/rsms/inter>
 - Ends up in: Editor
 
-The editor's interface font: Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf in bin/fonts.
+The editor's interface font: Inter-Regular.ttf, Inter-Medium.ttf and Inter-SemiBold.ttf in bin/fonts. The engine font, which every project can use: Inter-Regular.ttf, Inter-Bold.ttf, Inter-Italic.ttf and Inter-BoldItalic.ttf in bin/engine/fonts/inter.
 
 `LICENSE.txt`:
 

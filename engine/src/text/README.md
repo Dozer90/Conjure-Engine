@@ -55,17 +55,20 @@ component's library unloads.
 ## Dependencies
 
 `conjure::core`, `conjure::assets`; yyjson privately (`conjure::thirdparty::yyjson`): the font document's parser reads
-it directly because `core::json` keeps no source positions and every diagnostic names a line. `conjure::ui` and the
-editor kit (`conjure_editor_kit`) depend on it.
+it directly because `core::json` keeps no source positions and every diagnostic names a line. Privately too,
+`conjure::thirdparty::engine_content`, which links no code: it installs `<bin>/engine` (the engine font, Inter, from
+`engine/content/` and the pinned Inter archive; `engine/content/README.md`) before any executable that links the
+module is built. `conjure::ui` and the editor kit (`conjure_editor_kit`) depend on it.
 
 ## Testing
 
 `tests/text/` (`conjure_text_tests`), one file per public header plus `test_font_importer.cpp` (the importers and the
-loader; `text_test_support.h` registers the types over a memory file system); the fonts are built by hand
-(`conjure/testing/truetype_builder.h`), so no case needs a downloaded font. The pool's cases install the fake
-rasteriser of `tests/text/support/` (the static library `conjure_text_test_fakes`: deterministic box glyphs, with
-counts of its contexts and faces). The kit's cases for its baked characters
-and the bundled fonts stay in `tests/editor/kit/text/`.
+loader; `text_test_support.h` registers the types over a memory file system) and `test_engine_content.cpp` (the
+installed `<bin>/engine`: a committed meta for every file, and the engine font imported through a read-only mount);
+the other fonts are built by hand (`conjure/testing/truetype_builder.h`), so no case needs a downloaded font. The
+pool's cases install the fake rasteriser of `tests/text/support/` (the static library `conjure_text_test_fakes`:
+deterministic box glyphs, with counts of its contexts and faces). The kit's cases for its baked characters and the
+bundled fonts stay in `tests/editor/kit/text/`.
 
 ```
 python tools/build.py --target conjure_text_tests
