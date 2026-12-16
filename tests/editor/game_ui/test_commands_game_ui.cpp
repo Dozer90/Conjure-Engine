@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // ui.create, ui.get, ui.edit and ui.generate (docs/design/19_ui_system.md 20.1).
@@ -360,6 +361,108 @@ TEST_SUITE("editor/game_ui/commands") {
             CHECK(editor_test::read_text_file(file) == original);
             (void) editor.ok("history.redo");
             CHECK(editor_test::read_text_file(file) == editedText);
+        }
+    }
+
+    TEST_CASE("ui.edit - unbind, set_member, remove_member and a null route apply, and undo writes the old bytes") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        constexpr std::string_view PATH = "assets://ui/hud.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        const std::filesystem::path file = editor.project_directory() / "assets" / "ui" / "hud.ui.json";
+        (void) editor.ok(
+          "ui.edit",
+          edit_args(
+            PATH,
+            revision_of(editor, PATH),
+            core::json::document::parse(R"([
+              {"op": "add_member", "category": "PROPERTY",
+               "member": {"name": "Score", "kind": "INT", "direction": "in", "default": 0}},
+              {"op": "add_member", "category": "EVENT", "member": {"name": "Paused"}},
+              {"op": "add_node", "parent": "Root", "node": {"type": "label", "name": "ScoreLabel"}},
+              {"op": "add_node", "parent": "Root", "node": {"type": "button", "name": "PauseButton"}},
+              {"op": "bind", "node": "ScoreLabel", "prop": "text", "source": "Score",
+               "convert": [{"fmt": "{0, number}"}]},
+              {"op": "set_route", "node": "PauseButton", "on": "clicked", "do": [{"do": "emit", "event": "Paused"}]}
+            ])").value()
+          )
+        );
+        const std::string original = editor_test::read_text_file(file);
+        const std::string revision = revision_of(editor, PATH);
+        const usize entries = editor.context().undo().size();
+
+        // Applies 'ops' and checks that undo writes the bytes from before the edit and redo the edited ones.
+        const auto edit = [&](std::string_view ops) {
+            const core::json::document edited =
+              editor.ok("ui.edit", edit_args(PATH, revision, core::json::document::parse(ops).value()));
+            const std::string editedText = editor_test::read_text_file(file);
+            CHECK(editedText != original);
+            CHECK(editor.context().undo().size() == entries + 1);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == original);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == editedText);
+            return edited;
+        };
+
+        SUBCASE("unbind removes the binding and nothing else") {
+            const core::json::document edited = edit(R"([{"op": "unbind", "node": "ScoreLabel", "prop": "text"}])");
+            CHECK_FALSE(edited.root()["contractChanged"].as_bool(true));
+            const core::json::document tree = tree_of(editor, PATH);
+            CHECK(tree.root()["bindings"].size() == 0);
+            CHECK(tree.root()["routes"].size() == 1);
+            CHECK(tree.root()["contract"]["properties"].size() == 1);
+        }
+        SUBCASE("set_member changes a member's fields, null clears one, and its id and name stay") {
+            (void) edit(R"([{"op": "set_member", "member": "Score", "values": {"default": 7, "direction": null}}])");
+            const core::json::document tree = tree_of(editor, PATH);
+            const core::json::value member = tree.root()["contract"]["properties"][0];
+            CHECK(member["default"].as_i64() == 7);
+            CHECK_FALSE(member.contains("direction"));
+            CHECK(member["id"].as_u64() == 1);
+            CHECK(member["name"].as_string() == "Score");
+            CHECK(member["kind"].as_string() == "INT");
+            CHECK(tree.root()["bindings"].size() == 1);
+        }
+        SUBCASE("set_route with do null removes the route and nothing else") {
+            const core::json::document edited =
+              edit(R"([{"op": "set_route", "node": "PauseButton", "on": "clicked", "do": null}])");
+            CHECK_FALSE(edited.root()["contractChanged"].as_bool(true));
+            const core::json::document tree = tree_of(editor, PATH);
+            CHECK(tree.root()["routes"].size() == 0);
+            CHECK(tree.root()["bindings"].size() == 1);
+            CHECK(tree.root()["contract"]["events"].size() == 1);
+        }
+        SUBCASE("remove_member takes a member once nothing binds or emits it") {
+            const core::json::document edited = edit(R"([
+              {"op": "unbind", "node": "ScoreLabel", "prop": "text"},
+              {"op": "set_route", "node": "PauseButton", "on": "clicked", "do": null},
+              {"op": "remove_member", "member": "Score"},
+              {"op": "remove_member", "member": "Paused"}
+            ])");
+            CHECK(edited.root()["contractChanged"].as_bool());
+            const core::json::document tree = tree_of(editor, PATH);
+            CHECK(tree.root()["contract"]["properties"].size() == 0);
+            CHECK(tree.root()["contract"]["events"].size() == 0);
+            // The ids of removed members are not given again.
+            CHECK(tree.root()["nextMemberId"].as_u64() == 3);
+        }
+        SUBCASE("remove_member of a bound property or an emitted event is refused with its diagnostic") {
+            using refusal = std::pair<std::string_view, std::string_view>;
+            for (const auto &[member, code] :
+                 {refusal{"Score", "UI_UNKNOWN_MEMBER"}, refusal{"Paused", "UI_UNKNOWN_EVENT"}}) {
+                CAPTURE(member);
+                core::json::document ops = core::json::document::array();
+                ops.push_back(core::json::object({{"op", "remove_member"}, {"member", member}}));
+                const protocol_response refused = editor.send("ui.edit", edit_args(PATH, revision, std::move(ops)));
+                CHECK_FALSE(refused.ok);
+                CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+                CHECK(contains(refused.errorDetails.to_string(), code));
+                CHECK(editor_test::read_text_file(file) == original);
+                CHECK(revision_of(editor, PATH) == revision);
+                CHECK(editor.context().undo().size() == entries);
+            }
         }
     }
 
