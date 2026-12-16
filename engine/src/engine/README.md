@@ -43,7 +43,10 @@ directory and logs one ERROR for a missing or refused one, then goes on. FreeTyp
 component is held per process: the first application that needs it loads it, later ones count themselves in, and
 the last to stop calls `text::uninstall_glyph_rasteriser()` and then unloads the library. That runs in `stop_core()`,
 after the subsystems (and with them the UI's glyph pool) have stopped. A cooked application started while another
-holds the component uses that one and does not load its own listed file.
+holds the component uses that one and does not load its own listed file. Only a holder's UI glyph pool takes the
+rasteriser (`engine_services::holdsFreetype` sets `glyph_pool_desc::installedRasteriser`): an application that holds
+none (a cooked game that lists no component, or a run whose own load failed) never calls into a library that another
+application's stop unloads, and its DYNAMIC text draws nothing.
 
 The asset database is built over the project file system with the `assets_root` directory as its `assets`
 mount when that root lies inside the project; an absolute or parent-relative root is built over the dedicated

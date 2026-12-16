@@ -63,7 +63,7 @@ class CONJURE_API glyph_pool
 
 <div class="function-declaration" id="function-begin-frame-1"><pre><code><span class="k">void</span> begin_frame();</code></pre></div>
 
-<p>Starts a frame: clears the dirty list and the requests, picks up the installed rasteriser, and destroys the faces of payloads that only the pool still holds (the previous frame&#x27;s <code><a href="#function-rasterise-1">rasterise</a>()</code> has joined, so no job still reads them).</p>
+<p>Starts a frame: clears the dirty list and the requests, picks up the installed rasteriser (unless the desc&#x27;s <code>installedRasteriser</code> is <code>false</code>), and destroys the faces of payloads that only the pool still holds (the previous frame&#x27;s <code><a href="#function-rasterise-1">rasterise</a>()</code> has joined, so no job still reads them).</p>
 
 #### `dirty_pages` {#function-dirty-pages}
 

@@ -46,8 +46,9 @@ namespace conjure::text {
     inline constexpr u32 GLYPH_SUBPIXEL_PHASES = 4;
 
     /// <summary>
-    /// The largest page count a pool takes: four times it, the most a pool over its budget may grow to, still fits the
-    /// 16-bit page index below its no-page value.
+    /// The largest page count a pool takes; a larger desc count is clamped to it. A pool never opens more pages than
+    /// its desc's count. The value is a quarter of the 16-bit no-page value, so the growth past the budget to four
+    /// times the count that 12.1.7 plans still fits the page index.
     /// </summary>
     inline constexpr u32 GLYPH_POOL_MAX_PAGES = 0xFFFFu / 4u;
 
@@ -103,7 +104,7 @@ namespace conjure::text {
     /// A lookup's answer. The placement is valid for CACHED and FALLBACK only, until the next begin_frame(). TOFU
     /// holds no pool region: paint draws the tofu family's code-built box itself, as solid quads (the outline of the
     /// em box at the run's metrics, the tofu family's glyph), so a full pool never needs a page for it. REQUESTED
-    /// carries its request number, or NO_GLYPH_REQUEST when nothing was queued (no rasteriser is installed, or the
+    /// carries its request number, or NO_GLYPH_REQUEST when nothing was queued (the pool has no rasteriser, or the
     /// frame's request list is full and the glyph is asked again next frame).
     /// </summary>
     struct glyph_lookup {
@@ -115,12 +116,16 @@ namespace conjure::text {
 
     /// <summary>
     /// The pool's settings (project settings ui.text.dynamic_pool_pages and ui.text.rasterise_per_frame). Zero counts
-    /// are raised to one; pages are clamped to GLYPH_POOL_MAX_PAGES.
+    /// are raised to one; pages are clamped to GLYPH_POOL_MAX_PAGES. A pool whose owner does not hold the rasteriser's
+    /// library (an application that does not hold the conjure_freetype component) sets installedRasteriser false: it
+    /// never picks up the process's rasteriser, so it never calls into a library another holder may unload, and its
+    /// glyphs draw nothing.
     /// </summary>
     struct glyph_pool_desc {
         u32 pages = DEFAULT_GLYPH_POOL_PAGES;
         u32 rasterisePerFrame = DEFAULT_RASTERISE_PER_FRAME;
         u32 requestCapacity = 4096;     // the most distinct requests a frame queues; more draw as REQUESTED next frame
+        bool installedRasteriser = true;
     };
 
     /// <summary>
@@ -161,9 +166,9 @@ namespace conjure::text {
 
         public:
             /// <summary>
-            /// Starts a frame: clears the dirty list and the requests, picks up the installed rasteriser, and destroys
-            /// the faces of payloads that only the pool still holds (the previous frame's rasterise() has joined, so
-            /// no job still reads them).
+            /// Starts a frame: clears the dirty list and the requests, picks up the installed rasteriser (unless the
+            /// desc's installedRasteriser is false), and destroys the faces of payloads that only the pool still holds
+            /// (the previous frame's rasterise() has joined, so no job still reads them).
             /// </summary>
             void begin_frame();
 

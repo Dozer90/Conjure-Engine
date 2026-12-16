@@ -29,8 +29,9 @@
 // requested in a frame is drawn in that frame; glyphs drawn this frame are never evicted and a pool full of them draws
 // the tofu box; the per-frame budget falls back to the nearest cached size; the pages and statistics do not depend on
 // the worker count; a reloaded font's old payload outlives its last rasterisation and is released at the next frame;
-// a warm frame allocates nothing. With the real conjure_freetype component installed, the engine font's glyphs match
-// the committed hashes of tests/text/data/dynamic_glyph_hashes.json and a warm frame still allocates nothing.
+// a pool set not to take the installed rasteriser never references it; a warm frame allocates nothing. With the real
+// conjure_freetype component installed, the engine font's glyphs match the committed hashes of
+// tests/text/data/dynamic_glyph_hashes.json and a warm frame still allocates nothing.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -307,6 +308,32 @@ TEST_SUITE("text/glyph_pool") {
         const scoped_fake_rasteriser fake = {};
         const std::vector<glyph_key> keys = {key_of(family, 5, 16.0f)};
         CHECK(run_frame(pool, family, keys)[0].status == glyph_lookup_status::CACHED);
+    }
+
+    TEST_CASE("glyph_pool - a pool that does not take the installed rasteriser queues nothing and never references "
+              "it") {
+        const scoped_fake_rasteriser fake = {};
+        const std::weak_ptr<detail::glyph_rasteriser> installed = detail::installed_glyph_rasteriser();
+        REQUIRE(installed.use_count() == 2);    // the installation and the scoped fake
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_pool_desc desc = {};
+        desc.installedRasteriser = false;
+        glyph_pool pool(desc);
+
+        for (u32 frame = 0; frame < 2; ++frame) {
+            pool.begin_frame();
+            const glyph_lookup found = pool.lookup(family, key_of(family, 5, 16.0f));
+            CHECK(found.status == glyph_lookup_status::REQUESTED);
+            CHECK(found.request == NO_GLYPH_REQUEST);
+            pool.rasterise(nullptr);
+            CHECK(pool.result(found.request).status == glyph_lookup_status::REQUESTED);
+            CHECK(installed.use_count() == 2);
+        }
+        CHECK(fake.counters().contextsCreated == 0);
+        CHECK(fake.counters().glyphsRendered == 0);
+        CHECK(pool.stats() == glyph_pool_stats{});
+        CHECK(pool.page_count() == 0);
     }
 
     TEST_CASE("glyph_pool - a glyph drawn this frame is never evicted, a pool full of them draws the tofu box, counts "

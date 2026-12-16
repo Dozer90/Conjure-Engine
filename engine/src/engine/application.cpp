@@ -754,6 +754,10 @@ core::result<void> application::start_core() {
         held.holders = 1;
         mRuntimeComponents.push_back(row.component);
     }
+    // The rasteriser is process-wide, but only a holder's glyph pool may use it: the library unloads when its last
+    // holder stops, while an application that does not hold it may still run.
+    services.holdsFreetype =
+      std::ranges::find(mRuntimeComponents, core::runtime_component::FREETYPE) != mRuntimeComponents.end();
 
     mContext.frameMemory = services.frameMemory.get();
     mContext.jobs = &services.jobs;

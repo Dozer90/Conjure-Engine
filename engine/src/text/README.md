@@ -68,7 +68,8 @@ system, 0 for the calling thread), so `create_context()` runs on several threads
 the join, and faces are destroyed only on the main thread in `begin_frame()`, once nothing outside the pool holds their
 payload. The installed rasteriser is changed on the main thread between frames; a pool keeps the one it picked up,
 with its contexts and faces, until its next `begin_frame()` or its destruction, so shutdown ends the pool before the
-component's library unloads.
+component's library unloads. A pool whose `glyph_pool_desc::installedRasteriser` is false (its owner does not hold the
+component's library) never picks the installed rasteriser up.
 
 ## Dependencies
 

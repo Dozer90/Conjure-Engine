@@ -636,8 +636,10 @@ namespace conjure::text {
         pool.requests.clear();
         pool.packedRequests = 0;
 
-        // A new rasteriser may draw what the old one refused.
-        std::shared_ptr<detail::glyph_rasteriser> installed = detail::installed_glyph_rasteriser();
+        // A new rasteriser may draw what the old one refused. A pool whose owner does not hold the rasteriser's library
+        // never takes it: the holder's stop unloads that library while this pool may still run.
+        std::shared_ptr<detail::glyph_rasteriser> installed =
+          pool.desc.installedRasteriser ? detail::installed_glyph_rasteriser() : nullptr;
         if (installed != pool.rasteriser) {
             pool.workers.clear();
             pool.rasteriser = std::move(installed);

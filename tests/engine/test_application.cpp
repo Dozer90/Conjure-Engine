@@ -6,6 +6,7 @@
 #include "conjure/testing/test_environment.h"
 #include "engine_test_support.h"
 
+#include "conjure/assets/asset_pack.h"
 #include "conjure/core/clock.h"
 #include "conjure/core/error.h"
 #include "conjure/core/image.h"
@@ -287,6 +288,34 @@ namespace {
             [[nodiscard]] f32 scale_at_frame_end() const noexcept {
                 return mScaleAtFrameEnd;
             }
+    };
+
+    /// <summary>
+    /// A glyph rasteriser that makes no context: it stands in for the one a holder of conjure_freetype installs.
+    /// </summary>
+    class application_test_rasteriser final : public text::detail::glyph_rasteriser {
+        public:
+            [[nodiscard]] core::result<std::unique_ptr<text::detail::glyph_rasteriser_context>> create_context()
+              override {
+                return core::make_error(core::error_code::UNSUPPORTED, "the stand-in rasteriser draws nothing");
+            }
+    };
+
+    /// <summary>
+    /// Uninstalls the process's rasteriser when it goes out of scope, so a case that installs one and then fails a
+    /// REQUIRE leaves none behind for the later cases of the same run.
+    /// </summary>
+    class uninstall_rasteriser_at_exit {
+        public:
+            uninstall_rasteriser_at_exit() = default;
+            ~uninstall_rasteriser_at_exit() {
+                text::detail::install_glyph_rasteriser(nullptr);
+            }
+
+            uninstall_rasteriser_at_exit(const uninstall_rasteriser_at_exit &) = delete;
+            uninstall_rasteriser_at_exit &operator=(const uninstall_rasteriser_at_exit &) = delete;
+            uninstall_rasteriser_at_exit(uninstall_rasteriser_at_exit &&) = delete;
+            uninstall_rasteriser_at_exit &operator=(uninstall_rasteriser_at_exit &&) = delete;
     };
 
     /// <summary>
@@ -736,6 +765,45 @@ TEST_SUITE("engine/application") {
             second.shutdown();
             CHECK(text::detail::installed_glyph_rasteriser() == nullptr);
         }
+    }
+
+    TEST_CASE("application - an application that does not hold conjure_freetype never takes the process's rasteriser") {
+        // The rasteriser is process-wide, but its library unloads when the last application holding the component
+        // stops. An exported game whose project.json lists no component holds none, so its glyph pool must never
+        // keep the rasteriser: a stand-in rasteriser installed here plays the holder's.
+        temp_directory directory("engine_application_component_non_holder");
+        std::filesystem::create_directories(directory.path() / "cooked");
+        {
+            // An export of no assets: an empty pack.
+            core::vfs::native_file_system cooked(directory.path() / "cooked", false);
+            const assets::pack_writer pack = {};
+            CONJURE_REQUIRE_OK(pack.write(cooked, "content.cpak"));
+            CONJURE_REQUIRE_OK(pack.write_manifest(cooked, "manifest.json"));
+        }
+        const project exported = engine_test::write_project(
+          directory.path(),
+          "exported",
+          "",
+          R"("cooked": true, "cooked_root": "cooked", "runtime_components": [])"
+        );
+        REQUIRE(text::detail::installed_glyph_rasteriser() == nullptr);
+        const uninstall_rasteriser_at_exit uninstallAtExit = {};
+        std::shared_ptr<application_test_rasteriser> installed = std::make_shared<application_test_rasteriser>();
+        const std::weak_ptr<application_test_rasteriser> rasteriser = installed;
+        text::detail::install_glyph_rasteriser(std::move(installed));
+        REQUIRE(rasteriser.use_count() == 1);
+
+        application game(project_desc(exported, false));
+        CONJURE_REQUIRE_OK(game.initialise());
+        CONJURE_REQUIRE_OK(game.step_frame());
+        CONJURE_REQUIRE_OK(game.step_frame());
+        CHECK(rasteriser.use_count() == 1);
+
+        // The holder stops: once uninstalled, nothing keeps the rasteriser, so its library could unload here.
+        text::detail::install_glyph_rasteriser(nullptr);
+        CHECK(rasteriser.expired());
+        CONJURE_REQUIRE_OK(game.step_frame());
+        game.shutdown();
     }
 
     TEST_CASE("application - starting and stopping the game UI without a registry creates nothing and draws nothing") {

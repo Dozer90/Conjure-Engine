@@ -217,6 +217,8 @@ core::result<void> ui_subsystem::startup(engine_context &context) {
         desc.pool.pages = budgets.dynamicPoolPages;
         desc.pool.rasterisePerFrame = budgets.rasterisePerFrame;
     }
+    // Only an application that holds conjure_freetype rasterises with it; another one's text draws nothing.
+    desc.pool.installedRasteriser = mServices->holdsFreetype;
     desc.jobs = &mServices->jobs;
     mRuntime = std::make_unique<ui::ui_runtime>(desc);
     context.ui = mRuntime.get();

@@ -73,6 +73,7 @@ namespace conjure::engine {
         std::shared_ptr<core::vfs::file_system> cookedFileSystem = nullptr;    // the cooked root of an exported project
         core::vfs::mount_table mounts = {};
         bool cooked = false;
+        bool holdsFreetype = false;     // this application holds conjure_freetype, so its glyph pool may draw with it
 
         /*---------------------------------------------------------------*/
         // Platform (step 6)
