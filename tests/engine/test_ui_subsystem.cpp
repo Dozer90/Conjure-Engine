@@ -42,9 +42,11 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/text/glyph_pool.h"
 #include "conjure/ui/contract.h"
+#include "conjure/ui/draw_data.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_document.h"
 #include "conjure/ui/ui_runtime.h"
+#include "conjure/ui/value.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/core/image.h"
@@ -107,6 +109,24 @@ namespace {
       "bindings": [],
       "routes": [{"node": 2, "on": "clicked", "do": [{"do": "emit", "event": "Clicked"}]}]})";
 
+    // The same screen with a score label bound to its INT member Score (member index 0), in the engine's font.
+    constexpr std::string_view UI_SUBSYSTEM_SCORE_HUD = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
+      "nextNodeId": 4, "nextMemberId": 3,
+      "contract": {"name": "TestScoreHud",
+        "properties": [{"id": 2, "name": "Score", "kind": "INT", "direction": "in", "default": 0}],
+        "events": [{"id": 1, "name": "Clicked", "payload": []}]},
+      "root": {"id": 1, "type": "panel", "name": "Root", "colour": [1, 0, 0, 1], "children": [
+        {"id": 2, "type": "button", "name": "Go", "layout": {"pivot": [0, 0],
+          "x": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 960}},
+          "y": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 540}}}},
+        {"id": 3, "type": "label", "name": "Points", "text": "Score", "size": 120, "layout": {"pivot": [0, 0],
+          "x": {"anchor": 0, "position": 0, "size": {"mode": "FIT"}}, "y": {"anchor": 0, "position": 600}}}]},
+      "bindings": [{"node": 3, "prop": "text", "source": "Score", "convert": [{"fmt": "Score {0, number}"}]}],
+      "routes": [{"node": 2, "on": "clicked", "do": [{"do": "emit", "event": "Clicked"}]}]})";
+
+    constexpr std::string_view UI_SUBSYSTEM_SCORE_SETTINGS = R"("ui": {"registry": "assets://ui/game.uiregistry.json",
+      "default_font": "engine://fonts/inter/inter.font.json"})";
+
     constexpr std::string_view UI_SUBSYSTEM_REGISTRY = R"({"format": "conjure.ui_registry", "version": 1,
       "instances": [{"name": "Hud", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"}]})";
 
@@ -121,16 +141,18 @@ namespace {
     }
 
     /// <summary>
-    /// A project in 'directory' holding the HUD and a registry that starts it, with 'settings' as its project.json
-    /// "ui" member (by default naming that registry), as an application descriptor over 'config'.
+    /// A project in 'directory' holding the HUD ('hud', by default UI_SUBSYSTEM_HUD) and a registry that starts it,
+    /// with 'settings' as its project.json "ui" member (by default naming that registry), as an application descriptor
+    /// over 'config'.
     /// </summary>
     [[nodiscard]] application_desc ui_subsystem_project(
       const temp_directory &directory,
       engine_config config,
       std::string_view settings = UI_SUBSYSTEM_SETTINGS,
-      std::string_view registry = UI_SUBSYSTEM_REGISTRY
+      std::string_view registry = UI_SUBSYSTEM_REGISTRY,
+      std::string_view hud = UI_SUBSYSTEM_HUD
     ) {
-        ui_subsystem_write(directory.path() / "assets" / "ui" / "hud.ui.json", UI_SUBSYSTEM_HUD);
+        ui_subsystem_write(directory.path() / "assets" / "ui" / "hud.ui.json", hud);
         ui_subsystem_write(directory.path() / "assets" / "ui" / "game.uiregistry.json", registry);
         project loaded = engine_test::write_project(directory.path(), "ui_game", {}, settings);
         config.projectPath = loaded.root_directory();
@@ -255,10 +277,16 @@ namespace {
 
         /// <summary>
         /// An editor whose project.json "ui" member is 'settings', its picture 'size' pixels square, with 'overlay'
-        /// (when given) attached at initialise over the game's layers, as the editor's ImGui layer is.
+        /// (when given) attached at initialise over the game's layers, as the editor's ImGui layer is, and 'hud' as
+        /// the document the registry starts.
         /// </summary>
-        ui_subsystem_editor(std::string_view settings, u32 size, std::unique_ptr<layer> overlay = nullptr) :
-            app(ui_subsystem_project(directory, editor_config(), settings)),
+        ui_subsystem_editor(
+          std::string_view settings,
+          u32 size,
+          std::unique_ptr<layer> overlay = nullptr,
+          std::string_view hud = UI_SUBSYSTEM_HUD
+        ) :
+            app(ui_subsystem_project(directory, editor_config(), settings, UI_SUBSYSTEM_REGISTRY, hud)),
             pictureSize(static_cast<f32>(size)) {
             if (overlay != nullptr) {
                 REQUIRE(app.layers().push_overlay(std::move(overlay)) != nullptr);
@@ -564,6 +592,49 @@ TEST_SUITE("engine/ui_subsystem") {
         app.stop_game_ui();
     }
 
+    TEST_CASE("ui_subsystem - the first Play lays out before its first picture after edit frames on the window") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        // The editor's first frame runs before its Game panel exists, on the default WINDOW surface.
+        CHECK(app.current_game_ui_surface().mode == game_ui_surface_mode::WINDOW);
+        CONJURE_REQUIRE_OK(app.step_frame());
+
+        // The panel is docked behind another tab, so it hands over a hidden surface before and during Play.
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        const u64 layoutsBefore = app.context().ui->counters().layoutsRun;
+        ui_subsystem_show_hud(app);
+        // The game has had no surface since it started: it lays out against the whole picture.
+        CHECK(app.context().ui->counters().layoutsRun > layoutsBefore);
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        CHECK_FALSE(app.game_ui_has_list());
+        app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - a later Play lays out before its first picture after an edit frame on the picture") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        app.stop_game_ui();
+
+        // Back in edit mode the Game panel shows its picture for a frame, then is docked behind another tab.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        const u64 layoutsBefore = app.context().ui->counters().layoutsRun;
+        ui_subsystem_show_hud(app);
+        // The edit frame's picture came before this Play: the new game lays out against the whole picture.
+        CHECK(app.context().ui->counters().layoutsRun > layoutsBefore);
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        CHECK_FALSE(app.game_ui_has_list());
+        app.stop_game_ui();
+    }
+
     TEST_CASE("ui_subsystem - a cursor that leaves while the surface is hidden no longer hovers the button") {
         ui_subsystem_editor editor = {};
         application &app = editor.app;
@@ -726,8 +797,9 @@ TEST_SUITE("engine/ui_subsystem") {
         app.stop_game_ui();
     }
 
-    TEST_CASE("ui_subsystem - a steady frame of a shown HUD allocates nothing") {
-        ui_subsystem_editor editor = {};
+    TEST_CASE("ui_subsystem - a steady frame of a shown HUD whose bound score text changes allocates nothing") {
+        // A 256-pixel picture draws the 120-unit score label 16 pixels high, from the engine's font.
+        ui_subsystem_editor editor(UI_SUBSYSTEM_SCORE_SETTINGS, 256, nullptr, UI_SUBSYSTEM_SCORE_HUD);
         application &app = editor.app;
         editor.show_picture();
         // The same editor before Play, with no instance, stays within the frame loop's recorded budget: a failure here
@@ -748,21 +820,57 @@ TEST_SUITE("engine/ui_subsystem") {
 
         CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
         ui_subsystem_show_hud(app);
-        // Both slots of the render scene pair get their list, and publish, update, layout, paint and extract warm up.
-        for (u32 frame = 0; frame < 3; ++frame) {
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        const ui::instance_handle hud = ui_subsystem_hud(app);
+        u64 contractHash = 0;
+        {
+            const std::optional<assets::asset_id> id = app.context().assets->find("assets://ui/hud.ui.json");
+            REQUIRE(id.has_value());
+            const core::result<assets::asset_handle> document = app.context().assets->load_blocking(*id);
+            CONJURE_REQUIRE_OK(document);
+            const ui::ui_document &loaded = CONJURE_REQUIRE_NOT_NULL(document.value().get<ui::ui_document>());
+            const ui::contract_property *score = loaded.contract().find_property("Score");
+            REQUIRE(score != nullptr);
+            REQUIRE(score->index == 0);
+            contractHash = loaded.contract_hash();
+        }
+        // Scores of the same digits: every write changes the text, and no write needs a glyph not drawn before.
+        const auto write_score = [&runtime, hud, contractHash](u32 frame) {
+            const i32 score = frame % 2 == 0 ? 12 : 21;
+            CONJURE_REQUIRE_OK(runtime.set_value(hud, contractHash, 0, ui::value_view::of_int(score)));
+        };
+
+        // Both slots of the render scene pair get their list, and publish, update, layout, paint and extract warm up,
+        // with both scores laid out and their glyphs rasterised.
+        for (u32 frame = 0; frame < 4; ++frame) {
+            write_score(frame);
             CONJURE_REQUIRE_OK(app.step_frame());
         }
         REQUIRE(app.game_ui_has_list());
+        const text::glyph_pool_stats &glyphs = runtime.glyph_pool().stats();
+        CHECK(glyphs.glyphsRasterised > 0);
+        const u64 rasterisedBefore = glyphs.glyphsRasterised;
         for (u32 frame = 0; frame < 3; ++frame) {
             CAPTURE(frame);
+            const u64 paintsBefore = runtime.counters().paintsRun;
+            // The last warm-up frame wrote 21, so each measured frame changes the score, the write included.
             allocation_scope scope = {};
+            write_score(frame);
             CONJURE_REQUIRE_OK(app.step_frame());
             const u64 allocations = scope.allocation_count();
             CHECK_MESSAGE(
               allocations <= emptyFrame,
               "a steady UI frame allocated " << allocations << " block(s); the empty frame " << emptyFrame
             );
+            // The frame painted the new score from cached glyphs and extracted its text.
+            CHECK(runtime.counters().paintsRun == paintsBefore + 1);
+            const ui::draw_data &painted = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(ui::GAME_CONTEXT));
+            CHECK(std::ranges::any_of(painted.commands, [](const ui::draw_command &command) {
+                return command.material == ui::draw_material::COVERAGE_TEXT;
+            }));
         }
+        CHECK(glyphs.glyphsRasterised == rasterisedBefore);
+        CHECK(glyphs.fullPoolTofu == 0);
         CHECK(app.game_ui_has_list());
         app.stop_game_ui();
     }

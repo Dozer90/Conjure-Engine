@@ -445,6 +445,9 @@ core::result<void> ui_subsystem::start_game(const ui_project_settings &settings)
     }
     mRegistry = std::move(registry);
     mGameStarted = true;
+    // The rule counts from here: a surface the frames before Play had (the editor's first frame on the window, or an
+    // edit frame with the Game panel showing) is not this game's.
+    mHadSurface = false;
     return core::result<void>::success();
 }
 
