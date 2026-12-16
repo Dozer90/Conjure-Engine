@@ -3,15 +3,34 @@ using Conjure.Interop;
 namespace Conjure;
 
 /// <summary>
-/// The game's user interface. The Captures properties tell gameplay which input the game UI holds this frame, read
-/// straight from the shared frame block (no native call), so a game can skip its own handling of that input: a click
-/// on a button does not also fire the gun. The UI only ever holds presses, text and scrolling; key and button
-/// releases, mouse moves and stick positions always reach Input as well. Every value is false while nothing holds
-/// the input, and before the native handshake.
+/// The game's user interface. Instances reaches the instances of the project's UI registry through the facades the
+/// editor generates (UI.Instances.Hud.Health = 80), and ShowScreen presents one. The Captures properties tell
+/// gameplay which input the game UI holds this frame, read straight from the shared frame block (no native call), so
+/// a game can skip its own handling of that input: a click on a button does not also fire the gun. The UI only ever
+/// holds presses, text and scrolling; key and button releases, mouse moves and stick positions always reach Input as
+/// well. Every value is false while nothing holds the input, and before the native handshake.
 /// </summary>
 public static unsafe partial class UI
 {
     private static FrameBlock* Frame => NativeBridge.Frame;
+
+    /// <summary>
+    /// The registered instances of the game's UI: each registration of the project's UI registry is a property of
+    /// it, generated with the facades (UI.Instances.Hud). Every access is one native lookup, so code on a hot path
+    /// keeps the facade it returns. An unknown name gives a facade whose IsValid is false.
+    /// </summary>
+    public static UiInstances Instances => default;
+
+    /// <summary>
+    /// Shows 'screen' as the game's screen: at the start of the next SYNC it replaces the screen shown before, at
+    /// once, and that screen is hidden and kept. Showing the shown screen again changes nothing. Throws
+    /// UiInstanceNotAliveException when the instance is gone.
+    /// </summary>
+    public static void ShowScreen<T>(in T screen)
+        where T : struct, IUiContract<T>
+    {
+        screen.Instance.ShowScreen();
+    }
 
     /// <summary>
     /// True while the game UI holds the pointer this frame: the mouse is over one of its interactive elements or under

@@ -12,6 +12,9 @@
     "enabled": true,
     "assembly": "managed/Game.dll"
   },
+  "ui": {
+    "registry": "assets://ui/feature_test.uiregistry.json"
+  },
   "audio": {
     "groups": [
       {"name": "Music"},

@@ -39,6 +39,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Runtime/ScriptCatalog.cs
     Conjure.Managed/Runtime/ScriptClassInfo.cs
     Conjure.Managed/Runtime/ScriptRuntime.cs
+    Conjure.Managed/Runtime/UiDispatcher.cs
     Conjure.Managed/Api/AssetRef.cs
     Conjure.Managed/Api/Attributes.cs
     Conjure.Managed/Api/Audio.cs
@@ -92,9 +93,15 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Screen.cs
     Conjure.Managed/Api/RenderSettings.cs
     Conjure.Managed/Api/Rendering.cs
+    Conjure.Managed/Api/UI/IUiContract.cs
     Conjure.Managed/Api/UI/UI.cs
     Conjure.Managed/Api/UI/UiContractMismatchException.cs
+    Conjure.Managed/Api/UI/UiEvent.cs
+    Conjure.Managed/Api/UI/UiEventInfo.cs
+    Conjure.Managed/Api/UI/UiInstance.cs
     Conjure.Managed/Api/UI/UiInstanceNotAliveException.cs
+    Conjure.Managed/Api/UI/UiInstances.cs
+    Conjure.Managed/Api/UI/UiSubscription.cs
     Conjure.Managed/Interop/TypeForwards.cs
 )
 
@@ -102,6 +109,7 @@ set(CONJURE_MANAGED_SDK_SOURCES
 # out beside Conjure.Managed.dll with Conjure.Ui.xml.
 set(CONJURE_MANAGED_UI_SOURCES
     Conjure.Ui/Color.cs
+    Conjure.Ui/UiChangeMethod.cs
     Conjure.Ui/UiNativeApi.g.cs
     Conjure.Ui/UiStatusMapping.cs
     Conjure.Ui/Exceptions/UiReadOnlyException.cs
@@ -345,6 +353,11 @@ set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/Throwers.cs
     Conjure.TestScripts/TimeScaleProbe.cs
     Conjure.TestScripts/UiAssemblyProbes.cs
+    Conjure.TestScripts/UiProbes.cs
+    Conjure.TestScripts/UiPropertySetProbe.cs
+    Conjure.TestScripts/Generated/UI/GameplayHud.g.cs
+    Conjure.TestScripts/Generated/UI/GlobalUsings.g.cs
+    Conjure.TestScripts/Generated/UI/UiInstances.g.cs
 )
 
 if(CONJURE_BUILD_TESTS)

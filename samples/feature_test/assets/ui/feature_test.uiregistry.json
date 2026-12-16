@@ -1,0 +1,7 @@
+{
+  "format": "conjure.ui_registry",
+  "version": 1,
+  "instances": [
+    {"name": "Probe", "asset": "assets://ui/ui_probe.ui.json", "create": "STARTUP"}
+  ]
+}

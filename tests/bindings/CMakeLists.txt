@@ -34,6 +34,8 @@ set(CONJURE_BINDINGS_TEST_SOURCES
     test_time_bindings.cpp
     test_time_managed.cpp
     test_transform_bindings.cpp
+    test_ui_bindings.cpp
+    test_ui_managed.cpp
 )
 
 set(CONJURE_BINDINGS_TEST_DEPS
@@ -44,6 +46,7 @@ set(CONJURE_BINDINGS_TEST_DEPS
     conjure::platform
     conjure::scene
     conjure::scripting
+    conjure::ui
 )
 if(TARGET conjure::physics)
     list(APPEND CONJURE_BINDINGS_TEST_SOURCES test_physics_bindings.cpp)
@@ -72,7 +75,10 @@ conjure_add_test_module(bindings
 # The manifest the generator wrote, the binding coverage exclusions the feature_test scene run applies (checked offline
 # by test_call_counters.cpp) and, when the SDK is built, the managed outputs the [dotnet] cases load.
 set(bindingsExclusionsFile "${PROJECT_SOURCE_DIR}/tests/binding_exclusions.json")
+# test_ui_bindings.cpp and test_ui_managed.cpp import the UI tests' HUD fixture through their import helper.
+target_include_directories(conjure_bindings_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/ui")
 target_compile_definitions(conjure_bindings_tests PRIVATE
+    CONJURE_UI_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/ui/data"
     CONJURE_BINDINGS_MANIFEST_PATH="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/docs/generated/native_api_manifest.json>"
     CONJURE_BINDINGS_TEST_EXCLUSIONS_FILE="$<PATH:CMAKE_PATH,NORMALIZE,${bindingsExclusionsFile}>"
 )

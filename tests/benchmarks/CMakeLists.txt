@@ -97,12 +97,11 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::renderer conjure::rhi)
 endif()
 if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
-    list(APPEND CONJURE_BENCHMARK_SOURCES bench_scripts_update_phase.cpp bench_ui_dispatch.cpp)
+    list(APPEND CONJURE_BENCHMARK_SOURCES bench_scripts_update_phase.cpp)
     list(APPEND CONJURE_BENCHMARK_SCENARIOS
         scripting.update_10k
         scripting.update_10k_dod
         scripting.native_call_100k
-        scripting.ui_dispatch_1k_events
         engine.full_frame_10k_scripts
     )
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::scripting)
@@ -116,6 +115,12 @@ if(TARGET conjure::bindings)
         bindings.entity_spawn_1k_asset_ref
     )
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::bindings conjure::scripting)
+    # The UI property writes and the UI event handlers go through the bindings' ui group, so they build with the
+    # bindings; the HUD fixture is the UI tests' own.
+    list(APPEND CONJURE_BENCHMARK_SOURCES bench_ui_dispatch.cpp bench_ui_property_set.cpp bench_ui_support.h)
+    list(APPEND CONJURE_BENCHMARK_SCENARIOS scripting.ui_dispatch_1k_events scripting.ui_property_set_100k)
+    list(APPEND CONJURE_BENCHMARK_DEPS conjure::ui conjure::assets)
+    set(CONJURE_BENCH_UI_HUD_FILE "${PROJECT_SOURCE_DIR}/tests/ui/data/gameplay_hud.ui.json")
 endif()
 # The widget kit's frame budgets (docs/design/04b_editor_widget_kit.md 3.16.10 item 4): a headless editor drawn without
 # a renderer backend, with the Grid Sweeper command file of the editor tests and the fonts conjure_editor_ui installs.
@@ -172,6 +177,11 @@ target_compile_definitions(conjure_benchmarks PRIVATE
     CONJURE_BENCH_THRESHOLDS_FILE="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_THRESHOLDS_FILE}>"
     CONJURE_BENCH_ENFORCE_DEFAULT=$<IF:$<CONFIG:Debug>,0,1>
 )
+if(TARGET conjure::bindings)
+    target_compile_definitions(conjure_benchmarks PRIVATE
+        CONJURE_BENCH_UI_HUD_FILE="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_UI_HUD_FILE}>"
+    )
+endif()
 if(TARGET conjure::editor_ui)
     target_compile_definitions(conjure_benchmarks PRIVATE
         CONJURE_BENCH_EDITOR_COMMANDS_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_BENCH_EDITOR_COMMANDS_DIR}>"

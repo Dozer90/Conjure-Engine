@@ -28,5 +28,6 @@
     CONJURE_BINDINGS_STATUS(INTERNAL)            /* any other engine error; the message says which */                  \
     CONJURE_BINDINGS_STATUS(READ_ONLY)           /* a game script writes a UI member that is not its to write */       \
     CONJURE_BINDINGS_STATUS(INSTANCE_NOT_ALIVE)  /* the UI instance handle names no live instance */                   \
-    CONJURE_BINDINGS_STATUS(CONTRACT_MISMATCH)   /* a UI facade's contract hash differs from its document's */
+    CONJURE_BINDINGS_STATUS(CONTRACT_MISMATCH)   /* a UI facade's contract hash differs from its document's */         \
+    CONJURE_BINDINGS_STATUS(KIND_MISMATCH)       /* a UI value of another kind than the member's */
 // clang-format on

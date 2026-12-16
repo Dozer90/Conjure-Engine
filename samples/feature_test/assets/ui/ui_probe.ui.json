@@ -1,0 +1,45 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 3,
+  "nextMemberId": 8,
+  "contract": {
+    "name": "UiProbePanel",
+    "properties": [
+      {"id": 1, "name": "Score", "kind": "INT", "direction": "in", "default": 0},
+      {"id": 2, "name": "Speed", "kind": "FLOAT", "direction": "in", "default": 1.5},
+      {"id": 3, "name": "Title", "kind": "STRING", "direction": "in", "default": "Probe", "maxBytes": 32},
+      {"id": 4, "name": "Ready", "kind": "BOOL", "default": false},
+      {"id": 5, "name": "Tint", "kind": "COLOUR", "direction": "in", "default": [1, 1, 1, 1]},
+      {"id": 6, "name": "Icon", "kind": "ASSET", "direction": "in", "default": ""}
+    ],
+    "events": [
+      {"id": 7, "name": "Pressed", "payload": []}
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "colour": [0, 0, 0, 0],
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "PressButton",
+        "layout": {
+          "x": {"anchor": 1, "position": -16, "size": {"mode": "FIXED", "value": 48}},
+          "y": {"anchor": 0, "position": 16, "size": {"mode": "FIXED", "value": 48}},
+          "pivot": [1, 0]
+        }
+      }
+    ]
+  },
+  "bindings": [
+    {"node": 1, "prop": "colour", "source": "Tint"}
+  ],
+  "routes": [
+    {"node": 2, "on": "clicked", "do": [{"do": "emit", "event": "Pressed"}]}
+  ]
+}

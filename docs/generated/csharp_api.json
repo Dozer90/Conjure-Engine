@@ -9205,6 +9205,115 @@
       "members": []
     },
     {
+      "id": "T:Conjure.IUiContract`1",
+      "namespace": "Conjure",
+      "name": "IUiContract<T>",
+      "kind": "interface",
+      "declaration": [
+        "public interface IUiContract<T>\n    where T : struct, ",
+        {
+          "ref": "T:Conjure.IUiContract`1",
+          "text": "IUiContract"
+        },
+        "<T>"
+      ],
+      "doc": {
+        "summary": "A UI document's contract as Game code sees it: the facade the editor generates for each document (a readonly\nstruct over one UiInstance), so the generic UI calls take any facade without boxing."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.IUiContract`1.Wrap(Conjure.UiInstance)",
+          "kind": "method",
+          "name": "Wrap",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static abstract T Wrap(\n    ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " instance)"
+          ],
+          "doc": {
+            "summary": "The facade over 'instance'."
+          }
+        },
+        {
+          "id": "P:Conjure.IUiContract`1.Hash",
+          "kind": "property",
+          "name": "Hash",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static abstract ulong Hash { get; }"
+          ],
+          "doc": {
+            "summary": "The contract's hash, which every call passes so a facade older than its document fails instead of reaching\nthe wrong member."
+          }
+        },
+        {
+          "id": "P:Conjure.IUiContract`1.Instance",
+          "kind": "property",
+          "name": "Instance",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " Instance { get; }"
+          ],
+          "doc": {
+            "summary": "The instance the facade reads and writes."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.IUiEventArgs`1",
+      "namespace": "Conjure",
+      "name": "IUiEventArgs<T>",
+      "kind": "interface",
+      "declaration": [
+        "public interface IUiEventArgs<T>\n    where T : struct, ",
+        {
+          "ref": "T:Conjure.IUiEventArgs`1",
+          "text": "IUiEventArgs"
+        },
+        "<T>"
+      ],
+      "doc": {
+        "summary": "The arguments of one UI event, generated nested in the facade that declares the event."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.IUiEventArgs`1.Read(Conjure.UiEventInfo,System.ReadOnlySpan{System.Byte})",
+          "kind": "method",
+          "name": "Read",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static abstract T Read(\n    ",
+            {
+              "ref": "T:Conjure.UiEventInfo",
+              "text": "UiEventInfo"
+            },
+            " info,\n    ",
+            {
+              "ref": "T:System.ReadOnlySpan`1",
+              "text": "ReadOnlySpan"
+            },
+            "<byte> payload)"
+          ],
+          "doc": {
+            "summary": "The arguments of one occurrence from its 'info' and its payload bytes."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.Input",
       "namespace": "Conjure",
       "name": "Input",
@@ -9963,6 +10072,19 @@
           "value": "18",
           "doc": {
             "summary": "A UI facade's contract hash differs from its document's."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.BindingStatus.KindMismatch",
+          "kind": "enum_member",
+          "name": "KindMismatch",
+          "access": "public",
+          "declaration": [
+            "KindMismatch = 19"
+          ],
+          "value": "19",
+          "doc": {
+            "summary": "A UI value of another kind than the member's."
           }
         }
       ]
@@ -11856,6 +11978,240 @@
           "value": "137",
           "doc": {
             "summary": "The set scale function of the time group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiIsAlive",
+          "kind": "enum_member",
+          "name": "UiIsAlive",
+          "access": "public",
+          "declaration": [
+            "UiIsAlive = 138"
+          ],
+          "value": "138",
+          "doc": {
+            "summary": "The is alive function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiMatches",
+          "kind": "enum_member",
+          "name": "UiMatches",
+          "access": "public",
+          "declaration": [
+            "UiMatches = 139"
+          ],
+          "value": "139",
+          "doc": {
+            "summary": "The matches function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiFindRegistered",
+          "kind": "enum_member",
+          "name": "UiFindRegistered",
+          "access": "public",
+          "declaration": [
+            "UiFindRegistered = 140"
+          ],
+          "value": "140",
+          "doc": {
+            "summary": "The find registered function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiGetBool",
+          "kind": "enum_member",
+          "name": "UiGetBool",
+          "access": "public",
+          "declaration": [
+            "UiGetBool = 141"
+          ],
+          "value": "141",
+          "doc": {
+            "summary": "The get bool function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiSetBool",
+          "kind": "enum_member",
+          "name": "UiSetBool",
+          "access": "public",
+          "declaration": [
+            "UiSetBool = 142"
+          ],
+          "value": "142",
+          "doc": {
+            "summary": "The set bool function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiGetI32",
+          "kind": "enum_member",
+          "name": "UiGetI32",
+          "access": "public",
+          "declaration": [
+            "UiGetI32 = 143"
+          ],
+          "value": "143",
+          "doc": {
+            "summary": "The get i32 function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiSetI32",
+          "kind": "enum_member",
+          "name": "UiSetI32",
+          "access": "public",
+          "declaration": [
+            "UiSetI32 = 144"
+          ],
+          "value": "144",
+          "doc": {
+            "summary": "The set i32 function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiGetF32",
+          "kind": "enum_member",
+          "name": "UiGetF32",
+          "access": "public",
+          "declaration": [
+            "UiGetF32 = 145"
+          ],
+          "value": "145",
+          "doc": {
+            "summary": "The get f32 function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiSetF32",
+          "kind": "enum_member",
+          "name": "UiSetF32",
+          "access": "public",
+          "declaration": [
+            "UiSetF32 = 146"
+          ],
+          "value": "146",
+          "doc": {
+            "summary": "The set f32 function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiGetColour",
+          "kind": "enum_member",
+          "name": "UiGetColour",
+          "access": "public",
+          "declaration": [
+            "UiGetColour = 147"
+          ],
+          "value": "147",
+          "doc": {
+            "summary": "The get colour function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiSetColour",
+          "kind": "enum_member",
+          "name": "UiSetColour",
+          "access": "public",
+          "declaration": [
+            "UiSetColour = 148"
+          ],
+          "value": "148",
+          "doc": {
+            "summary": "The set colour function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiGetString",
+          "kind": "enum_member",
+          "name": "UiGetString",
+          "access": "public",
+          "declaration": [
+            "UiGetString = 149"
+          ],
+          "value": "149",
+          "doc": {
+            "summary": "The get string function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiSetString",
+          "kind": "enum_member",
+          "name": "UiSetString",
+          "access": "public",
+          "declaration": [
+            "UiSetString = 150"
+          ],
+          "value": "150",
+          "doc": {
+            "summary": "The set string function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiGetAsset",
+          "kind": "enum_member",
+          "name": "UiGetAsset",
+          "access": "public",
+          "declaration": [
+            "UiGetAsset = 151"
+          ],
+          "value": "151",
+          "doc": {
+            "summary": "The get asset function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiSetAsset",
+          "kind": "enum_member",
+          "name": "UiSetAsset",
+          "access": "public",
+          "declaration": [
+            "UiSetAsset = 152"
+          ],
+          "value": "152",
+          "doc": {
+            "summary": "The set asset function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiSubscribe",
+          "kind": "enum_member",
+          "name": "UiSubscribe",
+          "access": "public",
+          "declaration": [
+            "UiSubscribe = 153"
+          ],
+          "value": "153",
+          "doc": {
+            "summary": "The subscribe function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiUnsubscribe",
+          "kind": "enum_member",
+          "name": "UiUnsubscribe",
+          "access": "public",
+          "declaration": [
+            "UiUnsubscribe = 154"
+          ],
+          "value": "154",
+          "doc": {
+            "summary": "The unsubscribe function of the ui group."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.NativeFunction.UiShowScreen",
+          "kind": "enum_member",
+          "name": "UiShowScreen",
+          "access": "public",
+          "declaration": [
+            "UiShowScreen = 155"
+          ],
+          "value": "155",
+          "doc": {
+            "summary": "The show screen function of the ui group."
           }
         }
       ]
@@ -17724,9 +18080,45 @@
         "public static class UI"
       ],
       "doc": {
-        "summary": "The game's user interface. The Captures properties tell gameplay which input the game UI holds this frame, read\nstraight from the shared frame block (no native call), so a game can skip its own handling of that input: a click\non a button does not also fire the gun. The UI only ever holds presses, text and scrolling; key and button\nreleases, mouse moves and stick positions always reach Input as well. Every value is false while nothing holds\nthe input, and before the native handshake."
+        "summary": "The game's user interface. Instances reaches the instances of the project's UI registry through the facades the\neditor generates (UI.Instances.Hud.Health = 80), and ShowScreen presents one. The Captures properties tell\ngameplay which input the game UI holds this frame, read straight from the shared frame block (no native call), so\na game can skip its own handling of that input: a click on a button does not also fire the gun. The UI only ever\nholds presses, text and scrolling; key and button releases, mouse moves and stick positions always reach Input as\nwell. Every value is false while nothing holds the input, and before the native handshake."
       },
       "members": [
+        {
+          "id": "M:Conjure.UI.ShowScreen``1(``0@)",
+          "kind": "method",
+          "name": "ShowScreen",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static void ShowScreen<T>(\n    in T screen)\n    where T : struct, ",
+            {
+              "ref": "T:Conjure.IUiContract`1",
+              "text": "IUiContract"
+            },
+            "<T>"
+          ],
+          "doc": {
+            "summary": "Shows 'screen' as the game's screen: at the start of the next SYNC it replaces the screen shown before, at\nonce, and that screen is hidden and kept. Showing the shown screen again changes nothing. Throws\nUiInstanceNotAliveException when the instance is gone."
+          }
+        },
+        {
+          "id": "P:Conjure.UI.Instances",
+          "kind": "property",
+          "name": "Instances",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static ",
+            {
+              "ref": "T:Conjure.UiInstances",
+              "text": "UiInstances"
+            },
+            " Instances { get; }"
+          ],
+          "doc": {
+            "summary": "The registered instances of the game's UI: each registration of the project's UI registry is a property of\nit, generated with the facades (UI.Instances.Hud). Every access is one native lookup, so code on a hot path\nkeeps the facade it returns. An unknown name gives a facade whose IsValid is false."
+          }
+        },
         {
           "id": "P:Conjure.UI.CapturesPointer",
           "kind": "property",
@@ -17769,6 +18161,86 @@
       ]
     },
     {
+      "id": "T:Conjure.UiChangeMethod",
+      "namespace": "Conjure",
+      "name": "UiChangeMethod",
+      "kind": "enum",
+      "assembly": "Conjure.Ui",
+      "declaration": [
+        "public enum UiChangeMethod : byte"
+      ],
+      "doc": {
+        "summary": "How a UI change or event came about, shared by Game code and UI scripts."
+      },
+      "members": [
+        {
+          "id": "F:Conjure.UiChangeMethod.DIRECT",
+          "kind": "enum_member",
+          "name": "DIRECT",
+          "access": "public",
+          "declaration": [
+            "DIRECT = 0"
+          ],
+          "value": "0",
+          "doc": {
+            "summary": "The player's input."
+          }
+        },
+        {
+          "id": "F:Conjure.UiChangeMethod.SCRIPT",
+          "kind": "enum_member",
+          "name": "SCRIPT",
+          "access": "public",
+          "declaration": [
+            "SCRIPT = 1"
+          ],
+          "value": "1",
+          "doc": {
+            "summary": "A Game script's write or call."
+          }
+        },
+        {
+          "id": "F:Conjure.UiChangeMethod.INDIRECT",
+          "kind": "enum_member",
+          "name": "INDIRECT",
+          "access": "public",
+          "declaration": [
+            "INDIRECT = 2"
+          ],
+          "value": "2",
+          "doc": {
+            "summary": "The UI reacting to a change elsewhere."
+          }
+        },
+        {
+          "id": "F:Conjure.UiChangeMethod.TOOL",
+          "kind": "enum_member",
+          "name": "TOOL",
+          "access": "public",
+          "declaration": [
+            "TOOL = 3"
+          ],
+          "value": "3",
+          "doc": {
+            "summary": "The editor or an agent."
+          }
+        },
+        {
+          "id": "F:Conjure.UiChangeMethod.RESET",
+          "kind": "enum_member",
+          "name": "RESET",
+          "access": "public",
+          "declaration": [
+            "RESET = 4"
+          ],
+          "value": "4",
+          "doc": {
+            "summary": "A reset to the document's default."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.UiContractMismatchException",
       "namespace": "Conjure",
       "name": "UiContractMismatchException",
@@ -17798,6 +18270,455 @@
           ],
           "doc": {
             "summary": "Creates the exception with the engine's message, which names the asset and the members that differ."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UiEventInfo",
+      "namespace": "Conjure",
+      "name": "UiEventInfo",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct UiEventInfo"
+      ],
+      "doc": {
+        "summary": "What every UI event handler receives about the occurrence: the instance that raised it, the player and how it\ncame about."
+      },
+      "members": [
+        {
+          "id": "P:Conjure.UiEventInfo.Instance",
+          "kind": "property",
+          "name": "Instance",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " Instance { get; }"
+          ],
+          "doc": {
+            "summary": "The instance that raised the event."
+          }
+        },
+        {
+          "id": "P:Conjure.UiEventInfo.Player",
+          "kind": "property",
+          "name": "Player",
+          "access": "public",
+          "declaration": [
+            "public int Player { get; }"
+          ],
+          "doc": {
+            "summary": "The index of the player whose UI raised the event (0 to 3), or 255 when no one player's did: a change a Game\nscript wrote carries 255."
+          }
+        },
+        {
+          "id": "P:Conjure.UiEventInfo.Method",
+          "kind": "property",
+          "name": "Method",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.UiChangeMethod",
+              "text": "UiChangeMethod"
+            },
+            " Method { get; }"
+          ],
+          "doc": {
+            "summary": "How the event came about: DIRECT for a click, SCRIPT for a change a Game script wrote."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UiEvent`1",
+      "namespace": "Conjure",
+      "name": "UiEvent<TArgs>",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct UiEvent<TArgs>\n    where TArgs : struct, ",
+        {
+          "ref": "T:Conjure.IUiEventArgs`1",
+          "text": "IUiEventArgs"
+        },
+        "<TArgs>"
+      ],
+      "doc": {
+        "summary": "One event of one UI instance, as a generated facade exposes it (hud.PauseClicked). A subscribed handler runs for\neach occurrence in the next UPDATE, before the scripts' OnUpdate."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.UiEvent`1.#ctor(Conjure.UiInstance,System.UInt64,System.Int32)",
+          "kind": "constructor",
+          "name": "UiEvent",
+          "access": "public",
+          "declaration": [
+            "public UiEvent(\n    ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " instance,\n    ulong contractHash,\n    int member)"
+          ],
+          "doc": {
+            "summary": "The event at index 'member' of the contract 'contractHash' on 'instance'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiEvent`1.Subscribe(Conjure.ScriptBehaviour,Conjure.UiHandler{`0})",
+          "kind": "method",
+          "name": "Subscribe",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.UiSubscription",
+              "text": "UiSubscription"
+            },
+            " Subscribe(\n    ",
+            {
+              "ref": "T:Conjure.ScriptBehaviour",
+              "text": "ScriptBehaviour"
+            },
+            " owner,\n    ",
+            {
+              "ref": "T:Conjure.UiHandler`1",
+              "text": "UiHandler"
+            },
+            "<TArgs> handler)"
+          ],
+          "doc": {
+            "summary": "Runs 'handler' for each occurrence until the subscription is disposed, its owner is destroyed or the instance\ngoes; the handler runs whether the subscribing script is active or not. A handler that throws three times in a\nrow is disabled for this subscription only. A hot reload drops every subscription, so scripts subscribe again in\nOnReload. Throws UiInstanceNotAliveException for a gone instance, UiContractMismatchException for a facade\nolder than its document and InvalidOperationException for an owner that is destroyed. Main thread only."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UiHandler`1",
+      "namespace": "Conjure",
+      "name": "UiHandler<TArgs>",
+      "kind": "delegate",
+      "declaration": [
+        "public delegate void UiHandler<TArgs>(\n    in TArgs args)\n    where TArgs : struct, ",
+        {
+          "ref": "T:Conjure.IUiEventArgs`1",
+          "text": "IUiEventArgs"
+        },
+        "<TArgs>"
+      ],
+      "doc": {
+        "summary": "A handler of a UI event: 'args' is valid only while the handler runs."
+      },
+      "members": []
+    },
+    {
+      "id": "T:Conjure.UiInstance",
+      "namespace": "Conjure",
+      "name": "UiInstance",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct UiInstance : ",
+        {
+          "ref": "T:System.IEquatable`1",
+          "text": "IEquatable"
+        },
+        "<",
+        {
+          "ref": "T:Conjure.UiInstance",
+          "text": "UiInstance"
+        },
+        ">"
+      ],
+      "interfaces": [
+        "T:System.IEquatable`1"
+      ],
+      "doc": {
+        "summary": "A game UI instance: the packed 64-bit handle (index | generation &lt;&lt; 32) and nothing else. The generated\nfacades read and write its members through it, passing their contract hash, so a facade older than a reloaded\ndocument fails with UiContractMismatchException instead of reaching the wrong member. Writes are staged and\npublished at the start of SYNC; reads see this frame's earlier writes. IsAlive and Matches never throw; every\ngetter and setter throws UiInstanceNotAliveException for a dead instance and UiReadOnlyException for a write to a\nmember only the UI writes. Main thread only."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.UiInstance.Matches(System.UInt64)",
+          "kind": "method",
+          "name": "Matches",
+          "access": "public",
+          "declaration": [
+            "public bool Matches(\n    ulong contractHash)"
+          ],
+          "doc": {
+            "summary": "True while the instance is alive and its contract hash is 'contractHash'. One native call; false, never an\nexception, for a dead instance or when it cannot be answered (no UI runtime, or a call off the main thread)."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.GetBoolean(System.UInt64,System.Int32)",
+          "kind": "method",
+          "name": "GetBoolean",
+          "access": "public",
+          "declaration": [
+            "public bool GetBoolean(\n    ulong contractHash,\n    int member)"
+          ],
+          "doc": {
+            "summary": "The BOOL member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.SetBoolean(System.UInt64,System.Int32,System.Boolean)",
+          "kind": "method",
+          "name": "SetBoolean",
+          "access": "public",
+          "declaration": [
+            "public void SetBoolean(\n    ulong contractHash,\n    int member,\n    bool value)"
+          ],
+          "doc": {
+            "summary": "Stages 'value' for the BOOL member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.GetInt32(System.UInt64,System.Int32)",
+          "kind": "method",
+          "name": "GetInt32",
+          "access": "public",
+          "declaration": [
+            "public int GetInt32(\n    ulong contractHash,\n    int member)"
+          ],
+          "doc": {
+            "summary": "The INT member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.SetInt32(System.UInt64,System.Int32,System.Int32)",
+          "kind": "method",
+          "name": "SetInt32",
+          "access": "public",
+          "declaration": [
+            "public void SetInt32(\n    ulong contractHash,\n    int member,\n    int value)"
+          ],
+          "doc": {
+            "summary": "Stages 'value' for the INT member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.GetSingle(System.UInt64,System.Int32)",
+          "kind": "method",
+          "name": "GetSingle",
+          "access": "public",
+          "declaration": [
+            "public float GetSingle(\n    ulong contractHash,\n    int member)"
+          ],
+          "doc": {
+            "summary": "The FLOAT member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.SetSingle(System.UInt64,System.Int32,System.Single)",
+          "kind": "method",
+          "name": "SetSingle",
+          "access": "public",
+          "declaration": [
+            "public void SetSingle(\n    ulong contractHash,\n    int member,\n    float value)"
+          ],
+          "doc": {
+            "summary": "Stages 'value' for the FLOAT member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.GetColor(System.UInt64,System.Int32)",
+          "kind": "method",
+          "name": "GetColor",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.Color",
+              "text": "Color"
+            },
+            " GetColor(\n    ulong contractHash,\n    int member)"
+          ],
+          "doc": {
+            "summary": "The COLOUR member at index 'member' of the contract 'contractHash', in linear RGBA."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.SetColor(System.UInt64,System.Int32,Conjure.Color)",
+          "kind": "method",
+          "name": "SetColor",
+          "access": "public",
+          "declaration": [
+            "public void SetColor(\n    ulong contractHash,\n    int member,\n    ",
+            {
+              "ref": "T:Conjure.Color",
+              "text": "Color"
+            },
+            " value)"
+          ],
+          "doc": {
+            "summary": "Stages 'value' (linear RGBA) for the COLOUR member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.GetString(System.UInt64,System.Int32)",
+          "kind": "method",
+          "name": "GetString",
+          "access": "public",
+          "declaration": [
+            "public string GetString(\n    ulong contractHash,\n    int member)"
+          ],
+          "doc": {
+            "summary": "The STRING member at index 'member' of the contract 'contractHash'. Allocates the string."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.SetString(System.UInt64,System.Int32,System.String)",
+          "kind": "method",
+          "name": "SetString",
+          "access": "public",
+          "declaration": [
+            "public void SetString(\n    ulong contractHash,\n    int member,\n    string? value)"
+          ],
+          "doc": {
+            "summary": "Stages 'value' (\"\" for null) for the STRING member at index 'member' of the contract 'contractHash'. A value\nover 64 KiB of UTF-8 throws ArgumentException."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.GetAsset(System.UInt64,System.Int32)",
+          "kind": "method",
+          "name": "GetAsset",
+          "access": "public",
+          "declaration": [
+            "public ",
+            {
+              "ref": "T:Conjure.AssetId",
+              "text": "AssetId"
+            },
+            " GetAsset(\n    ulong contractHash,\n    int member)"
+          ],
+          "doc": {
+            "summary": "The ASSET member at index 'member' of the contract 'contractHash'; AssetId.Null when it names none."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.SetAsset(System.UInt64,System.Int32,Conjure.AssetId)",
+          "kind": "method",
+          "name": "SetAsset",
+          "access": "public",
+          "declaration": [
+            "public void SetAsset(\n    ulong contractHash,\n    int member,\n    ",
+            {
+              "ref": "T:Conjure.AssetId",
+              "text": "AssetId"
+            },
+            " value)"
+          ],
+          "doc": {
+            "summary": "Stages 'value' for the ASSET member at index 'member' of the contract 'contractHash'."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.Equals(Conjure.UiInstance)",
+          "kind": "method",
+          "name": "Equals",
+          "access": "public",
+          "declaration": [
+            "public bool Equals(\n    ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " other)"
+          ],
+          "implements": [
+            "M:System.IEquatable`1.Equals(`0)"
+          ]
+        },
+        {
+          "id": "M:Conjure.UiInstance.Equals(System.Object)",
+          "kind": "method",
+          "name": "Equals",
+          "access": "public",
+          "declaration": [
+            "public override bool Equals(\n    object? obj)"
+          ],
+          "overrides": "M:System.Object.Equals(System.Object)"
+        },
+        {
+          "id": "M:Conjure.UiInstance.GetHashCode",
+          "kind": "method",
+          "name": "GetHashCode",
+          "access": "public",
+          "declaration": [
+            "public override int GetHashCode()"
+          ],
+          "overrides": "M:System.Object.GetHashCode"
+        },
+        {
+          "id": "M:Conjure.UiInstance.ToString",
+          "kind": "method",
+          "name": "ToString",
+          "access": "public",
+          "declaration": [
+            "public override string ToString()"
+          ],
+          "overrides": "M:System.Object.ToString"
+        },
+        {
+          "id": "M:Conjure.UiInstance.op_Equality(Conjure.UiInstance,Conjure.UiInstance)",
+          "kind": "operator",
+          "name": "operator ==",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool operator ==(\n    ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " left,\n    ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " right)"
+          ],
+          "doc": {
+            "summary": "True when both name the same instance."
+          }
+        },
+        {
+          "id": "M:Conjure.UiInstance.op_Inequality(Conjure.UiInstance,Conjure.UiInstance)",
+          "kind": "operator",
+          "name": "operator !=",
+          "access": "public",
+          "static": true,
+          "declaration": [
+            "public static bool operator !=(\n    ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " left,\n    ",
+            {
+              "ref": "T:Conjure.UiInstance",
+              "text": "UiInstance"
+            },
+            " right)"
+          ],
+          "doc": {
+            "summary": "True when the two name different instances."
+          }
+        },
+        {
+          "id": "P:Conjure.UiInstance.IsAlive",
+          "kind": "property",
+          "name": "IsAlive",
+          "access": "public",
+          "declaration": [
+            "public bool IsAlive { get; }"
+          ],
+          "doc": {
+            "summary": "True when the instance exists. One native call; false, never an exception, when it cannot be answered (no\nUI runtime, or a call off the main thread)."
           }
         }
       ]
@@ -17837,6 +18758,42 @@
       ]
     },
     {
+      "id": "T:Conjure.UiInstances",
+      "namespace": "Conjure",
+      "name": "UiInstances",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct UiInstances"
+      ],
+      "doc": {
+        "summary": "The registered instances of the game's UI, reached as UI.Instances. The editor generates one property per\nregistration of the project's UI registry (UI.Instances.Hud), each a call of Get with the registration's name."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.UiInstances.Get``1(System.ReadOnlySpan{System.Byte})",
+          "kind": "method",
+          "name": "Get",
+          "access": "public",
+          "declaration": [
+            "public T Get<T>(\n    ",
+            {
+              "ref": "T:System.ReadOnlySpan`1",
+              "text": "ReadOnlySpan"
+            },
+            "<byte> name)\n    where T : struct, ",
+            {
+              "ref": "T:Conjure.IUiContract`1",
+              "text": "IUiContract"
+            },
+            "<T>"
+          ],
+          "doc": {
+            "summary": "The instance registered under the UTF-8 'name', wrapped in the facade T. Never throws for an unknown name: the\nfacade's IsValid is then false and its members throw UiInstanceNotAliveException. One native call."
+          }
+        }
+      ]
+    },
+    {
       "id": "T:Conjure.UiReadOnlyException",
       "namespace": "Conjure",
       "name": "UiReadOnlyException",
@@ -17867,6 +18824,54 @@
           ],
           "doc": {
             "summary": "Creates the exception with the engine's message, which names the member."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UiSubscription",
+      "namespace": "Conjure",
+      "name": "UiSubscription",
+      "kind": "struct",
+      "declaration": [
+        "public readonly struct UiSubscription : ",
+        {
+          "ref": "T:System.IDisposable",
+          "text": "IDisposable"
+        }
+      ],
+      "interfaces": [
+        "T:System.IDisposable"
+      ],
+      "doc": {
+        "summary": "The token of one UI event subscription. Dispose ends it; disposing it again, or after its instance or owner went,\ndoes nothing."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.UiSubscription.Dispose",
+          "kind": "method",
+          "name": "Dispose",
+          "access": "public",
+          "declaration": [
+            "public void Dispose()"
+          ],
+          "implements": [
+            "M:System.IDisposable.Dispose"
+          ],
+          "doc": {
+            "summary": "Ends the subscription: no later occurrence reaches the handler, and one already taken this frame is skipped."
+          }
+        },
+        {
+          "id": "P:Conjure.UiSubscription.IsActive",
+          "kind": "property",
+          "name": "IsActive",
+          "access": "public",
+          "declaration": [
+            "public bool IsActive { get; }"
+          ],
+          "doc": {
+            "summary": "True while the handler runs for new occurrences: not disposed, not released with its instance or owner and\nnot disabled after three faults in a row."
           }
         }
       ]

@@ -86,4 +86,9 @@ public enum BindingStatus : ushort
     /// A UI facade's contract hash differs from its document's.
     /// </summary>
     ContractMismatch = 18,
+
+    /// <summary>
+    /// A UI value of another kind than the member's.
+    /// </summary>
+    KindMismatch = 19,
 }

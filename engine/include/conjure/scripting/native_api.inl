@@ -221,3 +221,45 @@ CONJURE_NATIVE_FN(rendering, supported_msaa_sample_counts, uint32_t, (void))
 // running frame keeps its scale; the configured scale stays for the editor's next Play). A negative or non-finite
 // scale is refused with INVALID_ARGUMENT.
 CONJURE_NATIVE_FN(time,      set_scale,            int32_t,   (float scale))
+// ui_*  (version 6; 19_ui_system.md 8.4, 8.8): the game UI's instances, values, subscriptions and ShowScreen, on the
+// GAME context. An instance is the packed u64 of ui::instance_handle, a subscription that of ui::subscription_handle;
+// 'member' is the member's index in its contract. Every value and subscribe entry passes the C# facade's contract
+// hash, which is compared with the instance's before the member is read: CONTRACT_MISMATCH writes nothing. A get or
+// set of a member of another kind is KIND_MISMATCH and writes nothing. is_alive and matches answer 1 or 0 and never
+// fail for a dead instance; find_registered returns 0 for a name with no live registration. get_bool answers 1 or
+// 0; get_string writes at most 'capacity' bytes and returns the needed length. set_string takes at most 64 KiB.
+// subscribe takes the managed slot and generation of the handler (managed owns the slot table) and returns the
+// subscription; unsubscribe of a subscription that is already gone succeeds. show_screen presents the instance at
+// the next publication.
+CONJURE_NATIVE_FN(ui,        is_alive,             int32_t,   (uint64_t instance))
+CONJURE_NATIVE_FN(ui,        matches,              int32_t,   (uint64_t instance, uint64_t contractHash))
+CONJURE_NATIVE_FN(ui,        find_registered,      uint64_t,  (const char *utf8Name, int32_t length))
+CONJURE_NATIVE_FN(ui, get_bool, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member))
+CONJURE_NATIVE_FN(ui, set_bool, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value))
+CONJURE_NATIVE_FN(ui, get_i32, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, int32_t *out))
+CONJURE_NATIVE_FN(ui, set_i32, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value))
+CONJURE_NATIVE_FN(ui, get_f32, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, float *out))
+CONJURE_NATIVE_FN(ui, set_f32, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, float value))
+CONJURE_NATIVE_FN(ui, get_colour, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, conjure_vec4 *out))
+CONJURE_NATIVE_FN(ui, set_colour, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_vec4 *value))
+CONJURE_NATIVE_FN(ui, get_string, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, char *utf8, int32_t capacity))
+CONJURE_NATIVE_FN(ui, set_string, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, const char *utf8, int32_t length))
+CONJURE_NATIVE_FN(ui, get_asset, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, conjure_uuid *out))
+CONJURE_NATIVE_FN(ui, set_asset, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_uuid *value))
+CONJURE_NATIVE_FN(ui, subscribe, int32_t,
+  (uint64_t instance, uint64_t contractHash, int32_t member, uint32_t managedSlot, uint32_t managedGeneration,
+  uint64_t *outSubscription))
+CONJURE_NATIVE_FN(ui,        unsubscribe,          int32_t,   (uint64_t subscription))
+CONJURE_NATIVE_FN(ui,        show_screen,          int32_t,   (uint64_t instance))

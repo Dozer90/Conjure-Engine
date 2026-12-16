@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Conjure.Interop;
 using Conjure.Runtime;
@@ -38,6 +39,7 @@ public abstract class ScriptBehaviour
     internal FaultCounters ConsecutiveFaults;
     internal ushort DisabledMask;
     internal PhaseIndexSet PhaseIndices;
+    internal List<uint>? UiSubscriptions;     // the UiDispatcher slots of the UI handlers this script owns
 
     protected ScriptBehaviour()
     {

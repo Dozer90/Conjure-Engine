@@ -8,6 +8,7 @@
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/scene/scene_error.h"
+#include "conjure/ui/handles.h"
 
 #include <limits>
 #include <string>
@@ -31,11 +32,12 @@ TEST_SUITE("bindings/bindings_error") {
         CHECK(from_status(42) == bindings_error::NONE);
         CHECK(from_status(-2) == bindings_error::ENTITY_NOT_ALIVE);
         CHECK(from_status(-1000) == bindings_error::INTERNAL);
-        CHECK(BINDINGS_ERROR_COUNT == 19);
+        CHECK(BINDINGS_ERROR_COUNT == 20);
     }
 
-    TEST_CASE("bindings_error - the UI statuses follow INTERNAL with the codes managed maps to UI exceptions") {
-        // Append-only: the C# BindingStatus mirrors these values and NativeCheck maps each one to its exception.
+    TEST_CASE("bindings_error - the UI statuses follow INTERNAL in append order") {
+        // Append-only: the C# BindingStatus mirrors these values, and NativeCheck maps the first three to the UI
+        // exceptions; KIND_MISMATCH stays a ConjureNativeException.
         CHECK(to_status(bindings_error::READ_ONLY) == -16);
         CHECK(to_status(bindings_error::INSTANCE_NOT_ALIVE) == -17);
         CHECK(to_status(bindings_error::CONTRACT_MISMATCH) == -18);
@@ -43,6 +45,8 @@ TEST_SUITE("bindings/bindings_error") {
         CHECK(bindings_error_name(bindings_error::INSTANCE_NOT_ALIVE) == "INSTANCE_NOT_ALIVE");
         CHECK(bindings_error_name(bindings_error::CONTRACT_MISMATCH) == "CONTRACT_MISMATCH");
         CHECK(from_status(-18) == bindings_error::CONTRACT_MISMATCH);
+        CHECK(to_status(bindings_error::KIND_MISMATCH) == -19);
+        CHECK(bindings_error_name(bindings_error::KIND_MISMATCH) == "KIND_MISMATCH");
     }
 
     TEST_CASE("bindings_error - from_status of INT32_MIN is INTERNAL") {
@@ -116,6 +120,17 @@ TEST_SUITE("bindings/bindings_error") {
         CHECK(map_error(core::make_error(ecs::ecs_error::ARCHIVE_CORRUPT)) == bindings_error::INTERNAL);
         CHECK(map_error(core::make_error(bindings_error::INVALID_ARGUMENT)) == bindings_error::INVALID_ARGUMENT);
         CHECK(map_error(core::make_error(bindings_error::SCENE_NOT_FOUND)) == bindings_error::SCENE_NOT_FOUND);
+        // The game UI's codes a C# facade can meet have their own statuses (19_ui_system.md 8.7); a full queue or a
+        // reached limit stays INTERNAL, a ConjureNativeException with the runtime's message.
+        CHECK(map_error(core::make_error(ui::ui_error::INSTANCE_NOT_ALIVE)) == bindings_error::INSTANCE_NOT_ALIVE);
+        CHECK(map_error(core::make_error(ui::ui_error::CONTRACT_MISMATCH)) == bindings_error::CONTRACT_MISMATCH);
+        CHECK(map_error(core::make_error(ui::ui_error::READ_ONLY)) == bindings_error::READ_ONLY);
+        CHECK(map_error(core::make_error(ui::ui_error::KIND_MISMATCH)) == bindings_error::KIND_MISMATCH);
+        CHECK(map_error(core::make_error(ui::ui_error::UNKNOWN_MEMBER)) == bindings_error::INVALID_ARGUMENT);
+        CHECK(map_error(core::make_error(ui::ui_error::CONTEXT_NOT_FOUND)) == bindings_error::NOT_FOUND);
+        CHECK(map_error(core::make_error(ui::ui_error::WRONG_THREAD)) == bindings_error::WRONG_THREAD);
+        CHECK(map_error(core::make_error(ui::ui_error::QUEUE_FULL)) == bindings_error::INTERNAL);
+        CHECK(map_error(core::make_error(ui::ui_error::LIMIT_REACHED)) == bindings_error::INTERNAL);
 
         // The error form records the module's category, code and message as the detail.
         const int32_t status =

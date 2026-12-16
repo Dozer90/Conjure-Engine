@@ -5,6 +5,7 @@
 #include "conjure/ecs/ecs_error.h"
 #include "conjure/platform/platform_error.h"
 #include "conjure/scene/scene_error.h"
+#include "conjure/ui/handles.h"
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     #include "conjure/physics/physics_error.h"
@@ -125,6 +126,29 @@ bindings_error conjure::bindings::map_error(const core::error &failure) noexcept
       || failure.is(scene::scene_error::INVALID_SIBLING_INDEX);
     if (badHierarchyArgument) {
         return bindings_error::INVALID_ARGUMENT;
+    }
+    // The game UI's codes a C# facade can meet (19_ui_system.md 8.7); the rest (a full queue, a limit) stay INTERNAL,
+    // a ConjureNativeException with the runtime's message.
+    if (failure.is(ui::ui_error::INSTANCE_NOT_ALIVE)) {
+        return bindings_error::INSTANCE_NOT_ALIVE;
+    }
+    if (failure.is(ui::ui_error::CONTRACT_MISMATCH)) {
+        return bindings_error::CONTRACT_MISMATCH;
+    }
+    if (failure.is(ui::ui_error::READ_ONLY)) {
+        return bindings_error::READ_ONLY;
+    }
+    if (failure.is(ui::ui_error::KIND_MISMATCH)) {
+        return bindings_error::KIND_MISMATCH;
+    }
+    if (failure.is(ui::ui_error::UNKNOWN_MEMBER)) {
+        return bindings_error::INVALID_ARGUMENT;
+    }
+    if (failure.is(ui::ui_error::CONTEXT_NOT_FOUND)) {
+        return bindings_error::NOT_FOUND;
+    }
+    if (failure.is(ui::ui_error::WRONG_THREAD)) {
+        return bindings_error::WRONG_THREAD;
     }
     if (failure.is(platform::platform_error::CLIPBOARD_UNAVAILABLE)) {
         return bindings_error::NOT_FOUND;

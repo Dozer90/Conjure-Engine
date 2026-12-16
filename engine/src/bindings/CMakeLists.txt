@@ -3,9 +3,9 @@
 # Depends publicly on scripting, scene, assets and engine; physics, audio and renderer (the camera group) compile
 # in under their CONJURE_WITH_* options (the stubs cover a compiled-out group); the render and rendering groups
 # (entries_render.cpp) are always built: without the renderer the render entry answers NOT_SUPPORTED itself and the
-# rendering entries answer as without a renderer instance; modules and platform stay private. No configuration
-# compiles those no-renderer branches today: CONJURE_WITH_RENDERER OFF also drops rhi, and with it the engine and this
-# module (engine/src/rhi/CMakeLists.txt, engine/src/engine/CMakeLists.txt).
+# rendering entries answer as without a renderer instance; modules, platform and ui (the game UI runtime the ui group
+# drives) stay private. No configuration compiles those no-renderer branches today: CONJURE_WITH_RENDERER OFF also
+# drops rhi, and with it the engine and this module (engine/src/rhi/CMakeLists.txt, engine/src/engine/CMakeLists.txt).
 
 if(NOT CONJURE_WITH_SCRIPTING OR NOT TARGET conjure::scripting OR NOT TARGET conjure::engine)
     message(STATUS "bindings: scripting or engine is not available, module skipped")
@@ -37,6 +37,7 @@ set(CONJURE_BINDINGS_SOURCES
     entries_spawn.cpp
     entries_time.cpp
     entries_transform.cpp
+    entries_ui.cpp
     entry_support.h
     log_category.cpp
     marshal.cpp
@@ -46,6 +47,7 @@ set(CONJURE_BINDINGS_SOURCES
 set(CONJURE_BINDINGS_PRIVATE_DEPS
     conjure::modules
     conjure::platform
+    conjure::ui
 )
 
 # A compiled-out group keeps its stubs (15_bindings.md B3); the real entries exist only with the module.

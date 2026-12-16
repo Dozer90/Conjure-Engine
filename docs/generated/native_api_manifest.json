@@ -1,7 +1,7 @@
 {
-  "hash": "0x05462222AF534FB3",
+  "hash": "0x1884E303CF415FE9",
   "version": 6,
-  "entryCount": 138,
+  "entryCount": 156,
   "coreEntryCount": 21,
   "entries": [
     {
@@ -2474,6 +2474,416 @@
         }
       ],
       "signature": "int32_t (float scale)"
+    },
+    {
+      "index": 138,
+      "group": "ui",
+      "name": "is_alive",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance)"
+    },
+    {
+      "index": 139,
+      "group": "ui",
+      "name": "matches",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash)"
+    },
+    {
+      "index": 140,
+      "group": "ui",
+      "name": "find_registered",
+      "returns": "uint64_t",
+      "args": [
+        {
+          "type": "const char *",
+          "name": "utf8Name"
+        },
+        {
+          "type": "int32_t",
+          "name": "length"
+        }
+      ],
+      "signature": "uint64_t (const char *utf8Name, int32_t length)"
+    },
+    {
+      "index": 141,
+      "group": "ui",
+      "name": "get_bool",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member)"
+    },
+    {
+      "index": 142,
+      "group": "ui",
+      "name": "set_bool",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "int32_t",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)"
+    },
+    {
+      "index": 143,
+      "group": "ui",
+      "name": "get_i32",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "int32_t *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, int32_t *out)"
+    },
+    {
+      "index": 144,
+      "group": "ui",
+      "name": "set_i32",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "int32_t",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)"
+    },
+    {
+      "index": 145,
+      "group": "ui",
+      "name": "get_f32",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "float *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, float *out)"
+    },
+    {
+      "index": 146,
+      "group": "ui",
+      "name": "set_f32",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "float",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, float value)"
+    },
+    {
+      "index": 147,
+      "group": "ui",
+      "name": "get_colour",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "conjure_vec4 *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, conjure_vec4 *out)"
+    },
+    {
+      "index": 148,
+      "group": "ui",
+      "name": "set_colour",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "const conjure_vec4 *",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_vec4 *value)"
+    },
+    {
+      "index": 149,
+      "group": "ui",
+      "name": "get_string",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "capacity"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, char *utf8, int32_t capacity)"
+    },
+    {
+      "index": 150,
+      "group": "ui",
+      "name": "set_string",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "const char *",
+          "name": "utf8"
+        },
+        {
+          "type": "int32_t",
+          "name": "length"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, const char *utf8, int32_t length)"
+    },
+    {
+      "index": 151,
+      "group": "ui",
+      "name": "get_asset",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "conjure_uuid *",
+          "name": "out"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, conjure_uuid *out)"
+    },
+    {
+      "index": 152,
+      "group": "ui",
+      "name": "set_asset",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "const conjure_uuid *",
+          "name": "value"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_uuid *value)"
+    },
+    {
+      "index": 153,
+      "group": "ui",
+      "name": "subscribe",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        },
+        {
+          "type": "uint64_t",
+          "name": "contractHash"
+        },
+        {
+          "type": "int32_t",
+          "name": "member"
+        },
+        {
+          "type": "uint32_t",
+          "name": "managedSlot"
+        },
+        {
+          "type": "uint32_t",
+          "name": "managedGeneration"
+        },
+        {
+          "type": "uint64_t *",
+          "name": "outSubscription"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, uint32_t managedSlot, uint32_t managedGeneration, uint64_t *outSubscription)"
+    },
+    {
+      "index": 154,
+      "group": "ui",
+      "name": "unsubscribe",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "subscription"
+        }
+      ],
+      "signature": "int32_t (uint64_t subscription)"
+    },
+    {
+      "index": 155,
+      "group": "ui",
+      "name": "show_screen",
+      "returns": "int32_t",
+      "args": [
+        {
+          "type": "uint64_t",
+          "name": "instance"
+        }
+      ],
+      "signature": "int32_t (uint64_t instance)"
     }
   ],
   "records": [

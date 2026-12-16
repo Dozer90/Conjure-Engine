@@ -17,7 +17,7 @@ hand.
 | `src/benchmark.cpp`, `src/bench_runner.cpp` | the harness library `conjure::bench_harness` (depends on `conjure::core` and `conjure::test_support`) |
 | `src/bench_main.cpp` | the executable's entry point: command line, main thread, WARN console, seed, run, JSON output |
 | `bench_support.{h,cpp}` | build-time paths (shader index, managed SDK, test scripts), the .NET probe, `scratch_directory`, `random_transform`, `spawn_hierarchy` |
-| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds the five `renderer.*` rows, `bench_render_extract.cpp` `engine.render_extract_8_views` and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows and the three `bindings.entity_create_named_10k*` rows; the editor file, the widget kit's frame budgets, is built with the editor only) |
+| `bench_core.cpp`, `bench_ecs.cpp`, `bench_scene.cpp`, `bench_assets.cpp`, `bench_physics.cpp`, `bench_render_null_frame.cpp`, `bench_render_extract.cpp`, `bench_bindings_spawn.cpp`, `bench_scripts_update_phase.cpp`, `bench_ui_dispatch.cpp`, `bench_ui_property_set.cpp`, `bench_full_frame_10k.cpp`, `bench_editor.cpp` | the scenarios, one file per module or measurement (`bench_render_null_frame.cpp` holds the five `renderer.*` rows, `bench_render_extract.cpp` `engine.render_extract_8_views` and `bench_bindings_spawn.cpp` the four `bindings.entity_spawn_1k*` rows and the three `bindings.entity_create_named_10k*` rows; the two UI files, which share the HUD fixture loader of `bench_ui_support.h`, are built with the bindings; the editor file, the widget kit's frame budgets, is built with the editor only) |
 | `thresholds.json` | `{"version": 1, "scenarios": {"<module>.<scenario>": {"desktop": {"p50_ms", "p95_ms", "p99_ms"}, "ci": {...}, "allocs": n}}}`; a missing `allocs` means "not checked", a time of 0 means "not checked"; a class that sets no limit (no time above 0, absent or all 0, and the entry has no `allocs`) leaves the scenario `UNTHRESHOLDED` for that class; any other member (a misspelled `p50ms` or `dekstop`) is rejected when the file loads |
 | `tests/` | `conjure_benchmarks_tests` (label `unit;benchmarks`): `test_benchmark.cpp`, `test_bench_runner.cpp`, the self-tests of 08 section 11 |
 
@@ -257,6 +257,14 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
 - `scripting.native_call_100k` `[dotnet]`: one `Conjure.TestScripts.NativeCallProbe` whose `OnUpdate` makes
   100,000 `Entity.IsAlive` calls on its own entity (the design row's `Entity.IsValid`; `IsAlive` is the
   managed API's spelling of the native liveness check, one bridge call each), one `run_phase(UPDATE)`.
+- `scripting.ui_dispatch_1k_events` `[dotnet]`: the game UI's event delivery to C# (`docs/design/19_ui_system.md`
+  8.5, 22.1). `UiDispatchBenchProbe` subscribes 1,000 handlers to the Health `Changed` occurrences of the HUD fixture
+  registered as "Hud"; one published change is taken from the UI runtime once and handed back as 1,000 PENDING records
+  over one payload blob every iteration, all delivered in one batched `dispatch_ui_events` call, each running its C#
+  handler. The scenario fails unless every record is DELIVERED, and on any managed byte allocated in the measured loop
+  (`GC.GetAllocatedBytesForCurrentThread`, sampled through `sample_memory`); `allocs` is the native count.
+- `scripting.ui_property_set_100k` `[dotnet]`: `UiPropertySetProbe` makes 100,000 `SetInt32` calls on the HUD
+  fixture's Health in one `run_phase(UPDATE)`; the scenario fails unless Health holds the last write.
 - `engine.full_frame_10k_transform_render`: `engine::application` headless with the null device, a camera
   and 10,000 mesh renderers moved by a PARALLEL system every frame; one `step_frame()` per iteration.
 - `engine.full_frame_10k_physics`: the application booted from a scratch `project.json` whose `physics`

@@ -4,6 +4,7 @@
 // </auto-generated>
 #nullable enable
 using System;
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace Conjure.Interop;
@@ -15,13 +16,31 @@ namespace Conjure.Interop;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct UiNativeApi
 {
-    public const ulong ExpectedLayoutHash = 0x271E9D6443DFA535UL;
+    public const ulong ExpectedLayoutHash = 0x5100E63309B0858CUL;
 
     public delegate* unmanaged<byte, byte*, int, void> LogWrite;
     public delegate* unmanaged<int*, byte*, int, int> DiagnosticsLastError;
+    public delegate* unmanaged<ulong, int> UiIsAlive;
+    public delegate* unmanaged<ulong, ulong, int> UiMatches;
+    public delegate* unmanaged<byte*, int, ulong> UiFindRegistered;
+    public delegate* unmanaged<ulong, ulong, int, int> UiGetBool;
+    public delegate* unmanaged<ulong, ulong, int, int, int> UiSetBool;
+    public delegate* unmanaged<ulong, ulong, int, int*, int> UiGetI32;
+    public delegate* unmanaged<ulong, ulong, int, int, int> UiSetI32;
+    public delegate* unmanaged<ulong, ulong, int, float*, int> UiGetF32;
+    public delegate* unmanaged<ulong, ulong, int, float, int> UiSetF32;
+    public delegate* unmanaged<ulong, ulong, int, Vector4*, int> UiGetColour;
+    public delegate* unmanaged<ulong, ulong, int, Vector4*, int> UiSetColour;
+    public delegate* unmanaged<ulong, ulong, int, byte*, int, int> UiGetString;
+    public delegate* unmanaged<ulong, ulong, int, byte*, int, int> UiSetString;
+    public delegate* unmanaged<ulong, ulong, int, void*, int> UiGetAsset;
+    public delegate* unmanaged<ulong, ulong, int, void*, int> UiSetAsset;
+    public delegate* unmanaged<ulong, ulong, int, uint, uint, ulong*, int> UiSubscribe;
+    public delegate* unmanaged<ulong, int> UiUnsubscribe;
+    public delegate* unmanaged<ulong, int> UiShowScreen;
 
     /// <summary>
     /// The index in conjure_native_api of each entry above, in field order.
     /// </summary>
-    public static ReadOnlySpan<ushort> TableIndices => new ushort[] { 0, 116 };
+    public static ReadOnlySpan<ushort> TableIndices => new ushort[] { 0, 116, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155 };
 }

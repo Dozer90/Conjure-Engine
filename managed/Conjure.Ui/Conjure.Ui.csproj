@@ -17,6 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Color.cs" />
+    <Compile Include="UiChangeMethod.cs" />
     <Compile Include="UiNativeApi.g.cs" />
     <Compile Include="UiStatusMapping.cs" />
     <Compile Include="Exceptions/UiReadOnlyException.cs" />

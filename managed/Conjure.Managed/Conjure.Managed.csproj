@@ -33,6 +33,7 @@
     <Compile Include="Runtime/ScriptCatalog.cs" />
     <Compile Include="Runtime/ScriptClassInfo.cs" />
     <Compile Include="Runtime/ScriptRuntime.cs" />
+    <Compile Include="Runtime/UiDispatcher.cs" />
     <Compile Include="Api/AssetRef.cs" />
     <Compile Include="Api/Attributes.cs" />
     <Compile Include="Api/Audio.cs" />
@@ -86,9 +87,15 @@
     <Compile Include="Api/Screen.cs" />
     <Compile Include="Api/RenderSettings.cs" />
     <Compile Include="Api/Rendering.cs" />
+    <Compile Include="Api/UI/IUiContract.cs" />
     <Compile Include="Api/UI/UI.cs" />
     <Compile Include="Api/UI/UiContractMismatchException.cs" />
+    <Compile Include="Api/UI/UiEvent.cs" />
+    <Compile Include="Api/UI/UiEventInfo.cs" />
+    <Compile Include="Api/UI/UiInstance.cs" />
     <Compile Include="Api/UI/UiInstanceNotAliveException.cs" />
+    <Compile Include="Api/UI/UiInstances.cs" />
+    <Compile Include="Api/UI/UiSubscription.cs" />
     <Compile Include="Interop/TypeForwards.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -5,7 +5,7 @@ Feeds small native_api.inl texts to parse_entries() and C types to cs_type() and
 read, commented entries are ignored (also when one comment kind holds the other's marker), an entry the generator
 cannot read fails the run instead of vanishing from the table, 'const' is dropped only as a word, and an entry of a
 core group appended after the bindings marker is a bindings entry (the real table holds entity_get_tag_text
-after the marker and ends with rendering_supported_msaa_sample_counts).
+after the marker and ends with the ui group).
 Feeds small native_api.h texts to parse_records() and asserts that every conjure_* struct and enumeration is read as
 normalised lines (padding members included, default member initialisers and comments left out), that a member,
 enumerator, alignment or managed-callback change changes the layout hash while a cosmetic one does not (sweep F445),
@@ -121,16 +121,42 @@ def real_table_holds_tag_text_after_marker(generator) -> None:
     inl_text = generator.DEFAULT_INL.read_text(encoding="utf-8")
     entries, core_count = generator.parse_entries(inl_text)
     # Version 2 appended entity_get_tag_text; version 3 appended entity_spawn, the four camera entries,
-    # render_resolve_settings and the three rendering entries after it; version 5 appended time_set_scale.
-    tag_text = entries[-11]
+    # render_resolve_settings and the three rendering entries after it; version 5 appended time_set_scale and
+    # version 6 the eighteen entries of the ui group.
+    tag_text = entries[-29]
     assert tag_text.c_name == "entity_get_tag_text", tag_text.c_name
     assert tag_text.index >= core_count, (tag_text.index, core_count)
     assert tag_text.signature == "int32_t (uint64_t entity, char *utf8, int32_t capacity)", tag_text.signature
     parameters = [generator.cs_type(kind) for kind, _ in tag_text.parameters()]
     assert parameters == ["ulong", "byte*", "int"], parameters
-    assert entries[-5].c_name == "render_resolve_settings", entries[-5].c_name
-    assert entries[-2].c_name == "rendering_supported_msaa_sample_counts", entries[-2].c_name
-    assert entries[-1].c_name == "time_set_scale", entries[-1].c_name
+    assert entries[-23].c_name == "render_resolve_settings", entries[-23].c_name
+    assert entries[-20].c_name == "rendering_supported_msaa_sample_counts", entries[-20].c_name
+    assert entries[-19].c_name == "time_set_scale", entries[-19].c_name
+    assert entries[-18].c_name == "ui_is_alive", entries[-18].c_name
+    assert entries[-1].c_name == "ui_show_screen", entries[-1].c_name
+    assert [item.group for item in entries[-18:]] == ["ui"] * 18, [item.group for item in entries[-18:]]
+
+
+def ui_mirror_hides_records_conjure_ui_cannot_see(generator) -> None:
+    # Conjure.Ui sees System.Numerics but not Conjure.Managed's records: a vector stays, any other record pointer is
+    # a void pointer of the same unmanaged signature.
+    assert generator.ui_cs_type("const conjure_vec4 *") == "Vector4*", generator.ui_cs_type("const conjure_vec4 *")
+    assert generator.ui_cs_type("conjure_uuid *") == "void*", generator.ui_cs_type("conjure_uuid *")
+    assert generator.ui_cs_type("const char *") == "byte*", generator.ui_cs_type("const char *")
+    assert generator.ui_cs_type("uint64_t") == "ulong", generator.ui_cs_type("uint64_t")
+    # A record Conjure.Ui cannot see has no spelling there by value: the generator refuses it.
+    try:
+        generator.ui_cs_type("conjure_uuid")
+    except SystemExit as failure:
+        assert "by value" in str(failure.code), failure.code
+    else:
+        raise AssertionError("a record passed by value to the UI mirror was accepted")
+    entries, _ = generator.parse_entries(generator.DEFAULT_INL.read_text(encoding="utf-8"))
+    mirrored = generator.ui_mirrored_entries(entries)
+    text = generator.generate_ui_cs(mirrored, generator.ui_layout_hash(mirrored))
+    assert "using System.Numerics;" in text, text
+    assert "delegate* unmanaged<ulong, ulong, int, void*, int> UiGetAsset;" in text, text
+    assert "UuidData" not in text, text
 
 
 def const_removed_as_word(generator) -> None:
@@ -427,6 +453,8 @@ def main() -> int:
          ui_mirror_refuses_a_gap_or_a_missing_entry),
         ("generate_native_api - the UI layout hash changes with an entry's index or signature, not its spacing",
          ui_layout_hash_covers_index_and_signature),
+        ("generate_native_api - the UI mirror keeps vectors and passes other records as void pointers",
+         ui_mirror_hides_records_conjure_ui_cannot_see),
         ("generate_native_api - a status's block comment becomes its summary, and a status without one has none",
          status_comment_is_its_summary),
     ]

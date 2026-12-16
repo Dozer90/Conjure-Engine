@@ -118,6 +118,8 @@ nav:
               - "IComponent": api/csharp/Conjure/IComponent.md
               - "Input": api/csharp/Conjure/Input.md
               - "Input.Inject": api/csharp/Conjure/Input.Inject.md
+              - "IUiContract<T>": api/csharp/Conjure/IUiContract-1.md
+              - "IUiEventArgs<T>": api/csharp/Conjure/IUiEventArgs-1.md
               - "Key": api/csharp/Conjure/Key.md
               - "LayerMask": api/csharp/Conjure/LayerMask.md
               - "Log": api/csharp/Conjure/Log.md
@@ -158,9 +160,16 @@ nav:
               - "Transform": api/csharp/Conjure/Transform.md
               - "TransformData": api/csharp/Conjure/TransformData.md
               - "UI": api/csharp/Conjure/UI.md
+              - "UiChangeMethod": api/csharp/Conjure/UiChangeMethod.md
               - "UiContractMismatchException": api/csharp/Conjure/UiContractMismatchException.md
+              - "UiEvent<TArgs>": api/csharp/Conjure/UiEvent-1.md
+              - "UiEventInfo": api/csharp/Conjure/UiEventInfo.md
+              - "UiHandler<TArgs>": api/csharp/Conjure/UiHandler-1.md
+              - "UiInstance": api/csharp/Conjure/UiInstance.md
               - "UiInstanceNotAliveException": api/csharp/Conjure/UiInstanceNotAliveException.md
+              - "UiInstances": api/csharp/Conjure/UiInstances.md
               - "UiReadOnlyException": api/csharp/Conjure/UiReadOnlyException.md
+              - "UiSubscription": api/csharp/Conjure/UiSubscription.md
           - "Conjure.Components":
               - api/csharp/Conjure.Components/index.md
               - "AgxLook": api/csharp/Conjure.Components/AgxLook.md

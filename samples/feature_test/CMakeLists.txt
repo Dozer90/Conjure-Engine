@@ -63,6 +63,7 @@ conjure_add_managed_project(
         scripts/SpriteGridSpawner.cs
         scripts/TimeProbe.cs
         scripts/TriggerLogger.cs
+        scripts/UiProbe.cs
     DEPENDS conjure_managed_sdk
 )
 

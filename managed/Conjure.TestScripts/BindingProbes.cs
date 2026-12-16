@@ -576,7 +576,7 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         PublicRaycastHit = Unsafe.SizeOf<Conjure.RaycastHit>();
         NativeFunctionCount = Enum.GetValues(typeof(NativeFunction)).Length;
         EntryCount = NativeApi.EntryCount;
-        LastFunction = (int)NativeFunction.TimeSetScale;
+        LastFunction = (int)NativeFunction.UiShowScreen;
     }
 
     // Field names are string literals, not nameof: several are pointers or fixed buffers, which this project

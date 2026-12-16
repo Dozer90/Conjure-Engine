@@ -1,15 +1,15 @@
 # bindings
 
-The managed-facing surface of the engine: the 117 bindings-owned entries of the native scripting table
+The managed-facing surface of the engine: the 135 bindings-owned entries of the native scripting table
 (transform, entity hierarchy, scene, prefab, physics, audio, input, asset, diagnostics, modules, camera, render,
-rendering and time groups of `native_api.inl`), the counting thunks that wrap every slot outside Distribution, the
+rendering, time and ui groups of `native_api.inl`), the counting thunks that wrap every slot outside Distribution, the
 marshalling rules between the C ABI records and the engine's types, the status and last-error protocol, and the
 engine subsystem that fills the table before `script_runtime::initialise` runs the handshake. The C# facades and
-the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static
-library `conjure::bindings`, namespace `conjure::bindings`, public dependencies `conjure::core`,
-`conjure::ecs`, `conjure::assets`, `conjure::scene`, `conjure::scripting` and `conjure::engine`; `physics`,
-`audio` and `renderer` compile in under their `CONJURE_WITH_*` options and the stubs cover a compiled-out
-group. Design: `docs/design/15_bindings.md`; ARCHITECTURE 4.6 and 6;
+the `[NativeComponent]` mirrors in `managed/Conjure.Managed` are the other half of the module. Static library
+`conjure::bindings`, namespace `conjure::bindings`, public dependencies `conjure::core`, `conjure::ecs`,
+`conjure::assets`, `conjure::scene`, `conjure::scripting` and `conjure::engine` (`modules`, `platform` and `ui` are
+private); `physics`, `audio` and `renderer` compile in under their `CONJURE_WITH_*` options and the stubs cover a
+compiled-out group. Design: `docs/design/15_bindings.md`; ARCHITECTURE 4.6 and 6;
 `docs/design/09_cross_area_resolutions.md` R5, R26, R48-R50, R55-R57, R61, R64.
 
 ## Public headers (`conjure/bindings/`)
@@ -19,7 +19,7 @@ group. Design: `docs/design/15_bindings.md`; ARCHITECTURE 4.6 and 6;
 | `bindings.h` | umbrella include |
 | `log_category.h` | `LOG_BINDINGS` |
 | `bindings_error.inl` | `CONJURE_BINDINGS_FOR_EACH_STATUS(X)`: the status list, read by `tools/generate_native_api.py --status` |
-| `bindings_error.h` | `bindings_error` (19 codes), `BINDINGS_ERROR_COUNT`, `LAST_ERROR_CAPACITY`, `bindings_error_name`, `to_status` / `from_status`, `fail`, `map_error`, `last_error_code` / `last_error_message` / `clear_last_error` |
+| `bindings_error.h` | `bindings_error` (20 codes), `BINDINGS_ERROR_COUNT`, `LAST_ERROR_CAPACITY`, `bindings_error_name`, `to_status` / `from_status`, `fail`, `map_error`, `last_error_code` / `last_error_message` / `clear_last_error` |
 | `marshal.h` | the layout checks of the ABI records, `to_entity` / `from_entity`, `to_uuid` / `from_uuid`, the `vec2/3/4`, `quat`, `mat4` and `transform` conversions, `read_utf8`, `write_utf8`, `write_entities`, `rgba_to_color`, `structural_guard` |
 | `call_counters.h` | `native_function_id` (one enumerator per `.inl` line), `NATIVE_FUNCTION_COUNT`, `native_entry_descriptor`, `native_entry_descriptors()`, `function_name`, `find_function`, `is_bindings_owned`, `call_counters()`, `call_count`, `reset_call_counters`, `counting_thunk<Id, Ret(Args...)>` |
 | `native_api_entries.h` | `CONJURE_BINDINGS_FOR_EACH_ENTRY`, `CONJURE_BINDINGS_OWNS_GROUP`, `CONJURE_BINDINGS_GROUP_COMPILED`, `entries::*` (one function per owned entry), `stubs::stub_thunk`, `binding_context`, `group_available` / `group_compiled`, `fill_native_table`, `wrap_with_counters`, `is_scope_hook_installed`, `active_context`, `is_stub_installed` / `is_implementation_installed` / `is_counting_installed`, `detail::fail_entry` |
@@ -107,7 +107,7 @@ failure. Every failure goes through `fail()`, which formats `"<entry>: <detail>"
 `NativeCheck.ThrowIfFailed` maps the code to an exception (`EntityNotAliveException`,
 `AssetNotLoadedException`, `NotSupportedException`, `InvalidOperationException`, `ArgumentException`,
 `KeyNotFoundException`, the UI exceptions for `READ_ONLY`, `INSTANCE_NOT_ALIVE` and `CONTRACT_MISMATCH`, else
-`ConjureNativeException`). Predicates (`IsAlive`, `IsPlaying`, `IsSleeping`,
+`ConjureNativeException`, which `KIND_MISMATCH` also is). Predicates (`IsAlive`, `IsPlaying`, `IsSleeping`,
 `GetChildren`, `FindBy*`) never throw on dead entities (B11). A hierarchy request refused for its arguments
 (`SELF_PARENT`, `HIERARCHY_CYCLE`, `HIERARCHY_TOO_DEEP`, `INVALID_SIBLING_INDEX`) maps to `INVALID_ARGUMENT`.
 Getters have no side effects: `entity_get_guid` reports `COMPONENT_MISSING` for an entity without a
@@ -168,6 +168,19 @@ editor's Play and Stop can restore it (`application::restore_configured_time_sca
 is refused with `INVALID_ARGUMENT`. An accepted scale is also written at once into the frame block's
 `pending_time_scale` (native API version 6), which `Time.TimeScale` reads, so a script reads its own write in the
 frame that made it.
+
+The ui group (`entries_ui.cpp`, native API version 6, `docs/design/19_ui_system.md` 8.2, 8.4, 8.8) needs
+`binding_context::ui`, the game UI runtime `binding_context::from` copies from `engine_context::ui`, and acts on its
+GAME context. An instance is the packed `ui::instance_handle` (`UiInstance` in C#, `Api/UI/UiInstance.cs`). Every value
+entry and `ui_subscribe` pass the facade's contract hash, which `ui_runtime::set_value` and `get_value` compare
+before the member index is read, so a stale facade fails with `CONTRACT_MISMATCH` and writes nothing. A get checks
+the stored kind against its own and answers `KIND_MISMATCH` without touching its output; a set of another kind is
+refused the same way by the store. A backend write to an OUTPUT member is `READ_ONLY`, an unknown member index
+`INVALID_ARGUMENT`, a STRING over `ui::MAX_STRING_BYTES` (64 KiB) `INVALID_ARGUMENT`, and `ui_get_string` follows the
+needed-length protocol. `ui_is_alive` and `ui_matches` answer 0 for a dead instance and `ui_find_registered` 0 for an
+unregistered name, recording nothing (B11). `ui_subscribe` takes the managed slot and generation of the handler;
+`ui_unsubscribe` of a subscription that is gone succeeds. A full manager queue (`QUEUE_FULL`) and the other UI
+errors stay `INTERNAL` with the runtime's message.
 
 ## Structural routing (R5)
 

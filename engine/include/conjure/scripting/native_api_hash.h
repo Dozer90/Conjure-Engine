@@ -10,8 +10,8 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x05462222AF534FB3ull
-#define CONJURE_NATIVE_API_ENTRY_COUNT 138
+#define CONJURE_NATIVE_API_HASH 0x1884E303CF415FE9ull
+#define CONJURE_NATIVE_API_ENTRY_COUNT 156
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
 #define CONJURE_NATIVE_API_RECORD_LINE_COUNT 300
 
@@ -172,6 +172,28 @@
     X(rendering, set_anti_aliasing, "int32_t (const conjure_anti_aliasing *value)") \
     X(rendering, supported_msaa_sample_counts, "uint32_t (void)") \
     X(time, set_scale, "int32_t (float scale)") \
+    X(ui, is_alive, "int32_t (uint64_t instance)") \
+    X(ui, matches, "int32_t (uint64_t instance, uint64_t contractHash)") \
+    X(ui, find_registered, "uint64_t (const char *utf8Name, int32_t length)") \
+    X(ui, get_bool, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member)") \
+    X(ui, set_bool, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)") \
+    X(ui, get_i32, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, int32_t *out)") \
+    X(ui, set_i32, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)") \
+    X(ui, get_f32, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, float *out)") \
+    X(ui, set_f32, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, float value)") \
+    X(ui, get_colour, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, conjure_vec4 *out)") \
+    X(ui, set_colour, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_vec4 " \
+      "*value)") \
+    X(ui, get_string, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, char *utf8, int32_t " \
+      "capacity)") \
+    X(ui, set_string, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, const char *utf8, " \
+      "int32_t length)") \
+    X(ui, get_asset, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, conjure_uuid *out)") \
+    X(ui, set_asset, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_uuid *value)") \
+    X(ui, subscribe, "int32_t (uint64_t instance, uint64_t contractHash, int32_t member, uint32_t managedSlot, " \
+      "uint32_t managedGeneration, uint64_t *outSubscription)") \
+    X(ui, unsubscribe, "int32_t (uint64_t subscription)") \
+    X(ui, show_screen, "int32_t (uint64_t instance)") \
     /* end of table */
 
 // X(group, name, return, (arguments)) per entry in table order: the typed form the bindings' filtered
@@ -335,9 +357,31 @@
     X(rendering, set_anti_aliasing, int32_t, (const conjure_anti_aliasing *value)) \
     X(rendering, supported_msaa_sample_counts, uint32_t, (void)) \
     X(time, set_scale, int32_t, (float scale)) \
+    X(ui, is_alive, int32_t, (uint64_t instance)) \
+    X(ui, matches, int32_t, (uint64_t instance, uint64_t contractHash)) \
+    X(ui, find_registered, uint64_t, (const char *utf8Name, int32_t length)) \
+    X(ui, get_bool, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member)) \
+    X(ui, set_bool, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)) \
+    X(ui, get_i32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, int32_t *out)) \
+    X(ui, set_i32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)) \
+    X(ui, get_f32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, float *out)) \
+    X(ui, set_f32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, float value)) \
+    X(ui, get_colour, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, conjure_vec4 *out)) \
+    X(ui, set_colour, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_vec4 *value)) \
+    X(ui, get_string, int32_t, \
+      (uint64_t instance, uint64_t contractHash, int32_t member, char *utf8, int32_t capacity)) \
+    X(ui, set_string, int32_t, \
+      (uint64_t instance, uint64_t contractHash, int32_t member, const char *utf8, int32_t length)) \
+    X(ui, get_asset, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, conjure_uuid *out)) \
+    X(ui, set_asset, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_uuid *value)) \
+    X(ui, subscribe, int32_t, \
+      (uint64_t instance, uint64_t contractHash, int32_t member, uint32_t managedSlot, uint32_t managedGeneration, \
+      uint64_t *outSubscription)) \
+    X(ui, unsubscribe, int32_t, (uint64_t subscription)) \
+    X(ui, show_screen, int32_t, (uint64_t instance)) \
     /* end of table */
 
-// The same for the entries after the bindings marker only (the fourteen bindings groups, R26/R64).
+// The same for the entries after the bindings marker only (the fifteen bindings groups, R26/R64).
 #define CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X) \
     X(transform, get_local, int32_t, (uint64_t entity, conjure_transform *out)) \
     X(transform, set_local, int32_t, (uint64_t entity, const conjure_transform *value)) \
@@ -472,6 +516,28 @@
     X(rendering, set_anti_aliasing, int32_t, (const conjure_anti_aliasing *value)) \
     X(rendering, supported_msaa_sample_counts, uint32_t, (void)) \
     X(time, set_scale, int32_t, (float scale)) \
+    X(ui, is_alive, int32_t, (uint64_t instance)) \
+    X(ui, matches, int32_t, (uint64_t instance, uint64_t contractHash)) \
+    X(ui, find_registered, uint64_t, (const char *utf8Name, int32_t length)) \
+    X(ui, get_bool, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member)) \
+    X(ui, set_bool, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)) \
+    X(ui, get_i32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, int32_t *out)) \
+    X(ui, set_i32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, int32_t value)) \
+    X(ui, get_f32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, float *out)) \
+    X(ui, set_f32, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, float value)) \
+    X(ui, get_colour, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, conjure_vec4 *out)) \
+    X(ui, set_colour, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_vec4 *value)) \
+    X(ui, get_string, int32_t, \
+      (uint64_t instance, uint64_t contractHash, int32_t member, char *utf8, int32_t capacity)) \
+    X(ui, set_string, int32_t, \
+      (uint64_t instance, uint64_t contractHash, int32_t member, const char *utf8, int32_t length)) \
+    X(ui, get_asset, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, conjure_uuid *out)) \
+    X(ui, set_asset, int32_t, (uint64_t instance, uint64_t contractHash, int32_t member, const conjure_uuid *value)) \
+    X(ui, subscribe, int32_t, \
+      (uint64_t instance, uint64_t contractHash, int32_t member, uint32_t managedSlot, uint32_t managedGeneration, \
+      uint64_t *outSubscription)) \
+    X(ui, unsubscribe, int32_t, (uint64_t subscription)) \
+    X(ui, show_screen, int32_t, (uint64_t instance)) \
     /* end of table */
 
 // X("<line>") per hashed line of the conjure_* records and enumerations of native_api.h

@@ -3024,6 +3024,34 @@
     }
   },
   {
+    "id": "create-UiProbe",
+    "cmd": "entity.create",
+    "args": {
+      "name": "UiProbe",
+      "guid": "dcb673bd-2118-5644-8e42-89f43a6c7103",
+      "components": {
+        "conjure.scene.local_transform": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  },
+  {
     "id": "script-MainCamera-CameraOrbit",
     "cmd": "script.attach",
     "args": {
@@ -3381,6 +3409,14 @@
     "args": {
       "entity": "a8a5b33e-9504-5729-af2f-06eb1a77798d",
       "className": "Game.MustNotRun"
+    }
+  },
+  {
+    "id": "script-UiProbe-UiProbe",
+    "cmd": "script.attach",
+    "args": {
+      "entity": "dcb673bd-2118-5644-8e42-89f43a6c7103",
+      "className": "Game.UiProbe"
     }
   },
   {

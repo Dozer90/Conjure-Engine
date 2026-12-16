@@ -81,6 +81,11 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`TextureAsset`](TextureAsset.md) |  |
 | [`Transform`](Transform.md) | The transform facade of an entity: the local pose through <code>transform_get_local</code> / <code>set_local</code>, the world pose through <code>transform_get_world</code> / <code>set_world</code> (composed up the parent chain by native) and the hierarchy edits of <code>transform_set_parent_ex</code>. |
 | [`TransformData`](TransformData.md) | A pose: position, rotation as x,y,z,w, scale. |
+| [`UiEvent<TArgs>`](UiEvent-1.md) | One event of one <code><a href="UI.html">UI</a></code> instance, as a generated facade exposes it (hud.PauseClicked). |
+| [`UiEventInfo`](UiEventInfo.md) | What every <code><a href="UI.html">UI</a></code> event handler receives about the occurrence: the instance that raised it, the player and how it came about. |
+| [`UiInstance`](UiInstance.md) | A game <code><a href="UI.html">UI</a></code> instance: the packed 64-bit handle (index &#124; generation &lt;&lt; 32) and nothing else. |
+| [`UiInstances`](UiInstances.md) | The registered instances of the game's <code><a href="UI.html">UI</a></code>, reached as <code><a href="UI.html#property-instances">UI.Instances</a></code>. |
+| [`UiSubscription`](UiSubscription.md) | The token of one <code><a href="UI.html">UI</a></code> event subscription. |
 
 ## Interfaces
 
@@ -89,6 +94,8 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`IAssetRef`](IAssetRef.md) | Untyped view of an asset reference (the field codec reads the id through it). |
 | [`IAssetType`](IAssetType.md) | Tag of an asset type for <code><a href="AssetRef-1.html">AssetRef</a></code>&lt;T&gt;: an empty struct whose TypeName is the registered asset type name. |
 | [`IComponent`](IComponent.md) | Optional marker for component structs used with the typed entity API. |
+| [`IUiContract<T>`](IUiContract-1.md) | A <code><a href="UI.html">UI</a></code> document's contract as Game code sees it: the facade the editor generates for each document (a readonly struct over one <code><a href="UiInstance.html">UiInstance</a></code>), so the generic <code><a href="UI.html">UI</a></code> calls take any facade without boxing. |
+| [`IUiEventArgs<T>`](IUiEventArgs-1.md) | The arguments of one <code><a href="UI.html">UI</a></code> event, generated nested in the facade that declares the event. |
 
 ## Enumerations
 
@@ -110,3 +117,10 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`QueryFlags`](QueryFlags.md) | What a physics query hits besides the default: without a flag a query skips trigger volumes and includes static bodies. |
 | [`RenderSettingsSource`](RenderSettingsSource.md) | The layer a resolved settings group came from. |
 | [`SpawnOptions`](SpawnOptions.md) | What <code><a href="Entity.html#function-spawn">Entity.Spawn</a></code> makes. |
+| [`UiChangeMethod`](UiChangeMethod.md) | How a <code><a href="UI.html">UI</a></code> change or event came about, shared by Game code and <code><a href="UI.html">UI</a></code> scripts. |
+
+## Delegates
+
+| Delegate | Description |
+|---|---|
+| [`UiHandler<TArgs>`](UiHandler-1.md) | A handler of a <code><a href="UI.html">UI</a></code> event: <code>args</code> is valid only while the handler runs. |

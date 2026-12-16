@@ -32,6 +32,7 @@ public static class BindingStatusNames
         "READ_ONLY",
         "INSTANCE_NOT_ALIVE",
         "CONTRACT_MISMATCH",
+        "KIND_MISMATCH",
     };
 
     public static string Of(BindingStatus status)

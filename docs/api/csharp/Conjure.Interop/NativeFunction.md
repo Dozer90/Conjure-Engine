@@ -167,5 +167,23 @@ public enum NativeFunction
 <tr id="member-renderingsetantialiasing"><td><code>RenderingSetAntiAliasing</code></td><td><code>135</code></td><td><p>The set anti aliasing function of the rendering group.</p></td></tr>
 <tr id="member-renderingsupportedmsaasamplecounts"><td><code>RenderingSupportedMsaaSampleCounts</code></td><td><code>136</code></td><td><p>The supported msaa sample counts function of the rendering group.</p></td></tr>
 <tr id="member-timesetscale"><td><code>TimeSetScale</code></td><td><code>137</code></td><td><p>The set scale function of the time group.</p></td></tr>
+<tr id="member-uiisalive"><td><code>UiIsAlive</code></td><td><code>138</code></td><td><p>The is alive function of the ui group.</p></td></tr>
+<tr id="member-uimatches"><td><code>UiMatches</code></td><td><code>139</code></td><td><p>The matches function of the ui group.</p></td></tr>
+<tr id="member-uifindregistered"><td><code>UiFindRegistered</code></td><td><code>140</code></td><td><p>The find registered function of the ui group.</p></td></tr>
+<tr id="member-uigetbool"><td><code>UiGetBool</code></td><td><code>141</code></td><td><p>The get bool function of the ui group.</p></td></tr>
+<tr id="member-uisetbool"><td><code>UiSetBool</code></td><td><code>142</code></td><td><p>The set bool function of the ui group.</p></td></tr>
+<tr id="member-uigeti32"><td><code>UiGetI32</code></td><td><code>143</code></td><td><p>The get i32 function of the ui group.</p></td></tr>
+<tr id="member-uiseti32"><td><code>UiSetI32</code></td><td><code>144</code></td><td><p>The set i32 function of the ui group.</p></td></tr>
+<tr id="member-uigetf32"><td><code>UiGetF32</code></td><td><code>145</code></td><td><p>The get f32 function of the ui group.</p></td></tr>
+<tr id="member-uisetf32"><td><code>UiSetF32</code></td><td><code>146</code></td><td><p>The set f32 function of the ui group.</p></td></tr>
+<tr id="member-uigetcolour"><td><code>UiGetColour</code></td><td><code>147</code></td><td><p>The get colour function of the ui group.</p></td></tr>
+<tr id="member-uisetcolour"><td><code>UiSetColour</code></td><td><code>148</code></td><td><p>The set colour function of the ui group.</p></td></tr>
+<tr id="member-uigetstring"><td><code>UiGetString</code></td><td><code>149</code></td><td><p>The get string function of the ui group.</p></td></tr>
+<tr id="member-uisetstring"><td><code>UiSetString</code></td><td><code>150</code></td><td><p>The set string function of the ui group.</p></td></tr>
+<tr id="member-uigetasset"><td><code>UiGetAsset</code></td><td><code>151</code></td><td><p>The get asset function of the ui group.</p></td></tr>
+<tr id="member-uisetasset"><td><code>UiSetAsset</code></td><td><code>152</code></td><td><p>The set asset function of the ui group.</p></td></tr>
+<tr id="member-uisubscribe"><td><code>UiSubscribe</code></td><td><code>153</code></td><td><p>The subscribe function of the ui group.</p></td></tr>
+<tr id="member-uiunsubscribe"><td><code>UiUnsubscribe</code></td><td><code>154</code></td><td><p>The unsubscribe function of the ui group.</p></td></tr>
+<tr id="member-uishowscreen"><td><code>UiShowScreen</code></td><td><code>155</code></td><td><p>The show screen function of the ui group.</p></td></tr>
 </tbody>
 </table>

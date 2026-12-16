@@ -37,6 +37,11 @@
     <Compile Include="Throwers.cs" />
     <Compile Include="TimeScaleProbe.cs" />
     <Compile Include="UiAssemblyProbes.cs" />
+    <Compile Include="UiProbes.cs" />
+    <Compile Include="UiPropertySetProbe.cs" />
+    <Compile Include="Generated/UI/GameplayHud.g.cs" />
+    <Compile Include="Generated/UI/GlobalUsings.g.cs" />
+    <Compile Include="Generated/UI/UiInstances.g.cs" />
   </ItemGroup>
   <!-- Conjure.Managed and Conjure.Ui come from the SDK the build already made: ConjureManagedDir (the CMake build
        passes the folder of conjure_managed_sdk) names the directory holding both, as the game template's Game.csproj

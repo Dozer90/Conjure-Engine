@@ -44,7 +44,8 @@
 // block's ui_capture byte and unscaled_delta_time, placed in its tail padding (the block stays 512 bytes).
 // Version 6 (docs/design/19_ui_system.md 8.5): the game UI's events reach managed code through dispatch_ui_events, the
 // managed table's 13th function, one conjure_ui_event_record per delivery; the frame block's pending_time_scale, in its
-// tail padding (the block stays 512 bytes), is the scale the next frame runs at.
+// tail padding (the block stays 512 bytes), is the scale the next frame runs at; the ui group, appended last, holds
+// the game UI's instances, values, subscriptions and ShowScreen (8.4).
 #define CONJURE_NATIVE_API_VERSION 6
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table

@@ -51,6 +51,8 @@ public static unsafe class ScriptRuntime
     public static int UnloadGameAssembly()
     {
         _pendingStart.RemoveAll(instance => instance.Slot < 0);
+        // A UI handler roots the context its delegate came from (docs/design/19_ui_system.md 8.6).
+        UiDispatcher.DropAll();
         return AssemblyLoader.UnloadPrevious();
     }
 
@@ -191,6 +193,7 @@ public static unsafe class ScriptRuntime
                 }
                 instance.Run(ScriptCallback.Destroy, 0.0f);
             }
+            UiDispatcher.DisposeOwned(instance);
             RemoveFromLists(instance);
             // Not removed from _pendingStart (an O(n) scan per instance): DrainPendingStart skips instances
             // whose slot was freed, which Remove below marks with Slot = -1, and UnloadGameAssembly prunes them
@@ -418,9 +421,8 @@ public static unsafe class ScriptRuntime
 
     // The event dispatch of docs/design/19_ui_system.md 8.5.
     /// <summary>
-    /// Runs the handlers of one frame's game UI events (dispatch_ui_events) and writes each record's status. No
-    /// subscription table exists yet, so a PENDING record finds no subscription (TargetGone) and a RELEASED record has
-    /// nothing to free. Returns the number of handlers that returned.
+    /// Runs the handlers of one frame's game UI events (dispatch_ui_events) and writes each record's status
+    /// (UiDispatcher). Returns the number of handlers that returned.
     /// </summary>
     public static int DispatchUiEvents(UiEventRecord* records, int count, ReadOnlySpan<byte> payload)
     {
@@ -429,26 +431,12 @@ public static unsafe class ScriptRuntime
         ReservedWrites.EnterManagedCall();
         try
         {
-            return DispatchUiEventsCore(records, count, payload);
+            return UiDispatcher.Dispatch(records, count, payload);
         }
         finally
         {
             ReservedWrites.LeaveManagedCall();
         }
-    }
-
-    private static int DispatchUiEventsCore(UiEventRecord* records, int count, ReadOnlySpan<byte> payload)
-    {
-        _ = payload;
-        for (int index = 0; index < count; ++index)
-        {
-            UiEventRecord* record = records + index;
-            if (record->Status == (byte)UiEventStatus.Pending)
-            {
-                record->Status = (byte)UiEventStatus.TargetGone;
-            }
-        }
-        return 0;
     }
 
     /// <summary>
@@ -468,9 +456,11 @@ public static unsafe class ScriptRuntime
                 instance.Run(ScriptCallback.Disable, 0.0f);
             }
             instance.Run(ScriptCallback.Destroy, 0.0f);
+            UiDispatcher.DisposeOwned(instance);
             RemoveFromLists(instance);
             instance.EntityValue = default;
         }
+        UiDispatcher.DropAll();
         _instances.Clear();
         _pendingStart.Clear();
         ReservedWrites.Reset();

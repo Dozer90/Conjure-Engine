@@ -17,8 +17,8 @@ namespace Conjure.Interop;
 public unsafe struct NativeApi
 {
     public const uint ExpectedVersion = 6;
-    public const ulong ExpectedLayoutHash = 0x05462222AF534FB3UL;
-    public const int EntryCount = 138;
+    public const ulong ExpectedLayoutHash = 0x1884E303CF415FE9UL;
+    public const int EntryCount = 156;
     public const int CoreEntryCount = 21;
 
     public uint Size;
@@ -164,6 +164,24 @@ public unsafe struct NativeApi
     public delegate* unmanaged<Conjure.AntiAliasingSettings*, int> RenderingSetAntiAliasing;
     public delegate* unmanaged<uint> RenderingSupportedMsaaSampleCounts;
     public delegate* unmanaged<float, int> TimeSetScale;
+    public delegate* unmanaged<ulong, int> UiIsAlive;
+    public delegate* unmanaged<ulong, ulong, int> UiMatches;
+    public delegate* unmanaged<byte*, int, ulong> UiFindRegistered;
+    public delegate* unmanaged<ulong, ulong, int, int> UiGetBool;
+    public delegate* unmanaged<ulong, ulong, int, int, int> UiSetBool;
+    public delegate* unmanaged<ulong, ulong, int, int*, int> UiGetI32;
+    public delegate* unmanaged<ulong, ulong, int, int, int> UiSetI32;
+    public delegate* unmanaged<ulong, ulong, int, float*, int> UiGetF32;
+    public delegate* unmanaged<ulong, ulong, int, float, int> UiSetF32;
+    public delegate* unmanaged<ulong, ulong, int, Vector4*, int> UiGetColour;
+    public delegate* unmanaged<ulong, ulong, int, Vector4*, int> UiSetColour;
+    public delegate* unmanaged<ulong, ulong, int, byte*, int, int> UiGetString;
+    public delegate* unmanaged<ulong, ulong, int, byte*, int, int> UiSetString;
+    public delegate* unmanaged<ulong, ulong, int, UuidData*, int> UiGetAsset;
+    public delegate* unmanaged<ulong, ulong, int, UuidData*, int> UiSetAsset;
+    public delegate* unmanaged<ulong, ulong, int, uint, uint, ulong*, int> UiSubscribe;
+    public delegate* unmanaged<ulong, int> UiUnsubscribe;
+    public delegate* unmanaged<ulong, int> UiShowScreen;
 
     /// <summary>
     /// The function pointer of entry 'function' as an untyped pointer (null when native left it unfilled).
@@ -741,6 +759,78 @@ public enum NativeFunction
     /// The set scale function of the time group.
     /// </summary>
     TimeSetScale = 137,
+    /// <summary>
+    /// The is alive function of the ui group.
+    /// </summary>
+    UiIsAlive = 138,
+    /// <summary>
+    /// The matches function of the ui group.
+    /// </summary>
+    UiMatches = 139,
+    /// <summary>
+    /// The find registered function of the ui group.
+    /// </summary>
+    UiFindRegistered = 140,
+    /// <summary>
+    /// The get bool function of the ui group.
+    /// </summary>
+    UiGetBool = 141,
+    /// <summary>
+    /// The set bool function of the ui group.
+    /// </summary>
+    UiSetBool = 142,
+    /// <summary>
+    /// The get i32 function of the ui group.
+    /// </summary>
+    UiGetI32 = 143,
+    /// <summary>
+    /// The set i32 function of the ui group.
+    /// </summary>
+    UiSetI32 = 144,
+    /// <summary>
+    /// The get f32 function of the ui group.
+    /// </summary>
+    UiGetF32 = 145,
+    /// <summary>
+    /// The set f32 function of the ui group.
+    /// </summary>
+    UiSetF32 = 146,
+    /// <summary>
+    /// The get colour function of the ui group.
+    /// </summary>
+    UiGetColour = 147,
+    /// <summary>
+    /// The set colour function of the ui group.
+    /// </summary>
+    UiSetColour = 148,
+    /// <summary>
+    /// The get string function of the ui group.
+    /// </summary>
+    UiGetString = 149,
+    /// <summary>
+    /// The set string function of the ui group.
+    /// </summary>
+    UiSetString = 150,
+    /// <summary>
+    /// The get asset function of the ui group.
+    /// </summary>
+    UiGetAsset = 151,
+    /// <summary>
+    /// The set asset function of the ui group.
+    /// </summary>
+    UiSetAsset = 152,
+    /// <summary>
+    /// The subscribe function of the ui group.
+    /// </summary>
+    UiSubscribe = 153,
+    /// <summary>
+    /// The unsubscribe function of the ui group.
+    /// </summary>
+    UiUnsubscribe = 154,
+    /// <summary>
+    /// The show screen function of the ui group.
+    /// </summary>
+    UiShowScreen = 155,
 }
 
 /// <summary>
@@ -889,6 +979,24 @@ public static class NativeFunctionNames
         "rendering_set_anti_aliasing",
         "rendering_supported_msaa_sample_counts",
         "time_set_scale",
+        "ui_is_alive",
+        "ui_matches",
+        "ui_find_registered",
+        "ui_get_bool",
+        "ui_set_bool",
+        "ui_get_i32",
+        "ui_set_i32",
+        "ui_get_f32",
+        "ui_set_f32",
+        "ui_get_colour",
+        "ui_set_colour",
+        "ui_get_string",
+        "ui_set_string",
+        "ui_get_asset",
+        "ui_set_asset",
+        "ui_subscribe",
+        "ui_unsubscribe",
+        "ui_show_screen",
     };
 
     public static string Of(NativeFunction function)
