@@ -240,6 +240,8 @@ endif()
 # command and its embedded copies exist in every configuration).
 set(editorDataDirectory "${CMAKE_CURRENT_SOURCE_DIR}/data")
 set(editorProtocolDocument "${PROJECT_SOURCE_DIR}/docs/generated/editor_protocol.json")
+# The C# API model of the SDK, whose public top-level type names a UI contract cannot take.
+set(editorCsharpApi "${PROJECT_SOURCE_DIR}/docs/generated/csharp_api.json")
 set(editorLanguageProbe "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/LanguageVersionProbe.cs")
 set(editorGameProjectTemplate "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Game/Game.csproj")
 set(editorScriptTemplates "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Scripts")
@@ -250,6 +252,7 @@ set(editorTestScriptsProject "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/
 target_compile_definitions(conjure_editor_tests PRIVATE
     CONJURE_EDITOR_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorDataDirectory}>"
     CONJURE_EDITOR_PROTOCOL_DOCUMENT="$<PATH:CMAKE_PATH,NORMALIZE,${editorProtocolDocument}>"
+    CONJURE_EDITOR_TEST_CSHARP_API="$<PATH:CMAKE_PATH,NORMALIZE,${editorCsharpApi}>"
     CONJURE_EDITOR_TEST_LANGUAGE_PROBE="$<PATH:CMAKE_PATH,NORMALIZE,${editorLanguageProbe}>"
     CONJURE_EDITOR_TEST_GAME_PROJECT_TEMPLATE="$<PATH:CMAKE_PATH,NORMALIZE,${editorGameProjectTemplate}>"
     CONJURE_EDITOR_TEST_SCRIPT_TEMPLATES_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorScriptTemplates}>"

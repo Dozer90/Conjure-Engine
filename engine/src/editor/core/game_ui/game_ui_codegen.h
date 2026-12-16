@@ -113,8 +113,12 @@ namespace conjure::editor::game_ui {
     /// Why a project contract cannot take 'name' regardless of the other documents, or nullopt when it can:
     /// "UiLibrary" belongs to the UI library's namespace, the names of the generated files and types
     /// (UiInstances, GlobalUsings, UiProfiles, GeneratedUiInstances) would clash with them, and a Windows device
-    /// name (CON, NUL, COM1...) cannot name the facade's file. The test ignores ASCII case, because the facade's file
-    /// is named after the contract and Windows file names do too.
+    /// name (CON, NUL, COM1...) cannot name the facade's file. Those tests ignore ASCII case, because the facade's
+    /// file is named after the contract and Windows file names do too. The namespaces "Conjure" and "System" and the
+    /// name of a public top-level non-generic type of the Conjure SDK (Log, Time, Color, UI, Light,
+    /// EntityNotAliveException...) are refused too, compared as C# compares names: a facade is a type in the project's
+    /// root namespace, where it would hide that name from the project's scripts. A generic type (AssetRef&lt;T&gt;)
+    /// stays free, because C# tells types of one name apart by their number of type parameters.
     /// </summary>
     [[nodiscard]] std::optional<std::string> reserved_contract_name_reason(std::string_view name);
 

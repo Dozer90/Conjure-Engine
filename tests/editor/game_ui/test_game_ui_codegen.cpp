@@ -308,6 +308,62 @@ TEST_SUITE("editor/game_ui/game_ui_codegen") {
         CHECK_FALSE(game_ui::reserved_contract_name_reason("Console").has_value());
     }
 
+    TEST_CASE("game_ui_codegen - a contract named like a Conjure SDK type or namespace is refused naming it") {
+        // A facade named Log in namespace Game would turn every Log.Info of the project's scripts into CS0117.
+        for (const std::string_view name : {"Log", "Time", "Color", "UI", "Light", "EntityNotAliveException",
+                                            "Conjure", "System"}) {
+            CAPTURE(name);
+            const std::optional<std::string> reason = game_ui::reserved_contract_name_reason(name);
+            REQUIRE(reason.has_value());
+            CHECK(contains(*reason, std::format("'{}'", name)));
+            game_ui::codegen_input input = {};
+            input.documents.push_back({"assets://ui/a.ui.json", fixed_id(2), small_document(name)});
+            std::vector<ui::ui_diagnostic> diagnostics = {};
+            CHECK_FALSE(game_ui::generate_game_ui(input, diagnostics).has_value());
+            REQUIRE(diagnostics.size() == 1);
+            CHECK(diagnostics[0].code == game_ui::CONTRACT_NAME_TAKEN);
+            CHECK(diagnostics[0].pointer == "/contract/name");
+            CHECK(diagnostics[0].file == "assets://ui/a.ui.json");
+            // ui.edit cannot rename a contract, so the diagnostic says where the name is changed.
+            CHECK(contains(diagnostics[0].message, "contract.name"));
+        }
+        CHECK(contains(*game_ui::reserved_contract_name_reason("Log"), "Conjure SDK type Conjure.Log,"));
+        CHECK(contains(*game_ui::reserved_contract_name_reason("Light"), "Conjure.Components.Light"));
+        CHECK(contains(*game_ui::reserved_contract_name_reason("Conjure"), "namespace Conjure"));
+        CHECK(contains(*game_ui::reserved_contract_name_reason("System"), "namespace System"));
+        // C# names are case-sensitive, a nested type is reached through its outer type, a longer name is another, and
+        // a type is looked up with its number of type parameters, so a facade named AssetRef leaves AssetRef<T> usable.
+        for (const std::string_view name :
+             {"LOG", "log", "Draw", "Inject", "Registry", "CombatLog", "TimeBar", "AssetRef", "UiEvent", "SYSTEM"}) {
+            CAPTURE(name);
+            CHECK_FALSE(game_ui::reserved_contract_name_reason(name).has_value());
+        }
+    }
+
+    TEST_CASE("game_ui_codegen - every public top-level non-generic type of csharp_api.json is refused naming it") {
+        // The C# API model is checked against the built Conjure.Managed.dll and Conjure.Ui.dll, so a type added to
+        // the SDK fails this case until the editor refuses its name. A generic type ("AssetRef<T>") is not hidden by
+        // a facade of its name.
+        const std::string text = editor_test::read_text_file(std::filesystem::path(CONJURE_EDITOR_TEST_CSHARP_API));
+        const core::result<core::json::document> model = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(model);
+        usize checked = 0;
+        for (const core::json::value type : model.value().root()["types"]) {
+            const std::string_view name = type["name"].as_string();
+            if (type["declaring_type"].is_valid() || contains(name, "<")) {
+                continue;
+            }
+            const std::string fullName = std::format("{}.{}", type["namespace"].as_string(), name);
+            CAPTURE(fullName);
+            // UiInstances is refused earlier, as a name the generated code takes.
+            const std::optional<std::string> reason = game_ui::reserved_contract_name_reason(name);
+            REQUIRE(reason.has_value());
+            CHECK(contains(*reason, std::format("'{}'", name)));
+            ++checked;
+        }
+        CHECK(checked > 100);
+    }
+
     TEST_CASE("game_ui_codegen - a member named like a facade member or an event's argument type is refused") {
         // The facade's own members and field, and the members it inherits from System.ValueType.
         for (const std::string_view name : {"IsValid", "Instance", "ContractHash", "_instance", "ToString", "Equals",

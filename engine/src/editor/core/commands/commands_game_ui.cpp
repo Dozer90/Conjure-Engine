@@ -359,11 +359,14 @@ namespace conjure::editor::support {
             if (!checked.has_value()) {
                 return diagnostics_error(invocation, checked.get_error(), diagnostics);
             }
+            // A name that came from the file's stem can be replaced without renaming the file.
+            const std::string_view remedy =
+              invocation.args.contains("contract") ? "" : "; pass 'contract' to give the document another name";
             const std::optional<std::string> reserved = editor::game_ui::reserved_contract_name_reason(contract);
             if (reserved.has_value()) {
                 return core::make_error(
                   CONTRACT_NAME_TAKEN_CODE,
-                  std::format("the contract name '{}' is taken: {}", contract, *reserved)
+                  std::format("the contract name '{}' cannot be used: {}{}", contract, *reserved, remedy)
                 );
             }
             const std::optional<std::string> owner = contract_owner(*session.database, contract);
@@ -372,9 +375,10 @@ namespace conjure::editor::support {
                   CONTRACT_NAME_TAKEN_CODE,
                   std::format(
                     "the contract name '{}' is taken by {}: contract names are unique in a project, because each "
-                    "names a generated C# type",
+                    "names a generated C# type{}",
                     contract,
-                    *owner
+                    *owner,
+                    remedy
                   )
                 );
             }
@@ -1154,9 +1158,9 @@ namespace conjure::editor::support {
             "contract names one). When ui.registry is empty it also writes the empty registry "
             "assets://ui/project.uiregistry.json (unless that file exists) and sets ui.registry to it, and sets "
             "ui.default_font to the engine font when that is empty too; values already set are kept. A contract name "
-            "another document of the project uses, UiLibrary or a name the generated code takes is "
-            "UI_CONTRACT_NAME_TAKEN; a path in the engine's read-only content is READ_ONLY_MOUNT. This version creates "
-            "SCREEN documents. Undo removes what it wrote.",
+            "another document of the project uses, UiLibrary, a name the generated code takes, Conjure, System or the "
+            "name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the engine's read-only "
+            "content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
             R"("kind":{"type":"string","enum":["SCREEN"]},"contract":{"type":"string"}},)"
             R"("required":["path","kind"]})",

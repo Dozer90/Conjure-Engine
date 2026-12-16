@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `2e0ee7aca975a689`
+- schemaHash: `6a5b091e7d1e7118`
 - commands: 127
 
 ## `asset.create_folder`
@@ -2340,9 +2340,9 @@ Flags: `mutates`, `requires_project`, `on_disk`
 Creates a UI document with an empty root panel and its contract (the path's stem in PascalCase unless contract names
 one). When ui.registry is empty it also writes the empty registry assets://ui/project.uiregistry.json (unless that
 file exists) and sets ui.registry to it, and sets ui.default_font to the engine font when that is empty too; values
-already set are kept. A contract name another document of the project uses, UiLibrary or a name the generated code
-takes is UI_CONTRACT_NAME_TAKEN; a path in the engine's read-only content is READ_ONLY_MOUNT. This version creates
-SCREEN documents. Undo removes what it wrote.
+already set are kept. A contract name another document of the project uses, UiLibrary, a name the generated code
+takes, Conjure, System or the name of a Conjure SDK type (Log, Time...) is UI_CONTRACT_NAME_TAKEN; a path in the
+engine's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it wrote.
 
 Arguments:
 

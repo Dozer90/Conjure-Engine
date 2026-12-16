@@ -383,13 +383,15 @@ struct per contract (`<Contract>.g.cs`, a property per exposed property, a `UiEv
 hash every call passes), `UiInstances.g.cs` (one C# 14 extension property of `UiInstances` per registration),
 `GlobalUsings.g.cs` (the `RootNamespace` of `Game.csproj`) and the manifest `ui_contracts.json`. `generate_game_ui`
 is pure and all or nothing: a broken document, a contract name two documents share or a reserved one
-(`UI_CONTRACT_NAME_TAKEN`), a member named like one the facade declares or inherits, a registration named like a member
-of `UiInstances` and a registration naming no document produce diagnostics and no file. `collect_project_sources`
-reads the `assets` mount's documents and the registry project.json names. `write_generated_files` first removes the
-generated files no document produces any more (so a facade renamed only in case survives a file system that ignores
-case), then replaces only the files whose text changed; a change that fails puts back the ones before it. It returns
-the earlier state of each file it changed, which `apply_generated_files` (as JSON through `generated_states_to_json`)
-puts back in one step, so one generation is one undo entry. The facades of the
+(`UI_CONTRACT_NAME_TAKEN`; the namespaces `Conjure` and `System` and every public top-level non-generic type name of the
+SDK are reserved, because a facade in the root namespace would hide them from the game's scripts, and a test holds that
+list to `docs/generated/csharp_api.json`), a member named like one the facade declares or inherits, a registration named
+like a member of `UiInstances` and a registration naming no document produce diagnostics and no file.
+`collect_project_sources` reads the `assets` mount's documents and the registry project.json names.
+`write_generated_files` first removes the generated files no document produces any more (so a facade renamed only in
+case survives a file system that ignores case), then replaces only the files whose text changed; a change that fails
+puts back the ones before it. It returns the earlier state of each file it changed, which `apply_generated_files` (as
+JSON through `generated_states_to_json`) puts back in one step, so one generation is one undo entry. The facades of the
 UI fixtures (`tests/ui/data/`) are committed under `managed/Conjure.TestScripts/Generated/UI/`, and
 `game_ui_codegen - committed test facades match the generator` fails when they differ from what the generator
 writes; rerun that case with `--conjure-update-golden` after a generator change and commit the files.

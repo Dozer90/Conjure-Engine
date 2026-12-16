@@ -41,6 +41,57 @@ namespace conjure::editor::game_ui {
             "GeneratedUiInstances"
         };
 
+        // The namespaces the project's scripts name, and the Conjure SDK's public top-level non-generic types
+        // (Conjure.Managed and Conjure.Ui, every namespace). A facade is a type in the project's root namespace, which
+        // wins over a using directive: a contract named Log would turn every Log.Info call of the project's scripts in
+        // that namespace into an error (CS0117), and make the name ambiguous in other namespaces (CS0104). C# looks a
+        // type up by its name and arity, so a facade hides no generic type (AssetRef<T> stays usable beside a facade
+        // named AssetRef). A test holds this list to docs/generated/csharp_api.json.
+        constexpr std::array<std::string_view, 2> SCRIPT_NAMESPACES = {"Conjure", "System"};
+        constexpr auto SDK_TYPE_NAMES = std::to_array<std::string_view>({
+            "Conjure.AntiAliasingSettings", "Conjure.AssetId", "Conjure.AssetLoadPriority", "Conjure.AssetState",
+            "Conjure.Audio", "Conjure.AudioClipAsset", "Conjure.AudioSource", "Conjure.ButtonAction", "Conjure.Camera",
+            "Conjure.CharacterController", "Conjure.Collision", "Conjure.CollisionMeshAsset", "Conjure.Color",
+            "Conjure.Components.AgxLook", "Conjure.Components.AttenuationModel", "Conjure.Components.AudioListenerData",
+            "Conjure.Components.AudioPlaybackRequest", "Conjure.Components.AudioSourceData",
+            "Conjure.Components.BoxColliderData", "Conjure.Components.CameraData", "Conjure.Components.CameraSettings",
+            "Conjure.Components.CapsuleColliderData", "Conjure.Components.CharacterControllerData",
+            "Conjure.Components.CharacterFlags", "Conjure.Components.ConvexColliderData", "Conjure.Components.Disabled",
+            "Conjure.Components.EntityGuid", "Conjure.Components.EntityHandle", "Conjure.Components.ExposureMode",
+            "Conjure.Components.GroundState", "Conjure.Components.Inactive", "Conjure.Components.InterpolatedTransform",
+            "Conjure.Components.Layer", "Conjure.Components.Light", "Conjure.Components.LightData",
+            "Conjure.Components.LightType", "Conjure.Components.LocalTransform", "Conjure.Components.MeshColliderData",
+            "Conjure.Components.MotionType", "Conjure.Components.Name", "Conjure.Components.NativeBool",
+            "Conjure.Components.Parent", "Conjure.Components.PhysicsMaterialData", "Conjure.Components.PostProcessData",
+            "Conjure.Components.PostProcessSettings", "Conjure.Components.PrefabInstance",
+            "Conjure.Components.ProjectionType", "Conjure.Components.RenderSettingsData",
+            "Conjure.Components.RigidBodyData", "Conjure.Components.RigidBodyFlags", "Conjure.Components.ShadowFilter",
+            "Conjure.Components.ShadowSettings", "Conjure.Components.SlotKey", "Conjure.Components.SourceHandle",
+            "Conjure.Components.SphereColliderData", "Conjure.Components.Sprite", "Conjure.Components.SpriteSpace",
+            "Conjure.Components.SsaoSettings", "Conjure.Components.StringId", "Conjure.Components.Tag",
+            "Conjure.Components.TonemapOperator", "Conjure.Components.TransformDirty", "Conjure.Components.VoiceId",
+            "Conjure.Components.WorldTransform", "Conjure.CursorMode", "Conjure.Diagnostics", "Conjure.Dod.ChunkView",
+            "Conjure.Dod.ComponentQuery", "Conjure.Dod.QueryExclude", "Conjure.Dod.QueryReadOnly",
+            "Conjure.EcsComponentAttribute", "Conjure.EnginePhase", "Conjure.Entity", "Conjure.EnvironmentAsset",
+            "Conjure.FaultCounters", "Conjure.ForceMode", "Conjure.FrameStats", "Conjure.GamepadAxis",
+            "Conjure.GamepadButton", "Conjure.HideInInspectorAttribute", "Conjure.IAssetRef", "Conjure.IAssetType",
+            "Conjure.IComponent", "Conjure.Input", "Conjure.Interop.AssetNotLoadedException",
+            "Conjure.Interop.BindingStatus", "Conjure.Interop.ConjureNativeException",
+            "Conjure.Interop.EntityNotAliveException", "Conjure.Interop.NativeFunction", "Conjure.Interop.ScriptPhase",
+            "Conjure.Interop.UuidData", "Conjure.Key", "Conjure.LayerMask", "Conjure.Log", "Conjure.MaterialAsset",
+            "Conjure.MeshAsset", "Conjure.ModelAsset", "Conjure.ModuleInfo", "Conjure.ModuleKind",
+            "Conjure.ModuleState", "Conjure.Modules", "Conjure.MouseButton", "Conjure.NativeComponentAttribute",
+            "Conjure.NativeStructAttribute", "Conjure.PhaseIndexSet", "Conjure.Physics", "Conjure.PostAntiAliasing",
+            "Conjure.Prefab", "Conjure.PrefabAsset", "Conjure.QueryFlags", "Conjure.RangeAttribute", "Conjure.Ray",
+            "Conjure.RaycastHit", "Conjure.RenderSettings", "Conjure.RenderSettingsSource", "Conjure.Rendering",
+            "Conjure.ResolvedRenderSettings", "Conjure.Rigidbody", "Conjure.Scene", "Conjure.SceneAsset",
+            "Conjure.Screen", "Conjure.ScriptBehaviour", "Conjure.SerializeFieldAttribute", "Conjure.SpawnOptions",
+            "Conjure.TextureAsset", "Conjure.Time", "Conjure.TooltipAttribute", "Conjure.Transform",
+            "Conjure.TransformData", "Conjure.UI", "Conjure.UiChangeMethod", "Conjure.UiContractMismatchException",
+            "Conjure.UiEventInfo", "Conjure.UiInstance", "Conjure.UiInstanceNotAliveException", "Conjure.UiInstances",
+            "Conjure.UiReadOnlyException", "Conjure.UiSubscription"
+        });
+
         // Names that cannot name the facade's file on Windows, whatever the extension.
         constexpr std::array<std::string_view, 22> WINDOWS_DEVICE_NAMES = {
             "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
@@ -658,6 +709,27 @@ namespace conjure::editor::game_ui {
                 return std::format("the name '{}' is a Windows device name, which cannot name the facade's file", name);
             }
         }
+        // C# names are case-sensitive, so a name that differs from one of these in case hides nothing.
+        for (const std::string_view space : SCRIPT_NAMESPACES) {
+            if (name == space) {
+                return std::format(
+                  "the name '{}' is the namespace {}, which a facade of that name would hide from the project's "
+                  "scripts",
+                  name,
+                  space
+                );
+            }
+        }
+        for (const std::string_view type : SDK_TYPE_NAMES) {
+            if (name == type.substr(type.rfind('.') + 1)) {
+                return std::format(
+                  "the name '{}' is taken by the Conjure SDK type {}, which a facade of that name would hide from "
+                  "the project's scripts",
+                  name,
+                  type
+                );
+            }
+        }
         return std::nullopt;
     }
 
@@ -725,9 +797,13 @@ namespace conjure::editor::game_ui {
             }
             const std::string &name = contract.value().name;
             if (const std::optional<std::string> reason = reserved_contract_name_reason(name)) {
-                diagnostics.push_back(
-                  make_diagnostic(CONTRACT_NAME_TAKEN, source->assetPath, "/contract/name", *reason)
-                );
+                // ui.edit cannot rename a contract, so the remedy is an edit of the document's contract.name.
+                diagnostics.push_back(make_diagnostic(
+                  CONTRACT_NAME_TAKEN,
+                  source->assetPath,
+                  "/contract/name",
+                  std::format("{}; change the document's contract.name to another name", *reason)
+                ));
             } else if (const auto owner = nameOwners.find(ascii_lower(name)); owner != nameOwners.end()) {
                 diagnostics.push_back(make_diagnostic(
                   CONTRACT_NAME_TAKEN,

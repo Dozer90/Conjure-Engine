@@ -194,6 +194,27 @@ TEST_SUITE("editor/game_ui/commands") {
             CHECK(refused.errorCode == support::CONTRACT_NAME_TAKEN_CODE);
             CHECK(contains(refused.errorMessage, "'UiInstances' is taken"));
         }
+        SUBCASE("a Conjure SDK type's name, from the path's stem") {
+            // A facade named Log would hide Conjure.Log from every script of the project's namespace.
+            const protocol_response refused =
+              editor.send("ui.create", core::json::object({{"path", "ui/log.ui.json"}, {"kind", "SCREEN"}}));
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == support::CONTRACT_NAME_TAKEN_CODE);
+            CHECK(contains(refused.errorMessage, "'Log' is taken"));
+            CHECK(contains(refused.errorMessage, "Conjure.Log"));
+            // The name came from the file's stem, so the answer says how to choose another.
+            CHECK(contains(refused.errorMessage, "pass 'contract'"));
+        }
+        SUBCASE("a Conjure SDK type's name, named by contract") {
+            const protocol_response refused = editor.send(
+              "ui.create",
+              core::json::object({{"path", "ui/clock"}, {"kind", "SCREEN"}, {"contract", "Time"}})
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == support::CONTRACT_NAME_TAKEN_CODE);
+            CHECK(contains(refused.errorMessage, "Conjure.Time"));
+            CHECK_FALSE(contains(refused.errorMessage, "pass 'contract'"));
+        }
         SUBCASE("a name Game code cannot use is invalid, not taken") {
             const protocol_response refused = editor.send(
               "ui.create",
