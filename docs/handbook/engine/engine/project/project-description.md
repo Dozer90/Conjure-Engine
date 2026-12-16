@@ -50,6 +50,7 @@ struct project_description
 <tr><td>public</td><td><code class="signature">scripting</code></td><td><code class="signature"><a href="../engine-config/scripting-settings.html">scripting_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">startupScene</code></td><td><code class="signature">std::filesystem::path</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">time</code></td><td><code class="signature"><a href="../engine-config/time-settings.html">time_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ui</code></td><td><code class="signature"><a href="ui-project-settings.html">ui_project_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">version</code></td><td><code class="signature">std::string</code></td><td><code class="signature"><span class="s">"0.1.0"</span></code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">window</code></td><td><code class="signature"><a href="../engine-config/window-settings.html">window_settings</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 </tbody>

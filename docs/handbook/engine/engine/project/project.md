@@ -108,7 +108,7 @@ class CONJURE_API project
     std::string_view text,
     std::filesystem::path rootDirectory);</code></pre></div>
 
-<p>Parses <code><a href="project.html">project</a>.json</code> text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here.</p>
+<p>Parses <code><a href="project.html">project</a>.json</code> text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type, a &quot;ui&quot; path that names no document of its kind, &quot;<code>ui.text.dynamic_pool_pages</code>&quot; 0 or over 16383, &quot;<code>ui.text.rasterise_per_frame</code>&quot; 0). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here.</p>
 
 #### `root_directory` {#function-root-directory}
 

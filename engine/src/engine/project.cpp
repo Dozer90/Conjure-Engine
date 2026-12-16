@@ -4,10 +4,13 @@
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/log_category.h"
 
+#include "conjure/text/font_document.h"
+
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/mount_table.h"
+#include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
 #include <array>
@@ -30,11 +33,22 @@ namespace {
     /// <summary>
     /// The top-level keys the schema knows; everything else is preserved in extensions.
     /// </summary>
-    constexpr std::array<std::string_view, 18> KNOWN_KEYS = {
+    constexpr std::array<std::string_view, 19> KNOWN_KEYS = {
         "schema_version", "name", "version", "engine_version", "assets_root", "cooked_root", "startup_scene",
-        "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "layers",
+        "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "ui", "layers",
         "runtime_components",
     };
+
+    /// <summary>
+    /// The file suffix the UI registry's importer reads (docs/design/19_ui_system.md 6.2).
+    /// </summary>
+    constexpr std::string_view UI_REGISTRY_SUFFIX = ".uiregistry.json";
+
+    /// <summary>
+    /// The largest ui.text.dynamic_pool_pages: a glyph's page is a u16 with 0xFFFF meaning none, and the pool may grow
+    /// to four times its budget (docs/design/19_ui_system.md 12.1.7), so four times the budget must stay below 0xFFFF.
+    /// </summary>
+    constexpr u32 UI_MAX_DYNAMIC_POOL_PAGES = static_cast<u32>(std::numeric_limits<u16>::max()) / 4u;
 
     [[nodiscard]] core::error invalid(std::string_view pointer, std::string_view reason) {
         return core::make_error(engine_error::PROJECT_INVALID, std::format("project.json {}: {}", pointer, reason));
@@ -82,17 +96,26 @@ namespace {
         return core::result<void>::success();
     }
 
-    [[nodiscard]] core::result<void> read_u32(const value &object, std::string_view key, u32 &target) {
+    /// <summary>
+    /// Reads an optional non-negative integer that fits 32 bits; errors name 'pointer', or 'key' when it is empty.
+    /// </summary>
+    [[nodiscard]] core::result<void> read_u32(
+      const value &object,
+      std::string_view key,
+      u32 &target,
+      std::string_view pointer = {}
+    ) {
+        const std::string_view named = pointer.empty() ? key : pointer;
         const value member = object[key];
         if (!member.is_valid()) {
             return core::result<void>::success();
         }
         if (!member.is_number() || !member.is_integer()) {
-            return invalid(key, "expected a non-negative integer");
+            return invalid(named, "expected a non-negative integer");
         }
         const u64 wide = member.as_u64(std::numeric_limits<u64>::max());
         if (wide > std::numeric_limits<u32>::max()) {
-            return invalid(key, "expected a non-negative integer that fits 32 bits");
+            return invalid(named, "expected a non-negative integer that fits 32 bits");
         }
         target = static_cast<u32>(wide);
         return core::result<void>::success();
@@ -583,6 +606,92 @@ namespace {
     }
 
     /// <summary>
+    /// Reads a document path of the "ui" section into 'target', the part after the scheme made lexically normal.
+    /// Absent or empty is none. Anything else is "scheme://path" inside its mount whose file name is a stem and
+    /// 'suffix', compared without case as importers match files; else PROJECT_INVALID naming 'pointer'. The file is
+    /// not looked up: a document deleted since the last save leaves the project loadable.
+    /// </summary>
+    [[nodiscard]] core::result<void> read_ui_document_path(
+      const value &section,
+      std::string_view key,
+      std::string_view pointer,
+      std::string_view suffix,
+      std::string_view kind,
+      std::string &target
+    ) {
+        using split_result = std::pair<std::string_view, std::string_view>;
+        const value member = section[key];
+        if (!member.is_valid()) {
+            return core::result<void>::success();
+        }
+        if (!member.is_string()) {
+            return invalid(pointer, "expected a string");
+        }
+        const std::string_view given = member.as_string();
+        if (given.empty()) {
+            target.clear();
+            return core::result<void>::success();
+        }
+        const core::result<split_result> parts = core::vfs::mount_table::split(given);
+        // The rest is read by the file system's own rules, the same on every platform: backslashes are separators,
+        // a drive letter or a leading separator is a root, and the text is never converted from UTF-8.
+        const std::string rest = parts.has_value() ? core::vfs::path_utils::normalize(parts.value().second) : "";
+        const std::string_view name = core::vfs::path_utils::filename(rest);
+        const bool inside = !rest.empty() && !core::vfs::path_utils::is_absolute(rest) && rest != ".."
+          && !rest.starts_with("../");
+        if (!parts.has_value() || !inside || name.size() <= suffix.size() || !core::str::iends_with(name, suffix)) {
+            return invalid(
+              pointer,
+              std::format("'{}' names no {} (expected an asset path such as assets://ui/name{})", given, kind, suffix)
+            );
+        }
+        target = std::format("{}://{}", parts.value().first, rest);
+        return core::result<void>::success();
+    }
+
+    /// <summary>
+    /// Reads "ui" (docs/design/19_ui_system.md 6.2, 12.1.7, 12.1.8, 12.8): the registry, the default font and the
+    /// "text" budgets. An unknown member of "ui" or "ui.text" parses with no WARN and is dropped by to_json, as in
+    /// every other section.
+    /// </summary>
+    [[nodiscard]] core::result<void> read_ui(const value &root, ui_project_settings &settings) {
+        CONJURE_TRY_ASSIGN(const value section, read_object(root, "ui"));
+        if (!section.is_valid()) {
+            return core::result<void>::success();
+        }
+        CONJURE_TRY(read_ui_document_path(
+          section, "registry", "ui/registry", UI_REGISTRY_SUFFIX, "UI registry", settings.registry
+        ));
+        CONJURE_TRY(read_ui_document_path(
+          section, "default_font", "ui/default_font", text::FONT_DOCUMENT_EXTENSION, "font document",
+          settings.defaultFont
+        ));
+        const value textSection = section["text"];
+        if (!textSection.is_valid()) {
+            return core::result<void>::success();
+        }
+        if (!textSection.is_object()) {
+            return invalid("ui/text", "expected an object");
+        }
+        ui_text_settings &budgets = settings.text;
+        CONJURE_TRY(
+          read_u32(textSection, "dynamic_pool_pages", budgets.dynamicPoolPages, "ui/text/dynamic_pool_pages")
+        );
+        if (budgets.dynamicPoolPages == 0 || budgets.dynamicPoolPages > UI_MAX_DYNAMIC_POOL_PAGES) {
+            return invalid(
+              "ui/text/dynamic_pool_pages", std::format("expected 1 to {} pages", UI_MAX_DYNAMIC_POOL_PAGES)
+            );
+        }
+        CONJURE_TRY(
+          read_u32(textSection, "rasterise_per_frame", budgets.rasterisePerFrame, "ui/text/rasterise_per_frame")
+        );
+        if (budgets.rasterisePerFrame == 0) {
+            return invalid("ui/text/rasterise_per_frame", "expected at least one rasterisation per frame");
+        }
+        return core::result<void>::success();
+    }
+
+    /// <summary>
     /// A float as the JSON number project.json stores: the shortest decimal that reads back as the same f32,
     /// widened through text so 0.1f is written as 0.1 rather than 0.10000000149011612.
     /// </summary>
@@ -702,6 +811,7 @@ core::result<project> project::parse(std::string_view text, std::filesystem::pat
     CONJURE_TRY(read_audio(root, description.audio));
     CONJURE_TRY(read_assets(root, description.assets));
     CONJURE_TRY(read_scripting(root, description.scripting));
+    CONJURE_TRY(read_ui(root, description.ui));
     CONJURE_TRY(read_strings(root, "layers", description.layers));
     if (description.layers.size() > 32) {
         return invalid("layers", "at most 32 layer names");
@@ -855,6 +965,15 @@ core::json::document project::to_json() const {
     scripting.set("export_mode", to_string(desc.scripting.exportMode));
     scripting.set("debug_symbols", desc.scripting.exportDebugSymbols);
     root.set("scripting", scripting);
+
+    core::json::document ui = core::json::document::object();
+    ui.set("registry", desc.ui.registry);
+    ui.set("default_font", desc.ui.defaultFont);
+    core::json::document uiText = core::json::document::object();
+    uiText.set("dynamic_pool_pages", desc.ui.text.dynamicPoolPages);
+    uiText.set("rasterise_per_frame", desc.ui.text.rasterisePerFrame);
+    ui.set("text", uiText);
+    root.set("ui", ui);
 
     core::json::document layers = core::json::document::array();
     for (const std::string &name : desc.layers) {

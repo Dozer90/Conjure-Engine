@@ -79,6 +79,14 @@ namespace {
     }
 
     /// <summary>
+    /// A project whose "ui" value is 'ui' (the JSON text of the value).
+    /// </summary>
+    [[nodiscard]] core::result<project> parse_ui(std::string_view ui) {
+        const std::string text = std::format(R"({{"schema_version": 1, "name": "ui", "ui": {}}})", ui);
+        return project::parse(text, std::filesystem::path("."));
+    }
+
+    /// <summary>
     /// The project to_json() wrote for 'source', parsed again.
     /// </summary>
     [[nodiscard]] core::result<project> reparse(const project &source) {
@@ -888,5 +896,149 @@ TEST_SUITE("engine/project") {
           parse_runtime_components(R"([{"component": "freetype", "file": "", "identity": "system"}])"),
           engine_error::PROJECT_INVALID
         );
+    }
+
+    TEST_CASE("project - the ui section is read, normalised and written back by to_json") {
+        log_capture logs = {};
+        const core::result<project> parsed = parse_ui(R"({
+          "registry": "assets://ui//menus/../game.uiregistry.json",
+          "default_font": "engine://fonts/inter/inter.font.json",
+          "text": { "dynamic_pool_pages": 32, "rasterise_per_frame": 64 }
+        })");
+        CONJURE_REQUIRE_OK(parsed);
+        const ui_project_settings &ui = parsed.value().description().ui;
+        CHECK(ui.registry == "assets://ui/game.uiregistry.json");
+        CHECK(ui.defaultFont == "engine://fonts/inter/inter.font.json");
+        CHECK(ui.text.dynamicPoolPages == 32);
+        CHECK(ui.text.rasterisePerFrame == 64);
+        // A known section: no WARN and nothing in extensions.
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK_FALSE(parsed.value().description().extensions.root().contains("ui"));
+
+        const core::json::document written = parsed.value().to_json();
+        const core::json::value section = written.root()["ui"];
+        CHECK(section["registry"].as_string() == "assets://ui/game.uiregistry.json");
+        CHECK(section["default_font"].as_string() == "engine://fonts/inter/inter.font.json");
+        CHECK(section["text"]["dynamic_pool_pages"].as_u64() == 32);
+        CHECK(section["text"]["rasterise_per_frame"].as_u64() == 64);
+        const core::result<project> reread = reparse(parsed.value());
+        CONJURE_REQUIRE_OK(reread);
+        CHECK(reread.value().description().ui == ui);
+
+        // A suffix in another case matches, as an importer matches the file.
+        const core::result<project> upper = parse_ui(R"({"default_font": "assets://Fonts/Title.FONT.JSON"})");
+        CONJURE_REQUIRE_OK(upper);
+        CHECK(upper.value().description().ui.defaultFont == "assets://Fonts/Title.FONT.JSON");
+
+        // The path is read by the file system's rules on every platform: a backslash is a separator and a trailing
+        // separator is dropped, so each spelling below stores the same text.
+        const core::result<project> backslash =
+          parse_ui(R"({"registry": "assets://ui\\menus\\..\\game.uiregistry.json"})");
+        CONJURE_REQUIRE_OK(backslash);
+        CHECK(backslash.value().description().ui.registry == "assets://ui/game.uiregistry.json");
+        const core::result<project> trailing = parse_ui(R"({"default_font": "assets://fonts/title.font.json/"})");
+        CONJURE_REQUIRE_OK(trailing);
+        CHECK(trailing.value().description().ui.defaultFont == "assets://fonts/title.font.json");
+
+        // A non-ASCII path is kept byte for byte through parse and to_json.
+        const std::string menuPath = "assets://ui/\xE3\x83\xA1\xE3\x83\x8B\xE3\x83\xA5\xE3\x83\xBC.uiregistry.json";
+        const core::result<project> unicode = parse_ui(std::format(R"({{"registry": "{}"}})", menuPath));
+        CONJURE_REQUIRE_OK(unicode);
+        CHECK(unicode.value().description().ui.registry == menuPath);
+        CHECK(unicode.value().to_json().root()["ui"]["registry"].as_string() == menuPath);
+
+        // The largest pool budget is accepted.
+        const core::result<project> largest = parse_ui(R"({"text": {"dynamic_pool_pages": 16383}})");
+        CONJURE_REQUIRE_OK(largest);
+        CHECK(largest.value().description().ui.text.dynamicPoolPages == 16383);
+    }
+
+    TEST_CASE("project - without a ui section to_json writes it with no registry, no default font and the budgets") {
+        const ui_text_settings defaults = {};
+        CHECK(defaults.dynamicPoolPages == 16);
+        CHECK(defaults.rasterisePerFrame == 256);
+        const core::result<project> bare = project::parse(R"({"schema_version": 1, "name": "bare"})", ".");
+        CONJURE_REQUIRE_OK(bare);
+        CHECK(bare.value().description().ui == ui_project_settings{});
+        const core::json::document written = bare.value().to_json();
+        const core::json::value section = written.root()["ui"];
+        REQUIRE(section.is_object());
+        CHECK(section.size() == 3);
+        CHECK(section["registry"].as_string().empty());
+        CHECK(section["default_font"].as_string().empty());
+        CHECK(section["text"].size() == 2);
+        CHECK(section["text"]["dynamic_pool_pages"].as_u64() == 16);
+        CHECK(section["text"]["rasterise_per_frame"].as_u64() == 256);
+        const core::result<project> reread = reparse(bare.value());
+        CONJURE_REQUIRE_OK(reread);
+        CHECK(reread.value().description().ui == ui_project_settings{});
+
+        // Empty paths are none; a section without "text" keeps the budgets.
+        const core::result<project> empty = parse_ui(R"({"registry": "", "default_font": ""})");
+        CONJURE_REQUIRE_OK(empty);
+        CHECK(empty.value().description().ui == ui_project_settings{});
+    }
+
+    TEST_CASE("project - an unknown member of the ui section parses without a WARN and to_json drops it") {
+        log_capture logs = {};
+        const core::result<project> parsed = parse_ui(R"({
+          "registry": "assets://ui/game.uiregistry.json",
+          "engine_font_fallback": true,
+          "text": { "dynamic_pool_pages": 8, "page_size": 1024 }
+        })");
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().description().ui.text.dynamicPoolPages == 8);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        const core::json::document written = parsed.value().to_json();
+        CHECK_FALSE(written.root()["ui"].contains("engine_font_fallback"));
+        CHECK_FALSE(written.root()["ui"]["text"].contains("page_size"));
+        CHECK_FALSE(written.root()["extensions"].contains("engine_font_fallback"));
+        CHECK_FALSE(written.root()["extensions"].contains("ui"));
+    }
+
+    TEST_CASE("project - a ui path that names no document of its kind and bad ui budgets are PROJECT_INVALID") {
+        struct refusal {
+            std::string_view ui = {};
+            std::string_view pointer = {};
+        };
+        const std::array<refusal, 20> refused = {{
+          {.ui = R"([])", .pointer = "ui:"},
+          {.ui = R"({"registry": 3})", .pointer = "ui/registry"},
+          // No scheme, another document kind, outside its mount, no stem, no scheme name.
+          {.ui = R"({"registry": "ui/game.uiregistry.json"})", .pointer = "ui/registry"},
+          {.ui = R"({"registry": "assets://ui/game.ui.json"})", .pointer = "ui/registry"},
+          {.ui = R"({"registry": "assets://../game.uiregistry.json"})", .pointer = "ui/registry"},
+          {.ui = R"({"registry": "assets://ui/.uiregistry.json"})", .pointer = "ui/registry"},
+          {.ui = R"({"registry": "://game.uiregistry.json"})", .pointer = "ui/registry"},
+          {.ui = R"({"default_font": "assets://fonts/title.ttf"})", .pointer = "ui/default_font"},
+          {.ui = R"({"default_font": "fonts/title.font.json"})", .pointer = "ui/default_font"},
+          {.ui = R"({"default_font": "assets://"})", .pointer = "ui/default_font"},
+          {.ui = R"({"default_font": "assets:///fonts/title.font.json"})", .pointer = "ui/default_font"},
+          // A backslash climbs out of the mount as a slash does; a drive letter is a root on every platform.
+          {.ui = R"({"default_font": "assets://ui\\..\\..\\x.font.json"})", .pointer = "ui/default_font"},
+          {.ui = R"({"default_font": "assets://C:/fonts/x.font.json"})", .pointer = "ui/default_font"},
+          {.ui = R"({"text": 16})", .pointer = "ui/text"},
+          {.ui = R"({"text": {"dynamic_pool_pages": 0}})", .pointer = "ui/text/dynamic_pool_pages"},
+          {.ui = R"({"text": {"dynamic_pool_pages": 1.5}})", .pointer = "ui/text/dynamic_pool_pages"},
+          {.ui = R"({"text": {"dynamic_pool_pages": 16384}})", .pointer = "ui/text/dynamic_pool_pages"},
+          {.ui = R"({"text": {"rasterise_per_frame": 0}})", .pointer = "ui/text/rasterise_per_frame"},
+          {.ui = R"({"text": {"rasterise_per_frame": -1}})", .pointer = "ui/text/rasterise_per_frame"},
+          {.ui = R"({"text": {"rasterise_per_frame": 4294967296}})", .pointer = "ui/text/rasterise_per_frame"},
+        }};
+        for (const refusal &entry : refused) {
+            CAPTURE(entry.ui);
+            const core::result<project> parsed = parse_ui(entry.ui);
+            CONJURE_CHECK_ERROR(parsed, engine_error::PROJECT_INVALID);
+            if (!parsed.has_value()) {
+                CHECK(parsed.get_error().message().find(entry.pointer) != std::string::npos);
+            }
+        }
+        // The message names the path it refused and the kind of document the key takes.
+        const core::result<project> font = parse_ui(R"({"default_font": "assets://fonts/title.ttf"})");
+        REQUIRE_FALSE(font.has_value());
+        const std::string message(font.get_error().message());
+        CHECK(message.find("'assets://fonts/title.ttf' names no font document") != std::string::npos);
+        // The file is not looked up: a path to no file on disk is accepted.
+        CONJURE_CHECK_OK(parse_ui(R"({"default_font": "assets://fonts/absent.font.json"})"));
     }
 }

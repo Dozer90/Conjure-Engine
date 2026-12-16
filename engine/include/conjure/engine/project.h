@@ -38,6 +38,32 @@ namespace conjure::engine {
         [[nodiscard]] bool operator==(const project_module_entry &) const = default;
     };
 
+    /// <summary>
+    /// The "ui.text" object of project.json: the text renderer's budgets (docs/design/19_ui_system.md 12.1.7, 12.1.8).
+    /// The defaults are the text module's (text::DEFAULT_GLYPH_POOL_PAGES, text::DEFAULT_RASTERISE_PER_FRAME). The
+    /// engine reads them once, at startup, so a change made while it runs takes effect at its next start.
+    /// </summary>
+    struct ui_text_settings {
+        u32 dynamicPoolPages = 16;      // "dynamic_pool_pages": 512 x 512 coverage pages shared by every DYNAMIC family
+        u32 rasterisePerFrame = 256;    // "rasterise_per_frame": glyph rasterisations started per frame
+
+        [[nodiscard]] bool operator==(const ui_text_settings &) const = default;
+    };
+
+    /// <summary>
+    /// The "ui" section of project.json (docs/design/19_ui_system.md 6.2, 12.8): the registry the game's UI starts
+    /// from and the family that text with no font of its own uses. Both paths are asset paths
+    /// ("assets://ui/project.uiregistry.json"); empty means none. project::parse refuses a path that names no
+    /// document of its kind (a .uiregistry.json or a .font.json file inside its mount) without looking for the file.
+    /// </summary>
+    struct ui_project_settings {
+        std::string registry = {};      // "registry": the .uiregistry.json the game's UI loads; empty = no game UI
+        std::string defaultFont = {};   // "default_font": a font document; empty = no implicit family
+        ui_text_settings text = {};     // "text"
+
+        [[nodiscard]] bool operator==(const ui_project_settings &) const = default;
+    };
+
     struct project_description {
         u32 schemaVersion = PROJECT_SCHEMA_VERSION;
         std::string name = {};
@@ -54,6 +80,7 @@ namespace conjure::engine {
         audio_config audio = {};
         assets_settings assets = {};                // the "assets" section: hot_reload
         scripting_settings scripting = {};
+        ui_project_settings ui = {};                // the "ui" section: registry, default_font, text
         std::vector<std::string> layers = {};       // scene layer names, index order (at most 32)
         core::json::document physicsSection = core::json::document::object();   // the raw "physics" object (R53)
         // The raw "rendering" object as the file has it: "defaults" (read by the renderer subsystem and checked by
@@ -114,9 +141,10 @@ namespace conjure::engine {
             /// <summary>
             /// Parses project.json text for a project rooted at 'rootDirectory'. PROJECT_PARSE_FAILED (with
             /// yyjson's line and column), PROJECT_SCHEMA_TOO_NEW, PROJECT_INVALID (a non-object root, a
-            /// missing or empty "name", a member of the wrong type). A legacy rendering.anti_aliasing is moved
-            /// into rendering.defaults, or dropped or kept as renderingSection describes, with one WARN; its values are
-            /// not checked here.
+            /// missing or empty "name", a member of the wrong type, a "ui" path that names no document of its kind,
+            /// "ui.text.dynamic_pool_pages" 0 or over 16383, "ui.text.rasterise_per_frame" 0). A legacy
+            /// rendering.anti_aliasing is moved into rendering.defaults, or dropped or kept as renderingSection
+            /// describes, with one WARN; its values are not checked here.
             /// </summary>
             [[nodiscard]] static core::result<project> parse(
               std::string_view text,

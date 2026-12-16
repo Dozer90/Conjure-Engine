@@ -994,6 +994,8 @@ nav:
                   - "project": handbook/engine/engine/project/project.md
                   - "project_description": handbook/engine/engine/project/project-description.md
                   - "project_module_entry": handbook/engine/engine/project/project-module-entry.md
+                  - "ui_project_settings": handbook/engine/engine/project/ui-project-settings.md
+                  - "ui_text_settings": handbook/engine/engine/project/ui-text-settings.md
               - "ui_event_router.h":
                   - handbook/engine/engine/ui-event-router.md
                   - "game_ui_surface": handbook/engine/engine/ui-event-router/game-ui-surface.md

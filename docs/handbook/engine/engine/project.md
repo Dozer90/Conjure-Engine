@@ -19,6 +19,8 @@ kind: header
 |---|---|
 | [`project_description`](project/project-description.md) |  |
 | [`project_module_entry`](project/project-module-entry.md) | A module manifest the <code><a href="project/project.html">project</a></code> refers to: the root <code>module.json</code> (the single game module, required) or one found under <code>modules.search_paths</code>. |
+| [`ui_project_settings`](project/ui-project-settings.md) | The &quot;ui&quot; section of <code><a href="project/project.html">project</a>.json</code>: the registry the game&#x27;s UI starts from and the family that text with no font of its own uses. Both paths are asset paths (&quot;assets://ui/project.uiregistry.json&quot;); empty means none. <code>project::parse</code> refuses a path that names no document of its kind (a .<code>uiregistry.json</code> or a .<code>font.json</code> file inside its mount) without looking for the file. |
+| [`ui_text_settings`](project/ui-text-settings.md) | The &quot;<code>ui.text</code>&quot; object of <code><a href="project/project.html">project</a>.json</code>: the text renderer&#x27;s budgets. The defaults are the text module&#x27;s (<code>text::DEFAULT_GLYPH_POOL_PAGES</code>, <code>text::DEFAULT_RASTERISE_PER_FRAME</code>). The engine reads them once, at startup, so a change made while it runs takes effect at its next start. |
 
 ## Classes
 
