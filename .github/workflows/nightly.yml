@@ -20,8 +20,15 @@ name: Nightly
 
 on:
   schedule:
-    - cron: "0 3 * * *"
+    # Off the top of the hour, where GitHub's scheduler is busiest: on the hour it started this run 8 to 20 hours late.
+    - cron: "17 3 * * *"
   workflow_dispatch:
+
+# One nightly at a time. A dispatched run and a late scheduled one would each hold both runners for hours, so a second
+# run waits for the first instead of running beside it. GitHub keeps one waiting run per group: a third replaces it.
+concurrency:
+  group: nightly
+  cancel-in-progress: false
 
 # Nothing here writes to the repository: the benchmark results leave as artefacts and step summaries.
 permissions:

@@ -287,12 +287,13 @@ nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_de
 
 ## The nightly workflow
 
-`.github/workflows/nightly.yml` runs at 03:00 UTC (`schedule`) and on `workflow_dispatch`, on the self-hosted
-runners of `ci.yml`, with `CONJURE_TEST_ALLOWED_SKIPS` empty: a nightly may skip nothing by label. Nothing in it gates a
-pull request; a red nightly is a ticket for the module owner. `full-matrix-nightly-linux`,
-`distribution-export-linux` and `benchmarks-linux` are the twins of `full-matrix-nightly`, `distribution-export`
-and `benchmarks-ci-class`: the same steps in the same order, written for `bash` and without the MSVC step; the
-test steps of `full-matrix-nightly-linux` also set the sanitizer options.
+`.github/workflows/nightly.yml` runs at 03:17 UTC (`schedule`; GitHub may start a scheduled run hours late) and on
+`workflow_dispatch`, one run at a time: in its concurrency group `nightly`, a second run waits for the first, and a
+third replaces the waiting one. It runs on the self-hosted runners of `ci.yml`, with `CONJURE_TEST_ALLOWED_SKIPS` empty:
+a nightly may skip nothing by label. Nothing in it gates a pull request; a red nightly is a ticket for the module owner.
+`full-matrix-nightly-linux`, `distribution-export-linux` and `benchmarks-linux` are the twins of `full-matrix-nightly`,
+`distribution-export` and `benchmarks-ci-class`: the same steps in the same order, written for `bash` and without the
+MSVC step; the test steps of `full-matrix-nightly-linux` also set the sanitizer options.
 
 Every skip check of the workflow allows no label, and each passes the tag policy of its job. `ctest_check_skips.py`
 holds every `--allow-tag` set to that policy in its self-test, by job id and runner:
