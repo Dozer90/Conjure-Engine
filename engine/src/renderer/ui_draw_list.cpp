@@ -12,6 +12,7 @@ void conjure::renderer::ui_draw_list::clear() noexcept {
     vertices.clear();
     indices.clear();
     commands.clear();
+    gamePicture = false;
 }
 
 math::urect conjure::renderer::ui_command_scissor(const math::rect &clip, const math::urect &bounds) noexcept {

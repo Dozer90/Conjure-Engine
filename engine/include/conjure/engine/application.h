@@ -234,14 +234,15 @@ namespace conjure::engine {
 
             /// <summary>
             /// Reads the off-screen target of a headless runtime back as an RGBA8 image of
-            /// rendering.offscreenWidth x offscreenHeight: what the latest frame that drew a
-            /// camera view left in it, with rendering.offscreenDebugView applied; a frame without a camera leaves the
-            /// target as it was, so after the last camera goes the image is the older picture. Waits for the GPU.
-            /// Main thread only (asserted on every call). Fails with core UNSUPPORTED in a build without the renderer
+            /// rendering.offscreenWidth x offscreenHeight: what the latest frame that drew a camera view or the game
+            /// UI with no camera left in it, with rendering.offscreenDebugView applied to camera views. With no camera
+            /// the game UI draws on the picture cleared to opaque black; a frame with neither a camera nor game UI
+            /// leaves the target as it was, so the image is the older picture. Waits for the GPU. Main thread only
+            /// (asserted on every call). Fails with core UNSUPPORTED in a build without the renderer
             /// (CONJURE_WITH_RENDERER off); engine_error::NOT_AVAILABLE when there is no target (not RUNNING,
             /// rendering off, the null device, a 0 x 0 size, the editor); core INVALID_STATE while no frame has drawn
-            /// a camera view into the target (before the first step_frame, or no camera in the scene so far);
-            /// otherwise with what renderer::read_back fails with (DEVICE_LOST among others).
+            /// into the target (before the first step_frame, or neither a camera nor game UI so far); otherwise with
+            /// what renderer::read_back fails with (DEVICE_LOST among others).
             /// </summary>
             [[nodiscard]] core::result<core::image> read_back_offscreen();
 

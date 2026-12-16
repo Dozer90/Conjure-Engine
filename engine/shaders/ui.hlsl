@@ -7,7 +7,8 @@
 // Materials: SOLID is the vertex colour. IMAGE multiplies it by the texture; a texture whose samples are linear (an
 // *_SRGB format, decoded by the sampler, or a float format) has CONJURE_UI_FLAG_ENCODE_SRGB set and is encoded again
 // before it meets the vertex colour, as imgui.hlsl does. SDF_TEXT multiplies the vertex alpha by the coverage of an
-// R8 signed distance field page (ui_coverage.hlsli), applied in display space and never linearised.
+// R8 signed distance field page and COVERAGE_TEXT by the coverage an R8 page stores (ui_coverage.hlsli), both applied
+// in display space and never linearised.
 
 #include "common.hlsli"
 #include "colour.hlsli"
@@ -19,6 +20,7 @@
 #define CONJURE_UI_MATERIAL_SOLID 0
 #define CONJURE_UI_MATERIAL_IMAGE 1
 #define CONJURE_UI_MATERIAL_SDF_TEXT 2
+#define CONJURE_UI_MATERIAL_COVERAGE_TEXT 3
 #define CONJURE_UI_FLAG_ENCODE_SRGB 1
 
 CONJURE_PUSH_CONSTANTS(ui_constants, b1) {
@@ -67,6 +69,8 @@ float4 ps_main(ui_output input) : SV_Target0 {
     } else if (gUiMaterial == CONJURE_UI_MATERIAL_SDF_TEXT) {
         float distanceByte = gUiTexture.Sample(gUiSampler, input.uv).r * 255.0;
         colour.a *= ui_sdf_coverage(distanceByte, gUiEdgeGain);
+    } else if (gUiMaterial == CONJURE_UI_MATERIAL_COVERAGE_TEXT) {
+        colour.a *= ui_r8_coverage(gUiTexture.Sample(gUiSampler, input.uv).r);
     }
     return float4(colour.rgb * colour.a, colour.a);
 }

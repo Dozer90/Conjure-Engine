@@ -40,6 +40,7 @@
 #include "conjure/renderer/render_settings.h"
 #include "conjure/renderer/render_target.h"
 #include "conjure/renderer/renderer.h"
+#include "conjure/renderer/ui_draw_list.h"
 #include "conjure/rhi/backend.h"
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/null_device_stats.h"
@@ -678,6 +679,8 @@ TEST_SUITE("engine/renderer_subsystem") {
         renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
         REQUIRE(subsystem != nullptr);
         CHECK_FALSE(subsystem->has_offscreen_target());
+        CHECK_FALSE(subsystem->game_picture_target().is_valid());
+        CHECK(subsystem->game_picture_size() == math::uvec2(0, 0));
         CONJURE_UNUSED(create_camera(app));
         CONJURE_REQUIRE_OK(app.step_frame());
         CHECK(subsystem->stats().views == 1);
@@ -713,6 +716,8 @@ TEST_SUITE("engine/renderer_subsystem") {
             CONJURE_CHECK_OK(fixture.started);
             CHECK(fixture.subsystem->has_offscreen_target());
             CHECK(fixture.services.renderer != nullptr);
+            CHECK(fixture.subsystem->game_picture_target().is_valid());
+            CHECK(fixture.subsystem->game_picture_size() == size);
             return;
         }
         CONJURE_CHECK_ERROR(fixture.started, engine_error::RENDERER_INIT_FAILED);
@@ -727,6 +732,8 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(fixture.services.renderer == nullptr);
         CHECK(fixture.services.shaders == nullptr);
         CHECK_FALSE(fixture.subsystem->has_offscreen_target());
+        CHECK_FALSE(fixture.subsystem->game_picture_target().is_valid());
+        CHECK(fixture.subsystem->game_picture_size() == math::uvec2(0, 0));
         CONJURE_CHECK_ERROR(fixture.subsystem->read_back_offscreen(), engine_error::NOT_AVAILABLE);
     }
 
@@ -842,6 +849,46 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(passes[passes.size() - 2] == "tonemap");
         CHECK(passes.back() == "blit");
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("renderer_subsystem - the off-screen target reads back after a frame that drew only the game UI") {
+        // A headless runtime's scene with no camera (docs/design/19_ui_system.md 13.18): the game UI's list on the game
+        // picture takes the renderer's UI-only view, which counts as a frame drawn into the target. On the null
+        // device, so every platform runs it.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        const core::result<core::image> beforeFrame = fixture.subsystem->read_back_offscreen();
+        CONJURE_CHECK_ERROR(beforeFrame, core::error_code::INVALID_STATE);
+        if (!beforeFrame.has_value()) {
+            const std::string message = beforeFrame.get_error().to_string();
+            CAPTURE(message);
+            CHECK(message.find("camera") == std::string::npos);
+        }
+
+        renderer::render_scene scene = {};
+        renderer::ui_draw_list &list = scene.add_ui_list();
+        list.target = fixture.subsystem->game_picture_target();
+        list.gamePicture = true;
+        list.vertices.push_back({math::vec2(0.0f, 0.0f), math::vec2(0.0f), 0xFFFFFFFFu, 0});
+        list.vertices.push_back({math::vec2(8.0f, 0.0f), math::vec2(0.0f), 0xFFFFFFFFu, 0});
+        list.vertices.push_back({math::vec2(0.0f, 8.0f), math::vec2(0.0f), 0xFFFFFFFFu, 0});
+        list.indices = {0, 1, 2};
+        renderer::ui_draw_command command = {};
+        command.clip = math::rect{math::vec2(0.0f), math::vec2(48.0f, 24.0f)};
+        command.indexCount = 3;
+        list.commands.push_back(command);
+        CONJURE_REQUIRE_OK(fixture.services.renderer->render(scene));
+        const renderer::render_stats &stats = fixture.services.renderer->stats();
+        CHECK(stats.viewsRendered == 0);
+        CHECK(stats.uiOnlyViews == 1);
+        CHECK(stats.uiListsDrawn == 1);
+        const core::result<core::image> readBack = fixture.subsystem->read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        CHECK(readBack.value().width() == 48);
+        CHECK(readBack.value().height() == 24);
+        CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
     TEST_CASE("renderer_subsystem - debug text is sized against the off-screen target's height, not the window's") {

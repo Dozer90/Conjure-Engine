@@ -404,10 +404,12 @@ TEST_SUITE("renderer/gpu_types") {
         CHECK(value_of(defines, "CONJURE_UI_MATERIAL_SOLID") == gpu::UI_MATERIAL_SOLID);
         CHECK(value_of(defines, "CONJURE_UI_MATERIAL_IMAGE") == gpu::UI_MATERIAL_IMAGE);
         CHECK(value_of(defines, "CONJURE_UI_MATERIAL_SDF_TEXT") == gpu::UI_MATERIAL_SDF_TEXT);
+        CHECK(value_of(defines, "CONJURE_UI_MATERIAL_COVERAGE_TEXT") == gpu::UI_MATERIAL_COVERAGE_TEXT);
         CHECK(value_of(defines, "CONJURE_UI_FLAG_ENCODE_SRGB") == gpu::UI_FLAG_ENCODE_SRGB);
         CHECK(gpu::UI_MATERIAL_SOLID == static_cast<u32>(ui_material::SOLID));
         CHECK(gpu::UI_MATERIAL_IMAGE == static_cast<u32>(ui_material::IMAGE));
         CHECK(gpu::UI_MATERIAL_SDF_TEXT == static_cast<u32>(ui_material::SDF_TEXT));
+        CHECK(gpu::UI_MATERIAL_COVERAGE_TEXT == static_cast<u32>(ui_material::COVERAGE_TEXT));
         CHECK(offsetof(gpu::ui_constants, material) == 8);
         CHECK(offsetof(gpu::ui_constants, flags) == 12);
         CHECK(offsetof(gpu::ui_constants, edgeGain) == 16);

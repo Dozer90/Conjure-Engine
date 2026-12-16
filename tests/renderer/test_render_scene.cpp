@@ -162,6 +162,7 @@ TEST_SUITE("renderer/render_scene") {
         first.indices.resize(60);
         first.commands.resize(3);
         first.target = render_target_id::from_u64((u64{1} << 32) | 2u);
+        first.gamePicture = true;
         ui_draw_list &second = scene.add_ui_list();
         second.indices.resize(6);
         CHECK(scene.uiListCount == 2);
@@ -180,10 +181,12 @@ TEST_SUITE("renderer/render_scene") {
         CHECK(scene.uiLists[0].indices.capacity() == indexCapacity);
         CHECK(scene.uiLists[1].indices.empty());
 
-        // The next frame's first list is the kept first element, emptied and back on the swapchain.
+        // The next frame's first list is the kept first element, emptied, back on the swapchain and not the game
+        // picture's.
         ui_draw_list &reused = scene.add_ui_list();
         CHECK(&reused == scene.uiLists.data());
         CHECK_FALSE(reused.target.is_valid());
+        CHECK_FALSE(reused.gamePicture);
         CHECK(reused.indices.capacity() == indexCapacity);
         CHECK(scene.uiListCount == 1);
         CHECK(scene.uiLists.size() == 2);

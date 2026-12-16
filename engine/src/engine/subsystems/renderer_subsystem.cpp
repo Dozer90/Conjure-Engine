@@ -559,7 +559,7 @@ core::result<core::image> renderer_subsystem::read_back_offscreen() {
     if (target->frames_rendered() == 0) {
         return core::make_error(
           core::error_code::INVALID_STATE,
-          "the off-screen target holds no frame yet: step a frame with a camera in the scene first"
+          "no frame has drawn into the off-screen target yet"
         );
     }
     return instance.read_back(mOffscreenTarget);

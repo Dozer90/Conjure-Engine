@@ -14,12 +14,13 @@
 #include <cstdlib>
 #include <vector>
 
-// The game UI's SDF coverage compiled natively (docs/design/19_ui_system.md 13.3, 13.5):
-// engine/shaders/shared/ui_coverage.hlsli, the expression ui.hlsl evaluates, is included through the HLSL shim and held
-// to the CPU rasteriser the UI goldens draw with (tests/support/engine soft_raster, compiled into this binary), so the
-// GPU's coverage and the goldens' cannot drift apart without a failure on every build. The rasteriser evaluates the
-// same expression in fixed point and rounds the coverage to a byte once; the shader's coverage, rounded the same way,
-// must land within one step of it (13.5's tolerance) for every distance byte and every edge gain of the grid.
+// The game UI's text coverage compiled natively (docs/design/19_ui_system.md 13.3, 13.5):
+// engine/shaders/shared/ui_coverage.hlsli, the expressions ui.hlsl evaluates, is included through the HLSL shim and
+// held to the CPU rasteriser the UI goldens draw with (tests/support/engine soft_raster, linked into this binary), so
+// the GPU's coverage and the goldens' cannot drift apart without a failure on every build. The rasteriser evaluates
+// the same expressions in fixed point and rounds the coverage to a byte once; the shader's coverage, rounded the same
+// way, must land within one step of it (13.5's tolerance) for every distance byte and every edge gain of the grid
+// (SDF_TEXT), and for every coverage byte (COVERAGE_TEXT).
 
 #ifndef CONJURE_TEST_UI_COVERAGE_HLSLI
     #error "CONJURE_TEST_UI_COVERAGE_HLSLI must name engine/shaders/shared/ui_coverage.hlsli"
@@ -43,12 +44,12 @@ namespace {
     constexpr u32 TARGET_SIZE = 4;
 
     /// <summary>
-    /// The coverage byte soft_raster draws for an SDF page that holds 'distanceByte' everywhere: a white, opaque
-    /// quad over the whole target on transparent black, whose alpha is then the coverage itself (the blend adds
-    /// nothing to an empty pixel). Every pixel samples the same byte, so any one tells.
+    /// The coverage byte soft_raster draws for a page of 'material' (SDF or COVERAGE) that holds 'pageByte'
+    /// everywhere: a white, opaque quad over the whole target on transparent black, whose alpha is then the coverage
+    /// itself (the blend adds nothing to an empty pixel). Every pixel samples the same byte, so any one tells.
     /// </summary>
-    [[nodiscard]] u32 raster_coverage(u8 distanceByte, f32 edgeGain) {
-        const std::vector<u8> page(PAGE_SIZE * PAGE_SIZE, distanceByte);
+    [[nodiscard]] u32 raster_coverage(u8 pageByte, f32 edgeGain, raster_material material = raster_material::SDF) {
+        const std::vector<u8> page(PAGE_SIZE * PAGE_SIZE, pageByte);
         soft_raster raster(TARGET_SIZE, TARGET_SIZE);
         raster.add_texture({PAGE_ID, PAGE_SIZE, PAGE_SIZE, page.data(), raster_texture_format::R8});
         raster.clear(core::rgba8{0, 0, 0, 0});
@@ -67,7 +68,7 @@ namespace {
         command.texture = PAGE_ID;
         command.indexCount = 6;
         command.edgeGain = edgeGain;
-        command.material = raster_material::SDF;
+        command.material = material;
         list.commands.push_back(command);
         const raster_stats stats = raster.draw(list);
         REQUIRE(stats.rejectedCommands == 0);
@@ -130,6 +131,27 @@ TEST_SUITE("renderer/ui_coverage_reference") {
         }
         CHECK(compared == static_cast<u32>(edge_gains().size()) * 256);
         CHECK(largestDifference <= 1);
+    }
+
+    TEST_CASE("ui_coverage_reference - the shader's COVERAGE_TEXT coverage matches the goldens' rasteriser") {
+        u32 largestDifference = 0;
+        for (u32 byte = 0; byte <= 255; ++byte) {
+            const u32 expected = raster_coverage(static_cast<u8>(byte), 0.0f, raster_material::COVERAGE);
+            const f32 coverage = testing::hlsl::ui_r8_coverage(static_cast<f32>(byte) / 255.0f);
+            const u32 actual = static_cast<u32>(std::lround(coverage * 255.0f));
+            const u32 difference = expected > actual ? expected - actual : actual - expected;
+            largestDifference = std::max(largestDifference, difference);
+            if (difference > 1) {
+                CAPTURE(byte);
+                CHECK(actual == expected);
+            }
+        }
+        CHECK(largestDifference <= 1);
+        // The page's sample is the coverage, clamped to [0, 1].
+        CHECK(testing::hlsl::ui_r8_coverage(0.0f) == 0.0f);
+        CHECK(testing::hlsl::ui_r8_coverage(1.0f) == 1.0f);
+        CHECK(testing::hlsl::ui_r8_coverage(0.25f) == 0.25f);
+        CHECK(testing::hlsl::ui_r8_coverage(1.5f) == 1.0f);
     }
 
     TEST_CASE("ui_coverage_reference - the coverage is a half on the edge byte and saturates away from it") {

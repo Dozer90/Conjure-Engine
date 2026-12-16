@@ -86,8 +86,13 @@ namespace conjure::renderer {
     /// atlas tile lists keep their capacity and a steady-state frame allocates nothing.
     /// </summary>
     struct frame_view_state {
+        // The scene's view; null for a UI-only view (uiOnly), which no camera makes.
         const render_view *view = nullptr;
         u32 viewIndex = 0;
+        render_target_id target = {};           // invalid = the swapchain
+        // A view the renderer added for a game picture no camera view renders into (19_ui_system.md 13.4, 13.18):
+        // it clears the target to opaque black and runs ui_pass alone.
+        bool uiOnly = false;
         math::urect viewport = {};
         math::uvec2 targetSize = math::uvec2(1, 1);
         rhi::texture_format targetFormat = rhi::texture_format::RGBA8_SRGB;
@@ -172,6 +177,8 @@ namespace conjure::renderer {
         void reset() noexcept {
             view = nullptr;
             viewIndex = 0;
+            target = render_target_id{};
+            uiOnly = false;
             viewport = math::urect{};
             targetSize = math::uvec2(1, 1);
             targetFormat = rhi::texture_format::RGBA8_SRGB;
@@ -698,12 +705,13 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// The game UI (docs/design/19_ui_system.md 13.3): after the blit, into the view's display-referred target, the
-    /// UI lists the renderer gave the view (frame_view_state::uiDraws). It uploads them into its own vertex and index
-    /// buffers (one write of each per list), then per command sets the graphics state once with the command's
-    /// scissor (ui_command_scissor), pushes ui_constants and draws. A command with a bad index range, an index past
-    /// the list's vertices, an unknown material or an SDF edge gain out of range is refused and counted
-    /// (render_stats::uiCommandsRefused); an SDF_TEXT command whose page is not ready draws nothing until it is.
+    /// The game UI (docs/design/19_ui_system.md 13.3): after the blit, or alone after a UI-only view's clear
+    /// (frame_view_state::uiOnly), into the view's display-referred target, the UI lists the renderer gave the view
+    /// (frame_view_state::uiDraws). It uploads them into its own vertex and index buffers (one write of each per
+    /// list), then per command sets the graphics state once with the command's scissor (ui_command_scissor), pushes
+    /// ui_constants and draws. A command with a bad index range, an index past the list's vertices, an unknown
+    /// material or an SDF edge gain out of range is refused and counted (render_stats::uiCommandsRefused); an
+    /// SDF_TEXT or COVERAGE_TEXT command whose page is not ready draws nothing until it is.
     /// </summary>
     class ui_pass final : public render_pass {
         private:

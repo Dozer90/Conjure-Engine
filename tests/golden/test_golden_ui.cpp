@@ -62,6 +62,10 @@
 // winding) in 128 steps per spread, as FreeType's sdf module writes a page (13.3). FreeType arrives in U1-U2; until
 // then this bake is the only source of an SDF page. The case reports the largest channel difference per text quad,
 // split into pixels where the CPU's coverage is 0 or 1 and edge pixels (13.5's measurement).
+//
+// A second case draws the same quads as COVERAGE_TEXT (DYNAMIC text) from a coverage page made from the SDF page, as
+// the game's own UI on a picture no camera renders into: the renderer's UI-only view clears it to opaque black and
+// draws the list (13.4, 13.18), and soft_raster draws it over the same black.
 
 using namespace conjure;
 using namespace conjure::golden_test;
@@ -367,6 +371,21 @@ namespace {
         return page;
     }
 
+    /// <summary>
+    /// A coverage page from 'sdf': each texel's coverage of the outline, a half on the edge and saturated half a
+    /// pixel inside or outside it, as a rasteriser's anti-aliased bitmap holds it (COVERAGE_TEXT's page).
+    /// </summary>
+    [[nodiscard]] std::vector<u8> golden_ui_coverage_page(const std::vector<u8> &sdf) {
+        std::vector<u8> page = {};
+        page.reserve(sdf.size());
+        for (const u8 distance : sdf) {
+            const f32 pixels = (static_cast<f32>(distance) - 128.0f) * GOLDEN_UI_SPREAD_PX / 128.0f;
+            const f32 coverage = std::clamp(pixels + 0.5f, 0.0f, 1.0f);
+            page.push_back(static_cast<u8>(std::lround(coverage * 255.0f)));
+        }
+        return page;
+    }
+
     /*===========================================================================*/
     // The lists
 
@@ -514,11 +533,13 @@ namespace {
     }};
 
     /// <summary>
-    /// The second list: SDF text from 'page', each quad's edge gain computed as the paint step computes it.
+    /// The second list: text from 'page' in 'material'; SDF_TEXT quads take the edge gain the paint step computes,
+    /// COVERAGE_TEXT reads none.
     /// </summary>
     [[nodiscard]] renderer::ui_draw_list golden_ui_text(
       renderer::render_target_id target,
-      renderer::gpu_texture_id page
+      renderer::gpu_texture_id page,
+      renderer::ui_material material = renderer::ui_material::SDF_TEXT
     ) {
         renderer::ui_draw_list list = {};
         list.target = target;
@@ -527,13 +548,15 @@ namespace {
             renderer::ui_draw_command command = {};
             command.clip = golden_ui_full_clip();
             command.texture = page;
-            command.material = renderer::ui_material::SDF_TEXT;
+            command.material = material;
             const f32 sizePx = GOLDEN_UI_BAKE_EM_PX * quad.scale;
-            command.edgeGain = sdf_edge_gain(
-              GOLDEN_UI_SPREAD_PX,
-              sdf_target_pixels_per_bake_pixel(sizePx, 1.0f, GOLDEN_UI_BAKE_EM_PX),
-              1.0f
-            );
+            if (material == renderer::ui_material::SDF_TEXT) {
+                command.edgeGain = sdf_edge_gain(
+                  GOLDEN_UI_SPREAD_PX,
+                  sdf_target_pixels_per_bake_pixel(sizePx, 1.0f, GOLDEN_UI_BAKE_EM_PX),
+                  1.0f
+                );
+            }
             const f32 left = cellWidth * static_cast<f32>(quad.cell);
             golden_ui_add_quad(
               list,
@@ -554,6 +577,8 @@ namespace {
                 return raster_material::TEXTURE;
             case renderer::ui_material::SDF_TEXT:
                 return raster_material::SDF;
+            case renderer::ui_material::COVERAGE_TEXT:
+                return raster_material::COVERAGE;
         }
         FAIL("a material soft_raster does not draw");
         return raster_material::SOLID;
@@ -692,6 +717,52 @@ namespace {
     }
 
     /// <summary>
+    /// The golden backend's software adapter without a debug layer (as imgui_frame's device), its shader library and
+    /// a renderer on it, destroyed in reverse order.
+    /// </summary>
+    struct golden_ui_renderer {
+        std::unique_ptr<rhi::device> device = nullptr;
+        std::unique_ptr<rhi::shader_library> shaders = nullptr;
+        std::unique_ptr<renderer::renderer> instance = nullptr;
+    };
+
+    /// <summary>
+    /// Creates a golden_ui_renderer and its display-referred RGBA8_UNORM target of the picture's size, as the runtime's
+    /// swapchain (13.3), or fails the case.
+    /// </summary>
+    [[nodiscard]] golden_ui_renderer golden_ui_make_renderer(renderer::render_target_id &target) {
+        golden_ui_renderer created = {};
+        rhi::device_desc deviceDesc = {};
+        deviceDesc.backend = golden_backend();
+        deviceDesc.preferSoftwareAdapter = true;
+        core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+        CONJURE_REQUIRE_OK(device);
+        created.device = std::move(device).value();
+        REQUIRE(created.device->backend() == golden_backend());
+        core::result<std::unique_ptr<rhi::shader_library>> shaders =
+          rhi::shader_library::open(*created.device, shader_directory());
+        CONJURE_REQUIRE_OK(shaders);
+        created.shaders = std::move(shaders).value();
+        renderer::renderer_desc rendererDesc = {};
+        rendererDesc.device = created.device.get();
+        rendererDesc.shaders = created.shaders.get();
+        rendererDesc.cascadeResolution = 512;
+        rendererDesc.atlasResolution = 1024;
+        rendererDesc.enableImGui = false;
+        core::result<std::unique_ptr<renderer::renderer>> instance = renderer::renderer::create(rendererDesc);
+        CONJURE_REQUIRE_OK(instance);
+        created.instance = std::move(instance).value();
+        renderer::render_target_desc targetDesc = {};
+        targetDesc.size = math::uvec2(GOLDEN_UI_WIDTH, GOLDEN_UI_HEIGHT);
+        targetDesc.colourFormat = rhi::texture_format::RGBA8_UNORM;
+        targetDesc.withDepth = false;
+        core::result<renderer::render_target_id> createdTarget = created.instance->create_render_target(targetDesc);
+        CONJURE_REQUIRE_OK(createdTarget);
+        target = createdTarget.value();
+        return created;
+    }
+
+    /// <summary>
     /// Renders one frame of 'scene' or fails the case.
     /// </summary>
     void golden_ui_render(renderer::renderer &instance, renderer::render_scene &scene) {
@@ -706,37 +777,9 @@ TEST_SUITE("golden/ui") {
         CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
         require_golden_run();
         log_capture logs = {};
-
-        // The software adapter of the golden backend, without a debug layer (as imgui_frame's device).
-        rhi::device_desc deviceDesc = {};
-        deviceDesc.backend = golden_backend();
-        deviceDesc.preferSoftwareAdapter = true;
-        core::result<std::unique_ptr<rhi::device>> createdDevice = rhi::device::create(deviceDesc);
-        CONJURE_REQUIRE_OK(createdDevice);
-        const std::unique_ptr<rhi::device> device = std::move(createdDevice).value();
-        REQUIRE(device->backend() == golden_backend());
-        core::result<std::unique_ptr<rhi::shader_library>> openedShaders =
-          rhi::shader_library::open(*device, shader_directory());
-        CONJURE_REQUIRE_OK(openedShaders);
-        const std::unique_ptr<rhi::shader_library> shaders = std::move(openedShaders).value();
-        renderer::renderer_desc rendererDesc = {};
-        rendererDesc.device = device.get();
-        rendererDesc.shaders = shaders.get();
-        rendererDesc.cascadeResolution = 512;
-        rendererDesc.atlasResolution = 1024;
-        rendererDesc.enableImGui = false;
-        core::result<std::unique_ptr<renderer::renderer>> createdRenderer = renderer::renderer::create(rendererDesc);
-        CONJURE_REQUIRE_OK(createdRenderer);
-        const std::unique_ptr<renderer::renderer> instance = std::move(createdRenderer).value();
-
-        // The display-referred target a game's UI draws into, as the runtime's swapchain (13.3).
-        renderer::render_target_desc targetDesc = {};
-        targetDesc.size = math::uvec2(GOLDEN_UI_WIDTH, GOLDEN_UI_HEIGHT);
-        targetDesc.colourFormat = rhi::texture_format::RGBA8_UNORM;
-        targetDesc.withDepth = false;
-        core::result<renderer::render_target_id> createdTarget = instance->create_render_target(targetDesc);
-        CONJURE_REQUIRE_OK(createdTarget);
-        const renderer::render_target_id target = createdTarget.value();
+        renderer::render_target_id target = {};
+        const golden_ui_renderer golden = golden_ui_make_renderer(target);
+        renderer::renderer *const instance = golden.instance.get();
 
         // The page goes up as zeros first; the image as RGBA8_SRGB, one mip, clamped.
         const std::vector<u8> page = golden_ui_bake_page();
@@ -885,6 +928,94 @@ TEST_SUITE("golden/ui") {
         if (!verdict.passed) {
             // Both pictures and their difference, for the nightly's uploaded test_output.
             const std::filesystem::path output = golden_image::output_directory("ui_draw_list", options);
+            std::error_code ignored = {};
+            std::filesystem::create_directories(output, ignored);
+            CHECK(gpu.value().save_png(output / "actual.png").has_value());
+            CHECK(cpu.save_png(output / "soft_raster.png").has_value());
+            CHECK(golden_image::make_diff(cpu, gpu.value()).save_png(output / "diff.png").has_value());
+        }
+        CHECK_MESSAGE(verdict.passed, verdict.message);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+    }
+
+    TEST_CASE("golden - COVERAGE_TEXT on a UI-only view on " CONJURE_GOLDEN_BACKEND " matches soft_raster") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        require_golden_run();
+        log_capture logs = {};
+        renderer::render_target_id target = {};
+        const golden_ui_renderer golden = golden_ui_make_renderer(target);
+        renderer::renderer &instance = *golden.instance;
+        const std::vector<u8> page = golden_ui_coverage_page(golden_ui_bake_page());
+        const renderer::gpu_texture_id pageId = instance.upload_glyph_page(
+          GOLDEN_UI_PAGE_ASSET,
+          GOLDEN_UI_PAGE_WIDTH,
+          GOLDEN_UI_PAGE_HEIGHT,
+          std::as_bytes(std::span<const u8>(page))
+        );
+        REQUIRE(pageId.is_valid());
+
+        // No view: the game's list on its picture takes the UI-only view.
+        renderer::render_scene scene = {};
+        scene.shadows.enabled = false;
+        scene.ssao.enabled = false;
+        renderer::ui_draw_list text = golden_ui_text(target, pageId, renderer::ui_material::COVERAGE_TEXT);
+        text.gamePicture = true;
+        scene.add_ui_list() = text;
+        golden_ui_render(instance, scene);
+        const renderer::render_stats &stats = instance.stats();
+        CHECK(stats.uiOnlyViews == 1);
+        CHECK(stats.viewsRendered == 0);
+        CHECK(stats.uiListsDrawn == 1);
+        CHECK(stats.uiListsRefused == 0);
+        CHECK(stats.uiCommandsRefused == 0);
+        CHECK(stats.uploadsPending == 0);
+        REQUIRE(stats.passNames.size() == 1);
+        CHECK(std::string_view(stats.passNames[0]) == "ui_pass");
+        core::result<core::image> gpu = instance.read_back(target);
+        CONJURE_REQUIRE_OK(gpu);
+        REQUIRE(gpu.value().width() == GOLDEN_UI_WIDTH);
+        REQUIRE(gpu.value().height() == GOLDEN_UI_HEIGHT);
+        // The clear: opaque black where no text drew.
+        constexpr core::rgba8 black = {0x00, 0x00, 0x00, 0xff};
+        CHECK(gpu.value().pixel(0, 0) == black);
+        CHECK(gpu.value().pixel(GOLDEN_UI_WIDTH - 1, 0) == black);
+
+        soft_raster raster(GOLDEN_UI_WIDTH, GOLDEN_UI_HEIGHT);
+        raster.clear(black);
+        raster.add_texture(raster_texture{
+          .id = pageId.to_u64(),
+          .width = GOLDEN_UI_PAGE_WIDTH,
+          .height = GOLDEN_UI_PAGE_HEIGHT,
+          .pixels = page.data(),
+          .format = raster_texture_format::R8,
+        });
+        const raster_stats drawn = raster.draw(golden_ui_to_raster(text));
+        CHECK(drawn.commands == text.commands.size());
+        CHECK(drawn.rejectedCommands == 0);
+        CHECK(drawn.unknownTextures == 0);
+        const core::image cpu = raster.to_image();
+
+        for (const golden_ui_text_quad &quad : GOLDEN_UI_TEXT_QUADS) {
+            CAPTURE(quad.name);
+            CHECK(golden_ui_drawn_pixels(cpu, black, quad.area()) > 0);
+            CHECK(golden_ui_drawn_pixels(gpu.value(), black, quad.area()) > 0);
+            const golden_ui_text_error error = golden_ui_measure(cpu, gpu.value(), black, quad.area());
+            MESSAGE(std::format(
+              "COVERAGE_TEXT {} on {}: largest difference {} where coverage is 0 or 1, {} on {} edge pixels",
+              quad.name,
+              CONJURE_GOLDEN_BACKEND,
+              error.flat,
+              error.edge,
+              error.edgePixels
+            ));
+            CHECK(error.flat <= 1);
+        }
+
+        golden_options options = {};
+        options.backendName = std::string(golden_image::platform_backend_name());
+        const golden_result verdict = golden_image::compare_images(cpu, gpu.value(), options);
+        if (!verdict.passed) {
+            const std::filesystem::path output = golden_image::output_directory("ui_coverage_text", options);
             std::error_code ignored = {};
             std::filesystem::create_directories(output, ignored);
             CHECK(gpu.value().save_png(output / "actual.png").has_value());

@@ -131,6 +131,9 @@ namespace conjure::renderer {
         u32 uiListsDrawn = 0;
         u32 uiListsRefused = 0;
         u32 uiCommandsRefused = 0;
+        // Game pictures no camera view rendered into, each given one UI-only view: cleared to opaque black, its game
+        // UI drawn on it (19 13.4, 13.18). Not in viewsRendered or views, which count camera views.
+        u32 uiOnlyViews = 0;
         u32 uploadsCompleted = 0;
         u32 uploadsPending = 0;
         // Resolutions to a fallback: a stale or unknown id, or a broken material reference (magenta). An empty
@@ -224,11 +227,11 @@ namespace conjure::renderer {
             /// <summary>
             /// Queues a page of the game UI's glyphs (docs/design/19_ui_system.md 13.2): width x height bytes, rows
             /// top to bottom, as an R8_UNORM texture with one mip, sampled bilinearly with clamped edges; a UI
-            /// command names it as its texture, and an SDF_TEXT command draws nothing until the page is ready. The page
-            /// goes up whole, like upload_texture. A page uploaded again under the same asset id keeps the id: one of
-            /// the same size is rewritten in place, a new size replaces the texture. A size of 0, past
-            /// texture_asset::MAX_DIMENSION or not matching the bytes is refused with a WARN and an invalid id. Safe
-            /// from any thread, like the other upload_* calls.
+            /// command names it as its texture, and an SDF_TEXT or COVERAGE_TEXT command draws nothing until the page
+            /// is ready. The page goes up whole, like upload_texture. A page uploaded again under the same asset id
+            /// keeps the id: one of the same size is rewritten in place, a new size replaces the texture. A size of 0,
+            /// past texture_asset::MAX_DIMENSION or not matching the bytes is refused with a WARN and an invalid id.
+            /// Safe from any thread, like the other upload_* calls.
             /// </summary>
             [[nodiscard]] gpu_texture_id upload_glyph_page(
               const assets::asset_id &id,
@@ -442,7 +445,8 @@ namespace conjure::renderer {
             /// Synchronous readback of a render target's colour texture as RGBA8 (waits for the GPU).
             /// Every pixel inside the viewport of a view that drew into the target is opaque (alpha 255),
             /// holding what that view drew, the sky, or the view's background colour where neither is
-            /// (render_view::background); pixels outside every such viewport are not written by the frame.
+            /// (render_view::background); pixels outside every such viewport are not written by the frame. A
+            /// target only the game UI drew into (render_stats::uiOnlyViews) is opaque black under the UI.
             /// On the null device the image is zero-filled and the right size. Fails with NOT_FOUND for
             /// an unknown target, rhi_error::DEVICE_LOST on a lost device and
             /// renderer_error::RESOURCE_CREATION_FAILED when the staging texture cannot be created or mapped.

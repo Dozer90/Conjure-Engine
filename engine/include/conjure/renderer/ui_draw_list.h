@@ -29,13 +29,14 @@ namespace conjure::renderer {
 
     /// <summary>
     /// How a UI command colours what it covers (docs/design/19_ui_system.md 13.1, 13.3). The values follow
-    /// ui::draw_material's order, so extraction converts them as they are; COVERAGE_TEXT and the later materials are
-    /// appended when they are drawn.
+    /// ui::draw_material's order, so extraction converts them as they are; later materials are appended when they
+    /// are drawn.
     /// </summary>
     enum class ui_material : u8 {
         SOLID = 0,          // the vertex colour
         IMAGE,              // the vertex colour times the command's texture
-        SDF_TEXT            // the vertex colour, its alpha times the coverage of a signed distance field page
+        SDF_TEXT,           // the vertex colour, its alpha times the coverage of a signed distance field page
+        COVERAGE_TEXT       // the vertex colour, its alpha times a one-channel coverage page (DYNAMIC text)
     };
 
     /// <summary>
@@ -60,8 +61,9 @@ namespace conjure::renderer {
         // Pixels of the target: the intersection of every clip above the element. The scissor is ui_command_scissor
         // of it and the list's bounds; a command whose scissor is empty draws nothing.
         math::rect clip = {};
-        // IMAGE: the image, white while it is not ready (or the id is invalid); SDF_TEXT: the R8 page
-        // (renderer::upload_glyph_page), the command drawing nothing while the page is not ready; SOLID reads none.
+        // IMAGE: the image, white while it is not ready (or the id is invalid); SDF_TEXT and COVERAGE_TEXT: the
+        // one-channel page (renderer::upload_glyph_page), sampled bilinearly, the command drawing nothing while the
+        // page is not ready; SOLID reads none.
         gpu_texture_id texture = {};
         u32 firstIndex = 0;
         u32 indexCount = 0;                         // triangles three by three; a remainder of one or two is ignored
@@ -72,7 +74,9 @@ namespace conjure::renderer {
     };
 
     /// <summary>
-    /// The UI one context draws into one target in one frame.
+    /// The UI one context draws into one target in one frame. A list marked gamePicture is the game's own UI on the
+    /// picture the player sees: when no camera view renders into its target that frame, the renderer gives the target
+    /// a UI-only view (cleared to opaque black, the UI drawn on it), so screen UI needs no camera (19 13.4).
     /// </summary>
     struct CONJURE_API ui_draw_list {
         // invalid = the swapchain; a headless runtime has none, so its lists name its off-screen target
@@ -81,10 +85,12 @@ namespace conjure::renderer {
         std::vector<ui_vertex> vertices = {};
         std::vector<u32> indices = {};
         std::vector<ui_draw_command> commands = {};
+        bool gamePicture = false;                   // the game's UI on the game picture (set by the GAME extraction)
 
         /// <summary>
-        /// Back to an empty list for the swapchain with no viewport; the three arrays keep their capacity, so a
-        /// list kept from frame to frame (render_scene::uiLists) does not allocate in a steady frame.
+        /// Back to an empty list for the swapchain with no viewport, not the game picture's; the three arrays keep
+        /// their capacity, so a list kept from frame to frame (render_scene::uiLists) does not allocate in a steady
+        /// frame.
         /// </summary>
         void clear() noexcept;
     };

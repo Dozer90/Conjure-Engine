@@ -11,14 +11,14 @@ kind: header
 | File Path | `engine/include/conjure/renderer/ui_draw_list.h` |
 | C++ guides | [Rendering](guides/index.md), [Rendering a frame](guides/rendering-a-frame.md) |
 
-<p>The UI one context draws into one target in one frame.</p>
+<p>The UI one context draws into one target in one frame. A list marked <code>gamePicture</code> is the game&#x27;s own UI on the picture the player sees: when no camera view renders into its target that frame, the renderer gives the target a UI-only view (cleared to opaque black, the UI drawn on it), so screen UI needs no camera.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
 | [`ui_draw_command`](ui-draw-list/ui-draw-command.md) | One draw of a UI list: a range of its indices under one scissor, texture and material. |
-| [`ui_draw_list`](ui-draw-list/ui-draw-list.md) | The UI one context draws into one target in one frame. |
+| [`ui_draw_list`](ui-draw-list/ui-draw-list.md) | The UI one context draws into one target in one frame. A list marked <code>gamePicture</code> is the game&#x27;s own UI on the picture the player sees: when no camera view renders into its target that frame, the renderer gives the target a UI-only view (cleared to opaque black, the UI drawn on it), so screen UI needs no camera. |
 | [`ui_vertex`](ui-draw-list/ui-vertex.md) | One UI vertex, laid out as <code>ui::draw_vertex</code> so extraction copies whole arrays (24 bytes). |
 
 ## Enumerations
@@ -29,11 +29,12 @@ kind: header
 enum class ui_material : u8 {
     SOLID = 0,          // the vertex colour
     IMAGE,              // the vertex colour times the command's texture
-    SDF_TEXT            // the vertex colour, its alpha times the coverage of a signed distance field page
+    SDF_TEXT,           // the vertex colour, its alpha times the coverage of a signed distance field page
+    COVERAGE_TEXT       // the vertex colour, its alpha times a one-channel coverage page (DYNAMIC text)
 };
 ```
 
-How a UI command colours what it covers. The values follow <code>ui::draw_material</code>&#x27;s order, so extraction converts them as they are; <code>COVERAGE_TEXT</code> and the later materials are appended when they are drawn.
+How a UI command colours what it covers. The values follow <code>ui::draw_material</code>&#x27;s order, so extraction converts them as they are; later materials are appended when they are drawn.
 
 ## Constants
 

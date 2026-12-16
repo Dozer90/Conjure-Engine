@@ -138,7 +138,8 @@ namespace conjure::renderer {
         anti_aliasing_settings antiAliasing = {};
         debug_draw_buffer debugDraw = {};
         // The game UI's draw lists (docs/design/19_ui_system.md 13.2), drawn by ui_pass after the blit of the last
-        // view of the frame into each list's target. Every element made so far is kept, so its arrays keep their
+        // view of the frame into each list's target, or after the clear of the UI-only view a game-picture list's
+        // target gets (ui_draw_list::gamePicture). Every element made so far is kept, so its arrays keep their
         // capacity from frame to frame: the first uiListCount are this frame's, the rest wait cleared for a later
         // one. Fill them through add_ui_list and read them through ui_lists.
         std::vector<ui_draw_list> uiLists = {};

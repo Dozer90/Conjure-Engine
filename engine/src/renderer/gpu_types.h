@@ -63,6 +63,7 @@ namespace conjure::renderer::gpu {
     inline constexpr u32 UI_MATERIAL_SOLID = 0;
     inline constexpr u32 UI_MATERIAL_IMAGE = 1;
     inline constexpr u32 UI_MATERIAL_SDF_TEXT = 2;
+    inline constexpr u32 UI_MATERIAL_COVERAGE_TEXT = 3;
     inline constexpr u32 UI_FLAG_ENCODE_SRGB = 1;
 
     /// <summary>

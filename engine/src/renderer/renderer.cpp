@@ -929,6 +929,7 @@ namespace {
 namespace {
 
 void prepare_view(renderer_state &state, frame_view_state &stateOfView, const render_scene &scene);
+void prepare_ui_only_views(renderer_state &state, const render_scene &scene, nvrhi::ITexture *backBuffer);
 void prepare_ui_lists(renderer_state &state, const render_scene &scene);
 
 /// <summary>
@@ -1247,6 +1248,7 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         frame_view_state &stateOfView = state.next_view_state();
         stateOfView.view = &view;
         stateOfView.viewIndex = viewIndex;
+        stateOfView.target = view.target;
         stateOfView.worldSprites = worldSprites;
         stateOfView.screenSprites = screenSprites;
         stateOfView.debugDepthTestedVertices = static_cast<u32>(depthTested.size());
@@ -1314,6 +1316,7 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
         prepare_view(state, stateOfView, scene);
         ++state.preparedViewCount;
     }
+    prepare_ui_only_views(state, scene, backBuffer);
     prepare_ui_lists(state, scene);
 
     // One instance upload for every region of every view.
@@ -1328,8 +1331,61 @@ void prepare_frame(renderer_state &state, const render_scene &scene, nvrhi::ITex
 }
 
 /// <summary>
+/// Adds one UI-only view (docs/design/19_ui_system.md 13.4, 13.18) for each target a game-picture list names
+/// (ui_draw_list::gamePicture) when no camera view prepared this frame renders into it. The view clears the target to
+/// opaque black and draws the lists prepare_ui_lists gives it, with no 3D, tonemap or blit. A game-picture list with
+/// no command still takes the view, so a running game UI that draws nothing clears its picture; a frame with no such
+/// list adds nothing. The view takes a view slot and counts as a frame rendered into a render target
+/// (render_target::frames_rendered). An unknown target, the swapchain of a headless renderer and a target past the
+/// last free slot get no view: their lists are refused by prepare_ui_lists as lists no view renders into.
+/// </summary>
+void prepare_ui_only_views(renderer_state &state, const render_scene &scene, nvrhi::ITexture *backBuffer) {
+    for (const ui_draw_list &list : scene.ui_lists()) {
+        if (!list.gamePicture || state.preparedViewCount >= MAX_VIEWS) {
+            continue;
+        }
+        bool rendered = false;
+        for (const frame_view_state &prepared : state.prepared_views()) {
+            rendered = rendered || prepared.target == list.target;
+        }
+        if (rendered) {
+            continue;
+        }
+        render_target::impl *targetState = nullptr;
+        if (list.target.is_valid()) {
+            std::unique_ptr<render_target> *slot = state.targets.find(list.target);
+            if (slot == nullptr || *slot == nullptr) {
+                continue;
+            }
+            targetState = &renderer_access::state(**slot);
+        } else if (backBuffer == nullptr) {
+            continue;
+        }
+        frame_view_state &stateOfView = state.next_view_state();
+        stateOfView.uiOnly = true;
+        stateOfView.viewIndex = state.preparedViewCount;
+        stateOfView.target = list.target;
+        if (targetState != nullptr) {
+            stateOfView.targetTexture = targetState->colour.Get();
+            stateOfView.targetSize = targetState->desc.size;
+            stateOfView.targetFormat = targetState->desc.colourFormat;
+            ++targetState->framesRendered;
+        } else {
+            const rhi::swapchain_desc &swapchainDesc = state.desc.swapchain->desc();
+            stateOfView.targetTexture = backBuffer;
+            stateOfView.targetSize = math::uvec2(swapchainDesc.width, swapchainDesc.height);
+            stateOfView.targetFormat = swapchainDesc.format;
+        }
+        stateOfView.viewport = math::urect{0, 0, stateOfView.targetSize.x, stateOfView.targetSize.y};
+        ++state.preparedViewCount;
+        ++state.stats.uiOnlyViews;
+    }
+}
+
+/// <summary>
 /// Gives each of the frame's UI lists (render_scene::ui_lists) to the last prepared view that renders into its
-/// target (docs/design/19_ui_system.md 13.2-13.4), which draws it after its blit (ui_pass). A list is refused,
+/// target (docs/design/19_ui_system.md 13.2-13.4), a camera view or a UI-only view (prepare_ui_only_views), which
+/// draws it after its blit or after its clear (ui_pass). A list is refused,
 /// counted in render_stats::uiListsRefused and warned about once until a frame without the condition, when its
 /// target is not display-referred (renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED: an RGBA8_SRGB target would
 /// encode the display-referred colours a second time, 13.8), when no view of the frame renders into its target, or
@@ -1349,7 +1405,7 @@ void prepare_ui_lists(renderer_state &state, const render_scene &scene) {
         frame_view_state *owner = nullptr;
         for (usize index = views.size(); index > 0; --index) {
             frame_view_state &candidate = views[index - 1];
-            if (candidate.view != nullptr && candidate.view->target == list.target) {
+            if (candidate.target == list.target) {
                 owner = &candidate;
                 break;
             }
@@ -1917,6 +1973,29 @@ void refuse_unavailable_msaa_targets(renderer_state &state, const frame_view_sta
     );
 }
 
+/// <summary>
+/// Adds ui_pass to the view's graph when prepare_ui_lists gave the view lists (19_ui_system.md 13.3): their targets
+/// are display-referred, so never the LDR the tonemap wrote directly. Lists the device cannot draw (no pipeline, no
+/// buffers) are refused and counted like the others, never dropped silently (13.8). True when the pass was added.
+/// </summary>
+bool add_ui_pass(renderer_state &state, const frame_view_state &stateOfView) {
+    if (stateOfView.uiDraws.empty()) {
+        return false;
+    }
+    nvrhi::IGraphicsPipeline *uiPipeline = nullptr;
+    if (!state.shared.graph.ldrIsTarget) {
+        core::result<nvrhi::IGraphicsPipeline *> found = state.pipelines->ui(stateOfView.targetFormat);
+        uiPipeline = found.has_value() ? found.value() : nullptr;
+    }
+    if (uiPipeline != nullptr && state.ui->reserve(stateOfView.uiVertexCount, stateOfView.uiIndexCount)) {
+        state.ui->set_pipeline(uiPipeline);
+        state.graph.add_pass(*state.ui);
+        return true;
+    }
+    state.stats.uiListsRefused += static_cast<u32>(stateOfView.uiDraws.size());
+    return false;
+}
+
 // A pass added to this graph must be counted in MAX_PASSES_PER_VIEW (limits.h), which sizes render_stats::passNames.
 void render_view_graph(renderer_state &state, frame_view_state &stateOfView, const render_scene &scene) {
     pass_shared &shared = state.shared;
@@ -2039,28 +2118,14 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
         state.blit->set_pipeline(blitPipeline.has_value() ? blitPipeline.value() : nullptr);
         graph.add_pass(*state.blit);
     }
-    // The game UI after the blit, only in a view prepare_ui_lists gave lists to (19_ui_system.md 13.3): their
-    // targets are display-referred, so never the LDR the tonemap wrote directly. Lists the device cannot draw (no
-    // pipeline, no buffers) are refused and counted like the others, never dropped silently (13.8).
-    if (!stateOfView.uiDraws.empty()) {
-        nvrhi::IGraphicsPipeline *uiPipeline = nullptr;
-        if (!shared.graph.ldrIsTarget) {
-            core::result<nvrhi::IGraphicsPipeline *> found = state.pipelines->ui(stateOfView.targetFormat);
-            uiPipeline = found.has_value() ? found.value() : nullptr;
-        }
-        if (uiPipeline != nullptr && state.ui->reserve(stateOfView.uiVertexCount, stateOfView.uiIndexCount)) {
-            state.ui->set_pipeline(uiPipeline);
-            graph.add_pass(*state.ui);
-        } else {
-            state.stats.uiListsRefused += static_cast<u32>(stateOfView.uiDraws.size());
-        }
-    }
+    // The game UI after the blit (19_ui_system.md 13.3).
+    static_cast<void>(add_ui_pass(state, stateOfView));
 
     graph.compile(*state.pool, state.frameIndex);
     refuse_unavailable_msaa_targets(state, stateOfView);
     // The view's own share of the frame: the draw calls its graph records, and the target its passes are timed
     // under (resolved into its view_stats when the frame ends).
-    const render_target_id target = stateOfView.view != nullptr ? stateOfView.view->target : render_target_id();
+    const render_target_id target = stateOfView.target;
     const u32 drawCallsBefore = state.stats.drawCalls;
     if (state.timers != nullptr) {
         state.timers->set_target(target);
@@ -2097,32 +2162,27 @@ void render_view_graph(renderer_state &state, frame_view_state &stateOfView, con
 }
 
 /// <summary>
-/// Clears the acquired back buffer to set_back_buffer_clear's colour, already in the swapchain's encoding
-/// (code sweep F374). A transfer clear where the back buffers allow one; otherwise a render pass whose
-/// fullscreen triangle writes the colour, since a Vulkan surface may not offer TRANSFER_DST usage and
-/// clearTextureFloat would then be invalid. Both store the same value.
+/// Clears 'texture' to 'value', already in its encoding. A transfer clear where 'transferable'; otherwise (a back
+/// buffer that cannot be a transfer destination: a Vulkan surface may not offer TRANSFER_DST usage, and
+/// clearTextureFloat would then be invalid) a render pass whose fullscreen triangle writes the colour through the
+/// back-buffer clear pipeline. Both store the same value. False when the render pass could not be set up.
 /// </summary>
-void record_back_buffer_clear(renderer_state &state, const rhi::swapchain &swapchain, nvrhi::ITexture *backBuffer) {
+bool record_colour_clear(renderer_state &state, nvrhi::ITexture *texture, const math::vec4 &value, bool transferable) {
     static_assert(sizeof(math::vec4) == gpu::DRAW_CONSTANTS_SIZE, "the clear pushes one float4");
-    const math::vec4 &value = state.backBufferClearValue;
-    state.commandList->beginMarker("clear_back_buffer");
-    if (swapchain.back_buffer_transfer_destination()) {
+    if (transferable) {
         state.commandList->clearTextureFloat(
-          backBuffer,
+          texture,
           nvrhi::AllSubresources,
           nvrhi::Color(value.x, value.y, value.z, value.w)
         );
-        state.commandList->endMarker();
-        state.stats.backBufferCleared = true;
-        return;
+        return true;
     }
 
     nvrhi::FramebufferDesc framebufferDesc = {};
-    framebufferDesc.addColorAttachment(backBuffer);
+    framebufferDesc.addColorAttachment(texture);
     nvrhi::IFramebuffer *framebuffer = state.framebuffers->get(framebufferDesc);
     if (framebuffer == nullptr || state.backBufferClearPipeline == nullptr) {
-        state.commandList->endMarker();
-        return;
+        return false;
     }
     nvrhi::GraphicsState graphics = {};
     graphics.pipeline = state.backBufferClearPipeline;
@@ -2134,9 +2194,54 @@ void record_back_buffer_clear(renderer_state &state, const rhi::swapchain &swapc
     nvrhi::DrawArguments arguments = {};
     arguments.vertexCount = 3;
     state.commandList->draw(arguments);
-    state.commandList->endMarker();
     ++state.stats.drawCalls;
-    state.stats.backBufferCleared = true;
+    return true;
+}
+
+/// <summary>
+/// Clears the acquired back buffer to set_back_buffer_clear's colour, already in the swapchain's encoding
+/// (code sweep F374), with record_colour_clear.
+/// </summary>
+void record_back_buffer_clear(renderer_state &state, const rhi::swapchain &swapchain, nvrhi::ITexture *backBuffer) {
+    state.commandList->beginMarker("clear_back_buffer");
+    const bool transferable = swapchain.back_buffer_transfer_destination();
+    if (record_colour_clear(state, backBuffer, state.backBufferClearValue, transferable)) {
+        state.stats.backBufferCleared = true;
+    }
+    state.commandList->endMarker();
+}
+
+/// <summary>
+/// A UI-only view (prepare_ui_only_views; 19_ui_system.md 13.4, 13.18): the target cleared to opaque black, then a
+/// graph of ui_pass alone when the view has lists to draw. It is no camera view, so it adds nothing to
+/// render_stats::viewsRendered or views; its passes are timed under its target. A clear the device cannot record (no
+/// framebuffer or no clear pipeline) is skipped without a WARN, as the back buffer's is; the view still counts.
+/// </summary>
+void render_ui_only_view(renderer_state &state, frame_view_state &stateOfView, const render_scene &scene) {
+    pass_shared &shared = state.shared;
+    shared.scene = &scene;
+    shared.view = &stateOfView;
+    shared.graph = view_graph_resources();
+    shared.frameIndex = state.frameIndex;
+
+    // Opaque black is 0, 0, 0, 1 in every encoding a target or back buffer has.
+    const bool transferable = stateOfView.target.is_valid() || state.desc.swapchain->back_buffer_transfer_destination();
+    state.commandList->beginMarker("clear_ui_only_view");
+    record_colour_clear(state, stateOfView.targetTexture, math::vec4(0.0f, 0.0f, 0.0f, 1.0f), transferable);
+    state.commandList->endMarker();
+
+    render_graph &graph = state.graph;
+    graph.reset();
+    shared.graph.target = graph.import_texture(stateOfView.targetTexture, "target");
+    shared.graph.ldrIsTarget = stateOfView.targetFormat == rhi::texture_format::RGBA8_SRGB;
+    if (!add_ui_pass(state, stateOfView)) {
+        return;
+    }
+    graph.compile(*state.pool, state.frameIndex);
+    if (state.timers != nullptr) {
+        state.timers->set_target(stateOfView.target);
+    }
+    graph.execute(*state.commandList, *state.framebuffers, stateOfView.constants, state.stats, state.timers.get());
 }
 
 }
@@ -2241,7 +2346,11 @@ core::result<void> renderer::render(const render_scene &scene) {
     prepare_frame(state, scene, backBuffer);
     const u32 uiListsRefusedBeforeGraphs = state.stats.uiListsRefused;
     for (frame_view_state &view : state.prepared_views()) {
-        render_view_graph(state, view, scene);
+        if (view.uiOnly) {
+            render_ui_only_view(state, view, scene);
+        } else {
+            render_view_graph(state, view, scene);
+        }
     }
     const u32 uiListsUndrawable = state.stats.uiListsRefused - uiListsRefusedBeforeGraphs;
     if (state.uiDeviceRefusalWarning.update(uiListsUndrawable > 0)) {

@@ -115,6 +115,23 @@ TEST_SUITE("renderer/ui_draw_list") {
         CHECK(list.commands.capacity() == commandCapacity);
     }
 
+    TEST_CASE("ui_draw_list - a list is not the game picture's until extraction marks it, and clear forgets it") {
+        ui_draw_list list = {};
+        CHECK_FALSE(list.gamePicture);
+        list.gamePicture = true;
+        list.target = render_target_id::from_u64((u64{1} << 32) | 5u);
+        list.clear();
+        CHECK_FALSE(list.gamePicture);
+        CHECK_FALSE(list.target.is_valid());
+    }
+
+    TEST_CASE("ui_draw_list - COVERAGE_TEXT follows SDF_TEXT, in the order of the UI's draw materials") {
+        CHECK(static_cast<u32>(ui_material::SOLID) == 0);
+        CHECK(static_cast<u32>(ui_material::IMAGE) == 1);
+        CHECK(static_cast<u32>(ui_material::SDF_TEXT) == 2);
+        CHECK(static_cast<u32>(ui_material::COVERAGE_TEXT) == 3);
+    }
+
     TEST_CASE("ui_draw_list - a command defaults to an empty SOLID draw and a vertex to 24 bytes") {
         const ui_draw_command command = {};
         CHECK(command.material == ui_material::SOLID);

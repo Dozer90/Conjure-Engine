@@ -132,7 +132,8 @@ past the f32 range and non-finite vectors or transforms.
    `forward_opaque`, `skybox`, `forward_blend`, `world_sprites`, `debug_draw`, `exposure_histogram`,
    `exposure_adapt`, `bloom_down_0..5`, `bloom_up_4..0`, `tonemap`, `screen_sprites`, `blit` (only
    when the target is not `RGBA8_SRGB`; the `ENCODE_SRGB=1` permutation for `RGBA8_UNORM`, see "Display
-   encoding") and `ui_pass` (only in a view that was given UI lists, see "Game UI"). The graph validates
+   encoding") and `ui_pass` (only in a view that was given UI lists, see "Game UI"; a UI-only view's graph,
+   `render_ui_only_view`, holds it alone). The graph validates
    (read before write asserts in Debug, logs an ERROR and skips the pass), culls backwards, computes
    lifetimes and takes its transients
    from the pool (no aliasing, NVRHI automatic barriers). The shadow passes bind 1x1 stand-ins in place
@@ -288,29 +289,39 @@ The renderer's side of the game UI (docs/design/19_ui_system.md 13.2-13.4, 13.8)
 `render_scene::uiLists` through `add_ui_list` (the lists are kept from frame to frame, `clear` empties each in place);
 each `ui_draw_list` names a target (invalid: the swapchain), an optional viewport bounding its scissors, pixel-space
 vertices with straight-alpha display-referred RGBA8 colours, indices and commands (clip, texture, index range,
-material, SDF edge gain). `prepare_ui_lists` (renderer.cpp, after the views are prepared) gives each list to the last
-prepared view that renders into its target and refuses, counts (`render_stats::uiListsRefused`) and warns once (R19)
-about a list whose target is not display-referred (`ui_target_is_display_referred`: `RGBA8_UNORM` or `BGRA8_UNORM`;
-the WARN names `renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED`), whose target no view renders into, or that would take
-the view past 2^32 UI vertices or indices; a list with no command or no index is skipped. `ui_pass` then joins only
-that view's graph, after the blit (it is counted in `MAX_PASSES_PER_VIEW`), once the renderer has its pipeline and has
-grown its buffers (`ui_pass::reserve`); when the device refuses either, the view's lists are refused, counted and
-warned about the same way. The pass writes each list's vertices and indices once into its own buffers, and per command
-sets the graphics state once with the scissor `ui_command_scissor` gives (the clip clamped to the list's bounds in
-floating point, minimum truncated, maximum rounded up: the rule of the ImGui backend and of the goldens' CPU
-rasteriser), pushes `gpu::ui_constants` (target size, material, `UI_FLAG_ENCODE_SRGB` for an `IMAGE` whose texture
-samples linear, edge gain) and draws. A command with an index range past its list, an index past the list's vertices,
-an unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused and
-counted (`uiCommandsRefused`), as `soft_raster` refuses it, so both draw the rest of the list. An `SDF_TEXT` command
-whose page is not ready (its texture resolves to the white fallback) draws nothing until it is.
+material, SDF edge gain). A list marked `gamePicture` is the game's own UI on the picture the player sees (the GAME
+context's extraction sets it): when no camera view of the frame renders into its target, `prepare_ui_only_views` gives
+the target one UI-only view (`frame_view_state::uiOnly`, the view's `target` set and `view` null) in a free view slot.
+`render_ui_only_view` clears the target to opaque black (`record_colour_clear`, the back-buffer clear's two paths) and
+runs a graph of `ui_pass` alone, with no 3D, tonemap or blit, so screen UI needs no camera (19 13.18). A game-picture
+list with no command still takes the view and clears the picture; a frame without one adds no view. The view counts in
+`render_stats::uiOnlyViews` and in the target's `frames_rendered`, not in `viewsRendered` or `views`. An unknown
+target, the swapchain of a headless renderer or a full view-slot table gets no view, and the lists are refused below.
+`prepare_ui_lists` (renderer.cpp, after the views are prepared) gives each list to the last prepared view that renders
+into its target and refuses, counts (`render_stats::uiListsRefused`) and warns once (R19) about a list whose target is
+not display-referred (`ui_target_is_display_referred`: `RGBA8_UNORM` or `BGRA8_UNORM`; the WARN names
+`renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED`), whose target no view renders into, or that would take the view past
+2^32 UI vertices or indices; a list with no command or no index is skipped. `ui_pass` then joins only that view's graph,
+after the blit (it is counted in `MAX_PASSES_PER_VIEW`), once the renderer has its pipeline and has grown its buffers
+(`ui_pass::reserve`); when the device refuses either, the view's lists are refused, counted and warned about the same
+way. The pass writes each list's vertices and indices once into its own buffers, and per command sets the graphics state
+once with the scissor `ui_command_scissor` gives (the clip clamped to the list's bounds in floating point, minimum
+truncated, maximum rounded up: the rule of the ImGui backend and of the goldens' CPU rasteriser), pushes
+`gpu::ui_constants` (target size, material, `UI_FLAG_ENCODE_SRGB` for an `IMAGE` whose texture samples linear, edge
+gain) and draws. A command with an index range past its list, an index past the list's vertices, an unknown material or
+an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused and counted
+(`uiCommandsRefused`), as `soft_raster` refuses it, so both draw the rest of the list. An `SDF_TEXT` or `COVERAGE_TEXT`
+command whose page is not ready (its texture resolves to the white fallback) draws nothing until it is. Both text
+materials sample their page through the cache's bilinear, clamped sampler, whatever the page's entry says, the sampling
+`soft_raster` reproduces.
 `ui.hlsl` outputs premultiplied colour for the `ONE, ONE_MINUS_SRC_ALPHA` blend of `pipeline_cache::ui` (one pipeline
 per display-referred format, built with the blit at `create` and `create_render_target`); `SDF_TEXT` multiplies the
-vertex alpha by `ui_sdf_coverage` of `shared/ui_coverage.hlsli`, which `test_ui_coverage_reference.cpp` compiles
-through `hlsl_shim.h` and holds to `tests/support/engine`'s `soft_raster` within one step. Glyph pages are R8
-textures `renderer::upload_glyph_page` uploads whole (`gpu_resource_cache::enqueue_glyph_page`, a texture entry
-sampled bilinearly with clamped edges). A page's state is tracked rather than permanent, so a page uploaded again at
-the same size is written into its texture (the ImGui atlas precedent: no new texture, no rebinding); a new size
-replaces the texture.
+vertex alpha by `ui_sdf_coverage` of `shared/ui_coverage.hlsli` and `COVERAGE_TEXT` (DYNAMIC text) by `ui_r8_coverage`,
+the page's coverage sample; `test_ui_coverage_reference.cpp` compiles the file through `hlsl_shim.h` and holds both to
+`tests/support/engine`'s `soft_raster` within one step. Glyph pages are R8 textures `renderer::upload_glyph_page`
+uploads whole (`gpu_resource_cache::enqueue_glyph_page`, a texture entry sampled bilinearly with clamped edges). A
+page's state is tracked rather than permanent, so a page uploaded again at the same size is written into its texture
+(the ImGui atlas precedent: no new texture, no rebinding); a new size replaces the texture.
 
 ### The tonemap pass and the view's background
 

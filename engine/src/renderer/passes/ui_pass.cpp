@@ -29,13 +29,13 @@ namespace {
     }
 
     /// <summary>
-    /// Whether a command can be drawn from its list: a known material, an index range inside the list whose every
-    /// index names a vertex of the list and, for SDF_TEXT, an edge gain the coverage ramp accepts (finite, not
-    /// negative, below UI_MAX_EDGE_GAIN). The CPU rasteriser of the UI goldens refuses the same commands one by one
-    /// (19_ui_system.md 13.5), so a malformed list draws the same picture on both.
+    /// Whether a command can be drawn from its list: a known material (COVERAGE_TEXT the last), an index range inside
+    /// the list whose every index names a vertex of the list and, for SDF_TEXT, an edge gain the coverage ramp accepts
+    /// (finite, not negative, below UI_MAX_EDGE_GAIN). The CPU rasteriser of the UI goldens refuses the same commands
+    /// one by one (19_ui_system.md 13.5), so a malformed list draws the same picture on both.
     /// </summary>
     [[nodiscard]] bool ui_pass_command_valid(const ui_draw_list &list, const ui_draw_command &command) noexcept {
-        if (static_cast<u32>(command.material) > static_cast<u32>(ui_material::SDF_TEXT)) {
+        if (static_cast<u32>(command.material) > static_cast<u32>(ui_material::COVERAGE_TEXT)) {
             return false;
         }
         if (u64{command.firstIndex} + command.indexCount > list.indices.size()) {
@@ -153,15 +153,21 @@ void ui_pass::draw_list(pass_context &context, nvrhi::IFramebuffer &framebuffer,
         const gpu_texture &texture = command.material == ui_material::SOLID
           ? white
           : mShared.resources->resolve_texture(command.texture);
-        // A glyph page that is not ready (no id, upload pending or failed, released) resolves to white, which the
-        // coverage ramp reads as the inside of every glyph: the text waits for its page instead of drawing boxes.
-        if (command.material == ui_material::SDF_TEXT && &texture == &white) {
+        // A glyph page that is not ready (no id, upload pending or failed, released) resolves to white, which both
+        // text materials read as the inside of every glyph: the text waits for its page instead of drawing boxes.
+        const bool text = command.material == ui_material::SDF_TEXT || command.material == ui_material::COVERAGE_TEXT;
+        if (text && &texture == &white) {
             continue;
         }
+        // Glyph pages are sampled bilinearly with clamped edges whatever their entry says, so a page's coverage
+        // between texels is the one the CPU rasteriser of the goldens computes.
+        nvrhi::ISampler *sampler = text
+          ? mShared.resources->sampler(sampler_filter::LINEAR, texture_wrap::CLAMP)
+          : mShared.resources->sampler(texture.filter, texture.wrap);
         nvrhi::BindingSetDesc &desc = mShared.binding_desc();
         desc.addItem(nvrhi::BindingSetItem::PushConstants(1, gpu::UI_CONSTANTS_SIZE));
         desc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, texture.texture));
-        desc.addItem(nvrhi::BindingSetItem::Sampler(0, mShared.resources->sampler(texture.filter, texture.wrap)));
+        desc.addItem(nvrhi::BindingSetItem::Sampler(0, sampler));
         nvrhi::IBindingSet *set = mShared.bindingSets->get(mShared.layouts->ui, desc);
         if (set == nullptr) {
             continue;

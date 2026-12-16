@@ -185,13 +185,30 @@ namespace conjure::engine {
             [[nodiscard]] bool has_offscreen_target() const noexcept;
 
             /// <summary>
+            /// The render target that holds the game's whole picture when no host shows it elsewhere: the headless
+            /// runtime's off-screen target, which the game UI draws onto (docs/design/19_ui_system.md 6.5). Invalid,
+            /// the window's swapchain, when there is none (has_offscreen_target).
+            /// </summary>
+            [[nodiscard]] renderer::render_target_id game_picture_target() const noexcept {
+                return mOffscreenTarget;
+            }
+
+            /// <summary>
+            /// The size of game_picture_target() in pixels (rendering.offscreenWidth x offscreenHeight); 0 x 0 when
+            /// there is no off-screen target.
+            /// </summary>
+            [[nodiscard]] math::uvec2 game_picture_size() const noexcept {
+                return mOffscreenTarget.is_valid() ? mOffscreenSize : math::uvec2(0, 0);
+            }
+
+            /// <summary>
             /// Reads the off-screen target back as an RGBA8 image of the configured size (waits for the GPU; main
-            /// thread): what the latest frame that drew a camera view left in it, since a frame without a camera
-            /// leaves the target as it was. engine_error::NOT_AVAILABLE when startup created no target (no renderer,
-            /// the editor, not headless, a 0 x 0 size; engine_config::validate also refuses a size on the null
-            /// device) or the renderer no longer holds it, core INVALID_STATE while no frame has drawn a camera view
-            /// into it yet (before the first frame, or no camera so far); otherwise what renderer::read_back returns,
-            /// its errors included.
+            /// thread): what the latest frame that drew into it left there, a frame that drew a camera view or the
+            /// game UI with no camera (the renderer's UI-only view); a frame with neither leaves the target as it
+            /// was. engine_error::NOT_AVAILABLE when startup created no target (no renderer, the editor, not
+            /// headless, a 0 x 0 size; engine_config::validate also refuses a size on the null device) or the
+            /// renderer no longer holds it, core INVALID_STATE while no frame has drawn into it yet; otherwise what
+            /// renderer::read_back returns, its errors included.
             /// </summary>
             [[nodiscard]] core::result<core::image> read_back_offscreen();
 
