@@ -33,9 +33,11 @@
    start), asks the unpacked editor for session.hello (its engineVersion must be <version>-<label>; on Windows both
    executables are asked), has the unpacked editor (the console twin on Windows, which a shell waits for) create
    a project and export it with no distribution directory (so the export takes player/ and the prebuilt SDK of
-   managed/), and runs the exported game headless for a few frames. Then, with the runtime taken out of player/, the
-   export must fail, name it and write nothing, while an export that names a distribution directory, and one with
-   copyRuntime false, must still succeed. The NSIS installer is not run: installing changes the machine's registry.
+   managed/), and runs the exported game headless for a few frames. That export must hold no freetype component, and
+   an export of a copy with one label of DYNAMIC text must hold its library and notices and run too. Then, with the
+   runtime taken out of player/, the export must fail, name it and write nothing, while an export that names a
+   distribution directory, and one with copyRuntime false, must still succeed. The NSIS installer is not run:
+   installing changes the machine's registry.
 
 The version is the project's (CMakeLists.txt) with a pre-release label: --label preview.1 gives 0.1.0-preview.1, and
 --tag v0.1.0-preview.1 takes the label from a release tag after checking that its version is the project's. The
@@ -92,7 +94,28 @@ MANAGED_HOST_FILES = ("Conjure.Bootstrap.dll", "Conjure.Bootstrap.runtimeconfig.
 # engine/src/engine/runtime_components.h): the editor loads each from its own folder, and export step 5 copies one,
 # with its THIRD_PARTY_NOTICES.<component>.txt, from player/ into a game whose content needs it.
 RUNTIME_COMPONENTS = (("freetype", "conjure_freetype"),)
+# The game's licence notices (export_pipeline::NOTICES_FILE_NAME), to which an export appends each component's.
+NOTICES_FILE = "THIRD_PARTY_NOTICES.txt"
 SMOKE_FRAMES = "5"
+# The smoke test's game with DYNAMIC text: a screen whose one label has no font of its own takes the project's default
+# family, here the engine's Inter, whose render mode is DYNAMIC (engine/content/fonts/inter/inter.font.json). Its
+# export needs the freetype component, which a game that draws no DYNAMIC text does not (12.1.15).
+SMOKE_TEXT_FILES = {
+    "ui/hud.ui.json": {
+        "format": "conjure.ui", "version": 1, "kind": "SCREEN", "nextNodeId": 3, "nextMemberId": 1,
+        "contract": {"name": "SmokeHud", "properties": [], "events": []},
+        "root": {"id": 1, "type": "panel", "name": "Root", "colour": [0, 0, 0, 0], "children": [
+            {"id": 2, "type": "label", "name": "Score", "text": "Score 120", "size": 24},
+        ]},
+        "bindings": [], "routes": [],
+    },
+    "ui/game.uiregistry.json": {
+        "format": "conjure.ui_registry", "version": 1,
+        "instances": [{"name": "Hud", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"}],
+    },
+}
+SMOKE_TEXT_SETTINGS = {"registry": "assets://ui/game.uiregistry.json",
+                       "default_font": "engine://fonts/inter/inter.font.json"}
 # Files per run of tools/check_distribution_paths.py: each is one --binary argument, and a Windows command line holds
 # at most 32767 characters.
 PATH_CHECK_BATCH = 40
@@ -363,13 +386,53 @@ def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str,
     return archive
 
 
+def component_files(component: str, windows: bool) -> list[str]:
+    """The library and the notices fragment of the runtime component <component>, as player/ and an export that needs
+    it hold them."""
+    library = dict(RUNTIME_COMPONENTS)[component]
+    return [f"{library}.dll" if windows else f"lib{library}.so", f"THIRD_PARTY_NOTICES.{component}.txt"]
+
+
+def component_problems(exported: pathlib.Path, player: pathlib.Path, component: str, windows: bool,
+                       needed: bool) -> list[str]:
+    """What the game exported from <player> to <exported> holds wrongly of the runtime component <component>: its
+    library, and its notices, which the export appends to the game's THIRD_PARTY_NOTICES.txt byte for byte
+    (append_notices_fragment in engine/src/engine/export_pipeline.cpp). Each the game lacks when it is <needed>, each
+    it holds when it is not."""
+    library, fragment_name = component_files(component, windows)
+    fragment = (player / fragment_name).read_bytes()
+    notices_file = exported / NOTICES_FILE
+    has_notices = bool(fragment.strip()) and notices_file.is_file() and fragment in notices_file.read_bytes()
+    problems = []
+    if needed:
+        problems += [] if (exported / library).is_file() else [f"missing {library}"]
+        problems += [] if has_notices else [f"{NOTICES_FILE} lacks {fragment_name}"]
+    else:
+        problems += [f"unneeded {library}"] if (exported / library).exists() else []
+        problems += [f"{NOTICES_FILE} holds {fragment_name}"] if has_notices else []
+    return problems
+
+
+def add_dynamic_text(game: pathlib.Path) -> None:
+    """Gives the project at <game> the smoke test's screen with DYNAMIC text: SMOKE_TEXT_FILES below its assets root and
+    SMOKE_TEXT_SETTINGS as the "ui" section of its project.json."""
+    settings_file = game / "project.json"
+    settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    assets = game / settings.get("assets_root", "assets")
+    for relative, document in SMOKE_TEXT_FILES.items():
+        (assets / relative).parent.mkdir(parents=True, exist_ok=True)
+        (assets / relative).write_text(json.dumps(document, indent=4) + "\n", encoding="utf-8")
+    settings["ui"] = dict(SMOKE_TEXT_SETTINGS)
+    settings_file.write_text(json.dumps(settings, indent=4) + "\n", encoding="utf-8")
+
+
 def expected_layout(windows: bool) -> list[str]:
     """The files and folders every editor package holds, relative to its top folder."""
     executable = ".exe" if windows else ""
     shared = "conjure_shared.dll" if windows else "libconjure_shared.so"
     components = []
-    for component, library in RUNTIME_COMPONENTS:
-        components += [f"{library}.dll" if windows else f"lib{library}.so", f"THIRD_PARTY_NOTICES.{component}.txt"]
+    for component, _ in RUNTIME_COMPONENTS:
+        components += component_files(component, windows)
     layout = [
         f"conjure_editor{executable}", *(["conjure_editor_cli.exe"] if windows else []), shared, *components,
         "THIRD_PARTY_NOTICES.txt", "LICENSE", "NOTICE", "fonts/", "engine/", "shaders/",
@@ -713,7 +776,8 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
                release_version: str) -> None:
     """Checks that no header of a .tar.gz names an owner; unpacks the editor package, checks its layout and that no
     file in it names one of <roots>, and has the unpacked editor create a project, export it with its player and run
-    the exported game headless; then, with the runtime taken out of player/, the export must fail and name it."""
+    the exported game headless, with the freetype component only in the export of a copy with DYNAMIC text; then,
+    with the runtime taken out of player/, the export must fail and name it."""
     executable = ".exe" if WINDOWS else ""
     names = account_names()
     with tempfile.TemporaryDirectory(prefix="conjure_package_smoke_", dir=scratch_folder) as scratch:
@@ -791,6 +855,27 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
                                  + ", managed/".join(missing))
         run([str(runtime), "--headless", "--frames", SMOKE_FRAMES], cwd=exported, timeout=PROCESS_TIMEOUT_SECONDS)
         print("smoke test: the unpacked editor exported a game with its player and managed code, and the game ran",
+              flush=True)
+
+        # The freetype component ships only with a game that needs it: for a game with DYNAMIC text, export step 5
+        # copies its library from player/ and appends its notices to the game's, and the game loads it at startup.
+        problems = component_problems(exported, top / "player", "freetype", WINDOWS, needed=False)
+        if problems:
+            raise PackagingError("the export of a game with no DYNAMIC text holds the freetype component: "
+                                 + "; ".join(problems))
+        text_game = work / "TextGame"
+        shutil.copytree(game, text_game)
+        add_dynamic_text(text_game)
+        exported_text = work / "exported_text"
+        run([str(editor), *common, "--project", str(text_game), "--trust-project", "--export", str(exported_text)],
+            timeout=PROCESS_TIMEOUT_SECONDS)
+        problems = component_problems(exported_text, top / "player", "freetype", WINDOWS, needed=True)
+        if problems:
+            raise PackagingError("the export of a game with DYNAMIC text lacks the freetype component: "
+                                 + "; ".join(problems))
+        run([str(exported_text / f"conjure_runtime{executable}"), "--headless", "--frames", SMOKE_FRAMES],
+            cwd=exported_text, timeout=PROCESS_TIMEOUT_SECONDS)
+        print("smoke test: only the game with DYNAMIC text got the freetype component and its notices, and it ran",
               flush=True)
 
         # A player/ folder without its runtime is a broken install: the export fails before it writes anything and

@@ -250,6 +250,10 @@ code 1:
       `conjure_editor.exe` answers the same `session.hello` with no console and no redirected streams;
     - it exports the project with no distribution directory, so the game gets the runtime from `player/` and the
       four files of the scripted game from `managed/`, and runs the exported game headless for five frames;
+    - that game draws no DYNAMIC text, so its export must hold neither `conjure_freetype` nor the component's notices.
+      A copy of the project gets one screen whose label takes the engine's DYNAMIC Inter as the default font; its
+      export must hold the library, with `THIRD_PARTY_NOTICES.freetype.txt` of `player/` appended to the game's
+      `THIRD_PARTY_NOTICES.txt`, and that game must run headless too;
     - with the runtime taken out of `player/`, an export must fail, name the missing file, and write neither
       `project.json` nor a runtime; an export with `--distribution` naming a complete copy of `player/` must get the
       runtime, and a `project.export` with `copyRuntime` set to `false` must export the game without one.

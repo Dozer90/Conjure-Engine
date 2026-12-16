@@ -18,6 +18,7 @@ import gzip
 import hashlib
 import importlib.util
 import io
+import json
 import pathlib
 import re
 import sys
@@ -681,6 +682,60 @@ def response_read(tool) -> None:
     expect_error(tool, lambda: tool.response_result(lines, 4), "no response to request 4")
 
 
+def dynamic_text_checked(tool) -> None:
+    # The component's files on each system, and what an export holds wrongly of them in each direction.
+    assert tool.component_files("freetype", True) == ["conjure_freetype.dll", "THIRD_PARTY_NOTICES.freetype.txt"]
+    assert tool.component_files("freetype", False) == ["libconjure_freetype.so", "THIRD_PARTY_NOTICES.freetype.txt"]
+    # The export appends player/'s fragment to the game's THIRD_PARTY_NOTICES.txt byte for byte, so the check looks
+    # for the fragment there, not for a file of its own.
+    with tempfile.TemporaryDirectory() as scratch:
+        player = pathlib.Path(scratch) / "player"
+        exported = pathlib.Path(scratch) / "exported"
+        player.mkdir()
+        exported.mkdir()
+        fragment = b"FreeType\r\nPortions of this software are copyright The FreeType Project.\r\n"
+        (player / "THIRD_PARTY_NOTICES.freetype.txt").write_bytes(fragment)
+        (exported / "THIRD_PARTY_NOTICES.txt").write_bytes(b"Engine notices\r\n")
+        assert tool.component_problems(exported, player, "freetype", True, needed=False) == []
+        assert tool.component_problems(exported, player, "freetype", True, needed=True) == [
+            "missing conjure_freetype.dll", "THIRD_PARTY_NOTICES.txt lacks THIRD_PARTY_NOTICES.freetype.txt"]
+        (exported / "conjure_freetype.dll").write_bytes(b"MZ")
+        # A separate copy of the fragment, or a fragment that only resembles it, is not the game's notices.
+        (exported / "THIRD_PARTY_NOTICES.freetype.txt").write_bytes(fragment)
+        (exported / "THIRD_PARTY_NOTICES.txt").write_bytes(b"Engine notices\r\n\r\n" + fragment.replace(b"\r\n", b"\n"))
+        assert tool.component_problems(exported, player, "freetype", True, needed=True) == [
+            "THIRD_PARTY_NOTICES.txt lacks THIRD_PARTY_NOTICES.freetype.txt"]
+        (exported / "THIRD_PARTY_NOTICES.txt").write_bytes(b"Engine notices\r\n\r\n" + fragment)
+        assert tool.component_problems(exported, player, "freetype", True, needed=True) == []
+        assert tool.component_problems(exported, player, "freetype", True, needed=False) == [
+            "unneeded conjure_freetype.dll", "THIRD_PARTY_NOTICES.txt holds THIRD_PARTY_NOTICES.freetype.txt"]
+
+    # The game gets the screen below its assets root and the ui section, and keeps the rest of its project.json.
+    with tempfile.TemporaryDirectory() as scratch:
+        game = pathlib.Path(scratch) / "SmokeGame"
+        game.mkdir()
+        (game / "project.json").write_text(
+            json.dumps({"name": "SmokeGame", "assets_root": "content", "ui": {"registry": ""}}), encoding="utf-8")
+        tool.add_dynamic_text(game)
+        settings = json.loads((game / "project.json").read_text(encoding="utf-8"))
+        assert settings["name"] == "SmokeGame" and settings["assets_root"] == "content", settings
+        assert settings["ui"] == tool.SMOKE_TEXT_SETTINGS, settings["ui"]
+        registry = json.loads((game / "content" / "ui" / "game.uiregistry.json").read_text(encoding="utf-8"))
+        screen = json.loads((game / "content" / "ui" / "hud.ui.json").read_text(encoding="utf-8"))
+        assert settings["ui"]["registry"] == "assets://ui/game.uiregistry.json"
+        assert registry["instances"][0]["asset"] == "assets://ui/hud.ui.json", registry
+
+    # The label has no font of its own, so it takes the default family, and that family is the engine's DYNAMIC one:
+    # the export needs freetype only while both hold.
+    labels = [node for node in screen["root"]["children"] if node["type"] == "label"]
+    assert len(labels) == 1 and "font" not in labels[0], labels
+    default_font = tool.SMOKE_TEXT_SETTINGS["default_font"]
+    assert default_font.startswith("engine://"), default_font
+    font = json.loads((HERE.parent.parent / "engine" / "content" / default_font.removeprefix("engine://"))
+                      .read_text(encoding="utf-8"))
+    assert font["render"]["mode"] == "DYNAMIC", font["render"]
+
+
 tool_module = load_tool()
 
 
@@ -748,6 +803,8 @@ def main() -> int:
         ("package_editor - the account name in a tar stream is a finding, in a header or a member's content",
          account_names_in_tar_streams),
         ("package_editor - the result of one --exec response is read past events", response_read),
+        ("package_editor - only the smoke export with DYNAMIC text needs the freetype component",
+         dynamic_text_checked),
         ("package_editor - release.yml deletes the release folder of its copy step, never RELEASE_ROOT's",
          release_cleanup_fixed),
     ]
