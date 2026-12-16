@@ -15,12 +15,15 @@ kind: module
 
 <!-- doc-content:purpose:start -->
 `conjure::ui` (target `conjure_ui`, alias `conjure::ui`) is the engine's game UI module, the library the game's
-menus, HUDs and in-world panels will be built with, apart from the editor's ImGui interface. Today it holds only its
-log category, `LOG_UI`, and the dependency rule that keeps it apart from the ECS, the scene, scripting, physics, the
-renderer and audio. No engine or editor code uses it yet. It is part of `conjure_shared` and ships in every build,
+menus and HUDs are built with, apart from the editor's ImGui interface. It holds the presentation store and its
+values, the UI document and registry formats with their importers, layout, paint and the hit list, and the runtime
+that runs a game's UI each frame and hands its draw data to the renderer. It depends on `conjure::text` for fonts and
+stays apart from the ECS, the scene, scripting, physics, the renderer and audio: the engine's `ui` subsystem wires it
+in, and the scripting bindings reach it from C#. It is part of `conjure_shared` and ships in every build,
 Distribution included.
 
-This chapter is for people building the UI module or changing what it may depend on. See
+This chapter is for people changing the UI module or building on it. The [C++ guides](ui/guides/index.md) cover each
+part in depth. See
 `engine/src/ui/README.md` for additional implementation notes.
 <!-- doc-content:purpose:end -->
 
@@ -52,15 +55,28 @@ This chapter is for people building the UI module or changing what it may depend
 <!-- doc-content:breakdown:start -->
 ### Shape of the module
 
-`engine/src/ui/CMakeLists.txt` declares `conjure_add_module(ui ...)` with one public header, `log_category.h`, and
-one source, `log_category.cpp`, which defines `LOG_UI` under the category name `"ui"`. Its public dependencies are
-`conjure::core`, `conjure::assets`, `conjure::platform` and [`conjure::text`](text.md); no source uses more than core
-yet. There is no `CONJURE_WITH_*` option: `engine/CMakeLists.txt` lists `ui` last in `CONJURE_ENGINE_MODULES`, after
-`text`.
+`engine/src/ui/CMakeLists.txt` declares `conjure_add_module(ui ...)`. Its public dependencies are `conjure::core`,
+`conjure::assets`, `conjure::platform` and [`conjure::text`](text.md); yyjson is linked privately, for the document
+readers, because every diagnostic names the line of its member. There is no `CONJURE_WITH_*` option:
+`engine/CMakeLists.txt` lists `ui` in `CONJURE_ENGINE_MODULES` straight after `text`. The engine reaches the module
+through its UI subsystem, which holds the one `ui_runtime`, installs the providers and runs the frame steps.
 
-| Header (`conjure/ui/`) | Contents | Source |
-|---|---|---|
-| `log_category.h` | `LOG_UI`, the category `"ui"` | `log_category.cpp` |
+The module works in layers, each with a C++ guide:
+
+| Layer | Public headers (`conjure/ui/`) | Private files (`engine/src/ui/`) | C++ guide |
+|---|---|---|---|
+| Values, the store, instances and contexts | `value.h`, `store.h`, `handles.h`, `instance.h`, `context.h` | `value.cpp`, `store.cpp`, `handles.cpp` (the `ui` error category's names), `instance.cpp`, `context.cpp` | [Store and values](ui/guides/store-and-values.md) |
+| The registry document | `ui_registry.h` | `registry.cpp` | [Store and values](ui/guides/store-and-values.md#the-registry-document) |
+| Documents, contracts and their assets | `ui_document.h`, `contract.h`, `register.h` | `ui_document.cpp`, `register.cpp`, `importer.cpp` and `loader.cpp` (declared in `ui_assets.h`), `model/` | [Documents and registries](ui/guides/documents-and-registries.md) |
+| Elements, layout, paint and pointer routing | `layout_axis.h` | `elements/` (`element_tree` and one file per element type), `layout.cpp`, `paint.cpp`, `input_router.cpp` | [Layout and paint](ui/guides/layout-and-paint.md) |
+| Draw data | `draw_data.h` | `draw_data.cpp` | [Store and values](ui/guides/store-and-values.md#draw-data) |
+| The runtime and its providers | `ui_runtime.h`, `providers.h` | `ui_runtime.cpp`, `providers.cpp`, and the parts declared in `runtime_parts.h`: `manager.cpp` (the base screen and the ShowScreen queue), `interpreter.cpp` (routes and the event queue), `capability_table.h` | [Running the game UI](ui/guides/running-game-ui.md) |
+| Logging | `log_category.h` (`LOG_UI`, the category `"ui"`) | `log_category.cpp` | [UI](ui/guides/index.md) |
+
+`model/` holds the document model, reader and compiler. It includes only the standard library, core, yyjson, its own
+headers and UI headers that include only those, and links outside the folder only to core, yyjson and
+`ui_error_name()`, so it can become a library of its own; see
+[Documents and registries](ui/guides/documents-and-registries.md#the-model-folder-and-its-include-rule).
 
 ### The dependency rule
 
@@ -92,29 +108,70 @@ change to the rule changes both lists.
 ### Related
 
 - README: `engine/src/ui/README.md`
-- C++ guide: [UI](ui/guides/index.md)
+- C++ guide: [UI](ui/guides/index.md), [Running the game UI](ui/guides/running-game-ui.md),
+  [Store and values](ui/guides/store-and-values.md), [Documents and registries](ui/guides/documents-and-registries.md),
+  [Layout and paint](ui/guides/layout-and-paint.md)
 - 🛠 Handbook: [Text module](text.md), [Building and Configuration](../development/building-and-configuration.md)
 <!-- doc-content:breakdown:end -->
 
 ## Threading Model
 
 <!-- doc-content:threading:start -->
-Nothing is shared yet. `LOG_UI` may be logged under from any thread.
+A `ui_context`, and the `ui_runtime` with its GAME context, belongs to the thread that created it, the main thread.
+Creating, destroying, registering, staging, reading, subscribing and ShowScreen from any other thread fail with
+`WRONG_THREAD`, and publication, the frame steps and `destroy_all_instances()` assert on it, so nothing is ever
+applied inline from a worker. The providers are called on the main thread during step 4.
+
+| Shared with | Rule |
+|---|---|
+| a change sink | it runs inside publication and must not stage, create, destroy, register or publish on that context, nor stage into or publish the store: each asserts and is refused with `INVALID_STATE` |
+| the glyph pool's workers | step 4 rasterises glyphs across `runtime_desc::jobs`; the pool packs them on the main thread before paint draws |
+| asset workers | the importers and loaders hold no state and run there |
+| any thread | `LOG_UI`; registry and document parsing (`parse_registry_document()`, `parse_ui_contract()`) and `draw_data` are plain values one thread at a time may use |
+
+See C++ guide: [Running the game UI](ui/guides/running-game-ui.md#threads).
 <!-- doc-content:threading:end -->
 
 ## Extension Points
 
 <!-- doc-content:extensions:start -->
-None yet. `conjure_forbid_dependency` and `conjure_require_dependency_rule` are general: another module can state a
-rule of its own the same way, with its own `conjure_require_dependency_rule` in its test directory.
+| Point | How to extend it |
+|---|---|
+| Image sizes | implement `image_metrics_provider::find_image()` and install it with `ui_runtime::set_image_metrics_provider()`; the engine's UI subsystem answers from the renderer's texture assets, headless tests install fakes |
+| Font families | implement `font_provider::find_family()` (the null id is the project's default font) and install it with `ui_runtime::set_font_provider()` |
+| What a document can do | add a row to the capability table in `engine/src/ui/capability_table.h`, check it with `static_assert(detail::admits(...))` where its code runs, and add it to `tests/ui/data/capabilities.approved.json` in the same change; nothing in the table may name gameplay, an engine service or managed code |
+| The document format | the readers in `engine/src/ui/model/` refuse every form they do not run with `UI_NOT_YET_SUPPORTED`; a new form moves from the reader's later list to its known list, with its compiler rule, its cooked bytes (raising `PROGRAM_VERSION`) and its decoder check |
+
+A change to the contract hash's bytes changes the hash of every document generated against, so it is not an
+extension point; see [Documents and registries](ui/guides/documents-and-registries.md#the-hash-encoding).
+
+`conjure_forbid_dependency` and `conjure_require_dependency_rule` are general: another module can state a rule of its
+own the same way, with its own `conjure_require_dependency_rule` in its test directory.
 <!-- doc-content:extensions:end -->
 
 ## Testing
 
 <!-- doc-content:testing:start -->
-`tests/ui/` builds `conjure_ui_tests`: `test_log_category.cpp` checks that `LOG_UI` is registered as `ui` and that
-its messages reach the sinks under that name, and `conjure_header_check` compiles the public header on its own. The
-module's entry in `tools/portability/memory_budgets.json` allows it no allocations of its own.
+`tests/ui/` builds `conjure_ui_tests`, one `test_<header>.cpp` per public header, and `conjure_header_check` compiles
+every public header on its own. The model, layout and paint tests reach the module's private headers, and the paint
+tests import fonts through the text tests' fixture with the fake glyph rasteriser (`conjure::text_test_fakes`).
+
+| Tests | Prove |
+|---|---|
+| `test_value.cpp`, `test_handles.cpp` | value kinds, `values_equal()`, handle packing and the error names |
+| `test_store.cpp`, `test_instance.cpp`, `test_context.cpp` | staging with read-your-writes, directions, conflicts, publication, `CHANGED`, re-entrant sinks, registrations, the dirty-instance list, the empty surface and the scale; a steady frame of staging and publishing allocates nothing |
+| `test_ui_registry.cpp` | the registry reader's codes, pointers and lines, and that the canonical writer round-trips |
+| `test_draw_data.cpp` | the vertex layout the renderer copies, the material order, `clear()` keeping capacity and `pack_display_colour()` |
+| `test_ui_document.cpp`, `test_contract.cpp`, `test_register.cpp`, `model/test_importer.cpp`, `model/test_binding_compiler.cpp` | the document reader and importers, member indices, the pinned contract hash, the cooked program surviving encoding and failing at every truncation, every form of the `data/forbidden/` corpus refused as not yet supported, the converters |
+| `test_model_includes.cpp` | `engine/src/ui/model/` includes only the standard library, core, yyjson and core-only UI headers |
+| `test_layout_axis.cpp`, `test_layout.cpp`, `test_paint.cpp`, `test_input_router.cpp` | the axis arithmetic, when layout runs and measures, the three paint phases (tofu, budget fallbacks, subpixel keys, a 64 KiB label), the hit list and the press-release click |
+| `test_providers.cpp`, `test_ui_runtime.cpp` | the providers, the frame steps, ShowScreen, subscriptions and released deliveries, `CONTRACT_MISMATCH`, the empty surface, `WRONG_THREAD`; the suite `ui/push` proves the push rule with the runtime's counters |
+| `test_capabilities.cpp`, the suite `ui/boundary` | the capability table matches `data/capabilities.approved.json` and names nothing of gameplay; a click changes no value and only raises its declared event |
+| `test_log_category.cpp` | `LOG_UI` is registered as `ui` and its messages reach the sinks under that name |
+
+The fixtures are in `tests/ui/data/`: the HUD document `gameplay_hud.ui.json` and the registry
+`project.uiregistry.json`. The module's entry in `tools/portability/memory_budgets.json` states its per-instance and
+per-context memory, and `test_store.cpp` checks that a steady frame allocates nothing.
 
 The dependency rule is proved by configure probes in `tests/CMakeLists.txt`, each configuring a small project of
 libraries named `probe_*` and matching its output:
@@ -133,4 +190,22 @@ libraries named `probe_*` and matching its output:
 python tools/build.py --target conjure_ui_tests
 ctest --test-dir <build dir> -R "^ui\.|forbid_dependency|dependency_rule"
 ```
+
+`conjure_ui_visual_tests` (`tests/ui/visual/test_ui_visual.cpp`, label `ui_visual`) holds the CPU goldens of each
+element kind. The screens of `tests/ui/data/ui_golden/<kind>.ui.json` (panel, image, label and button) run through the
+runtime's frame steps at 1280x720, 1920x1080 and 3440x1440 with the engine font rasterised by the build's
+`conjure_freetype`, are drawn by `soft_raster`, and are compared with the lossless JPEG XL references beside them
+under the widget kit's limits, which are never retuned to make a run pass. A failing comparison leaves `actual.png`
+and `diff.png` in the test's output folder; `--conjure-update-golden` rewrites a reference whose pixels differ. The
+target exists only where `soft_raster`, the renderer and `conjure_freetype` do, and the test presets leave the label
+out, so run it by label:
+
+```
+python tools/build.py --target conjure_ui_visual_tests
+ctest --test-dir <build dir> -L ui_visual
+```
+
+The engine's side of the game UI (the UI subsystem, the acceptance tests on a headless engine, export and the
+editor's parity) is tested with the engine and the editor; see
+[Testing and Benchmarks](../development/testing-and-benchmarks.md).
 <!-- doc-content:testing:end -->

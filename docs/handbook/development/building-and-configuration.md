@@ -357,8 +357,8 @@ Every dependency is declared exactly once in `third_party/CMakeLists.txt` or a f
 `FetchContent`, pinned to an archive that its `URL_HASH SHA256` verifies, and exposed as a `conjure::thirdparty::<name>`
 target. Code dependencies are also declared `SYSTEM` and (where upstream CMake is used) `EXCLUDE_FROM_ALL`. Most pins
 name the archive of one commit (`https://github.com/<owner>/<repo>/archive/<commit>.tar.gz`), with the release tag,
-where the commit has one, in a `# tag <name>` comment on the `FetchContent_Declare` line; `jxl.cmake` and the editor
-fonts name release archives. `conjure_check_third_party_pins()` (`cmake/ConjureNotices.cmake`) fails the configure,
+where the commit has one, in a `# tag <name>` comment on the `FetchContent_Declare` line; `jxl.cmake`, FreeType and
+the fonts name release archives. `conjure_check_third_party_pins()` (`cmake/ConjureNotices.cmake`) fails the configure,
 before anything is downloaded, when a declaration names no URL with `URL_HASH SHA256=<64 hex digits>` or fetches from a
 version control system. Engine code never names an upstream target, so a dependency can be swapped or vendored in one
 place. `BUILD_SHARED_LIBS` is forced `OFF` for the duration and restored; `CMAKE_POLICY_VERSION_MINIMUM 3.5` keeps old
@@ -379,7 +379,9 @@ re-fetching on every configure.
 | glslang (`CONJURE_GLSLANG_EXECUTABLE`) | KhronosGroup/glslang | `15.1.0` | `CONJURE_WITH_RENDERER AND CONJURE_RHI_VULKAN` | HLSL front-end for SPIR-V; the default `CONJURE_SPIRV_COMPILER` of `conjure_add_shaders()` (section 4.6, [RHI module](../engine/rhi.md#5-shader-pipeline)) |
 | `conjure::thirdparty::jolt` | jrouwe/JoltPhysics | `v5.3.0` | `CONJURE_WITH_PHYSICS` | `SOURCE_SUBDIR Build`; object stream and debug renderer on, profiler off |
 | `conjure::thirdparty::imgui` | ocornut/imgui + CedricGuillemet/ImGuizmo | `v1.91.9b-docking`, commit `105e4fde` | `CONJURE_BUILD_EDITOR` | one static library from the listed `.cpp` files, GLFW backend; `PUBLIC` definitions `IMGUI_DEFINE_MATH_OPERATORS`, `IMGUI_DISABLE_OBSOLETE_FUNCTIONS`, `IMGUI_DISABLE_OBSOLETE_KEYIO` and `IMGUI_ENABLE_TEST_ENGINE` (below) |
-| `conjure::thirdparty::editor_fonts` | rsms/inter, tonsky/FiraCode, JetBrains/JetBrainsMono | release archives `v4.1`, `6.2`, `v2.304`, each by URL and SHA-256 | `CONJURE_BUILD_EDITOR` | data, no code: an `INTERFACE` target whose dependency `conjure_thirdparty_editor_font_files` copies the fonts and their licences into `bin/fonts` (below) |
+| `conjure::thirdparty::editor_fonts` | rsms/inter, tonsky/FiraCode, JetBrains/JetBrainsMono | release archives `v4.1`, `6.2`, `v2.304`, each by URL and SHA-256 | `CONJURE_BUILD_EDITOR`; Inter's archive is fetched in every tree | data, no code: an `INTERFACE` target whose dependency `conjure_thirdparty_editor_font_files` copies the fonts and their licences into `bin/fonts` (below) |
+| `conjure::thirdparty::engine_content` | rsms/inter and `engine/content/` | Inter's release archive `v4.1` | always | data, no code: an `INTERFACE` target whose dependency `conjure_thirdparty_engine_content_files` fills `bin/engine`, the folder behind `engine://`; `conjure_text` links it ([The engine content](#the-engine-content)) |
+| `conjure::thirdparty::freetype` | FreeType (`download.savannah.gnu.org`) | `2.15.0` release archive, by URL and SHA-256 | always | static, from a fixed module list; FreeType's own CMake never runs; only the `conjure_freetype` component links it ([FreeType](#freetype)) |
 | `conjure::thirdparty::nethost` | .NET SDK host pack | found, not fetched | `CONJURE_WITH_SCRIPTING` | `cmake/FindNetHost.cmake` picks the newest pack of the lowest major >= 8 and defines `NETHOST_USE_AS_STATIC` |
 
 ### ImGui and the widget kit's hooks
@@ -433,8 +435,64 @@ pinned archive does not hold stops the configure with a `FATAL_ERROR` naming it.
 `conjure::thirdparty::editor_fonts` privately; the interface target's dependency orders the copy before the editor and
 before every test or benchmark executable that links the editor's UI.
 
-The fonts are editor-only. A Distribution tree has `CONJURE_BUILD_EDITOR` off, so it neither downloads nor installs
-them, and an export copies named runtime files only, never `fonts/`.
+The editor fonts are editor-only, but Inter's release archive (33.7 MB) is fetched in every tree, because the engine
+content takes the engine font from it (below). A Distribution tree has `CONJURE_BUILD_EDITOR` off, so it downloads
+neither Fira Code nor JetBrains Mono and installs no `bin/fonts`, and an export copies named runtime files only, never
+`fonts/` or `engine/`.
+
+### The engine content
+
+`bin/engine` (`bin/<Config>/engine` on a multi-configuration generator) holds the files behind the `engine://` mount:
+the application opens it as a read-only file system and the asset database mounts it, so every project can name the
+engine font, `engine://fonts/inter/inter.font.json`, with no import. `conjure_thirdparty_engine_content_files` fills
+it from two sources:
+
+| Source | Files in `bin/engine` |
+|---|---|
+| Inter's pinned archive (`font_inter`) | `fonts/inter/Inter-Regular.ttf`, `Inter-Bold.ttf`, `Inter-Italic.ttf`, `Inter-BoldItalic.ttf` and the archive's `LICENSE.txt` |
+| `engine/content/` in the repository | every file except `README.md`: the font document `fonts/inter/inter.font.json` and the committed `.meta` of each installed file, since the asset database never writes a `.meta` into a read-only mount |
+
+The copies are declared outputs of a custom command that empties `bin/engine` and copies every file again with
+`copy_if_different`, so a removed folder is filled on the next build and a file dropped from the list does not stay
+behind. A source that does not exist, because the pinned archive lacks it or was never downloaded, stops the configure
+with a `FATAL_ERROR` naming it. `conjure_text` links `conjure::thirdparty::engine_content`, so every executable that
+links the text module (the engine, the runtime, the editor and their tests) finds `engine/` beside it.
+
+Inter's notice keeps the `EDITOR` scope. A game never ships `engine/`: the engine font reaches it only as content
+cooked into its pack, which carries the licence in the game's content notices. The editor package installs `engine/`
+beside the editor ([Packaging and Releases](packaging-and-releases.md#install-components)).
+
+### FreeType
+
+FreeType rasterises the glyphs of `DYNAMIC` text. Its only consumer is `conjure_freetype` (`engine/src/text/freetype/`),
+a shared library with hidden visibility that the text module loads at run time and nothing links, so `conjure_shared`
+and the engine libraries hold none of FreeType. `conjure_text` depends on it without linking it, so the component is
+built wherever the text module is.
+
+The pin is FreeType 2.15.0's release archive, `freetype-2.15.0.tar.xz` from `download.savannah.gnu.org`, by URL and
+SHA-256 (2,716,928 bytes). `SOURCE_SUBDIR cmake_not_used` names no folder, so FreeType's own `CMakeLists.txt` never runs
+and nothing is looked for on the machine. After the fetch the configure reads `FREETYPE_MAJOR`, `FREETYPE_MINOR` and
+`FREETYPE_PATCH` from `include/freetype/freetype.h` and stops with a `FATAL_ERROR` when they differ from the pin, and it
+caches the version as `CONJURE_FREETYPE_VERSION` for the component's identity.
+
+`conjure_thirdparty_freetype` (`conjure::thirdparty::freetype`) is a static library of a fixed module list: the base
+files, `autofit`, `cff`, `psaux`, `pshinter`, `psnames`, `sdf`, `sfnt`, `smooth` and `truetype`. The options and the
+module table come from `engine/src/text/freetype/config/` (`conjure_ftoption.h` and `conjure_ftmodule.inc`, named by
+`FT_CONFIG_OPTIONS_H` and `FT_CONFIG_MODULES_H`), not from FreeType's defaults. Its C code is compiled with hidden
+visibility, and on Linux the component links the archive with `--exclude-libs`, so the component exports its two entry
+points and none of FreeType.
+
+FreeType is used under the FreeType License (FTL). Its notice has the scope `RUNTIME COMPONENT freetype` and carries
+`docs/FTL.TXT` with `third_party/licenses/freetype_fthash.txt` (MIT) and `freetype_harfbuzz.txt` (HarfBuzz's Old MIT),
+the licences of two compiled files. A component's notices are never part of `THIRD_PARTY_NOTICES.txt`: they go into a
+fragment of their own, `<build>/notices/THIRD_PARTY_NOTICES.freetype.txt`, which is copied beside the runtime notices
+in `bin`, and an export appends it only for a game that ships the component
+([Licence and third-party notices](../project-reference/third-party-dependencies/index.md#11-licence-and-third-party-notices)).
+
+FreeType's sources unpack into `build/<preset>/_deps/freetype-src`, and the header check reads them there on every
+configure. A tree configured offline, with `FETCHCONTENT_FULLY_DISCONNECTED` on, therefore needs that folder unpacked
+already, or `FETCHCONTENT_SOURCE_DIR_FREETYPE` naming an unpacked copy of the same 2.15.0 archive, such as another
+tree's `_deps/freetype-src`; the version check refuses any other release.
 
 ### Adding a dependency
 
@@ -560,11 +618,14 @@ only. Binary directories are `build/<presetName>`. In-source builds are rejected
 | `macos-debug` / `-dev` / `-dist` | macOS | `clang++`, deployment target 14.0 | Debug / Development / Distribution | default on macOS; `macos-dist` has no test preset (build only) |
 
 Test presets inherit `base-test`: output on failure, four parallel jobs, `noTestsAction: error`, and the label filter
-`exclude benchmark|golden|kit_visual|downloaded|slow|process`. The hidden `nightly-test` preset excludes only
-`benchmark|kit_visual` (used by `windows-msvc-debug-nightly`, `linux-gcc-debug-nightly` and `linux-clang-tsan`, which
-restricts itself to the labels `core|ecs|scene|engine|integration|audio|assets|renderer` and excludes
-`benchmark|build`). `kit_visual` is the widget kit's goldens, which pull-request CI runs in a step of its own ([Widget
-kit goldens](testing-and-benchmarks.md#widget-kit-goldens)). Two workflow presets, `windows-msvc-debug` and
+`exclude benchmark|golden|kit_visual|ui_visual|downloaded|slow|process`. The hidden `nightly-test` preset excludes only
+`benchmark|kit_visual|ui_visual` (used by `windows-msvc-debug-nightly`, `linux-gcc-debug-nightly` and
+`linux-clang-tsan`, which restricts itself to the labels
+`core|ecs|scene|engine|integration|audio|assets|renderer|text|ui` and excludes `benchmark|build|ui_visual`; a label
+filter is a regular expression, so `ui` also matches the labels `build` and `ui_visual`, which the exclusion leaves
+out). `kit_visual` is the widget kit's goldens and `ui_visual` the game UI's, which pull-request CI runs in a step of
+its own on its Windows legs ([Widget kit goldens](testing-and-benchmarks.md#widget-kit-goldens),
+[The game UI goldens](testing-and-benchmarks.md#the-game-ui-goldens)). Two workflow presets, `windows-msvc-debug` and
 `linux-gcc-debug`, chain configure, build and test for `cmake --workflow`.
 
 <a id="4-configurations"></a>

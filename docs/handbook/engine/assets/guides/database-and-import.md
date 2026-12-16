@@ -73,6 +73,7 @@ core::result<void> open_project(
 |---|---|
 | Add a file type the engine does not know | derive `asset_importer` and `typed_asset_loader<T, Intermediate>`, declare the type with `CONJURE_DECLARE_ASSET_TYPE` |
 | Register the type and importer | `types.register_type(make_asset_type_desc<T>(loader))`, `importers.register_importer(importer)` |
+| Mount content that lives on another file system and must never be written (the engine's) | `add_mount(name, rootPath, fileSystem, true)` ([Mounts](#mounts)) |
 | Find out what the project contains | `asset_database::records()`, `find(id)`, `find_by_path(path)`, `asset_path_of(id)` |
 | Re-import what changed | `database.scan()` then `database.import_stale(jobs)` |
 | Change an asset's import settings | `read_meta(id)`, edit `settings`, `write_meta(id, meta)` |
@@ -98,7 +99,8 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 
 | Signature (short) | Purpose |
 |---|---|
-| `result<void> add_mount(name, rootPath)` / `span<const asset_mount> mounts()` | roots, scanned in the order added |
+| `result<void> add_mount(name, rootPath)` / `add_mount(name, rootPath, fileSystem, readOnly)` / `span<const asset_mount> mounts()` | roots, scanned in the order added; the second form mounts a directory of another file system ([Mounts](#mounts)) |
+| `core::vfs::file_system &vfs()` | the database's own file system: the cache, the snapshot and every mount added without one |
 | `result<void> open(cacheRoot, platform)` / `bool is_open()` / `const asset_cache *cache()` | opens the blob cache and the snapshot |
 | `result<scan_report> scan()` | walk every mount, create missing `.meta` files, hash changed sources, compute the stale set |
 | `vector<asset_id> stale_ids()` / `result<import_report> import_stale(jobs)` / `result<import_report> import(ids, jobs)` | cook sources into the cache, one job per source |
@@ -109,7 +111,7 @@ during `scan()`); then `add_mount()` the roots (`"assets"`, `"engine"`), `open()
 | `result<void> save_snapshot()` | persists `db.bin` (a cache; `scan()` saves it too) |
 | `vector<asset_record> records()` / `usize record_count()` / `optional<asset_record> find(id)` | browse |
 | `bool contains(id)` / `optional<asset_type_id> type_of(id)` / `optional<asset_record_status> status_of(id)` | allocation-free lookups |
-| `optional<asset_id> find_by_path(assetPath)` / `find_by_file_path(filePath)` / `optional<string> asset_path_of(id)` / `file_path_of(id)` | path conversions |
+| `optional<asset_id> find_by_path(assetPath)` / `find_by_file_path(filePath)` / `optional<string> asset_path_of(id)` / `file_path_of(id)` | path conversions; `find_by_file_path` takes a path of the database's own file system and searches only its mounts, and `file_path_of` returns the path inside the record's mount's file system |
 | `vector<asset_id> dependencies_of(id)` / `dependents_of(id)` / `owners_of_side_file(assetPath)` | the graph |
 | `result<vector<asset_id>> dependency_closure(roots)` / `void collect_dependents(roots, outOrdered)` | transitive closure (uuid order); transitive dependents (depth order, roots first) |
 
@@ -146,6 +148,56 @@ record keeps its uuid), but two changes at a known path are not edits: a source 
 `.meta` gets a fresh uuid and starts over (the previous asset becomes `MISSING_SOURCE`, references to it break,
 and a WARN names both uuids), and a source moved there together with its `.meta` from a place it has left keeps
 its own uuid. Restore a `.meta` lost through version control before the next scan to keep its asset.
+
+### Mounts
+
+An `asset_mount` (`name`, `rootPath`, `fileSystem`, `readOnly`) addresses a directory as `<name>://`.
+`add_mount(name, rootPath)` mounts a directory of the database's own file system, writable.
+`add_mount(name, rootPath, fileSystem, readOnly)` mounts a directory of another file system, which must outlive the
+database. The mount's sources, `.meta` files and side files are read through that file system, while the cache and
+`db.bin` stay in the database's own. Both forms refuse a repeated name with `ALREADY_EXISTS` and an empty or malformed
+one (such as one holding `://`) with `INVALID_ARGUMENT`.
+
+```cpp
+#include "conjure/assets/asset_database.h"
+
+using namespace conjure;
+using namespace conjure::assets;
+
+// 'content' holds the engine's files with their committed .meta files, and outlives the database.
+core::result<void> mount_project(asset_database &database, core::vfs::file_system &content) {
+    CONJURE_TRY(database.add_mount("assets", "assets"));
+    CONJURE_TRY(database.add_mount("engine", "", content, true));     // engine://, read through 'content'
+    CONJURE_TRY(database.open(".conjure/cache", "windows"));           // the cache stays in the database's own
+    CONJURE_TRY(database.scan());                                      // creates no .meta in 'content'
+    return {};
+}
+```
+
+The engine mounts its own content this way. The build installs it into `<bin>/engine` beside the executables, the
+application opens that folder as a read-only file system, and the asset database of an application with a project
+mounts it, read-only, as `engine://`. Its first asset is the engine font, `engine://fonts/inter/inter.font.json`
+(C++ guide: [Fonts and import](../../text/guides/fonts-and-import.md)). An application with no project leaves the
+mount out of its database, because nothing it has can name engine content; it still reads `engine://` through the
+virtual file system. A cooked game has no database: the engine assets its export cooked are in its pack.
+
+A read-only mount is never written:
+
+| On a read-only mount | Result |
+|---|---|
+| a source whose `.meta` is missing or does not parse | the record is `META_INVALID`, and an ERROR names the meta (`'<file>.meta' of the read-only mount '<name>'`); no meta is created |
+| a `.meta` that names no importer, or one that is not registered | the record is `NO_IMPORTER`, and an ERROR names the meta |
+| `add_file` of a source without its `.meta` | `META_INVALID` naming the meta, nothing written |
+| `create_asset`, `move_asset`, `delete_asset`, `write_meta` or `set_importer` of one of its assets, or `move_asset` of another mount's asset onto it | `PERMISSION_DENIED`, refused before anything is written |
+| an import that produces sub-assets its `.meta` does not list | an ERROR naming the source; those sub-assets get uuids for this run only, since the meta cannot keep them |
+
+Its uuids are claimed before any writable mount's. A copy of an engine file placed in the project together with its
+`.meta` is therefore the `DUPLICATE_UUID` record, and the engine's file keeps its uuid. `move_asset` between two
+mounts on different file systems is `INVALID_ARGUMENT`, since a rename cannot cross file systems.
+
+> [!IMPORTANT]
+> Every file installed into a read-only mount needs a committed `.meta` with a fixed uuid naming its importer, and
+> no file that no importer reads belongs there: the database can neither create the meta nor cook such a record.
 
 ## The `.meta` sidecar
 
@@ -302,9 +354,13 @@ payloads hold no component values.
 ### Registering
 
 `asset_type_registry` (`conjure/assets/asset_type_registry.h`) holds one `asset_type_desc` per type: `id`,
-`name`, `version` (bump to invalidate every cooked blob of the type), `flags` and the `loader`.
+`name`, `version` (bump to invalidate every cooked blob of the type), `flags`, the `loader` and an optional
+`exportInspector`, which the cooker calls for every member of the type it is about to pack (C++ guide:
+[Cooking, caches and packs](cooking-and-packs.md#export-inspectors)).
 `make_asset_type_desc<T>(loader, version = 1, flags = NONE)` fills it from the traits. `register_type(desc)` fails
-with `TYPE_DUPLICATE` for a taken id and `OUT_OF_RANGE` past `MAX_ASSET_TYPES` (256); `unregister_type(id)` is
+with `TYPE_DUPLICATE` for a taken id, `INVALID_ARGUMENT` for an `INVALID` id, a name whose hash is not the id, a
+loader that reports another type or an export inspector on an `EXCLUDE_FROM_PACK` type (it would never run), and
+`OUT_OF_RANGE` past `MAX_ASSET_TYPES` (256); `unregister_type(id)` is
 refused with `INVALID_STATE` while any slot of the type is loaded or in flight, and a first load whose type no
 source can tell yet counts for every type while its job runs. Registering and unregistering
 are main-thread only. `find(id)`, `find(name)`, `find_loader(id)`, `find_loader_and_version(id)` and `size()` are
@@ -316,6 +372,7 @@ main-thread only (C++ guide: [Referencing and loading](referencing-and-loading.m
 | `RELOAD_WITH_DEPENDENCIES` | hot reload reloads instances of this type when one of their dependencies changed (materials) |
 | `EXCLUDE_FROM_PACK` | never cooked into `content.cpak` (script sources) |
 | `PINNED_FALLBACK` | the fallback is created at registration instead of on first use |
+| `COOK_WHEN_REFERENCED` | an export cooks the type's assets only when the closure of its roots reaches them or the cook names them, never as an `engine://` root or under `includeAll` (fonts, UI documents and registries; C++ guide: [Cooking, caches and packs](cooking-and-packs.md#cooked-only-when-reached)) |
 
 `binary_asset` (`conjure/assets/binary_asset.h`) is the one built-in type: `struct binary_asset { std::vector<std::byte>
 bytes; }`, imported verbatim from `.bin`, `.dat`, `.bytes` and `.raw` by `binary_importer`, loaded by `binary_loader`
@@ -351,7 +408,9 @@ class editor_reload {
             mWatcher(files, jobs),                                   // DEFAULT_WATCH_INTERVAL, 500 ms
             mController(database, manager, mWatcher, jobs) {
             for (const asset_mount &mount : database.mounts()) {
-                mWatcher.add_root(mount.rootPath);
+                if (mount.fileSystem == &database.vfs()) {           // the watcher sees the database's files only
+                    mWatcher.add_root(mount.rootPath);
+                }
             }
         }
 
@@ -380,6 +439,11 @@ once. `last_report()` says what happened (`changesSeen`, `sourcesReimported`, `r
 > payload and fires `RELOAD_FAILED`. An asset that changes while its slot is still loading is reloaded by a later
 > `update()`, once it is `LOADED`.
 
+The controller sees only the mounts on the database's own file system, the one the watcher watches, as
+`find_by_file_path` does. A change to a file of a mount over another file system, such as the engine's content, is
+not picked up while the editor runs, and a change under a project folder never re-imports such a mount, even when
+the two root paths are the same.
+
 `file_watcher` is an interface (`add_root`, `snapshot`, `poll(outChanges)`), so a native watcher can replace the
 polling one later. `scan_now()` runs one pass synchronously for tests and tools. A pass that keeps failing (a
 watched root was deleted) logs one WARN, again only when the failure changes, and one INFO when passes succeed
@@ -394,6 +458,7 @@ again.
 | Signature (short) | Purpose |
 |---|---|
 | `asset_database(fs, importers, types, jobs = nullptr)` | the project's sources; see the table in [The database](#the-database) |
+| `struct asset_mount { name, rootPath, fileSystem, readOnly }`, `add_mount(name, rootPath, fileSystem, readOnly)` | a mount over another file system, optionally never written ([Mounts](#mounts)) |
 | `struct asset_meta`, `read_asset_meta`, `write_asset_meta`, `canonical_settings_hash` | the sidecar |
 | `class asset_importer`: `id`, `version`, `extensions`, `default_settings`, `import(import_context &)` | source to cooked payload |
 | `class import_context`: `source_bytes`, `settings`, `read_side_file`, `sub_asset_id`, `find_asset_by_path`, `add_warning` | what an importer may touch |

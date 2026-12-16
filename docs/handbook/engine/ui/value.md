@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/value.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
 <p>The values a UI document&#x27;s members hold and the record of how each change came about. A <code><a href="value/value-view.html">value_view</a></code> is a typed, non-owning view of one value: inline kinds are copied into it, a <code>STRING</code> views bytes someone else owns (the store&#x27;s arena, the caller&#x27;s buffer) for as long as they live.</p>
 

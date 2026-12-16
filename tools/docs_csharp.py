@@ -308,10 +308,19 @@ def sentence_start(before: str) -> bool:
     return not before or before[-1] in ".!?:"
 
 
+def acronym_type(name: str, context: Context) -> bool:
+    """True for a bare all-capitals word that names a type, such as UI: in prose it is the abbreviation far more often
+    ("the game UI") than the type, so prose links it only dotted (UI.Instances), quoted or backticked; a cref still
+    links it."""
+    return name.isupper() and "." not in name and "(" not in name and \
+        context.model.find_type(name, context.entry) is not None
+
+
 def prose(text: str, context: Context, before: str = "") -> str:
     """Escape prose and turn the code it names into code: quoted and backticked names, null, true and false, names
     with an underscore, and the types and members the model knows. A capitalised word that starts a sentence stays
-    prose ("Screen positions are..."), as does a name the model does not know."""
+    prose ("Screen positions are..."), as does a name the model does not know and a bare all-capitals type name
+    (acronym_type)."""
     output = []
     cursor = 0
     for match in PROSE_TOKEN.finditer(text):
@@ -327,7 +336,7 @@ def prose(text: str, context: Context, before: str = "") -> str:
             replacement = code(name)
         elif name[0].isupper():
             multi_hump = re.match(r"[A-Z][a-z0-9]+[A-Z]|I[A-Z][a-z]", name) or "." in name.rstrip("()")
-            if multi_hump or not sentence_start(before + text[:start]):
+            if (multi_hump or not sentence_start(before + text[:start])) and not acronym_type(name, context):
                 url = context.resolve(name)
                 if url:
                     replacement = code(name, url)

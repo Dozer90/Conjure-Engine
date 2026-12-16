@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::ui` |
 | Include File Path | `engine/include/conjure/ui/store.h` |
 | Source File Path | `engine/src/ui/store.cpp` |
-| C++ guides | N/A |
+| C++ guides | [UI](../guides/index.md), [Store and values](../guides/store-and-values.md) |
 
 ## Syntax
 

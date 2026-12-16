@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>The registered instances of the game's <code><a href="UI.html">UI</a></code>, reached as <code><a href="UI.html#property-instances">UI.Instances</a></code>. The editor generates one property per registration of the project's <code><a href="UI.html">UI</a></code> registry (<code><a href="UI.html#property-instances">UI.Instances.Hud</a></code>), each a call of <code><a href="UiInstances.html#function-get">Get</a></code> with the registration's name.</p>
+<p>The registered instances of the game's UI, reached as <code><a href="UI.html#property-instances">UI.Instances</a></code>. The editor generates one property per registration of the project's UI registry (<code><a href="UI.html#property-instances">UI.Instances.Hud</a></code>), each a call of <code><a href="UiInstances.html#function-get">Get</a></code> with the registration's name.</p>
 
 ## Syntax
 

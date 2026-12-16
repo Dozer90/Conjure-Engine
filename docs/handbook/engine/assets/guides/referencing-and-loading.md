@@ -266,7 +266,18 @@ payload published, so a complete batch stays complete (and `loaded_count()` coun
 `LOADED` handle or the error (the slot is then `FAILED`). It waits up to `blockingTimeout` for a job that already
 owns the slot (or one of its dependencies) and fails with `TIMEOUT` otherwise; the slot then stays in the normal
 pipeline, which finishes it on a later `update()`. Inside a frame it is allowed but logs one WARN per frame: it
-is a hitch, not a hazard.
+is a hitch, not a hazard. Outside a frame it logs nothing.
+
+The second argument, a `blocking_load_warning`, says in whose words that WARN is written:
+
+| `blocking_load_warning` | Inside a frame |
+|---|---|
+| `WARN_INSIDE_FRAME` (the default) | `load_blocking(<id>) inside frame <n> is a hitch; prefer load() or load_batch()`: for native game code |
+| `WARN_INSIDE_FRAME_SCRIPT` | `AssetRef.LoadBlocking() of <id> inside frame <n> is a hitch; prefer AssetRef.Load() and check IsLoaded on a later frame`: the bindings pass it for a C# script's `AssetRef<T>.LoadBlocking()`, since a script's author never sees the C++ API |
+| `EXPECTED` | no WARN: for a caller whose contract is to finish inside the call, such as the editor's prefab commands or the engine starting the game UI; the load still blocks the frame |
+
+The two WARN kinds share one flag per frame, so a frame logs one hitch WARN whoever the caller is, and an `EXPECTED`
+call does not use it up.
 
 ### Fallbacks, errors and queries
 
@@ -411,7 +422,7 @@ uuid that no source can type asks the sources again on each call, until one can.
 | `asset_type_id`, `make_asset_type_id("conjure.renderer.texture")` | 64-bit FNV-1a of the type name; stored in blobs and packs |
 | `asset_state`, `is_terminal(state)`, `to_string(state)` | `UNLOADED`, `QUEUED`, `LOADING`, `FINALISING`, `LOADED`, `RELOADING`, `FAILED` |
 | `asset_load_priority` | `LOW`, `NORMAL`, `HIGH`; FIFO within a level |
-| `asset_type_flags` | `RELOAD_WITH_DEPENDENCIES`, `EXCLUDE_FROM_PACK`, `PINNED_FALLBACK` (a flag enumeration) |
+| `asset_type_flags` | `RELOAD_WITH_DEPENDENCIES`, `EXCLUDE_FROM_PACK`, `PINNED_FALLBACK`, `COOK_WHEN_REFERENCED` (a flag enumeration) |
 | `RETIRE_FRAMES` (2), `MAX_ASSET_TYPES` (256), `DEFAULT_MAX_JOBS_IN_FLIGHT` (8), `DEFAULT_WATCH_INTERVAL` (500 ms) | constants |
 | `asset_type_traits<T>`, `CONJURE_DECLARE_ASSET_TYPE(type, "name")`, `declared_asset_type` | how a C++ type is tied to its asset type name; see [Database, importers and hot reload](database-and-import.md) |
 <!-- doc-content:body:end -->
@@ -428,7 +439,7 @@ uuid that no source can type asks the sources again on each call, until one can.
 | `void add_source(unique_ptr<asset_source>)` / `void swap_source(unique_ptr<asset_source>)` | plugin packs searched after the primary; replace the primary (loaded payloads stay) |
 | `asset_ref<T> bind<T>(id)` / `const asset_slot *bind_slot(id)` / `asset_handle make_handle(id)` | bind without loading |
 | `asset_handle load(id, priority = NORMAL)` / `asset_load_batch load_batch(span<const asset_id>, priority)` | queue loads |
-| `result<asset_handle> load_blocking(id)` | inline load, dependencies first |
+| `result<asset_handle> load_blocking(id, blocking_load_warning = WARN_INSIDE_FRAME)` | inline load, dependencies first; the warning says in whose words a load inside a frame is reported |
 | `void reload(id)` / `void retry_failed(id)` / `void pin(id, bool)` / `bool is_pinned(id)` | state changes |
 | `T *fallback<T>()` / `T *get_or_fallback(ref)` / `const error *last_error(id)` / `asset_state state_of(id)` | queries |
 | `void begin_frame(u64)` / `void update()` / `void end_frame()` / `u32 collect()` / `void flush()` / `void shutdown()` | frame and lifetime |

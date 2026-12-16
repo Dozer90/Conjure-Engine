@@ -41,8 +41,9 @@ measured savings.
 Every doctest `TEST_CASE` is one CTest entry named `<module>.<case>` (for example
 `core_math.transform - to_matrix equals translate * rotate * scale`), so `ctest -R` filters by
 module or by case name and `ctest -L <module>` by label. The default test presets (`base-test` in
-`CMakePresets.json`) exclude the labels `benchmark|golden|kit_visual|downloaded|slow|process`; the `*-nightly` test
-presets exclude only `benchmark|kit_visual`. Run an excluded label by name, as CI does after the preset:
+`CMakePresets.json`) exclude the labels `benchmark|golden|kit_visual|ui_visual|downloaded|slow|process`; the
+`*-nightly` test presets exclude only `benchmark|kit_visual|ui_visual`. Run an excluded label by name, as CI does after
+the preset:
 `ctest --test-dir build/<preset> -L "downloaded|process"`. An unmet precondition exits 77 and CTest reports the
 entry as *Not Run*.
 
@@ -153,21 +154,21 @@ asking for GitHub-hosted runners, run the same jobs on GitHub-hosted Windows Ser
 - no macOS leg until a macOS runner exists.
 
 Every build leg configures (a leg that requires scripting fails when the configure turned it off), builds, runs its
-test preset, then `ctest -L "downloaded|process" --no-tests=error`, then on Windows the widget kit goldens
-(`-L kit_visual`), and last `tools/ctest_check_skips.py` over every report of the leg: a skip fails the leg unless
-its label or name tag is allowed there. `style-and-headers` runs `check_style.py --tests-mirror-headers`, the
-Distribution path check tests, `check_exports.py`, the tool self-tests, the documentation checks (`check_docs.py`,
-the docs tools' tests, `regenerate_docs.py --check`, `mkdocs build --strict`), the header check
-(`conjure_header_check`) and `dotnet format --verify-no-changes` on `Conjure.Managed`, `Conjure.Bootstrap` and
-`Conjure.TestScripts`.
+test preset, then `ctest -L "downloaded|process" --no-tests=error`, then on Windows the widget kit and game UI
+goldens (`-L "kit_visual|ui_visual"`), and last `tools/ctest_check_skips.py` over every report of the leg: a skip
+fails the leg unless its label or name tag is allowed there. `style-and-headers` runs
+`check_style.py --tests-mirror-headers`, the Distribution path check tests, `check_exports.py`, the tool self-tests,
+the documentation checks (`check_docs.py`, the docs tools' tests, `regenerate_docs.py --check`,
+`mkdocs build --strict`), the header check (`conjure_header_check`) and `dotnet format --verify-no-changes` on
+`Conjure.Managed`, `Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui`.
 
 `.github/workflows/nightly.yml` runs daily and gates no pull request: `full-matrix-nightly` and
-`full-matrix-nightly-linux` (the four build legs with the `*-nightly` test presets, or `-LE "benchmark|kit_visual"`
-for a leg without one, so the `slow`, `process` and `downloaded` cases run), `linux-clang-tsan`,
-`distribution-export` and `distribution-export-linux` (the Distribution build with its unit suite, the symbol and
-path checks and the export round trip), `golden-d3d12-warp` and `golden-vulkan-lavapipe` (only the lavapipe job
-is `continue-on-error`, until its references are stable, 08_testing D11; each fails on a skipped case,
-`tools/ctest_check_skips.py` allowing no tag there), and `benchmarks-ci-class` and `benchmarks-linux`. See
+`full-matrix-nightly-linux` (the four build legs with the `*-nightly` test presets, or
+`-LE "benchmark|kit_visual|ui_visual"` for a leg without one, so the `slow`, `process` and `downloaded` cases run),
+`linux-clang-tsan`, `distribution-export` and `distribution-export-linux` (the Distribution build with its unit
+suite, the symbol and path checks and the export round trip), `golden-d3d12-warp` and `golden-vulkan-lavapipe`
+(only the lavapipe job is `continue-on-error`, until its references are stable, 08_testing D11; each fails on a
+skipped case, `tools/ctest_check_skips.py` allowing no tag there), and `benchmarks-ci-class` and `benchmarks-linux`. See
 `docs/handbook/development/continuous-integration.md`. Keep every leg green.
 
 ## Design references

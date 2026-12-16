@@ -22,7 +22,17 @@ public readonly struct AssetRef<T> : IAssetRef, IEquatable<AssetRef<T>>
 ```
 
 <!-- doc-content:notes:start -->
+[`LoadBlocking`](#function-loadblocking) stops the frame until the asset has loaded, so a call while a frame runs,
+from `OnUpdate` for example, can make the game stutter. The Console then shows a warning under the category
+`assets`, at most once a frame, with the asset's UUID and the frame's number:
 
+```text
+AssetRef.LoadBlocking() of <uuid> inside frame <n> is a hitch; prefer AssetRef.Load() and check IsLoaded on a later frame
+```
+
+Do what it says: call [`Load`](#function-load) early, such as in `OnStart`, and use the asset once
+[`IsLoaded`](#property-isloaded) is `true` on a later frame. Keep `LoadBlocking` for the moments when a pause does not
+matter, such as a loading screen.
 <!-- doc-content:notes:end -->
 
 ## Constructors

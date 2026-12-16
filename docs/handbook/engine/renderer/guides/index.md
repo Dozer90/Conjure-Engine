@@ -4,11 +4,11 @@
 <!-- doc-template:guide-index -->
 
 <!-- doc-content:purpose:start -->
-The renderer draws a frame: physically based 3D with image-based lighting, cascaded and local shadows, ambient
-occlusion and HDR post-processing, plus 2D sprites and debug lines, into the window or into off-screen targets. You
-feed it a `render_scene` (cameras, mesh instances, lights, sprites, settings) and it produces one command list
-per frame on the graphics device. The CPU-side asset types (meshes, textures, materials, models, environments)
-and their importers live here too. Everything on these pages is in `namespace conjure::renderer`.
+The renderer draws a frame: physically based 3D with image-based lighting, cascaded and local shadows, ambient occlusion
+and HDR post-processing, plus 2D sprites, debug lines and the game UI's draw lists, into the window or into off-screen
+targets. You feed it a `render_scene` (cameras, mesh instances, lights, sprites, UI lists, settings) and it produces one
+command list per frame on the graphics device. The CPU-side asset types (meshes, textures, materials, models,
+environments) and their importers live here too. Everything on these pages is in `namespace conjure::renderer`.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -114,6 +114,8 @@ core::result<void> draw_one_cube(rhi::device &device, rhi::shader_library &shade
 | Fallback | what a stale or unknown id draws: a unit cube, a white texture, a magenta unlit material, a grey environment. Magenta means broken: a material that failed to load, is not loaded or is not a material (`failed_material_id()`) draws it too. Counted in `render_stats::fallbacksUsed` |
 | Default material | what an empty material slot (the null `gpu_material_id`) draws, and a material still loading or waiting for its upload: a lit grey (linear 0.18, diffuse only). Not a fallback: no WARN and no count ([Material slots](rendering-a-frame.md#material-slots)) |
 | Pass | one step of the frame's render graph (`depth_prepass`, `forward_opaque`, `tonemap`,...); `render_stats::passNames` lists the ones that ran |
+| Game picture | the picture the player sees, which the game's own UI draws onto (`ui_draw_list::gamePicture`): the window's swapchain, a headless runtime's off-screen target, or the target a host such as the editor's Game panel shows |
+| UI-only view | the view the renderer adds for a game picture no camera renders into: a clear to opaque black, then the UI pass alone; counted in `render_stats::uiOnlyViews`, not in `viewsRendered` ([The game picture and the UI-only view](rendering-a-frame.md#the-game-picture-and-the-ui-only-view)) |
 | Reverse-Z | depth 1 at the near plane and 0 at the far plane, for precision; `camera.h` builds such projections |
 
 ## See also

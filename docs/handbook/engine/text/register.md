@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/register.h` |
-| C++ guides | N/A |
+| C++ guides | [Fonts and import](guides/fonts-and-import.md), [The FreeType rasteriser](guides/freetype-rasteriser.md), [Text](guides/index.md) |
 
 <p>What the text module registers with the asset system.</p>
 

@@ -79,6 +79,7 @@ rendered and the frame being extracted never share a buffer.
 | Draw sprites | push `sprite` values into `render_scene::sprites` (world or screen space) |
 | Draw debug lines | `render_scene::debugDraw.line(...)`, `box`, `sphere`, `frustum`, `axes`, `grid`; `debug_draw` for timed shapes |
 | Draw game UI over a view's picture | `render_scene::add_ui_list()` into an `RGBA8_UNORM` target or the swapchain; `upload_glyph_page` for text ([The game UI's draw path](#the-game-uis-draw-path)) |
+| Show the game's UI when no camera draws the picture (a title or menu scene) | set `ui_draw_list::gamePicture`: the renderer gives the target a UI-only view ([The game picture and the UI-only view](#the-game-picture-and-the-ui-only-view)) |
 | Project and unproject | `clip_from_view(camera, aspect)`, `frustum_from_clip(clipFromWorld)`, `ray_from_viewport(...)` |
 | Register the renderer's components for the ECS | `register_components(typeRegistry)` |
 <!-- doc-content:at_a_glance:end -->
@@ -388,7 +389,9 @@ id and the `colour_texture()` id, so a sprite or an ImGui handle that shows the 
 resize; `destroy_render_target(id)` frees it. `read_back(id)` waits for the GPU and returns a `core::image`
 (RGBA8); on the null device the image is zero-filled and the right size. It fails with `NOT_FOUND` for an unknown
 target, `rhi_error::DEVICE_LOST` on a lost device and `RESOURCE_CREATION_FAILED` when the staging texture cannot be
-created or mapped, never with a blank image. `is_render_target_colour_format(format)` tells you which
+created or mapped, never with a blank image. A target that only the game UI drew into, through a UI-only view, reads
+back as the UI on opaque black ([The game picture and the UI-only view](#the-game-picture-and-the-ui-only-view)).
+`is_render_target_colour_format(format)` tells you which
 `rhi::texture_format`s a target accepts: `RGBA8_UNORM`, `RGBA8_SRGB` (the default), `BGRA8_SRGB`, `RGBA16_FLOAT` and
 `R11G11B10_FLOAT`.
 
@@ -467,12 +470,20 @@ void add_panel(renderer::render_scene &scene, renderer::render_target_id target)
 | `vertices` | `ui_vertex` (24 bytes): `position` in pixels of the target, `uv` as a fraction of the command's texture, `colour` as straight-alpha RGBA8, display-referred as authored with red in the low byte, and `params`, which is reserved |
 | `indices` | `u32` indices into the list's own `vertices` |
 | `commands` | `ui_draw_command`: a `clip` rectangle in target pixels, a `texture`, `firstIndex` and `indexCount` (whole triangles; a remainder of one or two indices is ignored), the SDF `edgeGain` and a `material` |
+| `gamePicture` | `true` for the game's own UI on the picture the player sees (the engine's game UI extraction sets it); such a list's target gets a UI-only view when no camera view renders into it. `clear()` sets it back to `false` |
 
 | `ui_material` | What the command covers is coloured with |
 |---|---|
 | `SOLID` | the vertex colour; no texture is read |
 | `IMAGE` | the vertex colour times the command's texture, which samples white while it is not ready or the id is invalid |
 | `SDF_TEXT` | the vertex colour, its alpha times the coverage of a signed distance field page; `edgeGain` is the coverage slope per byte of distance, `spreadPx * pxPerBakePx / (128 * softness)`. The command draws nothing until its page is ready |
+| `COVERAGE_TEXT` | the vertex colour, its alpha times a one-channel coverage page: each texel holds how much of that pixel the glyph covers, 0 outside to 255 inside, as the rasteriser wrote it (`DYNAMIC` text from the glyph pool). The sample itself is the coverage, applied in display space; `edgeGain` is not read. The command draws nothing until its page is ready |
+
+The two text materials sample their page bilinearly with clamped edges, whatever the page's texture entry says, so
+the coverage between texels is the one the CPU rasteriser of the UI's golden images computes. An `IMAGE` command
+samples its texture with the texture's own filter and wrap. A text command whose page is not ready (no id, its
+upload pending or failed, or released) is skipped, because the white the texture resolves to would read as the
+inside of every glyph.
 
 The scene keeps its lists from frame to frame. `render_scene::clear()`, which `begin_extract()` runs, empties each
 list in place and sets `uiListCount` back to 0, so a steady frame's lists do not allocate. `ui_lists()` returns this
@@ -495,6 +506,32 @@ is `ui_command_scissor(command.clip, bounds)`, where `bounds` is the list's view
   draws nothing. An infinite edge only clamps to the bounds.
 - The ImGui backend and the CPU rasteriser of the UI's golden images use the same rule.
 
+### The game picture and the UI-only view
+
+A title or menu scene may have no camera, yet its UI must reach the screen. A list with `gamePicture` set is the
+game's own UI on the game picture: the swapchain of a windowed game, a headless runtime's off-screen target, or the
+target a host such as the editor's Game panel shows. When no camera view of the frame renders into such a list's
+target, the renderer gives that target one **UI-only view** in a free view slot:
+
+1. The target is cleared to opaque black. The clear is the back-buffer clear's: a transfer clear, or the clear
+   pipeline's fullscreen draw on a back buffer that cannot be a transfer destination.
+2. `ui_pass` runs alone, with no 3D pass, tonemap or blit, and draws every list that names the target, in order.
+
+| Case | Result |
+|---|---|
+| a camera view renders into the target | no UI-only view; the list draws after that view's blit, as any list does |
+| a game-picture list with no command | it still takes the view, so the picture is cleared, and `ui_pass` does not run |
+| no game-picture list names the target | no view and no clear: the target keeps what it held |
+| two game pictures no camera renders into | one UI-only view each |
+| the game picture is not display-referred | it still takes the view and is cleared; its list is refused with the format WARN |
+| every view slot is taken, the target is unknown, or it is the swapchain of a renderer without one | no view: the list is refused as one no view renders into |
+
+A UI-only view counts in `render_stats::uiOnlyViews` and in the target's `frames_rendered()`, not in
+`viewsRendered` or `views`, which count camera views only. So `read_back` returns the UI on opaque black after a
+UI-only frame. The engine's game UI extraction sends one empty game-picture list when its UI stops painting, which
+clears the picture a last time, and no list after that (C++ guide:
+[The frame, layers and time](../../engine/guides/frame-layers-and-time.md#the-game-ui-each-frame)).
+
 ### Display-referred targets and refusals
 
 > [!IMPORTANT]
@@ -511,7 +548,7 @@ target's format. The frame's other lists still draw.
 | Refused | When | Counted in |
 |---|---|---|
 | a list | its target is not display-referred | `uiListsRefused` |
-| a list | no view of the frame renders into its target, including the swapchain of a renderer created without one | `uiListsRefused` |
+| a list | no view of the frame renders into its target, including the swapchain of a renderer created without one; for a `gamePicture` list, also no UI-only view could be given (a full slot table, an unknown target, a headless renderer's swapchain) | `uiListsRefused` |
 | a list | it would give one view 2^32 UI vertices or indices or more | `uiListsRefused` |
 | every list of a view | the device refused the view's UI pipeline or `ui_pass`'s buffers | `uiListsRefused` |
 | a command | its index range runs past the list, one of its indices is past the list's vertices, its material is unknown, or it is `SDF_TEXT` with an `edgeGain` that is negative, not finite or `UI_MAX_EDGE_GAIN` (2^20) or more; the rest of the list still draws | `uiCommandsRefused` |
@@ -526,7 +563,7 @@ counters.
 
 `upload_glyph_page(assetId, width, height, pixels)` puts a page of the UI's glyphs on the GPU: `width` x `height`
 bytes, rows top to bottom, as an `R8_UNORM` texture with one mip, sampled bilinearly with clamped edges. It returns a
-`gpu_texture_id` at once, which an `SDF_TEXT` command names as its `texture`.
+`gpu_texture_id` at once, which an `SDF_TEXT` or `COVERAGE_TEXT` command names as its `texture`.
 
 - Like `upload_texture`, the page goes up whole at the start of a later frame, and text that names it draws nothing
   until then.
@@ -593,7 +630,8 @@ core::result<void> render_to_window(
 `render_stats` is filled on every device: `viewsRendered`, `passesExecuted` and `passNames` (in order),
 `drawCalls`, `instancesDrawn`, `instancesCulled`, `trianglesDrawn`, `lightsRendered`, `shadowCascadesRendered`,
 `shadowTilesAllocated`, `spritesDrawn`, `uploadsCompleted`, `fallbacksUsed`, `transientTexturesLive`,
-`backBufferCleared`, `msaaSampleCount`, `swapchainOutOfDate`, `uiListsDrawn` and more.
+`backBufferCleared`, `msaaSampleCount`, `swapchainOutOfDate`, `uiListsDrawn`, `uiOnlyViews` (the UI-only views
+of game pictures no camera rendered into; `viewsRendered` counts camera views only) and more.
 What a frame clamped is counted every frame, whether or not a WARN was logged for it: `viewsSkipped`,
 `lightsDropped` (summed over the views drawn), `spritesDropped` (once per frame, both sprite spaces),
 `shadowTilesDropped`, `uiListsRefused` and `uiCommandsRefused`. A frame whose back buffer could not be acquired
@@ -668,7 +706,7 @@ because the hardware encodes everything on write.
 | `void set_back_buffer_clear(std::optional<math::vec4>)`, `std::optional<math::vec4> back_buffer_clear() const` | clear the back buffer every frame to a display-referred colour, before every view and the ImGui pass; `std::nullopt` (the default) clears nothing |
 | `void imgui_renderer::attach_to_current_context()`, `rhi::texture_format imgui_renderer::target_format() const` | declare the ImGui backend in the current context; the format it draws into |
 | `result<core::image> read_back(render_target_id)` | pixels of a target |
-| `ui_draw_list &render_scene::add_ui_list()`, `span<const ui_draw_list> render_scene::ui_lists() const`, `void ui_draw_list::clear()` | the game UI's draw lists of a frame; kept from frame to frame and cleared in place |
+| `ui_draw_list &render_scene::add_ui_list()`, `span<const ui_draw_list> render_scene::ui_lists() const`, `void ui_draw_list::clear()` | the game UI's draw lists of a frame; kept from frame to frame and cleared in place; `ui_draw_list::gamePicture` asks for a UI-only view when no camera renders into the target |
 | `gpu_texture_id upload_glyph_page(const asset_id &, u32 width, u32 height, span<const std::byte> pixels)` | an `R8_UNORM` page of the game UI's glyphs; same size rewritten in place; any thread |
 | `math::urect ui_command_scissor(const math::rect &clip, const math::urect &bounds)`, `bool ui_target_is_display_referred(rhi::texture_format)` | `ui_draw_list.h`: a UI command's scissor, and whether UI may draw into a target format |
 | `const render_stats &stats() const`, `u64 frame_count() const`, `u32 pending_upload_count() const` | statistics |

@@ -174,7 +174,8 @@ Uninstalling never touches your projects, which live in their own folders.
 ## Exporting your game
 
 The downloaded editor carries the player that runs your exported game: its `player` folder. **File > Export...**
-copies it into the game for you, so an export needs nothing but the output folder.
+copies it into the game for you, so an export needs nothing but the output folder. [Exporting](exporting.md) covers
+what an export holds and the messages it can stop with.
 
 If the export fails with a message that says *the editor's player folder* has no file that it names, part of your
 Conjure install is missing. It may have been deleted, or a security program may have removed it. Reinstall Conjure

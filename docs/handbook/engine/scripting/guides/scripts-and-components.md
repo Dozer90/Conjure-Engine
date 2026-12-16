@@ -58,7 +58,9 @@ core::result<void> give_player_script(scripting::script_runtime &runtime, ecs::e
 | Start and stop play | `runtime.set_mode(script_mode::PLAY)` / `set_mode(script_mode::EDIT)` |
 | Run the phases by hand (tools, tests) | `runtime.run_phase(script_phase::UPDATE, deltaTime)`; `flush_pending()` |
 | Hand contacts to scripts | `runtime.set_collision_source(fn)` or `dispatch_collision_events(events)` |
-| Add the six script systems to the scheduler | `register_script_systems(scheduler, runtime, reloadController)` |
+| Hand the game UI's events to scripts | `runtime.set_ui_event_source(&source)` (a `ui_event_source`), or `dispatch_ui_events()` |
+| Give scripts the time scale the next frame runs at | `runtime.set_time_scale_source(fn)` |
+| Add the seven script systems to the scheduler | `register_script_systems(scheduler, runtime, reloadController)` |
 | Look up a class or a field | `runtime.classes().find(hash)`, `script_class_info::find_field(name)` |
 | Convert fields between JSON and the blob | `json_to_blob(...)`, `blob_to_json(...)`, `field_blob_writer`, `field_blob_reader` |
 <!-- doc-content:at_a_glance:end -->
@@ -109,10 +111,55 @@ empty. `dispatch_collision_events(events)` builds one record per participating s
 callback and sends them in one call; the engine wires `set_collision_source` to the physics world's
 `contact_events()` and the collision system consumes the previous fixed step's contacts.
 
-`register_script_systems(scheduler, runtime, reload)` adds `scripting.frame_begin` (FRAME_BEGIN: reload tick,
-flush), `scripting.collision_dispatch` and `scripting.fixed_update` (FIXED_UPDATE), `scripting.update` (UPDATE),
-`scripting.late_update` (LATE_UPDATE) and `scripting.frame_end` (FRAME_END: flush); all are `EXCLUSIVE`, so
-scripts may change the world directly.
+`register_script_systems(scheduler, runtime, reload)` adds seven systems, all `EXCLUSIVE`, so scripts may change the
+world directly:
+
+| System (`script_system.h`) | Phase | Runs |
+|---|---|---|
+| `scripting.frame_begin` | `FRAME_BEGIN` | the reload controller's tick, then a flush |
+| `scripting.collision_dispatch`, then `scripting.fixed_update` | `FIXED_UPDATE` | the previous step's contacts, then `OnFixedUpdate` |
+| `scripting.ui_dispatch`, then `scripting.update` | `UPDATE` | the game UI's events, then `OnUpdate` |
+| `scripting.late_update` | `LATE_UPDATE` | `OnLateUpdate` |
+| `scripting.frame_end` | `FRAME_END` | a flush |
+
+None of them runs while the engine is `PAUSED`, so the game UI's events stay queued in their source until play
+resumes. The runtime and the controller must outlive the scheduler; a second call on one scheduler returns
+`NAME_CONFLICT` and adds nothing.
+
+### Game UI events
+
+`scripting.ui_dispatch` calls `dispatch_ui_events()`, which takes one `ui_event_batch {records, payload}` from the
+installed `ui_event_source` and hands it to the managed side in one `dispatch_ui_events` call. The engine installs the
+game UI's event queue with `set_ui_event_source(&source)` (non-owning; `nullptr` uninstalls it), so this module needs
+no UI code. The order a script sees in a frame:
+
+1. The source's `take_ui_events()` answers the deliveries queued since the last call, in delivery order, one record
+   per occurrence and live subscription: `PENDING`, or `RELEASED` for a subscription whose instance has gone.
+2. An entity that a native system enabled or disabled since the last phase gets its `OnEnable` or `OnDisable`
+   before any handler runs.
+3. The managed call runs inside the `UPDATE` phase, so a handler may open a query scope: every `PENDING` record's
+   handler runs in record order, and the managed side writes each record's status
+   ([the statuses](hosting-and-hot-reload.md#game-ui-events)). A negative result is logged as a WARN.
+4. Any query scope a handler left open is force-closed and the deferred structural requests are flushed.
+5. The source's `ui_events_dispatched(records, result)` gets the records with their statuses, and the number of
+   handlers that returned.
+6. `scripting.update` runs `OnUpdate`, so a handler's writes are in place before the frame's updates read them;
+   its flush then processes the creations and destructions the handlers queued.
+
+No source, or an empty batch, makes no managed call and no `ui_events_dispatched` call. A runtime that is not ready
+makes no managed call either: it reports `NOT_INITIALISED` as a negative `result`, and every status stays as the
+source wrote it. The call allocates nothing. Nothing may install or uninstall a source from inside that source's own
+dispatch.
+
+### The pending time scale
+
+`set_time_scale_source(fn)` installs the function that answers the scale the next frame runs at; the engine binds
+`engine::application::pending_time_scale()`. The runtime copies its answer into the frame block's
+`pending_time_scale`, which C#'s `Time.TimeScale` reads, at the start of `flush_pending`, `run_phase`,
+`dispatch_collision_events` and `dispatch_ui_events`. An `OnCreate` that the editor's Play runs therefore reads the
+scale its session starts at, even when a Stop and a Play share one frame. The `OnDisable` and `OnDestroy` that
+`destroy_all` and a reload run read the field as last written, and an empty function (the default) leaves it
+alone. The field itself is described in [the frame block](hosting-and-hot-reload.md#the-frame-block).
 
 > [!WARNING]
 > Scripts run on the main thread inside those systems, and every managed call may call back in: `OnCreate` may
@@ -215,6 +262,8 @@ buffer the bindings route structural requests into while the world is locked. A 
 | `result<void> load_game_assembly(const path &)`, `reload_game_assembly(const path &)` | assemblies |
 | `void set_mode(script_mode)`, `script_mode mode() const` | play and edit |
 | `void run_phase(script_phase, f32 deltaTime)`, `void flush_pending()`, `void dispatch_collision_events(span<const collision_event>)`, `void destroy_all(bool callOnDestroy)`, `void destroy_entities(span<const entity>, bool callOnDestroy)` | the frame |
+| `void set_ui_event_source(ui_event_source *)`, `void dispatch_ui_events()`; `ui_event_source::take_ui_events()`, `ui_events_dispatched(span<const conjure_ui_event_record>, i32 result)`; `ui_event_batch {records, payload}` | game UI events |
+| `void set_time_scale_source(function<f32()>)` | the pending time scale |
 | `script_entry_id add_script(entity, u64 classHash, const json::value &fields, span<const string> entityFields = {})`, `void remove_script(entity, script_entry_id)` | scripts |
 | `void set_entity_name(entity, string_view)`, `string_view entity_name(entity) const`, `entity find_entity_by_name(string_view) const`, `void set_entity_name_source(entity_name_source *)` | names |
 | `result<void> set_field(script_entry_id, u64 fieldHash, const json::value &)`, `result<json::document> collect_entry_fields(script_entry_id)` | fields |

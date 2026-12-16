@@ -2,7 +2,7 @@ namespace Conjure;
 
 /// <summary>
 /// A UI document's contract as Game code sees it: the facade the editor generates for each document (a readonly
-/// struct over one UiInstance), so the generic UI calls take any facade without boxing.
+/// struct over one UiInstance), so the generic <see cref="UI"/> calls take any facade without boxing.
 /// </summary>
 public interface IUiContract<T>
     where T : struct, IUiContract<T>

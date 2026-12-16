@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A handler of a <code><a href="UI.html">UI</a></code> event: <code>args</code> is valid only while the handler runs.</p>
+<p>A handler of a UI event: <code>args</code> is valid only while the handler runs.</p>
 
 ## Syntax
 

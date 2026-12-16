@@ -210,6 +210,20 @@ class RenderTests(Fixture):
         self.assertEqual(docs_csharp.prose("Mark it [Tooltip].", context),
                          'Mark it [<code><a href="TooltipAttribute.html">Tooltip</a></code>].')
 
+    def test_prose_leaves_an_acronym_type_as_a_word(self):
+        data = json.loads(json.dumps(MODEL))
+        data["types"].append({"id": "T:Conjure.UI", "namespace": "Conjure", "name": "UI", "kind": "class",
+                              "declaration": ["public static class UI"], "doc": {"summary": "The game's UI."},
+                              "members": []})
+        self.write_model(data)
+        model = docs_csharp.load(self.root)
+        context = docs_csharp.Context(model, self.page("Conjure/Mode.md"), model.types["T:Conjure.Mode"])
+        # "UI" in a sentence is the abbreviation, not the type; quoted or backticked, it is the type.
+        self.assertEqual(docs_csharp.prose("A screen of the game UI.", context), "A screen of the game UI.")
+        self.assertIn('<code><a href="UI.html">UI</a></code>', docs_csharp.prose("Read `UI` first.", context))
+        # Other capitalised type names still link mid-sentence.
+        self.assertIn('<a href="Camera.html">Camera</a>', docs_csharp.prose("The game UI and Camera.", context))
+
     def test_a_malformed_comment_names_itself(self):
         model = docs_csharp.load(self.root)
         context = docs_csharp.Context(model, self.page("index.md"))

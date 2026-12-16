@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::text` |
 | Include File Path | `engine/include/conjure/text/font_document.h` |
 | Source File Path | `engine/src/text/font_document.cpp` |
-| C++ guides | N/A |
+| C++ guides | [Fonts and import](../guides/fonts-and-import.md), [Text](../guides/index.md) |
 
 ## Syntax
 

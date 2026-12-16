@@ -11,6 +11,7 @@ Dependency maintenance, version pins, licences, and the notices distributed with
 ## Dependency Guides
 
 - [JPEG XL](jpeg-xl.md)
+- [FreeType](freetype.md): the glyph rasteriser of DYNAMIC text, in the optional runtime component `conjure_freetype`
 - [The editor fonts](../../development/building-and-configuration.md#the-editor-fonts): how the Inter, Fira Code
   and JetBrains Mono archives are pinned and installed into `bin/fonts`
 
@@ -44,6 +45,28 @@ declaration scan reaches that file, and its own probes check its four notices ([
 shipped as a file next to them. `EDITOR` software reaches only a tree that builds the editor: it is part of that
 tree's runtime notices and of no Distribution build. `BUILD` software is a build or test tool that reaches no binary
 that ships.
+
+### Optional runtime components
+
+Some `RUNTIME` software ships only in an optional runtime component, a library such as `conjure_freetype` that an
+export copies only into a game that needs it. Its notice adds `COMPONENT <component>` (lower-case letters, digits and
+`_`), which the configure accepts with `SCOPE RUNTIME` only, and names the library `conjure_<component>`. Such an entry
+is left out of `THIRD_PARTY_NOTICES.txt` and written instead to that component's **notice fragment**,
+`notices/THIRD_PARTY_NOTICES.<component>.txt` in the build tree:
+
+- a heading framed by rules, `Optional component: conjure_<component> (<library file>)`, then a sentence saying the
+  export placed the library in the folder because the game needs it;
+- the component's entries, in the runtime notices' format and numbered from 1.
+
+The manifest marks the entry with its `"component"`, a configure removes the fragment of a component no notice names
+any more, and the header of `THIRD_PARTY_NOTICES.txt` says that entries under an "Optional component" heading may
+follow. `conjure_ship_third_party_notices(<target>)` copies the runtime notices and every fragment beside the target,
+and the editor and player packages carry each component with its fragment. An export copies a component and its
+fragment only when the cooked game needs it, and appends the fragment to the game's `THIRD_PARTY_NOTICES.txt` after a
+blank line; a component or fragment missing from the runtime's folder fails the export, naming both. The CTest probes
+`notices.configure_component_tree`, `notices.component_with_editor_scope_fails_configure`,
+`notices.component_with_build_scope_fails_configure` and `notices.ship_component_fragment_follows_its_registration`
+(label `build`) hold these rules. [FreeType](freetype.md#where-it-ships) is the one component today.
 
 After changing a pin or a notice, regenerate the tracked document and commit it with the change:
 

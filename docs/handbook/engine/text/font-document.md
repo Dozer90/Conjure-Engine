@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/font_document.h` |
-| C++ guides | N/A |
+| C++ guides | [Fonts and import](guides/fonts-and-import.md), [Text](guides/index.md) |
 
 <p>A font document as parsed: the members it holds, in its current format version.</p>
 

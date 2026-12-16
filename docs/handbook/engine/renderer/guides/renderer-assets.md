@@ -118,6 +118,10 @@ before decoding any of it. Only JPEG XL is colour-managed (converted to sRGB for
 linear one); [JPEG XL images](jpeg-xl.md) lists what its decoder does. `parse_blob` accepts only a mip chain the base
 size allows and an RGBA8 format that matches the colour space (`RGBA8_SRGB` for sRGB, `RGBA8_UNORM` for linear).
 
+A game UI `IMAGE` command samples its texture with the texture's `sampler_filter` and `texture_wrap`. The UI's text
+does not: the `SDF_TEXT` and `COVERAGE_TEXT` materials sample their glyph page bilinearly with clamped edges whatever
+the page's entry says ([The game UI's draw path](rendering-a-frame.md#the-game-uis-draw-path)).
+
 ### Materials
 
 `material_desc` is the glTF metallic-roughness model: `baseColourFactor`, `emissiveFactor` and `emissiveStrength`,

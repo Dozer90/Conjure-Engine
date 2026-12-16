@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/layout_axis.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Layout and paint](guides/layout-and-paint.md) |
 
 <p>One axis of an anchored element&#x27;s placement: layout solves each axis on its own, so the arithmetic is a pure function of the axis&#x27;s rule, the parent&#x27;s content span, the pivot, the context&#x27;s scale and the element&#x27;s measured content. Lengths in a rule are reference units; spans are surface pixels.</p>
 

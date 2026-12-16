@@ -1,0 +1,183 @@
+[Create with Conjure](index.md)
+
+# Project settings
+<!-- doc-template:chapter -->
+
+<!-- doc-content:purpose:start -->
+Your project's settings live in its `project.json` file. The **Project settings** panel shows every one of them and
+lets you change most of them without opening the file. It sits behind the Inspector in the right column; choose
+**Window > Project settings** if you closed it.
+
+<!-- screenshot: project-settings/ui-section: the Project settings panel scrolled to its UI section, open, showing the Registry, Default font and Text rows; a new project in which an AI agent made the first UI document with ui.create, so Registry and Default font are set, editing; Midnight theme, 100 % scale -->
+<!-- doc-content:purpose:end -->
+
+<!-- doc-content:body:start -->
+## How the panel works
+
+The panel is a list of sections. The first, **Project**, is the project itself. Then come one section for each group of
+settings in `project.json`, in the file's order, and one for your scene's layer names. Click a section's header to open
+or close it.
+
+- **A change is saved at once.** A text or number field saves when you finish the edit; a check box or a choice
+  saves when you click it. The note at the top of the panel says so: "Saved to
+  project.json at once; most settings apply when the project opens next."
+- **Undo** takes a change back, as it does any other change.
+- **Hover over a row** to see where it lives in `project.json`, such as `window.width in project.json`.
+- **A value the project cannot use** is not saved. The row keeps its old value and shows why underneath, in the
+  error colour.
+- **Read-only rows** show their value as faint text, not as a field. Lists and settings with settings inside them,
+  apart from **Gravity**, are read only, and so are a few rows of the Project section. A value too long for its row
+  shows whole when you hover over it.
+
+To change a read-only setting, edit `project.json` in a text editor while the project is closed. The editor does not
+read the file again while the project is open, and it writes the whole file each time you change a setting or save the
+project, so an edit made in the meantime can be lost. Or, with the
+project open, send `project.set_settings` from the **AI session** panel ([The editor tour](editor-tour.md#ai-session)),
+which merges the members you give into the file and checks them as the panel does:
+
+```text
+project.set_settings {"settings": {"ui": {"text": {"dynamic_pool_pages": 32}}}}
+```
+
+## Project
+
+| Row | What it is | Editable |
+|---|---|---|
+| **Folder** | the project's folder on disk | no |
+| **Schema version** | the version of the `project.json` layout | no |
+| **Name** | the project's name | yes |
+| **Version** | your game's version, `0.1.0` in a new project | yes |
+| **Engine version** | the version of Conjure the file was saved with | no |
+| **Assets root** | the folder of your assets, `assets` | no |
+| **Cooked root** | the folder of an exported game's pack, `cooked` | no |
+| **Startup scene** | the scene that opens with the project and starts your exported game, as a path under the assets folder, such as `scenes/main.scene.json` | yes |
+| **Cooked** | **Yes** only in an exported game | no |
+
+## Modules
+
+| Row | What it is | Editable |
+|---|---|---|
+| **Search paths** | the folders searched for modules, `modules` at first | no |
+| **Engine plugins** | also loads the plugins that come with Conjure | yes |
+| **Required** | the modules that must load, by name | no |
+
+## Window
+
+The window of your game when it runs on its own, after [Exporting](exporting.md). The editor's own window does not
+change.
+
+| Row | What it is | At first |
+|---|---|---|
+| **Title** | the window's title | `Conjure` |
+| **Width**, **Height** | the window's size in pixels | 1600 by 900 |
+| **Fullscreen** | fills the screen | off |
+| **Resizable** | the player can resize the window | on |
+| **Vsync** | waits for the screen between frames | on |
+
+## Time
+
+| Row | What it is | At first |
+|---|---|---|
+| **Fixed Hz** | fixed steps a second, for physics and `OnFixedUpdate` | 60 |
+| **Max frame delta seconds** | the longest a frame may count as, so one slow frame does not jump the game far ahead | 0.1 |
+| **Max fixed steps per frame** | the most fixed steps one frame runs | 8 |
+| **Time scale** | how fast the game's time runs; scripts can change it with `Time.TimeScale` | 1 |
+| **Forced frame delta seconds** | above 0, every frame counts as exactly this long, whatever the clock says | 0 |
+| **Interpolate physics** | draws bodies that physics moves smoothly between fixed steps | on |
+
+## Physics
+
+| Row | What it is | At first |
+|---|---|---|
+| **Enabled** | runs physics | on |
+| **Gravity** | the pull on every body, in metres a second squared | 0, -9.81, 0 |
+| **Max bodies** | the most bodies physics holds | 65536 |
+
+Any other physics setting your `project.json` holds has a row here too.
+
+## Rendering
+
+| Row | What it is | At first |
+|---|---|---|
+| **Enabled** | draws the game | on |
+| **Backend** | the graphics backend: **Auto**, **D3D12**, **Vulkan** or **Null device** (draws nothing) | **Auto** |
+| **GPU validation** | how much the graphics device checks itself: `off`, `debug_layer` or `gpu_based`; an exported game always has it `off` | `off` |
+
+Under them, the **Defaults** group holds four groups, **Post process**, **Shadows**, **Ambient occlusion** and
+**Anti-aliasing**, with a row for every setting of each. They are the scene's rendering settings where a camera sets
+none of its own. A row shows the value in effect, and its tooltip gives the engine's default while your file does not
+set the value. Unlike the rest of the panel, these apply at once: the Scene view and the Game panel change as you
+edit.
+
+- Right-click the value of a row your file sets and choose **Use engine default** to take it out of the file.
+- **MSAA sample count** is a choice of **Off**, **2x**, **4x** and **8x**. Counts your computer cannot draw are greyed,
+  and the row's tooltip says that you can still set them in `project.json` for computers that can.
+- **FXAA subpixel** shows only while the post filter is FXAA, or while your file sets it.
+- A value in your file that the renderer cannot use is shown under its row, or under its group, until you fix it.
+
+## Audio
+
+| Row | What it is | At first |
+|---|---|---|
+| **Enabled** | plays sound | on |
+| **Backend** | **Auto**, **miniaudio** or **Null device** (plays nothing) | **Auto** |
+| **Sample rate** | samples a second | 48000 Hz |
+| **Device** | the sound device by name; empty for the system's default | empty |
+| **Master gain** | the volume of everything | 1 |
+| **Doppler factor** | how strongly moving sounds change pitch; 0 for none | 0 |
+| **Speed of sound** | used for that pitch change | 343 m/s |
+| **Groups** | the mixing groups, each with its name, parent and gain; read only | none |
+
+## Assets
+
+| Row | What it is | At first |
+|---|---|---|
+| **Hot reload** | imports a file again when it changes on disk, while the project is open | on |
+
+## Scripting
+
+| Row | What it is | At first |
+|---|---|---|
+| **Enabled** | runs your C# scripts | on |
+| **Required** | with it on, a game that finds no .NET runtime does not start; with it off, it starts without its scripts | on |
+| **Assembly** | the built game assembly the game loads, relative to the project folder; an export points it at its own copy | |
+| **Hot reload** | loads your scripts again when the built assembly changes, while you work; an exported game ignores it | on |
+| **Export mode** | **Framework-dependent**: the exported game uses the .NET runtime installed on the player's computer. **Self-contained**: it would carry its own, which the installed editor cannot export ([Exporting](exporting.md#when-an-export-fails)) | **Framework-dependent** |
+| **Debug symbols** | ships your scripts' `.pdb` files with an export | off |
+
+## UI
+
+The settings of your game's UI.
+
+| Row | Key in `project.json` | What it is | Editable |
+|---|---|---|---|
+| **Registry** | `ui.registry` | the UI registry your game's UI starts from, such as `assets://ui/project.uiregistry.json`; empty for a game without UI ([UI registry](ui-registry.md)) | yes |
+| **Default font** | `ui.default_font` | the font document a label without a font of its own uses, such as `engine://fonts/inter/inter.font.json`; empty for none ([Fonts](fonts.md#text-with-no-font)) | yes |
+| **Text** | `ui.text` | the text renderer's two budgets, `dynamic_pool_pages` and `rasterise_per_frame`, shown as one line of text ([Fonts](fonts.md#text-settings)) | no |
+
+**Registry** must name a file ending in `.uiregistry.json` and **Default font** one ending in `.font.json`, as an asset
+path such as `assets://...` or `engine://...`. The panel refuses any other value. It does not check that the file
+exists: a document you deleted does not stop the project from opening. Play reports a registry that names no asset,
+and an export refuses both settings when they name none ([Exporting](exporting.md#what-goes-into-the-pack)).
+
+The registry and the default font take effect the next time you press Play. The two text budgets take effect the next
+time the project opens:
+
+| Key | Default | Allowed |
+|---|---|---|
+| `ui.text.dynamic_pool_pages` | 16 | 1 to 16383 |
+| `ui.text.rasterise_per_frame` | 256 | 1 or more |
+
+When an AI agent makes your project's first UI document, it fills in **Registry** and, if it was empty, **Default
+font** ([Authoring UI with an agent](authoring-ui-with-an-agent.md)).
+
+## Layers
+
+Your scene's layer names, one numbered row each, read only. The Inspector's **Layer** row offers them by name. A
+project without layer names shows **None**.
+
+## Extensions
+
+The sections that modules keep in `project.json` for themselves, shown read only. A project without any shows
+**None**.
+<!-- doc-content:body:end -->

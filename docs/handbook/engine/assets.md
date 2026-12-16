@@ -176,6 +176,17 @@ source is gone or whose old meta no longer declares it is that asset moved here.
 `MISSING_SOURCE`; the record stays. A sub-asset the last import dropped gets no record back from its
 (append-only) meta unless its blob exists; a primary never imported gets every one.
 
+A mount added over another file system (`add_mount(name, rootPath, fileSystem, readOnly)`) is walked, hashed and
+imported through that file system, while the cache and `db.bin` stay in the database's. A read-only mount (the
+engine's content, `engine://`) is never written: a missing or unreadable meta leaves its record `META_INVALID` and a
+meta naming no registered importer leaves it `NO_IMPORTER`, each an ERROR naming the meta, never a created or
+rewritten meta; `add_file` of a source without its meta is `META_INVALID`; every edit of its assets
+(`create_asset`, `move_asset`, `delete_asset`, `write_meta`, `set_importer`) is `PERMISSION_DENIED` before anything
+is touched; sub-assets an import produces that its meta lacks get uuids for the run only, with an ERROR. Its uuids
+are claimed before a writable mount's, so a project copy of one of its files with the meta is the `DUPLICATE_UUID`
+record. `move_asset` between mounts on different file systems is `INVALID_ARGUMENT` (C++ guide:
+[Database, importers and hot reload](assets/guides/database-and-import.md#mounts)).
+
 ### 3.2 Hashing and the stale rule
 
 `(size, mtime)` equal to the snapshot skips hashing, except for sources with side files, which are always
@@ -366,6 +377,9 @@ for a change), `database.import(dirty)` synchronously, then `collect_dependents(
 slots whose record is `OK` after the import) and, in that depth order, `manager.reload(id)` for every `LOADED`
 slot that changed or whose type has `RELOAD_WITH_DEPENDENCIES`. A changed asset whose slot is still in flight
 is deferred (`hot_reload_report::deferred`) and reloaded by a later `update()` once it is `LOADED`.
+The controller maps watcher paths only onto the mounts on the database's own file system, the one the watcher
+watches, as `find_by_file_path` does, so a change under a project folder never re-imports a mount over another file
+system whose root path it shares.
 
 ### Cooker and pack determinism
 
@@ -373,12 +387,24 @@ is deferred (`hot_reload_report::deferred`) and reloaded by a later `update()` o
 unknown root), `scan()`, roots = `roots` + `alwaysInclude` + every `engine://` record (or all records with
 `includeAll`, minus the `NO_IMPORTER` and `MISSING_SOURCE` strays that `roots` and `alwaysInclude` do not name;
 a skipped stray outside the final closure becomes a `cook_report::warnings` entry and a WARN, one a member
-depends on gets the usual non-cookable failure), then **alternate** `dependency_closure` and
+depends on gets the usual non-cookable failure). A record of a type registered with
+`asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types) is a root in neither case unless `roots` or
+`alwaysInclude` names it. Its type is known only once it is imported, so the stale candidates whose status can cook
+are imported first (the set an older cook imported as roots); a candidate whose import fails fails the cook only when
+the final closure reaches it, and is otherwise a warning naming it. Then **alternate** `dependency_closure` and
 `import` until no member of the closure is left to import (each source at most once per cook,
-`importedThisCook`), because a source's dependencies are only known once it has been imported; only members of
-the final closure are reported as non-cookable. Drop `EXCLUDE_FROM_PACK` types, fail with `IMPORT_FAILED` and
-write nothing if any member failed (every failure in the report; the good imports stay in the cache), otherwise
-`pack_writer::add` every blob (re-verifying `payloadHash`), `write` the pack and the manifest, both `tmp + rename`.
+`importedThisCook`), because a source's dependencies are only known once it has been imported. The stable closure
+goes to `cook_settings::extendRoots`, whose new roots start the alternation again until it names nothing new (an
+unknown id fails like an unknown root; an error it returns fails the cook with that error and one
+`cook_report::failures` entry). Only members of the final closure are reported as non-cookable. Drop
+`EXCLUDE_FROM_PACK` types, run each member's `asset_type_desc::exportInspector` on the main thread over its cooked
+blob (notices into `cook_report::notices`, sorted and unique; runtime components into
+`cook_report::runtimeComponents`, sorted, each once with the first member in uuid order; a refusal into
+`failures`), fail with `IMPORT_FAILED` and write nothing if any member failed or was refused (every failure in the
+report; the good imports stay in the cache), otherwise `pack_writer::add` every blob (re-verifying `payloadHash`),
+`write` the pack and the manifest, both `tmp + rename`. `conjure_assets` still knows no concrete type: the text and
+UI modules register the flag and their inspectors (C++ guide:
+[Cooking, caches and packs](assets/guides/cooking-and-packs.md#the-cooker)).
 
 `pack_writer::build` sorts entries by uuid, deduplicates payloads by `(payloadHash, payloadSize, bytes)`,
 aligns each payload to 16 bytes and writes the 64-byte header, the 72-byte TOC entries, the dependency table,
@@ -406,6 +432,8 @@ cases that shape the code:
 | meta cannot be written | record `META_INVALID` (or `NO_IMPORTER` when only the importer could not be recorded), WARN, scan continues; `create_asset` removes its source |
 | asset path leaving its mount | `INVALID_ARGUMENT` from `add_file` / `create_asset` / `move_asset`, nothing touched |
 | asset path with a name that is not portable | `INVALID_ARGUMENT` from `create_asset` / `move_asset`, nothing touched |
+| edit of a read-only mount's asset | `PERMISSION_DENIED`, nothing touched; a missing or bad meta there is `META_INVALID` / `NO_IMPORTER` with an ERROR, never a write |
+| export inspector refuses a member | `IMPORT_FAILED`, the refusal in `cook_report::failures`, nothing written |
 | watcher pass failing | one WARN per distinct failure, INFO once it recovers |
 | crash mid-write | `*.tmp` ignored by scan and watcher, removed on the next `scan()` |
 | handles alive at manager destruction | assert in Debug / Development, ERROR log in Distribution |
@@ -493,11 +521,11 @@ and `test_export_roundtrip` cover the cross-cutting topics. Everything is headle
 |---|---|
 | `test_asset_ref`, `test_asset_handle_lifetime`, `test_asset_slot` | 24-byte layout and the reflect contract, strong count exactness, unbound behaviour, the destructor assert |
 | `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers, a first load queued before its source knew the uuid keeping its type (or, with no source to tell, every type) in use while its job runs; `release_component_values` through a holding loader (a first load and a reload waiting for finalise restarted, a loaded asset reloaded or kept by reason, retired and fallback payloads reached) |
-| `test_asset_type_registry` | registration rules, stable description pointers, the refused removal, the hook order (`onUnregistering` with the description present, `onUnregistered` after it is gone, neither on a refusal), `is_in_use`, `find_loader_and_version`, hooks that look types up while the registry changes, lookups on workers while the main thread registers and removes types |
-| `test_asset_database`, `test_import_cache` | scan, duplicate policy, moves, `MISSING_SOURCE`, refused uuid change (and the re-created and moved-here exceptions, with the WARN for a lost meta), CSR graphs, a 200-member Tarjan component, side files, snapshot round trip and a forged record count, parallel import of 1,000 sources equal to serial byte for byte, staleness on each input, dropped sub-assets, a source rewritten mid-import, unwritable metas, paths leaving the mount |
+| `test_asset_type_registry` | registration rules (an export inspector on an `EXCLUDE_FROM_PACK` type refused), stable description pointers, the refused removal, the hook order (`onUnregistering` with the description present, `onUnregistered` after it is gone, neither on a refusal), `is_in_use`, `find_loader_and_version`, hooks that look types up while the registry changes, lookups on workers while the main thread registers and removes types |
+| `test_asset_database`, `test_import_cache` | scan, duplicate policy, moves, `MISSING_SOURCE`, refused uuid change (and the re-created and moved-here exceptions, with the WARN for a lost meta), CSR graphs, a 200-member Tarjan component, side files, snapshot round trip and a forged record count, parallel import of 1,000 sources equal to serial byte for byte, staleness on each input, dropped sub-assets, a source rewritten mid-import, unwritable metas, paths leaving the mount; a read-only mount on its own file system (read through it and never written, refused edits, a missing or unusable meta as an ERROR, its uuid kept against a project copy, sub-assets its meta lacks) |
 | `test_asset_cache`, `test_cooked_blob` | path layout, `is_valid` per field, truncation, flipped bytes, mislabelled uuid, the wrap-around regressions, the owning parse overload |
-| `test_file_watcher`, `test_hot_reload` | debounce, temporaries, `add_root` during a pass, one WARN for a failing pass; leaf / flagged / unflagged propagation, settings and importer changes (a same-version switch through `write_meta()` too), no second import for a database-written meta, side files (including one missing at import), removal and return, deferral while in flight, `CACHE_MISS` self-heal and no retry loop after a failed repair |
-| `test_asset_source`, `test_asset_pack`, `test_asset_cooker`, `test_export_roundtrip` | the source contract over all four sources, `swap_source` under a parked read, pack validation and dedup, closure rules (a dependency swapped or deleted before the cook), all-or-nothing, byte-identical cooks, pack loads equal to cache loads |
+| `test_file_watcher`, `test_hot_reload` | debounce, temporaries, `add_root` during a pass, one WARN for a failing pass; leaf / flagged / unflagged propagation, settings and importer changes (a same-version switch through `write_meta()` too), no second import for a database-written meta, side files (including one missing at import), removal and return, deferral while in flight, `CACHE_MISS` self-heal and no retry loop after a failed repair; a side file and an added file under a mount over another file system reach no record of the watched one |
+| `test_asset_source`, `test_asset_pack`, `test_asset_cooker`, `test_export_roundtrip` | the source contract over all four sources, `swap_source` under a parked read, pack validation and dedup, closure rules (a dependency swapped or deleted before the cook), all-or-nothing, byte-identical cooks, pack loads equal to cache loads; `COOK_WHEN_REFERENCED` (reached, named, unreached, a failed import, `includeAll`), `extendRoots` (repeated until nothing new, an unknown id, a returned error), export inspectors (sorted notices, first members of components, a refusal) |
 | `test_asset_extension_desc`, `test_binary_asset`, `test_asset_importer`, `test_asset_loader`, `test_asset_meta`, `test_asset_payload`, `test_asset_types`, `test_assets_error` | the remaining headers |
 <!-- doc-content:testing:end -->
 

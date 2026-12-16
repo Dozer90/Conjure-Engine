@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::ui` |
 | Include File Path | `engine/include/conjure/ui/ui_runtime.h` |
 | Source File Path | `engine/src/ui/ui_runtime.cpp` |
-| C++ guides | N/A |
+| C++ guides | [UI](../guides/index.md), [Running the game UI](../guides/running-game-ui.md) |
 
 ## Syntax
 

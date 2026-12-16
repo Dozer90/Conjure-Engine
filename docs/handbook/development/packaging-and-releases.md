@@ -39,20 +39,29 @@ folders lie in `bin/`.
 
 | Component | Tree | Installs | In a package |
 |---|---|---|---|
-| `editor` | Development: any tree with `conjure_editor` | `conjure_editor`, `conjure_shared`, `nethost.dll` (MSVC with scripting), `fonts/`, `shaders/`, the export-flavoured managed SDK as `managed/`, `THIRD_PARTY_NOTICES.txt`, `LICENSE`, `NOTICE`, and the Visual C++ runtime DLLs the two binaries import | the package's top folder |
-| `player` | Distribution, with `conjure_runtime` | `conjure_runtime`, `conjure_shared`, `nethost.dll` (MSVC with scripting), `shaders/`, `THIRD_PARTY_NOTICES.txt`, and the Visual C++ runtime DLLs they import: what an export copies into a game | `player/`, through [`CONJURE_PACKAGE_PLAYER_BUILD_DIR`](#the-player-folder) |
+| `editor` | Development: any tree with `conjure_editor` | `conjure_editor`, `conjure_shared`, the runtime component `conjure_freetype`, `nethost.dll` (MSVC with scripting), `fonts/`, `shaders/`, the engine content as `engine/`, the export-flavoured managed SDK as `managed/`, `THIRD_PARTY_NOTICES.txt`, the component's notices `THIRD_PARTY_NOTICES.freetype.txt`, `LICENSE`, `NOTICE`, and the Visual C++ runtime DLLs the binaries import | the package's top folder |
+| `player` | Distribution, with `conjure_runtime` | `conjure_runtime`, `conjure_shared`, `conjure_freetype`, `nethost.dll` (MSVC with scripting), `shaders/`, `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt`, and the Visual C++ runtime DLLs they import: what an export copies into a game | `player/`, through [`CONJURE_PACKAGE_PLAYER_BUILD_DIR`](#the-player-folder) |
 | `symbols` | Development, MSVC | `conjure_editor.pdb` and `conjure_shared.pdb` | none: excluded from the default install; `tools/package_editor.py` zips it as a download of its own |
-| `sdk` | both | the import library of `conjure_shared`, into `lib/` | none: excluded from the default install |
+| `sdk` | both | the import libraries of `conjure_shared` and `conjure_freetype`, into `lib/` | none: excluded from the default install |
 
 What the rules take, and what they leave out:
 
 - `shaders/` gets only `index.json`, `*.dxil` and `*.spv`. The build's depfiles beside them name the source paths of
   the machine that built them.
+- The runtime components, today `conjure_freetype`, install into both components, each with its notices fragment
+  `THIRD_PARTY_NOTICES.<component>.txt` from the tree's notices. The editor loads the component itself to draw
+  `DYNAMIC` text, and an export into a game whose content needs it copies the library from `player/` and appends the
+  fragment to the game's `THIRD_PARTY_NOTICES.txt` (the fragment file itself is not copied). Nothing
+  links a component, so its import library goes only to `sdk`.
+- `engine/` is the tree's `bin/engine`, the engine content the editor mounts as `engine://`
+  ([The engine content](building-and-configuration.md#the-engine-content)). Only the editor gets it: a game never
+  ships the folder, since its export cooks what its content uses into its packs.
 - The Visual C++ runtime DLLs are copied from the toolchain's redistributable folder, after the binaries are
   installed, by `runtime/cmake/ConjureMsvcRuntimeImports.cmake`: only the `vcruntime140*.dll` and `msvcp140*.dll`
-  files that the installed binaries import, read with `dumpbin`. A tree that finds no redistributable folder or no
-  `dumpbin` warns at configure time, and its installed binaries start only where the Microsoft Visual C++
-  Redistributable is installed. Other toolchains, and a build against the static runtime, copy nothing.
+  files that the installed binaries, the runtime components among them, import, read with `dumpbin`. A tree that
+  finds no redistributable folder or no `dumpbin` warns at configure time, and its installed binaries start only
+  where the Microsoft Visual C++ Redistributable is installed. Other toolchains, and a build against the static
+  runtime, copy nothing.
 - `managed/` comes from the folder that the target `conjure_managed_sdk_export` names in its
   `CONJURE_MANAGED_OUTPUT_DIR` property, never from a path written in the packaging file. The installed editor runs
   its scripts from it, and `project.export` copies it into a scripted game. A tree configured with
@@ -76,6 +85,12 @@ MSVC build with scripting loads it, `shaders/`, and the third-party notices. A `
 broken install: the export fails with `PATH_NOT_FOUND` before it cooks anything, names the first missing file and asks
 for a reinstall. A named distribution directory, or `copyRuntime` set to `false`, gets past it. A build tree has no
 `player/`, so an export from it writes the pack and project files only, with a warning.
+
+The runtime components are not on that list, since most games ship none. When the cooked content needs one, such as
+`conjure_freetype` for `DYNAMIC` text, the step that copies the runtime takes the component's library and its
+`THIRD_PARTY_NOTICES.<component>.txt` from the same folder, appends the notices to the game's
+`THIRD_PARTY_NOTICES.txt`, and fails with `EXPORT_FAILED`, naming the component and the missing file, when either is
+not there.
 [The AI control protocol](../editor/editor/guides/ai-protocol.md#deleting-scenes-and-exporting) documents
 `project.export`, and [its command line](../editor/editor/guides/ai-protocol.md#the-command-line) `--export` and
 `--distribution`.
@@ -88,15 +103,16 @@ Each archive holds one top folder named after the package:
 |---|---|---|
 | the editor | `conjure_editor.exe` | `conjure_editor` |
 | the engine library | `conjure_shared.dll` | `libconjure_shared.so` |
+| the runtime component | `conjure_freetype.dll` | `libconjure_freetype.so` |
 | the .NET host library | `nethost.dll` | none: linked statically |
 | the Visual C++ runtime | the `vcruntime140*.dll` and `msvcp140*.dll` files the binaries import | none |
-| folders | `fonts/`, `shaders/`, `managed/` | the same |
-| notices | `THIRD_PARTY_NOTICES.txt`, `LICENSE`, `NOTICE` | the same |
-| the player | `player/`: `conjure_runtime.exe`, `conjure_shared.dll`, `nethost.dll`, the Visual C++ runtime DLLs, `shaders/`, `THIRD_PARTY_NOTICES.txt` | `player/`: `conjure_runtime`, `libconjure_shared.so`, `shaders/`, `THIRD_PARTY_NOTICES.txt` |
+| folders | `engine/`, `fonts/`, `shaders/`, `managed/` | the same |
+| notices | `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt`, `LICENSE`, `NOTICE` | the same |
+| the player | `player/`: `conjure_runtime.exe`, `conjure_shared.dll`, `conjure_freetype.dll`, `nethost.dll`, the Visual C++ runtime DLLs, `shaders/`, `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt` | `player/`: `conjure_runtime`, `libconjure_shared.so`, `libconjure_freetype.so`, `shaders/`, `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt` |
 
-`managed/` holds the SDK manifest `conjure_managed_sdk.json` and, among others, the .NET host's three files
-`Conjure.Bootstrap.dll`, `Conjure.Bootstrap.runtimeconfig.json` and `Conjure.Managed.dll`, which an export of a
-scripted project copies into the game.
+`managed/` holds the SDK manifest `conjure_managed_sdk.json` and, among others, the four files a scripted game runs
+on, `Conjure.Bootstrap.dll`, `Conjure.Bootstrap.runtimeconfig.json`, `Conjure.Managed.dll` and `Conjure.Ui.dll` (the
+game UI's C# API), which an export of a scripted project copies into the game.
 
 ## Packages
 
@@ -220,13 +236,14 @@ code 1:
    ([What packages and symbols may name](#what-packages-and-symbols-may-name)).
 7. **Smoke-tests the archive**, unless `--skip-smoke-test`, in a scratch folder under
    `<development tree>/package_scratch`:
-    - it unpacks the archive and checks the layout of [Package layout](#package-layout), and that no folder holds a
-      debug Visual C++ runtime;
+    - it unpacks the archive and checks the layout of [Package layout](#package-layout), the runtime component and
+      its notices beside the editor and in `player/` and `engine/` beside the editor included, and that no folder
+      holds a debug Visual C++ runtime;
     - it runs `tools/check_distribution_paths.py --binary` over every unpacked file, and reads every file for this
       machine's traces;
     - the unpacked editor creates a project and answers `session.hello` with `engineVersion` `<version>-<label>`;
     - it exports the project with no distribution directory, so the game gets the runtime from `player/` and the
-      .NET host's three files from `managed/`, and runs the exported game headless for five frames;
+      four files of the scripted game from `managed/`, and runs the exported game headless for five frames;
     - with the runtime taken out of `player/`, an export must fail, name the missing file, and write neither
       `project.json` nor a runtime; an export with `--distribution` naming a complete copy of `player/` must get the
       runtime, and a `project.export` with `copyRuntime` set to `false` must export the game without one.
@@ -384,7 +401,7 @@ describes its jobs.
 
 | CTest entry | Label | What it holds |
 |---|---|---|
-| `build.package_tool` | `tools` | `tools/tests/test_package_editor.py`, on fake packages and trees with no build: the tag and label rules, the package name and checksums, the layout check, the everyday tree's refusal and the undo line printed after a failure, the build-path findings and dependency roots, the machine folders and both scans, how each package file is read, `--local-symbols`, the tar header rewrite, the reading of the editor's responses, and that each release job's cleanup step deletes the folder its copy step made |
+| `build.package_tool` | `tools` | `tools/tests/test_package_editor.py`, on fake packages and trees with no build: the tag and label rules, the package name and checksums, the layout check (one case takes out the runtime component and its notices, `Conjure.Ui.dll` and `engine/`, and expects each to be named), the everyday tree's refusal and the undo line printed after a failure, the build-path findings and dependency roots, the machine folders and both scans, how each package file is read, `--local-symbols`, the tar header rewrite, the reading of the editor's responses, and that each release job's cleanup step deletes the folder its copy step made |
 | `build.package_managed_rule` | `build` | `cmake/ConjurePackagingChecksProbe.cmake` in script mode: when a missing managed SDK stops the configure and when it only says so |
 | `runtime.distribution_path_options` | `runtime`, `build` | `cmake/ConjureDistributionPathsProbe.cmake` in script mode: the path options of Distribution and of a trimmed tree for every compiler family, the dependency roots included |
 

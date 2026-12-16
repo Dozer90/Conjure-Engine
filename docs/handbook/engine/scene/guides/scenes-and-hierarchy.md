@@ -114,6 +114,42 @@ any other component; the scene keeps the ones that describe structure consistent
 > From inside a system, where the world is locked, record the change with `deferred_set_parent` into the
 > system's command buffer; the repair is then silent.
 
+### Raw parent edits
+
+`scene.apply_hierarchy_changes` repairs every raw add or removal of `parent` at the start of the TRANSFORM phase and
+counts them in one WARN per pass:
+
+```text
+2 raw parent edit(s) repaired by scene.apply_hierarchy_changes; use set_parent
+```
+
+That wording suits C++ code. A script writes the `Parent` mirror (`AddComponent`, `RemoveComponent` or
+`SetComponent`) through the core component entries, and the bindings' interposers over those entries
+([The native table](../../bindings/guides/native-table.md#filling-a-table-by-hand)) report the write in the
+script's own words instead, once per frame, naming the entity as `index:generation`:
+
+```text
+a script wrote the Parent component of entity 5:1; use Transform.SetParent(parent, keepWorld, index) to parent entities (reported once per frame)
+```
+
+So that the scene's WARN does not count the same edit again, the interposer calls
+`expect_reported_parent_edit(target)` before it forwards an add or a removal: the next parent ADDED or REMOVED event
+on `target` is repaired as usual and left out of the scene's count. A mark no event consumes is dropped by the next
+repair pass or a scene reset, and an unmarked edit in the same frame is still counted:
+
+```cpp
+target.expect_reported_parent_edit(reported);
+CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(reported, scene::parent{root, 0}));
+CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(raw, scene::parent{root, 1}));
+fixture.step();
+CHECK(logs.contains(core::log_level::WARN, "1 raw parent edit(s)"));
+```
+
+> [!WARNING]
+> A script's `SetComponent` of `Parent` on an entity that already has one fires no scene observer: the bindings
+> report it, but the scene does not repair it, so the `children` cache and the depth tags keep the old link. Scripts
+> parent with `Transform.SetParent(parent, keepWorld, index)`.
+
 ## Creating, moving and destroying
 
 `create_entity(name, parent = NULL_ENTITY, index = APPEND_CHILD)` creates the entity in its final archetype in
@@ -237,6 +273,7 @@ entity, computed now.
 | `void destroy(entity)`, `result<void> destroy_now(entity)`, `void clear()` | destruction |
 | `result<void> set_parent(entity child, entity parent, bool keepWorld = true, u32 index = APPEND_CHILD)` | reparent |
 | `result<void> deferred_set_parent(ecs::command_buffer &, entity child, entity parent, bool keepWorld = true, u32 index = APPEND_CHILD)` | reparent from a locked world |
+| `void expect_reported_parent_edit(entity target)` | the next parent ADDED or REMOVED event on `target` was reported by its caller: repaired, left out of the raw-edit WARN |
 | `result<void> set_sibling_index(entity, u32)`, `set_root_order(span<const entity>)` | ordering |
 | `result<void> add_transform(entity, const local_transform & = {})` | gives an entity a transform and its companions |
 | `result<void> set_local_transform(entity, const local_transform &)`, `set_local_transform(entity, const math::transform &)`, `set_world_transform(entity, const math::transform &)` | pose edits; the `math::transform` overload takes what `local_transform_of` returns, and a bare `{}` must name its type |

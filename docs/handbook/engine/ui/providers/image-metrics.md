@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ui` |
 | Include File Path | `engine/include/conjure/ui/providers.h` |
 | Source File Path | `engine/src/ui/providers.cpp` |
-| C++ guides | N/A |
+| C++ guides | [UI](../guides/index.md), [Running the game UI](../guides/running-game-ui.md) |
 
 ## Syntax
 

@@ -14,7 +14,7 @@ kind: csharp-type
 | Inheritance | [`Exception`](https://learn.microsoft.com/dotnet/api/system.exception) → [`ConjureNativeException`](../Conjure.Interop/ConjureNativeException.md) → `UiInstanceNotAliveException` |
 | Implements | [`ISerializable`](https://learn.microsoft.com/dotnet/api/system.runtime.serialization.iserializable) |
 
-<p>The <code><a href="UI.html">UI</a></code> instance a call names no longer exists (<code><a href="../Conjure.Interop/BindingStatus.html#member-instancenotalive">BindingStatus.InstanceNotAlive</a></code>).</p>
+<p>The UI instance a call names no longer exists (<code><a href="../Conjure.Interop/BindingStatus.html#member-instancenotalive">BindingStatus.InstanceNotAlive</a></code>).</p>
 
 ## Syntax
 

@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ui` |
 | Include File Path | `engine/include/conjure/ui/ui_registry.h` |
 | Source File Path | N/A |
-| C++ guides | N/A |
+| C++ guides | [UI](../guides/index.md), [Store and values](../guides/store-and-values.md) |
 
 ## Syntax
 

@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>One event of one <code><a href="UI.html">UI</a></code> instance, as a generated facade exposes it (hud.PauseClicked). A subscribed handler runs for each occurrence in the next UPDATE, before the scripts' OnUpdate.</p>
+<p>One event of one UI instance, as a generated facade exposes it (hud.PauseClicked). A subscribed handler runs for each occurrence in the next UPDATE, before the scripts' OnUpdate.</p>
 
 ## Syntax
 

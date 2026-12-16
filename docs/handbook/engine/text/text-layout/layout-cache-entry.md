@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::text` |
 | Include File Path | `engine/include/conjure/text/text_layout.h` |
 | Source File Path | N/A |
-| C++ guides | N/A |
+| C++ guides | [Fonts and import](../guides/fonts-and-import.md), [Text](../guides/index.md), [Laying out text](../guides/laying-out-text.md) |
 
 ## Syntax
 

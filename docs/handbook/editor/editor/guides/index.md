@@ -46,6 +46,7 @@ types live in `namespace conjure::editor`, the UI in `conjure::editor::ui` and t
 |---|---|
 | [The AI control protocol](ai-protocol.md) | drive the editor from a script or an agent: start it, connect, the wire format, the catalogue, events, errors, keeping values from play, the headless `--exec` runner |
 | [Access tokens and the audit log](access-and-audit.md) | let a program connect, give it full control or inspect-only access, read what clients did; the C++ token helpers and `audit_log` |
+| [Game UI authoring and generated C#](game-ui-authoring.md) | create, read and edit game UI documents with the `ui.*` commands, generate the C# facades scripts use, and keep the engine's own content read-only (`READ_ONLY_MOUNT`) |
 | [Headless mode and the command model](headless-and-commands.md) | embed or extend the editor from C++: `editor_application` and its startup order, `editor_context`, the dispatcher and registry, undo, play and play-mode persist, picking, screenshots, the user's settings, module commands and panels; which projects the editor opens (project trust) |
 | [The workspace UI](workspace-ui.md) | the Dear ImGui workspace: the default layout and its file, the menus and dialogs, the start screen, the panels, the Scene, Game and Project settings panels, the inspector's property drawers, the gizmo, persist in the UI, writing a panel |
 | [The toolbar and the status bar](toolbar-and-status-bar.md) | the two fixed bars around the dockspace, drawn with the widget kit: every control, segment and key |
@@ -118,7 +119,7 @@ with `copyRuntime` set made that choice itself and gets no such warning.
 
 | Term | Meaning here |
 |---|---|
-| command | a named request with a JSON schema for its arguments and its result, flags and a handler; 123 built in |
+| command | a named request with a JSON schema for its arguments and its result, flags and a handler; 127 built in |
 | inverse | the command that undoes a mutating command; stored by the undo stack |
 | revision | a counter bumped by every mutation; every mutating result carries it |
 | transport | where request lines come from: TCP (`--ai-port`), stdio (`--ai-stdio`), the in-process loopback (tests), or the local UI |

@@ -10,7 +10,7 @@
 | Overview | [Bindings](../../bindings.md) |
 
 <!-- doc-content:purpose:start -->
-The native half of the bindings: how the 117 bindings-owned entries of the scripting table are filled, counted
+The native half of the bindings: how the 135 bindings-owned entries of the scripting table are filled, counted
 and marshalled. Headers: `conjure/bindings/bindings.h` (umbrella), `conjure/bindings/bindings_subsystem.h`,
 `conjure/bindings/native_api_entries.h`, `conjure/bindings/call_counters.h`, `conjure/bindings/marshal.h` and
 `conjure/bindings/bindings_error.h` with its `conjure/bindings/bindings_error.inl` status list. A game never
@@ -45,19 +45,19 @@ Types, fields, and state are described in the reference sections below.
 <!-- doc-content:body:start -->
 ## The subsystem
 
-`scripting_bindings_subsystem` is an `engine_subsystem` the runtime and the editor add before `initialise()`.
-Its `startup` (step 16) builds a `binding_context` from the `engine_context` (world, components, scenes, physics,
-audio, assets, input, window, checks, stats) and fills every bindings-owned slot of the runtime's table
-(`debugDraw` stays null: the engine does not publish its `renderer::debug_draw` yet, so `Diagnostics.Draw.*` is a
-silent success), wraps the filled slots in counting thunks (outside Distribution) and asks the scripting runtime to
-wrap its own 21 core entries the moment `script_runtime::initialise` fills them, before the table is validated and
-before the game assembly loads, so every call the load makes is counted. `begin_frame` re-wraps only if something
-refilled the core entries behind the runtime's back, and applies the deferred scene fix-ups; `shutdown` stops the
-wrapping and releases the assets scripts asked for (`script_residency`). Without the
-subsystem the bindings-owned slots stay null. The scripting handshake checks only scripting's core entries, and
-the managed side counts the unfilled ones (`NativeBridge.MissingEntryCount`, logged at DEBUG), so the game
-assembly loads and each facade over a missing entry throws `NotSupportedException` when called. That is why
-`conjure_runtime` adds it unconditionally when the module is built.
+`scripting_bindings_subsystem` is an `engine_subsystem` the runtime and the editor add before `initialise()`. Its
+`startup` (step 16) builds a `binding_context` from the `engine_context` (world, components, scenes, physics, audio,
+assets, input, window, checks, stats, the game UI runtime) and fills every bindings-owned slot of the runtime's table
+(`debugDraw` stays null: the engine does not publish its `renderer::debug_draw` yet, so `Diagnostics.Draw.*` is a silent
+success), wraps the filled slots in counting thunks (outside Distribution) and asks the scripting runtime to wrap its
+own 21 core entries the moment `script_runtime::initialise` fills them, before the table is validated and before the
+game assembly loads, so every call the load makes is counted. `begin_frame` re-wraps only if something refilled the core
+entries behind the runtime's back, and applies the deferred scene fix-ups; `shutdown` stops the wrapping and releases
+the assets scripts asked for (`script_residency`). Without the subsystem the bindings-owned slots stay null. The
+scripting handshake checks only scripting's core entries, and the managed side counts the unfilled ones
+(`NativeBridge.MissingEntryCount`, logged at DEBUG), so the game assembly loads and each facade over a missing entry
+throws `NotSupportedException` when called. That is why `conjure_runtime` adds it unconditionally when the module is
+built.
 
 ```cpp
 #include "conjure/bindings/bindings_subsystem.h"
@@ -76,13 +76,38 @@ CONJURE_TRY(app.initialise());                // every slot is non-null at the h
 
 `binding_context` is a struct of non-owning pointers (`world`, `components`, `scenes`, `physics`, `audio`,
 `assets`, `assetDatabase`, `input`, `window`, `renderer`, `debugDraw`, `checks`, `modules`, `scripting`, `stats`,
-`time`, `renderDefaults`, `app`); `binding_context::from(engine_context)` fills it from an application. The `time`
-group's one entry, `time_set_scale`, needs `app`: it asks the application for the next frame's time scale
-(`application::request_time_scale`), so `group_available("time", context)` is false without one. `fill_native_table(api,
-context)` writes every bindings-owned slot of a `conjure_native_api`: the real entry when the group's services
-are present and compiled, `stubs::stub_thunk` otherwise, so the table is always complete and a call into a
-missing group answers `NOT_SUPPORTED` naming the entry. `wrap_with_counters(api)` is idempotent and installs the
-`query_end` interposer the deferred scene fix-ups need; `is_scope_hook_installed(api)` tells whether it did.
+`time`, `renderDefaults`, `app`, `ui`); `binding_context::from(engine_context)` fills it from an application. The
+`time` group's one entry, `time_set_scale`, needs `app`: it asks the application for the next frame's time scale
+(`application::request_time_scale`), so `group_available("time", context)` is false without one. The `ui` group
+needs `ui`, the game UI runtime (`engine_context::ui`), and is false without it. `fill_native_table(api, context)`
+writes every bindings-owned slot of a `conjure_native_api`: the real entry when the group's services are present
+and compiled, `stubs::stub_thunk` otherwise, so the table is always complete and a call into a missing group answers
+`NOT_SUPPORTED` naming the entry.
+
+`wrap_with_counters(api)` installs, besides the counting thunks, four interposers over core entries:
+
+| Slot | What the interposer adds |
+|---|---|
+| `query_end` | once the scope has closed and the runtime flushed its deferred commands, applies the scene fix-ups the locked entries queued |
+| `component_add` | for the active scene's `Parent` component on an entity without one, marks the entity with `scene::expect_reported_parent_edit` before forwarding, then reports the write |
+| `component_remove` | the same for removing the `Parent` component of an entity that has one |
+| `component_set` | forwards, then reports a `Parent` write; a set fires no scene observer, so there is nothing to mark |
+
+The three component hooks act only on the main thread, with a world and an active scene, and only for that scene's
+`Parent` component; every other component write is forwarded untouched. An unlocked world fires the scene's
+observer inside the forwarded call, a locked one at the flush, and the mark makes the scene repair the edit without
+its own C++-worded WARN ([raw parent edits](../../scene/guides/scenes-and-hierarchy.md#raw-parent-edits)). A
+successful write is reported once per frame, in the script's own words:
+
+```text
+a script wrote the Parent component of entity 5:1; use Transform.SetParent(parent, keepWorld, index) to parent entities (reported once per frame)
+```
+
+The entity is printed as `index:generation`. The call is idempotent: a slot that already points at its thunk is left
+alone, and each interposer is re-installed over whatever it already covered, so a second call neither double-counts
+nor chains a hook behind itself. In Distribution only the four interposers are installed.
+`is_scope_hook_installed(api)` tells whether the `query_end` interposer is in place; it turns false when the core
+slots were refilled without a wrap, the signal to call `wrap_with_counters` again.
 
 > [!IMPORTANT]
 > Fill the table before `script_runtime::initialise`: the subsystem's startup refuses a table with a null
@@ -94,7 +119,8 @@ missing group answers `NOT_SUPPORTED` naming the entry. `wrap_with_counters(api)
 Every entry returns `int32_t`: `>= 0` is success (0, a count, a bool or a needed buffer length) and `< 0` is
 `-bindings_error`; entries that return `uint64_t` return 0 on failure. The codes (`bindings_error.inl`, read by
 the C# generator): `NOT_SUPPORTED`, `ENTITY_NOT_ALIVE`, `COMPONENT_MISSING`, `INVALID_ARGUMENT`, `STRUCTURE_LOCKED`,
-`WRONG_THREAD` and the rest of the 16 (`bindings_error_name()` spells each). `fail()`
+`WRONG_THREAD` and the rest of the 20 (`bindings_error_name()` spells each). The last four answer the `ui` group:
+`READ_ONLY`, `INSTANCE_NOT_ALIVE`, `CONTRACT_MISMATCH` and `KIND_MISMATCH` ([below](#the-ui-group)). `fail()`
 formats `"<entry>: <detail>"` into a 512-byte main-thread buffer without allocating; `diagnostics_last_error`
 hands it to C#, where `NativeCheck.ThrowIfFailed` maps codes to exceptions. Array entries follow the count
 protocol: a capacity of 0 asks for the count, a larger capacity fills the caller's buffer completely.
@@ -108,7 +134,7 @@ protocol: a capacity of 0 asks for the count, a larger capacity fills the caller
 Outside Distribution each slot is a `counting_thunk<Id, Ret(Args...)>::invoke` that increments
 `call_counters()[Id]` and forwards. `native_function_id` has one enumerator per line of the native table
 (`NATIVE_FUNCTION_COUNT` of them), `native_entry_descriptors()` lists `{ id, group, name, signature, ownedByBindings }`,
-`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the fourteen
+`function_name(id)` and `find_function("transform_set_local")` translate, `is_bindings_owned(id)` separates the fifteen
 bindings groups from scripting's 21 core entries. `Diagnostics.CallCount` reads the same span from C#.
 
 The counters show which entries the feature-test sample's scripts reach. A few entries no clean run can reach are
@@ -132,6 +158,63 @@ conversions (`quat_storage_is_xyzw()` pins the x, y, z, w storage the mirrors re
 `write_utf8` for strings with the count protocol, `write_entities` for entity arrays, `rgba_to_color` and
 `structural_guard`, which decides whether a structural request is applied now or deferred into the runtime's
 command buffer because a query scope holds the world locked.
+
+## The ui group
+
+The last group, entries 138 to 155 of the table, reaches the game UI runtime's `GAME` context. Its 18 entries run on
+the main thread only, like the rest, and a handle is the `uint64_t` of a `ui::instance_handle`:
+
+| Entries | What they do |
+|---|---|
+| `ui_is_alive(instance)`, `ui_matches(instance, contractHash)` | 1 or 0; 0 for a dead instance, with nothing recorded as an error |
+| `ui_find_registered(utf8Name, length)` | the instance the registry registered under the name, 0 for none (no error) |
+| `ui_get_bool` / `ui_set_bool`, `ui_get_i32` / `ui_set_i32`, `ui_get_f32` / `ui_set_f32`, `ui_get_colour` / `ui_set_colour` (`conjure_vec4`), `ui_get_asset` / `ui_set_asset` (`conjure_uuid`) | read or stage one member value: `(instance, contractHash, member, ...)` |
+| `ui_get_string(instance, contractHash, member, utf8, capacity)`, `ui_set_string(..., utf8, length)` | the same for a `STRING` member, reading with the needed-length protocol of `write_utf8` |
+| `ui_subscribe(instance, contractHash, member, managedSlot, managedGeneration, outSubscription)`, `ui_unsubscribe(subscription)` | start or end a subscription to an event or property member |
+| `ui_show_screen(instance)` | make the instance the shown screen at the next publication |
+
+- The contract hash rule: every value entry and `ui_subscribe` pass the contract hash of the C# facade that was
+  generated for the document, and the entry compares it with the instance's before it reads the member index. A
+  different hash is `CONTRACT_MISMATCH` and writes nothing, so a facade generated from an older version of the
+  document never reads or writes a member by the wrong index. An index past every member is `INVALID_ARGUMENT`.
+- A get checks the member's stored kind first: another kind is `KIND_MISMATCH` (`"member <i> is <kind>, not
+  <kind>"`) and leaves the caller's output untouched. A set of another kind is refused by the store with the same
+  status and leaves the value as it was.
+- A write to an `OUTPUT` member is `READ_ONLY`: only the document writes those. A handle that names no live instance
+  is `INSTANCE_NOT_ALIVE`.
+- The string cap: `ui_set_string` refuses a value over `ui::MAX_STRING_BYTES` (64 KiB of UTF-8) with
+  `INVALID_ARGUMENT` and keeps the old value; 64 KiB itself is accepted.
+- Writes are staged with the origin `BACKEND` and published together at the next publication; a read sees this
+  frame's earlier writes at once.
+- Subscriptions: `ui_subscribe` stores the managed slot and generation the C# dispatcher gave it and writes a
+  non-zero subscription id. Ending one that is already gone succeeds. When the instance is destroyed, each of its
+  subscriptions comes back once as a `RELEASED` record in the next dispatch, carrying that slot and generation, so
+  the managed side frees it ([game UI events](../../scripting/guides/hosting-and-hot-reload.md#game-ui-events)).
+
+`map_error` passes the UI runtime's own codes through: `INSTANCE_NOT_ALIVE`, `CONTRACT_MISMATCH`, `READ_ONLY` and
+`KIND_MISMATCH` keep their names, an unknown member is `INVALID_ARGUMENT`, a missing context `NOT_FOUND` and a wrong
+thread `WRONG_THREAD`; anything else, a full queue included, is `INTERNAL`. Without a UI runtime every entry is the
+`NOT_SUPPORTED` stub. The C# side of the group is in [The C# API](csharp-api.md#the-game-ui).
+
+From the bindings tests, over a table filled with a UI runtime in the context (`tests/bindings/test_ui_bindings.cpp`):
+
+```cpp
+uint64_t first = 0;
+REQUIRE(api.ui_subscribe(rig.handle(), rig.contract, UI_BINDINGS_PAUSE_CLICKED, 11, 3, &first) == 0);
+CHECK(first != 0);
+
+// The event's index is only valid under the facade's contract.
+uint64_t refused = 5;
+CHECK(
+  api.ui_subscribe(rig.handle(), rig.contract ^ 1u, UI_BINDINGS_PAUSE_CLICKED, 13, 1, &refused)
+  == to_status(bindings_error::CONTRACT_MISMATCH)
+);
+CHECK(refused == 5);
+
+// Ending one twice succeeds both times.
+CHECK(api.ui_unsubscribe(first) == 0);
+CHECK(api.ui_unsubscribe(first) == 0);
+```
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -145,7 +228,7 @@ command buffer because a query scope holds the world locked.
 | `class script_residency { holds(uuid), clear(), size() }` | the asset handles scripts hold through `asset_load` |
 | `struct binding_context { ...; static binding_context from(const engine_context &) }` | the services the entries reach |
 | `result<void> fill_native_table(conjure_native_api &, const binding_context &)` | fill every bindings-owned slot |
-| `void wrap_with_counters(conjure_native_api &)` / `bool is_scope_hook_installed(const conjure_native_api &)` | counting thunks and the `query_end` interposer |
+| `void wrap_with_counters(conjure_native_api &)` / `bool is_scope_hook_installed(const conjure_native_api &)` | counting thunks, the `query_end` interposer and the three component write hooks |
 | `bool group_available(string_view, const binding_context &)` / `bool group_compiled(string_view)` | per-group availability |
 | `span<u32> call_counters()` / `u32 call_count(native_function_id)` / `void reset_call_counters()` | the counters |
 | `span<const native_entry_descriptor> native_entry_descriptors()` / `function_name(id)` / `find_function(name)` | the entry list |

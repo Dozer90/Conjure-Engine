@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::editor` |
 | Include File Path | `engine/include/conjure/editor/command_registry.h` |
 | Source File Path | `engine/src/editor/core/command_registry.cpp` |
-| C++ guides | [Headless mode and the command model](../guides/headless-and-commands.md), [The editor](../guides/index.md) |
+| C++ guides | [Game UI authoring and generated C#](../guides/game-ui-authoring.md), [Headless mode and the command model](../guides/headless-and-commands.md), [The editor](../guides/index.md) |
 
 ## Syntax
 

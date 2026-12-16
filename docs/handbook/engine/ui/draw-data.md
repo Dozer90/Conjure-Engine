@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/draw_data.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
 <p>A context&#x27;s paint for one frame. <code>clear()</code> keeps capacity, so a context repainting each frame allocates nothing in a steady frame (22.2).</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/text_layout.h` |
-| C++ guides | N/A |
+| C++ guides | [Fonts and import](guides/fonts-and-import.md), [Text](guides/index.md), [Laying out text](guides/laying-out-text.md) |
 
 <p>The font family a font document cooks to, and this build&#x27;s text layout: one line, one style, kerned, no fallback chain and no wrapping. <code>layout()</code> turns a run into positioned glyphs and <code>measure()</code> gives its box without the glyphs; both read a fixed-capacity cache, so a steady frame allocates nothing (22.2). The cooked payload is shared: a glyph pool face keeps a strong reference to it, so a hot reload that retires the payload never frees the bytes under a frame that still draws them; a laid-out run holds glyph ids only.</p>
 

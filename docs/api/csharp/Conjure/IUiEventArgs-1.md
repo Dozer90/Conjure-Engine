@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>The arguments of one <code><a href="UI.html">UI</a></code> event, generated nested in the facade that declares the event.</p>
+<p>The arguments of one UI event, generated nested in the facade that declares the event.</p>
 
 ## Syntax
 

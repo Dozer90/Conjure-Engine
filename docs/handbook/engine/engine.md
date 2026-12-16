@@ -17,8 +17,8 @@ kind: module
 `conjure::engine` (target `conjure_engine`, alias `conjure::engine`) is the module that owns every other
 module object and runs the frame: `application` with its twenty startup steps and reverse unwind, the frame loop
 over the ECS scheduler phases, the subsystem adapters that bind platform, rhi, assets,
-ecs, scene, audio, physics, renderer, scripting and modules into one process, the layer stack, `project.json`,
-the export pipeline and the module consumers. This chapter is for people changing the engine or adding a
+ecs, scene, audio, physics, renderer, ui, scripting and modules into one process, the runtime components, the layer
+stack, `project.json`, the export pipeline and the module consumers. This chapter is for people changing the engine or adding a
 subsystem.
 
 See `engine/src/engine/README.md` for additional implementation notes.
@@ -93,8 +93,9 @@ reverse), `executable_path.{h,cpp}`, `export_commands.{h,cpp}` (the dotnet comma
 `application::initialise()` runs the startup sequence in order: log sinks and level, `validate()`, the job system
 (`resolve_worker_count`: `AUTO_WORKER_COUNT` = hardware minus one clamped to [1, 16], 0 = inline), frame memory,
 the vfs mounts (`project://`, `assets://`, `engine://` next to the executable, `cooked://` for an exported folder;
-`modules://<name>/` joins at step 15), then the adapters in the order platform, rhi, assets, ecs, scene, audio,
-physics, renderer, scripting, modules (a module entry may add subsystems through the `application` service while
+`modules://<name>/` joins at step 15), the engine's runtime components
+([Runtime components](engine/guides/running-the-engine.md#runtime-components)), then the adapters in the order
+platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting, modules (a module entry may add subsystems through the `application` service while
 step 15 runs; they start right behind it), the user subsystems added before `initialise()` (step 16), every
 `post_startup` (the asset scan and import happen here,; the scripting handshake and game assembly load), every
 `register_systems` followed by `scheduler::finalise()`, the layers' `on_attach`, the startup scene. A startup scene
@@ -102,7 +103,8 @@ that does not load fails a runtime's `initialise()` with `STARTUP_SCENE_FAILED`;
 (`engine_config::editor`) logs a warning and starts over an empty world. Either way the error is kept in
 `application::startup_scene_failure()` until the next `initialise()` (the editor's `--exec` output opens with it). The first failure shuts the started adapters down in reverse (detaching the layers first when
 the scene failed) and the application returns to `CREATED`. `shutdown()` is idempotent: `jobs.wait_idle()`,
-`device.wait_idle()`, `scene_manager::unload_all()`, `asset_manager::collect()`, layers, adapters in reverse, core.
+`device.wait_idle()`, `scene_manager::unload_all()`, `asset_manager::collect()`, layers, adapters in reverse, the
+runtime components (the last application to stop lets them go), core.
 The assets adapter is stopped before the ecs adapter because `ecs::entity_archive` dereferences its registry in its
 destructor (section 12).
 
@@ -229,7 +231,9 @@ deferred to `layer_stack::apply_pending` like any other.
 | `audio_subsystem` | `audio_engine` (`engine::audio_config` mapped field by field onto `audio::audio_settings`, `NULL_DEVICE` -> null backend) | registers the audio components and `engine.audio_sync` (SYNC) / `engine.audio_finish_one_shots` (FRAME_END); owns the component voices through an `entity -> voice_id` record and releases each when it ends, is replaced by a `PLAY` or loses its component (a `REMOVED` observer on `audio_source`), and resets a component whose handle names a voice its entity does not own |
 | `physics_subsystem` | `physics_world` from `physics::physics_settings::from_json(project.physics, extensions.physics_layers)`; `engine::physics_config` supplies `enabled`, and `gravity` / `maxBodies` when the section does not name them | attaches the world, registers the physics systems and asset types, forwards `RELOADED`, and after a scene unload (`on_before_unload`) runs `collect_shapes()` at the next `end_frame` |
 | `renderer_subsystem` | `renderer`, `debug_draw` | registers the renderer components; adds `engine.render_bounds` (SYNC, main thread, runs while paused) with or without a renderer, so the null device and rendering disabled have it too: it adds or rewrites `local_bounds` from the loaded mesh asset's bounds, removes them while the mesh is null, unloaded or has no valid bounds, and once the mesh renderer goes removes only the bounds it wrote itself (another writer's stay); adds `engine.render_sync` / `engine.render_extract` only when a renderer exists; drives `upload_*` / `release_*` from asset events, converts `model_asset` to prefabs; submits camera views only for a runtime with a swapchain (`presents_cameras`) and gives the editor's renderer a back-buffer clear (`default_back_buffer_clear`) |
-| `scripting_subsystem` | `script_runtime` over the .NET host or the null host, `hot_reload_controller` | `initialize` + `load_game_assembly` in `post_startup` (after the bindings filled the table), the six scripting systems; on `on_before_unload` destroys the script instances of the unloading subtrees (`destroy_entities`), and every instance (`destroy_all`) only when `scene_manager::unload_leaves_nothing_alive` says no entity survives |
+| `ui_subsystem` | the game's `ui::ui_runtime` (`engine_context::ui`) with the `ui.text` budgets, the UI asset types; in a project with `ui.registry` it is the application's `ui_event_router` unless a host installed one first | `engine.ui_publish` and `engine.ui_update` (SYNC, also while paused, before `engine.render_sync`), and with a renderer `engine.ui_extract` (EXTRACT); in a runtime `post_startup` starts the game UI, in the editor Play and Stop do ([The game UI subsystem](engine/guides/running-the-engine.md#the-game-ui-subsystem)) |
+| `scripting_subsystem` | `script_runtime` over the .NET host or the null host, `hot_reload_controller` | `initialise` + `load_game_assembly` in `post_startup` (after the bindings filled the table), the seven scripting
+systems (`scripting.ui_dispatch` among them); on `on_before_unload` destroys the script instances of the unloading subtrees (`destroy_entities`), and every instance (`destroy_all`) only when `scene_manager::unload_leaves_nothing_alive` says no entity survives |
 | `modules_subsystem` | `module_manager` with the three consumers, the manifest-only static modules, the project's manifests and search paths | nothing per frame: queued requests apply in `application::run_frame` before the frame ([The frame loop](#the-frame-loop)), and the shutdown's `unload_all` holds the component registry too; `allowSharedLibraries` for a windowed host or a headless host with a project; an `EDITOR` host with a project shadow-copies binaries into `<project>/.conjure/module_cache`; the folder is shared and numbered from 1, so on Windows only one editor per project can load a native game module (a second editor's copy over the locked binary is `BINARY_COPY_FAILED`) |
 
 The renderer and audio component types are registered whenever the libraries are compiled, even with rendering

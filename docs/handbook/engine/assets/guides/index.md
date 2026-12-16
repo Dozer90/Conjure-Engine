@@ -13,8 +13,8 @@ API in detail.
 | Page | Covers |
 |---|---|
 | [Referencing and loading](referencing-and-loading.md) | `asset_ref<T>`, `asset_handle`, `asset_manager`, the load state machine, load batches, events |
-| [Database, importers and hot reload](database-and-import.md) | `asset_database`, `.meta` sidecars, writing an importer and a loader, registering an asset type, hot reload |
-| [Cooking, caches and packs](cooking-and-packs.md) | the cooked blob format, the cache, `asset_source` backends, `asset_cooker`, packs, plugin extension records |
+| [Database, importers and hot reload](database-and-import.md) | `asset_database`, mounts (read-only ones too), `.meta` sidecars, writing an importer and a loader, registering an asset type, hot reload |
+| [Cooking, caches and packs](cooking-and-packs.md) | the cooked blob format, the cache, `asset_source` backends, `asset_cooker` (what it ships, `extendRoots`, export inspectors), packs, plugin extension records |
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -49,10 +49,14 @@ Every asset is identified by a `uuid` (the alias `asset_id`), never by its path.
 its uuid, so nothing that referenced it breaks. Paths exist for people and tools and always carry a mount:
 
 ```
-assets://models/robot.gltf             the primary asset of a source in the project's assets directory
-assets://models/robot.gltf#mesh/Body   a sub-asset of it
-engine://shaders/default.vert          an engine built-in
+assets://models/robot.gltf               the primary asset of a source in the project's assets directory
+assets://models/robot.gltf#mesh/Body     a sub-asset of it
+engine://fonts/inter/inter.font.json     engine content: the engine font
 ```
+
+The `engine://` mount is the engine's own content, installed beside the executables and mounted read-only: the
+database never writes a `.meta` there, and every edit of its assets is refused (C++ guide:
+[Database, importers and hot reload](database-and-import.md#mounts)).
 
 `asset_manager::find("assets://...")` resolves a path to its uuid wherever the asset came from (editor cache
 or shipped pack).
@@ -82,9 +86,11 @@ change by comparing `ref.version()`.
 
 ### Packs
 
-Exporting cooks the closure of your scenes into one `content.cpak` plus a `manifest.json`. The runtime opens
-the pack with `pack_reader` and loads from it through exactly the same manager and loaders as the editor. Two
-exports of identical content are byte-identical.
+Exporting cooks the closure of your scenes into one `content.cpak` plus a `manifest.json`. Fonts and UI documents
+ship only when that closure reaches them, and each asset type can credit, refuse or ask for a runtime component
+for what it ships ([Cooking, caches and packs](cooking-and-packs.md#the-cooker)). The runtime opens the pack with
+`pack_reader` and loads from it through exactly the same manager and loaders as the editor. Two exports of
+identical content are byte-identical.
 
 ## Quick example
 

@@ -65,6 +65,8 @@ int run_game(std::span<const std::string_view> arguments) {
 | Pause, resume, step the simulation | `set_simulation_mode(PAUSED / RUNNING / STEP_ONCE)`, `step_fixed(n)` |
 | Run jobs inline for a deterministic run | `config.jobs.workerCount = 0` (`AUTO_WORKER_COUNT` picks the machine's count) |
 | Render a headless run into a picture and read it | `rendering.offscreenWidth` / `offscreenHeight`, then `application::read_back_offscreen()` ([Rendering without a window](#rendering-without-a-window)) |
+| Start and stop the game's UI around a game (the editor's Play and Stop) | `application::start_game_ui(settings)`, `stop_game_ui()` ([The game UI subsystem](#the-game-ui-subsystem)) |
+| Reach the game's UI runtime | `context().ui` (a `ui::ui_runtime`; null without the UI subsystem) |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -117,12 +119,12 @@ ignores it. When no backend has a software adapter, the start fails with `DEVICE
 `--software-adapter`; `project.json` has no key for it.
 
 `rendering.offscreenWidth` x `offscreenHeight` gives a headless runtime a picture to draw into. The engine draws the
-cameras a windowed run would show into a target of that size, and `application::read_back_offscreen()` returns it as
-a `core::image`. The target stands in for the window's swapchain and has its format, `RGBA8_UNORM`: the scene
-reaches it through the same tonemap and blit, so the image holds the sRGB-encoded bytes the blit wrote, as the
-read-back of an `RGBA8_SRGB` target would. `rendering.offscreenDebugView` picks what those cameras show: `NONE`
-for the lit picture, or `AMBIENT_OCCLUSION` for the ambient occlusion as grey (white where nothing occludes),
-without shadows. The three off-screen fields are set in code only.
+cameras a windowed run would show, and the game's UI over them, into a target of that size, and
+`application::read_back_offscreen()` returns it as a `core::image`. The target stands in for the window's swapchain and
+has its format, `RGBA8_UNORM`: the scene reaches it through the same tonemap and blit, so the image holds the
+sRGB-encoded bytes the blit wrote, as the read-back of an `RGBA8_SRGB` target would. `rendering.offscreenDebugView`
+picks what those cameras show: `NONE` for the lit picture, or `AMBIENT_OCCLUSION` for the ambient occlusion as grey
+(white where nothing occludes), without shadows. The three off-screen fields are set in code only.
 
 `validate()` also refuses (`INVALID_CONFIG`):
 
@@ -163,14 +165,16 @@ core::result<core::image> take_picture(const std::filesystem::path &projectDirec
 }
 ```
 
-`read_back_offscreen()` waits for the GPU and returns what the latest frame that drew a camera left in the target. A
-frame without a camera leaves the older picture in place, and a mesh whose asset is not on the GPU yet is left out of
-the frame. The call fails with:
+`read_back_offscreen()` waits for the GPU and returns what the latest frame that drew into the target left there: a
+frame that drew a camera, or the game's UI with no camera. With no camera the UI draws on the picture cleared to opaque
+black (the renderer's [UI-only view](../../renderer/guides/rendering-a-frame.md#the-game-picture-and-the-ui-only-view)),
+and `rendering.offscreenDebugView` applies to camera views only. A frame with neither a camera nor game UI leaves the
+older picture in place, and a mesh whose asset is not on the GPU yet is left out of the frame. The call fails with:
 
 | Error | When |
 |---|---|
 | `engine_error::NOT_AVAILABLE` | there is no target: the application is not running, rendering is off, the run is on the null device or in the editor, or the size is 0 x 0 |
-| core `INVALID_STATE` | no frame has drawn a camera into the target yet |
+| core `INVALID_STATE` | no frame has drawn into the target yet: before the first `step_frame()`, or neither a camera nor game UI so far |
 | core `UNSUPPORTED` | the engine was built without the renderer |
 | any other error | what `renderer::read_back` fails with, such as a lost device |
 
@@ -220,8 +224,8 @@ without one, a `project.json` without a `scripting` section included, gets `scri
 
 `project::load(directory)` reads `<directory>/project.json` (schema version 1, snake_case keys): `name`,
 `version`, `assets_root`, `cooked_root`, `startup_scene`, the `window`, `time`, `physics`, `rendering`, `audio`,
-`assets` (`hot_reload`), `scripting` and `modules` sections, `layers` (the 32 scene layer names), `cooked` and
-`runtime_components` (below).
+`assets` (`hot_reload`), `scripting`, `modules` and `ui` (`registry`, `default_font`, `text`) sections, `layers` (the
+32 scene layer names), `cooked` and `runtime_components` (below).
 Unknown top-level keys are kept in `extensions` and written back by `save()`; when `extensions` already has a member of
 the same name, that member is kept and the top-level key is dropped with a warning. Schema 1 reserves `"assets"`, so a
 file that used that key for its own data is parsed as the section and its unknown members are dropped on `save()` like
@@ -246,7 +250,8 @@ file, `"system"` for a system component). `project::parse` reads the key only wh
 entry fails with `PROJECT_INVALID`. In a source project the key is ignored with a warning and `save()` does not
 write it back. The runtime (`conjure_runtime`) installs the list at startup; in a Distribution build it then loads
 no other code, so an exported project without the key loads no runtime component at all
-([runtime_loading.h](../../core/runtime-loading.md)).
+([runtime_loading.h](../../core/runtime-loading.md)). The engine loads its own runtime components from the same list
+([Runtime components](#runtime-components)).
 
 `rendering.defaults` holds the project's rendering settings. Its `anti_aliasing` group sets the renderer's
 [anti-aliasing](../../renderer/guides/rendering-a-frame.md#anti-aliasing):
@@ -273,9 +278,11 @@ object, with one WARN in each case; `save()` writes the group in its new home.
 ## Startup, frames and shutdown
 
 `initialise()` runs the startup sequence in one call: the log sinks, the job system, frame memory,
-the virtual file system mounts (`project://`, `assets://`, `engine://`, `cooked://`), then one subsystem after
-another, every `post_startup` (the asset scan happens here), every `register_systems` followed by
-`scheduler::finalise()`, the layers' `on_attach` and the startup scene. Afterwards `state()` is `RUNNING`. A
+the virtual file system mounts (`project://`, `assets://`, `engine://`, `cooked://`), the engine's
+[runtime components](#runtime-components), then one subsystem after another (platform, rhi, assets, ecs, scene,
+audio, physics, renderer, ui, scripting, modules, then the ones a module or the executable added), every
+`post_startup` (the asset scan happens here), every `register_systems` followed by `scheduler::finalise()`, the
+layers' `on_attach` and the startup scene. Afterwards `state()` is `RUNNING`. A
 startup scene that is not a known asset, fails to load or whose source no longer imports is
 `STARTUP_SCENE_FAILED` for the runtime, which never runs a stale cached copy. The editor goes on: it warns about a
 scene it cannot load and opens the last cached copy of a scene that no longer imports, so the scene can be fixed.
@@ -296,21 +303,89 @@ The value survives `shutdown()`, and the next `initialise()` clears it.
 - `request_quit(code)` stops `run()` after the current frame; the worst code wins (`OK` < `INIT_FAILURE` <
   `RUNTIME_FAILURE` < `BAD_ARGUMENTS` < `DEVICE_LOST`).
 - `shutdown()` is idempotent and runs the reverse order: jobs idle, device idle, every scene unloaded, assets
-  collected, layers detached, subsystems stopped, core torn down.
+  collected, layers detached, subsystems stopped, runtime components let go, core torn down.
 
 > [!WARNING]
 > `add_subsystem()` and the layer stack's `push_layer()` are for *before* `initialise()`: a subsystem added later
 > asserts and is ignored, a layer pushed later attaches at the next frame boundary. Plugins add subsystems from
 > their module entry during startup instead.
 
+### Runtime components
+
+A runtime component is a shared library, built beside `conjure_runtime` and linking no engine code, that the engine
+loads only where a game needs it. There is one today: `freetype` (`conjure_freetype`), the rasteriser `DYNAMIC` fonts
+draw with (C++ guide: [The FreeType rasteriser](../../text/guides/freetype-rasteriser.md)). The engine loads its
+components at the end of the core startup, after the mounts and before any subsystem registers an asset type:
+
+| Run | What loads | A component that does not load |
+|---|---|---|
+| a cooked (exported) game | exactly the components its `project.json` lists in `runtime_components`, each from its listed file below the exported folder, once `core::runtime_loading::admit` allows it | stops startup with `engine_error::RUNTIME_COMPONENT_FAILED`, naming the component and the file. A library of another build is refused this way, naming both identities |
+| any other run (the editor, a game run from its sources) | every component the engine knows, from the executable's directory | one ERROR; the run goes on, and the work that needs the component fails on its own |
+
+A component that loads logs one INFO line, `runtime component 'freetype' loaded from '<file>'`. Installing
+`conjure_freetype` checks the library's identity (`text::install_freetype_component`), so a mismatched build is
+refused with `FONT_RASTERISER_MISMATCH` in the message. An export ships a component only when its cooked content
+needs one (C++ guide: [Export and diagnostics](export-and-diagnostics.md#runtime-components-in-an-export)).
+
+> [!WARNING]
+> A component is held per process, not per application, because what it installs is process-wide: there is one glyph
+> rasteriser for the whole process. The first application that needs it loads it. One started while another holds it
+> counts itself in and uses the loaded library, logging `runtime component 'freetype' is loaded already, from
+> '<file>'`; a cooked application does so too, and does not load its own listed file. The last application to stop
+> lets go of it after its subsystems, and with them the UI's glyph pool, have stopped: it uninstalls the rasteriser
+> (`text::uninstall_glyph_rasteriser()`), then unloads the library. So one application's `shutdown()` never unloads
+> code another still runs. Like the rest of startup and shutdown, this is main-thread only.
+
+### The game UI subsystem
+
+The `ui` subsystem gives the game's UI its place in the engine. It starts after the renderer and before scripting:
+
+- **Startup** registers the UI asset types, before `post_startup`'s asset scan, creates the `ui::ui_runtime` with the
+  project's text budgets (`ui.text`) and publishes it as `engine_context::ui`. In a project whose `ui.registry` names
+  a registry it also installs itself as the application's `ui_event_router`, unless a host installed one first
+  ([The engine's own router](frame-layers-and-time.md#the-engines-own-router)).
+- **`post_startup`** installs the runtime's image provider (the sizes of the loaded textures, with a renderer) and
+  font provider (the loaded font families: `ui.default_font` for text that names no family, the tofu fallback while
+  a family loads). It re-measures the UI whenever a font family or texture loads, reloads or unloads, and hands the
+  UI's event queue to scripting. A runtime (`engine_config::editor` false) then starts the game UI, before the
+  startup scene loads and so before the first `OnCreate`, whether or not the project names a startup scene.
+- **`register_systems`** adds the three systems that run it each frame
+  ([The game UI each frame](frame-layers-and-time.md#the-game-ui-each-frame)).
+
+Starting the game UI loads the registry `ui.registry` names and creates its `STARTUP` instances in the game context.
+Before it creates any, it loads the `ui.default_font` family and holds it resident for as long as the game's instances
+exist, so text with no font of its own draws with it from the first frame, and installs the engine's router if it
+is not installed yet.
+
+| Starting the game UI | Result |
+|---|---|
+| no `ui.registry`, no UI subsystem, or the instances exist already | succeeds and creates nothing |
+| `ui.registry` names no known asset | `NOT_FOUND`, naming the key; nothing is created. In a runtime, `initialise()` fails with it |
+| the registry does not load, or the asset is not a UI registry | the load's error, or `INVALID_STATE`; nothing is created |
+| a document of the registry does not load, or one of its instances cannot be created | one ERROR naming the registry entry; that instance is not created and the others are |
+| `ui.default_font` names no known asset, does not load or is not a font document | one ERROR naming the key; text with no font of its own draws the tofu family |
+
+The editor starts no game UI in its `initialise()`: its game's instances exist only while a game runs. Play calls
+`application::start_game_ui(settings)` with the `ui` settings of the project it edits, which may have gained
+`ui.registry` or a new `ui.default_font` since the editor started, before scripts start, so every `OnCreate` finds
+the instances it expects; a failure fails Play. Stop calls `stop_game_ui()` after scripts stop, so `OnDestroy` can
+still dispose its subscriptions; it destroys every game instance with its subscriptions and queued events, lets go
+of the registry, its documents and the default family, and is safe when nothing was started. The next start lays the
+UI out again before its first picture. `game_ui_has_list()` is true when the last frame drew the game UI onto the
+game picture (a list with at least one command); the editor's Game panel shows the picture for it when no camera
+draws the game. The UI runtime itself is the UI module's (C++ guide:
+[Running game UI](../../ui/guides/running-game-ui.md)).
+
 ## The service table
 
 `engine_context` is a struct of non-owning pointers, stable from `initialise()` to `shutdown()`: `app`, `config`,
 `project`, `time`, `frameMemory`, `jobs`, `filesystem`, `window`, `input`, `device`, `assets`, `assetDatabase`,
-`components`, `world`, `scheduler`, `scenes`, `renderer`, `physics`, `audio`, `scripting`, `modules`, `checks` and
-`stats`. A pointer is null when the module is compiled out, disabled by configuration or absent for this kind of
-project (`assetDatabase` is null in a cooked export; `renderer` and `device` are null with rendering off). Plugins
-receive the same struct as a module service (`context.require_service<engine::engine_context>()`).
+`components`, `world`, `scheduler`, `scenes`, `renderer`, `physics`, `audio`, `scripting`, `modules`, `checks`,
+`stats`, `renderDefaults`, `debugDraw` and `ui`. A pointer is null when the module is compiled out, disabled by
+configuration or absent for this kind of project (`assetDatabase` is null in a cooked export; `renderer` and
+`device` are null with rendering off). `ui`, the game's `ui::ui_runtime`, is set by the UI subsystem's startup and
+cleared at its shutdown, and is main-thread only. Plugins receive the same struct as a module service
+(`context.require_service<engine::engine_context>()`).
 
 > [!WARNING]
 > Every consumer early-outs on a null pointer. Dereferencing `context().physics` in a `--no-physics` run is a
@@ -332,8 +407,10 @@ project errors (`PROJECT_NOT_FOUND`, `PROJECT_PARSE_FAILED`, `PROJECT_INVALID`, 
 `ASSET_DATABASE_FAILED`, `RENDERER_INIT_FAILED`, `PHYSICS_INIT_FAILED`, `SCRIPT_RUNTIME_NOT_FOUND`,
 `SCRIPT_ASSEMBLY_LOAD_FAILED`, `SCRIPT_RUNTIME_INIT_FAILED`, `MODULE_LOAD_FAILED`, `SCHEDULER_CONFLICT`,
 `LAYER_ATTACH_FAILED`, `STARTUP_SCENE_FAILED`), `ALREADY_INITIALISED`, `NOT_INITIALISED`, `DEVICE_LOST`,
-`EXPORT_FAILED` and `NOT_AVAILABLE` (what a call reads does not exist in this run, such as the off-screen target of
-`read_back_offscreen()`). `engine_version_string()` and the `ENGINE_VERSION_*` constants identify the build.
+`EXPORT_FAILED`, `NOT_AVAILABLE` (what a call reads does not exist in this run, such as the off-screen target of
+`read_back_offscreen()`) and `RUNTIME_COMPONENT_FAILED` (a runtime component a cooked game lists did not load; the
+message names the component and its file). `engine_version_string()` and the `ENGINE_VERSION_*` constants identify the
+build.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -354,6 +431,8 @@ project errors (`PROJECT_NOT_FOUND`, `PROJECT_PARSE_FAILED`, `PROJECT_INVALID`, 
 | `result<void> application::initialise()` / `step_frame()` / `step_frame(f64)` / `int run()` / `void shutdown()` | the lifecycle |
 | `const optional<core::error> &application::startup_scene_failure() const` | the `STARTUP_SCENE_FAILED` error of the last `initialise()`, empty when the startup scene loaded or none was named |
 | `result<core::image> application::read_back_offscreen()` | the off-screen target of a headless runtime as an RGBA8 image (main thread; waits for the GPU) |
+| `result<void> application::start_game_ui(const ui_project_settings &)` / `void stop_game_ui()` | create the game UI's `STARTUP` instances from a registry, with the default font held, and destroy them again (the editor's Play and Stop); main thread |
+| `bool application::game_ui_has_list() const` | the last frame drew the game UI onto the game picture |
 | `void request_quit(exit_code = OK)` / `bool is_quit_requested()` / `exit_code current_exit_code()` | stopping |
 | `void set_simulation_mode(simulation_mode)` / `step_fixed(u32)` / `cancel_fixed_steps()` / `set_time_scale(f32)` | editor play, pause and step (`cancel_fixed_steps` drops a step the next frame has not run yet) |
 | `engine_context &context()` / `const engine_time &time()` / `const frame_stats &stats()` / `layer_stack &layers()` | what the application exposes |

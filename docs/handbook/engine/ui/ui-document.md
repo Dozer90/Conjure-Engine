@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/ui_document.h` |
-| C++ guides | N/A |
+| C++ guides | [Documents and registries](guides/documents-and-registries.md), [UI](guides/index.md), [Running the game UI](guides/running-game-ui.md) |
 
 <p>A compiled UI document: its contract, the store layout of its members and its text nodes.</p>
 

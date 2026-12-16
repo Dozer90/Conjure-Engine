@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IDisposable`](https://learn.microsoft.com/dotnet/api/system.idisposable) |
 
-<p>The token of one <code><a href="UI.html">UI</a></code> event subscription. Dispose ends it; disposing it again, or after its instance or owner went, does nothing.</p>
+<p>The token of one UI event subscription. Dispose ends it; disposing it again, or after its instance or owner went, does nothing.</p>
 
 ## Syntax
 

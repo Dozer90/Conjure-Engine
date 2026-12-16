@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/instance.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
 <p>One instance of a UI document: its document, its contract hash and its presentation store. A context creates and owns its instances; Game code names one by its <code><a href="handles/instance-handle.html">instance_handle</a></code>, never by pointer, and every call revalidates the handle.</p>
 

@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/contract.h` |
-| C++ guides | N/A |
+| C++ guides | [Documents and registries](guides/documents-and-registries.md), [UI](guides/index.md) |
 
 <p>A document&#x27;s <code><a href="contract/contract.html">contract</a></code>: its name (the generated C# class), its members by member index, and its hash.</p>
 

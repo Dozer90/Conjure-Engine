@@ -5,8 +5,8 @@
 
 <!-- doc-content:purpose:start -->
 The engine module is the object that runs a game. `conjure::engine::application` owns every other module
-(the window, the graphics device, the asset manager, the world, the scene manager, physics, audio, scripting
-and the plugin loader), starts them in a fixed order, runs one frame per `step_frame()` in the fixed phase
+(the window, the graphics device, the asset manager, the world, the scene manager, physics, audio, the game UI,
+scripting and the plugin loader), starts them in a fixed order, runs one frame per `step_frame()` in the fixed phase
 sequence of the ECS scheduler and shuts them down in reverse. Everything on these pages lives in
 `namespace conjure::engine`. You meet it in three places: the standalone runtime (`conjure_runtime`), the
 editor (which wraps the same application) and your own tests and tools, which drive it headless on null
@@ -20,9 +20,9 @@ backends.
    `project` (the parsed `project.json`). The descriptor comes from `engine_config::defaults()`,
    `headless_defaults()` or `application_desc::from_command_line()`, which merges defaults, `--headless`,
    `project.json` and the flags in that order.
-2. `initialise()` starts the subsystems in the documented order (platform, rhi, assets, ecs, scene, audio,
-   physics, renderer, scripting, modules, then yours) and loads the startup scene; a failure unwinds what
-   started and leaves the object reusable.
+2. `initialise()` loads the runtime components the run needs, starts the subsystems in the documented order
+   (platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting, modules, then yours) and loads
+   the startup scene; a failure unwinds what started and leaves the object reusable.
 3. `step_frame()` runs exactly one frame: time, input, the fixed-step loop, UPDATE and LATE_UPDATE, the
    transform pass, SYNC, EXTRACT, rendering and FRAME_END. `run()` loops it until `request_quit()` or
    `--frames`, then shuts down and returns an `exit_code`.
@@ -37,9 +37,9 @@ backends.
 
 | Page | Read it when you want to... |
 |---|---|
-| [Running the engine](running-the-engine.md) | build an `application` from a configuration or a command line, read `project.json`, understand the startup order, exit codes and the errors `initialise()` can return |
-| [The frame, layers and time](frame-layers-and-time.md) | hook into the frame with a `layer` or an `engine_subsystem`, route input to a game UI and tell it where the game's picture is, read `engine_time` and `frame_stats`, change the time scale, use per-frame scratch memory, pause and step the simulation |
-| [Export and diagnostics](export-and-diagnostics.md) | export a project into a standalone folder with `export_pipeline`, report self-checks through `check_registry` |
+| [Running the engine](running-the-engine.md) | build an `application` from a configuration or a command line, read `project.json`, understand the startup order, the runtime components and the game UI subsystem, exit codes and the errors `initialise()` can return |
+| [The frame, layers and time](frame-layers-and-time.md) | hook into the frame with a `layer` or an `engine_subsystem`, route input to a game UI and tell it where the game's picture is, see what the UI subsystem runs each frame, read `engine_time` and `frame_stats`, change the time scale, use per-frame scratch memory, pause and step the simulation |
+| [Export and diagnostics](export-and-diagnostics.md) | export a project into a standalone folder with `export_pipeline` (with its fonts, runtime components and notices), report self-checks through `check_registry` |
 
 ## Headers
 
@@ -99,6 +99,8 @@ app.shutdown();
 | forced delta | `time_settings::forcedFrameDeltaSeconds`: replaces the wall clock so runs are repeatable |
 | headless | `engine_config::headless`: the null platform, rhi and audio backends, no window |
 | cooked project | an exported folder whose `project.json` says `"cooked": true`; only `engine://` and `cooked://` are mounted |
+| runtime component | a shared library the engine loads at startup only where a game needs it, held once per process (`freetype` today; [Runtime components](running-the-engine.md#runtime-components)) |
+| game picture | the picture the player sees, which the game's UI draws onto: the window, a headless runtime's off-screen target, or the target a host such as the editor's Game panel names |
 
 ## See also
 

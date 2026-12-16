@@ -10,13 +10,17 @@
 | Overview | [Bindings](../../bindings.md) |
 
 <!-- doc-content:purpose:start -->
-What a script sees, by topic. The types live in `Conjure.Managed` (namespace `Conjure`); the native entries
-behind them are declared by `conjure/bindings/native_api_entries.h` and counted by
-`conjure/bindings/call_counters.h`. Your game project references `Conjure.Managed.dll`. The editor's `script.create`
-writes `scripts/Game.csproj` from the engine's template, `managed/Conjure.Templates/Game/Game.csproj`, when your
-project has none. `ConjureManagedDir` names the folder that holds the DLL: the `managed` folder beside
+What a script sees, by topic. The types live in `Conjure.Managed` (namespace `Conjure`), and the few that game code
+and UI code share (`Color`, `BindingStatus`, `ConjureNativeException`, `UiReadOnlyException`) in `Conjure.Ui`, the
+same namespace; the native entries behind them are declared by `conjure/bindings/native_api_entries.h` and counted by
+`conjure/bindings/call_counters.h`. Your game project references `Conjure.Managed.dll` and `Conjure.Ui.dll`. The
+editor's `script.create` writes `scripts/Game.csproj` from the engine's template,
+`managed/Conjure.Templates/Game/Game.csproj`, when your project has none. `ConjureManagedDir` names the folder that
+holds both DLLs, and a build fails at once when either is missing there: the `managed` folder beside
 `conjure_editor` (`bin/managed` in an engine build, `bin/<Config>/managed` in a multi-config one such as Visual
-Studio's). `Conjure.Managed.xml` beside the DLL gives your IDE the API's summaries; an exported game leaves it out.
+Studio's). `Conjure.Managed.xml` and `Conjure.Ui.xml` beside the DLLs give your IDE the API's summaries, and the
+`.pdb` files beside them the debugger's symbols. An exported game's `managed` folder holds the same assemblies,
+leaves the XML files out, and keeps the `.pdb` files only when the project's `scripting.debug_symbols` is true.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -45,6 +49,8 @@ Usage and complete examples are described in the reference sections below.
 | Report a self-check, read frame statistics | `Diagnostics.Check(name, passed, detail)`, `Diagnostics.Stats`, `Diagnostics.LastError` |
 | See which modules are loaded | `Modules.Registry` (read-only `ModuleInfo` list) |
 | Iterate thousands of components without per-entity calls | `ComponentQuery.Begin<T1, T2>()`, `NextChunk`, `ChunkView.Get<T>(column)` |
+| Show a screen, write a HUD value, handle a button | `UI.Instances.<Name>` (a generated facade), `UI.ShowScreen(screen)`, `hud.Health = 80`, `hud.PauseClicked.Subscribe(this, handler)` |
+| Skip gameplay input the game UI holds | `UI.CapturesPointer`, `UI.CapturesKeyboard`, `UI.CapturesGamepad` |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -334,6 +340,89 @@ using (ComponentQuery query = ComponentQuery.Begin<LocalTransform, RigidBodyData
 > itself throws `ArgumentException` at once; a reparent the scene refuses when it is applied (a cycle, the depth
 > limit) already returned and is logged as a warning.
 
+## The game UI
+
+The static `UI` class reaches the game UI's `GAME` context. For each UI document the editor generates a facade, a
+`readonly struct` that implements `IUiContract<T>`: a `ContractHash` constant, one C# property per document property,
+one `UiEvent<TArgs>` per event with its `TArgs` struct nested in the facade, `Instance` (the `UiInstance` it wraps)
+and `IsValid`. `UI.Instances` gains one property per registration of the project's UI registry
+([Game UI authoring and generated C#](../../../editor/editor/guides/game-ui-authoring.md) describes the generator;
+the registry is in [Documents and registries](../../ui/guides/documents-and-registries.md)). The examples use
+`GameplayHud`, the facade generated for the test fixture's document and committed in
+`managed/Conjure.TestScripts/Generated/UI`, registered as `Hud`.
+
+```csharp
+using Conjure;
+
+public sealed class PauseButton : ScriptBehaviour
+{
+    private UiSubscription _pause;
+
+    protected override void OnStart()
+    {
+        GameplayHud hud = UI.Instances.Hud;      // one native lookup: keep the facade on a hot path
+        UI.ShowScreen(hud);
+        hud.Health = 80;                         // staged; the UI shows it from the next SYNC
+        _pause = hud.PauseClicked.Subscribe(this, OnPauseClicked);
+    }
+
+    protected override void OnReload()
+    {
+        _pause = UI.Instances.Hud.PauseClicked.Subscribe(this, OnPauseClicked);   // a reload drops subscriptions
+    }
+
+    private void OnPauseClicked(in GameplayHud.PauseClickedArgs args)
+    {
+        Time.TimeScale = 0.0f;
+    }
+}
+```
+
+- `UI.Instances.Hud` is `UI.Instances.Get<GameplayHud>("Hud"u8)`, one native lookup per access. An unknown name never
+  throws: the facade's `IsValid` is false and its members throw `UiInstanceNotAliveException`. `IsValid` is true while
+  the instance lives and its contract is the facade's, and never throws.
+- A property setter stages the value; staged writes are published together at the start of the next `SYNC`, and a
+  getter sees this frame's earlier writes at once. A property the UI writes (an `OUTPUT` member, such as
+  `GameplayHud.Tint`) has only a getter; a write through `UiInstance` throws `UiReadOnlyException`. A `string` over
+  64 KiB of UTF-8 throws `ArgumentException`, and `null` is stored as `""`.
+- Every call passes the facade's `ContractHash`. A facade generated from an older version of the document throws
+  `UiContractMismatchException` instead of reaching the wrong member: generate the code again after changing a
+  document. A `UiInstance` call with a value kind other than the member's throws `ConjureNativeException`
+  (`KindMismatch`); a facade always uses the right one.
+- `UI.ShowScreen(screen)` makes the instance the shown screen at the start of the next `SYNC`; the screen shown before
+  is hidden and kept, and showing the shown screen again changes nothing. A gone instance throws
+  `UiInstanceNotAliveException`.
+- `UI.CapturesPointer`, `CapturesKeyboard` and `CapturesGamepad` read the frame block's `ui_capture` without a native
+  call: true while the game UI holds that input this frame, so gameplay can skip it (a click on a button does not
+  also fire the gun). The UI only holds presses, text and scrolling; releases, mouse moves and stick positions always
+  reach `Input` as well. Today the engine's router captures only the pointer: its `settle_capture_flags()` answers
+  `POINTER` or `NONE` ([The engine's own router](../../engine/guides/frame-layers-and-time.md#the-engines-own-router)),
+  so `CapturesKeyboard` and `CapturesGamepad` always read false until a later version adds keyboard and gamepad
+  focus.
+
+`UiEvent<TArgs>.Subscribe(script, handler)` returns a `UiSubscription`; the handler is a `UiHandler<TArgs>`, which
+takes `in TArgs args`, valid only while it runs. `args.Info` is a `UiEventInfo`: the `Instance` that raised the event,
+the `Player` (0 to 3, or 255 when no one player's UI raised it) and the `Method` (`UiChangeMethod.DIRECT` for a click,
+`SCRIPT` for a change a Game script wrote). The rules:
+
+- The handler runs for each occurrence in the next `UPDATE`, before the scripts' `OnUpdate`, whether the subscribing
+  script is active or not. The C++ side of that order is in
+  [Scripts, components and the runtime](../../scripting/guides/scripts-and-components.md#game-ui-events).
+- `Dispose()` ends it, and an occurrence already taken this frame is skipped; disposing again, or after the instance
+  or the subscribing script went, does nothing. Destroying the subscribing script or the instance ends it too.
+  `IsActive` is true while the handler still runs for new occurrences.
+- Three strikes: a handler that throws logs one ERROR per throw, and after the third throw in a row it is disabled
+  for this subscription only, with one WARN; a run that returns resets the count.
+- A hot reload drops every subscription, so a script that wants its events after a reload subscribes again in
+  `OnReload`, as above.
+- `Subscribe` throws `UiInstanceNotAliveException` for a gone instance, `UiContractMismatchException` for a facade
+  older than its document and `InvalidOperationException` for a script that is destroyed. Main thread only, like the
+  rest of the API.
+
+`UiEvent<TArgs>`'s public constructor, `new UiEvent<TArgs>(instance, contractHash, member)`, also reaches a property
+member, with an arguments struct of your own that implements `IUiEventArgs<T>`: its handler then runs for each change
+of that property.
+
 ## Hot reload
 
 Rebuild the game assembly (`script.compile` in the editor, or `dotnet build`) and the engine reloads it: it
@@ -343,7 +432,8 @@ the instances with the saved fields. The old instances get neither `OnDisable` n
 place in the game. An instance whose `OnCreate` threw runs `OnCreate` again instead, then `OnStart`, and one whose
 creation was still queued at the reload runs `OnCreate` on the new assembly. A class that vanished keeps its
 field JSON and is disabled with one warning; it comes back when a later build restores it. Private state resets to
-its initialisers. Plugin assemblies share the game load context, so a leaky plugin assembly prevents unloading.
+its initialisers, and every [game UI subscription](#the-game-ui) is dropped. Plugin assemblies share the game load
+context, so a leaky plugin assembly prevents unloading.
 <!-- doc-content:body:end -->
 
 ## Functions
@@ -366,6 +456,9 @@ its initialisers. Plugin assemblies share the game load context, so a leaky plug
 | `AssetRef<T>`, `AssetId`, `AssetState`, `AssetLoadPriority`, the asset tags, `Prefab`, `Scene` | assets, scenes, prefabs |
 | `Diagnostics`, `FrameStats`, `EnginePhase`, `Modules.Registry`, `ModuleInfo`, `Log`, `Time` | diagnostics and services |
 | `ComponentQuery`, `ChunkView`, `ComponentType<T>` | the DOD escape hatch |
+| `UI` (`Instances`, `ShowScreen<T>(in T)`, `CapturesPointer`, `CapturesKeyboard`, `CapturesGamepad`), `UiInstances` (`Get<T>(ReadOnlySpan<byte>)`), `IUiContract<T>`, `UiInstance` (`IsAlive`, `Matches`, `Get`/`Set` + `Boolean`, `Int32`, `Single`, `Color`, `String`, `Asset`) | the game UI's instances and values |
+| `UiEvent<TArgs>` (`Subscribe(ScriptBehaviour, UiHandler<TArgs>)`), `UiHandler<TArgs>`, `IUiEventArgs<T>`, `UiEventInfo`, `UiChangeMethod`, `UiSubscription` (`IsActive`, `Dispose`) | the game UI's events |
+| `UiReadOnlyException`, `UiInstanceNotAliveException`, `UiContractMismatchException` | the game UI's failures |
 <!-- doc-content:functions:end -->
 
 ------------------------------------------

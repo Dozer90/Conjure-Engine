@@ -175,16 +175,16 @@ is its summary.
 - Every public type gets at least: construction/destruction, happy path, failure path (each
   `error_code` a `result` function can return), edge cases (empty, max, invalid or stale handle).
 - Benchmarks live in `tests/benchmarks` and are not part of the default ctest run (the test presets
-  exclude the labels `benchmark|golden|downloaded|slow|process`).
+  exclude the labels `benchmark|golden|kit_visual|ui_visual|downloaded|slow|process`).
 - `tools/check_style.py` runs as the CTest entry `style.check` (label `style`) and in CI; every
   public header also compiles alone through `conjure_header_check` (part of the default build).
 - Formatting (`docs/design/08_testing.md` D17): `tools/check_style.py` is the only C++ style gate;
   `.clang-format` is an optional local aid that approximates `docs/CODE_STYLE.cpp` and that no CI step
   runs. C# layout is a gate: `dotnet format --verify-no-changes` must pass for `Conjure.Managed`,
-  `Conjure.Bootstrap` and `Conjure.TestScripts` (rules in the `[*.cs]` section of `.editorconfig`). The
-  CI step is the last of `style-and-headers`, reports all three projects, and runs the formatter of the
-  SDK its `actions/setup-dotnet` step installed (8.0.x), selected by a `global.json` the step writes when
-  the checkout has none.
+  `Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui` (rules in the `[*.cs]` section of
+  `.editorconfig`). The CI step is the last of `style-and-headers`, reports all four projects, and runs the
+  formatter the repository's `global.json` selects (SDK `10.0.100` with `rollForward` `latestFeature`: the
+  newest installed `10.0` SDK, which is the one its `actions/setup-dotnet` step installs).
 - Run everything with `python tools/build.py --test` (the host's default preset; on Windows it imports the MSVC
   environment itself). Configure Windows trees only through `tools/build.py`: a bare `cmake --preset` from a shell
   without that environment caches empty compiler flags, and the next configure refuses the tree.

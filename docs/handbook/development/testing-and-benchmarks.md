@@ -10,7 +10,8 @@ Every module ships tests, every public header has a test file, and every test is
 deterministic. This chapter documents the machinery that makes that cheap: the test support library under
 `tests/support/include/conjure/testing/`, the shared `main`, CMake registration, test naming and content, labels,
 preconditions and skipping, the header and style checks, how to write and run one test, the editor's and widget
-kit's tests and goldens, the GPU golden images, and the benchmarks.
+kit's tests and goldens, the game UI's goldens, acceptance, export and parity tests, the GPU golden images, and the
+benchmarks.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -161,16 +162,25 @@ leaves doctest's assertions without a `try`/`catch`.
 
 `tests/support/engine/` builds `conjure_test_support_engine` (`conjure::test_support_engine`; the `_shared`
 twin for `LINK_ENGINE_SHARED` executables) on top of the core library and `conjure::engine`, with the optional
-renderer, physics, audio and scripting libraries when they are compiled. `soft_raster`'s core builds in every tree.
-In a tree with ImGui (an editor build) the library also compiles `soft_raster`'s ImGui entry
-(`soft_raster_imgui.cpp`), takes ImGui's include directories and definitions for it, never its code, and defines
-`CONJURE_TESTING_SOFT_RASTER_IMGUI=1` publicly: `soft_raster.h` declares the entry only under that switch, so a tree
-without ImGui refuses a call at compile time instead of at link time. Where the editor core is
+renderer, physics, audio and scripting libraries when they are compiled. Where the editor core is
 built, the static library (not the `_shared` twin, whose executables have the editor core inside `conjure_shared`)
 also compiles `stress_sample` and links `conjure::editor_core`. Where the bindings are built, both variants compile
 `binding_exclusions` (`conjure_shared` holds the bindings too). Headers are under
 `tests/support/engine/include/conjure/testing/`, self-tests in `tests/support/tests/engine/`
 (`conjure_support_engine_tests`), and `check_style.py --tests-mirror-headers` pairs the two like a module.
+
+The same folder builds the CPU rasteriser, `soft_raster.h` and `raster_draw_list.h`, as a library of its own,
+`conjure_test_support_soft_raster` (`conjure::test_support_soft_raster`), with a `_shared` twin
+(`conjure::test_support_soft_raster_shared`) compiled against `conjure::shared` where that exists. It needs
+`conjure::core` only, so the folder declares it before it checks for `conjure::engine`, and it exists in every tree.
+Each engine support library links its own variant publicly, so an `ENGINE` module reaches the rasteriser without
+naming it. A test module that links no engine test support lists it in its `DEPS`: `conjure_renderer_tests`, whose
+`test_ui_coverage_reference.cpp` holds the renderer's SDF coverage shader to it, and `conjure_ui_visual_tests`
+([Game UI tests](#game-ui-tests)). In a tree with ImGui (an editor build) the library also compiles `soft_raster`'s
+ImGui entry (`soft_raster_imgui.cpp`), takes ImGui's include directories and definitions for it, never its code, and
+defines `CONJURE_TESTING_SOFT_RASTER_IMGUI=1` publicly: `soft_raster.h` declares the entry only under that switch, so
+a tree without ImGui refuses a call at compile time instead of at link time. `conjure_header_check` compiles both
+headers alone, and their self-tests are in `conjure_support_engine_tests` with the rest.
 
 | Header | Provides | Use it for |
 |---|---|---|
@@ -182,7 +192,8 @@ also compiles `stress_sample` and links `conjure::editor_core`. Where the bindin
 | `conjure/testing/stress_sample.h` | the sample's names and counts (`STRESS_SAMPLE_COMMAND_FILE`, `STRESS_SAMPLE_SCENE_FILE`, `STRESS_SAMPLE_GENERATED_SCENES`, `STRESS_SAMPLE_MESH_META_FILE`, `STRESS_SAMPLE_MESH_SUB_ASSET`, `STRESS_SAMPLE_GRID_SIDE`, `STRESS_SAMPLE_BOX_COUNT`, `STRESS_SAMPLE_ENTITY_COUNT`, `STRESS_SAMPLE_BODY_COUNT`), `HEADLESS_EDITOR_REPLY_TIMEOUT_SECONDS` (30 s), `MISSING_DOTNET_EXECUTABLE`, `stress_sample_replay`, `headless_editor_options`, `stress_sample_mesh_id`, `stage_stress_sample`, `replay_stress_sample` | staging `samples/stress_test`, replaying its command file through an in-process headless editor over the copy and then booting the scene the replay saved, as `integration.stress_sample` and `benchmark.engine.full_frame_10k_stress_sample` do; `headless_editor_options` (headless, no protocol server, the engine at `WARN`, a scratch user configuration folder, the 30 s asynchronous-reply timeout, the project trusted for that editor only) serves any test's in-process headless editor; built only where `conjure::editor_core` exists, and only in the static library |
 | `conjure/testing/golden_image.h` | `golden_options`, `golden_result`, `golden_reference_format`, `golden_image::render_headless`, `render_offscreen`, `platform_backend_name`, `compare`, `compare_images`, `make_diff`, `reference_path`, `output_directory` | the golden-image scenarios. `render_headless` renders a scene through a `headless_engine` on the software adapter of the backend `backendName` names (`"d3d12"`, WARP, or `"vulkan"`; `platform_backend_name()` is the platform's) into a `width` x `height` off-screen target, steps `settleFrames` frames at 1/60 s and reads the picture back; it refuses a bad size, any other backend name and, without `projectDirectory`, a scene path that is not absolute before it builds a fixture, and returns `INVALID_STATE` when no camera drew a view. `render_offscreen` is the same behind `CONJURE_TEST_GOLDEN_IMAGES`. References are `reference/<scene>/<backend>.jxl`, lossless JPEG XL tagged sRGB that the renderer module reads and writes (`.png` with `referenceFormat` `PNG`); update mode writes in the reference's format, and `actual.png` and `diff.png` stay PNG. The default limits let up to 0.5 % of the pixels be wholly wrong (a 33x33 block at 640x360), so review the reference images of a PR, which is the guard against a small missing object |
 | `conjure/testing/raster_draw_list.h` | `raster_draw_list` (`vertices`, `indices`, `commands`), `raster_vertex` (`x`, `y`, `u`, `v`, `colour`), `raster_command` (`clip`, `texture`, `vertexOffset`, `firstIndex`, `indexCount`, `edgeGain`, `material`), `raster_clip`, `raster_material` (`SOLID`, `TEXTURE`, `COVERAGE`, `SDF`), `pack_raster_colour`, `sdf_target_pixels_per_bake_pixel`, `sdf_edge_gain` | the input of `soft_raster`'s core, with no ImGui type: triangles in target pixels, drawn three indices at a time from each command's `firstIndex`, every index counted from its `vertexOffset`, under the command's scissor, texture and material. Colours are straight-alpha RGBA8, red in the low byte (`pack_raster_colour`); texture coordinates are fractions of the texture. `SOLID` draws the vertex colour and reads no texture, `TEXTURE` multiplies it by an RGBA8 texel, `COVERAGE` multiplies its alpha by a one-byte coverage texel (`raster_texture_format::R8`), and `SDF` multiplies its alpha by the coverage of a one-byte signed distance field, `saturate(0.5 + (s - 128) * edgeGain)`, with `edgeGain` from `sdf_edge_gain` |
-| `conjure/testing/soft_raster.h` | `soft_raster` (`add_texture`, `clear`, `draw`, `pixels`, `pixel`, `width`, `height`, `pixel_hash`, `to_image`, `write_png`), `raster_texture` (`format`: `raster_texture_format::RGBA8` or `raster_texture_format::R8`), `raster_stats` (`outOfRangeTriangles` and `rejectedCommands` among its counters) | rasterising draw lists on the CPU into the same bytes on every compiler and platform (integer pipeline after one rounding to 8 sub-pixel bits, top-left fill rule, the renderer backend's scissor arithmetic), for the [widget kit goldens](#widget-kit-goldens), the painter's pixel-coverage cases and the GPU golden case `ui_draw_list`, which compares the game UI's GPU picture with it. The core, `draw(const raster_draw_list &)`, builds in every tree; a command whose indices leave the list, or an `SDF` command whose edge gain is not finite, is negative or is 2^20 or more, is not drawn and counts in `rejectedCommands`. `draw(const ImDrawData &)` is an adapter that maps ImGui's vertices and clip rectangles through `DisplayPos` and `FramebufferScale` into target pixels and draws them through the core, skipping and counting draw callbacks; it exists only where ImGui does (above), and the header itself includes no ImGui |
+| `conjure/testing/soft_raster.h` | `soft_raster` (`add_texture`, `clear`, `draw`, `pixels`, `pixel`, `width`, `height`, `pixel_hash`, `to_image`, `write_png`), `raster_texture` (`format`: `raster_texture_format::RGBA8` or `raster_texture_format::R8`), `raster_stats` (`unknownTextures`, `outOfRangeTriangles` and `rejectedCommands` among its counters) | rasterising draw lists on the CPU into the same bytes on every compiler and platform (integer pipeline after one rounding to 8 sub-pixel bits, top-left fill rule, the renderer backend's scissor arithmetic), for the [widget kit goldens](#widget-kit-goldens), the painter's pixel-coverage cases, the [game UI tests](#game-ui-tests) and the GPU golden case `ui_draw_list`, which compares the game UI's GPU picture with it. The core, `draw(const raster_draw_list &)`, builds in every tree; a command whose indices leave the list, or an `SDF` command whose edge gain is not finite, is negative or is 2^20 or more, is not drawn and counts in `rejectedCommands`. A command whose texture was never added with `add_texture`, or whose texture has the wrong format for its material, counts in `unknownTextures` and is drawn as the renderer's `ui_pass` draws a texture that does not resolve: a `TEXTURE` command samples opaque white, so it draws its vertex colour, and a `COVERAGE` or `SDF` command (a glyph page that is not ready) is not drawn. Every kit golden and game UI golden checks that `unknownTextures` is 0. `draw(const ImDrawData &)` is an adapter that maps ImGui's vertices and clip rectangles through `DisplayPos` and `FramebufferScale` into target pixels and draws them through the core, skipping and counting draw callbacks; it exists only where ImGui does (above), and the header itself includes no ImGui |
+| `conjure/testing/fake_ui_router.h` | `fake_ui_router`: the answers `mConsumeAll` and `mFlags`, the removal targets `mRemoveFrom` and `mRemoveOnSettle`, the switch `mRecord`, the records `mRouteCount`, `mSettleCount`, `mRouted` and `mRoutedAtSettle`; `route_event`, `settle_capture_flags`, `saw(text)`, `clear()` | an `engine::ui_event_router` a case installs with `application::set_ui_event_router` in place of the game UI, as the engine's event pump cases and the bindings' `Time` cases do. It answers `mConsumeAll` for every routed event and `mFlags` when the pump settles the capture flags, counts both calls and, while `mRecord` is set, records each event's `platform::to_string` text (`saw()` searches it) and the route count at each settle. With `mRemoveFrom` or `mRemoveOnSettle` set it removes itself from that application at its next event or while settling, which is how a case proves the pump survives a router that goes away mid-frame. `clear()` forgets the calls and keeps the answers. With `mRecord` off it allocates nothing, for a case under an allocation gate or a `headless_engine` memory check. Declare it before the application, so it outlives it; main thread only. Self-test: `tests/support/tests/engine/test_fake_ui_router.cpp` |
 | `conjure/testing/binding_exclusions.h` | `binding_exclusion` (`id`, `function`, `reason`), `binding_exclusion_list` (`exclusions`, `problems`, `valid()`), `read_binding_exclusions(root)`, `load_binding_exclusions(path)` | the rules of `tests/binding_exclusions.json` in one place for the two tests that apply them, `bindings.call_counters` (offline) and the `feature_test` scene run: `schema` 1, an `exclusions` array, every `function` a native entry named once, every `reason` non-empty and on one line. Each broken rule is one message in `problems` and its entry is left out of `exclusions`; loading fails only for a file that cannot be read or is not JSON. Self-test: `tests/support/tests/engine/test_binding_exclusions.cpp`; built only where `conjure::bindings` exists |
 | `conjure/testing/log_category.h` | `LOG_TESTING` | the library's own messages |
 
@@ -277,7 +288,7 @@ option exits with code 3.
 | `--conjure-seed=N` (decimal or `0x` hex) | `CONJURE_TEST_SEED` | `0x5EED` | seeds `core::random::default_engine()`; read back through `environment().seed` |
 | `--conjure-threads=N` (<= 1024) | `CONJURE_TEST_THREADS` | `clamp(hardware_concurrency(), 2, 8)` | `environment().jobThreadCount`; `0` runs every job inline |
 | `--conjure-isolated` | `CONJURE_TEST_ISOLATED` | off (CTest passes it) | unmet preconditions exit 77 instead of returning |
-| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | tests that keep a reference overwrite it: the [GPU golden images](#gpu-golden-images), the [widget kit goldens](#widget-kit-goldens), the editor's [structural references](#structural-references), the protocol dump `docs/generated/editor_protocol.json` and the scene round-trip fixture |
+| `--conjure-update-golden` | `CONJURE_TEST_UPDATE_GOLDEN` | off | tests that keep a reference overwrite it: the [GPU golden images](#gpu-golden-images), the [widget kit goldens](#widget-kit-goldens), the editor's [structural references](#structural-references), the [game UI goldens](#the-game-ui-goldens) and the HUD export's picture ([The export test](#the-export-test)), the protocol dump `docs/generated/editor_protocol.json` and the scene round-trip fixture |
 | `--conjure-continue-on-assert` | `CONJURE_TEST_CONTINUE_ON_ASSERT` | off | an unexpected assert on the test thread fails the case and continues instead of aborting |
 | - | `CONJURE_TEST_WINDOW=1` | off | `precondition::REAL_WINDOW` holds; never in CI |
 | - | `CONJURE_TEST_DOWNLOADED_ASSET_ROOT` | compile definition | the one variable that overrides a compiled-in path, for testing the precondition itself |
@@ -301,8 +312,8 @@ turns into *Not Run*; in a direct run it emits a doctest `MESSAGE` and returns f
 | `DOTNET_RUNTIME` | the probe the scripting, bindings and engine support libraries install finds the managed SDK this tree built (`Conjure.Managed.dll` under the `CONJURE_TEST_MANAGED_DIR` definition) and a .NET runtime (`scripting::is_runtime_available()` finds `hostfxr`); guards every `[dotnet]` and `[scripting]` case. The runtime tests install their own probe (`tests/runtime/runtime_test_support.cpp`): the managed SDK in `managed/` next to `conjure_runtime`, `Conjure.TestScripts` v1 and a .NET runtime; their `[dotnet]` case is compiled only where `CONJURE_RUNTIME_TEST_HAS_DOTNET` is 1 |
 | `LOOPBACK_TCP` | the probe `tests/editor/editor_test_support.cpp` installs can open and connect a loopback socket; guards the TCP transport cases |
 
-The default test presets exclude the labels `benchmark|golden|kit_visual|downloaded|slow|process`, so a fresh clone
-without network is green. `tools/ctest_check_skips.py` reads the JUnit reports of a job's
+The default test presets exclude the labels `benchmark|golden|kit_visual|ui_visual|downloaded|slow|process`, so a
+fresh clone without network is green. `tools/ctest_check_skips.py` reads the JUnit reports of a job's
 `ctest` runs (`--junit`, repeatable) and the labels from `ctest --show-only=json-v1` and fails on any *Not Run*
 whose labels are not in `CONJURE_TEST_ALLOWED_SKIPS` (or `--allow-label`) and whose name carries no `--allow-tag`
 tag; CI runs it over both reports of a leg with `--allow-tag window --allow-tag downloaded --allow-tag audio_device`,
@@ -573,24 +584,28 @@ leak; an unexpected `CONJURE_ASSERT` prints its source location and aborts the p
 | `style` | `style.check`, `style.check_tool`; also the `exports.*` entries (labels `exports;style`, section 9) | run |
 | `kit_conformance` | the widget kit's conformance suite: the editor cases tagged `[kit_conformance]` or `[kit_visual]`, plus `style.check` and `style.check_tool` ([Editor and widget kit tests](#editor-and-widget-kit-tests)) | run, except the `kit_visual` cases among them |
 | `kit_visual` | the widget kit's goldens, the editor cases tagged `[kit_visual]` (timeout 600 s; [Widget kit goldens](#widget-kit-goldens)) | excluded by every test preset; pull-request CI runs them on its Windows legs |
-| `build` | `editor.kit_labels` (the kit's labels checked against their tags in the build tree), `build.abi_identity_non_ascii_path` (the ABI identity script over a non-ASCII path), `build.managed_project_references` (the managed `<ProjectReference>` parser through the source-tree check), the configure probes `build.missing_engine_module_fails_configure`, `build.missing_core_area_fails_configure`, `build.missing_test_module_fails_configure`, `build.missing_core_test_area_fails_configure`, `build.missing_benchmarks_fail_configure`, `build.missing_integration_fails_configure` (a listed directory without its CMakeLists.txt stops the configure) `build.development_links_without_incremental` (Development links with /INCREMENTAL:NO), `build.msvc_flag_rules` (the MSVC flag rules for cl/clang-cl defaults, hand-set flags and poisoned caches, and the repair command's preset and options) and `build.msvc_flags_without_environment_fail_configure` (a cache with empty MSVC flags stops the configure with the repair command); `build.renderer_off_configure` (labels `build;slow`, so only the nightly presets run it: a renderer-off configure that asks for the runtime or the editor stops, section 9); the fourteen notices probes of `cmake/ConjureNotices.cmake` (`notices.configure_*`, `notices.*_fails_configure`, `notices.host_files_without_flag_fail_configure`, `notices.ship_places_and_restores_the_file`); `runtime.msvc_runtime_folder_rules` (labels `runtime;build`: which Visual C++ redistributable folder a Distribution build ships, probed over fake folders on every platform) | run |
+| `ui_visual` | the game UI's goldens, every case of `conjure_ui_visual_tests` (`unit;ui_visual`, timeout 600 s; [The game UI goldens](#the-game-ui-goldens)) | excluded by every test preset; pull-request CI runs them on its Windows legs, in the step that runs `kit_visual` |
+| `build` | `editor.kit_labels` (the kit's labels checked against their tags in the build tree), `build.abi_identity_non_ascii_path` (the ABI identity script over a non-ASCII path), `build.managed_project_references` (the managed `<ProjectReference>` parser through the source-tree check), the configure probes `build.missing_engine_module_fails_configure`, `build.missing_core_area_fails_configure`, `build.missing_test_module_fails_configure`, `build.missing_core_test_area_fails_configure`, `build.missing_benchmarks_fail_configure`, `build.missing_integration_fails_configure` (a listed directory without its CMakeLists.txt stops the configure) `build.development_links_without_incremental` (Development links with /INCREMENTAL:NO), `build.msvc_flag_rules` (the MSVC flag rules for cl/clang-cl defaults, hand-set flags and poisoned caches, and the repair command's preset and options) and `build.msvc_flags_without_environment_fail_configure` (a cache with empty MSVC flags stops the configure with the repair command); `build.renderer_off_configure` (labels `build;slow`, so only the nightly presets run it: a renderer-off configure that asks for the runtime or the editor stops, section 9); the forty notices probes of `cmake/ConjureNotices.cmake`: 38 configure probes (`notices.configure_*`, `notices.*_fails_configure` and `notices.*_fail_configure`) and the two build probes `notices.ship_places_and_restores_the_file` and `notices.ship_component_fragment_follows_its_registration`; `runtime.msvc_runtime_folder_rules` (labels `runtime;build`: which Visual C++ redistributable folder a Distribution build ships, probed over fake folders on every platform) | run |
 | `tools` | `build.driver_tool`, `build.prune_tool`, `test_assets.downloader_tool`, `native_api.generator_tool`, `agents.skills_tool`, `runtime.check_distribution_symbols_tool` and `runtime.check_distribution_paths_tool` (both labelled `runtime;tools`): the tool self-tests; `build.driver_tool` and `build.prune_tool` are not under `build` | run |
 | `third_party` | the libjxl pin probes `third_party.jxl_*` (also labelled `build`), listed in [JPEG XL](../project-reference/third-party-dependencies/jpeg-xl.md#5-checks) | run |
 | `managed` | `conjure_managed_sources_match.<name>` and `conjure_managed_source_tree_clean.<name>`, registered per managed project by `cmake/ConjureManaged.cmake`; `conjure_managed_layout.beside_executables` (the SDK beside the executables, section 9), registered by `managed/CMakeLists.txt` | run |
 | `docs` | `docs.check`, `docs.check_tool`, `docs.driver_tool`, `docs.regeneration_tool`, `docs.generated_up_to_date` | run |
 | `generated` | `conjure_scripting_api_generated_up_to_date`, `brand.icons_up_to_date`, `brand.icons_tool`, `agents.skills_up_to_date` (section 9), `notices.up_to_date` (`python -I tools/third_party_notices.py --check --manifest <build>/notices/third_party_notices.json`: fails while `THIRD_PARTY_NOTICES.md` differs from the licence files the tree fetched), `notices.tool` (the tool's self-test); both need a Python interpreter | run |
 | `integration`, `engine`, `bindings`, `editor`, `runtime`, `benchmarks` | the suites (`benchmarks` is the harness self-test, not the scenarios) | run |
-| `dotnet` | cases that start the real CLR (`tests/scripting`, `tests/bindings`, the `[scripting]` integration scenarios, the scripting benchmarks) | run; *Not Run* without the SDK |
+| `dotnet` | cases that start the real CLR (`tests/scripting`, `tests/bindings`, the `[scripting]` integration scenarios, the scripting benchmarks) and the `[dotnet][slow]` cases of `tests/editor`, `tests/engine` and `tests/integration`, which build C# with the real dotnet | run; *Not Run* without the SDK; the `[dotnet][slow]` cases also carry `slow`, so only the nightly presets run them |
 | `benchmark` | one entry per scenario of `conjure_benchmarks` (`benchmark.<module>.<scenario>`, plus the module label) | excluded; nightly `benchmarks-ci-class` |
-| `golden`, `downloaded`, `slow`, `process` | GPU golden images (`conjure_golden_tests`, registered only with `CONJURE_TEST_GOLDEN_IMAGES` on, [GPU golden images](#gpu-golden-images)), downloaded fixtures (`conjure_downloaded_tests`, [Downloaded-asset tests](#downloaded-asset-tests)), > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`) | excluded; `nightly-test` excludes only `benchmark` and `kit_visual`; CI runs `downloaded|process` in a second step |
+| `golden`, `downloaded`, `slow`, `process` | GPU golden images (`conjure_golden_tests`, registered only with `CONJURE_TEST_GOLDEN_IMAGES` on, [GPU golden images](#gpu-golden-images)), downloaded fixtures (`conjure_downloaded_tests`, [Downloaded-asset tests](#downloaded-asset-tests)), > 1 s cases, tests that spawn an executable (`tests/runtime`, `test_editor_process`) | excluded; `nightly-test` excludes only `benchmark`, `kit_visual` and `ui_visual`; CI runs `downloaded|process` in a second step |
 
 Doctest's discovery gives every case of an executable the same labels. `tests/editor`, `tests/engine`,
 `tests/integration` and `tests/downloaded` therefore each write a file of label rules that CTest reads after discovery
 (`conjure_<module>_tests_tag_labels.cmake`, a `TEST_INCLUDE_FILES` entry), which gives a case whose name carries
 `[slow]` the label `slow` as well. A `[slow]` integration case, such as `integration.stress_sample`, carries
-`unit;integration;slow`: the default presets leave it out and the nightly presets run it. A `[slow]` downloaded case
-carries `unit;downloaded;slow` ([Downloaded-asset tests](#downloaded-asset-tests)). The editor's file handles more
-tags ([Conformance](#conformance)).
+`unit;integration;slow`: the default presets leave it out and the nightly presets run it. A `[dotnet][slow]` case
+builds C# with the real dotnet and carries `dotnet` too: in `tests/integration` it gets `unit;integration;dotnet;slow`
+and a 660 s timeout, its doctest timeout of 600 s and a minute more, so a hung build fails the case by name before
+CTest kills the process (`tests/engine` and `tests/editor` do the same with timeouts of their own). A `[slow]`
+downloaded case carries `unit;downloaded;slow` ([Downloaded-asset tests](#downloaded-asset-tests)). The editor's file
+handles more tags ([Conformance](#conformance)).
 
 Filter with `ctest -L <label>` or `python tools/build.py --test -L <label>`; `-R` filters by entry name.
 
@@ -723,8 +738,9 @@ ctest --test-dir build/<preset> -L kit_visual --output-on-failure
 build/<preset>/bin/conjure_editor_tests -tc="*[kit_visual]*"
 ```
 
-Every test preset leaves `kit_visual` out by name; pull-request CI runs it in a step of its own on the Windows legs
-([Continuous Integration](continuous-integration.md#3-steps-of-every-job)). The cases have a 600 s timeout.
+Every test preset leaves `kit_visual` out by name; pull-request CI runs it on the Windows legs in a step it shares
+with the [game UI goldens](#the-game-ui-goldens) ([Continuous Integration](continuous-integration.md#3-steps-of-every-job)).
+The cases have a 600 s timeout.
 
 A failing comparison writes two PNG files under
 `build/<preset>/test_output/conjure_editor_tests/kit_golden/<name>/<variant>/`: `actual.png`, the render, and
@@ -765,6 +781,163 @@ lossless file holds the same pixels at every effort. There is no other step.
 > Regenerate the goldens and the structural references only from a build whose `review.png` renders were reviewed and
 > approved, never to make a failing check pass. Update mode accepts any change, so review every rewritten reference
 > before committing it: the images in the pull request are the only guard against an unintended one.
+
+## Game UI tests
+
+The game UI module's own unit tests are `conjure_ui_tests` ([UI module](../engine/ui.md#testing)). Five more groups
+test the game UI the way a game uses it:
+
+| Test | Executable | Labels | What it covers |
+|---|---|---|---|
+| `tests/ui/visual/test_ui_visual.cpp` | `conjure_ui_visual_tests` | `unit;ui_visual` | the CPU goldens of each element kind at three surfaces ([The game UI goldens](#the-game-ui-goldens)) |
+| `tests/integration/test_ui_acceptance.cpp` | `conjure_integration_tests` | `unit;integration`; the `[dotnet][slow]` case `unit;integration;dotnet;slow` | the module's acceptance criteria on the HUD fixture ([The acceptance cases](#the-acceptance-cases)) |
+| the HUD cases of `tests/engine/test_export.cpp` | `conjure_engine_tests` | `unit;engine`; the `[dotnet][slow]` case `unit;engine;dotnet;slow` | the HUD fixture exported and its picture drawn from the pack ([The export test](#the-export-test)) |
+| `tests/editor/test_ui_parity.cpp` | `conjure_editor_tests` | `unit;editor` | the editor and the runtime draw the same UI ([Parity between the editor and the runtime](#parity-between-the-editor-and-the-runtime)) |
+| `conjure_runtime - the exported game UI fixture boots headless and loads FreeType for its HUD` in `tests/runtime/test_runtime_boot.cpp` | `conjure_runtime_tests` | `unit;runtime;process` | the exported HUD fixture runs 60 headless frames in its own `conjure_runtime`, which loads `conjure_freetype` from the exported folder and logs no error, no UI diagnostic and no tofu |
+
+The test presets run everything else here and leave out three things: the goldens (`ui_visual`), the runtime case
+(`process`) and the `[dotnet][slow]` cases (`slow`). Pull-request CI runs the runtime case and, on its Windows legs,
+the goldens in steps of their own, and the nightly runs run the `[dotnet][slow]` cases.
+
+### The HUD fixture
+
+`tests/assets/projects/ui_hud/` is a small game UI project shaped like an arcade game's HUD. `tests/assets/README.md`
+describes every file and how to change it; in short:
+
+- `project.json` turns scripting on (`managed/Game.dll`), names the registry `assets://ui/hud.uiregistry.json` as
+  `ui.registry` and the engine's Inter (`engine://fonts/inter/inter.font.json`) as `ui.default_font`.
+- `assets/ui/hud.ui.json` is the screen. Its contract `ScoreHud` has the properties `Score`, `MaxScore` and `Paused`
+  and the event `PauseRequested`. It draws an opaque root panel, a translucent backdrop, an icon image, the label
+  `ScoreLabel` with no font of its own showing `Score {0, number}`, a bar whose end is `Score` as a `ratio` of
+  `MaxScore`, a label that `select`s `Paused` or `Playing`, and a button whose click `emit`s `PauseRequested`.
+- `assets/ui/hud.uiregistry.json` creates the screen twice at startup, as `Hud` and `SecondHud`.
+- The startup scene holds one entity and no camera, `ScoreProbe`, with the script `Game.ScoreProbe`.
+- `scripts/ScoreProbe.cs` holds the hand-written `ScoreHud` facade and the script, which writes `Score = 120` and shows
+  the HUD in `OnCreate`, and writes `Paused` when `PauseRequested` is raised. `scripts/Game.csproj` is a byte copy of
+  the game template.
+
+The document's contract hash, `0x4D3EF2EDB0EBCF21`, is written in two places: `ScoreHud.ContractHash` in
+`ScoreProbe.cs` and `ACCEPTANCE_CONTRACT_HASH` in the acceptance file. A change to the contract changes the hash, so
+update both together; the acceptance case 03 fails while they differ.
+
+### The game UI goldens
+
+`tests/ui/CMakeLists.txt` registers `conjure_ui_visual_tests` as a test module of its own, `ui_visual`, so its cases
+are named `ui_visual.<case>`, carry `unit;ui_visual` and have a 600 s timeout. The executable is built only where
+`conjure_test_support_soft_raster`, the renderer and `conjure_freetype` all exist: the labels draw the engine font
+through the build's `conjure_freetype`, found by its absolute path, and the references are read and written with the
+renderer's JPEG XL codec (`conjure/renderer/jpeg_xl.h`). The engine font is read from the engine content beside the
+executable (`bin/engine`).
+
+Each element kind, panel, image, label and button, has a screen in `tests/ui/data/ui_golden/<kind>.ui.json`. Its case
+cooks the screen through the real importer and shows it in a `ui_runtime` on each of three surfaces: 1280 x 720,
+1920 x 1080 and 3440 x 1440, below, at and above the 1920 x 1080 reference size, the last one wider. The case steps
+frames until a frame paints nothing new, at most eight, since the glyph pool's per-frame rasterise budget spreads a
+cold screen over several frames. It then draws the draw data with `soft_raster` over an opaque backdrop, with the
+pool's pages as single-channel coverage textures (`raster_texture_format::R8`), and compares the picture with the
+lossless JPEG XL file `tests/ui/data/ui_golden/<kind>_<width>x<height>.jxl`. Before the comparison each picture must
+have drawn commands with no unknown texture, no out-of-range triangle, no refused command and no tofu from a full
+pool; the label and button pictures must have drawn text, and the image pictures an image.
+
+The comparison uses the widget kit's limits ([References](#references)), fixed in the test: a channel may differ by 3,
+at most 64 pixels may mismatch, no 8-connected cluster of them may be larger than 8 pixels, and the mean absolute
+error may be at most 0.25. One case checks the limits themselves at each bound and one past it, and another that
+`tests/ui/data/ui_golden/` holds exactly the four screens and their twelve references.
+
+```bash
+ctest --test-dir build/<preset> -L ui_visual --output-on-failure
+build/<preset>/bin/conjure_ui_visual_tests --conjure-update-golden
+```
+
+Every test preset leaves `ui_visual` out by name, and pull-request CI runs it on the Windows legs in the step that
+runs the widget kit's goldens ([Continuous Integration](continuous-integration.md#3-steps-of-every-job)), since the
+references were made with MSVC. Like `kit_visual`, the label holds no `golden`, so the nightly GPU jobs'
+`ctest -L golden` never selects these cases. A failing comparison writes `actual.png` and, when the sizes agree,
+`diff.png` under
+`build/<preset>/test_output/conjure_ui_visual_tests/ui_golden/<kind>_<width>x<height>/`; a missing or unreadable
+reference fails and writes `actual.png` alone. Each comparison first removes the failure images an earlier run left.
+
+With `--conjure-update-golden` a reference is written from the render whenever it is missing, unreadable or differs
+from the render in any pixel, even where the limits would pass. The same rule as the kit's goldens applies: view each
+rewritten reference at full size before committing it, and never rewrite one to make a failing check pass.
+
+### The acceptance cases
+
+`tests/integration/test_ui_acceptance.cpp` checks the game UI's acceptance criteria on a copy of the HUD fixture,
+booted in a `headless_engine` with the renderer on the null device and, where the build has scripting, the null
+script host. Each case is named after the criterion it checks:
+
+| Case | What it checks |
+|---|---|
+| `01` | every capability the fixture's document asks for is in the UI interpreter's capability table and no gameplay operation is, under any kind; both registered instances, built from the one document, paint the same picture; a click on the pause button queues one `PauseRequested` and changes neither the world, its entity count, the instance's values nor the picture |
+| `03` | the typed handle and the dynamic handle read each other's writes before they are published, and the contract hash matches the one `ScoreProbe.cs` pins |
+| `04` | the two instances keep their own values, pictures and subscriptions |
+| `08` | three writes staged between two frames publish as one group in the next frame, and one reaction pass evaluates each binding they touch once |
+| `19` | a click whose handler writes a property shows the new value in the draw data of the same frame, matched vertex for vertex against the second instance holding that value; the handler is the null script host's hook |
+| `19 a C# handler's write ... [dotnet][slow]` | the same with the fixture's own C# handler: the case builds `scripts/` with the real dotnet against the managed SDK this tree built into the copy's `managed/Game.dll`, from the source root so that the SDK `global.json` pins builds it, and boots with the scripting bindings subsystem |
+
+The file reads the interpreter's capability table, a private header of the module, so `conjure_integration_tests`
+adds `engine/src` to its include directories. Both `19` cases are compiled only where the build has scripting. The
+`[dotnet][slow]` one also needs the managed SDK, so no tree registers a case that could only skip, and it starts with
+`CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME)`.
+
+### The export test
+
+Two cases of `tests/engine/test_export.cpp` export the HUD fixture. The fixture's label has no font of its own, so the
+export cooks the default family that `ui.default_font` names into the pack, and the game needs `conjure_freetype`.
+Both cases export with a stand-in distribution folder that holds the build's own licence notices, so the exported
+`THIRD_PARTY_NOTICES.txt` is the one a game ships. The first case then checks the exported folder:
+
+- the pack holds the HUD document and the engine font's cooked family with its font programs, and no `.ttf` file or
+  font-file asset;
+- the folder has no `engine/` folder and no `.ttf` file;
+- `conjure_freetype` lies in the folder, and the notices name "The FreeType Project";
+- the export report's first note names the label (`node 'ScoreLabel'`), the engine font's document
+  (`engine://fonts/inter/inter.font.json`) and `project.json ui.default_font`.
+
+Where the renderer is built, each case boots the exported folder in process at 960 x 540 with the renderer on the
+null device. A cooked game reads its assets from its pack alone, so the label's text can come only from the pack's
+font programs. The case shows the registered HUD, steps until a frame paints nothing new, draws the GAME context's
+draw data with `soft_raster` and the glyph pool's pages, and compares the picture of "Score 120" with
+`tests/engine/data/ui_export/score_120.jxl` through the shared `golden_image` harness, with the channel tolerance,
+mismatch count and mean error of the game UI goldens, then checks their cluster limit itself. Two things differ from
+[the game UI goldens](#the-game-ui-goldens): `golden_image` averages the error over all four channels, alpha included,
+where the UI goldens average the three colour channels; and a picture that fails only the cluster limit writes no
+`actual.png` or `diff.png`, and `--conjure-update-golden` does not rewrite its reference, since `golden_image` passed
+it.
+
+| Case | Where `Score` becomes 120 |
+|---|---|
+| `export_pipeline - the HUD fixture exports a game that draws Score 120 from its pack` | the case's copy of the document gives `Score` the default 120, so no script runs |
+| `export_pipeline - the HUD fixture's script writes Score = 120 and the exported game draws it [dotnet][slow]` | the export builds the fixture's scripts with the real dotnet, and `ScoreProbe` writes `Score = 120` in `OnCreate` when the exported game boots on the real CLR from its own `managed/` folder |
+
+The comparison goes through `golden_image::compare` with `tests/engine/data` as its reference root, so a failure
+writes `actual.png` and `diff.png` under `build/<preset>/test_output/conjure_engine_tests/golden/ui_export/score_120/`.
+A change to what the HUD draws moves the reference: record it again and view it at full size.
+
+```bash
+build/<preset>/bin/conjure_engine_tests -tc="*HUD fixture exports*" --conjure-update-golden
+```
+
+Update mode rewrites the reference only when it is missing, unreadable or fails the comparison, as for the
+[GPU golden images](#updating-the-golden-references).
+
+### Parity between the editor and the runtime
+
+`tests/editor/test_ui_parity.cpp` holds the parity rows of the game UI. Row 1 runs on hand-built lists on the null
+device: every target a game's UI draws into (the runtime's swapchain and its off-screen stand-in, the editor's Game
+panel, a `view.screenshot`) is display-referred, and UI draws after the blit. Rows 2, 3 and 5 run on copies of the HUD
+fixture:
+
+| Case | Row | What it checks |
+|---|---|---|
+| `ui_parity - editor and runtime configurations paint identical draw data` | 2 | one project state, painted by an application with a runtime configuration and by one with an editor configuration (the game UI started as Play starts it, on a Game panel surface of the window's size), gives byte-identical draw data |
+| `ui_parity - editor cache and exported pack hold identical UI payloads` | 3 | the editor's export packs the HUD document, its registry and the default font family each with the payload hash the editor's cache holds for that asset |
+| `ui_parity - three paths rasterise identical pixels: the runtime's off-screen target and the editor's game view [gpu]` | 5 | on WARP, the HUD at 1280 x 720 drawn by a headless runtime into its `RGBA8_UNORM` off-screen target and by a headless editor in Play through `view.screenshot`'s game camera reads back byte for byte the same; a headless editor draws no panels, so the screenshot's game view stands in for the Game panel's picture |
+
+Row 5 needs `precondition::SOFTWARE_GPU_ADAPTER` and reports *Not Run* where WARP does not exist, as the
+`[gpu]` screenshot case of `test_scene_view` does; the other rows run on the null device in every editor build with
+the renderer.
 
 ## GPU golden images
 
@@ -933,9 +1106,9 @@ budgets in Development builds on Windows and Linux.
 - module test suites: [ECS](../engine/ecs.md#8-tests), [Platform](../engine/platform.md#10-tests), [RHI](../engine/rhi.md#9-tests),
   [Assets](../engine/assets.md#12-tests), [Audio](../engine/audio.md#13-tests), [Modules](../engine/modules.md#9-tests-and-fixtures),
   [Engine](../engine/engine.md#11-tests), [Bindings](../engine/bindings.md#9-tests), [Editor](../editor/editor.md#10-tests),
-  [Runtime](../engine/runtime.md#6-tests)
+  [Runtime](../engine/runtime.md#6-tests), [UI](../engine/ui.md#testing)
 - `tests/integration/CMakeLists.txt` (the scenario list), `tests/benchmarks/README.md`,
-  `tests/support/engine/README.md`, `tests/golden/README.md`
+  `tests/support/engine/README.md`, `tests/golden/README.md`, `tests/assets/README.md` (the HUD fixture)
 - [Setup and First Run](../getting-started/setup-and-first-run.md), [Building and Configuration](building-and-configuration.md), [Continuous Integration](continuous-integration.md)
 
 <a id="contents"></a>

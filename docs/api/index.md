@@ -9,17 +9,22 @@ the engine itself.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
-## What is coming
-
-These pages are being written, with a screenshot of the editor wherever one helps. The first to arrive:
+## What is here
 
 - **Start here**, and **Getting Conjure**: downloading and installing the editor.
 - **The editor tour**: the panels, the viewport and the toolbar, and what each is for.
 - **Your first C# script**: from an empty project to something moving on screen.
 - **Make it yours**: themes, layouts and the settings you can change.
+- **Game UI**: your game's screens and HUDs. It covers UI documents and their elements, fonts, the UI registry,
+  the C# the editor generates for your UI, showing a screen and handling its buttons, UI in a scene with no camera,
+  and building UI with an AI agent.
+- **Project settings**, and **Exporting**: the settings your project keeps, and turning it into a game other people
+  can play.
 
-After those come building worlds, driving the editor from scripts and AI agents, and tutorials built around the
-demo games.
+## What is coming
+
+More pages are being written, with a screenshot of the editor wherever one helps: building worlds, driving the
+editor from scripts and AI agents, and tutorials built around the demo games.
 
 The [C# API reference](csharp/index.md), at the end of this set, is already here: every type your scripts can use,
 with what each of its members does.

@@ -7,10 +7,11 @@
 The bindings module is the bridge between a C# script and the engine. The scripting module hosts the .NET
 runtime and owns the core of the native table (logging, entities, components, queries); the bindings fill the
 rest of it: transforms and the hierarchy, scenes and prefabs, physics, audio, input, assets, diagnostics, the
-module registry, cameras, the rendering settings and the time scale, and they ship the C# facades (`Transform`,
-`Rigidbody`, `Prefab`, `Scene`, `Physics`, `Audio`, `Input`, `Diagnostics`, `Modules`) and the `[NativeComponent]`
-mirrors through which a script reads and writes the engine's own components. Native code lives in
-`namespace conjure::bindings`; the C# side is `Conjure.Managed`, namespace `Conjure`.
+module registry, cameras, the rendering settings, the time scale and the game UI, and they ship the C# facades
+(`Transform`, `Rigidbody`, `Prefab`, `Scene`, `Physics`, `Audio`, `Input`, `Diagnostics`, `Modules`, `UI`) and the
+`[NativeComponent]` mirrors through which a script reads and writes the engine's own components. Native code lives
+in `namespace conjure::bindings`; the C# side is `Conjure.Managed`, namespace `Conjure`, with the types game code and
+UI code share in `Conjure.Ui`.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -28,16 +29,17 @@ mirrors through which a script reads and writes the engine's own components. Nat
    whole chunks.
 4. Structural changes (create, destroy, add, remove, reparent) are applied at once from an ordinary callback and
    deferred to the end of the phase from inside a `ComponentQuery` scope, where the world is locked.
-5. Failures are exceptions on the C# side (`EntityNotAliveException`, `AssetNotLoadedException`,
-   `NotSupportedException` for a compiled-out subsystem, `ConjureNativeException` otherwise); predicates such
-   as `IsAlive` and `IsPlaying` never throw.
+5. Failures are exceptions on the C# side (`EntityNotAliveException`, `AssetNotLoadedException`, the UI's
+   `UiReadOnlyException`, `UiInstanceNotAliveException` and `UiContractMismatchException`, `NotSupportedException`
+   for a compiled-out subsystem, `ConjureNativeException` otherwise); predicates such as `IsAlive` and `IsPlaying`
+   never throw.
 
 ## Where to go next
 
 | Page | Read it when you want to... |
 |---|---|
-| [The C# API](csharp-api.md) | write scripts: entities, transforms and the hierarchy, components and mirrors, physics, audio, input, assets, scenes and prefabs, diagnostics, DOD queries, hot reload |
-| [The native table](native-table.md) | understand or extend the native side: `scripting_bindings_subsystem`, filling and counting the table, marshalling, the status protocol, the call counters tests read |
+| [The C# API](csharp-api.md) | write scripts: entities, transforms and the hierarchy, components and mirrors, physics, audio, input, assets, scenes and prefabs, diagnostics, DOD queries, the game UI, hot reload |
+| [The native table](native-table.md) | understand or extend the native side: `scripting_bindings_subsystem`, filling and counting the table, the interposers, marshalling, the status protocol, the `ui` group, the call counters tests read |
 
 ## Headers
 
@@ -83,7 +85,7 @@ public sealed class Bouncer : ScriptBehaviour
 
 | Term | Meaning here |
 |---|---|
-| native table | the `conjure_native_api` struct of function pointers the managed side calls; filled by scripting (core entries) and bindings (the fourteen bindings groups) |
+| native table | the `conjure_native_api` struct of function pointers the managed side calls; filled by scripting (core entries) and bindings (the fifteen bindings groups) |
 | mirror | a C# struct with the exact layout of a native component (`[NativeComponent("conjure.scene.local_transform")]`) |
 | facade | a C# wrapper struct or static class over native entries (`Transform`, `Rigidbody`, `Physics`) |
 | DOD scope | a `ComponentQuery` between `Begin` and `Dispose`: the world is locked, spans are live, structural requests are deferred |

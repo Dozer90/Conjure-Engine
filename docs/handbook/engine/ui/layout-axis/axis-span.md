@@ -12,7 +12,7 @@ kind: struct
 | Namespace | `conjure::ui` |
 | Include File Path | `engine/include/conjure/ui/layout_axis.h` |
 | Source File Path | N/A |
-| C++ guides | N/A |
+| C++ guides | [UI](../guides/index.md), [Layout and paint](../guides/layout-and-paint.md) |
 
 ## Syntax
 

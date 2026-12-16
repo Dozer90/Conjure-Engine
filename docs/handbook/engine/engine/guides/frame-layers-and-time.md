@@ -12,10 +12,10 @@
 <!-- doc-content:purpose:start -->
 What happens inside one `step_frame()` and how your code takes part: layers (`conjure/engine/layer.h`,
 `conjure/engine/layer_stack.h`, `conjure/engine/game_layer.h`, `conjure/engine/imgui_layer.h`,
-`conjure/engine/debug_overlay_layer.h`), the game UI's input seam and surface (`conjure/engine/ui_event_router.h`),
-subsystems (`conjure/engine/engine_subsystem.h`), time (`conjure/engine/engine_time.h`,
-`conjure/engine/fixed_step_clock.h`, `conjure/engine/engine_phase.h`) and the per-frame statistics and scratch
-memory (`conjure/engine/frame_stats.h`, `conjure/engine/frame_memory.h`).
+`conjure/engine/debug_overlay_layer.h`), the game UI's input seam and surface (`conjure/engine/ui_event_router.h`) and
+what the engine's UI subsystem does with them each frame, subsystems (`conjure/engine/engine_subsystem.h`), time
+(`conjure/engine/engine_time.h`, `conjure/engine/fixed_step_clock.h`, `conjure/engine/engine_phase.h`) and the per-frame
+statistics and scratch memory (`conjure/engine/frame_stats.h`, `conjure/engine/frame_memory.h`).
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -40,6 +40,8 @@ Usage and complete examples are described in the reference sections below.
 | Let a game UI take presses before gameplay sees them | derive from `ui_event_router`, install it with `application::set_ui_event_router(&router)` ([The game UI's input seam](#the-game-uis-input-seam)) |
 | Know whether the game UI holds the pointer, keyboard or gamepad this frame | `application::ui_capture()` (`ui_capture_flags`) |
 | Tell the game UI where the game's picture is | `application::set_game_ui_surface(make_game_ui_surface(rect, pixels))`; `game_ui_surface::hidden()` for none |
+| Draw the game UI onto a picture you render off-screen | set `game_ui_surface::pictureTarget` to that target ([The game UI surface](#the-game-ui-surface)) |
+| Know what the engine's UI subsystem runs each frame | `engine.ui_publish`, `engine.ui_update`, `engine.ui_extract` ([The game UI each frame](#the-game-ui-each-frame)) |
 | Pause or slow a game's world from the next frame | `application::request_time_scale(scale)`; `restore_configured_time_scale()` to return ([Changing the time scale](#changing-the-time-scale)) |
 <!-- doc-content:at_a_glance:end -->
 
@@ -293,7 +295,7 @@ and maps pointer events into. `set_game_ui_surface(surface)` sets it on the main
 |---|---|---|
 | `WINDOW`, the default | nobody: a runtime never sets it, and a headless editor has no Game panel | the game's whole picture: the window's framebuffer, or a headless runtime's off-screen target. Its size and scale come from that picture: the rectangle and size stay unset and the transform is the identity |
 | `PICTURE` | the editor's Game panel, every frame it draws while a game runs, playing or paused | the picture's rectangle in window coordinates (`windowRect`), the pixel size of its target (`surfaceSize`) and the map between the two |
-| `HIDDEN` | the editor's Game panel, while it is hidden or closed, has no area, or no game runs | empty (`is_empty()`): a game UI keeps its last layout and ignores pointer events |
+| `HIDDEN` | the editor's Game panel, while it is hidden or closed, has no area, or no game runs | empty (`is_empty()`): a game UI keeps the layout of its last non-empty surface, paints nothing and ignores pointer events |
 
 `make_game_ui_surface(windowRect, surfacePixels)` builds a `PICTURE` surface. Pointer events carry window
 coordinates; `to_surface(windowPoint)` turns one into surface pixels with the surface's 2 x 3 affine transform
@@ -302,9 +304,62 @@ picture at (100, 50) drawn 400 x 300 in the window from a 600 x 450 target is at
 (300, 200) is the surface pixel (300, 225). A rectangle or a size with no area, or one that is not finite, gives a
 `HIDDEN` surface instead. `shutdown()` restores `WINDOW`.
 
+`pictureTarget` names the render target that holds the picture, as `renderer::render_target_id::to_u64()` gives it,
+and the game UI draws into that target. A host that renders the game off-screen sets it: the editor's Game panel and
+a screenshot of the game do. 0, the default, means the window's swapchain, or a headless runtime's off-screen target.
+
 > [!TIP]
 > A default `game_ui_surface` is `WINDOW`, the whole picture, not an empty surface. A host that shows no picture
 > sets `game_ui_surface::hidden()`.
+
+### The engine's own router
+
+The engine's `ui` subsystem is a router too: it hands the game's UI runtime the player's input. It installs itself
+when the project's `ui.registry` names a registry, at startup or when Play starts the game UI with settings that
+name one, and only when no router is installed yet: a router a host installed first stays. Its shutdown removes it
+only while it is still the installed one.
+
+- A pointer move is mapped into surface pixels before the runtime sees it: through the surface's transform for a
+  `PICTURE` surface, or scaled by the picture's size over the window's for a `WINDOW` surface (they differ when a
+  windowed runtime's framebuffer is not the window's size).
+- What the runtime consumes is the runtime's choice within the pump's rule: it takes a press only over an
+  interactive element (C++ guide: [Running game UI](../../ui/guides/running-game-ui.md)).
+- While the surface is empty, only focus and cursor enter and leave events reach the runtime, so it drops a hover
+  or an armed press, and nothing is consumed.
+- `settle_capture_flags()` answers `POINTER` while the pointer is over an interactive element of the game's UI and
+  the surface is not empty, and `NONE` otherwise.
+
+## The game UI each frame
+
+The engine's `ui` subsystem (C++ guide: [The game UI subsystem](running-the-engine.md#the-game-ui-subsystem))
+registers three systems, each also run while the game is paused, so a pause menu works:
+
+| System | Phase | Flags | Order | Work |
+|---|---|---|---|---|
+| `engine.ui_publish` | SYNC | `MAIN_THREAD`, `RUNS_WHILE_PAUSED` | before `engine.render_sync` and `engine.audio_sync` | reads the surface, applies queued store operations and publishes the values staged this frame |
+| `engine.ui_update` | SYNC | `EXCLUSIVE`, `RUNS_WHILE_PAUSED` | after `engine.ui_publish`, before `engine.audio_sync` | applies, binds, lays out and paints the contexts with work |
+| `engine.ui_extract` | EXTRACT | `MAIN_THREAD`, `RUNS_WHILE_PAUSED` | registered only with a renderer | hands the game context's paint to the renderer |
+
+The game context lays out against the surface. Before the first surface that is not empty it lays out against the
+`WINDOW` surface, so a game's first frame, or Play's, has a layout before there is a picture, while routing, capture
+and extraction stay off. A `HIDDEN` surface keeps the last non-empty surface's layout (the `WINDOW` one if there was
+none) and paints nothing. Stopping the game UI resets this, so the next start lays out before its first picture
+again.
+
+Extraction does two things each frame:
+
+1. It uploads every glyph pool page the frame changed (`renderer_subsystem::upload_ui_glyph_page`).
+2. It adds the game context's draw list, with `ui_draw_list::gamePicture` set, onto the game picture: the
+   surface's `pictureTarget` when it names one, otherwise the renderer subsystem's `game_picture_target()` (a
+   headless runtime's off-screen target, whose size `game_picture_size()` gives), otherwise a windowed runtime's
+   swapchain. The editor's own window is never the game's picture, so the editor extracts only for a host's
+   `pictureTarget`. `IMAGE` commands get the texture of their asset, and text commands the texture of their glyph
+   pool page.
+
+Nothing is extracted while the surface is empty. When the UI stops painting, one empty list clears the picture a
+last time, and no list is sent after that. A game picture no camera renders into gets the renderer's
+[UI-only view](../../renderer/guides/rendering-a-frame.md#the-game-picture-and-the-ui-only-view), so the UI of a
+scene with no camera still reaches the screen.
 
 ## Subsystems
 
@@ -458,6 +513,7 @@ frame. Jobs of the scheduler may allocate from it; an overflow falls back to the
 | `ui_capture_flags application::ui_capture() const` / `bool ui_may_consume(const platform::event &)` | this frame's settled capture flags; which events a router may consume |
 | `void application::set_game_ui_surface(const game_ui_surface &)` / `const game_ui_surface &current_game_ui_surface() const` | where the game's picture is; main thread |
 | `game_ui_surface make_game_ui_surface(math::rect windowRect, math::vec2 surfacePixels)` / `game_ui_surface::hidden()` / `to_surface(math::vec2)` / `is_empty()` | build a `PICTURE` or `HIDDEN` surface, map a window point into surface pixels |
+| `u64 game_ui_surface::pictureTarget` | the render target that holds the picture, which the game UI draws into; 0 is the swapchain or a headless runtime's off-screen target |
 | `result<void> application::request_time_scale(f32)` / `void restore_configured_time_scale()` | the time scale from the next frame on; main thread |
 | `void application::set_time_scale(f32)` | the scale and the configured scale at once; drops a request no frame has applied |
 | `void application::step_fixed(u32)` / `MAX_SCALED_FIXED_STEPS` | `n` fixed steps' worth of time in the next frame, also while `PAUSED`; above a time scale of one at most the larger of `n` and 100000 steps |

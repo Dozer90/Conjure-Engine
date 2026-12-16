@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/providers.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Running the game UI](guides/running-game-ui.md) |
 
 <p>The interfaces through which the game UI reads what other modules own: <code>conjure_ui</code> never links the renderer or reads project settings, so the engine installs a provider and layout and paint ask it. <code>ui_subsystem</code> implements <code><a href="providers/image-metrics-provider.html">image_metrics_provider</a></code> from the renderer&#x27;s texture assets and <code><a href="providers/font-provider.html">font_provider</a></code> from the loaded font families and <code>ui.default_font</code>; a headless test built with <code>CONJURE_WITH_RENDERER</code>=<code>OFF</code> installs fakes. add the anchor resolver (13.6) and the time-zone provider (12.9) here.</p>
 

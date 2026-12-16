@@ -1,0 +1,174 @@
+[Create with Conjure](index.md)
+
+# Exporting
+<!-- doc-template:chapter -->
+
+<!-- doc-content:purpose:start -->
+Exporting turns your project into a game that runs without the editor: a folder you can zip up and give to players.
+This page covers what the export does, what the folder holds, and the messages it can give you.
+[Getting Conjure](getting-conjure.md#exporting-your-game) covers the parts that depend on how you installed the editor:
+the player it copies into your game, exporting again into the same folder, and how your scripts reach the game.
+<!-- doc-content:purpose:end -->
+
+<!-- doc-content:body:start -->
+## Exporting your game
+
+1. Choose **File > Export...**. The **Export** panel opens as a floating panel.
+2. Check the **Output directory**. It starts as the `export` folder inside your project. A relative path is inside
+   the project folder.
+3. Press **Export**.
+
+<!-- screenshot: exporting/export-panel: the Export panel after a successful export, showing the Output directory, the Export button and the "exported ... assets, ... bytes to ..." status line; feature_test sample project open, editing; Midnight theme, 100 % scale -->
+
+While the export runs, a progress bar shows its step. When it ends, the status line says how many assets it packed,
+how many bytes they take and where the game went:
+
+```text
+exported 42 assets, 1048576 bytes to C:/Games/MyGame/export
+```
+
+Any warnings follow, one a line. If the export fails, the line starts with `export failed:` and names the step that
+failed and why ([When an export fails](#when-an-export-fails)).
+
+The export works in six steps, which the progress bar and the Console name:
+
+| Step | What it does |
+|---|---|
+| `build_game_module` | builds a native game module, when your project has one; the editor skips it |
+| `cook_assets` | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
+| `publish_managed` | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` |
+| `export_modules` | copies the modules your project uses |
+| `copy_runtime` | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
+| `write_project` | writes the game's own `project.json` |
+
+## What the folder holds
+
+| File or folder | What it is |
+|---|---|
+| `conjure_runtime.exe` (`conjure_runtime` on Linux) | the program that runs your game |
+| `conjure_shared.dll` (`libconjure_shared.so` on Linux) | the engine |
+| `nethost.dll`, and the Visual C++ runtime DLLs | on Windows: what starts .NET, and what the program needs to run |
+| `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) | the FreeType component, only when your game draws text ([Runtime components](#runtime-components)) |
+| `cooked/content.cpak` | your game's assets in one pack |
+| `cooked/manifest.json` | the list of what the pack holds |
+| `managed/` | your scripts' assembly and Conjure's: `Conjure.Managed.dll`, `Conjure.Ui.dll` and the rest |
+| `modules/` | the modules your game uses |
+| `shaders/` | the shaders the engine draws with |
+| `project.json` | your project's settings, marked as an exported game |
+| `THIRD_PARTY_NOTICES.txt` | the licences of the software inside Conjure, and of each runtime component that ships |
+| `CONTENT_NOTICES.txt` | the licences of your game's content, such as its fonts, when any asks for a notice |
+
+When you run the game, it writes its log to `conjure_runtime.log` in the same folder.
+
+## Running the exported game
+
+Open the folder and run `conjure_runtime.exe` (`conjure_runtime` on Linux). It finds the `project.json` beside it and
+starts your **Startup scene** in a window that your project's **Window** settings describe
+([Project settings](project-settings.md#window)).
+
+A game with C# scripts needs .NET on the player's computer unless you exported it **Self-contained**
+([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)).
+
+## What goes into the pack
+
+The export does not pack every file in your `assets` folder. It starts from your **Startup scene** and packs that
+scene and everything it uses, such as its meshes, materials, textures, sounds and prefabs, and what those use in
+turn. A project with no startup scene packs every asset it has.
+
+Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
+
+- **The UI registry is always packed** when `ui.registry` names one ([UI registry](ui-registry.md)). It brings the UI
+  documents it lists, and they bring their fonts and images.
+- **A label that names no font** uses the font `ui.default_font` names, so that font is packed too
+  ([Fonts](fonts.md#when-the-default-font-ships)).
+
+Before it packs anything, the export checks both settings. It stops when either names a file your project does not
+have:
+
+```text
+project.json ui.registry 'assets://ui/project.uiregistry.json' is not a known asset
+```
+
+```text
+project.json ui.default_font 'assets://fonts/title.font.json' is not a known asset
+```
+
+Fix the path in **Project settings** ([UI](project-settings.md#ui)), or empty the setting, and export again.
+
+The export also stops when a label of a packed UI document has no font and `ui.default_font` is empty. It writes no
+pack, and names every such label:
+
+```text
+UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in project.json ui.default_font
+```
+
+Give each named label a font, or set `ui.default_font`. [Fonts](fonts.md#text-with-no-font) explains both. A UI
+document that failed to import stops the export with its own import error.
+
+## Runtime components
+
+Some parts of Conjure ship with your game only when it needs them. These are runtime components. The only one so far
+is FreeType, which draws the glyphs of your fonts as the game runs. Every font draws this way, so a game whose pack
+holds a font ships FreeType: `conjure_freetype.dll` on Windows, `libconjure_freetype.so` on Linux.
+
+When FreeType ships, its licence goes with it. The export adds FreeType's notice to `THIRD_PARTY_NOTICES.txt`, after
+the notices of the rest of Conjure. A game without a font ships neither the library nor its notice.
+
+The game's `project.json` lists the components it shipped. The game loads exactly those, and it does not start when
+one of them is missing from its folder or does not match. Keep the folder whole when you give it to players.
+
+If you export into the folder of an earlier export, a component the new export does not need is removed with the rest
+of the earlier export's files ([Getting Conjure](getting-conjure.md#exporting-again-into-the-same-folder)).
+
+## Notices for your content
+
+Fonts carry licences that ask for their copyright and licence text to travel with every copy. The export writes those
+into `CONTENT_NOTICES.txt`: a list of what it covers, then each notice in turn. What each font adds depends on its
+licence type ([Fonts](fonts.md#the-licence)). A game whose content asks for no notice has no `CONTENT_NOTICES.txt`.
+
+> [!IMPORTANT]
+> Ship `THIRD_PARTY_NOTICES.txt` and `CONTENT_NOTICES.txt` with your game. They are how your game meets the licences
+> of the software and the fonts inside it.
+
+## Why something shipped
+
+Besides its warnings, the export explains why some files are in your game. These notes appear in the **Console**, not
+in the Export panel. Each starts with `export:`, under the category `engine`:
+
+```text
+export: 'engine://fonts/inter/inter.font.json' (<size> bytes cooked) is in the pack because node 'Score' of 'assets://ui/hud.ui.json' has no font and project.json ui.default_font names it
+```
+
+```text
+export: conjure_freetype.dll (<size> bytes) ships because 'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype': it is the default font of node 'Score' of 'assets://ui/hud.ui.json' (project.json ui.default_font)
+```
+
+The Console also shows a line as each step starts, such as `export: cook_assets (2/6)`.
+
+## When an export fails
+
+A failed export shows `export failed:` in the Export panel, then the step and the reason:
+
+```text
+export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in project.json ui.default_font
+```
+
+| Message | What to do |
+|---|---|
+| `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
+| `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
+| `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the editor's `player` folder lacks the FreeType library or its notice: reinstall Conjure |
+| `the editor's player folder '...' has no ...` | part of your Conjure install is missing ([Getting Conjure](getting-conjure.md#exporting-your-game)) |
+| `the prebuilt SDK in '...' is framework-dependent and cannot make a self-contained export; ...` | set **Export mode** to **Framework-dependent** ([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)) |
+
+An editor built from source has no `player` folder. Its export packs your game and writes its `project.json`, but
+copies no program to run it, and says so in a warning. A game whose fonts need FreeType then gets a warning too:
+
+```text
+'engine://fonts/inter/inter.font.json' needs the runtime component 'freetype', which step 5 did not copy; the exported project.json does not list it, so the game runs without it
+```
+
+Without FreeType, the game's text draws nothing. If you build Conjure from source,
+[Export and diagnostics](../handbook/engine/engine/guides/export-and-diagnostics.md) in Learn the Source explains the
+export in depth.
+<!-- doc-content:body:end -->

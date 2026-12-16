@@ -4,13 +4,13 @@
 <!-- doc-template:guide-index -->
 
 <!-- doc-content:purpose:start -->
-C# scripting on the .NET 8 runtime: one CLR per process, a versioned native API table the managed SDK calls
-through function pointers, script components that own managed instances by slot, six script systems in the
-frame, hot reload with field preservation, `[EcsComponent]` mirrors registered into the ECS, and `dotnet build`
-driven from the engine. Everything on these pages is in `namespace conjure::scripting`; the C# side
-(`Conjure.Managed`: `ScriptBehaviour`, `Entity`, `Transform`, `Input`, `Time`, `Log`, `Physics`, `Audio`,
-`Prefab`, `Scene`, `Dod.ComponentQuery<T>`) is documented in the pages with the bindings that fill the rest
-of the table.
+C# scripting on the .NET 10 runtime: one CLR per process, a versioned native API table the managed SDK calls
+through function pointers, script components that own managed instances by slot, seven script systems in the
+frame (the game UI's events among them), hot reload with field preservation, `[EcsComponent]` mirrors registered
+into the ECS, and `dotnet build` driven from the engine. Everything on these pages is in `namespace
+conjure::scripting`; the C# side (`Conjure.Managed`: `ScriptBehaviour`, `Entity`, `Transform`, `Input`, `Time`,
+`Log`, `Physics`, `Audio`, `Prefab`, `Scene`, `UI`, `Dod.ComponentQuery<T>`; and `Conjure.Ui`, the types game code
+and UI code share) is documented in the pages with the bindings that fill the rest of the table.
 <!-- doc-content:purpose:end -->
 
 <!-- doc-content:body:start -->
@@ -25,8 +25,9 @@ of the table.
    own copy, destroy and serialiser hooks, so scene files, prefabs, duplicates and snapshots carry scripts
    without the scene module knowing scripting exists.
 4. `set_mode(PLAY)` creates every instance (`OnCreate`, then `OnStart` before the first phase); `run_phase` makes
-   one native-to-managed call per phase; `set_mode(EDIT)` destroys them (`OnDestroy`). The six systems
-   `register_script_systems` adds do this inside the engine frame.
+   one native-to-managed call per phase; `set_mode(EDIT)` destroys them (`OnDestroy`). The seven systems
+   `register_script_systems` adds do this inside the engine frame, and hand the game UI's events to their C#
+   handlers just before `OnUpdate`.
 5. Fields cross the boundary as a compact blob (`script_fields.h`); `collect_entry_fields` and `set_field` are
    how the inspector reads and writes a live script.
 
@@ -34,22 +35,22 @@ of the table.
 
 | Page | Read it when you want to... |
 |---|---|
-| [Scripts, components and the runtime](scripts-and-components.md) | attach scripts to entities, read and write fields, run the script phases, understand the store, the class registry, collision dispatch and the DOD query scopes |
+| [Scripts, components and the runtime](scripts-and-components.md) | attach scripts to entities, read and write fields, run the script phases, understand the store, the class registry, collision and UI event dispatch, the pending time scale and the DOD query scopes |
 | [Hosting, the native API and hot reload](hosting-and-hot-reload.md) | start the CLR or the null host, lay out the managed directory, understand the two ABI tables and their hash, reload a game assembly and build it with `dotnet` |
 
 ## Headers
 
 | Header | What it holds |
 |---|---|
-| `conjure/scripting/script_runtime.h` | `script_runtime`, `script_runtime_config`, `script_runtime_stats`, `script_mode`, `collision_event` |
+| `conjure/scripting/script_runtime.h` | `script_runtime`, `script_runtime_config`, `script_runtime_stats`, `script_mode`, `collision_event`, `ui_event_source`, `ui_event_batch` |
 | `conjure/scripting/script_component.h` | `script_component`, `script_entry`, `script_entry_id`, `script_set`, `script_store`, `register_script_component()` |
 | `conjure/scripting/script_class_registry.h` | `script_class_info`, `script_field_info`, `script_class_registry`, `script_name_hash()` |
 | `conjure/scripting/script_fields.h` | `field_blob_writer`, `field_blob_reader`, `json_to_blob()`, `blob_to_json()` |
-| `conjure/scripting/script_system.h` | `register_script_systems()` and the six system names |
+| `conjure/scripting/script_system.h` | `register_script_systems()` and the seven system names |
 | `conjure/scripting/script_host.h` | `script_host`, `script_backend`, `script_host_config`, `create_script_host()`, `is_runtime_available()` |
 | `conjure/scripting/dotnet_script_host.h` | `dotnet_script_host` (the CLR) |
 | `conjure/scripting/null_script_host.h` | `null_script_host`, `null_host_recorder` (the fake for tests) |
-| `conjure/scripting/native_api.h` | the C ABI records and the two tables, `script_phase`, `script_callback`, `script_field_kind`, `collision_kind` |
+| `conjure/scripting/native_api.h` | the C ABI records and the two tables, `script_phase`, `script_callback`, `script_field_kind`, `collision_kind`, `conjure_ui_event_record`, `conjure_ui_event_status`, `conjure_ui_change_method` |
 | `conjure/scripting/native_api_hash.h` | the generated table hash and entry counts |
 | `conjure/scripting/hot_reload.h` | `hot_reload_controller`, `reload_state` |
 | `conjure/scripting/managed_build.h` | `managed_build_runner`, `build_request`, `build_report`, `build_diagnostic` |
@@ -71,8 +72,8 @@ core::result<void> start_scripting(ecs::component_registry &registry, ecs::world
     runtime.attach_registry(&registry);
     runtime.attach_world(&world);
     scripting::script_runtime_config config = {};
-    config.host.managedDirectory = managedDirectory;          // Conjure.Bootstrap.* and Conjure.Managed.dll
-    CONJURE_TRY(runtime.initialize(config));
+    config.host.managedDirectory = managedDirectory;          // Conjure.Bootstrap.*, Conjure.Managed, Conjure.Ui
+    CONJURE_TRY(runtime.initialise(config));
     CONJURE_TRY(runtime.load_game_assembly(gameAssembly));
     CONJURE_TRY(scripting::register_script_systems(scheduler, runtime));
 
@@ -82,7 +83,7 @@ core::result<void> start_scripting(ecs::component_registry &registry, ecs::world
 ```
 
 The engine does this in its scripting subsystem, with the bindings filling the rest of the native table between
-`attach_world` and `initialize`. The runtime is destroyed before the world it is attached to.
+`attach_world` and `initialise`. The runtime is destroyed before the world it is attached to.
 
 > [!IMPORTANT]
 > Everything is main-thread only: the CLR is started and every managed call is made from the thread

@@ -27,5 +27,5 @@ Implementation handbook for the engine libraries and standalone runtime. Use the
 | [Runtime](engine/runtime.md) | The standalone executable that runs exported games. |
 | [Scene](engine/scene.md) | Scene ownership, hierarchy, transforms, prefabs, and snapshots. |
 | [Scripting](engine/scripting.md) | Managed hosting, script instances, native APIs, and hot reload. |
-| [Text](engine/text.md) | Fonts and text: the OpenType reader and the font check. |
-| [UI](engine/ui.md) | The game UI runtime; for now its log category. |
+| [Text](engine/text.md) | Fonts and text: font documents, the OpenType reader and the font check, text layout, and the glyph pool. |
+| [UI](engine/ui.md) | The game UI: documents and their contracts, the registry, the runtime and its presentation store, and draw data. |

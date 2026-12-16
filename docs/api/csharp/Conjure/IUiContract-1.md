@@ -12,7 +12,7 @@ kind: csharp-type
 | Namespace | [`Conjure`](index.md) |
 | Assembly | `Conjure.Managed` |
 
-<p>A <code><a href="UI.html">UI</a></code> document's contract as Game code sees it: the facade the editor generates for each document (a readonly struct over one <code><a href="UiInstance.html">UiInstance</a></code>), so the generic <code><a href="UI.html">UI</a></code> calls take any facade without boxing.</p>
+<p>A UI document's contract as Game code sees it: the facade the editor generates for each document (a readonly struct over one <code><a href="UiInstance.html">UiInstance</a></code>), so the generic <code><a href="UI.html">UI</a></code> calls take any facade without boxing.</p>
 
 ## Syntax
 

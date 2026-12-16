@@ -14,7 +14,7 @@ kind: csharp-type
 | Inheritance | [`Exception`](https://learn.microsoft.com/dotnet/api/system.exception) → [`ConjureNativeException`](../Conjure.Interop/ConjureNativeException.md) → `UiReadOnlyException` |
 | Implements | [`ISerializable`](https://learn.microsoft.com/dotnet/api/system.runtime.serialization.iserializable) |
 
-<p>A write to a <code><a href="UI.html">UI</a></code> member the writer may not change (<code><a href="../Conjure.Interop/BindingStatus.html#member-readonly">BindingStatus.ReadOnly</a></code>), such as game code setting a value the screen itself produces. The message names the member.</p>
+<p>A write to a UI member the writer may not change (<code><a href="../Conjure.Interop/BindingStatus.html#member-readonly">BindingStatus.ReadOnly</a></code>), such as game code setting a value the screen itself produces. The message names the member.</p>
 
 ## Syntax
 

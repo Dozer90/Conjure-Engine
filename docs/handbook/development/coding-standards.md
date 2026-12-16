@@ -296,7 +296,7 @@ headers, Windows macro names, `enum class`, include order and grouping, third-pa
 the doctest include, test case names, forbidden calls in tests, `std::thread` / `std::jthread` outside
 `core/jobs` and snake_case file names. Commit subjects are `module: imperative summary`; every commit builds and
 passes tests on its own. The `dotnet format` line is the C# layout gate of CI: run it for `Conjure.Managed`,
-`Conjure.Bootstrap` and `Conjure.TestScripts` (rules in the `[*.cs]` section of `.editorconfig`).
+`Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui` (rules in the `[*.cs]` section of `.editorconfig`).
 
 Warnings are errors on every compiler. A warning in Conjure's own code is fixed in the code. The warning set's few
 deliberate exceptions live in `cmake/ConjureWarnings.cmake`. A pragma, pushed and popped around the lines it covers

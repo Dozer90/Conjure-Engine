@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/text/glyph_pool.h` |
-| C++ guides | N/A |
+| C++ guides | [The glyph pool](guides/glyph-pool.md), [Text](guides/index.md) |
 
 <p>The <code>DYNAMIC</code> glyph pool. Main thread only, except the work <code>rasterise()</code> hands its job system. A warm frame (every glyph cached) allocates nothing. The pool keeps the rasteriser it picked up, with its contexts and faces, until its next <code>begin_frame()</code> or its destruction, so shutdown destroys the pool, or starts a frame of it, before the rasteriser&#x27;s library unloads.</p>
 

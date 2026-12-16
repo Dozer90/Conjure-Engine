@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/context.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
 <p>A UI context: a surface, the instances shown on it and the names they are registered under. The runtime holds one <code>GAME</code> context; previews and in-world panels are later kinds. A context is owned by the thread that created it (the main thread): a value write or read from any other thread fails with <code>WRONG_THREAD</code> (4.3), so nothing is ever applied inline from a worker.</p>
 

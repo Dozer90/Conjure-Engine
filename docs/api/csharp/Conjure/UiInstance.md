@@ -13,7 +13,7 @@ kind: csharp-type
 | Assembly | `Conjure.Managed` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
-<p>A game <code><a href="UI.html">UI</a></code> instance: the packed 64-bit handle (index | generation &lt;&lt; 32) and nothing else. The generated facades read and write its members through it, passing their contract hash, so a facade older than a reloaded document fails with <code><a href="UiContractMismatchException.html">UiContractMismatchException</a></code> instead of reaching the wrong member. Writes are staged and published at the start of SYNC; reads see this frame's earlier writes. <code><a href="UiInstance.html#property-isalive">IsAlive</a></code> and <code><a href="UiInstance.html#function-matches">Matches</a></code> never throw; every getter and setter throws <code><a href="UiInstanceNotAliveException.html">UiInstanceNotAliveException</a></code> for a dead instance and <code><a href="UiReadOnlyException.html">UiReadOnlyException</a></code> for a write to a member only the <code><a href="UI.html">UI</a></code> writes. Main thread only.</p>
+<p>A game UI instance: the packed 64-bit handle (index | generation &lt;&lt; 32) and nothing else. The generated facades read and write its members through it, passing their contract hash, so a facade older than a reloaded document fails with <code><a href="UiContractMismatchException.html">UiContractMismatchException</a></code> instead of reaching the wrong member. Writes are staged and published at the start of SYNC; reads see this frame's earlier writes. <code><a href="UiInstance.html#property-isalive">IsAlive</a></code> and <code><a href="UiInstance.html#function-matches">Matches</a></code> never throw; every getter and setter throws <code><a href="UiInstanceNotAliveException.html">UiInstanceNotAliveException</a></code> for a dead instance and <code><a href="UiReadOnlyException.html">UiReadOnlyException</a></code> for a write to a member only the UI writes. Main thread only.</p>
 
 ## Syntax
 
@@ -30,7 +30,7 @@ public readonly struct UiInstance : IEquatable<UiInstance>
 <table class="member-table">
 <thead><tr><th>Signature</th><th>Description</th></tr></thead>
 <tbody>
-<tr id="property-isalive"><td><code class="signature"><span class="k">bool</span> IsAlive { <span class="k">get</span>; }</code></td><td><p>True when the instance exists. One native call; <code>false</code>, never an exception, when it cannot be answered (no <code><a href="UI.html">UI</a></code> runtime, or a call off the main thread).</p></td></tr>
+<tr id="property-isalive"><td><code class="signature"><span class="k">bool</span> IsAlive { <span class="k">get</span>; }</code></td><td><p>True when the instance exists. One native call; <code>false</code>, never an exception, when it cannot be answered (no UI runtime, or a call off the main thread).</p></td></tr>
 </tbody>
 </table>
 
@@ -109,7 +109,7 @@ public readonly struct UiInstance : IEquatable<UiInstance>
 <div class="function-declaration" id="function-matches-1"><pre><code><span class="k">public</span> <span class="k">bool</span> Matches(
     <span class="k">ulong</span> contractHash)</code></pre></div>
 
-<p>True while the instance is alive and its contract hash is <code>contractHash</code>. One native call; <code>false</code>, never an exception, for a dead instance or when it cannot be answered (no <code><a href="UI.html">UI</a></code> runtime, or a call off the main thread).</p>
+<p>True while the instance is alive and its contract hash is <code>contractHash</code>. One native call; <code>false</code>, never an exception, for a dead instance or when it cannot be answered (no UI runtime, or a call off the main thread).</p>
 
 #### `SetAsset` {#function-setasset}
 

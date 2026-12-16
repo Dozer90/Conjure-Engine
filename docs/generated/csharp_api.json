@@ -9218,7 +9218,7 @@
         "<T>"
       ],
       "doc": {
-        "summary": "A UI document's contract as Game code sees it: the facade the editor generates for each document (a readonly\nstruct over one UiInstance), so the generic UI calls take any facade without boxing."
+        "summary": "A UI document's contract as Game code sees it: the facade the editor generates for each document (a readonly\nstruct over one UiInstance), so the generic <see cref=\"T:Conjure.UI\" /> calls take any facade without boxing."
       },
       "members": [
         {

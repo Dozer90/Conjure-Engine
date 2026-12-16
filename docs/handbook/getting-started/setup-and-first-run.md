@@ -54,7 +54,8 @@ Build products land in predictable places so executables find each other without
 
 | Path | Content |
 |---|---|
-| `build/<preset>/bin/` | `conjure_editor`, `conjure_runtime`, `conjure_shared`, the test executables and helper programs (`conjure_process_child`); `managed/` holds the C# assemblies; `THIRD_PARTY_NOTICES.txt` holds the licence notices of what the tree links ([Licence and third-party notices](../project-reference/third-party-dependencies/index.md#11-licence-and-third-party-notices)); a `windows-msvc-dist` tree also holds the Visual C++ runtime DLLs (`vcruntime140*.dll`, `msvcp140*.dll`) that an export ships |
+| `build/<preset>/bin/` | `conjure_editor`, `conjure_runtime`, `conjure_shared`, the test executables and helper programs (`conjure_process_child`), and `conjure_freetype`, the runtime component that rasterises the game UI's fonts; `managed/` holds the C# assemblies; `THIRD_PARTY_NOTICES.txt` holds the licence notices of what the tree links, and `THIRD_PARTY_NOTICES.freetype.txt` those of the component ([Licence and third-party notices](../project-reference/third-party-dependencies/index.md#11-licence-and-third-party-notices)); a `windows-msvc-dist` tree also holds the Visual C++ runtime DLLs (`vcruntime140*.dll`, `msvcp140*.dll`) that an export ships |
+| `build/<preset>/bin/engine/` | the engine's own content behind the `engine://` path, such as the engine font Inter, in every tree ([The engine content](../development/building-and-configuration.md#the-engine-content)) |
 | `build/<preset>/bin/shaders/` | compiled shaders and `index.json` (target `conjure_shaders`), next to the executables that open them |
 | `build/<preset>/bin/fonts/` | the editor's bundled fonts (Inter, Fira Code and JetBrains Mono, each in Regular, Medium and SemiBold) and their `LICENSE-<Family>.txt` files, copied from the pinned archives in `_deps` when the editor is built; Distribution trees have none |
 | `build/<preset>/lib/` | the static library of every engine module and core area (`conjure_<module>.lib`, `conjure_core_<area>.lib` on MSVC; `lib*.a` on GCC and Clang) |
@@ -63,9 +64,11 @@ Build products land in predictable places so executables find each other without
 | `build/<preset>/compile_commands.json` | `CMAKE_EXPORT_COMPILE_COMMANDS` is on for every preset |
 
 The first configure downloads every pinned dependency (`third_party/CMakeLists.txt`), which takes a few
-minutes; later configures reuse `_deps` (`FETCHCONTENT_UPDATES_DISCONNECTED ON`). With the editor on, the downloads
-include the three font release archives and Fira Code's licence file, each checked against its pinned SHA-256. The
-build then copies the fonts into `bin/fonts/`, where the editor looks for them
+minutes; later configures reuse `_deps` (`FETCHCONTENT_UPDATES_DISCONNECTED ON`). Every tree downloads FreeType's
+release archive ([FreeType](../development/building-and-configuration.md#freetype)) and Inter's, because Inter is
+also the engine font. With the editor on, the downloads also include the Fira Code and JetBrains Mono archives and Fira
+Code's licence file. Each download is checked against its pinned SHA-256. The build then copies the editor's fonts
+into `bin/fonts/`, where the editor looks for them
 ([The editor fonts](../development/building-and-configuration.md#the-editor-fonts)).
 
 > [!TIP]

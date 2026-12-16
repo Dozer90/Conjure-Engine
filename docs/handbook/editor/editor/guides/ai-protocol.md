@@ -47,6 +47,7 @@ Usage and complete examples are described in the reference sections below.
 | Keep a value tuned while the game plays | `play.persist {entity, component?, path?}` while playing or paused; `play.stop` writes it back as one undo entry (see [Keeping values from play](#keeping-values-from-play)) |
 | Replace, close or quit a scene that has unsaved changes | `discard: true` on `scene.new`, `scene.open`, `scene.close` and `project.open`; `editor.quit {saveChanges: true}` or `{discard: true}`. Without it they are refused (see [Unsaved changes](#unsaved-changes)) |
 | Change the editor's theme, code ligatures or layout | `editor.theme.set {name}`, `editor.preferences.set {codeLigatures}`, `editor.layout.reset` (see [Themes, preferences and the layout](#themes-preferences-and-the-layout)) |
+| Author the game's UI and its C# | `ui.create`, `ui.get`, `ui.edit {path, expectedRevision, ops}`, `ui.generate` (see [Game UI documents](#game-ui-documents)) |
 <!-- doc-content:at_a_glance:end -->
 
 ## Variables and Properties
@@ -117,7 +118,9 @@ line still parses.
 | `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`, `WRONG_PLAY_STATE` (`details.state`), `PROJECT_NOT_TRUSTED` (`details {path, state, prompt}`) | a precondition; the last one is `project.open` of a project nobody answered for on this machine: send `project.trust` first (`prompt` says whether the editor window asks its user as well) |
 | `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED` (`details.diagnostics`) | the environment: a null backend, a file, a build. `IO_ERROR` is a file or folder that exists but cannot be read (a directory where a file is expected or a file where a folder is, a denied access, a scene file that does not load) or a write that failed, never a missing one (`script.reload` answers `PATH_NOT_FOUND` when no assembly was built yet and `IO_ERROR` when the runtime cannot load the one that exists) |
 | `BUSY`, `TIMEOUT`, `CANCELLED` | the asynchronous queue (also `BUSY`: a second `script.compile` while one runs, and `play.start` while a `project.open` waits for its restart) |
-| `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs)) |
+| `STALE_STATE` | an asynchronous command found that the scene, the play state or its target changed between its dispatch and its completion; it changed nothing (the [prefab commands](#prefabs), `view.screenshot`); also a `ui.edit` whose `expectedRevision` is not the document's (`details.revision`) |
+| `READ_ONLY_MOUNT` | the command would write into a read-only mount, the engine's content (`engine://`); it changed nothing ([Importing and editing assets](#importing-and-editing-assets)) |
+| `UI_CONTRACT_NAME_TAKEN` | a UI contract name another document of the project, the generated code or the UI library takes; the message names both files, and `ui.edit` and `ui.generate` list every problem in `details.diagnostics` ([Game UI documents](#game-ui-documents)) |
 | `UNAUTHORISED`, `INTERNAL` | the handshake (a first request without a token where one is required: answered once, then the client is disconnected; a later `session.hello` with a wrong token: answered, the client stays), a command the client's token does not open (`details {required, granted}`; the client stays), an invariant |
 
 ## Who may connect, and what a client may do
@@ -152,13 +155,14 @@ old file whole, and the answer is `IO_ERROR` naming the file and the cause. The 
 
 ## The catalogue
 
-123 commands in 20 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
+127 commands in 21 groups (`editor.schema` lists each with its summary, flags and the JSON schemas of its arguments and
 result): `session.*`, `editor.*` (`schema`, `state`, `batch`, `begin_transaction`, `end_transaction`, `wait_frames`,
 `exec_file`, `quit`, `layout.reset`, `theme.list`, `theme.get`, `theme.set`, `theme.save`, `theme.delete`,
 `preferences.get`, `preferences.set`), `history.*`, `project.*` (incl. `export`, `trust`, `revoke_trust`,
 `trust_state`), `scene.*`, `entity.*` (`create`, `create_many`, `destroy`, `destroy_many`, `restore`, `duplicate`,
 `rename`, `set_parent`, `set_transform`, `set_enabled`, `get`, `find`, `bounds`), `component.*` (`add`, `remove`, `set`,
 `set_many`, `get`, `list`), `selection.*`, `asset.*`, `prefab.*` (`create`, `instantiate`, `apply`, `revert`, `unpack`),
+`ui.*` (`create`, `get`, `edit`, `generate`),
 `script.*` (`create`, `read`, `write`, `delete`, `list`, `compile`, `reload`, `gc`, `attach`), `play.*` (`start`,
 `stop`, `pause`, `resume`, `step`, `state`, `persist`, `unpersist`, `persisted`), `input.*`, `render.resolved_settings`,
 `view.*` (`screenshot`, `set_camera`, `get_camera`, `focus`, `pick`, `mode`, `set_mode`, `debug_draw`, `set_debug_view`,
@@ -178,7 +182,12 @@ frame, format}`. It writes a PNG unless the path ends in `.jxl` or `format` is `
 same pixels, usually a third to a half of the PNG's size. A `format` that contradicts a `.png` or `.jxl` path is
 `INVALID_ARGS` (details in
 [Headless mode and the command model](headless-and-commands.md#picking-screenshots-camera-console)). `debugView`
-(`"lit"` by default, or `"ambient_occlusion"`) is the picture's own shading, whatever the Scene panel shows.
+(`"lit"` by default, or `"ambient_occlusion"`) is the picture's own shading, whatever the Scene panel shows. Camera
+`"game"` while a game runs in a scene with no camera captures the game UI alone over black, at the size of the game
+UI's surface rather than `width` x `height`: the Game panel's picture, or the window's size without the panel. The
+reply's `width` and `height` are always the captured size. Such a request answers `STALE_STATE` when the game stops,
+its game UI stops painting or the Game panel is hidden while it waits. A screenshot of a game that has a camera shows
+the scene without the game UI.
 
 `view.get_camera` and `view.mode` are `read_only`, so an inspect-only client may run them. Both answer `zoom`: in
 the 2D view its zoom in percent (100 at the orthographic height `view.set_mode {"mode":"2d"}` sets), null in 3D.
@@ -343,7 +352,11 @@ with the pinned values: `applied`, `skipped` and `undoLabel`. A script's anti-al
 (`Rendering.AntiAliasing`) ends with the session, and so does its time scale (`Time.TimeScale`): `play.start` and
 `play.stop` both ask for the configured scale (the project's `time.time_scale`) from the next frame on
 (`application::restore_configured_time_scale`), `play.start` before the scripts' `OnCreate`, so a scale set there
-wins, and `play.stop` after their `OnDestroy`.
+wins, and `play.stop` after their `OnDestroy`. The game UI follows the session too: `play.start` starts it right
+after the scene snapshot, before any script's `OnCreate`, so the instances the project's UI registry creates at start
+exist when scripts look for them, and `play.stop` stops it after the scripts' `OnDestroy`. A `ui.registry` that names
+no asset answers `ASSET_NOT_FOUND`, and one that cannot be read or is not a registry `IO_ERROR`; the editor then stays
+editing.
 `profiler.frame_stats` has two fields of the same names that are instead the engine's clocks (`engine_time.time` and
 `fixedStepIndex`, the clocks game code reads) since the engine started: they run on across play sessions, and
 `project.open` restarts them. In a session with a renderer its `renderer` object holds the last frame's counters,
@@ -357,6 +370,9 @@ device's fallback; 1 when no view rendered). Three of them count the game UI's d
 - `uiCommandsRefused`: the commands it refused inside the lists it drew, for an index range past the list, an index
   past the list's vertices, an unknown material, or a text command's edge gain that is not finite, is negative or
   is too large.
+
+`uiOnlyViews` counts the game pictures no camera view drew into, each cleared to black and given only the game UI
+(the Game panel of a title or menu scene without a camera); `viewsRendered` does not count them.
 
 `viewsSkipped`, `lightsDropped`, `spritesDropped`, `uiListsRefused` and `uiCommandsRefused` count what that frame
 left out, every frame, while the log warns only once when it starts. `managedAllocatedBytes` (the main thread's
@@ -397,7 +413,7 @@ decides how many fixed steps that frame runs, rounded down: at a time scale of 0
 | Edit made while playing or paused | After `play.stop` |
 |---|---|
 | Scene edits: `entity.*`, `component.*`, `prefab.instantiate`, `prefab.revert`, `prefab.unpack`, `script.attach`, `scene.set_settings` | gone with the snapshot restore, and never recorded for undo, unless a pin keeps the value ([Keeping values from play](#keeping-values-from-play)) |
-| File edits, the commands flagged `on_disk`: `asset.import`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `script.create`, `script.write`, `script.delete` | still on disk; all of them together are one undo entry, `File changes during play` |
+| File edits, the commands flagged `on_disk`: `asset.import`, `asset.create_folder`, `asset.delete`, `asset.create_material`, `asset.set`, `asset.restore`, `prefab.apply`, `project.set_settings`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit`, `ui.generate` | still on disk; all of them together are one undo entry, `File changes during play` |
 | `prefab.create`, `scene.save`, `scene.save_as` | refused with `WRONG_PLAY_STATE`: they would tie a file to scene state that the restore removes |
 
 `play.stop` answers `fileChanges`, the number of file edits in that entry, and pushes no entry when it is 0.
@@ -497,7 +513,8 @@ The scene has unsaved changes while it differs from its file. `editor.state` rep
 
 - A `mutates` command that succeeds marks the scene dirty, unless it is `no_undo` or `on_disk`. An `on_disk`
   command changes the project's files, not the scene, so the `asset.*` commands that write, `prefab.apply`,
-  `project.set_settings`, `script.create`, `script.write` and `script.delete` leave the flag as it was. The
+  `project.set_settings`, `script.create`, `script.write`, `script.delete`, `ui.create`, `ui.edit` and `ui.generate`
+  leave the flag as it was. The
   `no_undo` scene commands set it themselves: `scene.new` and the two saves clear it.
 - `history.undo` and `history.redo` follow the same rule for each command they run: undoing an `asset.set` leaves
   the flag alone, undoing an `entity.create` marks the scene. An `editor.batch` marks it through its children, an
@@ -551,6 +568,44 @@ the asset again and answers `{uuid, path, previous}`. The path is written as com
 - A name cannot hold a dot, so the components of a scene or prefab file, whose keys do (`conjure.renderer.camera`),
   are out of reach: change those with `component.set` on the open scene.
 - A value the importer refuses puts the file and its `.meta` back byte for byte and cooks the asset again from them.
+
+The engine's own content, mounted as `engine://`, is read-only. A command that would write there answers
+`READ_ONLY_MOUNT` before it writes anything: `asset.set`, `asset.delete`, `asset.restore`, `asset.create_folder`,
+`asset.create_material`, `asset.import`, `asset.reimport` with an `importer`, `prefab.create`, `prefab.apply`,
+`scene.save`, `scene.save_as`, `ui.create` and `ui.edit`. The message says what to do: make a copy under `assets://`
+and change that. `asset.reimport` without an `importer` still runs on an engine asset, since it writes only the import
+cache. Deleting a file no importer reads (`asset.delete`) can be undone like any other delete.
+
+```
+-> {"id":72,"cmd":"asset.set","args":{"asset":"engine://fonts/inter/inter.font.json","path":"name","value":"renamed"}}
+<- {"id":72,"ok":false,"error":{"code":"READ_ONLY_MOUNT","message":"'engine://fonts/inter/inter.font.json' lies in the read-only engine:// mount (the engine's content), which no command changes; make a copy under assets:// to change it","details":{}}}
+```
+
+### Game UI documents
+
+Four commands author the game's UI documents (`.ui.json`) and the C# scripts reach them through. `ui.get` is
+`read_only`; the other three are `on_disk`, so they leave the scene's unsaved changes alone and survive `play.stop`.
+
+- `ui.create {path, kind, contract?}` writes a document with an empty root panel named `Root`. `kind` is `"SCREEN"`,
+  `.ui.json` is appended when missing, and the contract is named after the file in PascalCase unless `contract` names
+  it. A contract name another document uses (case ignored) or one the generated code takes is
+  `UI_CONTRACT_NAME_TAKEN`. The project's first document (while `ui.registry` is empty) also writes the empty registry
+  `assets://ui/project.uiregistry.json`, points `ui.registry` at it and sets `ui.default_font` to the engine font when
+  that is empty; the answer says what it used (`registry`, `registryCreated`, `defaultFont`). One undo takes all of it
+  back.
+- `ui.get {path, form?}` answers the document as a tree (`"TREE"`, the default) or as text (`"SOURCE"`), with its
+  `revision` and `readOnly`, true for the engine's own documents, which it reads too.
+- `ui.edit {path, expectedRevision, ops}` applies `ops` in order, all or nothing: `add_node`, `remove_node`, `set`,
+  `bind`, `unbind`, `add_member`, `set_member`, `remove_member` and `set_route`. `expectedRevision` is the `revision`
+  of the last `ui.get` or the `documentRevision` of the last edit; another one answers `STALE_STATE` with the current
+  one in `details.revision`. A failing op answers with `details.failedIndex`, and a result that is not a valid
+  document with every problem in `details.diagnostics`. `contractChanged` says when the C# needs generating again.
+- `ui.generate` writes the C# facades into `scripts/Generated/UI`, removes the generated files no document makes any
+  more, and adds a `Conjure.Ui` reference to an existing `scripts/Game.csproj` that lacks one. It answers
+  `{written, removed, referenceAdded}`; any problem writes nothing and lists every problem in `details.diagnostics`.
+
+The rules behind each command, and the generator, are in
+[Game UI authoring and generated C#](game-ui-authoring.md).
 
 ### Deleting scenes and exporting
 

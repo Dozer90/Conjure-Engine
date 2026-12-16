@@ -15,9 +15,9 @@ kind: module
 
 <!-- doc-content:purpose:start -->
 `conjure::bindings` (target `conjure_bindings`, alias `conjure::bindings`) is the module that fills the
-117 bindings-owned entries of the native scripting table (the groups `transform`, the hierarchy half of
+135 bindings-owned entries of the native scripting table (the groups `transform`, the hierarchy half of
 `entity`, `scene`, `prefab`, `physics`, `audio`, `input`, `asset`, `diagnostics`, `modules`, `camera`, `render`,
-`rendering` and `time`, after the bindings marker line of `native_api.inl`), wraps every slot in a counting thunk
+`rendering`, `time` and `ui`, after the bindings marker line of `native_api.inl`), wraps every slot in a counting thunk
 outside Distribution, routes structural requests made inside a DOD query scope into the runtime's command buffer 
 and ships the C# facades and `[NativeComponent]` mirrors of `managed/Conjure.Managed`. This chapter is for
 people adding an entry, a facade or a mirror.
@@ -216,7 +216,7 @@ scope answers `STRUCTURE_LOCKED` because `entity_archive::capture` refuses a loc
 
 <!-- doc-content:threading:start -->
 Main thread only: every entry asserts `core::jobs::is_main_thread()` and fails softly with `WRONG_THREAD`
-otherwise (logged at ERROR, without touching the last-error buffer). Managed code runs inside the six `EXCLUSIVE`
+otherwise (logged at ERROR, without touching the last-error buffer). Managed code runs inside the seven `EXCLUSIVE`
 scripting systems, so a correct host never hits it. The thread is the only check: no entry looks at
 `script_runtime::current_phase()`, because the `OnCreate` / `OnDestroy` that the flushes of `frame_begin`,
 `frame_end` and `set_mode` run have no phase and must reach every entry; `NOT_IN_PHASE` stays in

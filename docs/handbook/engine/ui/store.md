@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/store.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
 <p>The presentation store: every member of one instance, with the value the frontend sees (published), the value a writer staged this frame (pending) and the value published before the last change (previous). Backend, step-1, editor and protocol writes are staged and published together at step 3; step-4 frontend writes go straight to the published value. Sized once from the contract and never resized; a <code>STRING</code> member rotates three capacity-keeping buffers, so publishing copies nothing and a steady frame allocates nothing.</p>
 

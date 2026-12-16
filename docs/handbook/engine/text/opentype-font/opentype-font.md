@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::text` |
 | Include File Path | `engine/include/conjure/text/opentype_font.h` |
 | Source File Path | `engine/src/text/opentype_font.cpp` |
-| C++ guides | [Text](../guides/index.md) |
+| C++ guides | [Fonts and import](../guides/fonts-and-import.md), [Text](../guides/index.md) |
 
 ## Syntax
 

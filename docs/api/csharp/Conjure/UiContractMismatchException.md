@@ -14,7 +14,7 @@ kind: csharp-type
 | Inheritance | [`Exception`](https://learn.microsoft.com/dotnet/api/system.exception) → [`ConjureNativeException`](../Conjure.Interop/ConjureNativeException.md) → `UiContractMismatchException` |
 | Implements | [`ISerializable`](https://learn.microsoft.com/dotnet/api/system.runtime.serialization.iserializable) |
 
-<p>A generated <code><a href="UI.html">UI</a></code> facade does not match the screen it was used on (<code><a href="../Conjure.Interop/BindingStatus.html#member-contractmismatch">BindingStatus.ContractMismatch</a></code>): the screen's members changed since the facade was generated. The message names the asset and the members that differ; regenerating the facades fixes it.</p>
+<p>A generated UI facade does not match the screen it was used on (<code><a href="../Conjure.Interop/BindingStatus.html#member-contractmismatch">BindingStatus.ContractMismatch</a></code>): the screen's members changed since the facade was generated. The message names the asset and the members that differ; regenerating the facades fixes it.</p>
 
 ## Syntax
 

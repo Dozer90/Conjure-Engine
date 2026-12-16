@@ -278,7 +278,9 @@ fails until the model matches the built SDK, and `docs.generated_up_to_date` unt
 only inside a reference page's regions (`purpose` on the reference's home and namespace pages, `notes` on a type
 page); improve a description in its `///` comment instead, where the IDE's tooltip shows it too. Write each comment
 for game makers: what the member does and when to use it, in the terms of scripts and the editor. Name types and
-members as C# writes them (`Camera.FieldOfView`); the reference links every name it knows, `<see cref>` included.
+members as C# writes them (`Camera.FieldOfView`); the reference links every name it knows, `<see cref>` included,
+except a bare all-capitals type name in prose (today `UI`), which stays a word because it is so often the
+abbreviation. To link such a type, write `<see cref="UI"/>`, a dotted name (`UI.Instances`) or `<c>UI</c>`.
 The engine's side of a type (the C++ struct it mirrors, its size, why a field is padding) goes in a plain `//`
 comment above the `///` block, where engine developers read it and the reference does not show it.
 

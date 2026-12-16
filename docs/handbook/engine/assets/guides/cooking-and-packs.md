@@ -6,16 +6,17 @@
 |---|---|
 | Name | Cooking, caches and packs |
 | Module | Assets |
-| `#include` | `conjure/assets/asset_cache.h`, `conjure/assets/asset_cooker.h`, `conjure/assets/asset_extension_desc.h`, `conjure/assets/asset_pack.h`, `conjure/assets/asset_source.h`, `conjure/assets/cooked_blob.h` |
+| `#include` | `conjure/assets/asset_cache.h`, `conjure/assets/asset_cooker.h`, `conjure/assets/asset_extension_desc.h`, `conjure/assets/asset_pack.h`, `conjure/assets/asset_source.h`, `conjure/assets/asset_type_registry.h`, `conjure/assets/asset_types.h`, `conjure/assets/cooked_blob.h` |
 | Overview | [Assets](../../assets.md) |
 
 <!-- doc-content:purpose:start -->
 Where the bytes the manager loads come from: the cooked blob format, the editor's cache, the `asset_source`
-interface that hides cache, pack and memory behind one door, the cooker that exports a pack and the records a
-plugin module uses to offer importers and asset types. Headers: `conjure/assets/cooked_blob.h`,
-`conjure/assets/asset_cache.h`, `conjure/assets/asset_source.h`, `conjure/assets/asset_cooker.h`,
-`conjure/assets/asset_pack.h` and `conjure/assets/asset_extension_desc.h`. Everything is in
-`namespace conjure::assets`.
+interface that hides cache, pack and memory behind one door, the cooker that exports a pack (with the rules that
+decide which content ships and the export inspectors that explain it) and the records a plugin module uses to offer
+importers and asset types. Headers: `conjure/assets/cooked_blob.h`, `conjure/assets/asset_cache.h`,
+`conjure/assets/asset_source.h`, `conjure/assets/asset_cooker.h`, `conjure/assets/asset_pack.h` and
+`conjure/assets/asset_extension_desc.h`, with the inspector types of `conjure/assets/asset_type_registry.h`.
+Everything is in `namespace conjure::assets`.
 <!-- doc-content:purpose:end -->
 
 ## Syntax
@@ -75,6 +76,9 @@ core::result<void> open_runtime(core::vfs::file_system &files, core::jobs::job_s
 | You want to... | Use |
 |---|---|
 | Export the game's content | `asset_cooker::cook(settings)` |
+| Ship a type's assets only when content uses them (fonts, UI documents) | register the type with `asset_type_flags::COOK_WHEN_REFERENCED` ([Cooked only when reached](#cooked-only-when-reached)) |
+| Add roots once you know what the closure holds | `cook_settings::extendRoots` ([Adding roots from the closure](#adding-roots-from-the-closure)) |
+| Credit, refuse or ask for a runtime component per cooked asset | `asset_type_desc::exportInspector`; read `cook_report::notices` and `runtimeComponents` ([Export inspectors](#export-inspectors)) |
 | Load from the exported pack at runtime | `pack_reader::open()` then `pack_asset_source` as the manager's source |
 | Load from the editor cache | `cache_asset_source(cache, database)` |
 | Feed hand-made blobs to a manager in a test | `memory_asset_source::add(blob)` |
@@ -154,32 +158,161 @@ appends a secondary one searched after the primary.
 ## The cooker
 
 `asset_cooker` (`conjure/assets/asset_cooker.h`) produces the export pack from the database and the cache.
-`cook(settings)` scans, computes the closure (the `roots`, plus `alwaysInclude`, plus every `engine://` asset;
-or every record when `includeAll` is set), drops types flagged `EXCLUDE_FROM_PACK`, imports whatever is stale
-(recomputing the closure after each round, since an import can change a source's dependencies; each source is
-imported at most once per cook), re-verifies every blob and writes `content.cpak` (and `manifest.json` unless
-`writeManifest` is false) into `outputDirectory`. It is **all or nothing**: if any member of the final closure
-fails, the call fails with `IMPORT_FAILED`, nothing is written and `last_report().failures` lists every failing
-asset with its path and message. An asset that only an older version of the graph referenced (a texture deleted
-and replaced in its material) does not fail the cook. With `includeAll`, a stray file no importer handles and a
-source deleted from disk do not fail it either: they are left out and listed in `warnings`. A corrupt or duplicate
-`.meta`, a dependency cycle or a failed import still fail an `includeAll` cook.
+`cook(settings)` scans, computes the closure (the `roots`, plus `alwaysInclude`, plus every `engine://` asset whose
+type is not flagged `COOK_WHEN_REFERENCED`; or every record when `includeAll` is set, with the same exception),
+imports whatever is stale (recomputing the closure after each round, since an import can change a source's
+dependencies; each source is imported at most once per cook), asks `extendRoots` for more roots, drops types flagged
+`EXCLUDE_FROM_PACK`, re-verifies every blob, runs each member's export inspector and writes `content.cpak` (and
+`manifest.json` unless `writeManifest` is false) into `outputDirectory`.
+
+It is **all or nothing**. If any member of the final closure fails, or an export inspector refuses one, the call fails
+with `IMPORT_FAILED`, nothing is written and `last_report().failures` lists every failing asset with its path and
+message. An error that `extendRoots` returns fails the call with that error, also writing nothing. An asset that only
+an older version of the graph referenced (a texture deleted and replaced in its material) does not fail the cook.
+With `includeAll`, a stray file no importer handles and a source deleted from disk do not fail it either: they are
+left out and listed in `warnings`. A corrupt or duplicate `.meta`, a dependency cycle or a failed import still fail
+an `includeAll` cook.
 
 | `cook_settings` | Meaning |
 |---|---|
 | `outputDirectory` | where the two files go (required) |
 | `platform` | informational; the database's cache platform is what gets cooked |
 | `roots` / `alwaysInclude` | the assets to ship and the assets to ship even if nothing references them |
-| `includeAll` | ship every record instead of a closure; `NO_IMPORTER` and `MISSING_SOURCE` records are skipped with a warning (`'<path>' skipped: record is NO_IMPORTER`); one that `roots` or `alwaysInclude` names or a shipped asset depends on still fails the cook |
+| `extendRoots` | a `cook_extend_roots` callback that adds roots from the closure reached so far; empty, the closure of the roots is the cook ([Adding roots from the closure](#adding-roots-from-the-closure)) |
+| `includeAll` | ship every record instead of a closure; `NO_IMPORTER` and `MISSING_SOURCE` records are skipped with a warning (`'<path>' skipped: record is NO_IMPORTER`); one that `roots` or `alwaysInclude` names or a shipped asset depends on still fails the cook. A record of a `COOK_WHEN_REFERENCED` type ships only when reached or named here too |
 | `writeManifest` | also write `manifest.json` (default true) |
 
-`cook_report`: `assetCount`, `packBytes`, `duplicatesRemoved`, `contentHash`, `failures` (`cook_failure { id,
-assetPath, message }`) and `warnings`.
+| `cook_report` | Meaning |
+|---|---|
+| `assetCount`, `packBytes`, `duplicatesRemoved`, `contentHash` | what the pack holds |
+| `failures` | `cook_failure { id, assetPath, message }` for every asset that failed the cook, and for an inspector's refusal |
+| `warnings` | what was left out without failing the cook |
+| `notices` | the export inspectors' notices, sorted, each once |
+| `runtimeComponents` | `cook_runtime_component { component, firstMember, assetPath }`: each runtime-loaded component a member needs, sorted by `component`, each once, with the first member in uuid order that needs it |
+
+`last_report()` returns the report of the last `cook()`, whether it succeeded or not.
 
 > [!TIP]
 > Cook from the scenes you ship, not with `includeAll`. The closure follows the dependency lists importers
 > declared, so unreferenced test content stays out of the pack, and two cooks of the same content are
 > byte-identical (no timestamps, no absolute paths), which makes exports diffable.
+
+### Cooked only when reached
+
+Every `engine://` record is normally a root of a cook, because engine content is small and a game may name it from
+anywhere. A type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (`conjure/assets/asset_types.h`) is the
+exception: its records ship only when the closure of the roots reaches them, or when `roots` or `alwaysInclude` name
+them. `includeAll` skips them the same way. The font and UI types use the flag, so the engine font, or a project font
+that nothing uses, never ships. A type sets it with the rest of its flags
+([Registering](database-and-import.md#registering)).
+
+A record's type is known only once it has been imported, so the cook first imports the stale candidates (the engine
+records, or every record under `includeAll`) whose status can cook. That is the same set an older cook imported
+anyway, with every one of them a root.
+
+| A candidate... | Result |
+|---|---|
+| of a flagged type that the closure reaches, or that `roots` or `alwaysInclude` names | cooked like any member |
+| of a flagged type that nothing reaches | left out without a word |
+| whose import fails, and that the final closure reaches | a cook failure with the importer's message |
+| whose import fails, and that nothing reaches (its type is flagged, known from an earlier import) | left out; a `warnings` entry and a WARN: `'<path>' not cooked: nothing reaches it and its import failed: <message>` |
+| that cannot cook (`NO_IMPORTER`, `MISSING_SOURCE`, ...) | not imported, so its type stays unknown: it stays a root and fails the cook as `record is <status>`, as before |
+
+### Adding roots from the closure
+
+Some roots are known only once the closure is: the font a UI's text falls back to ships only when the cook holds a
+label with no font of its own. `cook_settings::extendRoots` is called with the closure once it is stable (nothing
+left to import), as a span in uuid order, on the main thread. It returns more roots, or none. The cook adds the new
+ones, computes the closure again (importing what the new roots bring) and calls the callback again, until it names
+nothing new. A root it names a second time is not new, so a callback that gives the same answer every time ends the
+loop.
+
+```cpp
+#include "conjure/assets/asset_cooker.h"
+
+#include <algorithm>
+#include <span>
+#include <vector>
+
+using namespace conjure;
+using namespace conjure::assets;
+
+// Cooks the closure of 'scene' and, when that closure holds 'hud', the font the HUD's text falls back to.
+core::result<cook_report> cook_game(asset_cooker &cooker, asset_id scene, asset_id hud, asset_id defaultFont) {
+    cook_settings settings = {};
+    settings.outputDirectory = "export";
+    settings.roots = {scene};
+    settings.extendRoots = [&](std::span<const asset_id> closure) -> core::result<std::vector<asset_id>> {
+        if (!std::binary_search(closure.begin(), closure.end(), hud)) {
+            return std::vector<asset_id>{};                       // nothing new: this closure is the cook
+        }
+        if (defaultFont.is_null()) {
+            return core::error(core::error_code::INVALID_ARGUMENT, "the HUD's text has no font");
+        }
+        return std::vector<asset_id>{defaultFont};                // cooked with its own dependencies
+    };
+    return cooker.cook(settings);
+}
+```
+
+> [!WARNING]
+> An id the callback returns that the database does not know fails the cook with `NOT_FOUND`, as an unknown root
+> does, and writes nothing. An error the
+> callback returns fails `cook()` with that error, adds one entry with the error's text to
+> `last_report().failures` and writes nothing: this is how an export refuses content it cannot ship. The engine's
+> export runs its font-use analysis this way (C++ guide:
+> [Export and diagnostics](../../engine/guides/export-and-diagnostics.md#the-game-ui-in-an-export)).
+
+### Export inspectors
+
+A type can explain its export. `asset_type_desc::exportInspector` (`conjure/assets/asset_type_registry.h`) is an
+`asset_export_inspector`: a function that takes a member's `cooked_blob` (the payload as the pack will hold it) and
+its asset path, and returns an `asset_export_inspection`. Before the pack is written, the cooker calls it for every
+member of the type, on the main thread. It reads cooked data only, so its answer is deterministic.
+
+| `asset_export_inspection` | Effect |
+|---|---|
+| `notices` | added to `cook_report::notices`: text the export must carry, such as a licence to credit. The engine's export writes them into `CONTENT_NOTICES.txt`, each one's first line as its heading |
+| `refusal` | not empty: the member must not ship. It becomes a `cook_failure` with this message, the cook fails with `IMPORT_FAILED`, logs the message as an ERROR and writes nothing |
+| `runtimeComponents` | the ids of the runtime-loaded components the member needs at run time, added to `cook_report::runtimeComponents`. Name only a component the engine ships: today that is `freetype`, which the font type names for a `DYNAMIC` family; the engine's export refuses an id it does not know |
+
+An empty inspection says nothing, and a type without an inspector ships unexamined. The font type's inspector credits
+each cooked family's licence and asks for `freetype` when the family is `DYNAMIC`.
+
+```cpp
+#include "conjure/assets/asset_type_registry.h"
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+
+using namespace conjure;
+using namespace conjure::assets;
+
+// 'dialogue_asset' and 'dialogue_loader' as in Database, importers and hot reload.
+asset_export_inspection inspect_dialogue(const cooked_blob &blob, std::string_view assetPath) {
+    asset_export_inspection inspection = {};
+    if (blob.payload.empty()) {
+        inspection.refusal = std::string(assetPath) + " has no lines";      // the cook fails, nothing is written
+        return inspection;
+    }
+    inspection.notices.push_back("Dialogue (" + std::string(assetPath) + ")\nWritten for this game, CC BY 4.0");
+    return inspection;
+}
+
+core::result<void> register_dialogue_type(asset_type_registry &types) {
+    asset_type_desc desc = make_asset_type_desc<dialogue_asset>(
+      std::make_unique<dialogue_loader>(), 1, asset_type_flags::COOK_WHEN_REFERENCED
+    );
+    desc.exportInspector = &inspect_dialogue;
+    return types.register_type(std::move(desc));
+}
+```
+
+> [!IMPORTANT]
+> A type flagged `EXCLUDE_FROM_PACK` cannot have an inspector: the cooker never reads its members, so it would never
+> run, and `register_type()` refuses the description with `INVALID_ARGUMENT`.
 
 ## Packs
 
@@ -266,6 +399,9 @@ system](../../../extensions/module-system.md).
 | `asset_cache(fs, cacheRoot, platform)`: `read`, `read_header`, `write`, `contains`, `is_valid`, `remove`, `remove_temporaries`, `clear` | blob storage per platform |
 | `asset_source`: `contains`, `type_of`, `find_by_path`, `read`; `memory_asset_source`, `cache_asset_source`, `pack_asset_source`, `composite_asset_source` | blob providers |
 | `asset_cooker(database, cache, fs, jobs)`: `result<cook_report> cook(const cook_settings &)`, `last_report()` | export |
+| `using cook_extend_roots = function<result<vector<asset_id>>(span<const asset_id> closure)>` | `cook_settings::extendRoots`: more roots from a stable closure |
+| `cook_report::notices`, `cook_report::runtimeComponents` (`cook_runtime_component`) | what the export inspectors said |
+| `using asset_export_inspector = function<asset_export_inspection(const cooked_blob &, string_view assetPath)>` | `asset_type_desc::exportInspector`: notices, a refusal and runtime components per cooked member |
 | `pack_writer`: `add`, `build`, `write`, `build_manifest`, `write_manifest`; `pack_reader`: `open`, `open_bytes`, `find`, `find_by_name`, `read`, `toc` | the pack |
 | `register_importer_extension(importers, desc)` / `register_asset_type_extension(types, desc)` | plugin records |
 <!-- doc-content:functions:end -->
@@ -277,6 +413,8 @@ system](../../../extensions/module-system.md).
 <!-- doc-content:related:start -->
 - C++ guide: [Assets](index.md), [Referencing and loading](referencing-and-loading.md)
 - C++ guide: [Database, importers and hot reload](database-and-import.md): the importers that produce blobs and the database that decides what is stale
+- C++ guide: [Export and diagnostics](../../engine/guides/export-and-diagnostics.md): how the engine's export uses
+  `extendRoots`, the notices and the runtime components
 - C++ guide: [Files and the virtual file system](../../core/guides/files.md), [Glossary](../../../project-reference/glossary.md)
 - 🛠 Handbook: [Assets module](../../assets.md): cache validation, cooker determinism, pack layout
 - 🛠 Handbook: [Module system](../../../extensions/module-system.md): how extension records are collected

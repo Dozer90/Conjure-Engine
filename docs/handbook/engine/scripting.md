@@ -15,8 +15,8 @@ kind: module
 
 <!-- doc-content:purpose:start -->
 `conjure::scripting` (target `conjure_scripting`, alias `conjure::scripting`) is the module that hosts C#
-on the .NET 8 runtime: one CLR per process through `hostfxr`, the versioned native and managed API tables,
-`script_component` entries owning managed instances by slot, the six exclusive script systems, hot reload through
+on the .NET 10 runtime: one CLR per process through `hostfxr`, the versioned native and managed API tables,
+`script_component` entries owning managed instances by slot, the seven exclusive script systems, hot reload through
 a collectible load context with field preservation, `[EcsComponent]` mirrors registered into the component
 registry, DOD `Span<T>` query scopes and `dotnet build` driven from the engine. This chapter is for people
 changing the module or the managed SDK: the two tables, the runtime's re-entrancy rules, the component
@@ -87,19 +87,20 @@ registration, faults, entities, components, queries), and one `.cpp` per public 
 ### The two tables and the handshake
 
 `conjure_native_api` is filled by the engine (the core entries by `fill_core_native_entries` inside
-`script_runtime::initialise`, the fourteen bindings groups by the `scripting_bindings_subsystem` before it);
+`script_runtime::initialise`, the fifteen bindings groups by the `scripting_bindings_subsystem` before it);
 `conjure_managed_api` is filled by `Conjure.Bootstrap.Initialize`. Right after the core fill, `initialise` runs
-`script_runtime::on_core_entries_filled` over the complete table, before it validates the table, before the
-handshake and before any game assembly loads; the bindings bind it to their counting wrap. It runs once per
-`initialise`, never on a load or a hot reload, which refill nothing. Both carry size, version and layout hash;
-`validate_native_api` / `validate_managed_api` and the managed side compare them, so any drift is
-`ABI_MISMATCH` at start-up. The entry list is the X-macro table `native_api.inl` (`CONJURE_NATIVE_FN(group,
-name, ret, (args))`, 21 core entries then the `// --- bindings ---` marker); `tools/generate_native_api.py`
-derives `native_api_hash.h`, `managed/Conjure.Managed/Generated/NativeApi.g.cs` and
-`docs/generated/native_api_manifest.json`, and the CTest entry `conjure_scripting_api_generated_up_to_date`
-fails when they are stale. The managed layouts (`LayoutHash.cs`) are the layouts `sizeof(T)` and `Span<T>` use:
-fields at their natural alignment in declaration order, checked against `Unsafe.SizeOf<T>`; `Marshal.OffsetOf`
-is never consulted because it widens `bool`.
+`script_runtime::on_core_entries_filled` over the complete table, before it validates the table, before the handshake
+and before any game assembly loads; the bindings bind it to their counting wrap. It runs once per `initialise`, never on
+a load or a hot reload, which refill nothing. Both carry size, version and layout hash; `validate_native_api` /
+`validate_managed_api` and the managed side compare them, so any drift is `ABI_MISMATCH` at start-up. The entry list is
+the X-macro table `native_api.inl` (`CONJURE_NATIVE_FN(group, name, ret, (args))`, 21 core entries then the
+`// --- bindings ---` marker); `tools/generate_native_api.py` derives `native_api_hash.h`,
+`managed/Conjure.Managed/Generated/NativeApi.g.cs`, `docs/generated/native_api_manifest.json`,
+`managed/Conjure.Ui/UiNativeApi.g.cs` and the two status files (`managed/Conjure.Ui/Interop/BindingStatus.g.cs`,
+`managed/Conjure.Managed/Interop/BindingStatusNames.g.cs`), and the CTest entry
+`conjure_scripting_api_generated_up_to_date` fails when any of them is stale. The managed layouts (`LayoutHash.cs`) are
+the layouts `sizeof(T)` and `Span<T>` use: fields at their natural alignment in declaration order, checked against
+`Unsafe.SizeOf<T>`; `Marshal.OffsetOf` is never consulted because it widens `bool`.
 
 ### The runtime
 
@@ -115,7 +116,10 @@ never holds a `script_set *` or `script_entry *` across a managed call, destroys
 entry vanished during `create_instances` in the next flush iteration, and force-closes scopes left open by a
 managed call. `OnCreate` / `OnDestroy` run inside the phase whose flush created them; the flushes of
 `frame_begin`, `frame_end` and `set_mode` run no phase, so a query scope there is `NOT_IN_PHASE`. Collision
-callbacks run as `FIXED_UPDATE`. `set_mode(EDIT)` / `destroy_all` end a play session: `STARTED` and `FAULTED` are
+callbacks run as `FIXED_UPDATE`, and the game UI's event handlers as `UPDATE`: `scripting.ui_dispatch` takes the
+installed `ui_event_source`'s batch and makes one `dispatch_ui_events` call before `scripting.update`
+([Game UI events](scripting/guides/scripts-and-components.md#game-ui-events)). `set_mode(EDIT)` / `destroy_all` end a
+play session: `STARTED` and `FAULTED` are
 cleared so the next `PLAY` runs `OnStart` again (the started flag is for hot reload only).
 
 A scene unload destroys only its own scripts. The engine's scripting subsystem listens to
@@ -167,8 +171,11 @@ load context, so a leaky plugin prevents unloading the game assembly. Paths cros
 ### The managed side
 
 `managed/Conjure.Managed` is the SDK (`ScriptBehaviour`, `Entity`, `Transform`, `Input`, `Time`, `Log`,
-`Physics`, `Audio`, `Prefab`, `Scene`, `Dod.ComponentQuery<T>`, `[EcsComponent]`, the interop layer and the
-guard), `Conjure.Bootstrap` the assembly `hostfxr` loads (it owns the runtime config), `Conjure.TestScripts` the
+`Physics`, `Audio`, `Prefab`, `Scene`, `UI`, `Dod.ComponentQuery<T>`, `[EcsComponent]`, the interop layer and the
+guard), `managed/Conjure.Ui` the restricted SDK it references (the types game code and UI code share, such as
+`Color` and `BindingStatus`, the UI exceptions and its own table of the native entries it may call; `Conjure.Managed`
+keeps type forwarders for the types that moved there), `Conjure.Bootstrap` the assembly `hostfxr` loads (it owns the
+runtime config), `Conjure.TestScripts` the
 scripts the `[dotnet]` tests drive (built as variants V1 / V2 / V3 for the reload tests) and
 `Conjure.Templates/Game` the project a new game starts from. That template is also the one copy of the `Game.csproj`
 the editor's `script.create` and `script.write` write when a project has none, and `Conjure.Templates/Scripts` holds

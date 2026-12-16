@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/ui_registry.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
 <p>The project&#x27;s UI registry document, <code>.uiregistry.json</code>: the named instances the runtime creates and registers, the cook root for documents only code names (18.5) and the source of the generated <code>UI.Instances</code>.&lt;Name&gt;. This build creates <code>STARTUP</code> entries when the runtime starts or Play begins, before any script&#x27;s OnCreate; <code>MANUAL</code> entries, profiles and drag types belong to and are refused with <code>UI_NOT_YET_SUPPORTED</code>.</p>
 

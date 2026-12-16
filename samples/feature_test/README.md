@@ -35,6 +35,8 @@ Each file under `assets/` has its committed `.meta` beside it.
 | `models/wedge_collision.gltf`, `models/terrain_collision.gltf` | the collision meshes of `ConvexProp`'s `convex_collider` and `Terrain`'s `mesh_collider`: the positions and indices of the Wedge and Terrain meshes of `primitives.gltf` (the generator field says so), imported by `conjure.physics.collision_mesh_importer` with a weld distance of 0.0001 |
 | `textures/sprites.jxl`, `textures/texcoord_test.jxl` | JPEG XL textures (`sprites.jxl` is a sheet of 4 x 4 frames); the repository records no generator for them |
 | `materials/*.cmat` | material JSON: `ground`, `helmet_override`, `texcoord_test` (base colour `textures/texcoord_test.jxl`, the material of `TexCoordTest`'s `mesh_renderer`) and the 25 `sphere_m<m>_r<r>` (metallic m/4, roughness r/4); the repository records no generator for them. Seven more give every other `mesh_renderer` a real material (#261; an empty slot would draw the renderer's default grey): `crate` (wood brown, the crate prefab and `Stack_*`), `coin` (gold metal, the coin prefab), `particle` (unlit warm white, the particle prefab), `prop` (neutral grey: `DeepChain_*`, `KinematicPlatform`, `SubSceneMarker`, `DisabledEntity`), `physics_body` (blue: `BouncySphere`, `Capsule`, `ConvexProp`, `Layer*_Body`), `player` (orange, `Player`) and `terrain` (moss green, `Terrain`); their `.meta` uuids follow the material rule of the command file (below) |
+| `ui/ui_probe.ui.json` | a hand-written UI document, a `SCREEN` whose contract `UiProbePanel` has one property of each kind, `Score` (`INT`), `Speed` (`FLOAT`), `Title` (`STRING`, at most 32 bytes), `Ready` (`BOOL`), `Tint` (`COLOUR`) and `Icon` (`ASSET`), and the event `Pressed`; its root panel takes its colour from `Tint`, and a click on its button `PressButton` emits `Pressed`. Imported by `conjure.ui.document_importer`; its `.meta` uuid follows the UI rule of the command file (below) |
+| `ui/feature_test.uiregistry.json` | a hand-written UI registry that creates `ui_probe.ui.json` at startup as the instance `Probe`; `project.json` names it as `ui.registry`. Imported by `conjure.ui.registry_importer`; its `.meta` uuid follows the same UI rule |
 | `scenes/*.scene.json` | written by the replay below; their two `.meta` files are pinned inputs |
 | `prefabs/*.prefab.json` | written by the replay below, together with their `.meta` files |
 
@@ -62,6 +64,17 @@ on a fixed update, through `FeatureCheck`. Among them:
   voice still counts as playing; it then resumes it.
 - `FieldZoo` reads its authored `Link` and `Links` entity fields, which name `Sun`: the command file attaches the
   script with `entityRefs`, a JSON pointer into the fields and a guid each.
+- `UiProbe`, on the entity of the same name, exercises the game UI's C# API on the registered instance `Probe`. Its
+  file also holds `UiProbePanel`, the facade of `ui/ui_probe.ui.json` written by hand in the shape the editor
+  generates, with the document's contract hash, and the `UI.Instances.Probe` accessor. On update 1 it finds `Probe`
+  through `UI.Instances` while an unregistered name gives an invalid facade (`UiProbe.find_registered`), reads every
+  property's default (`UiProbe.defaults`), writes each kind and reads the writes back in the same update
+  (`UiProbe.read_your_writes`), subscribes to `ScoreChanged` and to `Pressed`, disposing the second at once
+  (`UiProbe.subscribe`), and shows the instance as the screen (`UiProbe.show_screen`). Updates 1 to 4 each write a new
+  `Score`, so updates 2 to 5 each deliver one change made by a script; update 6 checks the four deliveries
+  (`UiProbe.changed_delivered`), disposes the subscription twice (`UiProbe.dispose`) and writes `Score` again, and
+  update 9 checks that no change reached the handler after the dispose (`UiProbe.no_delivery_after_dispose`). A
+  change to the document's contract changes its hash, so the facade must be updated with it.
 
 In an editor session on a staged copy, **Assets > Compile scripts** sends `script.compile`, which builds
 `scripts/Game.csproj` into `scripts/bin/<configuration>/Game.dll` (Debug unless the command names another
@@ -107,7 +120,7 @@ the sample uses builds it and fails it at run time, on the components it cannot 
 ### Extending the command file
 
 Every id in the command file is fixed, so a replay writes the same bytes each time. A new request follows the same
-rules (`generated.json`'s `description` records them):
+rules (`generated.json`'s `description` records all of them but the UI rule):
 
 - **Entity guids** are the version-5 uuid of the namespace `6f1e2d3c-4b5a-5968-8776-a5b4c3d2e1f0` and the name
   `feature_test/<entity name>`: the `guid` of `entity.create`, each entry of `guids` in `entity.create_many` (by the
@@ -121,6 +134,11 @@ rules (`generated.json`'s `description` records them):
   `prop`, `physics_body`, `player`, `terrain`) are the version-5 uuid of the same namespace and the name
   `feature_test/material/<file name without .cmat>`, written in their `.meta` files. The `.cmat` and `.meta` files are
   committed inputs, not replay output; the older materials keep the ids their `.meta` files already hold.
+- **UI document and registry uuids** are the version-5 uuid of the same namespace and the name
+  `feature_test/ui/<file name without .ui.json or .uiregistry.json>`, written in their `.meta` files:
+  `feature_test/ui/ui_probe` for `ui_probe.ui.json` and `feature_test/ui/feature_test` for
+  `feature_test.uiregistry.json`. Like the materials, the documents, the registry and their `.meta` files are
+  committed inputs, not replay output.
 - Every other uuid is the id of a committed or downloaded asset, as its `.meta` names it.
 
 For example, in Python, `uuid.uuid5(uuid.UUID("6f1e2d3c-4b5a-5968-8776-a5b4c3d2e1f0"), "feature_test/Player")`

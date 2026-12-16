@@ -45,9 +45,9 @@ public enum BindingStatus : ushort
 <tr id="member-prefabinvalid"><td><code>PrefabInvalid</code></td><td><code>13</code></td><td><p>Asset loaded but the payload is not an entity archive.</p></td></tr>
 <tr id="member-tableincomplete"><td><code>TableIncomplete</code></td><td><code>14</code></td><td><p>Startup: an owned slot could not be filled (tests only).</p></td></tr>
 <tr id="member-internal"><td><code>Internal</code></td><td><code>15</code></td><td><p>Any other engine error; the message says which.</p></td></tr>
-<tr id="member-readonly"><td><code>ReadOnly</code></td><td><code>16</code></td><td><p>A game script writes a <code><a href="../Conjure/UI.html">UI</a></code> member that is not its to write.</p></td></tr>
-<tr id="member-instancenotalive"><td><code>InstanceNotAlive</code></td><td><code>17</code></td><td><p>The <code><a href="../Conjure/UI.html">UI</a></code> instance handle names no live instance.</p></td></tr>
-<tr id="member-contractmismatch"><td><code>ContractMismatch</code></td><td><code>18</code></td><td><p>A <code><a href="../Conjure/UI.html">UI</a></code> facade's contract hash differs from its document's.</p></td></tr>
-<tr id="member-kindmismatch"><td><code>KindMismatch</code></td><td><code>19</code></td><td><p>A <code><a href="../Conjure/UI.html">UI</a></code> value of another kind than the member's.</p></td></tr>
+<tr id="member-readonly"><td><code>ReadOnly</code></td><td><code>16</code></td><td><p>A game script writes a UI member that is not its to write.</p></td></tr>
+<tr id="member-instancenotalive"><td><code>InstanceNotAlive</code></td><td><code>17</code></td><td><p>The UI instance handle names no live instance.</p></td></tr>
+<tr id="member-contractmismatch"><td><code>ContractMismatch</code></td><td><code>18</code></td><td><p>A UI facade's contract hash differs from its document's.</p></td></tr>
+<tr id="member-kindmismatch"><td><code>KindMismatch</code></td><td><code>19</code></td><td><p>A UI value of another kind than the member's.</p></td></tr>
 </tbody>
 </table>

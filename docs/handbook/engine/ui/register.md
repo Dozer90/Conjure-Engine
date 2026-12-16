@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/register.h` |
-| C++ guides | N/A |
+| C++ guides | [Documents and registries](guides/documents-and-registries.md), [UI](guides/index.md) |
 
 <p>What the UI module registers with the asset system.</p>
 

@@ -12,7 +12,7 @@ kind: class
 | Namespace | `conjure::text` |
 | Include File Path | `engine/include/conjure/text/glyph_pool.h` |
 | Source File Path | `engine/src/text/glyph_pool.cpp` |
-| C++ guides | N/A |
+| C++ guides | [The glyph pool](../guides/glyph-pool.md), [Text](../guides/index.md) |
 
 ## Syntax
 

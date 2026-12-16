@@ -43,9 +43,9 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Time`](Time.md) | Frame timing, read from the shared frame block. |
 | [`TooltipAttribute`](TooltipAttribute.md) | A tooltip for a field. |
 | [`UI`](UI.md) | The game's user interface. |
-| [`UiContractMismatchException`](UiContractMismatchException.md) | A generated <code><a href="UI.html">UI</a></code> facade does not match the screen it was used on (<code><a href="../Conjure.Interop/BindingStatus.html#member-contractmismatch">BindingStatus.ContractMismatch</a></code>): the screen's members changed since the facade was generated. |
-| [`UiInstanceNotAliveException`](UiInstanceNotAliveException.md) | The <code><a href="UI.html">UI</a></code> instance a call names no longer exists (<code><a href="../Conjure.Interop/BindingStatus.html#member-instancenotalive">BindingStatus.InstanceNotAlive</a></code>). |
-| [`UiReadOnlyException`](UiReadOnlyException.md) | A write to a <code><a href="UI.html">UI</a></code> member the writer may not change (<code><a href="../Conjure.Interop/BindingStatus.html#member-readonly">BindingStatus.ReadOnly</a></code>), such as game code setting a value the screen itself produces. |
+| [`UiContractMismatchException`](UiContractMismatchException.md) | A generated UI facade does not match the screen it was used on (<code><a href="../Conjure.Interop/BindingStatus.html#member-contractmismatch">BindingStatus.ContractMismatch</a></code>): the screen's members changed since the facade was generated. |
+| [`UiInstanceNotAliveException`](UiInstanceNotAliveException.md) | The UI instance a call names no longer exists (<code><a href="../Conjure.Interop/BindingStatus.html#member-instancenotalive">BindingStatus.InstanceNotAlive</a></code>). |
+| [`UiReadOnlyException`](UiReadOnlyException.md) | A write to a UI member the writer may not change (<code><a href="../Conjure.Interop/BindingStatus.html#member-readonly">BindingStatus.ReadOnly</a></code>), such as game code setting a value the screen itself produces. |
 
 ## Structs
 
@@ -81,11 +81,11 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`TextureAsset`](TextureAsset.md) |  |
 | [`Transform`](Transform.md) | The transform facade of an entity: the local pose through <code>transform_get_local</code> / <code>set_local</code>, the world pose through <code>transform_get_world</code> / <code>set_world</code> (composed up the parent chain by native) and the hierarchy edits of <code>transform_set_parent_ex</code>. |
 | [`TransformData`](TransformData.md) | A pose: position, rotation as x,y,z,w, scale. |
-| [`UiEvent<TArgs>`](UiEvent-1.md) | One event of one <code><a href="UI.html">UI</a></code> instance, as a generated facade exposes it (hud.PauseClicked). |
-| [`UiEventInfo`](UiEventInfo.md) | What every <code><a href="UI.html">UI</a></code> event handler receives about the occurrence: the instance that raised it, the player and how it came about. |
-| [`UiInstance`](UiInstance.md) | A game <code><a href="UI.html">UI</a></code> instance: the packed 64-bit handle (index &#124; generation &lt;&lt; 32) and nothing else. |
-| [`UiInstances`](UiInstances.md) | The registered instances of the game's <code><a href="UI.html">UI</a></code>, reached as <code><a href="UI.html#property-instances">UI.Instances</a></code>. |
-| [`UiSubscription`](UiSubscription.md) | The token of one <code><a href="UI.html">UI</a></code> event subscription. |
+| [`UiEvent<TArgs>`](UiEvent-1.md) | One event of one UI instance, as a generated facade exposes it (hud.PauseClicked). |
+| [`UiEventInfo`](UiEventInfo.md) | What every UI event handler receives about the occurrence: the instance that raised it, the player and how it came about. |
+| [`UiInstance`](UiInstance.md) | A game UI instance: the packed 64-bit handle (index &#124; generation &lt;&lt; 32) and nothing else. |
+| [`UiInstances`](UiInstances.md) | The registered instances of the game's UI, reached as <code><a href="UI.html#property-instances">UI.Instances</a></code>. |
+| [`UiSubscription`](UiSubscription.md) | The token of one UI event subscription. |
 
 ## Interfaces
 
@@ -94,8 +94,8 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`IAssetRef`](IAssetRef.md) | Untyped view of an asset reference (the field codec reads the id through it). |
 | [`IAssetType`](IAssetType.md) | Tag of an asset type for <code><a href="AssetRef-1.html">AssetRef</a></code>&lt;T&gt;: an empty struct whose TypeName is the registered asset type name. |
 | [`IComponent`](IComponent.md) | Optional marker for component structs used with the typed entity API. |
-| [`IUiContract<T>`](IUiContract-1.md) | A <code><a href="UI.html">UI</a></code> document's contract as Game code sees it: the facade the editor generates for each document (a readonly struct over one <code><a href="UiInstance.html">UiInstance</a></code>), so the generic <code><a href="UI.html">UI</a></code> calls take any facade without boxing. |
-| [`IUiEventArgs<T>`](IUiEventArgs-1.md) | The arguments of one <code><a href="UI.html">UI</a></code> event, generated nested in the facade that declares the event. |
+| [`IUiContract<T>`](IUiContract-1.md) | A UI document's contract as Game code sees it: the facade the editor generates for each document (a readonly struct over one <code><a href="UiInstance.html">UiInstance</a></code>), so the generic <code><a href="UI.html">UI</a></code> calls take any facade without boxing. |
+| [`IUiEventArgs<T>`](IUiEventArgs-1.md) | The arguments of one UI event, generated nested in the facade that declares the event. |
 
 ## Enumerations
 
@@ -117,10 +117,10 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`QueryFlags`](QueryFlags.md) | What a physics query hits besides the default: without a flag a query skips trigger volumes and includes static bodies. |
 | [`RenderSettingsSource`](RenderSettingsSource.md) | The layer a resolved settings group came from. |
 | [`SpawnOptions`](SpawnOptions.md) | What <code><a href="Entity.html#function-spawn">Entity.Spawn</a></code> makes. |
-| [`UiChangeMethod`](UiChangeMethod.md) | How a <code><a href="UI.html">UI</a></code> change or event came about, shared by Game code and <code><a href="UI.html">UI</a></code> scripts. |
+| [`UiChangeMethod`](UiChangeMethod.md) | How a UI change or event came about, shared by Game code and UI scripts. |
 
 ## Delegates
 
 | Delegate | Description |
 |---|---|
-| [`UiHandler<TArgs>`](UiHandler-1.md) | A handler of a <code><a href="UI.html">UI</a></code> event: <code>args</code> is valid only while the handler runs. |
+| [`UiHandler<TArgs>`](UiHandler-1.md) | A handler of a UI event: <code>args</code> is valid only while the handler runs. |

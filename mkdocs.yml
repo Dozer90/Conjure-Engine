@@ -80,6 +80,17 @@ nav:
       - api/editor-tour.md
       - api/first-csharp-script.md
       - api/make-it-yours.md
+      - Game UI:
+          - api/ui-documents.md
+          - api/ui-elements.md
+          - api/fonts.md
+          - api/ui-registry.md
+          - api/generated-ui-code.md
+          - api/showing-a-screen.md
+          - api/ui-without-a-camera.md
+          - api/authoring-ui-with-an-agent.md
+      - api/project-settings.md
+      - api/exporting.md
       # BEGIN GENERATED CSHARP NAV
       - "C# API Reference":
           - api/csharp/index.md
@@ -271,6 +282,7 @@ nav:
               - handbook/project-reference/index.md
               - Third-Party Dependencies:
                   - handbook/project-reference/third-party-dependencies/index.md
+                  - FreeType: handbook/project-reference/third-party-dependencies/freetype.md
                   - JPEG XL: handbook/project-reference/third-party-dependencies/jpeg-xl.md
               - Branding and Application Icons: handbook/project-reference/branding-and-application-icons.md
               - Glossary: handbook/project-reference/glossary.md
@@ -1579,6 +1591,10 @@ nav:
               # BEGIN GENERATED HEADER NAV
               - "C++ guides":
                   - handbook/engine/text/guides/index.md
+                  - "Fonts and import": handbook/engine/text/guides/fonts-and-import.md
+                  - "Laying out text": handbook/engine/text/guides/laying-out-text.md
+                  - "The FreeType rasteriser": handbook/engine/text/guides/freetype-rasteriser.md
+                  - "The glyph pool": handbook/engine/text/guides/glyph-pool.md
               - "byte_reader.h": handbook/engine/text/byte-reader.md
               - "font_check.h":
                   - handbook/engine/text/font-check.md
@@ -1631,6 +1647,10 @@ nav:
               # BEGIN GENERATED HEADER NAV
               - "C++ guides":
                   - handbook/engine/ui/guides/index.md
+                  - "Documents and registries": handbook/engine/ui/guides/documents-and-registries.md
+                  - "Layout and paint": handbook/engine/ui/guides/layout-and-paint.md
+                  - "Running the game UI": handbook/engine/ui/guides/running-game-ui.md
+                  - "Store and values": handbook/engine/ui/guides/store-and-values.md
               - "context.h":
                   - handbook/engine/ui/context.md
                   - "context_desc": handbook/engine/ui/context/context-desc.md
@@ -1771,6 +1791,7 @@ nav:
               - handbook/editor/editor/guides/index.md
               - "Access tokens and the audit log": handbook/editor/editor/guides/access-and-audit.md
               - "Fonts and code ligatures": handbook/editor/editor/guides/fonts.md
+              - "Game UI authoring and generated C#": handbook/editor/editor/guides/game-ui-authoring.md
               - "Headless mode and the command model": handbook/editor/editor/guides/headless-and-commands.md
               - "The AI control protocol": handbook/editor/editor/guides/ai-protocol.md
               - "The toolbar and the status bar": handbook/editor/editor/guides/toolbar-and-status-bar.md

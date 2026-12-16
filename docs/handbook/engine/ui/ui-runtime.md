@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/ui_runtime.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Running the game UI](guides/running-game-ui.md) |
 
 <p>The runtime. Owned by the thread that creates it (the main thread); calls from any other thread fail with <code>WRONG_THREAD</code> or assert. Not copyable or movable: the engine and the bindings keep a pointer to it.</p>
 

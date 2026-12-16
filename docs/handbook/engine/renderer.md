@@ -119,7 +119,9 @@ shader library, then one device shader per stage). No other renderer source name
    masks of the views without `SKIP_SHADOWS`, so the first shadowing view that renders it does not decide what
    the others see), then per view: cull on jobs, build instanced draw lists (opaque / masked sorted by
    material and mesh, blended far to near), sort the lights (directional first), build the cascades of the first
-   shadowing sun (culled with the view's own mask), fill the view constants.
+   shadowing sun (culled with the view's own mask), fill the view constants. A game-picture UI list
+   (`ui_draw_list::gamePicture`) whose target no camera view renders into gets a UI-only view in a free view slot
+   (see [The game picture and the UI-only view](renderer/guides/rendering-a-frame.md#the-game-picture-and-the-ui-only-view)).
 3. `render_view_graph`: one render graph per view, passes added only when they have work: `shadow_cascade_0..3`,
    `shadow_atlas`, `depth_prepass`, `light_cull`, `ssao_gtao`, `ssao_blur_h/v`, `forward_opaque`, `skybox`,
    `forward_blend`, `world_sprites`, `debug_draw`, `exposure_histogram`, `exposure_adapt`, `bloom_down_0..5`,
@@ -128,7 +130,9 @@ shader library, then one device shader per stage). No other renderer source name
    `ui_pass` (only in the last view into the target of a game UI list, after its blit; see
    [The game UI's draw path](renderer/guides/rendering-a-frame.md#the-game-uis-draw-path)). The graph
    validates (a read before write asserts in Debug, logs an ERROR and skips the pass), culls backwards, computes
-   lifetimes and takes its transients from the pool (no aliasing, NVRHI automatic barriers).
+   lifetimes and takes its transients from the pool (no aliasing, NVRHI automatic barriers). A UI-only view has no
+   graph of 3D passes: its target is cleared to opaque black and `ui_pass` runs alone. It counts in
+   `render_stats::uiOnlyViews`, not in `viewsRendered`.
 4. ImGui into the swapchain (editor builds), after every view, so the panels cover the views of the back buffer.
 5. `end_frame`: close, execute (keeping the submission id), set the slot's event query, present, evict idle
    transients and binding sets, fill `render_stats`. A present that reports `DEVICE_LOST`, or a device found lost
@@ -469,7 +473,7 @@ starts, not again while it lasts, and is armed again once a frame has seen the c
 | acquire refused, device not lost | `acquireFailureWarning` | every frame of a renderer with a swapchain, until the device is lost | `viewsSkipped` (all views) |
 | present refused, device not lost | `presentFailureWarning` | every frame that reaches the present | none |
 | a game UI list into a target that is not display-referred (the WARN names `UI_TARGET_NOT_DISPLAY_REFERRED` and the first such format) | `uiTargetFormatWarning` | every frame not skipped at the acquire, after the views are prepared (`prepare_ui_lists`) | `uiListsRefused` |
-| a game UI list into a target no view of the frame renders into | `uiWithoutViewWarning` | the same | `uiListsRefused` |
+| a game UI list into a target no view of the frame renders into (for a game-picture list: no UI-only view could be given either) | `uiWithoutViewWarning` | the same | `uiListsRefused` |
 | game UI lists that would take one view past 2^32 UI vertices or indices | `uiOversizedListWarning` | the same | `uiListsRefused` |
 | the device refused a view's UI pipeline or `ui_pass`'s buffers | `uiDeviceRefusalWarning` | every frame not skipped at the acquire, after every view's graph | `uiListsRefused` |
 | refused UI commands: an index range past the list, an index past its vertices, an unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more | `uiCommandWarning` | the same | `uiCommandsRefused` |

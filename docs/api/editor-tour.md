@@ -187,6 +187,8 @@ wire shapes are the sample game's own debug drawing, not editor marks.
 
 The Game panel works while you edit too, so you can check the game camera's view without playing. When no enabled
 entity has a camera component, it says **No camera shows the game: give an enabled entity a camera component**.
+While the game plays or is paused, a scene with no camera still shows your game's UI, over black; the notice shows
+only when nothing draws at all. [UI without a camera](ui-without-a-camera.md) explains it.
 
 Play does not bring the Game tab forward: click it after you press Play. While the game plays, the Game panel hands
 the game its input. The game gets the mouse while the pointer is over the picture, and the keyboard while the Game
@@ -204,7 +206,8 @@ panel, the mouse pointer is the editor's again.
 
 The **Assets** panel lists your project's assets in a table with three columns: **Path**, **Type** and **Status**.
 Each path starts with `assets://`, which stands for your project's `assets` folder: `assets://scenes/main.scene.json`
-is the file `assets/scenes/main.scene.json`. Hover over a row to see the asset's UUID.
+is the file `assets/scenes/main.scene.json`. Hover over a row to see the asset's UUID. Conjure's own content, such as
+the engine font, is not listed: you name it by its `engine://` path ([Fonts](fonts.md#the-engine-font)).
 
 - **Filter** narrows the table to the paths that contain what you type. Letter case must match.
 - The wide field beside it takes a file to import, as a full path or one relative to `assets://`. Press Enter or
@@ -270,7 +273,8 @@ names.
 
 Change a value and it is saved to `project.json` at once. Most settings take effect the next time the project opens,
 as the note at the top says. **Undo** takes a change back. Hover over a row to see where it lives in `project.json`.
-A value the project cannot use keeps the old value and shows why under its row.
+A value the project cannot use keeps the old value and shows why under its row. [Project settings](project-settings.md)
+lists every section and row.
 
 ### History
 
@@ -320,6 +324,7 @@ Every command an agent can send is listed in Learn the Source:
   status line follow the export. The exported game leaves out its scripts' debug symbols (the `.pdb` files) unless
   the `scripting` section of `project.json` sets `"debug_symbols": true`. Kept symbols hold no address of your
   project's repository, and their source paths read `/_/...` in place of your project's folders.
+  [Exporting](exporting.md) explains what the export packs and ships, and its messages.
 - **Themes** opens from **Edit > Preferences > Themes...** and changes how the editor looks. See
   [Make it yours](make-it-yours.md).
 - **Widget gallery** (**Window > Widget gallery**) shows every control the editor draws, in every state, in the

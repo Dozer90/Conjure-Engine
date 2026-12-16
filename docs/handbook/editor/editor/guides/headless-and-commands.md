@@ -276,7 +276,7 @@ A `command_descriptor` is `name`, `summary`, `argsSchema` and `resultSchema` (a 
 `ON_DISK`, `READ_ONLY`, `SYNC_IN_BATCH`), `owner` and the `command_handler`. The handler receives a `command_invocation`
 (context, args, clientId, an `async_reply` for `ASYNC` commands) and returns a `command_outcome`: `result`, the
 `inverse` (mandatory for `MUTATES` without `NO_UNDO`; `skipRecording` when nothing undoable happened), an optional
-normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (123);
+normalised `replay` and an undo `label`. `builtin_command_count()` says how many the editor registers (127);
 `command_registry` adds, finds, lists (`names()`, `closest_names(name, count)` for `didYouMean`, empty for a name over
 128 bytes) and describes commands (`describe_all` is `editor.schema`; `schema_hash()` the `schemaHash`, recomputed on
 first use after a change).
@@ -333,6 +333,19 @@ The flag is a promise about both requests: neither the inverse nor the replay ma
 they run after the restore. `command_registry::add` answers `INVALID_ARGS` for `ON_DISK` without `MUTATES` or
 together with `NO_UNDO`, and a module command loses the flag (it has no inverse to keep). A command that writes
 a file *and* changes the scene so that its inverse touches both is `EDITING_ONLY` instead, as `prefab.create` is.
+
+The built-in commands live in `engine/src/editor/core/commands/`, one `commands_<group>.cpp` per group, each with a
+`register_<group>_commands` that `register_builtin_commands` calls; `commands_game_ui.cpp` holds the four `ui.*`
+commands ([Game UI authoring and generated C#](game-ui-authoring.md)). Their shared helpers are in the private
+`command_support.h`. A command that writes asset files calls `require_writable(context, assetPath)` before its first
+write: a path in a read-only mount of the asset database, the engine's content mounted as `engine://`, answers
+`READ_ONLY_MOUNT` naming the path, so the command changes nothing; a path of no known mount passes and is left to the
+command's own checks. `ui.create`, `ui.edit`, the `asset.*` commands that write (`asset.reimport` only when it switches
+the importer), `prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as` call it, and `ui.get` answers
+`readOnly` from it. `source_files(database, id)` is the file system that holds a record's source, its mount's own for
+the engine's content, which the asset commands read through. `protocol_error_code` carries the two codes these
+commands add, `READ_ONLY_MOUNT` and `UI_CONTRACT_NAME_TAKEN`, before `INTERNAL`, which stays last
+([error codes](ai-protocol.md#the-wire)).
 
 Flag a command `READ_ONLY` when a client that holds only the inspect token may run it
 ([Two tokens](access-and-audit.md#two-tokens-full-control-and-inspect-only)). The flag is a promise: the handler
@@ -421,6 +434,11 @@ values ([Play-mode persist](#play-mode-persist)). `state()`, `describe()`, `to_s
 `start()` and `stop()` both call `application::restore_configured_time_scale()`, which asks for the configured time
 scale from the next frame on: `start()` before the scripts' `OnCreate`, so a scale they set there wins, and `stop()`
 after their `OnDestroy`, so a script's `Time.TimeScale` ends with the session.
+`start()` also starts the game UI with the project's `ui` settings (`engine().start_game_ui(...)`) right after the
+snapshot, before anything else changes, so the instances the registry creates at start exist before any `OnCreate`.
+A registry that names no asset fails `start()` with `ASSET_NOT_FOUND`, one that cannot be read or is not a registry
+with `IO_ERROR`, and the editor stays editing. `stop()` stops the game UI (`engine().stop_game_ui()`) after the
+scripts' `OnDestroy`.
 While the stack is frozen the dispatcher reports each recorded edit to the controller:
 `note_unrecorded_edit(touched)` for a scene edit (not recorded, discarded by the restore, warning
 `UNRECORDED_PLAY_EDIT` once per session; `touched_in_play(guid)` and `touched_entities()` answer the guids it named
@@ -531,6 +549,13 @@ shows. A scene camera is drawn as the runtime presents it, with its own settings
 Where the scene draws nothing and has no sky, an `"editor"` screenshot shows an opaque grey and a scene camera's
 shows black; the Scene panel's own picture shows the theme's backdrop and the Grid there instead
 ([The workspace UI](workspace-ui.md#the-scene-game-and-project-settings-panels)).
+A `"game"` screenshot while a game runs in a scene with no camera holds the game UI alone over black, at the size of
+the game UI's surface rather than the requested one. With a Game panel the backend reads the panel's own picture
+target, which the panel hands over every frame; without one it makes an `RGBA8_UNORM` target of the window's size and
+frees it after the capture. The answer's `width` and `height` are always the size of the picture taken. The request
+answers `STALE_STATE` when the game stops, its game UI stops painting or the Game panel is hidden while it waits, so
+it never holds up the screenshots behind it. A screenshot of a game with a camera shows the scene without the game
+UI.
 
 A screenshot is a PNG unless it asks for JPEG XL (`screenshot_format`, wire names `"png"` and `"jxl"`):
 

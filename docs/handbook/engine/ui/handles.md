@@ -9,7 +9,7 @@ kind: header
 
 |---|---|
 | File Path | `engine/include/conjure/ui/handles.h` |
-| C++ guides | N/A |
+| C++ guides | [UI](guides/index.md), [Store and values](guides/store-and-values.md) |
 
 <p>The game UI&#x27;s identities and its error category. An instance is named by an <code><a href="handles/instance-handle.html">instance_handle</a></code>, a <code><a href="../core/containers/slot-map/slot-map.html">core::slot_map</a></code> key packed as generation &lt;&lt; 32 | index: erase bumps the generation, 0 is never issued and a wrapped slot is retired, so a stale handle fails with <code>INSTANCE_NOT_ALIVE</code> and never aliases. Every call that takes a handle revalidates it.</p>
 

@@ -36,11 +36,25 @@ that folder empty.
 |---|---|
 | your scripts | every `.cs` file under `scripts/`, sub-folders included |
 | the C# project the editor builds | `scripts/Game.csproj`, written by the editor with your first script |
+| Conjure's C# libraries | `Conjure.Managed.dll` and `Conjure.Ui.dll`, in the `managed` folder beside the Conjure editor; `Game.csproj` references both |
 | what a build writes | `scripts/bin/` and `scripts/obj/`; your compiled scripts are `scripts/bin/Debug/Game.dll` |
 
 Leave `Game.csproj` as the editor wrote it, except to add the NuGet packages your scripts use (a `PackageReference`
 each): a build copies their assemblies beside `Game.dll`, where your scripts load them. Files under `scripts/bin/` and
 `scripts/obj/` are never part of your code.
+
+`Conjure.Ui.dll` holds the types that your scripts and your game's UI share, such as `Color`. A `Game.csproj` that an
+older editor wrote references only `Conjure.Managed.dll`. Its scripts still build until they use one of the shared
+types, such as `Color`, or catch `EntityNotAliveException` or `AssetNotLoadedException`; then the build fails. Add the
+second reference, as a new `Game.csproj` has it, or generate your UI's code once, which adds it for you
+([Generated UI code](generated-ui-code.md)):
+
+```xml
+<Reference Include="Conjure.Ui">
+  <HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>
+  <Private>false</Private>
+</Reference>
+```
 
 ### A code editor
 
@@ -49,8 +63,8 @@ does not open or edit them: open the files in `scripts/` from your code editor.
 
 > [!NOTE]
 > Your code editor may mark the `Conjure` names as unknown, or report that `ConjureManagedDir` must name the directory
-> holding `Conjure.Managed.dll`. The project learns where Conjure's C# library is only when the Conjure editor builds
-> it, so trust **Compile scripts** in the editor over your code editor's own build.
+> holding `Conjure.Managed.dll` and `Conjure.Ui.dll`. The project learns where Conjure's C# libraries are only when the
+> Conjure editor builds it, so trust **Compile scripts** in the editor over your code editor's own build.
 
 ## Create a script
 
@@ -531,7 +545,7 @@ Fix the code and compile again, or stop and press Play again: both start the scr
 | Your scripts stopped running after you reopened the project | The editor does not load your last build when it opens a project. | Compile your scripts once after the project opens. |
 | Your change to the code makes no difference | The game runs the last build. | Save the file, then compile again. |
 | The keys do nothing | The Game panel does not have the focus. | Click inside the Game panel. |
-| The Game panel says **No camera shows the game** | No enabled entity has a camera. | Add a **Camera** component to an entity. |
+| The Game panel says **No camera shows the game** | No enabled entity has a camera, and no game UI screen is showing (while the game runs, a screen shows over black instead: [UI without a camera](ui-without-a-camera.md)). | Add a **Camera** component to an entity. |
 | A method named `Update` or `Start` never runs | Conjure calls only the lifecycle methods. | Override `OnUpdate`, `OnStart` and the others. |
 | Values you set while playing are gone after Stop | Stop puts back the scene as it was before Play. | Pin the values before you stop. |
 | A script you attached while playing is gone after Stop | Attaching during play changes the running game only. | Attach scripts while you edit. |
