@@ -129,9 +129,6 @@ namespace conjure::text {
           "every glyph set's ranges must be listed, the last set's ending the table"
         );
 
-        // The wave that adds the members this build refuses (doc 19 12.1.2 and section 28).
-        constexpr std::string_view FONT_DOCUMENT_LATER_WAVE = "U2";
-
         /// <summary>
         /// The index of 'name' in 'names', or names.size().
         /// </summary>
@@ -318,9 +315,9 @@ namespace conjure::text {
                               memberPointer,
                               line,
                               std::format(
-                                "'{}' is not supported in this version of the engine; it arrives with UI wave {}",
-                                name,
-                                FONT_DOCUMENT_LATER_WAVE
+                                "'{}' is not supported in this version of the engine; a later version of Conjure "
+                                "adds it",
+                                name
                               )
                             );
                             continue;
@@ -695,10 +692,9 @@ namespace conjure::text {
                       pointer,
                       line,
                       std::format(
-                        "render mode {} is not built in this version of the engine; it arrives with UI wave {}. "
-                        "Use DYNAMIC",
-                        name,
-                        FONT_DOCUMENT_LATER_WAVE
+                        "render mode {} is not built in this version of the engine; a later version of Conjure "
+                        "adds it. Use DYNAMIC",
+                        name
                       )
                     );
                     return std::nullopt;

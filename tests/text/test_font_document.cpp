@@ -8,8 +8,8 @@
 #include <vector>
 
 // font_document.h (docs/design/19_ui_system.md 12.1.2, 21.1): the font document's strict schema, its diagnostics
-// (code, JSON pointer and line), the refusals of members a later wave adds and of the render modes this build cannot
-// render, and the canonical writer's byte-for-byte round trip.
+// (code, JSON pointer and line), the refusals of members a later version adds and of the render modes this build
+// cannot render, and the canonical writer's byte-for-byte round trip.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -214,22 +214,26 @@ TEST_SUITE("text/font_document") {
         CHECK(write_font_document(reparsed.value()) == written);
     }
 
-    TEST_CASE("font_document - render mode RASTER is refused as not supported, naming the pointer, line and wave") {
+    TEST_CASE("font_document - render mode RASTER is refused as not supported, naming the pointer, line and a "
+              "later version") {
         const font_diagnostic diagnostic = refusal(with_members("  \"render\": {\n    \"mode\": \"RASTER\"\n  },\n"));
         CHECK(diagnostic.code == font_error::FONT_MODE_NOT_SUPPORTED);
         CHECK(diagnostic.pointer == "/render/mode");
         CHECK(diagnostic.line == 6);
         CHECK(diagnostic.message.find("RASTER") != std::string::npos);
-        CHECK(diagnostic.message.find("U2") != std::string::npos);
+        CHECK(diagnostic.message.find("a later version of Conjure") != std::string::npos);
+        CHECK(diagnostic.message.find("wave") == std::string::npos);
     }
 
-    TEST_CASE("font_document - render mode SDF is refused as not supported, naming the pointer, line and wave") {
+    TEST_CASE("font_document - render mode SDF is refused as not supported, naming the pointer, line and a later "
+              "version") {
         const font_diagnostic diagnostic = refusal(with_members("  \"render\": {\"mode\": \"SDF\"},\n"));
         CHECK(diagnostic.code == font_error::FONT_MODE_NOT_SUPPORTED);
         CHECK(diagnostic.pointer == "/render/mode");
         CHECK(diagnostic.line == 5);
         CHECK(diagnostic.message.find("SDF") != std::string::npos);
-        CHECK(diagnostic.message.find("U2") != std::string::npos);
+        CHECK(diagnostic.message.find("a later version of Conjure") != std::string::npos);
+        CHECK(diagnostic.message.find("wave") == std::string::npos);
     }
 
     TEST_CASE("font_document - a reserved mode is not supported and an unknown one is an invalid value") {
@@ -335,7 +339,7 @@ TEST_SUITE("text/font_document") {
         CHECK(licence.pointer == "/licence/file");
     }
 
-    TEST_CASE("font_document - members a later wave adds are refused naming the member and the wave") {
+    TEST_CASE("font_document - members a later version adds are refused naming the member and that version") {
         struct later_member {
             std::string_view members = {};
             std::string_view pointer = {};
@@ -353,7 +357,8 @@ TEST_SUITE("text/font_document") {
             CHECK(diagnostic.code == font_error::FONT_NOT_YET_SUPPORTED);
             CHECK(diagnostic.pointer == later.pointer);
             CHECK(diagnostic.line == 5);
-            CHECK(diagnostic.message.find("U2") != std::string::npos);
+            CHECK(diagnostic.message.find("a later version of Conjure") != std::string::npos);
+            CHECK(diagnostic.message.find("wave") == std::string::npos);
         }
         const font_diagnostic bold = refusal(
           R"json({"format": "conjure.font", "version": 1, "faces": {"regular": "R.ttf", "bold": "B.ttf"}})json"
