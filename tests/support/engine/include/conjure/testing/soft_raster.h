@@ -24,8 +24,11 @@
 // scissor is the clip rectangle clamped to the target in floating point, then its minimum truncated and its maximum
 // rounded up to whole pixels; no culling, straight alpha blending (source alpha, one minus source alpha), bilinear
 // sampling with clamped edges, pixel centres at half-pixel offsets and a top-left fill rule. Through the adapter, draw
-// callbacks are skipped and counted. A texture that was not registered, or not in the format the material reads,
-// samples as opaque magenta (the TEXTURE material) and is counted. One viewport only.
+// callbacks are skipped and counted. A texture that was not registered, or not in the format the material reads, is
+// counted and handled as the renderer's ui_pass handles a texture that does not resolve: a TEXTURE command samples
+// opaque white (it draws its vertex colour), and a COVERAGE or SDF command is not drawn. That parity holds for a
+// texture that is missing; a texture of the wrong format is drawn by ui_pass with whatever it samples, so a correct
+// paint never names one. One viewport only.
 //
 // The materials (raster_draw_list.h): SOLID is the vertex colour; TEXTURE multiplies it by an RGBA8 texel; COVERAGE
 // multiplies its alpha by an R8 texel, sampled bilinearly and rounded to a byte as colours are; SDF multiplies its
@@ -90,6 +93,7 @@ namespace conjure::testing {
         u64 pixelsShaded = 0;
         u64 callbacksSkipped = 0;
         u64 unknownTextures = 0;        // commands whose texture was not registered or not in the material's format
+                                        // (TEXTURE draws white, COVERAGE and SDF are not drawn)
         u64 outOfRangeTriangles = 0;    // not drawn: a position or texture coordinate beyond the range, or not finite
         u64 rejectedCommands = 0;       // not drawn: indices outside the list, or an SDF edge gain out of range
     };

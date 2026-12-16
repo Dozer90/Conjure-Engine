@@ -17,6 +17,7 @@ endif()
 
 set(CONJURE_SUPPORT_ENGINE_TEST_SOURCES
     support_engine_child_runner.h
+    test_fake_ui_router.cpp
     test_golden_image.cpp
     test_headless_engine.cpp
     test_input_script.cpp

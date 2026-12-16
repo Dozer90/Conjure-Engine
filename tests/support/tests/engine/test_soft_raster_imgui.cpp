@@ -286,7 +286,7 @@ TEST_SUITE("testing/soft_raster") {
         CHECK(green > 10);
     }
 
-    TEST_CASE("soft_raster - an unknown texture samples magenta and callbacks are skipped") {
+    TEST_CASE("soft_raster - an unknown texture draws white and callbacks are skipped") {
         raster_context context;
         const ImDrawData &data = context.frame([](ImDrawList &drawList) {
             drawList.AddImage(static_cast<ImTextureID>(42), ImVec2(0.0f, 0.0f), ImVec2(8.0f, 8.0f));
@@ -298,7 +298,8 @@ TEST_SUITE("testing/soft_raster") {
         const raster_stats stats = raster.draw(data);
         CHECK(stats.unknownTextures == 1);
         CHECK(stats.callbacksSkipped == 1);
-        CHECK(raster.pixel(4, 4) == core::rgba8{255, 0, 255, 255});
+        // The image's tint (opaque white) over the missing texture's white texel.
+        CHECK(raster.pixel(4, 4) == core::rgba8{255, 255, 255, 255});
         // A later registration of the same id replaces the texture.
         const u8 blue[4] = {0, 0, 255, 255};
         raster.add_texture(raster_texture{42, 1, 1, blue});

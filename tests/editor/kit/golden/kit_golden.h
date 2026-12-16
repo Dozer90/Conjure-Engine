@@ -102,7 +102,8 @@ namespace kit_test {
     /// <summary>
     /// The current ImGui context's last frame rasterised at its display size: the target cleared to 'backdrop', then
     /// every draw list of ImGui::GetDrawData() drawn with the font atlas as the one texture (the kit's text, icons and
-    /// shapes all sample it). A command on another texture samples magenta and counts in stats.unknownTextures.
+    /// shapes all sample it). A command on another texture samples opaque white (it draws its vertex colour) and
+    /// counts in stats.unknownTextures.
     /// </summary>
     [[nodiscard]] frame_capture capture_frame(const conjure::editor::theme_colour &backdrop);
 

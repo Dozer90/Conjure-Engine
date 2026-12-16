@@ -2,6 +2,8 @@
 
 #include "engine_test_support.h"
 
+#include "conjure/testing/fake_ui_router.h"
+
 #include "conjure/core/enum_flags.h"
 #include "conjure/core/math.h"
 #include "conjure/core/types.h"
@@ -25,57 +27,16 @@
 
 #include <limits>
 #include <memory>
-#include <string>
-#include <string_view>
-#include <vector>
 
 // ui_event_router.h (docs/design/19_ui_system.md 4.2, D34): frame step 3 offers the router every event the layers
 // left, before the input state; the pump never lets it consume a release, a level event or a window event; the
-// capture flags settle after the frame's last event. A fake router stands in for the game UI.
+// capture flags settle after the frame's last event. The test support library's fake_ui_router stands in for the game
+// UI.
 
 using namespace conjure;
 using namespace conjure::engine;
 
 namespace {
-
-    // Records what the pump offered it and answers 'mConsumeAll' for every event.
-    class ui_event_router_fake final : public ui_event_router {
-        public:
-            std::vector<std::string> mRouted = {};
-            std::vector<usize> mRoutedAtSettle = {};     // mRouted.size() at each settle_capture_flags call
-            ui_capture_flags mFlags = ui_capture_flags::NONE;
-            application *mRemoveFrom = nullptr;          // set: the router removes itself from its first event
-            application *mRemoveOnSettle = nullptr;      // set: the router removes itself while settling
-            bool mConsumeAll = false;
-
-        public:
-            bool route_event(const platform::event &event) override {
-                mRouted.emplace_back(platform::to_string(event));
-                if (mRemoveFrom != nullptr) {
-                    mRemoveFrom->set_ui_event_router(nullptr);
-                    mRemoveFrom = nullptr;
-                }
-                return mConsumeAll;
-            }
-
-            ui_capture_flags settle_capture_flags() override {
-                mRoutedAtSettle.push_back(mRouted.size());
-                if (mRemoveOnSettle != nullptr) {
-                    mRemoveOnSettle->set_ui_event_router(nullptr);
-                    mRemoveOnSettle = nullptr;
-                }
-                return mFlags;
-            }
-
-            [[nodiscard]] bool saw(std::string_view text) const {
-                for (const std::string &entry : mRouted) {
-                    if (entry.find(text) != std::string::npos) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-    };
 
     [[nodiscard]] platform::event ui_event_router_key(platform::key code, platform::button_action action) {
         platform::key_event key = {};
@@ -112,10 +73,9 @@ namespace {
     }
 
     // One frame drains whatever the window queued during startup, so each case counts only the events it pushes.
-    void ui_event_router_settle_startup(application &app, ui_event_router_fake &router) {
+    void ui_event_router_settle_startup(application &app, testing::fake_ui_router &router) {
         CONJURE_REQUIRE_OK(app.step_frame());
-        router.mRouted.clear();
-        router.mRoutedAtSettle.clear();
+        router.clear();
     }
 }
 
@@ -219,8 +179,8 @@ TEST_SUITE("engine/ui_event_router") {
     }
 
     TEST_CASE("ui_event_router - a consumed press never reaches the input state") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        ui_event_router_fake router = {};
         router.mConsumeAll = true;
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
@@ -256,8 +216,8 @@ TEST_SUITE("engine/ui_event_router") {
     }
 
     TEST_CASE("ui_event_router - releases and level events reach the input state even when the router consumes them") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        ui_event_router_fake router = {};
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
         platform::null_backend &window = ui_event_router_window(app);
@@ -304,8 +264,8 @@ TEST_SUITE("engine/ui_event_router") {
     }
 
     TEST_CASE("ui_event_router - a claimed cursor moves without a delta spike and a claimed stick returns to 0") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        ui_event_router_fake router = {};
         router.mConsumeAll = true;
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
@@ -344,8 +304,8 @@ TEST_SUITE("engine/ui_event_router") {
     }
 
     TEST_CASE("ui_event_router - the flags settle once per frame after the last pumped event") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        ui_event_router_fake router = {};
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
         ui_event_router_settle_startup(app, router);
@@ -376,8 +336,8 @@ TEST_SUITE("engine/ui_event_router") {
     }
 
     TEST_CASE("ui_event_router - a router that removes itself while routing sees no later event") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        ui_event_router_fake router = {};
         router.mConsumeAll = true;
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
@@ -398,8 +358,8 @@ TEST_SUITE("engine/ui_event_router") {
     }
 
     TEST_CASE("ui_event_router - a router that removes itself while settling leaves the flags NONE") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        ui_event_router_fake router = {};
         router.mFlags = ui_capture_flags::POINTER;
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
@@ -415,8 +375,8 @@ TEST_SUITE("engine/ui_event_router") {
     }
 
     TEST_CASE("ui_event_router - shutdown removes the router and its flags") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
-        ui_event_router_fake router = {};
         router.mFlags = ui_capture_flags::POINTER;
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
@@ -429,9 +389,9 @@ TEST_SUITE("engine/ui_event_router") {
 
 #if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
     TEST_CASE("ui_event_router - events the ImGui layer captures never reach the router") {
+        testing::fake_ui_router router = {};
         application app(engine_test::make_desc(engine_test::inline_config()));
         imgui_layer *layer = static_cast<imgui_layer *>(app.layers().push_overlay(std::make_unique<imgui_layer>()));
-        ui_event_router_fake router = {};
         app.set_ui_event_router(&router);
         CONJURE_REQUIRE_OK(app.initialise());
         ui_event_router_settle_startup(app, router);

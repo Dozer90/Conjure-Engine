@@ -4,8 +4,8 @@
 # pipeline and resource caches, the warning latches, the display encoding, the null-device frame and the
 # failure paths), the GTAO estimator and the shadow lookups compiled natively (test_gtao_reference.cpp,
 # test_shadow_lookup_reference.cpp), the game UI's pass (test_ui_pass.cpp) and its SDF coverage compiled
-# natively and held to the CPU rasteriser of the UI goldens (test_ui_coverage_reference.cpp, which compiles
-# tests/support/engine/src/soft_raster.cpp into this binary: the renderer tests link no engine test support).
+# natively and held to the CPU rasteriser of the UI goldens (test_ui_coverage_reference.cpp, which links
+# conjure::test_support_soft_raster: the renderer tests link no engine test support).
 # Everything runs on the null device; the [gpu] cases create a WARP D3D12
 # device and skip (exit 77) when precondition::SOFTWARE_GPU_ADAPTER does not hold, and the [gpu] cases of the
 # Vulkan shaders create the CPU Vulkan device (lavapipe) and skip when precondition::SOFTWARE_VULKAN_ADAPTER does
@@ -76,6 +76,7 @@ set(CONJURE_RENDERER_TEST_SOURCES
 
 set(CONJURE_RENDERER_TEST_DEPS
     conjure::thirdparty::nvrhi
+    conjure::test_support_soft_raster
 )
 if(CONJURE_BUILD_EDITOR AND TARGET conjure::thirdparty::imgui)
     list(APPEND CONJURE_RENDERER_TEST_DEPS conjure::thirdparty::imgui)
@@ -88,18 +89,6 @@ conjure_add_test_module(renderer
         ${CONJURE_RENDERER_TEST_DEPS}
     TIMEOUT 300
 )
-
-# The CPU rasteriser of the UI goldens, which test_ui_coverage_reference.cpp holds ui_coverage.hlsli to. Added after
-# the module so it stays out of the module's source groups, which are rooted at this directory.
-# conjure_test_support_engine compiles the same file, so this module must not link it as well (two definitions of
-# every soft_raster function): soft_raster moves to a library of its own before a module needs both.
-target_sources(conjure_renderer_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support/engine/src/soft_raster.cpp")
-get_target_property(rendererTestLibraries conjure_renderer_tests LINK_LIBRARIES)
-foreach(supportLibrary IN ITEMS conjure::test_support_engine conjure_test_support_engine)
-    if(supportLibrary IN_LIST rendererTestLibraries)
-        message(FATAL_ERROR "conjure_renderer_tests compiles soft_raster.cpp and must not link ${supportLibrary}")
-    endif()
-endforeach()
 
 add_dependencies(conjure_renderer_tests conjure_shaders)
 get_target_property(shaderOutputDir conjure_shaders CONJURE_SHADER_OUTPUT_DIR)
@@ -114,7 +103,6 @@ target_compile_definitions(conjure_renderer_tests PRIVATE
 )
 target_include_directories(conjure_renderer_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/engine/src"
-    "${PROJECT_SOURCE_DIR}/tests/support/engine/include"
 )
 
 # Every public header of the module must compile on its own (build-only check, part of ALL).

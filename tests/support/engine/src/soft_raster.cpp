@@ -57,8 +57,9 @@ namespace conjure::testing {
             u32 a = 0;
         };
 
-        // The missing texture: one opaque magenta texel.
-        constexpr std::array<u8, 4> MISSING_TEXEL = {255, 0, 255, 255};
+        // The missing texture of a TEXTURE command: one opaque white texel, the fallback the renderer's ui_pass binds
+        // for a texture that does not resolve, so the command draws its vertex colour.
+        constexpr std::array<u8, 4> MISSING_TEXEL = {255, 255, 255, 255};
 
         /// <summary>
         /// Exact rounded division by 255 for 0 to 65535.
@@ -253,8 +254,8 @@ namespace conjure::testing {
         }
 
         /// <summary>
-        /// What one command draws with: its material, the texture it samples (the magenta texel when its own is
-        /// missing) and, for SDF, the edge gain in fixed point.
+        /// What one command draws with: its material, the texture it samples (the white texel when a TEXTURE
+        /// command's own is missing) and, for SDF, the edge gain in fixed point.
         /// </summary>
         struct command_shading {
             raster_material material = raster_material::TEXTURE;
@@ -444,8 +445,12 @@ namespace conjure::testing {
                   texture->height != 0 && texture->format == format_of(command.material);
                 if (!usable) {
                     ++stats.unknownTextures;
+                    // The GPU rule (ui_pass): a glyph page that is missing or not ready is not drawn, since its white
+                    // fallback would read as the inside of every glyph; an image draws white.
+                    if (command.material != raster_material::TEXTURE) {
+                        continue;
+                    }
                     texture = &missingTexture;
-                    shading.material = raster_material::TEXTURE;
                 }
                 shading.texture = texture;
             }

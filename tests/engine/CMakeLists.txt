@@ -4,8 +4,9 @@
 # step_until (test_engine_test_support.cpp). Everything is headless: the null
 # window, the null device (when rendering is enabled at all), the null audio backend, memory or temp-directory
 # file systems. The renderer-backed cases read the shader index conjure_shaders built (CONJURE_TEST_SHADER_DIR)
-# and the scripting cases run on the null script host. Besides the test executable this builds
-# conjure_export_tool_stub, the stand-in tool of the export cases (export_tool_stub.cpp).
+# and the scripting cases run on the null script host. The module links the engine test support library (ENGINE)
+# for its shared fakes (fake_ui_router stands in for the game UI in the pump's cases). Besides the test executable
+# this builds conjure_export_tool_stub, the stand-in tool of the export cases (export_tool_stub.cpp).
 
 if(NOT TARGET conjure::engine)
     return()
@@ -84,6 +85,7 @@ if(CONJURE_BUILD_EDITOR AND TARGET conjure::thirdparty::imgui)
 endif()
 
 conjure_add_test_module(engine
+    ENGINE
     SOURCES
         ${CONJURE_ENGINE_TEST_SOURCES}
     DEPS

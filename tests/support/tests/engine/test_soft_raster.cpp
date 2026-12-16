@@ -497,16 +497,81 @@ TEST_SUITE("testing/soft_raster") {
         CHECK(raster.pixel(1, 1) == core::rgba8{94, 31, 8, 255});
     }
 
-    TEST_CASE("soft_raster - a missing or mismatched texture samples magenta and is counted") {
+    TEST_CASE("soft_raster - a TEXTURE command whose texture is missing or mismatched draws white and is counted") {
         constexpr u64 FIELD_ID = 25;
         constexpr std::array<u8, 1> FIELD = {255};
         list_builder hand = {};
-        // Unregistered (TEXTURE), an RGBA8 texture under SDF, an R8 texture under TEXTURE, unregistered (COVERAGE).
+        // Unregistered, then an R8 texture under TEXTURE: both draw the vertex colour, as the renderer's white
+        // fallback does.
         hand.add_rect(
           WHOLE_TARGET,
           42,
           raster_material::TEXTURE,
           0.0f,
+          {0.0f, 0.0f, 2.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          GREEN_VERTEX
+        );
+        hand.add_rect(
+          WHOLE_TARGET,
+          FIELD_ID,
+          raster_material::TEXTURE,
+          0.0f,
+          {4.0f, 0.0f, 6.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          RED_VERTEX
+        );
+        soft_raster raster = hand_target();
+        raster.add_texture(raster_texture{FIELD_ID, 1, 1, FIELD.data(), raster_texture_format::R8});
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.unknownTextures == 2);
+        CHECK(stats.commands == 2);
+        CHECK(stats.triangles == 4);
+        CHECK(stats.pixelsShaded == 8);
+        CHECK(raster.pixel(1, 1) == GREEN);
+        CHECK(raster.pixel(5, 1) == RED);
+    }
+
+    TEST_CASE("soft_raster - a COVERAGE command whose texture is missing or mismatched is not drawn and is counted") {
+        list_builder hand = {};
+        // Unregistered, then an RGBA8 texture under COVERAGE: a glyph page that is not ready draws nothing.
+        hand.add_rect(
+          WHOLE_TARGET,
+          43,
+          raster_material::COVERAGE,
+          0.0f,
+          {0.0f, 0.0f, 2.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          WHITE_VERTEX
+        );
+        hand.add_rect(
+          WHOLE_TARGET,
+          WHITE_ID,
+          raster_material::COVERAGE,
+          0.0f,
+          {4.0f, 0.0f, 6.0f, 2.0f},
+          {0.0f, 0.0f, 1.0f, 1.0f},
+          WHITE_VERTEX
+        );
+        soft_raster raster = hand_target();
+        const u64 before = raster.pixel_hash();
+        const raster_stats stats = raster.draw(hand.list());
+        CHECK(stats.unknownTextures == 2);
+        CHECK(stats.commands == 2);
+        CHECK(stats.triangles == 0);
+        CHECK(stats.pixelsShaded == 0);
+        CHECK(stats.rejectedCommands == 0);
+        CHECK(raster.pixel_hash() == before);
+    }
+
+    TEST_CASE("soft_raster - an SDF command whose texture is missing or mismatched is not drawn and is counted") {
+        list_builder hand = {};
+        // Unregistered, then an RGBA8 texture under SDF: a glyph page that is not ready draws nothing.
+        hand.add_rect(
+          WHOLE_TARGET,
+          44,
+          raster_material::SDF,
+          0.5f,
           {0.0f, 0.0f, 2.0f, 2.0f},
           {0.0f, 0.0f, 1.0f, 1.0f},
           WHITE_VERTEX
@@ -520,33 +585,15 @@ TEST_SUITE("testing/soft_raster") {
           {0.0f, 0.0f, 1.0f, 1.0f},
           WHITE_VERTEX
         );
-        hand.add_rect(
-          WHOLE_TARGET,
-          FIELD_ID,
-          raster_material::TEXTURE,
-          0.0f,
-          {8.0f, 0.0f, 10.0f, 2.0f},
-          {0.0f, 0.0f, 1.0f, 1.0f},
-          WHITE_VERTEX
-        );
-        hand.add_rect(
-          WHOLE_TARGET,
-          43,
-          raster_material::COVERAGE,
-          0.0f,
-          {12.0f, 0.0f, 14.0f, 2.0f},
-          {0.0f, 0.0f, 1.0f, 1.0f},
-          WHITE_VERTEX
-        );
         soft_raster raster = hand_target();
-        raster.add_texture(raster_texture{FIELD_ID, 1, 1, FIELD.data(), raster_texture_format::R8});
+        const u64 before = raster.pixel_hash();
         const raster_stats stats = raster.draw(hand.list());
-        CHECK(stats.unknownTextures == 4);
-        const core::rgba8 magenta = {255, 0, 255, 255};
-        for (const u32 column : {1u, 5u, 9u, 13u}) {
-            CAPTURE(column);
-            CHECK(raster.pixel(column, 1) == magenta);
-        }
+        CHECK(stats.unknownTextures == 2);
+        CHECK(stats.commands == 2);
+        CHECK(stats.triangles == 0);
+        CHECK(stats.pixelsShaded == 0);
+        CHECK(stats.rejectedCommands == 0);
+        CHECK(raster.pixel_hash() == before);
     }
 
     TEST_CASE("soft_raster - a command whose indices leave the list or whose edge gain is out of range is not drawn") {
