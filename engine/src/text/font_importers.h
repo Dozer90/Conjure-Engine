@@ -1,0 +1,89 @@
+#pragma once
+
+#include "conjure/text/text_layout.h"
+
+#include "conjure/assets/asset_importer.h"
+#include "conjure/assets/asset_loader.h"
+
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+// The importers and the loader register.cpp registers (register.h; docs/design/19_ui_system.md 12.1.14): the font
+// document's importer (font_importer.cpp), the font file's (font_file_importer.cpp), the licence text's
+// (font_licence.cpp) and the family's loader (font_importer.cpp).
+
+namespace conjure::text::detail {
+
+    inline constexpr u32 FONT_IMPORTER_VERSION = 1;
+    inline constexpr u32 FONT_FILE_IMPORTER_VERSION = 1;
+    inline constexpr u32 FONT_LICENCE_IMPORTER_VERSION = 1;
+
+    /// <summary>
+    /// The version of the font type's cooked payload (asset_type_desc::version).
+    /// </summary>
+    inline constexpr u32 FONT_TYPE_VERSION = 1;
+
+    /// <summary>
+    /// A font's family name from its 'name' table: the typographic family (name ID 16), else the family (1); a
+    /// Windows or Unicode record (UTF-16) before a Macintosh Roman one, US English first. Control characters become
+    /// spaces. Empty when the table has neither.
+    /// </summary>
+    [[nodiscard]] std::string read_font_family_name(std::span<const std::byte> nameTable);
+
+    /// <summary>
+    /// `.font.json`: the document, its face and its licence text, cooked into a family payload (font_family_data.h).
+    /// </summary>
+    class font_importer final : public assets::asset_importer {
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override;
+            [[nodiscard]] u32 version() const noexcept override;
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
+            [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
+    };
+
+    /// <summary>
+    /// `.ttf`: the font check, and the facts a game maker reads about the file (canonical JSON).
+    /// </summary>
+    class font_file_importer final : public assets::asset_importer {
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override;
+            [[nodiscard]] u32 version() const noexcept override;
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
+            [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
+    };
+
+    /// <summary>
+    /// A licence text a font document names: checked to be UTF-8 and kept as it is. Claims no extension.
+    /// </summary>
+    class font_licence_importer final : public assets::asset_importer {
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override;
+            [[nodiscard]] u32 version() const noexcept override;
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override;
+            [[nodiscard]] core::result<assets::import_output> import(assets::import_context &context) const override;
+    };
+
+    /// <summary>
+    /// The family loader: decodes the payload and stamps a new identity; the fallback is the tofu family.
+    /// </summary>
+    class font_family_loader final : public assets::typed_asset_loader<font_family, font_family> {
+        protected:
+            [[nodiscard]] core::result<font_family> load_cpu_typed(
+              const assets::load_context &context,
+              std::span<const std::byte> payloadBytes
+            ) const override;
+
+            [[nodiscard]] core::result<font_family> finalise_typed(
+              const assets::finalise_context &context,
+              font_family &&intermediate
+            ) const override;
+
+            [[nodiscard]] std::optional<font_family> create_fallback_typed() const override;
+    };
+}

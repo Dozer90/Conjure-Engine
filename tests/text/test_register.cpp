@@ -1,0 +1,227 @@
+#include "conjure/testing/doctest.h"
+#include "conjure/testing/truetype_builder.h"
+#include "text_test_support.h"
+
+#include "conjure/text/register.h"
+#include "conjure/text/text_layout.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_type_registry.h"
+#include "conjure/assets/assets_error.h"
+#include "conjure/assets/cooked_blob.h"
+#include "conjure/core/jobs/job_system.h"
+#include "conjure/core/uuid.h"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// register.h (docs/design/19_ui_system.md 12.1.10, 12.1.14, 12.1.15): the three asset types with their flags, the
+// importers and the extensions they claim (none for a licence text), the font type's tofu fallback and export
+// inspector (the "freetype" component for DYNAMIC, one notice per family by its licence rule), and the types importing
+// in an asset database.
+
+using namespace conjure;
+using namespace conjure::text;
+using namespace conjure::text::testing;
+using conjure::testing::ligature_font_options;
+using conjure::testing::make_ligature_font;
+
+namespace {
+
+    // A family's cooked payload, imported from a face (the test face by default) and the given document members.
+    [[nodiscard]] std::vector<std::byte> font_payload(
+      text_import_fixture &fixture,
+      std::string_view members,
+      const std::vector<std::byte> &face = make_ligature_font()
+    ) {
+        fixture.write("assets/fonts/face.ttf", face);
+        fixture.write("assets/fonts/OFL.txt", "The licence text.\n");
+        fixture.write("assets/fonts/test.font.json", font_document_text("face.ttf", members));
+        core::result<assets::import_output> imported = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        REQUIRE(imported.has_value());
+        return imported.value().assets[0].payload;
+    }
+
+    [[nodiscard]] assets::asset_export_inspection inspect(
+      const text_import_fixture &fixture,
+      std::vector<std::byte> payload
+    ) {
+        const assets::asset_type_desc *font = fixture.types.find(FONT_TYPE_NAME);
+        REQUIRE(font != nullptr);
+        REQUIRE(static_cast<bool>(font->exportInspector));
+        assets::cooked_blob_header header = {};
+        header.type = font->id;
+        const assets::cooked_blob blob = assets::make_cooked_blob(header, {}, std::move(payload));
+        return font->exportInspector(blob, "assets://fonts/test.font.json");
+    }
+}
+
+TEST_SUITE("text/register") {
+
+    TEST_CASE("register_asset_types - three types, their flags, and the importers' ids and extensions") {
+        text_import_fixture fixture = {};
+        const assets::asset_type_desc *font = fixture.types.find(FONT_TYPE_NAME);
+        const assets::asset_type_desc *file = fixture.types.find(FONT_FILE_TYPE_NAME);
+        const assets::asset_type_desc *licence = fixture.types.find(FONT_LICENCE_TYPE_NAME);
+        REQUIRE(font != nullptr);
+        REQUIRE(file != nullptr);
+        REQUIRE(licence != nullptr);
+        CHECK(fixture.types.size() == 3);
+
+        CHECK(font->id == assets::asset_type_traits<font_family>::id());
+        const assets::asset_type_flags fontFlags =
+          assets::asset_type_flags::COOK_WHEN_REFERENCED | assets::asset_type_flags::PINNED_FALLBACK;
+        CHECK(font->flags == fontFlags);
+        CHECK(font->loader != nullptr);
+        CHECK(static_cast<bool>(font->exportInspector));
+        for (const assets::asset_type_desc *source : {file, licence}) {
+            CHECK(source->flags == assets::asset_type_flags::EXCLUDE_FROM_PACK);
+            CHECK(source->loader == nullptr);
+            CHECK_FALSE(static_cast<bool>(source->exportInspector));
+        }
+
+        // The font type's fallback is the tofu family.
+        core::result<assets::asset_payload> fallback = font->loader->create_fallback();
+        CONJURE_REQUIRE_OK(fallback);
+        REQUIRE(assets::payload_as<font_family>(fallback.value()) != nullptr);
+        CHECK(assets::payload_as<font_family>(fallback.value())->is_tofu());
+
+        // Importers by extension: a document and a .ttf; a licence text's importer claims nothing, so a .txt finds
+        // none and reaches it only through a .meta naming it.
+        CHECK(fixture.importers.importers().size() == 3);
+        CHECK(fixture.importers.find_for_path("fonts/inter.font.json")->id() == FONT_IMPORTER_ID);
+        CHECK(fixture.importers.find_for_path("fonts/Inter-Regular.TTF")->id() == FONT_FILE_IMPORTER_ID);
+        CHECK(fixture.importers.find_for_path("fonts/LICENSE.txt") == nullptr);
+        CHECK(fixture.importers.find_for_path("fonts/face.otf") == nullptr);
+        const assets::asset_importer *licenceImporter = fixture.importers.find(FONT_LICENCE_IMPORTER_ID);
+        REQUIRE(licenceImporter != nullptr);
+        CHECK(licenceImporter->extensions().empty());
+
+        // A second registration is refused by the registry.
+        CONJURE_CHECK_ERROR(
+          register_asset_types(fixture.types, fixture.importers),
+          assets::assets_error::TYPE_DUPLICATE
+        );
+    }
+
+    TEST_CASE("font export inspector - DYNAMIC names freetype and an open licence lists copyright and text") {
+        text_import_fixture fixture = {};
+        const assets::asset_export_inspection inspection = inspect(
+          fixture,
+          font_payload(
+            fixture,
+            R"("name": "Test Sans", "licence": {"type": "OFL-1.1", "file": "OFL.txt", "copyright": "Copyright A"})"
+          )
+        );
+        CHECK(inspection.refusal.empty());
+        REQUIRE(inspection.runtimeComponents.size() == 1);
+        CHECK(inspection.runtimeComponents[0] == FREETYPE_COMPONENT);
+        REQUIRE(inspection.notices.size() == 1);
+        CHECK(
+          inspection.notices[0] ==
+          "Test Sans (assets://fonts/test.font.json)\nSIL Open Font License 1.1\nCopyright A\n\nThe licence text."
+        );
+    }
+
+    TEST_CASE("font export inspector - the notice follows the licence type's rule") {
+        text_import_fixture fixture = {};
+
+        // CC0 lists the family and its source only, and any type adds a notice that is not empty.
+        const assets::asset_export_inspection cc0 = inspect(
+          fixture,
+          font_payload(fixture, R"("name": "Free", "licence": {"type": "CC0-1.0", "copyright": "Unused"})")
+        );
+        REQUIRE(cc0.notices.size() == 1);
+        CHECK(cc0.notices[0] == "Free (assets://fonts/test.font.json)\nCC0 1.0 (public domain)");
+
+        const assets::asset_export_inspection embed = inspect(
+          fixture,
+          font_payload(fixture, R"("name": "Paid", "licence": {"type": "COMMERCIAL_EMBED", "notice": "Licensed.\n"})")
+        );
+        REQUIRE(embed.notices.size() == 1);
+        CHECK(embed.notices[0] == "Paid (assets://fonts/test.font.json)\nCommercial: may embed the font\n\nLicensed.");
+
+        // A type that lists nothing, or only a notice it does not have, gives no notice.
+        const assets::asset_export_inspection undeclared = inspect(fixture, font_payload(fixture, {}));
+        CHECK(undeclared.notices.empty());
+        CHECK(undeclared.runtimeComponents.size() == 1);
+        const assets::asset_export_inspection silent = inspect(
+          fixture,
+          font_payload(fixture, R"("name": "Paid", "licence": {"type": "COMMERCIAL_EMBED", "notice": ""})")
+        );
+        CHECK(silent.notices.empty());
+
+        // Without a "name" the family is named by the face's 'name' table, and without one by the document's file.
+        ligature_font_options named = {};
+        named.nameRecords = {{.nameId = 1, .text = u"Table Family"}};
+        const assets::asset_export_inspection fromTable = inspect(
+          fixture,
+          font_payload(fixture, R"("licence": {"type": "CC0-1.0"})", make_ligature_font(named))
+        );
+        REQUIRE(fromTable.notices.size() == 1);
+        CHECK(fromTable.notices[0] == "Table Family (assets://fonts/test.font.json)\nCC0 1.0 (public domain)");
+        const assets::asset_export_inspection fromFile = inspect(
+          fixture,
+          font_payload(fixture, R"("licence": {"type": "CC0-1.0"})")
+        );
+        REQUIRE(fromFile.notices.size() == 1);
+        CHECK(fromFile.notices[0] == "test (assets://fonts/test.font.json)\nCC0 1.0 (public domain)");
+
+        // A damaged payload is refused, naming why.
+        const assets::asset_export_inspection damaged = inspect(fixture, bytes_of("nonsense"));
+        CHECK_FALSE(damaged.refusal.empty());
+    }
+
+    TEST_CASE("register_asset_types - a database imports documents, font files and a licence its .meta names") {
+        text_import_fixture fixture = {};
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc jobsDesc = {};
+        jobsDesc.workerCount = 0;
+        CONJURE_REQUIRE_OK(jobs.start(jobsDesc));
+        {
+            assets::asset_database database(fixture.fileSystem, fixture.importers, fixture.types, &jobs);
+            CONJURE_REQUIRE_OK(database.add_mount("assets", "assets"));
+            CONJURE_REQUIRE_OK(database.open(".conjure/cache", "test"));
+            fixture.write("assets/fonts/face.ttf", make_ligature_font());
+            fixture.write("assets/fonts/LICENSE.txt", "Licence\n");
+            fixture.write("assets/fonts/notes.txt", "a project's own text file");
+            fixture.write(
+              "assets/fonts/test.font.json",
+              font_document_text("face.ttf", R"("licence": {"type": "OFL-1.1", "file": "LICENSE.txt"})")
+            );
+            assets::asset_meta licenceMeta = {};
+            licenceMeta.id = core::uuid(0x1CE, 0x7E7);
+            licenceMeta.importerId = std::string(FONT_LICENCE_IMPORTER_ID);
+            licenceMeta.importerVersion = 1;
+            CONJURE_REQUIRE_OK(
+              assets::write_asset_meta(fixture.fileSystem, "assets/fonts/LICENSE.txt.meta", licenceMeta)
+            );
+
+            CONJURE_REQUIRE_OK(database.scan());
+            core::result<assets::import_report> report = database.import_stale(jobs);
+            CONJURE_REQUIRE_OK(report);
+            CHECK(report.value().failures.empty());
+
+            const std::optional<assets::asset_id> document = database.find_by_path("assets://fonts/test.font.json");
+            const std::optional<assets::asset_id> face = database.find_by_path("assets://fonts/face.ttf");
+            const std::optional<assets::asset_id> licence = database.find_by_path("assets://fonts/LICENSE.txt");
+            const std::optional<assets::asset_id> notes = database.find_by_path("assets://fonts/notes.txt");
+            REQUIRE(document.has_value());
+            REQUIRE(face.has_value());
+            REQUIRE(licence.has_value());
+            REQUIRE(notes.has_value());
+            CHECK(*licence == core::uuid(0x1CE, 0x7E7));
+            CHECK(database.type_of(*document) == assets::make_asset_type_id(FONT_TYPE_NAME));
+            CHECK(database.type_of(*face) == assets::make_asset_type_id(FONT_FILE_TYPE_NAME));
+            CHECK(database.type_of(*licence) == assets::make_asset_type_id(FONT_LICENCE_TYPE_NAME));
+            for (const assets::asset_id &id : {*document, *face, *licence}) {
+                CHECK(database.status_of(id) == assets::asset_record_status::OK);
+            }
+            CHECK(database.status_of(*notes) == assets::asset_record_status::NO_IMPORTER);
+        }
+        jobs.stop();
+    }
+}

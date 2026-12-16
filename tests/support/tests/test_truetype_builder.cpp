@@ -217,6 +217,37 @@ TEST_SUITE("testing/truetype_builder") {
         CHECK(glyf.length == find_table(unkerned, "glyf").length);
     }
 
+    TEST_CASE("make_ligature_font - extraCharacters adds segments and nameRecords a format 0 'name' table") {
+        ligature_font_options options = {};
+        options.extraCharacters = {{u'\u00E9', glyph_id(ligature_glyph::LETTER_A)}};
+        options.nameRecords = {
+          test_name_record{.platform = 1, .encoding = 0, .language = 0, .nameId = 1, .text = u"Mac"},
+          test_name_record{.nameId = 16, .text = u"Wi"},
+        };
+        const std::vector<std::byte> font = make_ligature_font(options);
+        const std::vector<std::byte> plain = make_ligature_font();
+        CHECK(find_table(font, "cmap").length == find_table(plain, "cmap").length + 8);
+        CHECK(find_table(plain, "name").length == 0);
+
+        // Two 12-byte records after the 6-byte header, then "Mac" one byte a character and "Wi" in UTF-16.
+        const table_place name = find_table(font, "name");
+        REQUIRE(name.length == 6 + 2 * 12 + 3 + 4);
+        CHECK(read_u16(font, name.offset) == 0);
+        CHECK(read_u16(font, name.offset + 2) == 2);
+        CHECK(read_u16(font, name.offset + 4) == 30);
+        CHECK(read_u16(font, name.offset + 6) == 1);
+        CHECK(read_u16(font, name.offset + 6 + 8) == 3);
+        CHECK(read_u16(font, name.offset + 6 + 10) == 0);
+        CHECK(read_u16(font, name.offset + 18) == 3);
+        CHECK(read_u16(font, name.offset + 18 + 4) == 0x0409);
+        CHECK(read_u16(font, name.offset + 18 + 6) == 16);
+        CHECK(read_u16(font, name.offset + 18 + 8) == 4);
+        CHECK(read_u16(font, name.offset + 18 + 10) == 3);
+        CHECK(tag_at(font, name.offset + 30).substr(0, 3) == "Mac");
+        CHECK(read_u16(font, name.offset + 33) == u'W');
+        CHECK(read_u16(font, name.offset + 35) == u'i');
+    }
+
     TEST_CASE("pair_format1 - one pair set per left glyph, the value in the first record's XAdvance") {
         const std::vector<std::byte> subtable = pair_format1({{9, 7, -40}, {7, 9, -80}, {7, 8, 20}});
         CHECK(read_u16(subtable, 0) == 1);                  // format

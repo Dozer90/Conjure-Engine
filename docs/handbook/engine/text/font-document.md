@@ -47,6 +47,9 @@ enum class font_error : u16 {
     FONT_PATH_INVALID,          // a file path that is empty, absolute, holds '..', '\' or a control character
     FONT_NOT_YET_SUPPORTED,     // a member a adds; the message names the member and the wave
     FONT_MODE_NOT_SUPPORTED,    // "render.mode" names a mode this build cannot render
+    FONT_FACE_MISSING,          // the importer cannot read a face file the document names
+    FONT_FACE_INVALID,          // a face file is not a font a rasteriser can read (the font check refuses it)
+    FONT_LICENCE_INVALID,       // the licence file the document names is not UTF-8 text
     COUNT
 };
 ```

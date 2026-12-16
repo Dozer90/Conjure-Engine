@@ -1,0 +1,262 @@
+#pragma once
+
+#include "conjure/text/font_document.h"
+
+#include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_types.h"
+#include "conjure/core/api.h"
+#include "conjure/core/math.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+
+#include <limits>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The font family a font document cooks to, and this build's text layout: one line, one style, kerned, no fallback
+// chain and no wrapping (docs/design/19_ui_system.md 12.1.4, 12.1.5, 12.2, 12.4). layout() turns a run into positioned
+// glyphs and measure() gives its box without the glyphs; both read a fixed-capacity cache, so a steady frame allocates
+// nothing (22.2). The cooked payload is shared: a glyph pool face keeps a strong reference to it, so a hot reload that
+// retires the payload never frees the bytes under a frame that still draws them; a laid-out run holds glyph ids only.
+//
+//   CONJURE_TRY_ASSIGN(const text::laid_out_text &laid, text::layout(cache, {.text = "Start", .style = style}));
+//   for (const text::positioned_glyph &glyph : laid.glyphs) { ... glyph pool lookup at glyph.penX ... }
+
+namespace conjure::text {
+
+    namespace detail {
+        struct font_family_data;
+    }
+
+    /// <summary>
+    /// Vertical metrics of a family at one pixel size (12.1.4): the ascender above the baseline, the descender below
+    /// it (negative), and the distance from one baseline to the next.
+    /// </summary>
+    struct line_metrics {
+        f32 ascender = 0.0f;
+        f32 descender = 0.0f;
+        f32 lineHeight = 0.0f;
+
+        [[nodiscard]] bool operator==(const line_metrics &) const noexcept = default;
+    };
+
+    /// <summary>
+    /// The licence record a cooked family carries (12.1.10): what the export inspector reads and the notices print.
+    /// Its strings view the family's payload: valid while the family, or a copy of it, is held.
+    /// </summary>
+    struct font_licence_record {
+        font_licence_type type = font_licence_type::UNDECLARED;
+        std::string_view copyright = {};
+        std::string_view notice = {};
+        std::string_view licenceText = {};      // the file 'licence.file' names, read at import
+    };
+
+    /// <summary>
+    /// A font document's cooked payload (asset type "conjure.text.font"): the regular face's font program, its
+    /// character map, advances, kerning and line metrics, and the document's render settings. Read-only and shared;
+    /// copies share one payload. The empty family is the tofu fallback: every character draws the missing-glyph box.
+    /// </summary>
+    class CONJURE_API font_family {
+        private:
+            std::shared_ptr<const detail::font_family_data> mData = {};
+
+        public:
+            font_family() = default;
+            explicit font_family(std::shared_ptr<const detail::font_family_data> data) noexcept;
+
+        public:
+            /// <summary>
+            /// The tofu family the asset system hands out while a font loads or after it failed (12.8).
+            /// </summary>
+            [[nodiscard]] static font_family create_fallback();
+
+            /// <summary>
+            /// True for the tofu family.
+            /// </summary>
+            [[nodiscard]] bool is_tofu() const noexcept;
+
+            /// <summary>
+            /// A number naming this payload, unique for the life of the process: a counter stamped when the payload is
+            /// created, never derived from its address, so a reloaded payload that the allocator places where a freed
+            /// one was still gets a new identity (the glyph pool and the layout cache key by it, and the pool keeps an
+            /// old payload's glyphs until they age out). Equal for copies; 0 for the tofu family.
+            /// </summary>
+            [[nodiscard]] u64 identity() const noexcept;
+
+            /// <summary>
+            /// The document's render settings: its mode, its hinting and the pixel size below which a coverage glyph
+            /// is rasterised at four subpixel phases.
+            /// </summary>
+            [[nodiscard]] font_render_mode mode() const noexcept;
+            [[nodiscard]] font_hinting hinting() const noexcept;
+            [[nodiscard]] u32 subpixel_below_px() const noexcept;
+
+            /// <summary>
+            /// The metrics at a pixel size (the em in pixels).
+            /// </summary>
+            [[nodiscard]] line_metrics metrics_at(f32 sizePx) const noexcept;
+
+            /// <summary>
+            /// The glyph of a character; 0 (the missing glyph, drawn as tofu) when the face lacks it.
+            /// </summary>
+            [[nodiscard]] u16 glyph_for(char32_t character) const noexcept;
+
+            /// <summary>
+            /// A glyph's advance and a pair's kerning, in font units; units_per_em() scales them to pixels.
+            /// </summary>
+            [[nodiscard]] u16 advance(u16 glyph) const noexcept;
+            [[nodiscard]] i16 kerning(u16 left, u16 right) const noexcept;
+            [[nodiscard]] u16 units_per_em() const noexcept;
+
+            /// <summary>
+            /// The face's font program (the TrueType or OpenType bytes) the rasteriser reads; empty for tofu.
+            /// </summary>
+            [[nodiscard]] std::span<const std::byte> font_program() const noexcept;
+
+            /// <summary>
+            /// The document's licence record (12.1.10); UNDECLARED and empty for tofu.
+            /// </summary>
+            [[nodiscard]] font_licence_record licence() const noexcept;
+
+            /// <summary>
+            /// The shared payload, for the glyph pool's strong reference.
+            /// </summary>
+            [[nodiscard]] const std::shared_ptr<const detail::font_family_data> &data() const noexcept;
+    };
+
+    /// <summary>
+    /// A reference to a font document.
+    /// </summary>
+    using font_ref = assets::asset_ref<font_family>;
+
+    /// <summary>
+    /// How a run is set: its family and size (12.2). Later waves add weight, style, tracking and features.
+    /// </summary>
+    struct text_style {
+        font_family family = {};
+        f32 sizePx = 16.0f;
+    };
+
+    /// <summary>
+    /// What layout() and measure() set: text in one style on one line, UTF-8 in char storage as the UI store holds
+    /// it (validated). Text past maxWidthPx (0: no limit) is cut at a glyph boundary and the result says so; this
+    /// build neither wraps nor adds an ellipsis.
+    /// </summary>
+    struct layout_request {
+        std::string_view text = {};
+        text_style style = {};
+        f32 maxWidthPx = 0.0f;
+    };
+
+    /// <summary>
+    /// A laid-out glyph: its id, its pen position on the line (pixels from the run's origin, kerning applied) and the
+    /// byte offset of the character it came from.
+    /// </summary>
+    struct positioned_glyph {
+        u16 glyph = 0;
+        f32 penX = 0.0f;
+        u32 cluster = 0;
+    };
+
+    /// <summary>
+    /// A run's box: its size (width to the last advance, height one line), its baseline from the top, and whether
+    /// maxWidthPx cut it.
+    /// </summary>
+    struct text_metrics {
+        math::vec2 size = math::vec2(0.0f);
+        f32 baseline = 0.0f;
+        u16 lineCount = 1;
+        bool truncated = false;
+    };
+
+    /// <summary>
+    /// A run's glyphs and box, owned by the cache: valid until the next layout() or measure() on that cache.
+    /// </summary>
+    struct laid_out_text {
+        std::span<const positioned_glyph> glyphs = {};
+        text_metrics metrics = {};
+    };
+
+    /// <summary>
+    /// Default capacity of a layout cache, in runs.
+    /// </summary>
+    inline constexpr u32 DEFAULT_LAYOUT_CACHE_ENTRIES = 1024;
+
+    /// <summary>
+    /// The runs laid out recently, keyed by text, family identity, size and width limit: a fixed number of entries
+    /// reused least recently used first, so eviction allocates nothing once each entry has held its longest run. Main
+    /// thread only. A moved-from cache may only be assigned to or destroyed.
+    /// </summary>
+    class CONJURE_API layout_cache {
+        private:
+            static constexpr u32 NO_ENTRY = std::numeric_limits<u32>::max();
+
+            // Defined here, not in the .cpp, so the vector below has a complete element type for its initialiser.
+            struct entry {
+                std::string text = {};
+                std::vector<positioned_glyph> glyphs = {};
+                text_metrics metrics = {};
+                u64 key = 0;
+                u64 family = 0;
+                u32 sizeBits = 0;
+                u32 maxWidthBits = 0;
+                u32 bucketNext = NO_ENTRY;
+                u32 newer = NO_ENTRY;
+                u32 older = NO_ENTRY;
+            };
+
+            std::vector<entry> mEntries = {};
+            std::vector<u32> mBuckets = {};     // hash index: the first entry of each chain
+            u32 mUsed = 0;                      // entries holding a run
+            u32 mNewest = 0;                    // the recency list's ends (entry indices)
+            u32 mOldest = 0;
+
+        public:
+            explicit layout_cache(u32 entryCapacity = DEFAULT_LAYOUT_CACHE_ENTRIES);
+            ~layout_cache();
+            layout_cache(layout_cache &&) noexcept;
+            layout_cache &operator=(layout_cache &&) noexcept;
+
+        public:
+            /// <summary>
+            /// The number of runs the cache holds at most (at least 1).
+            /// </summary>
+            [[nodiscard]] u32 capacity() const noexcept;
+
+            /// <summary>
+            /// Forgets every run (after a font reload, for one).
+            /// </summary>
+            void clear() noexcept;
+
+            /// <summary>
+            /// Lays out a run. Fails with INVALID_ARGUMENT on text that is not UTF-8 or a size outside 1 to 4096
+            /// pixels; a tofu family lays out tofu boxes of the em's width.
+            /// </summary>
+            [[nodiscard]] core::result<laid_out_text> layout(const layout_request &request);
+
+            /// <summary>
+            /// A run's box without its glyphs (the same cache entry layout() fills). Errors as layout().
+            /// </summary>
+            [[nodiscard]] core::result<text_metrics> measure(const layout_request &request);
+
+        private:
+            void unlink_recent(u32 index) noexcept;
+            void link_newest(u32 index) noexcept;
+    };
+
+    /// <summary>
+    /// The free forms the UI code calls (12.2): cache.layout(request) and cache.measure(request).
+    /// </summary>
+    [[nodiscard]] inline core::result<laid_out_text> layout(layout_cache &cache, const layout_request &request) {
+        return cache.layout(request);
+    }
+
+    [[nodiscard]] inline core::result<text_metrics> measure(layout_cache &cache, const layout_request &request) {
+        return cache.measure(request);
+    }
+}
+
+CONJURE_DECLARE_ASSET_TYPE(conjure::text::font_family, "conjure.text.font");

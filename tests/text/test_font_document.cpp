@@ -453,6 +453,9 @@ TEST_SUITE("text/font_document") {
     TEST_CASE("font_document - names, licence display names and glyph set ranges") {
         CHECK(font_error_name(font_error::FONT_MODE_NOT_SUPPORTED) == "FONT_MODE_NOT_SUPPORTED");
         CHECK(font_error_name(font_error::UNSUPPORTED_VERSION) == "UNSUPPORTED_VERSION");
+        CHECK(font_error_name(font_error::FONT_FACE_MISSING) == "FONT_FACE_MISSING");
+        CHECK(font_error_name(font_error::FONT_FACE_INVALID) == "FONT_FACE_INVALID");
+        CHECK(font_error_name(font_error::FONT_LICENCE_INVALID) == "FONT_LICENCE_INVALID");
         CHECK(font_error_name(font_error::COUNT).empty());
         CHECK(core::make_error(font_error::FONT_PATH_INVALID).category_name() == "text.font");
 

@@ -1586,6 +1586,19 @@ nav:
                   - "font_table": handbook/engine/text/opentype-font/font-table.md
                   - "glyph_kerning": handbook/engine/text/opentype-font/glyph-kerning.md
                   - "opentype_font": handbook/engine/text/opentype-font/opentype-font.md
+              - "register.h": handbook/engine/text/register.md
+              - "text_layout.h":
+                  - handbook/engine/text/text-layout.md
+                  - "font_family": handbook/engine/text/text-layout/font-family.md
+                  - "font_licence_record": handbook/engine/text/text-layout/font-licence-record.md
+                  - "laid_out_text": handbook/engine/text/text-layout/laid-out-text.md
+                  - "layout_cache": handbook/engine/text/text-layout/layout-cache.md
+                  - "layout_cache::entry": handbook/engine/text/text-layout/layout-cache-entry.md
+                  - "layout_request": handbook/engine/text/text-layout/layout-request.md
+                  - "line_metrics": handbook/engine/text/text-layout/line-metrics.md
+                  - "positioned_glyph": handbook/engine/text/text-layout/positioned-glyph.md
+                  - "text_metrics": handbook/engine/text/text-layout/text-metrics.md
+                  - "text_style": handbook/engine/text/text-layout/text-style.md
               # END GENERATED HEADER NAV
           - UI:
               - handbook/engine/ui.md

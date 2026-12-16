@@ -3,7 +3,8 @@
 # U0 holds the skeleton: the log category and the ImGui-free OpenType reader and font check moved out of the editor
 # kit (3.5), which the kit's typography and code ligatures now use. U1 adds kerning to the reader and the font
 # document (12.1.2), whose parser reads yyjson directly (privately): core::json keeps no positions, and every
-# diagnostic names the line of its member.
+# diagnostic names the line of its member; then the font importers, the cooked font family, single-line layout and
+# the asset registration (12.1.14, 12.2).
 
 conjure_add_module(text
     PUBLIC_HEADERS
@@ -12,11 +13,21 @@ conjure_add_module(text
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/font_document.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/log_category.h
         ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/opentype_font.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/register.h
+        ${PROJECT_SOURCE_DIR}/engine/include/conjure/text/text_layout.h
     SOURCES
         font_check.cpp
         font_document.cpp
+        font_family.cpp
+        font_family_data.h
+        font_file_importer.cpp
+        font_importer.cpp
+        font_importers.h
+        font_licence.cpp
+        layout_cache.cpp
         log_category.cpp
         opentype_font.cpp
+        register.cpp
     PUBLIC_DEPS
         conjure::core
         conjure::assets

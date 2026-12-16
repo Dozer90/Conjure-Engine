@@ -323,6 +323,34 @@ namespace {
         return sum;
     }
 
+    // A 'name' table of format 0: the records in the order given, their strings stored one after another.
+    [[nodiscard]] std::vector<std::byte> name_table(const std::vector<testing::test_name_record> &records) {
+        byte_writer storage = {};
+        byte_writer table = {};
+        (void) table.u16(0);            // format
+        (void) table.u16(static_cast<u32>(records.size()));
+        (void) table.u16(static_cast<u32>(6 + 12 * records.size()));     // storageOffset
+        for (const testing::test_name_record &record : records) {
+            const usize start = storage.size();
+            for (const char16_t unit : record.text) {
+                if (record.platform == 1) {
+                    const char roman = static_cast<char>(unit & 0xFFu);
+                    storage.tag(std::string_view(&roman, 1));
+                } else {
+                    (void) storage.u16(unit);
+                }
+            }
+            (void) table.u16(record.platform);
+            (void) table.u16(record.encoding);
+            (void) table.u16(record.language);
+            (void) table.u16(record.nameId);
+            (void) table.u16(static_cast<u32>(storage.size() - start));
+            (void) table.u16(static_cast<u32>(start));
+        }
+        table.bytes(storage.take());
+        return table.take();
+    }
+
     using testing::glyph_id;
     using testing::ligature_glyph;
 
@@ -933,6 +961,9 @@ namespace conjure::testing {
             mapping.push_back(character_glyph{0x7E, options.tildeGlyph});
         }
         mapping.push_back(character_glyph{0x301, MARK});
+        for (const auto &[character, glyph] : options.extraCharacters) {
+            mapping.push_back(character_glyph{static_cast<u16>(character), glyph});
+        }
         // Format 4 segments run in character order; the default mapping already does, so its bytes stay.
         std::stable_sort(mapping.begin(), mapping.end(), [](const character_glyph &a, const character_glyph &b) {
             return a.character < b.character;
@@ -1009,6 +1040,9 @@ namespace conjure::testing {
         }
         tables.emplace_back("loca", loca.take());
         tables.emplace_back("maxp", maxp.take());
+        if (!options.nameRecords.empty()) {
+            tables.emplace_back("name", name_table(options.nameRecords));
+        }
 
         byte_writer font = {};
         (void) font.u32v(0x00010000u);  // sfnt version: TrueType outlines
