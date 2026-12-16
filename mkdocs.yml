@@ -1619,6 +1619,11 @@ nav:
                   - "insets": handbook/engine/ui/context/insets.md
                   - "ui_context": handbook/engine/ui/context/ui-context.md
                   - "ui_context::registration": handbook/engine/ui/context/ui-context-registration.md
+              - "contract.h":
+                  - handbook/engine/ui/contract.md
+                  - "contract": handbook/engine/ui/contract/contract.md
+                  - "contract_event": handbook/engine/ui/contract/contract-event.md
+                  - "contract_property": handbook/engine/ui/contract/contract-property.md
               - "draw_data.h":
                   - handbook/engine/ui/draw-data.md
                   - "draw_command": handbook/engine/ui/draw-data/draw-command.md
@@ -1637,6 +1642,10 @@ nav:
                   - "instance_desc": handbook/engine/ui/instance/instance-desc.md
                   - "ui_instance": handbook/engine/ui/instance/ui-instance.md
               - "log_category.h": handbook/engine/ui/log-category.md
+              - "register.h":
+                  - handbook/engine/ui/register.md
+                  - "registry_asset": handbook/engine/ui/register/registry-asset.md
+                  - "registry_instance": handbook/engine/ui/register/registry-instance.md
               - "store.h":
                   - handbook/engine/ui/store.md
                   - "change_sink": handbook/engine/ui/store/change-sink.md
@@ -1647,6 +1656,10 @@ nav:
                   - "presentation_store::value_cell": handbook/engine/ui/store/presentation-store-value-cell.md
                   - "published_change": handbook/engine/ui/store/published-change.md
                   - "write_conflict": handbook/engine/ui/store/write-conflict.md
+              - "ui_document.h":
+                  - handbook/engine/ui/ui-document.md
+                  - "text_node": handbook/engine/ui/ui-document/text-node.md
+                  - "ui_document": handbook/engine/ui/ui-document/ui-document.md
               - "ui_registry.h":
                   - handbook/engine/ui/ui-registry.md
                   - "registry_document": handbook/engine/ui/ui-registry/registry-document.md

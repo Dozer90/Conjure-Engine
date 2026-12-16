@@ -1,0 +1,43 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "WIDGET",
+  "nextNodeId": 3,
+  "nextMemberId": 4,
+  "contract": {
+    "name": "Forbidden",
+    "properties": [
+      {
+        "id": 1,
+        "name": "Count",
+        "kind": "INT",
+        "default": 0
+      },
+      {
+        "id": 3,
+        "name": "Shown",
+        "kind": "BOOL",
+        "default": true
+      }
+    ],
+    "events": [
+      {
+        "id": 2,
+        "name": "Pressed"
+      }
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "children": [
+      {
+        "id": 2,
+        "type": "button",
+        "name": "Go"
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

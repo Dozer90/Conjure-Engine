@@ -1,0 +1,79 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 6,
+  "nextMemberId": 9,
+  "contract": {
+    "name": "GameplayHud",
+    "properties": [
+      {"id": 1, "name": "Health", "kind": "INT", "direction": "in", "default": 100},
+      {"id": 2, "name": "MaxHealth", "kind": "INT", "direction": "in", "default": 100},
+      {"id": 3, "name": "PlayerName", "kind": "STRING", "direction": "in", "default": "Player", "maxBytes": 32},
+      {"id": 4, "name": "ShowHint", "kind": "BOOL", "default": false, "notes": "set while the hint is up"},
+      {"id": 6, "name": "Tint", "kind": "COLOUR", "direction": "out", "default": [1, 1, 1, 1]},
+      {"id": 7, "name": "Portrait", "kind": "ASSET", "direction": "in", "default": "assets://ui/portrait.png"},
+      {"id": 8, "name": "Speed", "kind": "FLOAT", "direction": "in", "default": 1.5}
+    ],
+    "events": [
+      {"id": 5, "name": "PauseClicked", "payload": []}
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "colour": [0, 0, 0, 0],
+    "children": [
+      {
+        "id": 2,
+        "type": "label",
+        "name": "HealthLabel",
+        "text": "HP",
+        "size": 24,
+        "layout": {
+          "x": {"anchor": 0, "position": 16, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 16},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 3,
+        "type": "image",
+        "name": "HealthBar",
+        "image": "assets://ui/bar.png",
+        "layout": {
+          "x": {"anchor": [0, 1], "insets": [16, 16]},
+          "y": {"anchor": 0, "position": 48, "size": {"mode": "FIXED", "value": 12}}
+        }
+      },
+      {
+        "id": 4,
+        "type": "button",
+        "name": "PauseButton",
+        "layout": {
+          "x": {"anchor": 1, "position": -16, "size": {"mode": "FIXED", "value": 48}},
+          "y": {"anchor": 0, "position": 16, "size": {"mode": "FIXED", "value": 48}},
+          "pivot": [1, 0]
+        }
+      },
+      {
+        "id": 5,
+        "type": "label",
+        "name": "Hint",
+        "text": "Press Esc to pause",
+        "font": "assets://fonts/ui.font.json",
+        "visible": false
+      }
+    ]
+  },
+  "bindings": [
+    {"node": 2, "prop": "text", "source": "Health", "convert": [{"fmt": "HP {0, number}"}]},
+    {"node": 3, "prop": "layout.x.anchor.end", "source": "Health", "convert": [{"ratio": "MaxHealth"}]},
+    {"node": 5, "prop": "visible", "source": "ShowHint", "mode": "ONE_WAY"},
+    {"node": 1, "prop": "colour", "source": "ShowHint", "convert": [{"select": {"true": [0, 0, 0, 0.5], "false": [0, 0, 0, 0]}}]}
+  ],
+  "routes": [
+    {"node": 4, "on": "clicked", "do": [{"do": "emit", "event": "PauseClicked"}]}
+  ]
+}

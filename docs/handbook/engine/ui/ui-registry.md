@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`registry_document`](ui-registry/registry-document.md) | A registry document: its registrations in file order. |
 | [`registry_entry`](ui-registry/registry-entry.md) | One registration: the name Game code uses, the document as written (&quot;assets://ui/hud.ui.json&quot;) and when it is created. The importer resolves the path to an asset id. |
-| [`ui_diagnostic`](ui-registry/ui-diagnostic.md) | One problem found in a UI document: a stable code (&quot;<code>UI_DUPLICATE_NAME</code>&quot;), the JSON pointer of the value at fault (&quot;/instances/1/name&quot;; &quot;&quot; for the whole document), a 1-based line (its member&#x27;s key; for a value with no key of its own, such as an array item, the line of the member that holds it; 0 when unknown) and a sentence for the game maker. The importer adds the file. |
+| [`ui_diagnostic`](ui-registry/ui-diagnostic.md) | One problem found in a UI document: a stable code (&quot;<code>UI_DUPLICATE_NAME</code>&quot;), the file (&quot;assets://ui/project.uiregistry.json&quot;; &quot;&quot; when the reader was given none), the JSON pointer of the value at fault (&quot;/instances/1/name&quot;; &quot;&quot; for the whole document), a 1-based line (its member&#x27;s key; for a value with no key of its own, such as an array item, the line of the member that holds it; 0 when unknown) and a sentence for the game maker. |
 
 ## Enumerations
 
@@ -56,9 +56,10 @@ When a registry entry&#x27;s instance is created.
 
 <div class="function-declaration" id="function-parse-registry-document-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<a href="ui-registry/registry-document.html">registry_document</a>&gt; parse_registry_document(
     std::string_view json,
-    std::vector&lt;<a href="ui-registry/ui-diagnostic.html">ui_diagnostic</a>&gt; &amp;diagnostics);</code></pre></div>
+    std::vector&lt;<a href="ui-registry/ui-diagnostic.html">ui_diagnostic</a>&gt; &amp;diagnostics,
+    std::string_view file = {});</code></pre></div>
 
-<p>Reads a registry document strictly. <code>diagnostics</code> is cleared, then gets every problem the reader finds, in line order; any problem fails the read with <code>DOCUMENT_INVALID</code> naming the first. A bad &quot;format&quot; or &quot;version&quot; stops the read there, so the members after it are not checked. Codes: <code>UI_JSON_INVALID</code> (not JSON, with the parser&#x27;s line), <code>UI_SCHEMA</code> (a missing or unknown member, a value of the wrong type, another format or version), <code>UI_REGISTRATION_NAME_INVALID</code> (<code>is_registration_name</code> <code>false</code>), <code>UI_DUPLICATE_NAME</code> (a name used twice), <code>UI_ASSET_PATH_INVALID</code> (not &quot;&lt;mount&gt;://&lt;path&gt;&quot;, or a path with an empty, &quot;.&quot; or &quot;..&quot; segment or a backslash) and <code>UI_NOT_YET_SUPPORTED</code> (&quot;create&quot;: &quot;<code>MANUAL</code>&quot;, &quot;profiles&quot;, &quot;dragTypes&quot;).</p>
+<p>Reads a registry document strictly. <code>diagnostics</code> is cleared, then gets every problem the reader finds, in line order, each naming <code>file</code>; any problem fails the read with <code>DOCUMENT_INVALID</code>, one line per problem. A bad &quot;format&quot; or &quot;version&quot; stops the read there, so the members after it are not checked. Codes: <code>UI_JSON_INVALID</code> (not JSON, with the parser&#x27;s line), <code>UI_SCHEMA</code> (a missing or unknown member, a value of the wrong type, another format or version), <code>UI_REGISTRATION_NAME_INVALID</code> (<code>is_registration_name</code> <code>false</code>), <code>UI_DUPLICATE_NAME</code> (a name used twice), <code>UI_ASSET_PATH_INVALID</code> (not &quot;&lt;mount&gt;://&lt;path&gt;&quot;, or a path with an empty, &quot;.&quot; or &quot;..&quot; segment or a backslash) and <code>UI_NOT_YET_SUPPORTED</code> (&quot;create&quot;: &quot;<code>MANUAL</code>&quot;, &quot;profiles&quot;, &quot;dragTypes&quot;).</p>
 
 #### `write_registry_document` {#function-write-registry-document}
 

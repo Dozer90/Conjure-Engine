@@ -72,13 +72,15 @@ namespace conjure::ui {
     };
 
     /// <summary>
-    /// One problem found in a UI document (19 18.5, 24.1): a stable code ("UI_DUPLICATE_NAME"), the JSON pointer of
-    /// the value at fault ("/instances/1/name"; "" for the whole document), a 1-based line (its member's key; for
-    /// a value with no key of its own, such as an array item, the line of the member that holds it; 0 when unknown)
-    /// and a sentence for the game maker. The importer adds the file.
+    /// One problem found in a UI document (19 18.5, 24.1): a stable code ("UI_DUPLICATE_NAME"), the file
+    /// ("assets://ui/project.uiregistry.json"; "" when the reader was given none), the JSON pointer of the value at
+    /// fault ("/instances/1/name"; "" for the whole document), a 1-based line (its member's key; for a value with no
+    /// key of its own, such as an array item, the line of the member that holds it; 0 when unknown) and a sentence
+    /// for the game maker.
     /// </summary>
     struct ui_diagnostic {
         std::string code = {};
+        std::string file = {};
         std::string pointer = {};
         u32 line = 0;
         std::string message = {};
@@ -92,17 +94,18 @@ namespace conjure::ui {
     [[nodiscard]] CONJURE_API bool is_registration_name(std::string_view name) noexcept;
 
     /// <summary>
-    /// Reads a registry document strictly. 'diagnostics' is cleared, then gets every problem the reader finds, in
-    /// line order; any problem fails the read with DOCUMENT_INVALID naming the first. A bad "format" or "version"
-    /// stops the read there, so the members after it are not checked. Codes: UI_JSON_INVALID (not JSON, with the
-    /// parser's line), UI_SCHEMA (a missing or unknown member, a value of the wrong type, another format or
-    /// version), UI_REGISTRATION_NAME_INVALID (is_registration_name false), UI_DUPLICATE_NAME (a name used twice),
+    /// Reads a registry document strictly. 'diagnostics' is cleared, then gets every problem the reader finds, in line
+    /// order, each naming 'file'; any problem fails the read with DOCUMENT_INVALID, one line per problem. A bad
+    /// "format" or "version" stops the read there, so the members after it are not checked. Codes: UI_JSON_INVALID (not
+    /// JSON, with the parser's line), UI_SCHEMA (a missing or unknown member, a value of the wrong type, another format
+    /// or version), UI_REGISTRATION_NAME_INVALID (is_registration_name false), UI_DUPLICATE_NAME (a name used twice),
     /// UI_ASSET_PATH_INVALID (not "&lt;mount&gt;://&lt;path&gt;", or a path with an empty, "." or ".." segment or a
     /// backslash) and UI_NOT_YET_SUPPORTED ("create": "MANUAL", "profiles", "dragTypes").
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<registry_document> parse_registry_document(
       std::string_view json,
-      std::vector<ui_diagnostic> &diagnostics
+      std::vector<ui_diagnostic> &diagnostics,
+      std::string_view file = {}
     );
 
     /// <summary>

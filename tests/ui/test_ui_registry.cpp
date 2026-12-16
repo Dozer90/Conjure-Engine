@@ -238,4 +238,21 @@ TEST_SUITE("ui/ui_registry") {
         CHECK(diagnostics[1].pointer == "/extra");
         CHECK(diagnostics[1].line == 3);
     }
+
+    TEST_CASE("ui_registry - every diagnostic and the error name the file") {
+        std::vector<ui_diagnostic> diagnostics = {};
+        const core::result<registry_document> parsed = parse_registry_document(
+          "{\n  \"format\": \"conjure.ui_registry\",\n  \"version\": 1,\n  \"instances\": 4\n}\n",
+          diagnostics,
+          "assets://project.uiregistry.json"
+        );
+        REQUIRE_FALSE(parsed.has_value());
+        REQUIRE(diagnostics.size() == 1);
+        CHECK(diagnostics[0].file == "assets://project.uiregistry.json");
+        CHECK(diagnostics[0].line == 4);
+        CHECK(parsed.get_error().message().find("assets://project.uiregistry.json:4: UI_SCHEMA at '/instances'") !=
+              std::string::npos);
+
+        CHECK(registry_test_fail(registry_test_document("4")).front().file.empty());
+    }
 }

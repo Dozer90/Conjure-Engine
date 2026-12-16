@@ -1,0 +1,8 @@
+{
+  "format": "conjure.ui_registry",
+  "version": 1,
+  "instances": [
+    {"name": "Hud", "asset": "assets://ui/gameplay_hud.ui.json", "create": "STARTUP"},
+    {"name": "SecondHud", "asset": "assets://ui/gameplay_hud.ui.json", "create": "STARTUP"}
+  ]
+}

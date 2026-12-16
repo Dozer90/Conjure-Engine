@@ -15,33 +15,47 @@ its link interface, directly or through another library (acceptance 1's probe, 9
 | Header | Main types |
 |---|---|
 | `context.h` | `ui_context`, `context_desc`, `context_kind`, `scale_policy`, `insets`, `PLAYER_ANY` |
+| `contract.h` | `contract`, `contract_property`, `contract_event` |
 | `draw_data.h` | `draw_data`, `draw_command`, `draw_vertex`, `draw_vertex_params`, `draw_material`, `glyph_page_ref`, `text_effect`, `pack_display_colour` |
 | `handles.h` | `instance_handle`, `element_handle`, `subscription_handle`, `renderer_target_ref`, `context_id`, `ui_error` |
 | `instance.h` | `ui_instance`, `instance_desc` |
 | `log_category.h` | `LOG_UI` |
+| `register.h` | `register_asset_types`, `registry_asset`, `registry_instance`, the type and importer ids |
 | `store.h` | `presentation_store`, `member_layout`, `member_flags`, `published_change`, `write_conflict`, `change_sink` |
+| `ui_document.h` | `ui_document`, `text_node`, `text_family_source`, `parse_ui_contract`, `read_text_nodes` |
 | `ui_registry.h` | `registry_document`, `registry_entry`, `registry_create`, `ui_diagnostic`, `parse_registry_document`, `write_registry_document` |
 | `value.h` | `value_view`, `value_kind`, `member_direction`, `change_origin`, `change_method`, `change_cause`, `values_equal` |
 
-Private files: `context.cpp`, `draw_data.cpp`, `handles.cpp` (the `ui` error category's names), `instance.cpp`,
-`log_category.cpp`, `registry.cpp` (yyjson, in situ, for member lines), `store.cpp`, `value.cpp`.
+Private files: `context.cpp`, `draw_data.cpp`, `handles.cpp` (the `ui` error category's names), `importer.cpp` and
+`loader.cpp` (the `.ui.json` and `.uiregistry.json` importers and loaders, declared in `ui_assets.h`), `instance.cpp`,
+`log_category.cpp`, `register.cpp`, `registry.cpp` (the registry document), `store.cpp`, `ui_document.cpp`,
+`value.cpp`.
+
+`model/` is the document model: `json_reader` (strict JSON on yyjson, in situ, so every diagnostic names its file,
+JSON pointer and line), `document` (the `.ui.json` reader), `binding_compiler` (bindings, converters and the reverse
+index), `contract.cpp` (the contract hash) and `program` (the compiled form and its cooked bytes). It includes only
+core, yyjson and UI headers that include only core (`tests/ui/test_model_includes.cpp`). Outside the folder it links
+only to core, yyjson and `ui_error_name` (handles.cpp, the definition behind `handles.h`), so it can become a library
+of its own that takes `handles.cpp` along.
 
 ## Threading model
 
-A context belongs to the thread that created it, the main thread: creating, destroying, registering, staging and
-reading from any other thread fail with `WRONG_THREAD` (19 4.3), and publication and `destroy_all_instances` assert
-on it. Nothing is applied inline from a worker. A change sink runs inside publication and must not stage, create,
-destroy, register or publish on that context: each asserts and is refused. The log category may be logged under from any thread; registry parsing and `draw_data` are
-plain values any one thread may use.
+A context belongs to the thread that created it, the main thread: creating, destroying, registering, staging and reading
+from any other thread fail with `WRONG_THREAD` (19 4.3), and publication and `destroy_all_instances` assert on it.
+Nothing is applied inline from a worker. A change sink runs inside publication and must not stage, create, destroy,
+register or publish on that context: each asserts and is refused. The log category may be logged under from any thread;
+registry and document parsing and `draw_data` are plain values any one thread may use; the importers and loaders hold no
+state and run on the asset workers.
 
 ## Dependencies
 
-`conjure::core`, `conjure::assets`, `conjure::platform`, `conjure::text`; yyjson privately (the registry reader);
+`conjure::core`, `conjure::assets`, `conjure::platform`, `conjure::text`; yyjson privately (the document readers);
 forbidden: `conjure_ecs`, `conjure_scene`, `conjure_scripting`, `conjure_physics`, `conjure_renderer`, `conjure_audio`.
 
 ## Testing
 
-`tests/ui/` (`conjure_ui_tests`), one file per public header; the configure probes
+`tests/ui/` (`conjure_ui_tests`), one file per public header, the model's tests in `tests/ui/model/` and the fixtures
+in `tests/ui/data/` (the forbidden-forms corpus in `data/forbidden/`); the configure probes
 `build.forbid_dependency_fails_configure` and `build.forbid_dependency_passes` prove the dependency rule.
 
 ```
