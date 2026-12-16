@@ -181,7 +181,9 @@ TEST_SUITE("ui/paint") {
 
         // Each glyph sits on the line: its top above the label's bottom, its left at or after the label's left.
         const math::rect box = tree.elements()[1].rect;
-        const draw_command text = rig.commands_of(draw_material::COVERAGE_TEXT)[0];
+        const std::vector<draw_command> textCommands = rig.commands_of(draw_material::COVERAGE_TEXT);
+        REQUIRE_FALSE(textCommands.empty());
+        const draw_command text = textCommands[0];
         for (u32 index = text.firstIndex; index < text.firstIndex + text.indexCount; index += 6) {
             const math::rect glyph = rig.quad_rect(index);
             CHECK(glyph.min.x >= box.min.x);
