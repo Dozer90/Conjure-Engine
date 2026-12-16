@@ -125,7 +125,6 @@ if(TARGET conjure::editor_ui)
         editor.default_layout_frame
         editor.hierarchy_frame_10k
         editor.hierarchy_frame_100k
-        editor.hierarchy_rebuild_100k
         editor.console_frame
         editor.console_scroll_ligatures
     )

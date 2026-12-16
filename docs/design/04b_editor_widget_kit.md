@@ -2426,8 +2426,8 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the vertex budget's "today" is the kit's own default layout when the gate was set (14,930 vertices, Development):
     the stock UI it meant no longer exists, so `bench_editor` fails above 1.3 times that;
   - the hierarchy's "under 0.15 ms at any entity count" is its steady frame; a frame that rebuilds the tree walks every
-    entity and is reported by its own row (`editor.hierarchy_rebuild_100k`), not gated. A row's checks of what a frame
-    drew hold for every measured frame, not the warm-up's (`bench_context::is_timing`);
+    entity and is reported as a phase (`REBUILD` of `editor.hierarchy_frame_100k`), not gated. A row's checks of what
+    a frame drew hold for every measured frame, not the warm-up's (`bench_context::is_timing`);
   - the catalogue describes a container without a props struct by its constructor's arguments, and a record prop
     (`row_marks`, an anchor, a slot) as one RECORD value, not member by member;
   - an argument without a C++ default is REQUIRED (its default ""); the key, the optional placement rectangle and the

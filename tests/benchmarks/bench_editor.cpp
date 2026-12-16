@@ -13,10 +13,10 @@
 // - editor.hierarchy_frame_10k / _100k: the Hierarchy alone in its 262 x 538 column over 10,000 or 100,000 root
 //   entities (the most rows a tree can have), the middle one selected and scrolled to; one steady frame of its update
 //   and draw. The row fails when a measured frame drew no row or more rows than its view holds: the clipper keeps the
-//   cost flat. 3.16.10's "under 0.15 ms at any entity count" is this steady frame (3.16.12).
-// - editor.hierarchy_rebuild_100k: the same tree over 100,000 roots with one structural change a frame (the first two
-//   roots trade places), so every measured frame rebuilds the tree's rows, a walk of every entity: reported, not
-//   gated. The row fails when a measured frame did not rebuild or drew no row.
+//   cost flat. 3.16.10's "under 0.15 ms at any entity count" is this steady frame (3.16.12). The 100,000 row also
+//   reports a REBUILD phase, never gated: frames with one structural change each (the first two roots trade places),
+//   so every one rebuilds the tree's rows, a walk of every entity. The row fails when a frame of the phase did not
+//   rebuild once or drew no row.
 // - editor.console_frame: the Console alone in the bottom right dock (653 x 236) over 10,000 lines of code text with
 //   ligatures, steady: the shaped runs of the lines it shows are cached, so a measured frame shapes none.
 // - editor.console_scroll_ligatures: the same console scrolled by one view per frame, so every line it shows is new
@@ -702,10 +702,66 @@ namespace {
     // Scenarios
 
     /// <summary>
-    /// The Hierarchy alone over 'entityCount' roots, the middle one selected and scrolled to. With 'rebuild', every
-    /// frame first makes one structural change (the first two roots trade places), so it rebuilds the tree's rows.
+    /// The REBUILD phase of the Hierarchy's row: frames that each first make one structural change (the first two
+    /// roots trade places), so every one rebuilds the tree's rows, a walk of every entity. It runs after the row's
+    /// measured loop, with as many untimed and timed frames as the row; a sample is the change and the frame. The
+    /// phase is reported, never gated (3.16.12): a phase has no threshold, where a row of its own would have needed
+    /// one. It fails the row when a change was refused or a timed frame did not rebuild once or drew no row.
     /// </summary>
-    void hierarchy_scenario(bench_context &context, u32 entityCount, bool rebuild) {
+    void rebuild_phase(
+      bench_context &context,
+      scene::scene &scene,
+      editor::ui::hierarchy_panel &panel,
+      panel_frames &frames
+    ) {
+        const u32 warmup = context.options().warmupIterations;
+        const u32 measured = context.options().measuredIterations;
+        std::vector<f64> samples = {};
+        samples.reserve(measured);
+        count_range rows = {};
+        count_range rebuilds = {};
+        for (u32 index = 0; index < warmup + measured; ++index) {
+            const u64 start = core::ticks_now();
+            const ecs::entity first = scene.roots().front().entity;
+            const bool moved = scene.set_sibling_index(first, 1).has_value();
+            const u32 before = panel.cache().rebuild_count();
+            frames.frame();
+            const u64 end = core::ticks_now();
+            if (!moved) {
+                context.fail("the first root could not move");
+                return;
+            }
+            if (index < warmup) {
+                continue;
+            }
+            samples.push_back(core::ticks_to_seconds(end - start) * 1000.0);
+            rows.add(panel.rows_drawn());
+            rebuilds.add(panel.cache().rebuild_count() - before);
+        }
+        context.add_phase("REBUILD", samples);
+        if (!rows.within(1, HIERARCHY_ROW_LIMIT)) {
+            context.fail(std::format(
+              "the REBUILD frames drew {} to {} tree rows (each must draw 1 to {}, what the column holds)",
+              rows.fewest,
+              rows.most,
+              HIERARCHY_ROW_LIMIT
+            ));
+            return;
+        }
+        if (!rebuilds.within(1, 1)) {
+            context.fail(std::format(
+              "the REBUILD frames rebuilt the tree {} to {} times (each should rebuild it once)",
+              rebuilds.fewest,
+              rebuilds.most
+            ));
+        }
+    }
+
+    /// <summary>
+    /// The Hierarchy alone over 'entityCount' roots, the middle one selected and scrolled to: the row is its steady
+    /// frame. With 'withRebuildPhase', the REBUILD phase follows the measured loop (rebuild_phase).
+    /// </summary>
+    void hierarchy_scenario(bench_context &context, u32 entityCount, bool withRebuildPhase) {
         editor_fixture fixture = {};
         if (!spawn_roots(fixture, entityCount)) {
             context.fail(fixture.problem());
@@ -730,18 +786,10 @@ namespace {
             return;
         }
 
-        scene::scene &scene = fixture.context().scene();
         count_range rows = {};
         count_range rebuilds = {};
-        std::string problem = {};
         context.set_items(entityCount);
         context.measure([&]() {
-            if (rebuild) {
-                const ecs::entity first = scene.roots().front().entity;
-                if (!scene.set_sibling_index(first, 1).has_value() && problem.empty()) {
-                    problem = "the first root could not move";
-                }
-            }
             const u32 before = panel.cache().rebuild_count();
             frames.frame();
             if (context.is_timing()) {
@@ -749,10 +797,6 @@ namespace {
                 rebuilds.add(panel.cache().rebuild_count() - before);
             }
         });
-        if (!problem.empty()) {
-            context.fail(problem);
-            return;
-        }
         if (!rows.within(1, HIERARCHY_ROW_LIMIT)) {
             context.fail(std::format(
               "the measured frames drew {} to {} tree rows (each must draw 1 to {}, what the column holds)",
@@ -762,15 +806,17 @@ namespace {
             ));
             return;
         }
-        // A steady frame rebuilds nothing; a frame after a structural change rebuilds once.
-        const u64 expected = rebuild ? 1 : 0;
-        if (!rebuilds.within(expected, expected)) {
+        // A steady frame rebuilds nothing.
+        if (!rebuilds.within(0, 0)) {
             context.fail(std::format(
-              "the measured frames rebuilt the tree {} to {} times (each should rebuild it {} times)",
+              "the measured frames rebuilt the tree {} to {} times (a steady frame should not rebuild it)",
               rebuilds.fewest,
-              rebuilds.most,
-              expected
+              rebuilds.most
             ));
+            return;
+        }
+        if (withRebuildPhase) {
+            rebuild_phase(context, fixture.context().scene(), panel, frames);
         }
     }
 
@@ -885,10 +931,6 @@ CONJURE_BENCHMARK(editor.hierarchy_frame_10k) {
 }
 
 CONJURE_BENCHMARK(editor.hierarchy_frame_100k) {
-    hierarchy_scenario(context, 100000, false);
-}
-
-CONJURE_BENCHMARK(editor.hierarchy_rebuild_100k) {
     hierarchy_scenario(context, 100000, true);
 }
 

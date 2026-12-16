@@ -287,9 +287,10 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   entities (`entity.create_many`, the most rows a tree can have), the middle one selected and revealed; one frame of
   its update and draw. The row fails unless the tree scrolled to the selected row and every measured frame drew
   between 1 and 64 rows and rebuilt nothing (the clipper is what keeps the cost flat at any entity count: 3.16.10's
-  budget is this steady frame). `editor.hierarchy_rebuild_100k`: the same tree with one structural change a frame
-  (the first two roots trade places), so every measured frame rebuilds the rows, a walk of every entity; reported
-  without a threshold, it fails unless every measured frame rebuilt once and drew a row.
+  budget is this steady frame). The 100,000 row also reports a `REBUILD` phase, never gated as no phase is: the same
+  tree with one structural change a frame (the first two roots trade places), so every frame of the phase rebuilds the
+  rows, a walk of every entity. The phase is timed after the row's measured loop, with as many warm-up and measured
+  frames; the row fails unless every timed frame of the phase rebuilt once and drew a row.
 - `editor.console_frame`: the Console alone in the bottom right dock (653 x 236) over 10,000 lines of code text with
   Fira Code's ligature sequences (`==`, `!=`, `->`, `<=`, `>=`, `&&`, `||`, `<=>`, `===`), steady (the shaped runs
   of the lines it shows are cached); `editor.console_scroll_ligatures`: the same console scrolled by one view per
