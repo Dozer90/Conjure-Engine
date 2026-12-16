@@ -15,8 +15,8 @@
 // game maker edits and the font importer reads. This header holds its model, the strict parser and the canonical
 // writer; the importer, the cooked family and the glyph sources live elsewhere in conjure_text.
 //
-// The schema is strict: an unknown member fails, a member a later wave of the UI module adds is refused naming the
-// member and its wave (the UI importer's rule for its documents), and `render.mode` RASTER or SDF fails with
+// The schema is strict: an unknown member fails, a member a later version of Conjure adds is refused naming the
+// member (the UI importer's rule for its documents), and `render.mode` RASTER or SDF fails with
 // FONT_MODE_NOT_SUPPORTED, never a silent fallback to DYNAMIC. Every failure is a font_diagnostic carrying the file,
 // the member's JSON pointer and the line of its key, so a game maker finds the member in the file.
 //
@@ -42,7 +42,7 @@ namespace conjure::text {
         FONT_MEMBER_MISSING,        // a required member is absent ("version", "faces", "faces.regular")
         FONT_VALUE_INVALID,         // a member of the wrong JSON type, or a value outside its range or names
         FONT_PATH_INVALID,          // a file path that is empty, absolute, holds '..', '\' or a control character
-        FONT_NOT_YET_SUPPORTED,     // a member a later wave adds; the message names the member and the wave
+        FONT_NOT_YET_SUPPORTED,     // a member a later version adds; the message names the member
         FONT_MODE_NOT_SUPPORTED,    // "render.mode" names a mode this build cannot render
         FONT_FACE_MISSING,          // the importer cannot read a face file the document names
         FONT_FACE_INVALID,          // a face file is not a font a rasteriser can read (the font check refuses it)
@@ -100,7 +100,7 @@ namespace conjure::text {
 
     /// <summary>
     /// How a family's glyph images are made (doc 19 12.1.3). This build renders DYNAMIC only; RASTER and SDF are
-    /// refused with FONT_MODE_NOT_SUPPORTED until their wave.
+    /// refused with FONT_MODE_NOT_SUPPORTED until a later version of Conjure adds them.
     /// </summary>
     enum class font_render_mode : u8 {
         DYNAMIC = 0,
@@ -202,7 +202,7 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// `render.dynamic`. It holds no setting in this build (its `prewarm` arrives with a later wave); an empty block
+    /// `render.dynamic`. It holds no setting in this build (its `prewarm` arrives in a later version); an empty block
     /// is kept as written.
     /// </summary>
     struct font_dynamic_settings {
@@ -220,7 +220,7 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// `render.raster`: read when the mode is RASTER (a later wave); validated and kept otherwise.
+    /// `render.raster`: read when the mode is RASTER (a later version); validated and kept otherwise.
     /// </summary>
     struct font_raster_settings {
         std::optional<font_raster_sizes> sizes = {};
@@ -231,7 +231,7 @@ namespace conjure::text {
     };
 
     /// <summary>
-    /// `render.sdf`: read when the mode is SDF (a later wave); validated and kept otherwise.
+    /// `render.sdf`: read when the mode is SDF (a later version); validated and kept otherwise.
     /// </summary>
     struct font_sdf_settings {
         std::optional<u32> bakeEmPx = {};               // 1 to MAX_SDF_BAKE_EM_PX

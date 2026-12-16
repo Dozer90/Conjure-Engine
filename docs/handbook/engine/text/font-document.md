@@ -21,14 +21,14 @@ kind: header
 | [`font_atlas`](font-document/font-atlas.md) | <code>atlas</code>: page layout of the baked modes (<code>SDF</code>, <code>RASTER</code>); validated and kept for a <code>DYNAMIC</code> family, which draws from the run-time pool instead. |
 | [`font_diagnostic`](font-document/font-diagnostic.md) | One failure of a document: the code, the file as the caller named it, the JSON pointer of the member (&quot;&quot; for the document itself, &quot;/render/mode&quot; for a member) and the 1-based line of its key (of the parent&#x27;s key for a missing member, of the failure for text that is not JSON), with one sentence saying what is wrong. |
 | [`font_document`](font-document/font-document.md) | A font document as parsed: the members it holds, in its current format version. |
-| [`font_dynamic_settings`](font-document/font-dynamic-settings.md) | <code>render.dynamic</code>. It holds no setting in this build (its <code>prewarm</code> arrives with a); an empty block is kept as written. |
+| [`font_dynamic_settings`](font-document/font-dynamic-settings.md) | <code>render.dynamic</code>. It holds no setting in this build (its <code>prewarm</code> arrives in a later version); an empty block is kept as written. |
 | [`font_faces`](font-document/font-faces.md) | <code>faces</code>: the font files of the family, paths relative to the document. This build reads <code>regular</code> only. |
 | [`font_glyphs`](font-document/font-glyphs.md) | <code>glyphs</code>: the characters the family is expected to draw. This build reads <code>sets</code> only. |
 | [`font_licence`](font-document/font-licence.md) | <code>licence</code>: what the export lists for the family and whether it may ship it (doc .10). |
-| [`font_raster_settings`](font-document/font-raster-settings.md) | <code>render.raster</code>: read when the mode is <code>RASTER</code> (a); validated and kept otherwise. |
+| [`font_raster_settings`](font-document/font-raster-settings.md) | <code>render.raster</code>: read when the mode is <code>RASTER</code> (a later version); validated and kept otherwise. |
 | [`font_raster_sizes`](font-document/font-raster-sizes.md) | <code>render.raster.sizes</code>: &quot;<code>AUTO</code>&quot; (the sizes the project uses) or a list of positive pixel sizes at scale 1. |
 | [`font_render_settings`](font-document/font-render-settings.md) | <code>render</code>: the mode and its settings. |
-| [`font_sdf_settings`](font-document/font-sdf-settings.md) | <code>render.sdf</code>: read when the mode is <code>SDF</code> (a); validated and kept otherwise. |
+| [`font_sdf_settings`](font-document/font-sdf-settings.md) | <code>render.sdf</code>: read when the mode is <code>SDF</code> (a later version); validated and kept otherwise. |
 
 ## Enumerations
 
@@ -45,7 +45,7 @@ enum class font_error : u16 {
     FONT_MEMBER_MISSING,        // a required member is absent ("version", "faces", "faces.regular")
     FONT_VALUE_INVALID,         // a member of the wrong JSON type, or a value outside its range or names
     FONT_PATH_INVALID,          // a file path that is empty, absolute, holds '..', '\' or a control character
-    FONT_NOT_YET_SUPPORTED,     // a member a adds; the message names the member and the wave
+    FONT_NOT_YET_SUPPORTED,     // a member a later version adds; the message names the member
     FONT_MODE_NOT_SUPPORTED,    // "render.mode" names a mode this build cannot render
     FONT_FACE_MISSING,          // the importer cannot read a face file the document names
     FONT_FACE_INVALID,          // a face file is not a font a rasteriser can read (the font check refuses it)
@@ -119,7 +119,7 @@ enum class font_render_mode : u8 {
 };
 ```
 
-How a family&#x27;s glyph images are made (doc .3). This build renders <code>DYNAMIC</code> only; <code>RASTER</code> and <code>SDF</code> are refused with <code>FONT_MODE_NOT_SUPPORTED</code> until their wave.
+How a family&#x27;s glyph images are made (doc .3). This build renders <code>DYNAMIC</code> only; <code>RASTER</code> and <code>SDF</code> are refused with <code>FONT_MODE_NOT_SUPPORTED</code> until a later version of Conjure adds them.
 
 ## Constants
 
