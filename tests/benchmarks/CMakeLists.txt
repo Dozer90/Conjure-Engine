@@ -160,9 +160,7 @@ conjure_add_executable(conjure_benchmarks
     DEPS
         ${CONJURE_BENCHMARK_DEPS}
 )
-set(CONJURE_BENCHMARK_TRACKED_NEW "${CONJURE_TEST_SUPPORT_DIR}/src/tracked_global_new.cpp")
-target_sources(conjure_benchmarks PRIVATE "${CONJURE_BENCHMARK_TRACKED_NEW}")
-source_group("support" FILES "${CONJURE_BENCHMARK_TRACKED_NEW}")
+conjure_link_tracked_new(conjure_benchmarks)
 
 # Private engine headers (the renderer component names live in engine/src/engine/subsystems).
 target_include_directories(conjure_benchmarks PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")

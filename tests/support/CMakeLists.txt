@@ -4,7 +4,7 @@
 # Public headers live under include/conjure/testing/ and are header-checked (conjure_header_check: each
 # one compiles alone, like an engine module's). test_main.cpp and tracked_global_new.cpp are
 # deliberately not part of the library: conjure_add_test_module() compiles them into every test
-# executable (cmake/ConjureTesting.cmake, CONJURE_TEST_MAIN_SOURCES).
+# executable (cmake/ConjureTesting.cmake: CONJURE_TEST_MAIN_SOURCE and conjure_link_tracked_new).
 #
 # conjure_test_support_shared is the same library compiled against the umbrella conjure::shared
 # instead of the static core libraries, for the LINK_ENGINE_SHARED test modules (07_modules.md D1):

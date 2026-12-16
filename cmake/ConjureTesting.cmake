@@ -44,6 +44,12 @@
 #     support library's precondition child) and by conjure_add_test_module itself.
 #     LINK_ENGINE_SHARED has the meaning described above.
 #
+#   conjure_link_tracked_new(<target>)
+#
+#     Compiles the global operator new/delete replacement (tracked_global_new.cpp) into one program,
+#     with the link option ThreadSanitizer needs beside it (below). conjure_add_test_executable calls
+#     it for every program it builds without LINK_ENGINE_SHARED; tests/benchmarks for conjure_benchmarks.
+#
 #   conjure_header_check(<target> [INCLUDE_ROOT <dir>])
 #
 #     Compiles every header listed in the target's CONJURE_PUBLIC_HEADERS property (set by
@@ -67,14 +73,14 @@
 
 include_guard(GLOBAL)
 
+include(CheckLinkerFlag)
+include(CMakePushCheckState)
+
 option(CONJURE_TEST_GOLDEN_IMAGES "Register the golden-image tests with CTest (software rasteriser)" OFF)
 
 set(CONJURE_TEST_SUPPORT_DIR "${PROJECT_SOURCE_DIR}/tests/support")
 set(CONJURE_TEST_MAIN_SOURCE "${CONJURE_TEST_SUPPORT_DIR}/src/test_main.cpp")
-set(CONJURE_TEST_MAIN_SOURCES
-    "${CONJURE_TEST_MAIN_SOURCE}"
-    "${CONJURE_TEST_SUPPORT_DIR}/src/tracked_global_new.cpp"
-)
+set(CONJURE_TRACKED_NEW_SOURCE "${CONJURE_TEST_SUPPORT_DIR}/src/tracked_global_new.cpp")
 set(CONJURE_TEST_DEFAULT_TIMEOUT 120)
 
 # doctest's TEST_CASE / TEST_SUITE / REGISTER_LISTENER macros expand __COUNTER__ inside every test
@@ -111,6 +117,36 @@ function(conjure_apply_test_precompiled_header target)
 endfunction()
 
 
+# The global operator new/delete replacement (08_testing.md D3) for one program: memory_guard and allocation_scope
+# count through it. Under ThreadSanitizer the Clang driver also links the TSan C++ runtime (libclang_rt.tsan_cxx),
+# whose new/delete object defines the same twenty operators, and the link failed on a multiple definition of each
+# (#293). -fno-sanitize-link-c++-runtime leaves that runtime out. TSan still sees every block the replacement hands
+# out: on Linux, where linux-clang-tsan runs, it allocates with posix_memalign and releases with free(), and the main
+# TSan runtime intercepts both. Were UBSan ever combined with TSan, the option would also leave out UBSan's C++
+# runtime; the linux-clang-tsan preset has UBSan off. The replacement itself is never left out under TSan: the
+# counting gates would then count nothing.
+function(conjure_link_tracked_new target)
+    target_sources(${target} PRIVATE "${CONJURE_TRACKED_NEW_SOURCE}")
+    source_group("support" FILES "${CONJURE_TRACKED_NEW_SOURCE}")
+    if(NOT CONJURE_ENABLE_TSAN OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        return()
+    endif()
+    # Checked with TSan on, as the programs link: without a sanitizer the driver reports the option unused.
+    cmake_push_check_state(RESET)
+    set(CMAKE_REQUIRED_LINK_OPTIONS -fsanitize=thread)
+    check_linker_flag(CXX -fno-sanitize-link-c++-runtime CONJURE_LINKER_HAS_NO_SANITIZE_LINK_CXX_RUNTIME)
+    cmake_pop_check_state()
+    if(NOT CONJURE_LINKER_HAS_NO_SANITIZE_LINK_CXX_RUNTIME)
+        message(WARNING
+            "conjure_link_tracked_new(${target}): the linker refuses -fno-sanitize-link-c++-runtime, so the TSan "
+            "C++ runtime's operators new and delete will clash with tracked_global_new.cpp's at link time"
+        )
+        return()
+    endif()
+    target_link_options(${target} PRIVATE -fno-sanitize-link-c++-runtime)
+endfunction()
+
+
 function(conjure_add_test_executable name)
     set(options LINK_ENGINE_SHARED)
     set(oneValueArgs FOLDER)
@@ -127,7 +163,7 @@ function(conjure_add_test_executable name)
         set(ARG_FOLDER "Tests")
     endif()
 
-    set(mainSources ${CONJURE_TEST_MAIN_SOURCES})
+    set(mainSources "${CONJURE_TEST_MAIN_SOURCE}")
     set(supportLibrary conjure::test_support)
     if(ARG_LINK_ENGINE_SHARED)
         if(NOT TARGET conjure::shared OR NOT TARGET conjure::test_support_shared)
@@ -136,11 +172,13 @@ function(conjure_add_test_executable name)
                 "conjure::test_support_shared; call conjure_finalise_engine() before adding tests/"
             )
         endif()
-        set(mainSources "${CONJURE_TEST_MAIN_SOURCE}")
         set(supportLibrary conjure::test_support_shared)
     endif()
 
     add_executable(${name} ${ARG_SOURCES} ${mainSources})
+    if(NOT ARG_LINK_ENGINE_SHARED)
+        conjure_link_tracked_new(${name})
+    endif()
     if(CONJURE_PRECOMPILED_HEADERS)
         conjure_apply_test_precompiled_header(${name})
     endif()
