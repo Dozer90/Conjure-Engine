@@ -51,6 +51,11 @@ class CONJURE_API imgui_layer final : public layer
 <tr><td>private</td><td><code class="signature">mClipboard</code></td><td><code class="signature">std::string</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mContext</code></td><td><code class="signature"><a href="../imgui-layer.html">ImGuiContext</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mFrameOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mHasPointer</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mHeld</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../platform/event.html#symbol-event">platform::<wbr>event</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Pointer<wbr>Moved</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPointerX</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mPointerY</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStats</code></td><td><code class="signature"><a href="imgui-layer-stats.html">imgui_layer_stats</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWindow</code></td><td><code class="signature"><a href="../../platform/window/window.html">platform::window</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>
@@ -98,7 +103,7 @@ class CONJURE_API imgui_layer final : public layer
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context,
     <span class="k">const</span> <a href="../../platform/event.html#symbol-event">platform::event</a> &amp;event) <span class="k">override</span>;</code></pre></div>
 
-<p>Forwards keys, text, mouse, scroll and focus to the ImGui IO. Mouse events are consumed while ImGui wants the mouse, key and text events while it wants the keyboard; key and mouse-button releases and window events are never consumed, so nothing pressed before ImGui took capture stays down in the engine&#x27;s input state.</p>
+<p>Forwards keys, text, mouse, scroll and focus to the ImGui IO. Mouse events are consumed while ImGui wants the mouse, key and text events while it wants the keyboard; key and mouse-button releases and window events are never consumed, so nothing pressed before ImGui took capture stays down in the engine&#x27;s input state. A button press that arrives with a pointer jump ImGui has not applied yet (a pen, a touch screen or a remote desktop moves and presses in one message pump) is held back from ImGui, with every event behind it in order, until a frame opens with that jump applied: ImGui hovers the item under the pointer for one frame before the press, as items that allow overlap need. The engine&#x27;s own input still gets every event at once.</p>
 
 #### `on_frame_begin` {#function-on-frame-begin}
 

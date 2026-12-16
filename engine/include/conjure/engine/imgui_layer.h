@@ -20,6 +20,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 struct ImGuiContext;
 
@@ -43,7 +44,12 @@ namespace conjure::engine {
             platform::window *mWindow = nullptr;        // clipboard and display size source (never owned)
             imgui_layer_stats mStats = {};
             std::string mClipboard = {};
+            std::vector<platform::event> mHeld = {};   // a held press and the ImGui events behind it, in order
+            f32 mPointerX = 0.0f;   // the last pointer position bound for ImGui (queued or held)
+            f32 mPointerY = 0.0f;
+            bool mHasPointer = false;
             bool mFrameOpen = false;
+            bool mPointerMoved = false;   // a pointer move ImGui has not yet applied, queued or held
 
         public:
             imgui_layer();
@@ -76,7 +82,11 @@ namespace conjure::engine {
             /// Forwards keys, text, mouse, scroll and focus to the ImGui IO. Mouse events are consumed
             /// while ImGui wants the mouse, key and text events while it wants the keyboard; key and
             /// mouse-button releases and window events are never consumed, so nothing pressed before ImGui
-            /// took capture stays down in the engine's input state.
+            /// took capture stays down in the engine's input state. A button press that arrives with a pointer
+            /// jump ImGui has not applied yet (a pen, a touch screen or a remote desktop moves and presses in one
+            /// message pump) is held back from ImGui, with every event behind it in order, until a frame opens
+            /// with that jump applied: ImGui hovers the item under the pointer for one frame before the press,
+            /// as items that allow overlap need. The engine's own input still gets every event at once.
             /// </summary>
             [[nodiscard]] bool on_event(engine_context &context, const platform::event &event) override;
 

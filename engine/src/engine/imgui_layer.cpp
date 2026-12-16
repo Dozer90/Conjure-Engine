@@ -14,6 +14,7 @@
 #endif
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -144,6 +145,56 @@ namespace {
         return index < ImGuiMouseButton_COUNT ? index : -1;
     }
 
+    // Hands one platform event to ImGui's input queue; the caller has already decided it is not held.
+    void feed_imgui(ImGuiIO &io, const platform::event &event) {
+        if (const platform::key_event *key = platform::event_as<platform::key_event>(event); key != nullptr) {
+            io.AddKeyEvent(ImGuiMod_Ctrl, has_flag(key->modifiers, platform::key_modifier_flags::CONTROL));
+            io.AddKeyEvent(ImGuiMod_Shift, has_flag(key->modifiers, platform::key_modifier_flags::SHIFT));
+            io.AddKeyEvent(ImGuiMod_Alt, has_flag(key->modifiers, platform::key_modifier_flags::ALT));
+            io.AddKeyEvent(ImGuiMod_Super, has_flag(key->modifiers, platform::key_modifier_flags::SUPER));
+            const ImGuiKey mapped = to_imgui_key(key->keyCode);
+            if (mapped != ImGuiKey_None) {
+                io.AddKeyEvent(mapped, key->action != platform::button_action::RELEASE);
+            }
+        } else if (const platform::text_event *text = platform::event_as<platform::text_event>(event);
+                   text != nullptr) {
+            io.AddInputCharacter(text->codepoint);
+        } else if (const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
+                   move != nullptr) {
+            io.AddMousePosEvent(move->position.x, move->position.y);
+        } else if (const platform::mouse_button_event *button = platform::event_as<platform::mouse_button_event>(event);
+                   button != nullptr) {
+            const int index = to_imgui_mouse_button(button->button);
+            if (index >= 0) {
+                io.AddMouseButtonEvent(index, button->action != platform::button_action::RELEASE);
+            }
+        } else if (const platform::mouse_scroll_event *scroll = platform::event_as<platform::mouse_scroll_event>(event);
+                   scroll != nullptr) {
+            io.AddMouseWheelEvent(scroll->offset.x, scroll->offset.y);
+        } else if (const platform::cursor_enter_event *enter = platform::event_as<platform::cursor_enter_event>(event);
+                   enter != nullptr) {
+            if (!enter->entered) {
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            }
+        } else if (const platform::focus_event *focus = platform::event_as<platform::focus_event>(event);
+                   focus != nullptr) {
+            io.AddFocusEvent(focus->focused);
+        }
+    }
+
+    // Whether the current context's input queue still holds a pointer move. ImGui applies queued events in order
+    // and, behind a button, wheel, key or text change of the same frame, keeps a move for the next frame (its
+    // trickle), so a move can outlast the NewFrame after it was queued.
+    [[nodiscard]] bool imgui_move_queued() {
+        const ImGuiContext *context = ImGui::GetCurrentContext();
+        for (const ImGuiInputEvent &queued : context->InputEventsQueue) {
+            if (queued.Type == ImGuiInputEventType_MousePos) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // ImGui 1.91: the clipboard hooks receive the context; the layer travels in Platform_ClipboardUserData.
     [[nodiscard]] const char *clipboard_get(ImGuiContext *context) {
         CONJURE_UNUSED(context);
@@ -220,6 +271,9 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
 #endif
 
     mStats = {};
+    mHeld.clear();
+    mHasPointer = false;
+    mPointerMoved = false;
     mFrameOpen = false;
     return core::result<void>::success();
 }
@@ -265,6 +319,17 @@ void imgui_layer::on_frame_begin(engine_context &context) {
     ImGui::NewFrame();
     mFrameOpen = true;
     ++mStats.framesBegun;
+
+    // The held events wait until ImGui has applied every pointer move queued before them; the frame after that
+    // hovers the item under the pointer before the held press lands. Their order is kept, and ImGui's trickle puts
+    // a release that follows a held press in a frame of its own.
+    if (!imgui_move_queued()) {
+        for (const platform::event &held : mHeld) {
+            feed_imgui(io, held);
+        }
+        mHeld.clear();
+    }
+    mPointerMoved = imgui_move_queued();
 }
 
 void imgui_layer::on_imgui_end(engine_context &context) {
@@ -293,53 +358,50 @@ bool imgui_layer::on_event(engine_context &context, const platform::event &event
     ImGuiIO &io = ImGui::GetIO();
     bool consumed = false;
     bool forwarded = true;
+    bool holds = false;
 
     if (const platform::key_event *key = platform::event_as<platform::key_event>(event); key != nullptr) {
-        const bool down = key->action != platform::button_action::RELEASE;
-        io.AddKeyEvent(ImGuiMod_Ctrl, has_flag(key->modifiers, platform::key_modifier_flags::CONTROL));
-        io.AddKeyEvent(ImGuiMod_Shift, has_flag(key->modifiers, platform::key_modifier_flags::SHIFT));
-        io.AddKeyEvent(ImGuiMod_Alt, has_flag(key->modifiers, platform::key_modifier_flags::ALT));
-        io.AddKeyEvent(ImGuiMod_Super, has_flag(key->modifiers, platform::key_modifier_flags::SUPER));
-        const ImGuiKey mapped = to_imgui_key(key->keyCode);
-        if (mapped != ImGuiKey_None) {
-            io.AddKeyEvent(mapped, down);
-        }
         // A release always reaches the input state so a key pressed before ImGui took capture cannot stay
         // down; input ignores a release of a key that is already up.
-        consumed = down && io.WantCaptureKeyboard;
-    } else if (const platform::text_event *text = platform::event_as<platform::text_event>(event); text != nullptr) {
-        io.AddInputCharacter(text->codepoint);
+        consumed = key->action != platform::button_action::RELEASE && io.WantCaptureKeyboard;
+    } else if (platform::event_as<platform::text_event>(event) != nullptr) {
         consumed = io.WantCaptureKeyboard;
     } else if (const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
                move != nullptr) {
-        io.AddMousePosEvent(move->position.x, move->position.y);
+        mPointerMoved = mPointerMoved || !mHasPointer || move->position.x != mPointerX || move->position.y != mPointerY;
+        mHasPointer = true;
+        mPointerX = move->position.x;
+        mPointerY = move->position.y;
         consumed = io.WantCaptureMouse;
     } else if (const platform::mouse_button_event *button = platform::event_as<platform::mouse_button_event>(event);
                button != nullptr) {
         const bool pressed = button->action != platform::button_action::RELEASE;
-        const int index = to_imgui_mouse_button(button->button);
-        if (index >= 0) {
-            io.AddMouseButtonEvent(index, pressed);
-        }
+        // A press behind a jump ImGui has not applied yet waits for the frame that applies it.
+        holds = pressed && mPointerMoved && to_imgui_mouse_button(button->button) >= 0;
         // As for keys: a release is never consumed, so a button cannot stay down in the input state.
         consumed = pressed && io.WantCaptureMouse;
-    } else if (const platform::mouse_scroll_event *scroll = platform::event_as<platform::mouse_scroll_event>(event);
-               scroll != nullptr) {
-        io.AddMouseWheelEvent(scroll->offset.x, scroll->offset.y);
+    } else if (platform::event_as<platform::mouse_scroll_event>(event) != nullptr) {
         consumed = io.WantCaptureMouse;
     } else if (const platform::cursor_enter_event *enter = platform::event_as<platform::cursor_enter_event>(event);
                enter != nullptr) {
         if (!enter->entered) {
-            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            mHasPointer = false;
+            mPointerMoved = false;
         }
-    } else if (const platform::focus_event *focus = platform::event_as<platform::focus_event>(event);
-               focus != nullptr) {
-        io.AddFocusEvent(focus->focused);
+    } else if (platform::event_as<platform::focus_event>(event) != nullptr) {
+        // Focus is forwarded and never consumed.
     } else {
         forwarded = false;
     }
 
     if (forwarded) {
+        // Whatever follows a held press waits behind it, keys and focus too, so ImGui sees every event in the order
+        // it came.
+        if (holds || !mHeld.empty()) {
+            mHeld.push_back(event);
+        } else {
+            feed_imgui(io, event);
+        }
         ++mStats.eventsForwarded;
     }
     if (consumed) {

@@ -26,6 +26,7 @@
 
 #include <memory>
 #include <string_view>
+#include <vector>
 
 // imgui_layer.h (docs/design/06_engine_loop.md 2.8, R9): the single ImGui context, opened at frame begin,
 // closed at imgui_end, fed from the platform events. Editor builds only.
@@ -158,6 +159,267 @@ TEST_SUITE("engine/imgui_layer") {
         layer.on_imgui_end(app.context());
         layer.on_detach(app.context());
         app.shutdown();
+    }
+
+    namespace {
+
+        // What ImGui had applied when one frame opened.
+        struct frame_input {
+                bool onTarget = false;       // the pointer was over the probe's button
+                bool down = false;           // the left button was down
+                bool wheeled = false;        // a wheel step was applied
+                bool pointerValid = false;   // the pointer was inside the window
+        };
+
+        // One ImGui frame of a window holding a single button that allows overlap, as the editor's tabs, rows and
+        // pictures do: such an item takes a press only when the pointer hovered it in the frame before.
+        struct overlap_probe {
+                application app;
+                imgui_layer layer = {};
+                int clicks = 0;
+                bool ctrlAtClick = false;
+                std::vector<frame_input> seen = {};
+
+                overlap_probe() :
+                    app(engine_test::make_desc(engine_test::inline_config())) {
+                    CONJURE_REQUIRE_OK(app.initialise());
+                    CONJURE_REQUIRE_OK(layer.on_attach(app.context()));
+                }
+
+                ~overlap_probe() {
+                    layer.on_detach(app.context());
+                    app.shutdown();
+                }
+
+                void frame() {
+                    layer.on_frame_begin(app.context());
+                    const ImGuiIO &io = ImGui::GetIO();
+                    frame_input input = {};
+                    input.onTarget = io.MousePos.x >= 20.0f && io.MousePos.x < 120.0f && io.MousePos.y >= 20.0f &&
+                      io.MousePos.y < 60.0f;
+                    input.down = io.MouseDown[0];
+                    input.wheeled = io.MouseWheel > 0.0f;
+                    input.pointerValid = ImGui::IsMousePosValid();
+                    seen.push_back(input);
+
+                    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+                    ImGui::SetNextWindowSize(ImVec2(300.0f, 200.0f));
+                    ImGui::Begin("probe", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+                    ImGui::SetCursorPos(ImVec2(20.0f, 20.0f));
+                    ImGui::SetNextItemAllowOverlap();
+                    if (ImGui::Button("target", ImVec2(100.0f, 40.0f))) {
+                        ++clicks;
+                        ctrlAtClick = io.KeyCtrl;
+                    }
+                    ImGui::End();
+                    layer.on_imgui_end(app.context());
+                }
+
+                void frames(usize count) {
+                    for (usize index = 0; index < count; ++index) {
+                        frame();
+                    }
+                }
+
+                // The first frame from `from` on whose input matches, or seen.size() when none does.
+                template<typename predicate>
+                [[nodiscard]] usize first_frame(usize from, predicate matches) const {
+                    for (usize index = from; index < seen.size(); ++index) {
+                        if (matches(seen[index])) {
+                            return index;
+                        }
+                    }
+                    return seen.size();
+                }
+
+                void move(f32 x, f32 y) {
+                    platform::mouse_move_event event = {};
+                    event.position = math::vec2(x, y);
+                    (void) layer.on_event(app.context(), platform::event(event));
+                }
+
+                void button(platform::button_action action) {
+                    platform::mouse_button_event event = {};
+                    event.button = platform::mouse_button::LEFT;
+                    event.action = action;
+                    (void) layer.on_event(app.context(), platform::event(event));
+                }
+
+                void ctrl(platform::button_action action) {
+                    platform::key_event event = {};
+                    event.keyCode = platform::key::LEFT_CONTROL;
+                    event.action = action;
+                    event.modifiers = action == platform::button_action::RELEASE ? platform::key_modifier_flags::NONE :
+                      platform::key_modifier_flags::CONTROL;
+                    (void) layer.on_event(app.context(), platform::event(event));
+                }
+
+                void scroll(f32 y) {
+                    platform::mouse_scroll_event event = {};
+                    event.offset = math::vec2(0.0f, y);
+                    (void) layer.on_event(app.context(), platform::event(event));
+                }
+
+                void leave() {
+                    platform::cursor_enter_event event = {};
+                    event.entered = false;
+                    (void) layer.on_event(app.context(), platform::event(event));
+                }
+
+                [[nodiscard]] bool mouse_down() const {
+                    return ImGui::GetIO().MouseDown[0];
+                }
+        };
+
+        [[nodiscard]] bool on_target(const frame_input &input) {
+            return input.onTarget;
+        }
+
+        [[nodiscard]] bool button_down(const frame_input &input) {
+            return input.down;
+        }
+
+        [[nodiscard]] bool wheeled(const frame_input &input) {
+            return input.wheeled;
+        }
+    }
+
+    TEST_CASE("regression - #265 a press that arrives with a pointer jump lands one frame later on an overlap item") {
+        overlap_probe probe;
+        probe.frame();
+
+        // The pointer jumps onto the item and presses in the same pump: the press waits for the hover frame.
+        probe.move(50.0f, 40.0f);
+        probe.button(platform::button_action::PRESS);
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        probe.button(platform::button_action::RELEASE);
+        probe.frame();
+        CHECK(probe.mouse_down());
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        CHECK(probe.clicks == 1);
+    }
+
+    TEST_CASE("regression - #265 a press with no pointer jump before it is not delayed") {
+        overlap_probe probe;
+        probe.frame();
+        probe.move(50.0f, 40.0f);
+        probe.frame();
+
+        probe.button(platform::button_action::PRESS);
+        probe.frame();
+        CHECK(probe.mouse_down());
+        probe.button(platform::button_action::RELEASE);
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        CHECK(probe.clicks == 1);
+
+        // A move to where the pointer already is does not count as a jump.
+        probe.move(50.0f, 40.0f);
+        probe.button(platform::button_action::PRESS);
+        probe.frame();
+        CHECK(probe.mouse_down());
+    }
+
+    TEST_CASE("regression - #265 a press and its release in one pump lose no click and keep their order") {
+        overlap_probe probe;
+        probe.frame();
+
+        probe.move(50.0f, 40.0f);
+        probe.button(platform::button_action::PRESS);
+        probe.button(platform::button_action::RELEASE);
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        CHECK(probe.clicks == 0);
+        probe.frame();
+        CHECK(probe.mouse_down());
+        probe.frame();
+        CHECK_FALSE(probe.mouse_down());
+        CHECK(probe.clicks == 1);
+        probe.frame();
+        CHECK(probe.clicks == 1);
+    }
+
+    TEST_CASE("regression - #265 a jump behind a release in the same pump still gets its hover frame") {
+        overlap_probe probe;
+        probe.frame();
+        probe.move(200.0f, 150.0f);
+        probe.frame();
+        probe.button(platform::button_action::PRESS);
+        probe.frame();
+        REQUIRE(probe.mouse_down());
+
+        // One pump: the release of the press off the item, a jump onto the item and a click there. ImGui keeps the
+        // jump queued for a frame behind the release, so the press must wait for the frame after the one that
+        // applies it.
+        const usize from = probe.seen.size();
+        probe.button(platform::button_action::RELEASE);
+        probe.move(50.0f, 40.0f);
+        probe.button(platform::button_action::PRESS);
+        probe.button(platform::button_action::RELEASE);
+        probe.frames(6);
+        const usize hover = probe.first_frame(from, on_target);
+        const usize press = probe.first_frame(from, button_down);
+        CHECK(press < probe.seen.size());
+        CHECK(hover < press);
+        CHECK(probe.clicks == 1);
+    }
+
+    TEST_CASE("regression - #265 a jump behind a key change in the same pump still gets its hover frame") {
+        overlap_probe probe;
+        probe.frame();
+        probe.move(200.0f, 150.0f);
+        probe.frame();
+
+        // Ctrl goes down in the pump that jumps and clicks: ImGui keeps the jump queued behind the key change.
+        const usize from = probe.seen.size();
+        probe.ctrl(platform::button_action::PRESS);
+        probe.move(50.0f, 40.0f);
+        probe.button(platform::button_action::PRESS);
+        probe.button(platform::button_action::RELEASE);
+        probe.frames(6);
+        const usize hover = probe.first_frame(from, on_target);
+        const usize press = probe.first_frame(from, button_down);
+        CHECK(press < probe.seen.size());
+        CHECK(hover < press);
+        CHECK(probe.clicks == 1);
+        CHECK(probe.ctrlAtClick);
+    }
+
+    TEST_CASE("regression - #265 a key released behind a held click reaches ImGui after the click") {
+        overlap_probe probe;
+        probe.frame();
+
+        // A Ctrl+click from a remote desktop: every event in one pump. Ctrl's release must not overtake the click.
+        probe.ctrl(platform::button_action::PRESS);
+        probe.move(50.0f, 40.0f);
+        probe.button(platform::button_action::PRESS);
+        probe.button(platform::button_action::RELEASE);
+        probe.ctrl(platform::button_action::RELEASE);
+        probe.frames(8);
+        CHECK(probe.clicks == 1);
+        CHECK(probe.ctrlAtClick);
+        CHECK_FALSE(ImGui::GetIO().KeyCtrl);
+    }
+
+    TEST_CASE("regression - #265 a wheel step and a leave behind a held press keep their order") {
+        overlap_probe probe;
+        probe.frame();
+
+        const usize from = probe.seen.size();
+        probe.move(50.0f, 40.0f);
+        probe.button(platform::button_action::PRESS);
+        probe.scroll(1.0f);
+        probe.leave();
+        probe.frames(6);
+        const usize hover = probe.first_frame(from, on_target);
+        const usize press = probe.first_frame(from, button_down);
+        const usize wheel = probe.first_frame(from, wheeled);
+        CHECK(hover < press);
+        CHECK(press < wheel);
+        CHECK(wheel < probe.seen.size());
+        CHECK_FALSE(probe.seen.back().pointerValid);
     }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
