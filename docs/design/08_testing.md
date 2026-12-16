@@ -1106,7 +1106,7 @@ Every nightly job runs on the runners of `ci.yml` with a 120-minute timeout and 
    skips.
 10. Code review completed, conventional commit subject, commit builds and passes `ctest` locally.
 
-### 7.5 Interactive and stress checks of the editor (owner, 2026-12-15)
+### 7.5 Interactive and stress checks of the editor (owner, 2026-12-15 and 2026-12-16)
 
 The automated suites prove behaviour; they do not show how the editor feels and holds up in use. So:
 
@@ -1114,10 +1114,13 @@ The automated suites prove behaviour; they do not show how the editor feels and 
    panels, menus and tools used, scene objects moved and edited, play started and stopped where the change touches
    it, the rendering watched. Pictures are sampled for an agent to view, and the editor's memory and frame times are
    logged. It runs as long as the changes need, with no fixed length, and leaves the rest of the editor to step 2.
-2. **At the end of a full wave** a full code sweep of the whole tree runs, then a 24-hour real-mouse stress test of
-   the windowed editor that covers everything else and makes deliberate attempts to break it through the real mouse
-   and keyboard, with the same pictures and logs so growth or stalls over time show. For the UI system
-   (`19_ui_system.md`) the full wave is U0 through its last U-wave, and this runs before the demo games.
+2. **At the end of a full wave** one gate of three checks runs, in order: a full code sweep of the whole tree; the
+   long-session clock test, unit tests that start the engine's clock about 30 hours in, as after a long session, and
+   check the code that time drives; and an 8-hour real-mouse stress test of the windowed editor, run overnight, that
+   covers everything else and makes deliberate attempts to break it through the real mouse and keyboard, with the
+   same pictures and logs. The stress test is judged on how things grow over the run, not on their values at its end:
+   memory against the scene's entity count, handles, and frame times. For the UI system (`19_ui_system.md`) the full
+   wave is U0 through its last U-wave, and the gate runs before the demo games.
 3. **The driver is `tools/editor_soak.py`**, tooling outside the engine (`AGENTS.md` rule 12): it drives the editor
    through its existing protocol and the operating system's input, and adds no engine or editor code. It starts the
    editor as the screenshot tool does, on a copy of a project in a run root apart from the repository, which it
@@ -1129,7 +1132,7 @@ The automated suites prove behaviour; they do not show how the editor feels and 
    - A check round runs `python tools/editor_soak.py --editor <conjure_editor> --minutes N --focus AREA[,AREA]` on
      the areas the wave changed (`--areas` lists them), or `--scenario FILE` for a set of steps, which may end in
      random actions on areas of its own.
-   - The end of a wave runs `python tools/editor_soak.py --editor <conjure_editor> --minutes 1440 --seed S`.
+   - The end of a wave runs `python tools/editor_soak.py --editor <conjure_editor> --minutes 480 --seed S`.
    - A new or changed map, or a desktop the driver has not run on, first runs
      `--scenario tools/editor_soak_map_check.json`: it opens every menu and context menu and takes their pictures,
      clicking no item.
@@ -1164,8 +1167,9 @@ The automated suites prove behaviour; they do not show how the editor feels and 
    exits 0, checked just before each start: both of the repository's self-hosted runners idle (`busy` false in
    GitHub's list of them) and five minutes with no mouse or keyboard input, a run's own input included. Exit 1 means
    wait and 2 that the tool cannot tell (no input clock, no answer it can read, fewer than two runners listed); it
-   fails closed, so a run starts on neither. A docs picture run takes the same gate. The 24-hour stress test at the
-   end of a wave is not covered: it still waits for the maintainer's go.
+   fails closed, so a run starts on neither. A docs picture run takes the same gate. Every run stops at once on the
+   maintainer's input (item 3), and the 8-hour stress test at the end of a wave also starts only in a night window,
+   so it runs overnight.
 5. **A small change outside a check round does not set them off** (`AGENTS.md` section 7: checks match the change).
 
 ---

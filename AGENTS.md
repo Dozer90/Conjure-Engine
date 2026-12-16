@@ -201,8 +201,11 @@ Configure Windows trees only through `tools/build.py`: a tree configured from a 
   that wave changed in the editor: the changed buttons, panels and tools used, scene objects moved, the rendering
   watched, with pictures sampled for an agent to view and memory and frame times logged. It runs as long as the
   changes need; there is no fixed length. At the end of a full wave (for the UI system, after U0 through its last
-  U-wave, before the demo games) a full code sweep runs, then a 24-hour real-mouse stress test covers everything
-  else and tries to break the editor. The driver, `tools/editor_soak.py`, is tooling outside the engine (rule 12);
-  `docs/design/08_testing.md` 7.5 has its command lines. These runs take over the maintainer's desktop, so each one
-  starts only when `python -I tools/desktop_idle.py` exits 0 (both self-hosted runners idle, five minutes with no
-  input); the 24-hour stress test still waits for the maintainer's go.
+  U-wave, before the demo games) a full code sweep runs, then the long-session clock test (unit tests that start the
+  engine's clock about 30 hours in and check the code that time drives), then an 8-hour real-mouse stress test, run
+  overnight, covers everything else and tries to break the editor; it is judged on growth over the run (memory
+  against the entity count, handles, frame times), not on end values. The driver, `tools/editor_soak.py`, is tooling
+  outside the engine (rule 12); `docs/design/08_testing.md` 7.5 has its command lines. These runs take over the
+  maintainer's desktop, so each one starts only when `python -I tools/desktop_idle.py` exits 0 (both self-hosted
+  runners idle, five minutes with no input) and stops at once on the maintainer's input; the 8-hour run also starts
+  only in a night window.
