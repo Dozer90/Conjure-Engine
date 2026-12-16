@@ -200,7 +200,7 @@ class CONJURE_API ui_context
     <span class="k">const</span> <a href="../value/change-cause.html">change_cause</a> &amp;cause,
     <a href="../../core/types.html#symbol-u32">u32</a> writerTag = <span class="mi">0</span>);</code></pre></div>
 
-<p>Stages a value, as <code>presentation_store::stage</code>, after checking the thread and the handle: fails with <code>WRONG_THREAD</code>, <code>INSTANCE_NOT_ALIVE</code>, <code>INVALID_STATE</code> (inside publish) and the store&#x27;s errors. An instance&#x27;s first staged write in a frame puts it on the dirty-instance list. The context checks no contract hash: <code>ui_runtime</code> checks the C# facade&#x27;s hash before it stages (8.8), and editor and protocol writes name members by the instance&#x27;s own contract.</p>
+<p>Stages a value, as <code>presentation_store::stage</code>, after checking the thread and the handle: fails with <code>WRONG_THREAD</code>, <code>INSTANCE_NOT_ALIVE</code>, <code>INVALID_STATE</code> (inside publish) and the store&#x27;s errors. An instance&#x27;s first staged write in a frame puts it on the dirty-instance list. The context checks no contract hash: <code><a href="../ui-runtime/ui-runtime.html">ui_runtime</a></code> checks the C# facade&#x27;s hash before it stages (8.8), and editor and protocol writes name members by the instance&#x27;s own contract.</p>
 
 #### `surface` {#function-surface}
 

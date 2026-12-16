@@ -76,6 +76,7 @@ TEST_SUITE("ui/handles") {
             names.insert(name);
         }
         CHECK(names.size() == static_cast<usize>(ui_error::COUNT));
+        CHECK(ui_error_name(ui_error::QUEUE_FULL) == "QUEUE_FULL");
         CHECK(ui_error_name(ui_error::COUNT).empty());
     }
 

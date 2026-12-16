@@ -52,6 +52,7 @@ enum class ui_error : u16 {
     LIMIT_REACHED,          // a context already holds MAX_INSTANCES_PER_CONTEXT instances
     NOT_YET_SUPPORTED,      // a form this build of the runtime does not run yet (a 's kind or option)
     DOCUMENT_INVALID,       // a UI or registry document failed its schema; the diagnostics say where
+    QUEUE_FULL,             // a context's manager queue already holds this frame's MAX_MANAGER_OPERATIONS
     COUNT
 };
 ```

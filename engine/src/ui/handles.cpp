@@ -30,6 +30,8 @@ namespace conjure::ui {
                 return "NOT_YET_SUPPORTED";
             case ui_error::DOCUMENT_INVALID:
                 return "DOCUMENT_INVALID";
+            case ui_error::QUEUE_FULL:
+                return "QUEUE_FULL";
             case ui_error::COUNT:
                 break;
         }

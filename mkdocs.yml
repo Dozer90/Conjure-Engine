@@ -1648,6 +1648,7 @@ nav:
               - "log_category.h": handbook/engine/ui/log-category.md
               - "providers.h":
                   - handbook/engine/ui/providers.md
+                  - "font_provider": handbook/engine/ui/providers/font-provider.md
                   - "image_metrics": handbook/engine/ui/providers/image-metrics.md
                   - "image_metrics_provider": handbook/engine/ui/providers/image-metrics-provider.md
               - "register.h":
@@ -1673,6 +1674,13 @@ nav:
                   - "registry_document": handbook/engine/ui/ui-registry/registry-document.md
                   - "registry_entry": handbook/engine/ui/ui-registry/registry-entry.md
                   - "ui_diagnostic": handbook/engine/ui/ui-registry/ui-diagnostic.md
+              - "ui_runtime.h":
+                  - handbook/engine/ui/ui-runtime.md
+                  - "event_delivery": handbook/engine/ui/ui-runtime/event-delivery.md
+                  - "runtime_counters": handbook/engine/ui/ui-runtime/runtime-counters.md
+                  - "runtime_desc": handbook/engine/ui/ui-runtime/runtime-desc.md
+                  - "subscription_desc": handbook/engine/ui/ui-runtime/subscription-desc.md
+                  - "ui_runtime": handbook/engine/ui/ui-runtime/ui-runtime.md
               - "value.h":
                   - handbook/engine/ui/value.md
                   - "change_cause": handbook/engine/ui/value/change-cause.md

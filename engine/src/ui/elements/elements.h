@@ -36,35 +36,16 @@ namespace conjure::text {
 namespace conjure::ui::detail {
 
     /// <summary>
-    /// Resolves the family a text node draws with (19 12.8): its own, else the context's default. Main thread.
-    /// </summary>
-    class font_source {
-        public:
-            font_source();
-            virtual ~font_source();
-
-            font_source(const font_source &) = delete;
-            font_source &operator=(const font_source &) = delete;
-
-        public:
-            /// <summary>
-            /// The family 'family' names (null: the default family), or nullptr when none resolves; the text then
-            /// draws with the tofu family. A family still loading is the asset system's fallback, the tofu family.
-            /// </summary>
-            [[nodiscard]] virtual const text::font_family *find_family(assets::asset_id family) const noexcept = 0;
-    };
-
-    /// <summary>
     /// The family 'family' resolves to through 'fonts', or the tofu family (also for a null 'fonts').
     /// </summary>
-    [[nodiscard]] const text::font_family &resolve_family(const font_source *fonts, assets::asset_id family) noexcept;
+    [[nodiscard]] const text::font_family &resolve_family(const font_provider *fonts, assets::asset_id family) noexcept;
 
     /// <summary>
-    /// What measuring text needs: the layout cache paint shares and the font source.
+    /// What measuring text needs: the layout cache paint shares and the font provider.
     /// </summary>
     struct text_services {
         text::layout_cache *layouts = nullptr;
-        const font_source *fonts = nullptr;
+        const font_provider *fonts = nullptr;
     };
 
     /// <summary>

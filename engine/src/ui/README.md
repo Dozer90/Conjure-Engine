@@ -21,10 +21,11 @@ its link interface, directly or through another library (acceptance 1's probe, 9
 | `instance.h` | `ui_instance`, `instance_desc` |
 | `layout_axis.h` | `arrange_axis`, `axis_rule`, `axis_span`, `axis_mode`, `axis_size` |
 | `log_category.h` | `LOG_UI` |
-| `providers.h` | `image_metrics_provider`, `image_metrics`, `image_colour_space` |
+| `providers.h` | `image_metrics_provider`, `image_metrics`, `image_colour_space`, `font_provider` |
 | `register.h` | `register_asset_types`, `registry_asset`, `registry_instance`, the type and importer ids |
 | `store.h` | `presentation_store`, `member_layout`, `member_flags`, `published_change`, `write_conflict`, `change_sink` |
 | `ui_document.h` | `ui_document`, `text_node`, `text_family_source`, `parse_ui_contract`, `read_text_nodes` |
+| `ui_runtime.h` | `ui_runtime`, `runtime_desc`, `subscription_desc`, `event_delivery`, `runtime_counters`, `MAX_MANAGER_OPERATIONS`, `MAX_QUEUED_OCCURRENCES` |
 | `ui_registry.h` | `registry_document`, `registry_entry`, `registry_create`, `ui_diagnostic`, `parse_registry_document`, `write_registry_document` |
 | `value.h` | `value_view`, `value_kind`, `member_direction`, `change_origin`, `change_method`, `change_cause`, `values_equal` |
 
@@ -32,6 +33,13 @@ Private files: `context.cpp`, `draw_data.cpp`, `handles.cpp` (the `ui` error cat
 `loader.cpp` (the `.ui.json` and `.uiregistry.json` importers and loaders, declared in `ui_assets.h`), `instance.cpp`,
 `log_category.cpp`, `providers.cpp`, `register.cpp`, `registry.cpp` (the registry document), `store.cpp`,
 `ui_document.cpp`, `value.cpp`.
+
+`ui_runtime.cpp` is the runtime the engine holds: the GAME context, its glyph pool and layout cache, and frame steps
+1 to 4 (input routing, the event queue step 2 takes, publication with the ShowScreen queue applied, then bind, layout
+and paint). Its parts are declared in `runtime_parts.h`: `manager.cpp` (the base screen and the ShowScreen queue,
+16.4) and `interpreter.cpp` (a button's routes and the event queue with its subscriptions, 8.5, 8.6, 9.2).
+`capability_table.h` is the interpreter's closed capability table (9.4): each capability's code checks its row at
+compile time, and `tests/ui/test_capabilities.cpp` diffs the table against `tests/ui/data/capabilities.approved.json`.
 
 `elements/` holds an instance's elements: `element_tree` (one element per program node, the writes routes and
 bindings apply, the handle of each element and what needs layout or paint) and one file per element type (`panel`,
@@ -49,8 +57,9 @@ of its own that takes `handles.cpp` along.
 
 ## Threading model
 
-A context belongs to the thread that created it, the main thread: creating, destroying, registering, staging and reading
-from any other thread fail with `WRONG_THREAD` (19 4.3), and publication and `destroy_all_instances` assert on it.
+A context, and `ui_runtime` with it, belongs to the thread that created it, the main thread: creating, destroying,
+registering, staging, reading, subscribing and ShowScreen from any other thread fail with `WRONG_THREAD` (19 4.3), and
+publication, the frame steps and `destroy_all_instances` assert on it.
 Nothing is applied inline from a worker. A change sink runs inside publication and must not stage, create, destroy,
 register or publish on that context: each asserts and is refused. The log category may be logged under from any thread;
 registry and document parsing and `draw_data` are plain values any one thread may use; the importers and loaders hold no
@@ -64,7 +73,8 @@ forbidden: `conjure_ecs`, `conjure_scene`, `conjure_scripting`, `conjure_physics
 ## Testing
 
 `tests/ui/` (`conjure_ui_tests`), one file per public header, the model's tests in `tests/ui/model/` and the fixtures
-in `tests/ui/data/` (the forbidden-forms corpus in `data/forbidden/`); the configure probes
+in `tests/ui/data/` (the forbidden-forms corpus in `data/forbidden/`, the approved capability list in
+`data/capabilities.approved.json`); the configure probes
 `build.forbid_dependency_fails_configure` and `build.forbid_dependency_passes` prove the dependency rule.
 
 ```

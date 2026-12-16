@@ -79,13 +79,13 @@ namespace conjure::ui::detail {
 
     /// <summary>
     /// What paint reads: the layout cache measure shares, the DYNAMIC pool (null: no text is drawn), the jobs the pool
-    /// rasterises on (null: this thread) and the font source.
+    /// rasterises on (null: this thread) and the font provider.
     /// </summary>
     struct paint_services {
         text::layout_cache *layouts = nullptr;
         text::glyph_pool *pool = nullptr;
         core::jobs::job_system *jobs = nullptr;
-        const font_source *fonts = nullptr;
+        const font_provider *fonts = nullptr;
     };
 
     /// <summary>

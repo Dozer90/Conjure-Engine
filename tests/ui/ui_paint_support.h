@@ -26,9 +26,9 @@
 #include <utility>
 #include <vector>
 
-// Shared by the element, layout, paint and pointer tests: a screen document written inline, a font source holding the
-// hand-built test font, an image provider of fixed sizes, and a rig that runs step 4's layout and paint for one GAME
-// context the way the runtime does (the pool's frame, then layout, then paint) with the fake glyph rasteriser.
+// Shared by the element, layout, paint and pointer tests: a screen document written inline, a font provider holding
+// the hand-built test font, an image provider of fixed sizes, and a rig that runs step 4's layout and paint for one
+// GAME context the way the runtime does (the pool's frame, then layout, then paint) with the fake glyph rasteriser.
 
 namespace conjure::ui::testing {
 
@@ -79,7 +79,7 @@ namespace conjure::ui::testing {
     /// <summary>
     /// The test font for every label, or no family at all ('resolves' false: labels draw the tofu family).
     /// </summary>
-    class test_fonts final : public detail::font_source {
+    class test_fonts final : public font_provider {
         public:
             text::font_family family = {};
             bool resolves = true;

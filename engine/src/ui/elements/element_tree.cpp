@@ -28,13 +28,9 @@ namespace conjure::ui::detail {
 
     /*===========================================================================*/
     /*===========================================================================*/
-    // font_source
+    // Font resolution
 
-    font_source::font_source() = default;
-
-    font_source::~font_source() = default;
-
-    const text::font_family &resolve_family(const font_source *fonts, assets::asset_id family) noexcept {
+    const text::font_family &resolve_family(const font_provider *fonts, assets::asset_id family) noexcept {
         static const text::font_family tofu = {};
         if (fonts == nullptr) {
             return tofu;

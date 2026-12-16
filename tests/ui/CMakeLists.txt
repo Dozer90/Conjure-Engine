@@ -6,6 +6,7 @@ endif()
 
 conjure_add_test_module(ui
     SOURCES
+        test_capabilities.cpp
         test_context.cpp
         test_contract.cpp
         test_draw_data.cpp
@@ -22,6 +23,7 @@ conjure_add_test_module(ui
         test_store.cpp
         test_ui_document.cpp
         test_ui_registry.cpp
+        test_ui_runtime.cpp
         test_value.cpp
         ui_paint_support.h
         ui_test_support.h

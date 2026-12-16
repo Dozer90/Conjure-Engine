@@ -1,0 +1,7 @@
+{
+  "actions": ["emit"],
+  "converters": ["fmt", "ratio", "select"],
+  "elementEvents": ["clicked"],
+  "expressionFunctions": [],
+  "services": ["document_assets", "glyph_lookup"]
+}

@@ -8,6 +8,7 @@
 #include "ui/layout.h"
 
 #include "conjure/core/math.h"
+#include "conjure/text/text_layout.h"
 
 #include <optional>
 #include <string>
@@ -29,6 +30,19 @@ namespace {
         public:
             [[nodiscard]] std::optional<image_metrics> find_image(assets::asset_id image) const noexcept override {
                 return image == BAR_ID ? bar : std::nullopt;
+            }
+    };
+
+    class providers_test_fonts final : public font_provider {
+        public:
+            text::font_family family = {};
+            mutable std::optional<assets::asset_id> asked = std::nullopt;
+            bool resolves = true;
+
+        public:
+            [[nodiscard]] const text::font_family *find_family(assets::asset_id id) const noexcept override {
+                asked = id;
+                return resolves ? &family : nullptr;
             }
     };
 
@@ -135,5 +149,22 @@ TEST_SUITE("ui/providers") {
         REQUIRE(detail::layout_tree(tree, frame, {.images = &images}));
         CHECK(tree.elements()[1].rect.size() == math::vec2(0.0f));
         CHECK_FALSE(detail::layout_tree(tree, frame, {.images = &images}));
+    }
+
+    TEST_CASE("providers - a family resolves through the font provider, and to the tofu family when it finds none") {
+        const text::font_family &tofu = detail::resolve_family(nullptr, BAR_ID);
+        CHECK(tofu.is_tofu());
+
+        providers_test_fonts fonts = {};
+        CHECK(&detail::resolve_family(&fonts, BAR_ID) == &fonts.family);
+        CHECK(fonts.asked == BAR_ID);
+
+        // A label with no font of its own asks for the null id: the provider answers with ui.default_font.
+        CHECK(&detail::resolve_family(&fonts, {}) == &fonts.family);
+        REQUIRE(fonts.asked.has_value());
+        CHECK(fonts.asked->is_null());
+
+        fonts.resolves = false;
+        CHECK(&detail::resolve_family(&fonts, BAR_ID) == &tofu);
     }
 }
