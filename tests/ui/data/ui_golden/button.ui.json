@@ -1,0 +1,103 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 14,
+  "nextMemberId": 1,
+  "contract": {"name": "ButtonGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2, "type": "panel", "name": "Backdrop", "colour": [0.02, 0.03, 0.06, 1],
+        "layout": {"x": {"anchor": [0, 1], "insets": [0, 0]}, "y": {"anchor": [0, 1], "insets": [0, 0]}}
+      },
+      {
+        "id": 3, "type": "button", "name": "Play", "colour": [0.15, 0.45, 0.85, 1],
+        "layout": {
+          "x": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0.5, "position": -100, "size": {"mode": "FIXED", "value": 64}},
+          "pivot": [0.5, 0.5]
+        },
+        "children": [
+          {
+            "id": 4, "type": "label", "name": "PlayText", "text": "Play", "size": 28,
+            "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}, "pivot": [0.5, 0.5]}
+          }
+        ]
+      },
+      {
+        "id": 5, "type": "button", "name": "Options", "colour": [0.2, 0.2, 0.25, 1],
+        "layout": {
+          "x": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 64}},
+          "pivot": [0.5, 0.5]
+        },
+        "children": [
+          {
+            "id": 6, "type": "label", "name": "OptionsText", "text": "Options", "size": 28,
+            "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}, "pivot": [0.5, 0.5]}
+          }
+        ]
+      },
+      {
+        "id": 7, "type": "button", "name": "Quit", "colour": [0.35, 0.12, 0.12, 1], "enabled": false,
+        "layout": {
+          "x": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 320}},
+          "y": {"anchor": 0.5, "position": 100, "size": {"mode": "FIXED", "value": 64}},
+          "pivot": [0.5, 0.5]
+        },
+        "children": [
+          {
+            "id": 8, "type": "label", "name": "QuitText", "text": "Quit", "size": 28, "colour": [0.6, 0.6, 0.6, 1],
+            "layout": {"x": {"anchor": 0.5, "position": 0}, "y": {"anchor": 0.5, "position": 0}, "pivot": [0.5, 0.5]}
+          }
+        ]
+      },
+      {
+        "id": 9, "type": "button", "name": "Pause", "colour": [1, 1, 1, 0.15],
+        "layout": {
+          "x": {"anchor": 1, "position": -16, "size": {"mode": "FIXED", "value": 48}},
+          "y": {"anchor": 0, "position": 16, "size": {"mode": "FIXED", "value": 48}},
+          "pivot": [1, 0]
+        },
+        "children": [
+          {
+            "id": 10, "type": "panel", "name": "PauseLeft", "colour": [1, 1, 1, 1],
+            "layout": {
+              "x": {"anchor": 0.5, "position": -5, "size": {"mode": "FIXED", "value": 6}},
+              "y": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 24}},
+              "pivot": [1, 0.5]
+            }
+          },
+          {
+            "id": 11, "type": "panel", "name": "PauseRight", "colour": [1, 1, 1, 1],
+            "layout": {
+              "x": {"anchor": 0.5, "position": 5, "size": {"mode": "FIXED", "value": 6}},
+              "y": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 24}},
+              "pivot": [0, 0.5]
+            }
+          }
+        ]
+      },
+      {
+        "id": 12, "type": "button", "name": "Wide", "colour": [0.85, 0.55, 0.1, 1],
+        "layout": {
+          "x": {"anchor": [0, 1], "insets": [24, 24]},
+          "y": {"anchor": 1, "position": -24, "size": {"mode": "FIXED", "value": 56}},
+          "pivot": [0, 1]
+        },
+        "children": [
+          {
+            "id": 13, "type": "label", "name": "WideText", "text": "Continue", "size": 24, "colour": [0.05, 0.05, 0.05, 1],
+            "layout": {"x": {"anchor": 0, "position": 24}, "y": {"anchor": 0.5, "position": 0}, "pivot": [0, 0.5]}
+          }
+        ]
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

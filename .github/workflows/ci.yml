@@ -1,7 +1,7 @@
 # Pull-request matrix (docs/design/08_testing.md 7.3 and D15, docs/handbook/development/continuous-integration.md):
 # four build-and-test legs with the presets developers use locally plus the style-and-headers job. Expensive and
-# noisy checks (TSan, GPU golden images, benchmarks, the Distribution export) run in nightly.yml; the widget kit's
-# CPU goldens run here, on the Windows legs.
+# noisy checks (TSan, GPU golden images, benchmarks, the Distribution export) run in nightly.yml; the CPU goldens
+# of the widget kit and the game UI run here, on the Windows legs.
 #
 # Where the jobs run: a push to main, a pull request from a branch of this repository and a manual run use the
 # self-hosted runners (labels self-hosted, Windows, X64 and self-hosted, Linux, X64); a pull request from a fork,
@@ -155,15 +155,17 @@ jobs:
           ctest --test-dir build/${{ matrix.preset }} --output-on-failure -L "downloaded|process"
           --no-tests=error --output-junit junit_labels.xml
 
-      # The widget kit's goldens (docs/design/04b_editor_widget_kit.md 3.16.10 item 5): CPU-rasterised renders of the
-      # Widget gallery and the default layout, compared with tests/editor/data/kit_golden. They need no GPU; the test
-      # presets leave their label, kit_visual, out by name and their references were made with MSVC, so they gate the
-      # Windows legs. A failure leaves actual.png and diff.png under test_output/conjure_editor_tests/kit_golden,
-      # uploaded with the reports.
-      - name: Kit goldens
+      # The CPU goldens: the widget kit's (docs/design/04b_editor_widget_kit.md 3.16.10 item 5), renders of the
+      # Widget gallery and the default layout compared with tests/editor/data/kit_golden, and the game UI's
+      # (docs/design/19_ui_system.md 21.4), each element kind compared with tests/ui/data/ui_golden. They need no
+      # GPU; the test presets leave their labels, kit_visual and ui_visual, out by name and their references were
+      # made with MSVC, so they gate the Windows legs. A failure leaves actual.png and diff.png under
+      # test_output/conjure_editor_tests/kit_golden or test_output/conjure_ui_visual_tests/ui_golden, uploaded with
+      # the reports.
+      - name: Kit and UI goldens
         if: runner.os == 'Windows'
         run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -L kit_visual
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -L "kit_visual|ui_visual"
           --no-tests=error --output-junit junit_kit_golden.xml
 
       - name: Check skips

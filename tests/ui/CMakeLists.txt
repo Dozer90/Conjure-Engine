@@ -60,3 +60,34 @@ conjure_require_dependency_rule(conjure_ui
     conjure_renderer
     conjure_audio
 )
+
+# The CPU goldens of the element kinds (docs/design/19_ui_system.md 21.4) in an executable of their own, under the
+# label ui_visual: the test presets leave the label out by name and CI runs it on the legs whose compiler made the
+# references, with the 600 s golden timeout. The labels draw the engine font through the build's conjure_freetype,
+# found by its absolute path, and the references are read and written with the renderer's JPEG XL codec, so the
+# goldens exist where soft_raster, the renderer and the component do.
+if(TARGET conjure_test_support_soft_raster AND TARGET conjure::renderer AND TARGET conjure_freetype)
+    conjure_add_test_module(ui_visual
+        SOURCES
+            visual/test_ui_visual.cpp
+        DEPS
+            conjure::ui
+            conjure::renderer
+            conjure::test_support_soft_raster
+            conjure::text_test_fakes
+        TIMEOUT 600
+    )
+    target_include_directories(conjure_ui_visual_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${PROJECT_SOURCE_DIR}/tests/text"
+        "${PROJECT_SOURCE_DIR}/engine/src"
+    )
+    target_compile_definitions(conjure_ui_visual_tests PRIVATE
+        CONJURE_UI_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+        CONJURE_TEST_FREETYPE_COMPONENT="$<TARGET_FILE:conjure_freetype>"
+        CONJURE_TEST_ENGINE_CONTENT_DIRECTORY="$<TARGET_FILE_DIR:conjure_ui_visual_tests>/engine"
+    )
+    add_dependencies(conjure_ui_visual_tests conjure_freetype)
+else()
+    message(STATUS "tests/ui: conjure_ui_visual_tests skipped (needs soft_raster, the renderer and conjure_freetype)")
+endif()

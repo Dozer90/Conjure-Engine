@@ -1,0 +1,73 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 10,
+  "nextMemberId": 1,
+  "contract": {"name": "ImageGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2, "type": "image", "name": "Bar", "image": "assets://ui/bar.png",
+        "layout": {
+          "x": {"anchor": 0, "position": 24, "size": {"mode": "FIXED", "value": 256}},
+          "y": {"anchor": 0, "position": 24, "size": {"mode": "FIXED", "value": 32}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 3, "type": "image", "name": "PortraitFit", "image": "assets://ui/portrait.png",
+        "layout": {"x": {"anchor": 0, "position": 24}, "y": {"anchor": 0, "position": 80}, "pivot": [0, 0]}
+      },
+      {
+        "id": 4, "type": "image", "name": "PortraitLarge", "image": "assets://ui/portrait.png",
+        "layout": {
+          "x": {"anchor": 0, "position": 320, "size": {"mode": "FIXED", "value": 256}},
+          "y": {"anchor": 0, "position": 80, "size": {"mode": "FIXED", "value": 256}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 5, "type": "image", "name": "TintedBar", "image": "assets://ui/bar.png", "colour": [0.2, 0.8, 1, 1],
+        "layout": {
+          "x": {"anchor": [0, 1], "insets": [24, 24]},
+          "y": {"anchor": 1, "position": -24, "size": {"mode": "FIXED", "value": 48}},
+          "pivot": [0, 1]
+        }
+      },
+      {
+        "id": 6, "type": "panel", "name": "Behind", "colour": [0.8, 0.1, 0.1, 1],
+        "layout": {
+          "x": {"anchor": 0.5, "position": 100, "size": {"mode": "FIXED", "value": 200}},
+          "y": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 360}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 7, "type": "image", "name": "HalfShown", "image": "assets://ui/portrait.png", "colour": [1, 1, 1, 0.5],
+        "layout": {
+          "x": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 300}},
+          "y": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 300}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 8, "type": "image", "name": "NoImage", "colour": [0.9, 0.3, 0.1, 1],
+        "layout": {
+          "x": {"anchor": 1, "position": -24, "size": {"mode": "FIXED", "value": 64}},
+          "y": {"anchor": 0, "position": 24, "size": {"mode": "FIXED", "value": 64}},
+          "pivot": [1, 0]
+        }
+      },
+      {
+        "id": 9, "type": "image", "name": "Hidden", "image": "assets://ui/bar.png", "visible": false,
+        "layout": {"x": {"anchor": [0, 1], "insets": [0, 0]}, "y": {"anchor": [0, 1], "insets": [0, 0]}}
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

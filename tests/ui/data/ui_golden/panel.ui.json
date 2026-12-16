@@ -1,0 +1,117 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 16,
+  "nextMemberId": 1,
+  "contract": {"name": "PanelGolden", "properties": [], "events": []},
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "children": [
+      {
+        "id": 2, "type": "panel", "name": "Backdrop", "colour": [0.02, 0.03, 0.06, 1],
+        "layout": {"x": {"anchor": [0, 1], "insets": [0, 0]}, "y": {"anchor": [0, 1], "insets": [0, 0]}}
+      },
+      {
+        "id": 3, "type": "panel", "name": "TopBar", "colour": [0.1, 0.14, 0.22, 1],
+        "layout": {
+          "x": {"anchor": [0, 1], "insets": [24, 24]},
+          "y": {"anchor": 0, "position": 24, "size": {"mode": "FIXED", "value": 72}},
+          "pivot": [0, 0]
+        },
+        "children": [
+          {
+            "id": 4, "type": "panel", "name": "Accent", "colour": [1, 0.45, 0.05, 1],
+            "layout": {
+              "x": {"anchor": [0, 1], "insets": [0, 0]},
+              "y": {"anchor": 1, "position": 0, "size": {"mode": "FIXED", "value": 4}},
+              "pivot": [0, 1]
+            }
+          }
+        ]
+      },
+      {
+        "id": 5, "type": "panel", "name": "TopLeft", "colour": [0.8, 0.1, 0.1, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 24, "size": {"mode": "FIXED", "value": 160}},
+          "y": {"anchor": 0, "position": 120, "size": {"mode": "FIXED", "value": 160}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 6, "type": "panel", "name": "TopRight", "colour": [0.1, 0.6, 0.2, 1],
+        "layout": {
+          "x": {"anchor": 1, "position": -24, "size": {"mode": "FIXED", "value": 160}},
+          "y": {"anchor": 0, "position": 120, "size": {"mode": "FIXED", "value": 160}},
+          "pivot": [1, 0]
+        }
+      },
+      {
+        "id": 7, "type": "panel", "name": "BottomLeft", "colour": [0.1, 0.25, 0.8, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 24, "size": {"mode": "FIXED", "value": 240}},
+          "y": {"anchor": 1, "position": -24, "size": {"mode": "FIXED", "value": 120}},
+          "pivot": [0, 1]
+        }
+      },
+      {
+        "id": 8, "type": "panel", "name": "BottomRight", "colour": [0.9, 0.8, 0.1, 1],
+        "layout": {
+          "x": {"anchor": 1, "position": -24, "size": {"mode": "FIXED", "value": 240}},
+          "y": {"anchor": 1, "position": -24, "size": {"mode": "FIXED", "value": 120}},
+          "pivot": [1, 1]
+        }
+      },
+      {
+        "id": 9, "type": "panel", "name": "Centre", "colour": [0.3, 0.3, 0.35, 1],
+        "layout": {
+          "x": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 400}},
+          "y": {"anchor": 0.5, "position": 0, "size": {"mode": "FIXED", "value": 300}},
+          "pivot": [0.5, 0.5]
+        },
+        "children": [
+          {
+            "id": 10, "type": "panel", "name": "Inner", "colour": [0.15, 0.15, 0.18, 1],
+            "layout": {"x": {"anchor": [0, 1], "insets": [20, 20]}, "y": {"anchor": [0, 1], "insets": [20, 20]}}
+          },
+          {
+            "id": 11, "type": "panel", "name": "Overlap", "colour": [1, 0.2, 0.6, 0.5],
+            "layout": {
+              "x": {"anchor": 0, "position": -60, "size": {"mode": "FIXED", "value": 200}},
+              "y": {"anchor": 0, "position": 40, "size": {"mode": "FIXED", "value": 120}},
+              "pivot": [0, 0]
+            }
+          }
+        ]
+      },
+      {
+        "id": 12, "type": "panel", "name": "Hidden", "colour": [1, 0, 1, 1], "visible": false,
+        "layout": {"x": {"anchor": [0, 1], "insets": [0, 0]}, "y": {"anchor": [0, 1], "insets": [0, 0]}}
+      },
+      {
+        "id": 13, "type": "panel", "name": "Clear", "colour": [1, 0, 1, 0],
+        "layout": {"x": {"anchor": [0, 1], "insets": [0, 0]}, "y": {"anchor": [0, 1], "insets": [0, 0]}}
+      },
+      {
+        "id": 14, "type": "panel", "name": "Fraction", "colour": [0.6, 0.85, 1, 1],
+        "layout": {
+          "x": {"anchor": 0.25, "position": 10.5, "size": {"mode": "FIXED", "value": 33.3}},
+          "y": {"anchor": 0.75, "position": -7.25, "size": {"mode": "FIXED", "value": 21.7}},
+          "pivot": [0.5, 0.5]
+        }
+      },
+      {
+        "id": 15, "type": "panel", "name": "Hairline", "colour": [1, 1, 1, 1],
+        "layout": {
+          "x": {"anchor": [0.25, 0.75], "insets": [0, 0]},
+          "y": {"anchor": 0.85, "position": 0, "size": {"mode": "FIXED", "value": 1}},
+          "pivot": [0, 0.5]
+        }
+      }
+    ]
+  },
+  "bindings": [],
+  "routes": []
+}

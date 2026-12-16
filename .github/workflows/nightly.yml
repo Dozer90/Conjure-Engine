@@ -104,16 +104,16 @@ jobs:
           }
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel
-      # The *-nightly test presets exclude only the benchmark label and the widget kit's goldens, kit_visual (slow,
-      # process and downloaded cases run; the kit goldens' references are MSVC's and pull-request CI runs them);
-      # legs without one run the same filter through --test-dir.
+      # The *-nightly test presets exclude only the benchmark label and the CPU goldens of the widget kit and the
+      # game UI, kit_visual and ui_visual (slow, process and downloaded cases run; the goldens' references are
+      # MSVC's and pull-request CI runs them); legs without one run the same filter through --test-dir.
       - name: Test (nightly preset)
         if: matrix.test-preset != ''
         run: ctest --preset ${{ matrix.test-preset }} --output-junit junit.xml
-      - name: Test (benchmark and kit_visual labels excluded)
+      - name: Test (benchmark, kit_visual and ui_visual labels excluded)
         if: matrix.test-preset == ''
         run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 4 -LE "benchmark|kit_visual"
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 4 -LE "benchmark|kit_visual|ui_visual"
           --output-junit junit.xml
       - name: Check skips
         run: >
@@ -203,22 +203,22 @@ jobs:
         if: matrix.preset == 'linux-clang-sanitize'
         run: echo "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json" >> "$GITHUB_ENV"
 
-      # The *-nightly test presets exclude only the benchmark label and the widget kit's goldens, kit_visual (slow,
-      # process and downloaded cases run; the kit goldens' references are MSVC's); legs without one run the same
-      # filter through --test-dir. -j 12 replaces the preset's 4 jobs.
+      # The *-nightly test presets exclude only the benchmark label and the CPU goldens of the widget kit and the
+      # game UI, kit_visual and ui_visual (slow, process and downloaded cases run; the goldens' references are
+      # MSVC's); legs without one run the same filter through --test-dir. -j 12 replaces the preset's 4 jobs.
       - name: Test (nightly preset)
         if: matrix.test-preset != ''
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
         run: ctest --preset ${{ matrix.test-preset }} -j 12 --output-junit junit.xml
-      - name: Test (benchmark and kit_visual labels excluded)
+      - name: Test (benchmark, kit_visual and ui_visual labels excluded)
         if: matrix.test-preset == ''
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
         run: >
-          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 12 -LE "benchmark|kit_visual"
+          ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 12 -LE "benchmark|kit_visual|ui_visual"
           --output-junit junit.xml
       - name: Check skips
         run: >
@@ -338,7 +338,7 @@ jobs:
       # -j 12 replaces the preset's 4 jobs.
       - name: Test
         run: >
-          ctest --test-dir build/renderer-off --output-on-failure -j 12 -LE "benchmark|kit_visual"
+          ctest --test-dir build/renderer-off --output-on-failure -j 12 -LE "benchmark|kit_visual|ui_visual"
           --output-junit junit.xml
       - name: Check skips
         run: >
@@ -498,9 +498,10 @@ jobs:
       # The whole unit suite in the shipping configuration (08_testing.md D16, code sweep F332): asserts and
       # TRACE/DEBUG logging are compiled out here and in no other job, so code that leans on an assert's side
       # effect fails only in this run. The test executables are part of the Distribution build above; the preset
-      # applies the pull-request label filter (benchmark, golden, kit_visual, downloaded, slow and process excluded, the
-      # process cases ran in the step before the export). The step comes last and depends on the Distribution
-      # build alone, so a red unit suite never hides the export round trip and a red export never hides the suite.
+      # applies the pull-request label filter (benchmark, golden, kit_visual, ui_visual, downloaded, slow and process
+      # excluded, the process cases ran in the step before the export). The step comes last and depends on the
+      # Distribution build alone, so a red unit suite never hides the export round trip and a red export never
+      # hides the suite.
       - name: Distribution unit tests
         id: dist-tests
         if: ${{ !cancelled() && steps.build-dist.outcome == 'success' }}
@@ -808,7 +809,7 @@ jobs:
   # source includes what it uses. This one builds with both ON, so the engine libraries stay free of unity-build name
   # collisions (conjure_apply_build_speed_options in cmake/ConjureModule.cmake) and the precompiled headers keep
   # building, and then runs a short set of unit suites over the unity-built libraries: the core areas, the modules
-  # below the editor and the editor's non-visual suites, without the slow and process labels (about 6,400 cases,
+  # below the editor and the editor's non-visual suites, without the slow and process labels (about 6,800 cases,
   # about two minutes on a desktop). The full-matrix legs cover the rest. It fetches no test assets, so the downloaded
   # label is left out too. The configure fails unless its summary reports both options ON, so a renamed option cannot
   # turn the leg into a copy of nightly-windows-msvc-dev.
@@ -863,8 +864,8 @@ jobs:
       - name: Test (core areas, the modules below the editor and the editor)
         run: >
           ctest --test-dir build/windows-msvc-dev --output-on-failure --no-tests=error -j 4
-          -L "^(core_[a-z]+|ecs|assets|scene|text|platform|rhi|renderer|engine|editor)$"
-          -LE "benchmark|golden|kit_visual|downloaded|slow|process" --output-junit junit.xml
+          -L "^(core_[a-z]+|ecs|assets|scene|text|ui|platform|rhi|renderer|engine|editor)$"
+          -LE "benchmark|golden|kit_visual|ui_visual|downloaded|slow|process" --output-junit junit.xml
       - name: Check skips
         run: >
           python tools/ctest_check_skips.py --build-dir build/windows-msvc-dev

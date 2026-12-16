@@ -81,3 +81,14 @@ in `tests/ui/data/` (the forbidden-forms corpus in `data/forbidden/`, the approv
 python tools/build.py --target conjure_ui_tests
 ctest --test-dir <build dir> -R "^ui\.|forbid_dependency"
 ```
+
+The CPU goldens of each element kind are `tests/ui/visual/test_ui_visual.cpp` (`conjure_ui_visual_tests`, label
+`ui_visual`): the screens of `tests/ui/data/ui_golden/<kind>.ui.json` drawn by `soft_raster` with the engine font
+through `conjure_freetype` at 1280x720, 1920x1080 and 3440x1440, against the lossless JPEG XL references beside them
+under the widget kit's limits. The test presets leave the label out, so run it by name; `--conjure-update-golden`
+rewrites a reference whose pixels differ.
+
+```
+python tools/build.py --target conjure_ui_visual_tests
+ctest --test-dir <build dir> -L ui_visual
+```
