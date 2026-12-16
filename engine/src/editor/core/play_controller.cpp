@@ -7,7 +7,10 @@
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/log_category.h"
 
+#include "conjure/core/error.h"
 #include "conjure/core/platform_detect.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/project.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/renderer.h"
@@ -62,6 +65,23 @@ namespace conjure::editor {
             return core::make_error(
               protocol_error_code::INTERNAL,
               std::format("the scene snapshot failed: {}", snapshot.get_error().to_string())
+            );
+        }
+        // Before the scripts start, so every OnCreate finds the game UI's instances (19_ui_system.md 17.3), with the
+        // settings of the project being edited, which UI commands change while the editor runs. Nothing else has
+        // changed yet, so a registry that cannot start leaves the editor editing.
+        const engine::project *project = mContext->project();
+        const engine::ui_project_settings noProject = {};
+        const core::result<void> gameUi =
+          mContext->engine().start_game_ui(project != nullptr ? project->description().ui : noProject);
+        if (!gameUi.has_value()) {
+            const core::error &failure = gameUi.get_error();
+            const protocol_error_code code = failure.is(core::error_code::NOT_FOUND)
+              ? protocol_error_code::ASSET_NOT_FOUND
+              : protocol_error_code::IO_ERROR;
+            return core::make_error(
+              code,
+              std::format("play.start: the game UI did not start: {}", failure.to_string())
             );
         }
         mSnapshot.emplace(std::move(snapshot).value());
@@ -133,6 +153,8 @@ namespace conjure::editor {
             captured = mPersist.capture(*mContext, *mSnapshot);
         }
         set_script_mode(false);
+        // After OnDestroy, which may still dispose its UI subscriptions (19_ui_system.md 17.3).
+        mContext->engine().stop_game_ui();
         // After OnDestroy, which may set it again: a script's Time.TimeScale ends with the play session.
         mContext->engine().restore_configured_time_scale();
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER

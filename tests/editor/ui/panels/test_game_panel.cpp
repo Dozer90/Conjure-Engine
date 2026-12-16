@@ -2,6 +2,7 @@
 
 #include "editor_test_support.h"
 
+#include "game_ui/hud_test_support.h"
 #include "kit/support/kit_test_support.h"
 #include "ui/draw_test_support.h"
 #include "ui/picture_test_support.h"
@@ -26,6 +27,7 @@
 
     #include "editor/core/scene_view.h"
 
+    #include "conjure/editor/editor_error.h"
     #include "conjure/editor/protocol/protocol_message.h"
     #include "conjure/editor/screenshot_service.h"
     #include "conjure/renderer/render_scene.h"
@@ -39,6 +41,7 @@
 
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -851,6 +854,198 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         CHECK(cameras() == std::vector<long>{10, 4});
         context.unregister_response_sink(client);
         context.events().unregister_client(client);
+    }
+
+    TEST_CASE("game_panel - with no camera the game UI draws on the kept target, cleared, and no notice shows") {
+        // docs/design/19_ui_system.md 13.18: a title or menu scene has no camera; the game UI is its whole picture.
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        editor_context &context = editor.context();
+        renderer::renderer *engineRenderer = context.renderer();
+        REQUIRE(engineRenderer != nullptr);
+        const std::string camera = editor.create_entity("Main");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto frame = [&]() {
+            draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(480.0f, 360.0f));
+            editor.pump(1);
+        };
+        const auto counter = [&editor](std::string_view name) {
+            const core::json::document stats = editor.ok("profiler.frame_stats");
+            return stats.root()["renderer"][name].as_i64(-1);
+        };
+        const auto notice_shown = []() {
+            for (const kit::record_item &item : kit::current()->record().items()) {
+                if (item.kind == kit::widget_kind::EMPTY_STATE) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+
+        // With the camera, the game UI draws over the camera's picture, after the blit: no UI-only view.
+        frame();
+        frame();
+        REQUIRE(panel.status() == game_view_status::CAMERA);
+        const u64 target = game_surface(context).pictureTarget;
+        CHECK(target != 0);
+        CHECK(counter("viewsRendered") == 1);
+        CHECK(counter("uiListsDrawn") == 1);
+        CHECK(counter("uiOnlyViews") == 0);
+        CHECK(context.engine().game_ui_has_list());
+
+        // The camera goes during play: the panel keeps its target and hands it on, the game UI draws on it alone,
+        // and the picture shows instead of the notice, the status still NO_CAMERA.
+        (void) editor.ok("component.remove", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        frame();
+        frame();
+        CHECK(panel.status() == game_view_status::NO_CAMERA);
+        const engine::game_ui_surface surface = game_surface(context);
+        CHECK(surface.mode == engine::game_ui_surface_mode::PICTURE);
+        CHECK(surface.pictureTarget == target);
+        CHECK(engineRenderer->get_render_target(renderer::render_target_id::from_u64(target)) != nullptr);
+        CHECK(counter("viewsRendered") == 0);
+        CHECK(counter("uiListsDrawn") == 1);
+        CHECK(counter("uiListsRefused") == 0);
+        CHECK(counter("uiOnlyViews") == 1);
+        CHECK_FALSE(notice_shown());
+
+        // The Scene panel's view into its own target is no view of the game picture: the UI-only view stays.
+        scene_view sceneView = {};
+        CONJURE_REQUIRE_OK(sceneView.ensure(*engineRenderer, math::uvec2(64, 64)));
+        sceneView.submit(make_editor_camera_view(editor_camera{}, sceneView.target(), true));
+        frame();
+        CHECK(counter("viewsRendered") == 1);
+        CHECK(counter("uiOnlyViews") == 1);
+        sceneView.release();
+
+        // Stopped, the game UI is gone with the game.
+        (void) editor.ok("play.stop");
+        frame();
+        frame();
+        CHECK_FALSE(context.engine().game_ui_has_list());
+        CHECK(counter("uiListsDrawn") == 0);
+        CHECK(counter("uiOnlyViews") == 0);
+    }
+
+    TEST_CASE("game_panel - a screenshot of a game with no camera reads the panel's picture and follows it") {
+        // docs/design/19_ui_system.md 13.18: with a Game panel the game UI's picture is the panel's; the screenshot
+        // backend reads that target, at its size, and leaves it to the panel.
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        editor_context &context = editor.context();
+        renderer::renderer *engineRenderer = context.renderer();
+        REQUIRE(engineRenderer != nullptr);
+        context.screenshots().set_backend(make_renderer_screenshot_backend(context, *engineRenderer));
+        const std::string camera = editor.create_entity("Main");
+        (void) editor.ok("component.add", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        const auto frame = [&]() {
+            draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(480.0f, 360.0f));
+            editor.pump(1);
+        };
+        const auto args = [&editor](std::string_view name, i64 waitFrames) {
+            const std::filesystem::path path = editor.project_directory() / "shots" / name;
+            return core::json::object(
+              {{"path", path.generic_string()}, {"camera", "game"}, {"waitFrames", waitFrames}}
+            );
+        };
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        frame();
+        (void) editor.ok("component.remove", core::json::object({{"entity", camera}, {"type", "camera"}}));
+        frame();
+        frame();
+        REQUIRE(panel.status() == game_view_status::NO_CAMERA);
+        const engine::game_ui_surface shown = game_surface(context);
+        REQUIRE(shown.mode == engine::game_ui_surface_mode::PICTURE);
+        const renderer::render_target_id picture = renderer::render_target_id::from_u64(shown.pictureTarget);
+        const renderer::render_target *target = engineRenderer->get_render_target(picture);
+        REQUIRE(target != nullptr);
+        const math::uvec2 pictureSize = target->size();
+
+        // The picture is the panel's target at its size, not the request's, and it stays the panel's.
+        const core::json::document shot = editor.ok("view.screenshot", args("panel.png", 0));
+        CHECK(shot.root()["width"].as_i64() == pictureSize.x);
+        CHECK(shot.root()["height"].as_i64() == pictureSize.y);
+        CHECK(game_surface(context).pictureTarget == shown.pictureTarget);
+        CHECK(engineRenderer->get_render_target(picture) != nullptr);
+        CHECK(engineRenderer->stats().uiListsRefused == 0);
+
+        // A picture the GAME surface names while the request waits is the one read.
+        scene_view other = {};
+        CONJURE_REQUIRE_OK(other.ensure(*engineRenderer, math::uvec2(64, 48), rhi::texture_format::RGBA8_UNORM));
+        editor_test::parked_client client(editor);
+        REQUIRE_FALSE(client.dispatch("view.screenshot", args("moved.png", 2)).has_value());
+        engine::game_ui_surface moved = engine::make_game_ui_surface(shown.windowRect, math::vec2(64.0f, 48.0f));
+        moved.pictureTarget = other.target().to_u64();
+        context.engine().set_game_ui_surface(moved);
+        const protocol_response followed = client.wait();
+        REQUIRE(followed.ok);
+        CHECK(followed.result.root()["width"].as_i64() == 64);
+        CHECK(followed.result.root()["height"].as_i64() == 48);
+        other.release();
+
+        // A hidden panel, or one without a target yet, leaves the game UI no picture to take. The first update()
+        // closes the frame the panel last drew in; the second finds a frame it was not drawn in.
+        panel.update(context);
+        panel.update(context);
+        REQUIRE(game_surface(context).mode == engine::game_ui_surface_mode::HIDDEN);
+        CHECK(editor.fail("view.screenshot", args("hidden.png", 0)) == protocol_error_code::NOT_AVAILABLE);
+        context.engine().set_game_ui_surface(engine::make_game_ui_surface(shown.windowRect, shown.surfaceSize));
+        CHECK(editor.fail("view.screenshot", args("none.png", 0)) == protocol_error_code::NOT_AVAILABLE);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("game_panel - a game with no camera from its start gets a target its game UI draws on") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        editor_context &context = editor.context();
+        game_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        // Editing with no camera there is no game: no target.
+        draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(480.0f, 360.0f));
+        editor.pump(1);
+        CHECK(game_surface(context).pictureTarget == 0);
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        for (int frame = 0; frame < 2; ++frame) {
+            draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(480.0f, 360.0f));
+            editor.pump(1);
+        }
+        CHECK(panel.status() == game_view_status::NO_CAMERA);
+        CHECK(panel.views_submitted() == 0);
+        const engine::game_ui_surface first = game_surface(context);
+        REQUIRE(first.pictureTarget != 0);
+        const core::json::document stats = editor.ok("profiler.frame_stats");
+        CHECK(stats.root()["renderer"]["uiOnlyViews"].as_i64(-1) == 1);
+        CHECK(stats.root()["renderer"]["uiListsRefused"].as_i64(-1) == 0);
+
+        // The target follows the panel's size, as a camera's picture does, and the GAME surface with it.
+        renderer::renderer *engineRenderer = context.renderer();
+        REQUIRE(engineRenderer != nullptr);
+        const renderer::render_target *before =
+          engineRenderer->get_render_target(renderer::render_target_id::from_u64(first.pictureTarget));
+        REQUIRE(before != nullptr);
+        const math::uvec2 firstSize = before->size();
+        for (int frame = 0; frame < 2; ++frame) {
+            draw_placed(context, panel, scope, math::vec2(0.0f), math::vec2(320.0f, 240.0f));
+            editor.pump(1);
+        }
+        const engine::game_ui_surface resized = game_surface(context);
+        const renderer::render_target *after =
+          engineRenderer->get_render_target(renderer::render_target_id::from_u64(resized.pictureTarget));
+        REQUIRE(after != nullptr);
+        CHECK(after->size() != firstSize);
+        CHECK(math::vec2(after->size()) == resized.surfaceSize);
+        (void) editor.ok("play.stop");
     }
 
 #endif

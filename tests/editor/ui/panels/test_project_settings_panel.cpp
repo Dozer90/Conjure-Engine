@@ -1114,6 +1114,41 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         CHECK(panel.edits_sent() == 0);
     }
 
+    TEST_CASE("project_settings_panel - the game UI section edits its registry and default font, its text reads only") {
+        editor_test::headless_editor editor = {};
+        project_settings_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 4000.0f));
+        editor_test::ui_kit uiKit;
+        frames(editor, panel, scope, 2);
+        const kit::record_item *section = record().find("ui");
+        REQUIRE(section != nullptr);
+        CHECK(section->kind == kit::widget_kind::SECTION);
+        for (const std::string_view key : {"registry", "default_font"}) {
+            CAPTURE(key);
+            const kit::record_item *field = field_in(project_settings_panel::field_pointer("ui", key));
+            REQUIRE(field != nullptr);
+            CHECK(field->kind == kit::widget_kind::TEXT_FIELD);
+        }
+        // The text pool's settings are one row, the nested object read whole, with no field.
+        (void) row_index(project_settings_panel::field_pointer("ui", "text"));
+        CHECK(field_in(project_settings_panel::field_pointer("ui", "text")) == nullptr);
+        CHECK(label_holds("dynamic_pool_pages"));
+        CHECK(panel.apply_setting(
+          editor.context(),
+          "ui",
+          "registry",
+          core::json::init_value("assets://ui/game.uiregistry.json").to_document()
+        ));
+        CHECK(description(editor).ui.registry == "assets://ui/game.uiregistry.json");
+        CHECK(panel.apply_setting(
+          editor.context(),
+          "ui",
+          "default_font",
+          core::json::init_value("engine://fonts/inter/inter.font.json").to_document()
+        ));
+        CHECK(description(editor).ui.defaultFont == "engine://fonts/inter/inter.font.json");
+    }
+
     TEST_CASE("project_settings_panel - the sections run across the panel from edge to edge") {
         editor_test::headless_editor editor = {};
         project_settings_panel panel = {};

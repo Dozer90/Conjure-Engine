@@ -29,7 +29,7 @@ kind: header
 enum class game_view_status : u8 {
     NO_SCENE = 0,       // no scene is open
     NO_CAMERA,          // the scene has no enabled camera
-    CAMERA              // the game camera resolved; pictures_drawn() counts the frames it was shown
+    CAMERA              // the game camera resolved
 };
 ```
 

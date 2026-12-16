@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `fc640512e7025426`
+- schemaHash: `33de7d2035e27817`
 - commands: 127
 
 ## `asset.create_folder`
@@ -1315,7 +1315,10 @@ Notes: play.start sets the session clocks to 0; while editing they keep the valu
 Flags: `requires_scene`, `editing_only`, `not_in_batch`
 
 Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until play.stop: a scene
-edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop.
+edit is executed without being recorded, an on_disk command (a file change) is kept for play.stop. Starts the game
+UI first (the project's ui.registry; its STARTUP instances exist before any OnCreate); a registry that names no
+asset answers ASSET_NOT_FOUND and one that cannot be read or is not a registry answers IO_ERROR, the editor still
+editing. play.stop stops the game UI after OnDestroy.
 
 Arguments:
 
@@ -1590,12 +1593,13 @@ Notes: other keys: `any`
 - `managedFullCollections`: `integer`; generation 2 collections in the latest frame
 - `renderer`: `object`; the last frame's renderer counters, in a session with a renderer: viewsRendered,
   viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, instancesCulled, trianglesDrawn,
-  lightsRendered, lightsDropped, spritesDropped, msaaSampleCount, uiListsDrawn, uiListsRefused and
-  uiCommandsRefused; viewsSkipped, lightsDropped, spritesDropped, uiListsRefused and uiCommandsRefused count what
-  the frame left out, every frame, while the log warns once when that starts; msaaSampleCount is the MSAA sample
-  count the frame's views rendered with after the device's fallback, 1 when no view rendered; uiListsDrawn and
+  lightsRendered, lightsDropped, spritesDropped, msaaSampleCount, uiListsDrawn, uiListsRefused, uiCommandsRefused
+  and uiOnlyViews; viewsSkipped, lightsDropped, spritesDropped, uiListsRefused and uiCommandsRefused count what the
+  frame left out, every frame, while the log warns once when that starts; msaaSampleCount is the MSAA sample count
+  the frame's views rendered with after the device's fallback, 1 when no view rendered; uiListsDrawn and
   uiListsRefused count the game UI lists drawn and not drawn, uiCommandsRefused the commands refused inside them;
-  the log names the reason
+  the log names the reason; uiOnlyViews counts the game pictures no camera view drew into, each cleared to black and
+  given only the game UI, which viewsRendered does not count
 - `simulationTime`: `number`; the engine's scaled seconds since it started, which project.open restarts
 - `fixedStepIndex`: `integer`; the engine's fixed steps since it started, which project.open restarts
 
@@ -2568,7 +2572,10 @@ Flags: `async`, `not_in_batch`
 Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a lossless JPEG
 XL when format is "jxl" or the path ends in .jxl (a relative path is relative to the project root). debugView
 (default "lit") is the picture's own shading, whatever view.set_debug_view set for the Scene panel:
-"ambient_occlusion" shows the ambient-occlusion term alone as grey.
+"ambient_occlusion" shows the ambient-occlusion term alone as grey. Camera "game" while a game runs in a scene with
+no camera is the game UI alone, at the game UI surface's size (not width x height; the reply gives the captured
+size); it answers STALE_STATE when the game stops, its game UI stops painting or the Game panel is hidden while it
+waits.
 
 Arguments:
 

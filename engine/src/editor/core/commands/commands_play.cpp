@@ -245,7 +245,9 @@ namespace conjure::editor::support {
             "play.start",
             "Snapshots the scene and runs the simulation (EDITING -> PLAYING); the undo stack is frozen until "
             "play.stop: a scene edit is executed without being recorded, an on_disk command (a file change) is kept "
-            "for play.stop.",
+            "for play.stop. Starts the game UI first (the project's ui.registry; its STARTUP instances exist before "
+            "any OnCreate); a registry that names no asset answers ASSET_NOT_FOUND and one that cannot be read or is "
+            "not a registry answers IO_ERROR, the editor still editing. play.stop stops the game UI after OnDestroy.",
             std::string(EMPTY_SCHEMA),
             stateSchema,
             command_flags::REQUIRES_SCENE | command_flags::EDITING_ONLY | command_flags::NOT_IN_BATCH,

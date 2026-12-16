@@ -58,6 +58,21 @@ namespace conjure::editor::ui {
 
     bool scene_picture::render(renderer::renderer *instance, const renderer::render_view &view) {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        if (!prepare(instance)) {
+            return false;
+        }
+        mView->submit(view);
+        ++mViewsSubmitted;
+        return true;
+#else
+        (void) instance;
+        (void) view;
+        return false;
+#endif
+    }
+
+    bool scene_picture::prepare(renderer::renderer *instance) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (instance == nullptr || !mHasRectangle) {
             return false;
         }
@@ -95,12 +110,9 @@ namespace conjure::editor::ui {
             mTextureOwner = backend;
             mRegisteredColour = colour;
         }
-        mView->submit(view);
-        ++mViewsSubmitted;
         return true;
 #else
         (void) instance;
-        (void) view;
         return false;
 #endif
     }

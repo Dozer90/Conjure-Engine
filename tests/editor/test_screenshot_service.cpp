@@ -82,6 +82,25 @@ namespace {
             }
     };
 
+    /// <summary>
+    /// A backend whose picture has a size of its own, whatever the request asked for (a picture of the game UI
+    /// alone has the size of the game UI's surface).
+    /// </summary>
+    class sized_backend final : public screenshot_backend {
+        public:
+            core::result<void> begin(const screenshot_request &request) override {
+                (void) request;
+                return core::result<void>::success();
+            }
+
+            core::result<core::image> capture(const screenshot_request &request) override {
+                (void) request;
+                core::image image(24, 10);
+                image.fill(core::rgba8{40, 50, 60, 255});
+                return image;
+            }
+    };
+
     std::vector<std::byte> read_bytes(const std::filesystem::path &path) {
         std::ifstream input(path, std::ios::binary);
         REQUIRE(input.is_open());
@@ -184,6 +203,23 @@ TEST_SUITE("editor/screenshot_service") {
         CHECK(editor.context().screenshots().completed_count() == 1);
         CHECK(editor.context().screenshots().pending_count() == 0);
         CHECK(editor.context().screenshots().encoding_count() == 0);
+    }
+
+    TEST_CASE("screenshot_service - the reply gives the size of the picture taken, not the one asked for") {
+        editor_test::headless_editor editor = {};
+        editor.context().screenshots().set_backend(std::make_unique<sized_backend>());
+        const std::filesystem::path path = editor.project_directory() / "shots" / "sized.png";
+        const core::json::document result = editor.ok(
+          "view.screenshot",
+          core::json::object({{"path", path.generic_string()}, {"width", 16}, {"height", 8}})
+        );
+        CHECK(result.root()["width"].as_i64() == 24);
+        CHECK(result.root()["height"].as_i64() == 10);
+        REQUIRE(std::filesystem::is_regular_file(path));
+        const core::result<core::image> decoded = core::image::load_png(read_bytes(path));
+        CONJURE_REQUIRE_OK(decoded);
+        CHECK(decoded.value().width() == 24);
+        CHECK(decoded.value().height() == 10);
     }
 
     TEST_CASE("screenshot_service - the PNG is encoded off the main thread and the reply arrives through a frame") {

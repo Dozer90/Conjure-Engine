@@ -6,13 +6,17 @@
 #include "conjure/editor/editor_context.h"
 #include "conjure/editor/editor_error.h"
 #include "conjure/editor/entity_ref.h"
+#include "conjure/editor/play_controller.h"
 #include "conjure/editor/screenshot_service.h"
 
 #include "conjure/core/json/document.h"
 #include "conjure/core/string_id.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/world.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/main_camera.h"
+#include "conjure/engine/ui_event_router.h"
 #include "conjure/renderer/camera.h"
 #include "conjure/renderer/components.h"
 #include "conjure/renderer/render_target.h"
@@ -21,6 +25,9 @@
 #include "conjure/rhi/texture_format.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
+#include "conjure/ui/draw_data.h"
+#include "conjure/ui/handles.h"
+#include "conjure/ui/ui_runtime.h"
 
 #include <algorithm>
 #include <format>
@@ -87,14 +94,23 @@ namespace conjure::editor {
         /// <summary>
         /// view.screenshot through the renderer: a scene_view of the requested size, the view of the requested
         /// camera submitted every frame the request waits, and a read-back once a frame has been drawn into it.
+        /// A "game" picture while a game runs in a scene with no camera is the game UI's alone (docs/design/
+        /// 19_ui_system.md 13.18), drawn by the renderer's UI-only view at the GAME surface's size: the Game panel's
+        /// target when the panel shows the picture, else a target of the backend's own that the GAME surface names
+        /// (game_ui_surface::pictureTarget) until the capture. Such a request ends with STALE_STATE when the picture
+        /// stops being drawn while it waits, so it never holds the requests behind it.
         /// </summary>
         class renderer_screenshot_backend final : public screenshot_backend {
             private:
                 editor_context *mContext = nullptr;
                 renderer::renderer *mRenderer = nullptr;
                 scene_view mView = {};
+                renderer::render_target_id mPanelPicture = {};  // the Game panel's target a game UI capture reads
                 u64 mFramesSeen = 0;        // frames_rendered() the last frame_rendered() answered for
                 u64 mSubmittedFrame = 0;    // renderer::frame_count() when the view was last queued
+                bool mGameUi = false;       // the request takes the game UI's picture: no view is queued for it
+                bool mSurfaceNamesView = false; // the GAME surface names mView's target
+                bool mStale = false;        // the game UI's picture stopped being drawn while the request waited
 
             public:
                 renderer_screenshot_backend(editor_context &context, renderer::renderer &target) noexcept :
@@ -107,14 +123,18 @@ namespace conjure::editor {
                 core::result<void> begin(const screenshot_request &request) override {
                     // The service takes one picture at a time, so nothing is in flight here; a target left by
                     // a request that was begun and never captured goes first.
-                    mView.release();
+                    release();
+                    mFramesSeen = 0;
+                    mStale = false;
+                    if (const ui::draw_data *paint = game_ui_alone(request); paint != nullptr) {
+                        return begin_game_ui(*paint);
+                    }
                     // Display-referred, as the runtime's swapchain is, so a game's UI can draw into the picture.
                     CONJURE_TRY(mView.ensure(
                       *mRenderer,
                       math::uvec2(request.width, request.height),
                       rhi::texture_format::RGBA8_UNORM
                     ));
-                    mFramesSeen = 0;
                     // The camera must resolve now, so a request for a camera that does not exist fails when it
                     // is made instead of producing an empty picture.
                     core::result<renderer::render_view> view = screenshot_view(*mContext, request, mView.target());
@@ -129,8 +149,9 @@ namespace conjure::editor {
 
                 void prepare_frame(const screenshot_request &request) override {
                     // Once per rendered frame: a request made over the protocol is ticked in the frame that
-                    // begin() already queued the view for, and a second copy would draw the scene twice.
-                    if (!mView.is_valid() || mSubmittedFrame == mRenderer->frame_count()) {
+                    // begin() already queued the view for, and a second copy would draw the scene twice. The game
+                    // UI's picture needs no view: the GAME context's list draws on it every frame.
+                    if (mGameUi || !mView.is_valid() || mSubmittedFrame == mRenderer->frame_count()) {
                         return;
                     }
                     // A camera that went away while the request waited leaves the last picture in the target.
@@ -144,7 +165,16 @@ namespace conjure::editor {
 
                 bool frame_rendered(const screenshot_request &request) override {
                     (void) request;
-                    const u64 rendered = mView.frames_rendered();
+                    if (mGameUi && !follow_game_ui_picture()) {
+                        // Nothing draws the picture any more: the request ends now, answered by capture(), instead
+                        // of holding every later screenshot behind it until its reply times out.
+                        release();
+                        mStale = true;
+                    }
+                    if (mStale) {
+                        return true;
+                    }
+                    const u64 rendered = frames_rendered();
                     if (rendered == mFramesSeen) {
                         return false;
                     }
@@ -154,16 +184,158 @@ namespace conjure::editor {
 
                 core::result<core::image> capture(const screenshot_request &request) override {
                     (void) request;
+                    if (mStale) {
+                        mStale = false;
+                        return core::make_error(
+                          protocol_error_code::STALE_STATE,
+                          "camera \"game\": the game stopped, its game UI stopped painting or the Game panel that "
+                          "showed it was hidden while the screenshot waited"
+                        );
+                    }
+                    if (mPanelPicture.is_valid()) {
+                        core::result<core::image> image = mRenderer->read_back(mPanelPicture);
+                        release();
+                        return image;
+                    }
                     if (!mView.is_valid()) {
                         return core::make_error(protocol_error_code::INTERNAL, "no render target to read back");
                     }
                     core::result<core::image> image = mRenderer->read_back(mView.target());
-                    mView.release();
+                    release();
                     return image;
                 }
 
                 void abandon() noexcept override {
                     mView.forget();
+                    mPanelPicture = {};
+                    mGameUi = false;
+                    mSurfaceNamesView = false;
+                    mStale = false;
+                }
+
+            private:
+                /// <summary>
+                /// For a "game" picture while a game runs in a scene with no camera whose game UI paints, the picture
+                /// the player sees is the game UI's alone: its paint, which gives the picture's size. nullptr for
+                /// every other request.
+                /// </summary>
+                [[nodiscard]] const ui::draw_data *game_ui_alone(const screenshot_request &request) {
+                    if (request.camera != "game" || mContext->play().is_editing() || !mContext->has_scene()) {
+                        return nullptr;
+                    }
+                    const ui::draw_data *paint = game_ui_paint();
+                    if (paint == nullptr || paint->commands.empty() || paint->viewport.is_empty()
+                        || game_camera(*mContext, {}).has_value()) {
+                        return nullptr;
+                    }
+                    return paint;
+                }
+
+                [[nodiscard]] const ui::draw_data *game_ui_paint() const noexcept {
+                    const ui::ui_runtime *runtime = mContext->engine_context().ui;
+                    return runtime != nullptr ? runtime->draw_data_of(ui::GAME_CONTEXT) : nullptr;
+                }
+
+                /// <summary>
+                /// A Game panel that shows the picture holds it already. Without one (a headless or off-screen
+                /// editor) the GAME surface is the window's, and a target of that size takes the game UI until the
+                /// capture. A hidden or closed panel leaves the game UI no picture.
+                /// </summary>
+                core::result<void> begin_game_ui(const ui::draw_data &paint) {
+                    engine::application &app = mContext->engine();
+                    engine::game_ui_surface surface = app.current_game_ui_surface();
+                    if (surface.mode == engine::game_ui_surface_mode::PICTURE) {
+                        const renderer::render_target_id picture =
+                          renderer::render_target_id::from_u64(surface.pictureTarget);
+                        const renderer::render_target *target = mRenderer->get_render_target(picture);
+                        if (target == nullptr) {
+                            return core::make_error(
+                              protocol_error_code::NOT_AVAILABLE,
+                              "camera \"game\": the scene has no enabled camera and the Game panel has no picture yet"
+                            );
+                        }
+                        mPanelPicture = picture;
+                        mFramesSeen = target->frames_rendered();
+                        mGameUi = true;
+                        return core::result<void>::success();
+                    }
+                    if (surface.mode != engine::game_ui_surface_mode::WINDOW) {
+                        return core::make_error(
+                          protocol_error_code::NOT_AVAILABLE,
+                          "camera \"game\": the scene has no enabled camera and the Game panel that shows the game UI "
+                          "is hidden"
+                        );
+                    }
+                    const math::urect viewport = paint.viewport;
+                    CONJURE_TRY(mView.ensure(
+                      *mRenderer,
+                      math::uvec2(viewport.right(), viewport.bottom()),
+                      rhi::texture_format::RGBA8_UNORM
+                    ));
+                    surface.pictureTarget = mView.target().to_u64();
+                    app.set_game_ui_surface(surface);
+                    mSurfaceNamesView = true;
+                    mGameUi = true;
+                    return core::result<void>::success();
+                }
+
+                /// <summary>
+                /// While a game UI request waits: true while its picture still takes the game UI. The Game panel's
+                /// picture is followed to the target the panel hands over now (a resize or a target made again
+                /// names another one, whose next frame is then waited for). False once the game stopped, its game
+                /// UI paints nothing or the GAME surface no longer names the picture (the panel was hidden or
+                /// closed).
+                /// </summary>
+                [[nodiscard]] bool follow_game_ui_picture() {
+                    if (mContext->play().is_editing()) {
+                        return false;
+                    }
+                    const ui::draw_data *paint = game_ui_paint();
+                    if (paint == nullptr || paint->commands.empty()) {
+                        return false;
+                    }
+                    const engine::game_ui_surface surface = mContext->engine().current_game_ui_surface();
+                    if (mSurfaceNamesView) {
+                        return surface.pictureTarget == mView.target().to_u64();
+                    }
+                    if (surface.mode != engine::game_ui_surface_mode::PICTURE || surface.pictureTarget == 0) {
+                        return false;
+                    }
+                    const renderer::render_target_id picture =
+                      renderer::render_target_id::from_u64(surface.pictureTarget);
+                    if (picture != mPanelPicture) {
+                        const renderer::render_target *target = mRenderer->get_render_target(picture);
+                        mPanelPicture = picture;
+                        mFramesSeen = target != nullptr ? target->frames_rendered() : 0;
+                    }
+                    return true;
+                }
+
+                [[nodiscard]] u64 frames_rendered() const noexcept {
+                    if (!mPanelPicture.is_valid()) {
+                        return mView.frames_rendered();
+                    }
+                    const renderer::render_target *target = mRenderer->get_render_target(mPanelPicture);
+                    return target != nullptr ? target->frames_rendered() : 0;
+                }
+
+                /// <summary>
+                /// Lets go of the request's picture: the GAME surface no longer names a target of the backend's, and
+                /// that target is destroyed.
+                /// </summary>
+                void release() noexcept {
+                    if (mSurfaceNamesView) {
+                        engine::application &app = mContext->engine();
+                        engine::game_ui_surface surface = app.current_game_ui_surface();
+                        if (surface.pictureTarget == mView.target().to_u64()) {
+                            surface.pictureTarget = 0;
+                            app.set_game_ui_surface(surface);
+                        }
+                    }
+                    mView.release();
+                    mPanelPicture = {};
+                    mGameUi = false;
+                    mSurfaceNamesView = false;
                 }
         };
     }

@@ -140,6 +140,8 @@ namespace conjure::editor::support {
                     {"uiListsDrawn", render.uiListsDrawn},
                     {"uiListsRefused", render.uiListsRefused},
                     {"uiCommandsRefused", render.uiCommandsRefused},
+                    // Game pictures no camera drew, cleared and given only the game UI (a title or menu scene).
+                    {"uiOnlyViews", render.uiOnlyViews},
                   })
                 );
             }
@@ -177,12 +179,13 @@ namespace conjure::editor::support {
             R"("renderer":{"type":"object","description":"the last frame's renderer counters, in a session with )"
             R"(a renderer: viewsRendered, viewsSkipped, passesExecuted, drawCalls, dispatches, instancesDrawn, )"
             R"(instancesCulled, trianglesDrawn, lightsRendered, lightsDropped, spritesDropped, msaaSampleCount, )"
-            R"(uiListsDrawn, uiListsRefused and uiCommandsRefused; viewsSkipped, lightsDropped, spritesDropped, )"
-            R"(uiListsRefused and uiCommandsRefused count what the frame left out, every frame, while the log warns )"
-            R"(once when that starts; msaaSampleCount is the MSAA sample count the frame's views rendered with after )"
-            R"(the device's fallback, 1 when no view rendered; uiListsDrawn and uiListsRefused count the game UI )"
-            R"(lists drawn and not drawn, uiCommandsRefused the commands refused inside them; the log names the )"
-            R"(reason"},)"
+            R"(uiListsDrawn, uiListsRefused, uiCommandsRefused and uiOnlyViews; viewsSkipped, lightsDropped, )"
+            R"(spritesDropped, uiListsRefused and uiCommandsRefused count what the frame left out, every frame, while )"
+            R"(the log warns once when that starts; msaaSampleCount is the MSAA sample count the frame's views )"
+            R"(rendered with after the device's fallback, 1 when no view rendered; uiListsDrawn and uiListsRefused )"
+            R"(count the game UI lists drawn and not drawn, uiCommandsRefused the commands refused inside them; the )"
+            R"(log names the reason; uiOnlyViews counts the game pictures no camera view drew into, each cleared to )"
+            R"(black and given only the game UI, which viewsRendered does not count"},)"
             R"("simulationTime":{"type":"number",)"
             R"("description":"the engine's scaled seconds since it started, which project.open restarts"},)"
             R"("fixedStepIndex":{"type":"integer",)"

@@ -89,7 +89,7 @@ class CONJURE_API game_panel final : public editor_panel
 
 <div class="function-declaration" id="function-pictures-drawn-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> pictures_drawn() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Frames in which the panel showed the game camera&#x27;s picture; stays 0 where no ImGui renderer exists to show it (headless, the <code>null</code> device).</p>
+<p>Frames in which the panel showed the game picture: the game camera&#x27;s, or the game UI&#x27;s alone when no camera shows the game. Stays 0 where no ImGui renderer exists to show it (headless, the <code>null</code> device).</p>
 
 #### `rect_min` {#function-rect-min}
 
@@ -117,7 +117,7 @@ class CONJURE_API game_panel final : public editor_panel
 
 <div class="function-declaration" id="function-shown-texture-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../../engine/core/types.html#symbol-u64">u64</a> shown_texture() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The ImGui texture id of the picture (<code>scene_picture::shown_texture</code>): what the panel draws over its black backdrop while it shows the game camera; 0 while there is none to draw (no ImGui renderer, no target).</p>
+<p>The ImGui texture id of the picture (<code>scene_picture::shown_texture</code>): what the panel draws over its black backdrop while it shows the game picture (the game camera&#x27;s, or the game UI&#x27;s alone when no camera shows the game); 0 while there is none to draw (no ImGui renderer, no target).</p>
 
 #### `status` {#function-status}
 

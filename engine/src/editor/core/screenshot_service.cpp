@@ -381,7 +381,12 @@ namespace conjure::editor {
                 }
                 continue;
             }
-            encode_and_complete(due.request, due.reply, std::move(captured).value());
+            // The reply gives the size of the picture taken, which a picture of the game UI alone takes from its
+            // surface.
+            screenshot_request taken = due.request;
+            taken.width = captured.value().width();
+            taken.height = captured.value().height();
+            encode_and_complete(std::move(taken), due.reply, std::move(captured).value());
         }
     }
 

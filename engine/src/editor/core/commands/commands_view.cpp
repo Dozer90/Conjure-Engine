@@ -320,7 +320,10 @@ namespace conjure::editor::support {
             "Renders width x height pixels through the chosen camera after waitFrames frames and writes a PNG, or a "
             "lossless JPEG XL when format is \"jxl\" or the path ends in .jxl (a relative path is relative to the "
             "project root). debugView (default \"lit\") is the picture's own shading, whatever view.set_debug_view "
-            "set for the Scene panel: \"ambient_occlusion\" shows the ambient-occlusion term alone as grey.",
+            "set for the Scene panel: \"ambient_occlusion\" shows the ambient-occlusion term alone as grey. Camera "
+            "\"game\" while a game runs in a scene with no camera is the game UI alone, at the game UI surface's size "
+            "(not width x height; the reply gives the captured size); it answers STALE_STATE when the game stops, its "
+            "game UI stops painting or the Game panel is hidden while it waits.",
             R"({"type":"object","properties":{"path":{"type":"string"},"width":{"type":"integer","minimum":1},)"
             R"("height":{"type":"integer","minimum":1},"camera":{"type":"string"},)"
             R"("format":{"type":"string","enum":["png","jxl"]},)"

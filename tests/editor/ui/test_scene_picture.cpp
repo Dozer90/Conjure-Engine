@@ -122,6 +122,25 @@ TEST_SUITE("editor/ui/scene_picture") {
         CHECK(instance.imgui()->texture_count() == texturesBefore);
     }
 
+    TEST_CASE("scene_picture - prepare keeps the target and its texture and queues no view") {
+        editor_test::picture_editor fixture = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        renderer::renderer &instance = fixture.window_renderer();
+        scene_picture picture("test");
+        CHECK_FALSE(picture.prepare(&instance));
+        scope.begin_frame();
+        picture.set_rectangle(math::vec2(40.0f, 30.0f), math::vec2(160.0f, 90.0f));
+        CHECK(picture.prepare(&instance));
+        scope.end_frame();
+        CHECK(picture.has_target());
+        CHECK(picture.target_size() == math::uvec2(160, 90));
+        CHECK(picture.texture_id() != 0);
+        CHECK(picture.views_submitted() == 0);
+        CHECK(instance.submitted_view_count() == 0);
+        fixture.end_frame();
+        CHECK(instance.stats().viewsRendered == 0);
+    }
+
     TEST_CASE("scene_picture - draws into a target of the colour format it was made with") {
         editor_test::picture_editor fixture = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));

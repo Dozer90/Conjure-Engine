@@ -331,15 +331,22 @@ passed on to `scene_view::ensure`, where another format makes a new target): the
 display-referred like the runtime's swapchain, so a game's UI can draw after the blit; the Scene panel keeps the default
 `RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). Playing or paused, every frame the Game
 panel draws it hands the application the game UI's GAME surface (`engine::application::set_game_ui_surface`, 19 14.8,
-6.5 and 4.5): the picture's rectangle in window coordinates and the map onto the pixels of the target drawn this frame,
-which keeps its size while the left button is down. Paused, the game UI still draws and protocol input still reaches it;
-only a person's input stays with the editor. Its `update()` empties the surface (`game_ui_surface::hidden()`) when no
-game runs (editing) or the panel was not drawn since the last update (hidden or closed); a panel with no area hands over
-an empty surface too. A headless editor has no Game panel, so the surface stays the window. The Scene panel queues the
-editor camera in `update()` every frame it is open, so it stays the renderer's first view; its view sets
-`renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where nothing drew, and the
-overlays stack in the options strip's order (Grid under the scene, bounds under the colliders); the play outline is
-drawn last, over every overlay.
+6.5 and 4.5): the picture's rectangle in window coordinates, the map onto the pixels of the target drawn this frame,
+which keeps its size while the left button is down, and that target (`game_ui_surface::pictureTarget`), which the game
+UI draws into. A game whose camera goes keeps the target: the renderer's UI-only view clears it to black under the game
+UI (19 13.18), and the panel shows the picture while the game UI draws a list, the "No camera" notice only when it does
+not. Paused, the game UI still draws and protocol input still reaches it; only a person's input stays with the editor.
+Its `update()` empties the surface (`game_ui_surface::hidden()`) when no game runs (editing) or the panel was not drawn
+since the last update (hidden or closed); a panel with no area hands over an empty surface too. A headless editor has no
+Game panel, so the surface stays the window, onto which the editor draws no game UI: a `view.screenshot` of camera
+"game" in a game with no camera names a target of its own as the game picture until its capture, at the size of the game
+UI's surface; with a Game panel it reads the panel's target, following the target the panel hands over while it waits.
+Such a request ends with `STALE_STATE` when the game stops, its game UI stops painting or the panel is hidden while it
+waits, so it never holds the screenshots behind it. The Scene panel queues the editor camera in `update()` every
+frame it is open, so it stays the renderer's
+first view; its view sets `renderer::view_flags::KEEP_COVERAGE_ALPHA`, so the theme's backdrop and the Grid show where
+nothing drew, and the overlays stack in the options strip's order (Grid under the scene, bounds under the colliders);
+the play outline is drawn last, over every overlay.
 
 The shell after editor UX round 2 (2026-12-09):
 - Title area (the kit menu bar, `editor_workspace_menus.cpp`): the project name, "/", the scene file name and, only

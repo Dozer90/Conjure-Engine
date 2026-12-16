@@ -30,9 +30,14 @@
 //
 // Playing or paused, the picture is the game UI's GAME surface (docs/design/19_ui_system.md 14.8, 6.5): every frame
 // the panel draws, it gives the application (engine::application::set_game_ui_surface) the picture's rectangle in
-// window coordinates and the map from there to the pixels of the picture's target. Paused, the game UI still draws
-// and protocol input still reaches it, while a person's input stays with the editor. Stopped, hidden, closed or with
-// no area, the surface is empty (engine::game_ui_surface::hidden()).
+// window coordinates, the map from there to the pixels of the picture's target and that target
+// (game_ui_surface::pictureTarget), which the game UI draws into. Paused, the game UI still draws and protocol input
+// still reaches it, while a person's input stays with the editor. Stopped, hidden, closed or with no area, the
+// surface is empty (engine::game_ui_surface::hidden()). With no camera the panel keeps a target at its size while a
+// game runs (it makes one for a game that starts without a camera) and the game UI draws on it, cleared to black (19
+// 13.18): the panel shows the picture whenever the game UI drew onto it in the last frame
+// (engine::application::game_ui_has_list), and the notice only when it did not. The status stays NO_CAMERA, so the
+// two cases can be told apart.
 //
 // The picture is queued while the panel draws, after the Scene panel's (which queues in update()), so the game
 // camera is always the second view the renderer draws: its per-view state (auto-exposure history) stays its own
@@ -48,7 +53,7 @@ namespace conjure::editor::ui {
     enum class game_view_status : u8 {
         NO_SCENE = 0,       // no scene is open
         NO_CAMERA,          // the scene has no enabled camera
-        CAMERA              // the game camera resolved; pictures_drawn() counts the frames it was shown
+        CAMERA              // the game camera resolved
     };
 
     /// <summary>
@@ -105,8 +110,8 @@ namespace conjure::editor::ui {
             }
 
             /// <summary>
-            /// Frames in which the panel showed the game camera's picture; stays 0 where no ImGui renderer exists
-            /// to show it (headless, the null device).
+            /// Frames in which the panel showed the game picture: the game camera's, or the game UI's alone when no
+            /// camera shows the game. Stays 0 where no ImGui renderer exists to show it (headless, the null device).
             /// </summary>
             [[nodiscard]] u64 pictures_drawn() const noexcept {
                 return mPicturesDrawn;
@@ -119,7 +124,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The ImGui texture id of the picture (scene_picture::shown_texture): what the panel draws over its black
-            /// backdrop while it shows the game camera; 0 while there is none to draw (no ImGui renderer, no target).
+            /// backdrop while it shows the game picture (the game camera's, or the game UI's alone when no camera
+            /// shows the game); 0 while there is none to draw (no ImGui renderer, no target).
             /// </summary>
             [[nodiscard]] u64 shown_texture() const noexcept;
 

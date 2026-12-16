@@ -62,6 +62,14 @@ namespace conjure::editor::ui {
             }
         }
 
+        /// <summary>
+        /// True when the last frame drew the game UI onto the game picture (19 13.18): the panel shows the picture
+        /// for it when no camera draws the game.
+        /// </summary>
+        [[nodiscard]] bool game_ui_drawn(editor_context &context) noexcept {
+            return !context.play().is_editing() && context.engine().game_ui_has_list();
+        }
+
         [[nodiscard]] std::string_view status_message(game_view_status status) noexcept {
             switch (status) {
                 case game_view_status::NO_SCENE:
@@ -149,22 +157,28 @@ namespace conjure::editor::ui {
         // The camera view.screenshot calls "game", into this panel's own target; the renderer derives the
         // projection's aspect from the target, which has the panel's shape.
         mStatus = context.has_scene() ? game_view_status::NO_CAMERA : game_view_status::NO_SCENE;
-        bool rendered = false;
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         if (context.has_scene()) {
             const core::result<renderer::render_view> view = resolve_camera_view(context, "game", {});
             if (view.has_value()) {
                 mStatus = game_view_status::CAMERA;
-                rendered = mPicture->render(context.renderer(), view.value());
+                (void) mPicture->render(context.renderer(), view.value());
             }
+        }
+        // With no camera a game still needs its picture: the game UI draws on it alone (19 13.18).
+        if (mStatus == game_view_status::NO_CAMERA && !context.play().is_editing()) {
+            (void) mPicture->prepare(context.renderer());
         }
 #endif
         // The picture over black, the colour of game pixels nothing was drawn into (the runtime's window shows black
         // where its views drew nothing; game pixels are never themed, 04_editor.md 3.15), only a texture the picture
-        // hands out. Playing or paused, the play border frames it: it is no game pixel. The picture is the input
-        // surface too: a press in it never moves a floating window, and it tells where the game's mouse is; it is out
-        // of keyboard navigation, so keys the game reads never activate it.
-        const u64 texture = mStatus == game_view_status::CAMERA ? mPicture->shown_texture() : 0;
+        // hands out. With no camera the game UI still draws on the picture, cleared to black (19 13.18), so the
+        // picture shows whenever the game UI drew a list onto it; the notice shows only when nothing draws the game.
+        // Playing or paused, the play border frames it: it is no game pixel. The picture is the input surface too: a
+        // press in it never moves a floating window, and it tells where the game's mouse is; it is out of keyboard
+        // navigation, so keys the game reads never activate it.
+        const bool showsPicture = mStatus == game_view_status::CAMERA || game_ui_drawn(context);
+        const u64 texture = showsPicture ? mPicture->shown_texture() : 0;
         kit::picture_props picture = {};
         picture.texture = texture;
         picture.backdrop = texture != 0 ? kit::picture_backdrop::BLACK : kit::picture_backdrop::NONE;
@@ -174,20 +188,23 @@ namespace conjure::editor::ui {
         if (texture != 0) {
             ++mPicturesDrawn;
         }
-        if (const std::string_view message = status_message(mStatus); !message.empty()) {
+        if (const std::string_view message = status_message(mStatus); !message.empty() && !showsPicture) {
             (void) kit::empty_state(STATUS_KEY, {.icon = icon(), .text = message}, area);
         }
 
         // Playing or paused, the picture is the GAME surface (19 14.8, 6.5): its rectangle in window coordinates,
-        // the ones pointer events carry, onto the pixels of the target it shows. That is the target drawn this frame,
-        // which keeps its size while the left button is down (the picture is stretched meanwhile), else the size the
-        // picture would give it. Paused, the surface stays, so the game UI keeps drawing and protocol input still
-        // reaches it (19 4.5); only a person's input stays with the editor. A panel with no area has no surface, and
-        // outside a game there is none.
+        // the ones pointer events carry, onto the pixels of the target it shows, which the game UI draws into (19
+        // 13.18). That is the target drawn this frame, which keeps its size while the left button is down (the picture
+        // is stretched meanwhile), or the one kept from an earlier frame, else the size the picture would give one.
+        // Paused, the surface stays, so the game UI keeps drawing (19 4.5); only a person's input stays with the
+        // editor. A panel with no area has no surface, and outside a game there is none.
         engine::game_ui_surface surface = engine::game_ui_surface::hidden();
         if (!context.play().is_editing() && available.x > 0.0f && available.y > 0.0f) {
-            const math::uvec2 pixels = rendered ? mPicture->target_size() : mPicture->pixel_size();
+            const math::uvec2 pixels = mPicture->has_target() ? mPicture->target_size() : mPicture->pixel_size();
             surface = engine::make_game_ui_surface(math::rect{mRectMin, mRectMin + mRectSize}, math::vec2(pixels));
+            if (surface.mode == engine::game_ui_surface_mode::PICTURE) {
+                surface.pictureTarget = mPicture->target_id();
+            }
         }
         hand_over_game_surface(context, surface);
 

@@ -458,8 +458,8 @@ TEST_SUITE("editor/builtin_commands") {
             CHECK(counters[counter].is_number());
             CHECK(counters[counter].as_i64(-1) == 0);
         }
-        // No game UI in this session: no list drawn, none refused.
-        for (const std::string_view counter : {"uiListsDrawn", "uiListsRefused", "uiCommandsRefused"}) {
+        // No game UI in this session: no list drawn, none refused, no picture given to the game UI alone.
+        for (const std::string_view counter : {"uiListsDrawn", "uiListsRefused", "uiCommandsRefused", "uiOnlyViews"}) {
             CAPTURE(counter);
             CHECK(counters[counter].is_number());
             CHECK(counters[counter].as_i64(-1) == 0);

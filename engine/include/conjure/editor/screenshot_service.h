@@ -19,11 +19,14 @@
 // asked number of frames, captures an RGBA8 image through its backend on the main thread, then hands the image
 // to a core::jobs job that encodes the file (PNG, or lossless JPEG XL through the renderer's encoder) and writes
 // it (a 16384 x 16384 capture must not stall the frame); the job posts the completion back to the main thread,
-// which answers {path, width, height, frame, format}. Without a job system the encode runs inline. The renderer
-// backend draws the scene through the requested camera ("editor", "game" or a camera entity), in the requested
-// shading (debugView), into a render target of the requested size and captures it through renderer::read_back
-// once a frame has been rendered into it; on the null RHI (every headless run) there is no backend and the
-// request fails with NOT_AVAILABLE. Tests install a memory backend that paints a solid colour.
+// which answers {path, width, height, frame, format}, the size of the picture taken. Without a job system the encode
+// runs inline. The renderer backend draws the scene through the requested camera ("editor", "game" or a camera
+// entity), in the requested shading (debugView), into a render target of the requested size and captures it through
+// renderer::read_back once a frame has been rendered into it. A "game" picture while a game runs in a scene with no
+// camera holds the game UI alone over black (docs/design/19_ui_system.md 13.18), at the size of the game UI's
+// surface rather than the requested one: the Game panel's picture, or the window's size without a Game panel. On
+// the null RHI (every headless run) there is no backend and the request fails with NOT_AVAILABLE. Tests install a
+// memory backend that paints a solid colour.
 
 namespace conjure::editor {
 
@@ -63,6 +66,7 @@ namespace conjure::editor {
         // "lit" or "ambient_occlusion", as the protocol spells it (parse_shading_mode in editor_context.h): the
         // picture's own shading, whatever mode view.set_debug_view set for the Scene panel.
         std::string debugView = "lit";
+        // The picture's size; a "game" picture of the game UI alone has its surface's size instead.
         u32 width = 1280;
         u32 height = 720;
         u32 waitFrames = 0;

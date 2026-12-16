@@ -73,6 +73,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_user_settings.cpp
     game_ui/test_commands_game_ui.cpp
     game_ui/test_game_ui_codegen.cpp
+    game_ui/hud_test_support.h
     protocol/test_access_token.cpp
     protocol/test_audit_log.cpp
     protocol/test_line_splitter.cpp

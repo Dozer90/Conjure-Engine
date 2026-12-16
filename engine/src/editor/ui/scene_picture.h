@@ -98,6 +98,13 @@ namespace conjure::editor::ui {
             bool render(renderer::renderer *instance, const renderer::render_view &view);
 
             /// <summary>
+            /// render() without a view: keeps the target and its registered texture so something else can draw into
+            /// it (the game UI of a game with no camera, docs/design/19_ui_system.md 13.18). False when render()
+            /// would be.
+            /// </summary>
+            bool prepare(renderer::renderer *instance);
+
+            /// <summary>
             /// The ImGui texture id to draw the picture with in this frame (an ImTextureID): texture_id() while a
             /// rectangle is known, a target exists and its colour texture is the one registered with the ImGui
             /// renderer of the renderer that holds the target; 0 otherwise, when nothing may be drawn (an unknown

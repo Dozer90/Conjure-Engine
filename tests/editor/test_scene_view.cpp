@@ -7,6 +7,8 @@
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
 
+#include "game_ui/hud_test_support.h"
+
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
@@ -18,6 +20,8 @@
 #include "conjure/editor/screenshot_service.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/ui_event_router.h"
+#include "conjure/platform/window.h"
 #include "editor/core/scene_view.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -1009,6 +1013,110 @@ TEST_SUITE("editor/scene_view") {
             application.shutdown();
         }
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("view.screenshot - a game with no camera is its game UI alone, at the game UI surface's size") {
+        // docs/design/19_ui_system.md 13.18: without a Game panel the GAME surface is the window's, so the backend
+        // names a target of its own as the game picture until its capture. The null device reads back zeros.
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        editor_context &context = editor.context();
+        renderer::renderer *instance = context.renderer();
+        REQUIRE(instance != nullptr);
+        context.screenshots().set_backend(make_renderer_screenshot_backend(context, *instance));
+        const std::filesystem::path path = editor.project_directory() / "shots" / "menu.png";
+        const core::json::document args = core::json::object({{"path", path.generic_string()}, {"camera", "game"}});
+
+        // Editing there is no game, so no game picture.
+        CHECK(editor.fail("view.screenshot", args) == protocol_error_code::COMPONENT_NOT_FOUND);
+
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        editor.pump(2);
+        // The editor's window is its own: the game UI draws on no picture until one is named.
+        const engine::application &app = context.engine();
+        REQUIRE(app.current_game_ui_surface().mode == engine::game_ui_surface_mode::WINDOW);
+        CHECK_FALSE(app.game_ui_has_list());
+        // The capture waits for a frame drawn into the backend's target, which no camera view draws: only the
+        // renderer's UI-only view.
+        const core::json::document shot = editor.ok("view.screenshot", args);
+        const math::uvec2 window = context.engine_context().window->framebuffer_size();
+        CHECK(shot.root()["width"].as_i64() == window.x);
+        CHECK(shot.root()["height"].as_i64() == window.y);
+        CHECK(std::filesystem::is_regular_file(path));
+        // The game picture is the window's again and the backend's target is gone: the game UI draws on nothing.
+        CHECK(app.current_game_ui_surface().pictureTarget == 0);
+        editor.pump(1);
+        CHECK(instance->stats().uiOnlyViews == 0);
+        CHECK(instance->stats().uiListsRefused == 0);
+        CHECK_FALSE(app.game_ui_has_list());
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("view.screenshot - a game UI picture whose game stops while it waits ends and frees the queue") {
+        editor_test::headless_editor editor(editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON));
+        editor_test::add_hud(editor);
+        editor_context &context = editor.context();
+        renderer::renderer *instance = context.renderer();
+        REQUIRE(instance != nullptr);
+        context.screenshots().set_backend(make_renderer_screenshot_backend(context, *instance));
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        editor.pump(2);
+
+        editor_test::parked_client client(editor);
+        const std::filesystem::path menu = editor.project_directory() / "shots" / "menu.png";
+        const std::optional<protocol_response> parked = client.dispatch(
+          "view.screenshot",
+          core::json::object({{"path", menu.generic_string()}, {"camera", "game"}, {"waitFrames", 5}})
+        );
+        REQUIRE_FALSE(parked.has_value());
+        editor.pump(1);
+        const engine::application &app = context.engine();
+        CHECK(app.current_game_ui_surface().pictureTarget != 0);
+        (void) editor.ok("play.stop");
+        const protocol_response stale = client.wait();
+        CHECK_FALSE(stale.ok);
+        CHECK(stale.errorCode == protocol_error_code::STALE_STATE);
+        CHECK_FALSE(std::filesystem::exists(menu));
+        // The backend's target is no game picture any more, and the next request is taken.
+        CHECK(app.current_game_ui_surface().pictureTarget == 0);
+        CHECK(context.screenshots().pending_count() == 0);
+        const std::filesystem::path scene = editor.project_directory() / "shots" / "scene.png";
+        (void) editor.ok(
+          "view.screenshot",
+          core::json::object({{"path", scene.generic_string()}, {"camera", "editor"}})
+        );
+        CHECK(std::filesystem::is_regular_file(scene));
+    }
+
+    TEST_CASE("view.screenshot - a game with no camera holds its game UI's pixels [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        editor_test::headless_editor_options options = editor_test::offscreen_options(editor_test::HUD_PROJECT_JSON);
+        // No debug layer: WARP runs without the Graphics Tools it needs.
+        options.engineArguments = {"--software-adapter", "--gpu-validation", "off"};
+        editor_test::headless_editor editor(options);
+        REQUIRE(editor.context().screenshots().available());
+        editor_test::add_hud(editor);
+        (void) editor.ok("play.start");
+        editor_test::show_hud(editor);
+        editor.pump(2);
+        const std::filesystem::path path = editor.project_directory() / "shots" / "hud.png";
+        (void) editor.ok("view.screenshot", core::json::object({{"path", path.generic_string()}, {"camera", "game"}}));
+        (void) editor.ok("play.stop");
+
+        const core::result<core::image> written = core::image::load_file(path);
+        CONJURE_REQUIRE_OK(written);
+        const core::image &image = written.value();
+        REQUIRE(image.width() > 0);
+        REQUIRE(image.height() > 0);
+        // The HUD's root panel covers the surface in red.
+        const core::rgba8 centre = image.pixel(image.width() / 2, image.height() / 2);
+        CAPTURE(static_cast<i32>(centre.r));
+        CAPTURE(static_cast<i32>(centre.g));
+        CAPTURE(static_cast<i32>(centre.b));
+        CAPTURE(static_cast<i32>(centre.a));
+        CHECK(centre == core::rgba8{255, 0, 0, 255});
     }
 }
 

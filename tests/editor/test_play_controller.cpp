@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "editor/core/commands/command_support.h"
+#include "game_ui/hud_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/json/document.h"
@@ -19,8 +20,11 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scripting/native_api.h"
+#include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
+#include "conjure/ui/handles.h"
+#include "conjure/ui/ui_runtime.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/renderer/render_settings.h"
@@ -369,6 +373,84 @@ TEST_SUITE("editor/play_controller") {
         (void) editor.ok("play.stop");
         CHECK_FALSE(editor.context().undo().frozen());
         CHECK(editor.context().play().simulation_frame() == simulated);
+    }
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("play.start and play.stop - the game UI starts before OnCreate and stops after OnDestroy") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(editor_test::HUD_PROJECT_JSON);
+        editor_test::headless_editor editor(options);
+        editor_test::add_hud(editor);
+        engine::engine_context &engine = editor.context().engine_context();
+        REQUIRE(engine.scripting != nullptr);
+        REQUIRE(engine.ui != nullptr);
+        REQUIRE(engine.scripting->host().backend() == scripting::script_backend::NULL_HOST);
+        auto &host = static_cast<scripting::null_script_host &>(engine.scripting->host());
+        constexpr std::string_view LOOKER = "Game.HudLooker";
+        scripting::script_class_info looker = {};
+        looker.fullName = std::string(LOOKER);
+        looker.hash = scripting::script_name_hash(LOOKER);
+        looker.callbackMask = static_cast<u16>(
+          scripting::callback_bit(scripting::script_callback::CREATE) |
+          scripting::callback_bit(scripting::script_callback::DESTROY)
+        );
+        host.add_fake_class(looker);
+        CONJURE_REQUIRE_OK(engine.scripting->load_game_assembly({}));
+        const std::string guid = editor.create_entity("Looker");
+        const ecs::entity entity = editor.scene().find_guid(core::uuid::parse(guid).value());
+        REQUIRE(engine.scripting->add_script(entity, looker.hash, {}).is_valid());
+        const auto hud_live = [&engine]() {
+            return engine.ui->find_registered(ui::GAME_CONTEXT, editor_test::HUD_INSTANCE).is_valid();
+        };
+        CHECK_FALSE(hud_live());
+
+        // OnCreate and OnDestroy see the game UI's instances (docs/design/19_ui_system.md 17.3).
+        int creates = 0;
+        int createsWithHud = 0;
+        int destroys = 0;
+        int destroysWithHud = 0;
+        host.set_create_hook([&](const conjure_create_request &, i32) {
+            ++creates;
+            createsWithHud += hud_live() ? 1 : 0;
+        });
+        host.set_destroy_hook([&](i32) {
+            ++destroys;
+            destroysWithHud += hud_live() ? 1 : 0;
+        });
+        (void) editor.ok("play.start");
+        CHECK(creates == 1);
+        CHECK(createsWithHud == 1);
+        editor.pump(2);
+        (void) editor.ok("play.stop");
+        CHECK(destroys == 1);
+        CHECK(destroysWithHud == 1);
+        CHECK_FALSE(hud_live());
+        host.set_create_hook({});
+        host.set_destroy_hook({});
+    }
+#endif
+
+    TEST_CASE("play.start - a registry that cannot load leaves the editor editing") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = std::string(editor_test::HUD_PROJECT_JSON);
+        editor_test::headless_editor editor(options);
+        (void) editor.create_entity("Thing");
+        const usize undoBefore = editor.context().undo().size();
+        // project.json names a registry the project does not hold.
+        const protocol_response refused = editor.send("play.start");
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::ASSET_NOT_FOUND);
+        CHECK(refused.errorMessage.find("game.uiregistry.json") != std::string::npos);
+        CHECK(editor.context().play().is_editing());
+        CHECK_FALSE(editor.context().undo().frozen());
+        CHECK(editor.context().undo().size() == undoBefore);
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+        CHECK(editor.context().engine_context().scripting->mode() == scripting::script_mode::EDIT);
+#endif
+        // Once the files exist, play starts.
+        editor_test::add_hud(editor);
+        (void) editor.ok("play.start");
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("play.start - shutting the editor down while playing leaves play first") {
