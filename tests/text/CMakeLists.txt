@@ -10,6 +10,7 @@ conjure_add_test_module(text
     SOURCES
         test_byte_reader.cpp
         test_font_check.cpp
+        test_font_document.cpp
         test_log_category.cpp
         test_opentype_font.cpp
 )

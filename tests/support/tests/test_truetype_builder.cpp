@@ -10,7 +10,8 @@
 
 // truetype_builder.h (docs/design/19_ui_system.md 21.1): the hand-built test font moved from the kit's typography
 // tests. The hashes pinned here are the ones the kit's builder gave before the move, so the fonts every kit test reads
-// kept their bytes; the outline glyphs and the 'kern' table are opt-in and checked by reading the tables back.
+// kept their bytes; the outline glyphs, the 'kern' table and the GPOS table are opt-in and checked by reading the
+// tables back.
 
 using namespace conjure;
 using namespace conjure::testing;
@@ -40,6 +41,14 @@ namespace {
 
     u32 read_u32(const std::vector<std::byte> &bytes, usize offset) {
         return (read_u16(bytes, offset) << 16) | read_u16(bytes, offset + 2);
+    }
+
+    /// <summary>
+    /// The four-character tag at 'offset'.
+    /// </summary>
+    std::string_view tag_at(const std::vector<std::byte> &bytes, usize offset) {
+        REQUIRE(offset + 4 <= bytes.size());
+        return std::string_view(reinterpret_cast<const char *>(bytes.data() + offset), 4);
     }
 
     /// <summary>
@@ -206,5 +215,134 @@ TEST_SUITE("testing/truetype_builder") {
         const table_place glyf = find_table(plainFont, "glyf");
         const std::vector<std::byte> unkerned = make_ligature_font();
         CHECK(glyf.length == find_table(unkerned, "glyf").length);
+    }
+
+    TEST_CASE("pair_format1 - one pair set per left glyph, the value in the first record's XAdvance") {
+        const std::vector<std::byte> subtable = pair_format1({{9, 7, -40}, {7, 9, -80}, {7, 8, 20}});
+        CHECK(read_u16(subtable, 0) == 1);                  // format
+        CHECK(read_u16(subtable, 4) == VALUE_X_ADVANCE);    // valueFormat1
+        CHECK(read_u16(subtable, 6) == 0);                  // valueFormat2
+        REQUIRE(read_u16(subtable, 8) == 2);                // pairSetCount: glyphs 7 and 9
+        const usize first = read_u16(subtable, 10);
+        REQUIRE(read_u16(subtable, first) == 2);
+        CHECK(read_u16(subtable, first + 2) == 8);          // sorted by the second glyph
+        CHECK(read_i16(subtable, first + 4) == 20);
+        CHECK(read_u16(subtable, first + 6) == 9);
+        CHECK(read_i16(subtable, first + 8) == -80);
+        const usize second = read_u16(subtable, 12);
+        REQUIRE(read_u16(subtable, second) == 1);
+        CHECK(read_i16(subtable, second + 4) == -40);
+        const usize coverage = read_u16(subtable, 2);
+        CHECK(read_u16(subtable, coverage) == 1);
+        CHECK(read_u16(subtable, coverage + 2) == 2);
+        CHECK(read_u16(subtable, coverage + 4) == 7);
+        CHECK(read_u16(subtable, coverage + 6) == 9);
+
+        // Placement fields before the advance and a second record hold the other-field value.
+        const std::vector<std::byte> wide =
+          pair_format1({{7, 9, -80}}, VALUE_X_PLACEMENT | VALUE_X_ADVANCE, VALUE_Y_ADVANCE);
+        const usize set = read_u16(wide, 10);
+        CHECK(read_i16(wide, set + 4) == PAIR_OTHER_FIELD_VALUE);
+        CHECK(read_i16(wide, set + 6) == -80);
+        CHECK(read_i16(wide, set + 8) == PAIR_OTHER_FIELD_VALUE);
+    }
+
+    TEST_CASE("pair_format2 - class definitions and one record per class pair, row by row") {
+        test_pair_classes classes = {};
+        classes.coverage = {7, 9};
+        classes.first = test_class_definition{.format = 1, .first = 7, .classes = {1, 0, 2}};
+        classes.second = test_class_definition{.format = 2, .ranges = {{8, 9, 1}}};
+        classes.class1Count = 3;
+        classes.class2Count = 2;
+        classes.xAdvances = {0, 1, 2, 3, 4, -50};
+        const std::vector<std::byte> subtable = pair_format2(classes);
+        CHECK(read_u16(subtable, 0) == 2);
+        CHECK(read_u16(subtable, 12) == 3);
+        CHECK(read_u16(subtable, 14) == 2);
+        for (usize index = 0; index < 6; ++index) {
+            CHECK(read_i16(subtable, 16 + index * 2) == classes.xAdvances[index]);
+        }
+        const usize first = read_u16(subtable, 8);
+        CHECK(read_u16(subtable, first) == 1);
+        CHECK(read_u16(subtable, first + 2) == 7);
+        CHECK(read_u16(subtable, first + 4) == 3);
+        const usize second = read_u16(subtable, 10);
+        CHECK(read_u16(subtable, second) == 2);
+        CHECK(read_u16(subtable, second + 6) == 9);
+    }
+
+    TEST_CASE("build_gpos - the GSUB layout with type 9 extension subtables, and the gpos option adds the table") {
+        test_gsub table = {};
+        table.feature = "kern";
+        table.lookups.push_back(test_lookup{.type = 2, .subtables = {pair_format1({{7, 9, -80}})}});
+        table.lookups.push_back(
+          test_lookup{.type = 2, .subtables = {pair_format1({{9, 7, -40}})}, .viaExtension = true}
+        );
+        table.featureLookups = {0, 1};
+        const std::vector<std::byte> gpos = build_gpos(table);
+        const usize lookupList = read_u16(gpos, 8);
+        REQUIRE(read_u16(gpos, lookupList) == 2);
+        CHECK(read_u16(gpos, lookupList + read_u16(gpos, lookupList + 2)) == 2);
+        const usize extensionLookup = lookupList + read_u16(gpos, lookupList + 4);
+        CHECK(read_u16(gpos, extensionLookup) == 9);
+        const usize extension = extensionLookup + read_u16(gpos, extensionLookup + 6);
+        CHECK(read_u16(gpos, extension) == 1);
+        CHECK(read_u16(gpos, extension + 2) == 2);
+        CHECK(read_u32(gpos, extension + 4) == 8);
+
+        // The same table as GSUB differs only in the extension lookup's type.
+        std::vector<std::byte> gsub = build_gsub(table);
+        REQUIRE(gsub.size() == gpos.size());
+        CHECK(read_u16(gsub, extensionLookup) == 7);
+        gsub[extensionLookup + 1] = std::byte{9};
+        CHECK(gsub == gpos);
+
+        ligature_font_options options = {};
+        options.gpos = gpos;
+        const std::vector<std::byte> font = make_ligature_font(options);
+        const table_place placed = find_table(font, "GPOS");
+        REQUIRE(placed.length == gpos.size());
+        CHECK(std::vector<std::byte>(font.begin() + static_cast<std::ptrdiff_t>(placed.offset),
+                font.begin() + static_cast<std::ptrdiff_t>(placed.offset + placed.length)) == gpos);
+        CHECK(find_table(font, "glyf").length == find_table(make_ligature_font(), "glyf").length);
+    }
+
+    TEST_CASE("build_gpos - a second script's default language system enables a second feature of its own") {
+        test_gsub table = {};
+        table.feature = "mark";
+        table.lookups.push_back(test_lookup{.type = 2, .subtables = {pair_format1({{7, 9, -80}})}});
+        table.lookups.push_back(test_lookup{.type = 2, .subtables = {pair_format1({{9, 7, -40}})}});
+        table.featureLookups = {0};
+        table.secondScript = "latn";
+        table.secondFeatureLookups = {1, 0};
+        const std::vector<std::byte> gpos = build_gpos(table);
+
+        const usize scriptList = read_u16(gpos, 4);
+        REQUIRE(read_u16(gpos, scriptList) == 2);
+        CHECK(tag_at(gpos, scriptList + 2) == "DFLT");
+        CHECK(tag_at(gpos, scriptList + 8) == "latn");
+        const usize featureList = read_u16(gpos, 6);
+        REQUIRE(read_u16(gpos, featureList) == 2);
+        CHECK(tag_at(gpos, featureList + 2) == "mark");
+        CHECK(tag_at(gpos, featureList + 8) == "kern");
+        for (const usize record : {usize{0}, usize{1}}) {
+            CAPTURE(record);
+            // Each script's default language system lists one feature: the one of its own index.
+            const usize script = scriptList + read_u16(gpos, scriptList + 2 + record * 6 + 4);
+            const usize language = script + read_u16(gpos, script);
+            CHECK(read_u16(gpos, language + 2) == 0xFFFF);
+            REQUIRE(read_u16(gpos, language + 4) == 1);
+            CHECK(read_u16(gpos, language + 6) == record);
+        }
+        const usize secondFeature = featureList + read_u16(gpos, featureList + 2 + 6 + 4);
+        REQUIRE(read_u16(gpos, secondFeature + 2) == 2);
+        CHECK(read_u16(gpos, secondFeature + 4) == 1);
+        CHECK(read_u16(gpos, secondFeature + 6) == 0);
+
+        // Without a second script the table is the one-script layout.
+        table.secondScript = {};
+        const std::vector<std::byte> single = build_gpos(table);
+        CHECK(read_u16(single, read_u16(single, 4)) == 1);
+        CHECK(read_u16(single, read_u16(single, 6)) == 1);
     }
 }

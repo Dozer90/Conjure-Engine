@@ -15,9 +15,11 @@
 // GSUB: a few characters, each a box one cell (600 units of 1000) wide, a spacer, three ligature glyphs that keep the
 // cell advance but reach one cell to the left (a negative bearing), a glyph two cells wide and a combining mark.
 //
-// Two additions are opt-in, so the default font keeps its bytes: outline glyphs (ligature_font_options::outlineGlyphs:
-// 'o', a ring of two contours with quadratic off-curve points whose inner contour is a hole, and 'v', a triangle) and
-// a 'kern' table (ligature_font_options::kernPairs, version 0 with one format 0 subtable).
+// Three additions are opt-in, so the default font keeps its bytes: outline glyphs
+// (ligature_font_options::outlineGlyphs: 'o', a ring of two contours with quadratic off-curve points whose inner
+// contour is a hole, and 'v', a triangle), a 'kern' table (ligature_font_options::kernPairs, version 0 with one
+// format 0 subtable) and a GPOS table (ligature_font_options::gpos, built by build_gpos from pair adjustment
+// subtables, pair_format1 and pair_format2).
 //
 // The standard calt (make_standard_calt) replays the spike's cases: "->" through a format 3 rule and an extension
 // lookup, "-->" blocked by a format 1 ignore rule, "!=" through format 2 classes, "==" through a range coverage while
@@ -116,6 +118,8 @@ namespace conjure::testing {
 
     /// <summary>
     /// A test GSUB table: its lookups and the one feature (under one script, default language system) that lists some.
+    /// A 'secondScript' adds a second script whose default language system enables a second feature of its own
+    /// (GPOS kerning reads one script before another); empty, the table has one script and one feature.
     /// </summary>
     struct test_gsub {
         std::vector<test_lookup> lookups = {};
@@ -123,6 +127,9 @@ namespace conjure::testing {
         std::string_view script = "DFLT";
         std::string_view feature = "calt";
         u16 majorVersion = 1;
+        std::string_view secondScript = {};
+        std::string_view secondFeature = "kern";
+        std::vector<u16> secondFeatureLookups = {};
     };
 
     /// <summary>
@@ -186,6 +193,67 @@ namespace conjure::testing {
     [[nodiscard]] std::vector<std::byte> build_gsub(const test_gsub &table);
 
     /// <summary>
+    /// One kerning pair (of a 'kern' table or a GPOS pair adjustment): the adjustment, in font units, between the
+    /// left and the right glyph.
+    /// </summary>
+    struct kern_pair {
+        u16 left = 0;
+        u16 right = 0;
+        i16 value = 0;
+    };
+
+    /// <summary>
+    /// The bytes of a GPOS table laid out as build_gsub lays out GSUB (one script, or two, each with its default
+    /// language system and feature; the lookups); an extension subtable is type 9. Set the feature to "kern" for
+    /// kerning.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> build_gpos(const test_gsub &table);
+
+    /// <summary>
+    /// The value format bits of a pair adjustment's value records (OpenType ValueFormat).
+    /// </summary>
+    inline constexpr u16 VALUE_X_PLACEMENT = 0x0001;
+    inline constexpr u16 VALUE_Y_PLACEMENT = 0x0002;
+    inline constexpr u16 VALUE_X_ADVANCE = 0x0004;
+    inline constexpr u16 VALUE_Y_ADVANCE = 0x0008;
+
+    /// <summary>
+    /// The value every field of a pair adjustment's value records holds except the first record's XAdvance, so a
+    /// reader that reads the wrong field sees it.
+    /// </summary>
+    inline constexpr i16 PAIR_OTHER_FIELD_VALUE = 1111;
+
+    /// <summary>
+    /// A pair adjustment subtable of format 1 (GPOS lookup type 2): a pair set per left glyph (coverage format 1, in
+    /// glyph order), each pair's first value record holding the pair's value as its XAdvance (a 'valueFormat1' without
+    /// VALUE_X_ADVANCE gives records that carry no value); every other field of either record holds
+    /// PAIR_OTHER_FIELD_VALUE.
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> pair_format1(
+      const std::vector<kern_pair> &pairs,
+      u16 valueFormat1 = VALUE_X_ADVANCE,
+      u16 valueFormat2 = 0
+    );
+
+    /// <summary>
+    /// A pair adjustment subtable of format 2: the left glyphs it covers, two class definitions and one XAdvance per
+    /// class pair, row by row (first class, then second; class1Count x class2Count values, the counts one more than
+    /// the highest class each definition gives). Other value record fields as in pair_format1.
+    /// </summary>
+    struct test_pair_classes {
+        std::vector<u16> coverage = {};
+        test_class_definition first = {};
+        test_class_definition second = {};
+        u16 class1Count = 1;
+        u16 class2Count = 1;
+        std::vector<i16> xAdvances = {};
+        u16 valueFormat1 = VALUE_X_ADVANCE;
+        u16 valueFormat2 = 0;
+    };
+
+    [[nodiscard]] std::vector<std::byte> pair_format2(const test_pair_classes &classes);
+
+    /// <summary>
     /// The bytes of the font's GDEF table: version 1.0 with glyph classes (the mark is class 3, every other glyph
     /// class 1).
     /// </summary>
@@ -215,15 +283,6 @@ namespace conjure::testing {
     };
 
     /// <summary>
-    /// One pair of a 'kern' table: the adjustment, in font units, between the left and the right glyph.
-    /// </summary>
-    struct kern_pair {
-        u16 left = 0;
-        u16 right = 0;
-        i16 value = 0;
-    };
-
-    /// <summary>
     /// How make_ligature_font builds the font.
     /// </summary>
     struct ligature_font_options {
@@ -247,6 +306,8 @@ namespace conjure::testing {
         bool outlineGlyphs = false;
         // Not empty: a 'kern' table of these pairs (sorted by the table as the format requires).
         std::vector<kern_pair> kernPairs = {};
+        // Not empty: the font's GPOS table, these bytes (build_gpos).
+        std::vector<std::byte> gpos = {};
     };
 
     /// <summary>

@@ -1565,11 +1565,26 @@ nav:
               - "font_check.h":
                   - handbook/engine/text/font-check.md
                   - "character_range": handbook/engine/text/font-check/character-range.md
+              - "font_document.h":
+                  - handbook/engine/text/font-document.md
+                  - "code_point_range": handbook/engine/text/font-document/code-point-range.md
+                  - "font_atlas": handbook/engine/text/font-document/font-atlas.md
+                  - "font_diagnostic": handbook/engine/text/font-document/font-diagnostic.md
+                  - "font_document": handbook/engine/text/font-document/font-document.md
+                  - "font_dynamic_settings": handbook/engine/text/font-document/font-dynamic-settings.md
+                  - "font_faces": handbook/engine/text/font-document/font-faces.md
+                  - "font_glyphs": handbook/engine/text/font-document/font-glyphs.md
+                  - "font_licence": handbook/engine/text/font-document/font-licence.md
+                  - "font_raster_settings": handbook/engine/text/font-document/font-raster-settings.md
+                  - "font_raster_sizes": handbook/engine/text/font-document/font-raster-sizes.md
+                  - "font_render_settings": handbook/engine/text/font-document/font-render-settings.md
+                  - "font_sdf_settings": handbook/engine/text/font-document/font-sdf-settings.md
               - "log_category.h": handbook/engine/text/log-category.md
               - "opentype_font.h":
                   - handbook/engine/text/opentype-font.md
                   - "face_metrics": handbook/engine/text/opentype-font/face-metrics.md
                   - "font_table": handbook/engine/text/opentype-font/font-table.md
+                  - "glyph_kerning": handbook/engine/text/opentype-font/glyph-kerning.md
                   - "opentype_font": handbook/engine/text/opentype-font/opentype-font.md
               # END GENERATED HEADER NAV
           - UI:

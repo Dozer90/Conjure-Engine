@@ -19,6 +19,7 @@ kind: header
 |---|---|
 | [`face_metrics`](opentype-font/face-metrics.md) | The vertical metrics <code>stb_truetype</code> scales a font by (hhea ascender and descender) and the em: a font baked at ImGui size S has S pixels from ascender to descender, so an em of E pixels needs S = E * <code>line_ratio()</code>. |
 | [`font_table`](opentype-font/font-table.md) | Where one table lies in the font data. |
+| [`glyph_kerning`](opentype-font/glyph-kerning.md) | The kerning of one ordered glyph pair, in font units: what <code>opentype_font::kerning</code> gives <code>left</code> then <code>right</code>. |
 
 ## Classes
 
@@ -30,6 +31,7 @@ kind: header
 
 | Name | Type | Value | Description |
 |---|---|---|---|
+| <a id="variable-MAX_KERNING_SUBTABLES"></a><code>MAX_KERNING_SUBTABLES</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">4096</span></code> | The most GPOS pair adjustment subtables the <code>kern</code> feature may reach. A font needing more is refused, so the work of a kerning query stays bounded whatever a hostile file&#x27;s offsets alias (Inter 4.1 needs a few dozen). |
 | <a id="variable-MAX_UNITS_PER_EM"></a><code>MAX_UNITS_PER_EM</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">16384</span></code> |  |
 | <a id="variable-MIN_UNITS_PER_EM"></a><code>MIN_UNITS_PER_EM</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">16</span></code> | The range OpenType allows for <code>head.unitsPerEm</code>. A smaller em would make one font unit many pixels, so an outline box could grow past what any atlas holds; both readers refuse a font outside it. |
 | <a id="variable-NO_GLYPH"></a><code>NO_GLYPH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u16">u16</a></code> | <code class="signature"><span class="mi">0</span>xFFFF</code> | A glyph id no font has: glyph counts stop at 65535, so ids stop at 65534. The kit maps characters outside its baked ranges to it, so no substitution rule ever matches them. |

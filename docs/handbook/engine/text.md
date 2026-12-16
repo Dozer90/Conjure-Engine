@@ -35,8 +35,9 @@ This chapter is for people changing the font readers or building text features o
 |---|---|---|
 | [byte_reader.h](text/byte-reader.md) | Big-endian reads from font data (moved from the editor kit&#x27;s text code). |  |
 | [font_check.h](text/font-check.md) | The check a font file passes before a rasteriser reads it (moved from the editor kit&#x27;s font loader). | [`character_range`](text/font-check/character-range.md) |
+| [font_document.h](text/font-document.md) | A font document as parsed: the members it holds, in its current format version. | [`code_point_range`](text/font-document/code-point-range.md)<br>[`font_atlas`](text/font-document/font-atlas.md)<br>[`font_diagnostic`](text/font-document/font-diagnostic.md)<br>[`font_document`](text/font-document/font-document.md)<br>[`font_dynamic_settings`](text/font-document/font-dynamic-settings.md)<br>[`font_faces`](text/font-document/font-faces.md)<br>[`font_glyphs`](text/font-document/font-glyphs.md)<br>[`font_licence`](text/font-document/font-licence.md)<br>[`font_raster_settings`](text/font-document/font-raster-settings.md)<br>[`font_raster_sizes`](text/font-document/font-raster-sizes.md)<br>[`font_render_settings`](text/font-document/font-render-settings.md)<br>[`font_sdf_settings`](text/font-document/font-sdf-settings.md) |
 | [log_category.h](text/log-category.md) | Declarations for <code><a href="core/log/log-category.html">log_category</a>.h</code>. |  |
-| [opentype_font.h](text/opentype-font.md) | A parsed font that owns its bytes. | [`face_metrics`](text/opentype-font/face-metrics.md)<br>[`font_table`](text/opentype-font/font-table.md)<br>[`opentype_font`](text/opentype-font/opentype-font.md) |
+| [opentype_font.h](text/opentype-font.md) | A parsed font that owns its bytes. | [`face_metrics`](text/opentype-font/face-metrics.md)<br>[`font_table`](text/opentype-font/font-table.md)<br>[`glyph_kerning`](text/opentype-font/glyph-kerning.md)<br>[`opentype_font`](text/opentype-font/opentype-font.md) |
 
 ## Breakdown
 

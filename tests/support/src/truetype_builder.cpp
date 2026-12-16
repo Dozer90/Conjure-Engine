@@ -141,6 +141,19 @@ namespace {
     }
 
     /// <summary>
+    /// A pair adjustment's value record: each field its format sets, XAdvance 'xAdvance' and the rest
+    /// PAIR_OTHER_FIELD_VALUE (device-table offsets included, which no kerning reader follows).
+    /// </summary>
+    void write_value_record(byte_writer &out, u16 valueFormat, i16 xAdvance) {
+        for (u16 bit = 1; bit <= 0x0080; bit = static_cast<u16>(bit << 1)) {
+            if ((valueFormat & bit) == 0) {
+                continue;
+            }
+            (void) out.i16(bit == testing::VALUE_X_ADVANCE ? xAdvance : testing::PAIR_OTHER_FIELD_VALUE);
+        }
+    }
+
+    /// <summary>
     /// A glyph outline: one box contour of four on-curve points, coordinates as 16-bit deltas.
     /// </summary>
     void put_box(byte_writer &glyf, i32 left, i32 bottom, i32 right, i32 top) {
@@ -500,78 +513,179 @@ namespace conjure::testing {
     /*===========================================================================*/
     // Tables
 
-    std::vector<std::byte> build_gsub(const test_gsub &table) {
+    std::vector<std::byte> pair_format1(const std::vector<kern_pair> &pairs, u16 valueFormat1, u16 valueFormat2) {
+        std::vector<kern_pair> sorted = pairs;
+        std::stable_sort(sorted.begin(), sorted.end(), [](const kern_pair &a, const kern_pair &b) {
+            return std::tie(a.left, a.right) < std::tie(b.left, b.right);
+        });
+        std::vector<u16> lefts = {};
+        for (const kern_pair &pair : sorted) {
+            if (lefts.empty() || lefts.back() != pair.left) {
+                lefts.push_back(pair.left);
+            }
+        }
         byte_writer out = {};
-        (void) out.u16(table.majorVersion);
-        (void) out.u16(0);
-        const usize scriptListPatch = out.u16(0);
-        const usize featureListPatch = out.u16(0);
-        const usize lookupListPatch = out.u16(0);
-
-        // The script list: one script whose default language system enables feature 0.
-        const usize scriptList = out.size();
-        out.patch16(scriptListPatch, scriptList);
         (void) out.u16(1);
-        out.tag(table.script);
-        const usize scriptPatch = out.u16(0);
-        const usize script = out.size();
-        out.patch16(scriptPatch, script - scriptList);
-        const usize languagePatch = out.u16(0);
-        (void) out.u16(0);                      // langSysCount
-        out.patch16(languagePatch, out.size() - script);
-        (void) out.u16(0);                      // lookupOrderOffset
-        (void) out.u16(0xFFFF);                 // requiredFeatureIndex
-        (void) out.u16(1);                      // featureIndexCount
-        (void) out.u16(0);
-
-        // The feature list: the one feature.
-        const usize featureList = out.size();
-        out.patch16(featureListPatch, featureList);
-        (void) out.u16(1);
-        out.tag(table.feature);
-        const usize featurePatch = out.u16(0);
-        out.patch16(featurePatch, out.size() - featureList);
-        (void) out.u16(0);                      // featureParamsOffset
-        (void) out.u16(static_cast<u32>(table.featureLookups.size()));
-        for (const u16 lookup : table.featureLookups) {
-            (void) out.u16(lookup);
+        const usize coveragePatch = out.u16(0);
+        (void) out.u16(valueFormat1);
+        (void) out.u16(valueFormat2);
+        (void) out.u16(static_cast<u32>(lefts.size()));
+        std::vector<usize> setPatches = {};
+        for (usize set = 0; set < lefts.size(); ++set) {
+            setPatches.push_back(out.u16(0));
         }
-
-        // The lookup list.
-        const usize lookupList = out.size();
-        out.patch16(lookupListPatch, lookupList);
-        (void) out.u16(static_cast<u32>(table.lookups.size()));
-        std::vector<usize> lookupPatches = {};
-        for (usize lookup = 0; lookup < table.lookups.size(); ++lookup) {
-            lookupPatches.push_back(out.u16(0));
-        }
-        for (usize index = 0; index < table.lookups.size(); ++index) {
-            const test_lookup &lookup = table.lookups[index];
-            const usize start = out.size();
-            out.patch16(lookupPatches[index], start - lookupList);
-            (void) out.u16(lookup.viaExtension ? 7u : lookup.type);
-            (void) out.u16(lookup.flag);
-            (void) out.u16(static_cast<u32>(lookup.subtables.size()));
-            std::vector<usize> subtablePatches = {};
-            for (usize subtable = 0; subtable < lookup.subtables.size(); ++subtable) {
-                subtablePatches.push_back(out.u16(0));
-            }
-            if ((lookup.flag & 0x0010) != 0) {
-                (void) out.u16(lookup.markFilteringSet);
-            }
-            for (usize subtable = 0; subtable < lookup.subtables.size(); ++subtable) {
-                out.patch16(subtablePatches[subtable], out.size() - start);
-                if (lookup.viaExtension) {
-                    const usize extension = out.size();
-                    (void) out.u16(1);
-                    (void) out.u16(lookup.type);
-                    const usize offsetPatch = out.u32v(0);
-                    out.patch32(offsetPatch, out.size() - extension);
+        for (usize set = 0; set < lefts.size(); ++set) {
+            out.patch16(setPatches[set], out.size());
+            const auto count = std::count_if(sorted.begin(), sorted.end(), [&lefts, set](const kern_pair &pair) {
+                return pair.left == lefts[set];
+            });
+            (void) out.u16(static_cast<u32>(count));
+            for (const kern_pair &pair : sorted) {
+                if (pair.left == lefts[set]) {
+                    (void) out.u16(pair.right);
+                    write_value_record(out, valueFormat1, pair.value);
+                    write_value_record(out, valueFormat2, PAIR_OTHER_FIELD_VALUE);
                 }
-                out.bytes(lookup.subtables[subtable]);
             }
         }
+        out.patch16(coveragePatch, out.size());
+        out.bytes(coverage_format1(lefts));
         return out.take();
+    }
+
+    std::vector<std::byte> pair_format2(const test_pair_classes &classes) {
+        byte_writer out = {};
+        (void) out.u16(2);
+        const usize coveragePatch = out.u16(0);
+        (void) out.u16(classes.valueFormat1);
+        (void) out.u16(classes.valueFormat2);
+        const usize firstPatch = out.u16(0);
+        const usize secondPatch = out.u16(0);
+        (void) out.u16(classes.class1Count);
+        (void) out.u16(classes.class2Count);
+        for (usize index = 0; index < static_cast<usize>(classes.class1Count) * classes.class2Count; ++index) {
+            const i16 value = index < classes.xAdvances.size() ? classes.xAdvances[index] : i16{0};
+            write_value_record(out, classes.valueFormat1, value);
+            write_value_record(out, classes.valueFormat2, PAIR_OTHER_FIELD_VALUE);
+        }
+        out.patch16(coveragePatch, out.size());
+        out.bytes(coverage_format1(classes.coverage));
+        out.patch16(firstPatch, out.size());
+        out.bytes(class_definition(classes.first));
+        out.patch16(secondPatch, out.size());
+        out.bytes(class_definition(classes.second));
+        return out.take();
+    }
+
+    namespace {
+        /// <summary>
+        /// A GSUB or GPOS table (their common layout), 'extensionType' the table's extension lookup type.
+        /// </summary>
+        [[nodiscard]] std::vector<std::byte> truetype_builder_layout_table(const test_gsub &table, u16 extensionType) {
+            byte_writer out = {};
+            (void) out.u16(table.majorVersion);
+            (void) out.u16(0);
+            const usize scriptListPatch = out.u16(0);
+            const usize featureListPatch = out.u16(0);
+            const usize lookupListPatch = out.u16(0);
+
+            // The script list: the script whose default language system enables feature 0 and, when one is given, a
+            // second script whose default language system enables feature 1.
+            const bool second = !table.secondScript.empty();
+            const usize scriptList = out.size();
+            out.patch16(scriptListPatch, scriptList);
+            (void) out.u16(second ? 2u : 1u);
+            out.tag(table.script);
+            const usize scriptPatch = out.u16(0);
+            usize secondScriptPatch = 0;
+            if (second) {
+                out.tag(table.secondScript);
+                secondScriptPatch = out.u16(0);
+            }
+            const auto writeScript = [&out, scriptList](usize patch, u32 feature) {
+                const usize script = out.size();
+                out.patch16(patch, script - scriptList);
+                const usize languagePatch = out.u16(0);
+                (void) out.u16(0);                  // langSysCount
+                out.patch16(languagePatch, out.size() - script);
+                (void) out.u16(0);                  // lookupOrderOffset
+                (void) out.u16(0xFFFF);             // requiredFeatureIndex
+                (void) out.u16(1);                  // featureIndexCount
+                (void) out.u16(feature);
+            };
+            writeScript(scriptPatch, 0);
+            if (second) {
+                writeScript(secondScriptPatch, 1);
+            }
+
+            // The feature list: the feature and, with a second script, the second feature.
+            const usize featureList = out.size();
+            out.patch16(featureListPatch, featureList);
+            (void) out.u16(second ? 2u : 1u);
+            out.tag(table.feature);
+            const usize featurePatch = out.u16(0);
+            usize secondFeaturePatch = 0;
+            if (second) {
+                out.tag(table.secondFeature);
+                secondFeaturePatch = out.u16(0);
+            }
+            const auto writeFeature = [&out, featureList](usize patch, const std::vector<u16> &lookups) {
+                out.patch16(patch, out.size() - featureList);
+                (void) out.u16(0);                  // featureParamsOffset
+                (void) out.u16(static_cast<u32>(lookups.size()));
+                for (const u16 lookup : lookups) {
+                    (void) out.u16(lookup);
+                }
+            };
+            writeFeature(featurePatch, table.featureLookups);
+            if (second) {
+                writeFeature(secondFeaturePatch, table.secondFeatureLookups);
+            }
+
+            // The lookup list.
+            const usize lookupList = out.size();
+            out.patch16(lookupListPatch, lookupList);
+            (void) out.u16(static_cast<u32>(table.lookups.size()));
+            std::vector<usize> lookupPatches = {};
+            for (usize lookup = 0; lookup < table.lookups.size(); ++lookup) {
+                lookupPatches.push_back(out.u16(0));
+            }
+            for (usize index = 0; index < table.lookups.size(); ++index) {
+                const test_lookup &lookup = table.lookups[index];
+                const usize start = out.size();
+                out.patch16(lookupPatches[index], start - lookupList);
+                (void) out.u16(lookup.viaExtension ? extensionType : lookup.type);
+                (void) out.u16(lookup.flag);
+                (void) out.u16(static_cast<u32>(lookup.subtables.size()));
+                std::vector<usize> subtablePatches = {};
+                for (usize subtable = 0; subtable < lookup.subtables.size(); ++subtable) {
+                    subtablePatches.push_back(out.u16(0));
+                }
+                if ((lookup.flag & 0x0010) != 0) {
+                    (void) out.u16(lookup.markFilteringSet);
+                }
+                for (usize subtable = 0; subtable < lookup.subtables.size(); ++subtable) {
+                    out.patch16(subtablePatches[subtable], out.size() - start);
+                    if (lookup.viaExtension) {
+                        const usize extension = out.size();
+                        (void) out.u16(1);
+                        (void) out.u16(lookup.type);
+                        const usize offsetPatch = out.u32v(0);
+                        out.patch32(offsetPatch, out.size() - extension);
+                    }
+                    out.bytes(lookup.subtables[subtable]);
+                }
+            }
+            return out.take();
+        }
+    }
+
+    std::vector<std::byte> build_gsub(const test_gsub &table) {
+        return truetype_builder_layout_table(table, 7);
+    }
+
+    std::vector<std::byte> build_gpos(const test_gsub &table) {
+        return truetype_builder_layout_table(table, 9);
     }
 
     std::vector<std::byte> build_gdef() {
@@ -874,6 +988,9 @@ namespace conjure::testing {
         std::vector<std::pair<std::string_view, std::vector<std::byte>>> tables = {};
         if (options.withGdef) {
             tables.emplace_back("GDEF", build_gdef());
+        }
+        if (!options.gpos.empty()) {
+            tables.emplace_back("GPOS", options.gpos);
         }
         if (options.withGsub) {
             std::vector<std::byte> gsub = options.gsub;

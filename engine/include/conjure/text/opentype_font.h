@@ -20,6 +20,17 @@
 // character maps to the glyph ImGui draws for it, even where stb_truetype departs from the specification; formats 4
 // and 12 are read, as the font check requires. Every read is bounds-checked: parse() refuses data whose directory,
 // required tables or character map do not fit, and a lookup that would leave the character map gives glyph 0.
+//
+// Kerning (docs/design/19_ui_system.md 12.1.5): neither stb_truetype nor FreeType reads it fully, so the reader does.
+// A font whose GPOS table has a 'kern' feature with lookups kerns through the pair adjustment lookups (type 2,
+// formats 1 and 2) that feature lists, extension lookups (type 9) included. The feature is read from the default
+// language system of the latn script, else of DFLT (a shaping engine tries the Latin text's own script first), the
+// first of them that lists 'kern' lookups. The lookups apply in lookup-list order: within one lookup the first
+// subtable that applies to the pair wins, and the lookups' adjustments add up. A font without that feature kerns
+// through the first horizontal format 0 subtable of its legacy 'kern' table. Only the first glyph's XAdvance is read
+// (horizontal left-to-right text); other lookup types in the feature and subtable formats the specification does
+// not define are skipped. parse() checks every structure a kerning query reads and refuses a font whose kerning
+// tables do not fit, so a query never leaves the data.
 
 namespace conjure::text {
 
@@ -61,6 +72,23 @@ namespace conjure::text {
       u64 groupCount,
       char32_t character
     ) noexcept;
+
+    /// <summary>
+    /// The most GPOS pair adjustment subtables the 'kern' feature may reach. A font needing more is refused, so the
+    /// work of a kerning query stays bounded whatever a hostile file's offsets alias (Inter 4.1 needs a few dozen).
+    /// </summary>
+    inline constexpr u32 MAX_KERNING_SUBTABLES = 4096;
+
+    /// <summary>
+    /// The kerning of one ordered glyph pair, in font units: what opentype_font::kerning gives 'left' then 'right'.
+    /// </summary>
+    struct glyph_kerning {
+        u16 left = 0;
+        u16 right = 0;
+        i16 value = 0;
+
+        [[nodiscard]] bool operator==(const glyph_kerning &) const = default;
+    };
 
     /// <summary>
     /// Where one table lies in the font data.
@@ -105,6 +133,12 @@ namespace conjure::text {
             u16 mGlyphCount = 0;
             u16 mLongMetrics = 0;                                   // hhea numberOfHMetrics
             u32 mHorizontalMetrics = 0;                             // hmtx offset
+            // The GPOS pair adjustment subtables the 'kern' feature reaches, in lookup-list order: each one's offset
+            // in the font data and its lookup's index.
+            std::vector<std::pair<u32, u16>> mKerningSubtables = {};
+            bool mGposKerning = false;                              // GPOS has a 'kern' feature with lookups
+            u32 mKernPairs = 0;                                     // the legacy format 0 pairs' offset
+            u32 mKernPairCount = 0;
 
         public:
             opentype_font();
@@ -151,5 +185,31 @@ namespace conjure::text {
             /// The advance width of a glyph in font units (hmtx); 0 for a glyph the font does not have.
             /// </summary>
             [[nodiscard]] u16 advance(u16 glyph) const noexcept;
+
+            /// <summary>
+            /// True when the font kerns: its GPOS table has a 'kern' feature with lookups, or its 'kern' table a
+            /// horizontal format 0 subtable with pairs (see the header comment).
+            /// </summary>
+            [[nodiscard]] bool has_kerning() const noexcept;
+
+            /// <summary>
+            /// The kerning between two glyphs, in font units, added to the left glyph's advance when 'right' follows
+            /// it (see the header comment for the source); 0 when the font does not kern the pair. Saturates at the
+            /// i16 range.
+            /// </summary>
+            [[nodiscard]] i16 kerning(u16 left, u16 right) const noexcept;
+
+            /// <summary>
+            /// The kerning of every ordered pair of 'glyphs' that kerning() does not give 0, exactly as it gives it:
+            /// left glyphs in list order, and for each the right glyphs in list order. It reads each GPOS pair
+            /// adjustment subtable's coverage and classes once per glyph, where a kerning() call per pair reads them
+            /// again for every pair, so an importer fills a whole glyph set's kerning with it.
+            /// </summary>
+            [[nodiscard]] std::vector<glyph_kerning> kerning_pairs(std::span<const u16> glyphs) const;
+
+        private:
+            [[nodiscard]] core::result<void> parse_gpos_kerning();
+            [[nodiscard]] core::result<void> parse_kern_table();
+            [[nodiscard]] bool pair_adjustment(u32 subtable, u16 left, u16 right, i32 &outValue) const noexcept;
     };
 }

@@ -1,0 +1,346 @@
+#pragma once
+
+#include "conjure/core/api.h"
+#include "conjure/core/error.h"
+#include "conjure/core/result.h"
+#include "conjure/core/types.h"
+
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The font document (docs/design/19_ui_system.md 12.1.2): `<name>.font.json`, one per family, the settings document a
+// game maker edits and the font importer reads. This header holds its model, the strict parser and the canonical
+// writer; the importer, the cooked family and the glyph sources live elsewhere in conjure_text.
+//
+// The schema is strict: an unknown member fails, a member a later wave of the UI module adds is refused naming the
+// member and its wave (the UI importer's rule for its documents), and `render.mode` RASTER or SDF fails with
+// FONT_MODE_NOT_SUPPORTED, never a silent fallback to DYNAMIC. Every failure is a font_diagnostic carrying the file,
+// the member's JSON pointer and the line of its key, so a game maker finds the member in the file.
+//
+// The canonical writer keeps the members a document holds, and only those, in one fixed order (doc 19 18.2): objects
+// one member per line with two-space indentation, arrays of plain values on one line, LF line ends and a final line
+// end. Optional members carry no default in the model (std::optional), so a document that leaves a member out is
+// written back without it, and an inactive render block (`render.raster` while the mode is DYNAMIC) is kept as it
+// was, so switching modes back restores its settings. The effective_* helpers give each setting with its default.
+
+namespace conjure::text {
+
+    /// <summary>
+    /// Failures of a font document and of the font importer that reads it (doc 19 12.1.2, 12.1.14).
+    /// </summary>
+    enum class font_error : u16 {
+        NONE = 0,
+        FONT_JSON_INVALID,          // the text is not JSON (or not UTF-8)
+        FONT_FORMAT_INVALID,        // "format" is missing or is not "conjure.font"
+        UNSUPPORTED_VERSION,        // "version" is newer than FONT_DOCUMENT_VERSION
+        FONT_MEMBER_UNKNOWN,        // a member the schema does not define
+        FONT_MEMBER_DUPLICATE,      // a member that appears twice in one object
+        FONT_MEMBER_MISSING,        // a required member is absent ("version", "faces", "faces.regular")
+        FONT_VALUE_INVALID,         // a member of the wrong JSON type, or a value outside its range or names
+        FONT_PATH_INVALID,          // a file path that is empty, absolute, holds '..', '\' or a control character
+        FONT_NOT_YET_SUPPORTED,     // a member a later wave adds; the message names the member and the wave
+        FONT_MODE_NOT_SUPPORTED,    // "render.mode" names a mode this build cannot render
+        COUNT
+    };
+
+    /// <summary>
+    /// The stable upper-case name of a code ("FONT_MODE_NOT_SUPPORTED"); "" for values outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view font_error_name(font_error code) noexcept;
+}
+
+CONJURE_DECLARE_ERROR_CATEGORY(conjure::text::font_error, "text.font", conjure::text::font_error_name);
+
+namespace conjure::text {
+
+    /// <summary>
+    /// The document's "format" and the newest "version" this build reads.
+    /// </summary>
+    inline constexpr std::string_view FONT_DOCUMENT_FORMAT = "conjure.font";
+    inline constexpr u32 FONT_DOCUMENT_VERSION = 1;
+
+    /// <summary>
+    /// The file name ending of a font document.
+    /// </summary>
+    inline constexpr std::string_view FONT_DOCUMENT_EXTENSION = ".font.json";
+
+    /// <summary>
+    /// The defaults of the optional settings (doc 19 12.1.2).
+    /// </summary>
+    inline constexpr u32 DEFAULT_SUBPIXEL_BELOW_PX = 24;
+    inline constexpr u32 DEFAULT_SDF_BAKE_EM_PX = 48;
+    inline constexpr u32 DEFAULT_SDF_SPREAD_PX = 6;
+    inline constexpr u32 DEFAULT_ATLAS_PAGE_SIZE = 1024;
+    inline constexpr u32 DEFAULT_ATLAS_PADDING_PX = 1;
+    inline constexpr u32 DEFAULT_ATLAS_MAX_PAGES = 16;
+
+    /// <summary>
+    /// The ranges the schema allows for the numeric settings (doc 19 12.1.2; the spread is the range FreeType's sdf
+    /// module accepts). A larger subpixel threshold than MAX_SUBPIXEL_BELOW_PX is refused as a typo.
+    /// </summary>
+    inline constexpr u32 MAX_SUBPIXEL_BELOW_PX = 4096;
+    inline constexpr u32 MIN_SDF_SPREAD_PX = 2;
+    inline constexpr u32 MAX_SDF_SPREAD_PX = 32;
+    inline constexpr u32 MIN_ATLAS_PAGE_SIZE = 256;
+    inline constexpr u32 MAX_ATLAS_PAGE_SIZE = 4096;
+    inline constexpr u32 MAX_ATLAS_PADDING_PX = 8;
+
+    /// <summary>
+    /// The largest SDF bake em: a glyph baked at a larger em could not fit the largest atlas page.
+    /// </summary>
+    inline constexpr u32 MAX_SDF_BAKE_EM_PX = MAX_ATLAS_PAGE_SIZE;
+
+    /// <summary>
+    /// How a family's glyph images are made (doc 19 12.1.3). This build renders DYNAMIC only; RASTER and SDF are
+    /// refused with FONT_MODE_NOT_SUPPORTED until their wave.
+    /// </summary>
+    enum class font_render_mode : u8 {
+        DYNAMIC = 0,
+        RASTER,
+        SDF
+    };
+
+    /// <summary>
+    /// Hinting of the coverage modes: LIGHT snaps outlines vertically only, so images agree with unhinted advances.
+    /// </summary>
+    enum class font_hinting : u8 {
+        LIGHT = 0,
+        NONE
+    };
+
+    /// <summary>
+    /// The named blocks of `glyphs.sets` (doc 19 12.1.2).
+    /// </summary>
+    enum class font_glyph_set : u8 {
+        BASIC_LATIN = 0,        // U+0020-007E
+        LATIN_1,                // U+0020-007E and U+00A0-00FF
+        LATIN_EXTENDED_A,       // U+0100-017F
+        GREEK,                  // U+0370-03FF
+        CYRILLIC,               // U+0400-04FF
+        GENERAL_PUNCTUATION,    // U+2000-206F
+        CURRENCY,               // U+20A0-20CF
+        CJK_SYMBOLS,            // U+3000-303F
+        HIRAGANA,               // U+3040-309F
+        KATAKANA,               // U+30A0-30FF
+        CJK_UNIFIED,            // U+4E00-9FFF
+        HANGUL,                 // U+AC00-D7AF
+        COUNT
+    };
+
+    /// <summary>
+    /// The licence types a document declares (doc 19 12.1.10), by their SPDX identifiers where one exists. The
+    /// engine does not interpret licences; the type selects what the export lists and whether it may ship the font.
+    /// </summary>
+    enum class font_licence_type : u8 {
+        UNDECLARED = 0,
+        OFL_1_1,                // "OFL-1.1"
+        APACHE_2_0,             // "Apache-2.0"
+        MIT,                    // "MIT"
+        UBUNTU_FONT_1_0,        // "Ubuntu-font-1.0"
+        CC0_1_0,                // "CC0-1.0"
+        COMMERCIAL_EMBED,
+        COMMERCIAL_BAKED,
+        COMMERCIAL_DESKTOP,
+        COUNT
+    };
+
+    /// <summary>
+    /// An inclusive range of code points.
+    /// </summary>
+    struct code_point_range {
+        char32_t first = 0;
+        char32_t last = 0;
+
+        [[nodiscard]] bool operator==(const code_point_range &) const = default;
+    };
+
+    /// <summary>
+    /// The names the document uses: "DYNAMIC", "LIGHT", "LATIN_1", "OFL-1.1". "" for values outside an enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view to_string(font_render_mode mode) noexcept;
+    [[nodiscard]] CONJURE_API std::string_view to_string(font_hinting hinting) noexcept;
+    [[nodiscard]] CONJURE_API std::string_view to_string(font_glyph_set set) noexcept;
+    [[nodiscard]] CONJURE_API std::string_view to_string(font_licence_type type) noexcept;
+
+    /// <summary>
+    /// A licence type as the export's notices show it ("SIL Open Font License 1.1"); "" outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string_view display_name(font_licence_type type) noexcept;
+
+    /// <summary>
+    /// The code points of a glyph set, ascending and disjoint; empty outside the enumeration.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::span<const code_point_range> glyph_set_ranges(font_glyph_set set) noexcept;
+
+    /// <summary>
+    /// `faces`: the font files of the family, paths relative to the document. This build reads `regular` only.
+    /// </summary>
+    struct font_faces {
+        std::string regular = {};
+
+        [[nodiscard]] bool operator==(const font_faces &) const = default;
+    };
+
+    /// <summary>
+    /// `licence`: what the export lists for the family and whether it may ship it (doc 19 12.1.10).
+    /// </summary>
+    struct font_licence {
+        std::optional<font_licence_type> type = {};     // absent: UNDECLARED
+        std::optional<std::string> file = {};           // the licence text, a path like a face's
+        std::optional<std::string> copyright = {};      // one line
+        std::optional<std::string> notice = {};         // free text printed with the family's entry
+
+        [[nodiscard]] bool operator==(const font_licence &) const = default;
+    };
+
+    /// <summary>
+    /// `render.dynamic`. It holds no setting in this build (its `prewarm` arrives with a later wave); an empty block
+    /// is kept as written.
+    /// </summary>
+    struct font_dynamic_settings {
+        [[nodiscard]] bool operator==(const font_dynamic_settings &) const = default;
+    };
+
+    /// <summary>
+    /// `render.raster.sizes`: "AUTO" (the sizes the project uses) or a list of positive pixel sizes at scale 1.
+    /// </summary>
+    struct font_raster_sizes {
+        bool automatic = true;
+        std::vector<f64> pixels = {};       // empty when automatic
+
+        [[nodiscard]] bool operator==(const font_raster_sizes &) const = default;
+    };
+
+    /// <summary>
+    /// `render.raster`: read when the mode is RASTER (a later wave); validated and kept otherwise.
+    /// </summary>
+    struct font_raster_settings {
+        std::optional<font_raster_sizes> sizes = {};
+        std::optional<std::vector<f64>> scales = {};    // positive, not empty
+        std::optional<bool> antialias = {};
+
+        [[nodiscard]] bool operator==(const font_raster_settings &) const = default;
+    };
+
+    /// <summary>
+    /// `render.sdf`: read when the mode is SDF (a later wave); validated and kept otherwise.
+    /// </summary>
+    struct font_sdf_settings {
+        std::optional<u32> bakeEmPx = {};               // 1 to MAX_SDF_BAKE_EM_PX
+        std::optional<u32> spreadPx = {};               // MIN_SDF_SPREAD_PX to MAX_SDF_SPREAD_PX
+
+        [[nodiscard]] bool operator==(const font_sdf_settings &) const = default;
+    };
+
+    /// <summary>
+    /// `render`: the mode and its settings.
+    /// </summary>
+    struct font_render_settings {
+        std::optional<font_render_mode> mode = {};
+        std::optional<font_hinting> hinting = {};
+        std::optional<u32> subpixelBelowPx = {};        // 0 to MAX_SUBPIXEL_BELOW_PX
+        std::optional<font_dynamic_settings> dynamic = {};
+        std::optional<font_raster_settings> raster = {};
+        std::optional<font_sdf_settings> sdf = {};
+
+        [[nodiscard]] bool operator==(const font_render_settings &) const = default;
+    };
+
+    /// <summary>
+    /// `glyphs`: the characters the family is expected to draw. This build reads `sets` only.
+    /// </summary>
+    struct font_glyphs {
+        std::optional<std::vector<font_glyph_set>> sets = {};  // no set twice
+
+        [[nodiscard]] bool operator==(const font_glyphs &) const = default;
+    };
+
+    /// <summary>
+    /// `atlas`: page layout of the baked modes (SDF, RASTER); validated and kept for a DYNAMIC family, which draws
+    /// from the run-time pool instead.
+    /// </summary>
+    struct font_atlas {
+        std::optional<u32> pageSize = {};               // a power of two, MIN_ATLAS_PAGE_SIZE to MAX_ATLAS_PAGE_SIZE
+        std::optional<u32> paddingPx = {};              // 0 to MAX_ATLAS_PADDING_PX
+        std::optional<u32> maxPages = {};               // positive
+
+        [[nodiscard]] bool operator==(const font_atlas &) const = default;
+    };
+
+    /// <summary>
+    /// A font document as parsed: the members it holds, in its current format version.
+    /// </summary>
+    struct CONJURE_API font_document {
+        std::optional<std::string> name = {};           // absent: the importer takes the font's own family name
+        font_faces faces = {};
+        std::optional<font_licence> licence = {};
+        std::optional<font_render_settings> render = {};
+        std::optional<font_glyphs> glyphs = {};
+        std::optional<font_atlas> atlas = {};
+        std::optional<std::string> notes = {};
+
+        [[nodiscard]] bool operator==(const font_document &) const = default;
+
+        /// <summary>
+        /// The settings with their defaults applied (DYNAMIC, LIGHT, DEFAULT_SUBPIXEL_BELOW_PX, LATIN_1 and
+        /// GENERAL_PUNCTUATION, UNDECLARED).
+        /// </summary>
+        [[nodiscard]] font_render_mode effective_mode() const noexcept;
+        [[nodiscard]] font_hinting effective_hinting() const noexcept;
+        [[nodiscard]] u32 effective_subpixel_below_px() const noexcept;
+        [[nodiscard]] std::vector<font_glyph_set> effective_glyph_sets() const;
+        [[nodiscard]] font_licence_type effective_licence_type() const noexcept;
+    };
+
+    /// <summary>
+    /// One failure of a document: the code, the file as the caller named it, the JSON pointer of the member ("" for
+    /// the document itself, "/render/mode" for a member) and the 1-based line of its key (of the parent's key for a
+    /// missing member, of the failure for text that is not JSON), with one sentence saying what is wrong.
+    /// </summary>
+    struct font_diagnostic {
+        font_error code = font_error::NONE;
+        std::string file = {};
+        std::string pointer = {};
+        u32 line = 0;
+        std::string message = {};
+    };
+
+    /// <summary>
+    /// The diagnostic as one line of text: "<file>:<line>: <pointer>: <message>" (the pointer is "/" for the
+    /// document itself).
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string format_diagnostic(const font_diagnostic &diagnostic);
+
+    /// <summary>
+    /// Parses a font document. 'file' names it in diagnostics. "format" and "version" are checked first: when either
+    /// fails, that is the one failure reported (a newer version may hold members this build does not know). Otherwise
+    /// every member is checked, so every failure of a well-formed JSON text is reported; text that is not JSON (or not
+    /// UTF-8) gives one FONT_JSON_INVALID. The diagnostics are ordered by line (failures on one line in the order they
+    /// were checked). On failure the error carries the first diagnostic's code and every diagnostic, one
+    /// format_diagnostic() line each, and 'outDiagnostics' receives them as records (it is cleared first, and left
+    /// empty on success).
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<font_document> parse_font_document(
+      std::string_view text,
+      std::string_view file,
+      std::vector<font_diagnostic> &outDiagnostics
+    );
+
+    /// <summary>
+    /// parse_font_document() without the diagnostic records.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<font_document> parse_font_document(
+      std::string_view text,
+      std::string_view file
+    );
+
+    /// <summary>
+    /// The canonical text of a document (see the header comment): the format and the current version, then the
+    /// members it holds in the schema's order. Parsing it gives the document back, and writing a parsed canonical
+    /// text gives the same bytes.
+    /// </summary>
+    [[nodiscard]] CONJURE_API std::string write_font_document(const font_document &document);
+}
