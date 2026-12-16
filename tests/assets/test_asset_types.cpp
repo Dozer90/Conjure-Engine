@@ -48,6 +48,19 @@ TEST_SUITE("assets/asset_types") {
         );
     }
 
+    TEST_CASE("asset_type_flags - COOK_WHEN_REFERENCED is a bit of its own") {
+        constexpr asset_type_flags OTHERS = asset_type_flags::RELOAD_WITH_DEPENDENCIES |
+          asset_type_flags::EXCLUDE_FROM_PACK | asset_type_flags::PINNED_FALLBACK;
+        CHECK((OTHERS & asset_type_flags::COOK_WHEN_REFERENCED) == asset_type_flags::NONE);
+        CHECK_FALSE(has_flag(OTHERS, asset_type_flags::COOK_WHEN_REFERENCED));
+
+        asset_type_flags flags = asset_type_flags::PINNED_FALLBACK | asset_type_flags::COOK_WHEN_REFERENCED;
+        CHECK(has_flag(flags, asset_type_flags::COOK_WHEN_REFERENCED));
+        CHECK(has_flag(flags, asset_type_flags::PINNED_FALLBACK));
+        flags &= ~asset_type_flags::COOK_WHEN_REFERENCED;
+        CHECK(flags == asset_type_flags::PINNED_FALLBACK);
+    }
+
     TEST_CASE("asset_state - terminal states are LOADED and FAILED") {
         CHECK(is_terminal(asset_state::LOADED));
         CHECK(is_terminal(asset_state::FAILED));

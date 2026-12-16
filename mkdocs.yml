@@ -281,6 +281,7 @@ nav:
                   - "asset_cooker": handbook/engine/assets/asset-cooker/asset-cooker.md
                   - "cook_failure": handbook/engine/assets/asset-cooker/cook-failure.md
                   - "cook_report": handbook/engine/assets/asset-cooker/cook-report.md
+                  - "cook_runtime_component": handbook/engine/assets/asset-cooker/cook-runtime-component.md
                   - "cook_settings": handbook/engine/assets/asset-cooker/cook-settings.md
               - "asset_database.h":
                   - handbook/engine/assets/asset-database.md
@@ -349,6 +350,7 @@ nav:
                   - "pack_asset_source": handbook/engine/assets/asset-source/pack-asset-source.md
               - "asset_type_registry.h":
                   - handbook/engine/assets/asset-type-registry.md
+                  - "asset_export_inspection": handbook/engine/assets/asset-type-registry/asset-export-inspection.md
                   - "asset_loader_lookup": handbook/engine/assets/asset-type-registry/asset-loader-lookup.md
                   - "asset_type_desc": handbook/engine/assets/asset-type-registry/asset-type-desc.md
                   - "asset_type_registry": handbook/engine/assets/asset-type-registry/asset-type-registry.md

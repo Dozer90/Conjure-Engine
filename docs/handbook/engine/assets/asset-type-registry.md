@@ -17,8 +17,9 @@ kind: header
 
 | File | Description |
 |---|---|
+| [`asset_export_inspection`](asset-type-registry/asset-export-inspection.md) | What an export inspector says about one member an export cooks: notices for the export&#x27;s notes (a licence to credit), a refusal when the member must not ship, and the ids of the runtime-loaded components the member needs at run time (&quot;freetype&quot;). An empty result says nothing. |
 | [`asset_loader_lookup`](asset-type-registry/asset-loader-lookup.md) | What a load needs of its type, read under one lock: the loader and the version blobs must be cooked with. loader is <code>null</code> (and version 0) when the type is not registered. |
-| [`asset_type_desc`](asset-type-registry/asset-type-desc.md) | One registered type: identity, version, flags and the loader that produces its payloads. |
+| [`asset_type_desc`](asset-type-registry/asset-type-desc.md) | One registered type: identity, version, flags, the loader that produces its payloads and, optionally, the export inspector <code><a href="asset-cooker/asset-cooker.html">asset_cooker</a></code> calls for every member of the type before it writes a pack. |
 | [`asset_type_registry_hooks`](asset-type-registry/asset-type-registry-hooks.md) | Callbacks the owning <code><a href="asset-manager/asset-manager.html">asset_manager</a></code> installs so the registry can refuse to unregister a type that is in use, can free what the manager still holds of a type before it goes and can prepare pinned fallbacks at registration. |
 
 ## Classes
@@ -26,6 +27,16 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_type_registry`](asset-type-registry/asset-type-registry.md) | The set of registered asset types. Registration and removal happen on the main thread (at startup or at module attach/detach); <code>find()</code>, <code>find_loader()</code>, <code>find_loader_and_version()</code> and <code>size()</code> are safe from any thread at any time, also while the main thread registers or removes a type (load jobs call them on workers): the tables are guarded by a shared mutex, taken shared by the lookups and exclusively by the changes. Every description lives in its own heap block, so a pointer returned by <code>find()</code> stays valid until that type is unregistered; unregistering one type never moves another description, and a type with loads in flight cannot be unregistered. |
+
+## Type Aliases
+
+### `asset_export_inspector` {#symbol-asset-export-inspector}
+
+```cpp
+using asset_export_inspector = std::function<asset_export_inspection(const cooked_blob &blob, std::string_view assetPath)>;
+```
+
+A type&#x27;s export inspector: reads the cooked blob of a member (the payload as the pack will hold it) and the member&#x27;s asset path, and answers on the cooking (main) thread. It reads cooked data only, so its answer is deterministic.
 
 ## Functions
 

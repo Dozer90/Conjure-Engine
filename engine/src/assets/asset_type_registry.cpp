@@ -48,6 +48,13 @@ core::result<void> asset_type_registry::register_type(asset_type_desc desc) {
           std::format("loader of asset type '{}' reports another type id", desc.name)
         );
     }
+    // The cooker never reads a member of a type that is not packed, so its inspector would never run.
+    if (desc.exportInspector && has_flag(desc.flags, asset_type_flags::EXCLUDE_FROM_PACK)) {
+        return core::error(
+          core::error_code::INVALID_ARGUMENT,
+          std::format("asset type '{}' is never packed, so its export inspector would never run", desc.name)
+        );
+    }
     // Each description owns its heap block, so pointers handed out by find() survive every later
     // registration and the removal of any other type; this one is built before the lock is taken.
     std::unique_ptr<asset_type_desc> owned = std::make_unique<asset_type_desc>(std::move(desc));

@@ -103,7 +103,9 @@ namespace conjure::assets {
         NONE = 0,
         RELOAD_WITH_DEPENDENCIES = 1 << 0,   // hot reload reloads instances when a dependency changed
         EXCLUDE_FROM_PACK = 1 << 1,          // never cooked into content.cpak (script sources)
-        PINNED_FALLBACK = 1 << 2             // the fallback is created at registration, not lazily
+        PINNED_FALLBACK = 1 << 2,            // the fallback is created at registration, not lazily
+        COOK_WHEN_REFERENCED = 1 << 3        // an export cooks it only when the closure of its roots reaches it:
+                                             // never a root by its engine mount or under includeAll (fonts, UI)
     };
     CONJURE_ENUM_FLAGS(asset_type_flags);
 

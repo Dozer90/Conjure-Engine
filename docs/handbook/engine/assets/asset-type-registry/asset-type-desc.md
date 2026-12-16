@@ -31,6 +31,7 @@ struct asset_type_desc
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>public</td><td><code class="signature">export<wbr>Inspector</code></td><td><code class="signature"><a href="../asset-type-registry.html#symbol-asset-export-inspector">asset_export_inspector</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">flags</code></td><td><code class="signature"><a href="../asset-types.html#symbol-asset-type-flags">asset_type_flags</a></code></td><td><code class="signature">asset_<wbr>type_<wbr>flags::<wbr>NONE</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">id</code></td><td><code class="signature"><a href="../asset-types.html#symbol-asset-type-id">asset_type_id</a></code></td><td><code class="signature">asset_<wbr>type_<wbr>id::<wbr>INVALID</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">loader</code></td><td><code class="signature">std::<wbr>unique_<wbr>ptr&lt;<wbr><a href="../asset-loader/asset-loader.html">asset_<wbr>loader</a>&gt;</code></td><td><code class="signature">nullptr</code></td><td></td></tr>

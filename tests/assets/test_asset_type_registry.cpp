@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -74,6 +75,42 @@ TEST_SUITE("assets/asset_type_registry") {
         wrongLoader.loader = std::make_unique<test_loader>();
         CONJURE_CHECK_ERROR(registry.register_type(std::move(wrongLoader)), core::error_code::INVALID_ARGUMENT);
         CHECK(registry.size() == 0);
+    }
+
+    TEST_CASE("asset_type_registry - a type keeps its export inspector, refused on a type that is never packed") {
+        asset_type_registry registry = {};
+        asset_type_desc inspected = named_desc("conjure.test.inspected");
+        inspected.flags = asset_type_flags::COOK_WHEN_REFERENCED;
+        inspected.exportInspector = [](const cooked_blob &blob, std::string_view assetPath) {
+            asset_export_inspection inspection = {};
+            inspection.notices.push_back(std::format("{} {}", assetPath, blob.payload.size()));
+            inspection.runtimeComponents.push_back("component");
+            return inspection;
+        };
+        CONJURE_REQUIRE_OK(registry.register_type(std::move(inspected)));
+        const asset_type_desc *found = registry.find("conjure.test.inspected");
+        REQUIRE(found != nullptr);
+        CHECK(has_flag(found->flags, asset_type_flags::COOK_WHEN_REFERENCED));
+        REQUIRE(static_cast<bool>(found->exportInspector));
+        const cooked_blob blob = make_test_blob(test_id(1), "four");
+        const asset_export_inspection answer = found->exportInspector(blob, "engine://a.ta");
+        CHECK(answer.notices == std::vector<std::string>{"engine://a.ta 4"});
+        CHECK(answer.refusal.empty());
+        CHECK(answer.runtimeComponents == std::vector<std::string>{"component"});
+
+        // The cooker never reads a member of a type it does not pack, so the inspector would never run.
+        asset_type_desc unpacked = named_desc("conjure.test.unpacked");
+        unpacked.flags = asset_type_flags::EXCLUDE_FROM_PACK;
+        unpacked.exportInspector = [](const cooked_blob &, std::string_view) { return asset_export_inspection{}; };
+        CONJURE_CHECK_ERROR(registry.register_type(std::move(unpacked)), core::error_code::INVALID_ARGUMENT);
+        CHECK(registry.find("conjure.test.unpacked") == nullptr);
+        CHECK(registry.size() == 1);
+
+        // Without an inspector the same type registers.
+        asset_type_desc plain = named_desc("conjure.test.unpacked");
+        plain.flags = asset_type_flags::EXCLUDE_FROM_PACK;
+        CONJURE_REQUIRE_OK(registry.register_type(std::move(plain)));
+        CHECK_FALSE(static_cast<bool>(registry.find("conjure.test.unpacked")->exportInspector));
     }
 
     TEST_CASE("asset_type_registry - MAX_ASSET_TYPES overflow fails and pointers stay valid") {

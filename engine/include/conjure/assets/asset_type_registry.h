@@ -2,6 +2,7 @@
 
 #include "conjure/assets/asset_loader.h"
 #include "conjure/assets/asset_types.h"
+#include "conjure/assets/cooked_blob.h"
 
 #include "conjure/core/api.h"
 #include "conjure/core/containers/flat_hash_map.h"
@@ -23,7 +24,28 @@
 namespace conjure::assets {
 
     /// <summary>
-    /// One registered type: identity, version, flags and the loader that produces its payloads.
+    /// What an export inspector says about one member an export cooks (docs/design/19_ui_system.md 12.1.10,
+    /// 12.1.15): notices for the export's notes (a licence to credit), a refusal when the member must not ship, and
+    /// the ids of the runtime-loaded components the member needs at run time ("freetype"). An empty result says
+    /// nothing.
+    /// </summary>
+    struct asset_export_inspection {
+        std::vector<std::string> notices = {};              // into cook_report::notices
+        std::string refusal = {};                           // not empty: a cook_failure; the cook writes nothing
+        std::vector<std::string> runtimeComponents = {};    // into cook_report::runtimeComponents
+    };
+
+    /// <summary>
+    /// A type's export inspector: reads the cooked blob of a member (the payload as the pack will hold it) and the
+    /// member's asset path, and answers on the cooking (main) thread. It reads cooked data only, so its answer is
+    /// deterministic.
+    /// </summary>
+    using asset_export_inspector =
+      std::function<asset_export_inspection(const cooked_blob &blob, std::string_view assetPath)>;
+
+    /// <summary>
+    /// One registered type: identity, version, flags, the loader that produces its payloads and, optionally, the
+    /// export inspector asset_cooker calls for every member of the type before it writes a pack.
     /// </summary>
     struct asset_type_desc {
         asset_type_id id = asset_type_id::INVALID;
@@ -31,6 +53,7 @@ namespace conjure::assets {
         u32 version = 1;                                    // bump to invalidate every cooked blob of the type
         asset_type_flags flags = asset_type_flags::NONE;
         std::unique_ptr<asset_loader> loader = nullptr;
+        asset_export_inspector exportInspector = {};        // empty: the type's members ship unexamined
     };
 
     /// <summary>
@@ -100,8 +123,9 @@ namespace conjure::assets {
         public:
             /// <summary>
             /// Main thread, before systems run. Fails with TYPE_DUPLICATE if the id is taken, with
-            /// INVALID_ARGUMENT for an INVALID id, a name whose hash is not the id, or a missing
-            /// loader whose type differs from the id, and with OUT_OF_RANGE past MAX_ASSET_TYPES.
+            /// INVALID_ARGUMENT for an INVALID id, a name whose hash is not the id, a loader whose
+            /// type differs from the id, or an export inspector on an EXCLUDE_FROM_PACK type (it
+            /// would never run), and with OUT_OF_RANGE past MAX_ASSET_TYPES.
             /// </summary>
             [[nodiscard]] core::result<void> register_type(asset_type_desc desc);
 

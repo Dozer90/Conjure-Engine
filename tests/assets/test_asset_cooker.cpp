@@ -3,15 +3,21 @@
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_cooker.h"
+#include "conjure/assets/asset_importer.h"
 #include "conjure/assets/asset_pack.h"
+#include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/binary_asset.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -19,6 +25,56 @@ using namespace conjure::assets;
 using namespace conjure::assets::testing;
 
 namespace {
+    /// <summary>
+    /// The payload of a test-local type registered with COOK_WHEN_REFERENCED, as the font and UI types are.
+    /// </summary>
+    struct cooker_referenced_asset {
+        std::string content = {};
+    };
+}
+
+CONJURE_DECLARE_ASSET_TYPE(cooker_referenced_asset, "conjure.test.cook_when_referenced");
+
+namespace {
+    constexpr std::array<std::string_view, 1> COOKER_REFERENCED_EXTENSIONS = {".cwr"};
+
+    /// <summary>
+    /// Imports a ".cwr" file as a cooker_referenced_asset whose payload is the file's bytes; fails a file that starts
+    /// with "broken".
+    /// </summary>
+    class cooker_referenced_importer final : public asset_importer {
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override {
+                return "conjure.test.cook_when_referenced";
+            }
+
+            [[nodiscard]] u32 version() const noexcept override {
+                return 1;
+            }
+
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override {
+                return COOKER_REFERENCED_EXTENSIONS;
+            }
+
+            [[nodiscard]] core::json::document default_settings() const override {
+                return core::json::object({});
+            }
+
+            [[nodiscard]] core::result<import_output> import(import_context &context) const override {
+                imported_asset primary = {};
+                primary.type = asset_type_traits<cooker_referenced_asset>::id();
+                primary.displayName = std::string(core::vfs::path_utils::stem(context.source_path()));
+                const std::span<const std::byte> source = context.source_bytes();
+                if (text_of(source).starts_with("broken")) {
+                    return core::error(core::error_code::INVALID_ARGUMENT, "the source is broken");
+                }
+                primary.payload.assign(source.begin(), source.end());
+                import_output output = {};
+                output.assets.push_back(std::move(primary));
+                return output;
+            }
+    };
+
     struct cook_fixture {
         pipeline_fixture pipeline;
         asset_cooker cooker;
@@ -64,6 +120,79 @@ namespace {
 
     bool has_warning(const cook_report &report, std::string_view text) {
         return std::find(report.warnings.begin(), report.warnings.end(), text) != report.warnings.end();
+    }
+
+    /// <summary>
+    /// A cook_fixture whose pipeline also imports ".cwr" files as the COOK_WHEN_REFERENCED test type, with the
+    /// given export inspector, and whose .ta type has the given inspector too (empty: none). Not scanned yet.
+    /// </summary>
+    struct referenced_fixture : cook_fixture {
+        referenced_fixture() :
+            referenced_fixture(asset_export_inspector{}) {}
+
+        explicit referenced_fixture(
+          asset_export_inspector referencedInspector,
+          asset_export_inspector textInspector = {}
+        ) :
+            cook_fixture(0, false) {
+            CONJURE_REQUIRE_OK(pipeline.importers.register_importer(std::make_unique<cooker_referenced_importer>()));
+            asset_type_desc referenced = {};
+            referenced.id = asset_type_traits<cooker_referenced_asset>::id();
+            referenced.name = std::string(asset_type_traits<cooker_referenced_asset>::NAME);
+            referenced.flags = asset_type_flags::COOK_WHEN_REFERENCED;
+            referenced.exportInspector = std::move(referencedInspector);
+            CONJURE_REQUIRE_OK(pipeline.manager->types().register_type(std::move(referenced)));
+            if (textInspector) {
+                asset_type_registry &types = pipeline.manager->types();
+                CONJURE_REQUIRE_OK(types.unregister_type(asset_type_traits<test_asset>::id()));
+                asset_type_desc text = make_asset_type_desc<test_asset>(std::make_unique<test_loader>(), 1);
+                text.exportInspector = std::move(textInspector);
+                CONJURE_REQUIRE_OK(types.register_type(std::move(text)));
+            }
+        }
+
+        /// <summary>
+        /// Writes a file under the engine mount ("engine/<relative>") and returns its asset path.
+        /// </summary>
+        std::string write_engine(std::string_view relativePath, std::string_view text) {
+            const std::string path = std::string("engine/") + std::string(relativePath);
+            CONJURE_REQUIRE_OK(pipeline.fileSystem->write_file(path, bytes_of(text)));
+            return std::string("engine://") + std::string(relativePath);
+        }
+
+        /// <summary>
+        /// The uuid of a scanned record by asset path ("engine://a.cwr"); fails the case when unknown.
+        /// </summary>
+        [[nodiscard]] asset_id id_at(std::string_view assetPath) const {
+            const std::optional<asset_id> id = pipeline.database->find_by_path(assetPath);
+            REQUIRE(id.has_value());
+            return *id;
+        }
+    };
+
+    /// <summary>
+    /// An inspector that names the member and its payload in a notice, needs the components the payload's words
+    /// after "needs" name, and refuses a payload that starts with "refuse".
+    /// </summary>
+    asset_export_inspection cooker_inspect(const cooked_blob &blob, std::string_view assetPath) {
+        const std::string content = text_of(blob.payload);
+        asset_export_inspection inspection = {};
+        inspection.notices.push_back(std::string("ships ") + std::string(assetPath));
+        inspection.notices.push_back("a notice every member gives");
+        const usize needs = content.find("needs ");
+        if (needs != std::string::npos) {
+            std::string rest = content.substr(needs + 6);
+            usize start = 0;
+            while (start < rest.size()) {
+                const usize end = std::min(rest.find(' ', start), rest.size());
+                inspection.runtimeComponents.push_back(rest.substr(start, end - start));
+                start = end + 1;
+            }
+        }
+        if (content.starts_with("refuse")) {
+            inspection.refusal = std::string("refused ") + std::string(assetPath);
+        }
+        return inspection;
     }
 }
 
@@ -432,5 +561,236 @@ TEST_SUITE("assets/asset_cooker") {
         CONJURE_REQUIRE_OK(report);
         CHECK(report.value().assetCount == 2);
         CHECK(report.value().duplicatesRemoved == 1);
+    }
+
+    TEST_CASE("asset_cooker - a COOK_WHEN_REFERENCED engine asset is cooked only when the closure reaches it") {
+        referenced_fixture fixture = {};
+        const std::string used = fixture.write_engine("fonts/used.cwr", "used");
+        const std::string unused = fixture.write_engine("fonts/unused.cwr", "unused");
+        const std::string builtin = fixture.write_engine("builtin.ta", "builtin");
+        fixture.pipeline.write_source("label.ta", "dep-path engine://fonts/used.cwr\nlabel");
+        fixture.scan();
+        const asset_id label = fixture.pipeline.id_of("label.ta");
+
+        core::result<cook_report> report = fixture.cooker.cook(fixture.settings_for({label}));
+        CONJURE_REQUIRE_OK(report);
+        pack_reader reader = fixture.open_pack();
+        CHECK(reader.find(label) != nullptr);
+        CHECK(reader.find(fixture.id_at(used)) != nullptr);
+        CHECK(reader.find(fixture.id_at(unused)) == nullptr);
+        // Engine content of every other type keeps its rule: always a root.
+        CHECK(reader.find(fixture.id_at(builtin)) != nullptr);
+        CHECK(report.value().assetCount == 3);
+
+        // Named as a root or in alwaysInclude, an unreached one is cooked.
+        cook_settings named = fixture.settings_for({fixture.leaf});
+        named.alwaysInclude = {fixture.id_at(unused)};
+        named.outputDirectory = "export_named";
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(named));
+        pack_reader namedReader = fixture.open_pack("export_named");
+        CHECK(namedReader.find(fixture.id_at(unused)) != nullptr);
+        CHECK(namedReader.find(fixture.id_at(used)) == nullptr);
+
+        cook_settings root = fixture.settings_for({fixture.id_at(unused)});
+        root.outputDirectory = "export_root";
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(root));
+        pack_reader rootReader = fixture.open_pack("export_root");
+        CHECK(rootReader.find(fixture.id_at(unused)) != nullptr);
+        CHECK(rootReader.find(fixture.id_at(used)) == nullptr);
+    }
+
+    TEST_CASE("asset_cooker - an engine record no importer handles still fails the cook as a root") {
+        referenced_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const std::string stray = fixture.write_engine("notes/readme.xyz", "no importer");
+        fixture.scan();
+        const asset_id strayId = fixture.id_at(stray);
+        REQUIRE(fixture.pipeline.database->find(strayId)->status == asset_record_status::NO_IMPORTER);
+
+        CONJURE_CHECK_ERROR(fixture.cooker.cook(fixture.settings_for({fixture.leaf})), assets_error::IMPORT_FAILED);
+        const cook_report &last = fixture.cooker.last_report();
+        REQUIRE(last.failures.size() == 1);
+        CHECK(last.failures[0].id == strayId);
+        CHECK(last.failures[0].assetPath == stray);
+        CHECK(last.failures[0].message == "record is NO_IMPORTER");
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
+    }
+
+    TEST_CASE("asset_cooker - a COOK_WHEN_REFERENCED engine asset whose import fails is a warning until reached") {
+        referenced_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const std::string font = fixture.write_engine("fonts/font.cwr", "font");
+        fixture.pipeline.write_source("hud.ta", "dep-path engine://fonts/font.cwr\nhud");
+        fixture.scan();
+        const asset_id fontId = fixture.id_at(font);
+        const asset_id hud = fixture.pipeline.id_of("hud.ta");
+        // One cook that reaches the font imports it, so its type is known from then on.
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(fixture.settings_for({hud})));
+
+        // The source breaks: the next cook imports it again (stale), the import fails and nothing reaches it.
+        CONJURE_REQUIRE_OK(fixture.pipeline.fileSystem->write_file("engine/fonts/font.cwr", bytes_of("broken font")));
+        fixture.scan();
+        cook_settings unreached = fixture.settings_for({fixture.leaf});
+        unreached.outputDirectory = "export_unreached";
+        core::result<cook_report> report = fixture.cooker.cook(unreached);
+        CONJURE_REQUIRE_OK(report);
+        CHECK(fixture.pipeline.database->find(fontId)->status == asset_record_status::IMPORT_FAILED);
+        CHECK(fixture.open_pack("export_unreached").find(fontId) == nullptr);
+        REQUIRE(report.value().warnings.size() == 1);
+        CHECK(report.value().warnings[0].starts_with("'" + font + "' not cooked: nothing reaches it and its import"));
+        CHECK(report.value().warnings[0].find("the source is broken") != std::string::npos);
+        CHECK(logs.contains(core::log_level::WARN, "'" + font + "' not cooked"));
+
+        // A root that depends on it fails the cook with the importer's message.
+        cook_settings reached = fixture.settings_for({hud});
+        reached.outputDirectory = "export_reached";
+        CONJURE_CHECK_ERROR(fixture.cooker.cook(reached), assets_error::IMPORT_FAILED);
+        const cook_report &last = fixture.cooker.last_report();
+        REQUIRE(last.failures.size() == 1);
+        CHECK(last.failures[0].id == fontId);
+        CHECK(last.failures[0].message.find("the source is broken") != std::string::npos);
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export_reached"));
+    }
+
+    TEST_CASE("asset_cooker - an includeAll cook cooks no COOK_WHEN_REFERENCED record that nothing reaches") {
+        // An export without a startup scene and an engine font that nothing uses: the font is not cooked, from the
+        // engine mount or the project.
+        referenced_fixture fixture = {};
+        const std::string engineFont = fixture.write_engine("fonts/inter/inter.cwr", "engine font");
+        fixture.pipeline.write_source("fonts/project.cwr", "project font");
+        fixture.pipeline.write_source("fonts/reached.cwr", "reached font");
+        fixture.pipeline.write_source("hud.ta", "dep-path fonts/reached.cwr\nhud");
+        fixture.scan();
+        const asset_id projectFont = fixture.pipeline.id_of("fonts/project.cwr");
+        const asset_id reachedFont = fixture.pipeline.id_of("fonts/reached.cwr");
+
+        cook_settings all = fixture.settings_for({});
+        all.includeAll = true;
+        core::result<cook_report> report = fixture.cooker.cook(all);
+        CONJURE_REQUIRE_OK(report);
+        pack_reader reader = fixture.open_pack();
+        CHECK(reader.find(fixture.id_at(engineFont)) == nullptr);
+        CHECK(reader.find(projectFont) == nullptr);
+        CHECK(reader.find(reachedFont) != nullptr);
+        CHECK(reader.find(fixture.alone) != nullptr);
+        CHECK(report.value().assetCount == 6);     // the four .ta of the fixture, hud.ta and the reached font
+
+        // A named one is cooked under includeAll too.
+        cook_settings named = all;
+        named.alwaysInclude = {projectFont};
+        named.outputDirectory = "export_named";
+        CONJURE_REQUIRE_OK(fixture.cooker.cook(named));
+        CHECK(fixture.open_pack("export_named").find(projectFont) != nullptr);
+    }
+
+    TEST_CASE("asset_cooker - extendRoots adds roots to a stable closure until it names nothing new") {
+        referenced_fixture fixture = {};
+        const std::string font = fixture.write_engine("fonts/default.cwr", "default font");
+        fixture.scan();
+        const asset_id fontId = fixture.id_at(font);
+
+        std::vector<std::vector<asset_id>> closures = {};
+        cook_settings settings = fixture.settings_for({fixture.top});
+        settings.extendRoots = [&](std::span<const asset_id> closure) {
+            closures.emplace_back(closure.begin(), closure.end());
+            // The font and a stale asset the cook has not imported yet; the same answer every time.
+            return std::vector<asset_id>{fontId, fixture.alone};
+        };
+        CHECK_FALSE(fixture.pipeline.cache().contains(fixture.alone));
+        core::result<cook_report> report = fixture.cooker.cook(settings);
+        CONJURE_REQUIRE_OK(report);
+
+        // Called with the closure of the roots, then with the closure of the extended roots, which names nothing
+        // new, so the cook ends there.
+        REQUIRE(closures.size() == 2);
+        std::vector<asset_id> first = {fixture.leaf, fixture.mid, fixture.top};
+        std::sort(first.begin(), first.end());
+        CHECK(closures[0] == first);
+        std::vector<asset_id> second = {fixture.leaf, fixture.mid, fixture.top, fontId, fixture.alone};
+        std::sort(second.begin(), second.end());
+        CHECK(closures[1] == second);
+
+        CHECK(fixture.pipeline.cache().contains(fixture.alone));
+        pack_reader reader = fixture.open_pack();
+        CHECK(reader.find(fontId) != nullptr);
+        CHECK(reader.find(fixture.alone) != nullptr);
+        CHECK(report.value().assetCount == 5);
+    }
+
+    TEST_CASE("asset_cooker - extendRoots naming an unknown asset fails the cook and writes nothing") {
+        referenced_fixture fixture = {};
+        fixture.scan();
+        cook_settings settings = fixture.settings_for({fixture.leaf});
+        settings.extendRoots = [](std::span<const asset_id>) {
+            return std::vector<asset_id>{test_id(999)};
+        };
+        CHECK_FALSE(fixture.cooker.cook(settings).has_value());
+        CHECK_FALSE(fixture.cooker.last_report().failures.empty());
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
+    }
+
+    TEST_CASE("asset_cooker - export inspectors' notices are sorted and unique, components name their first member") {
+        referenced_fixture fixture(cooker_inspect, cooker_inspect);
+        const std::string first = fixture.write_engine("fonts/a.cwr", "font a needs freetype");
+        const std::string second = fixture.write_engine("fonts/b.cwr", "font b needs freetype harfbuzz");
+        fixture.pipeline.write_source("hud.ta", "dep-path engine://fonts/a.cwr\ndep-path engine://fonts/b.cwr\nhud");
+        fixture.scan();
+        const asset_id hud = fixture.pipeline.id_of("hud.ta");
+
+        core::result<cook_report> report = fixture.cooker.cook(fixture.settings_for({hud}));
+        CONJURE_REQUIRE_OK(report);
+        const std::vector<std::string> notices = {
+          "a notice every member gives",
+          "ships assets://hud.ta",
+          "ships " + first,
+          "ships " + second
+        };
+        CHECK(report.value().notices == notices);
+        REQUIRE(report.value().runtimeComponents.size() == 2);
+        const cook_runtime_component &freetype = report.value().runtimeComponents[0];
+        const cook_runtime_component &harfbuzz = report.value().runtimeComponents[1];
+        CHECK(freetype.component == "freetype");
+        CHECK(harfbuzz.component == "harfbuzz");
+        CHECK(harfbuzz.firstMember == fixture.id_at(second));
+        CHECK(harfbuzz.assetPath == second);
+        // Two members need freetype: the first in uuid order is named.
+        const asset_id firstNeeding = std::min(fixture.id_at(first), fixture.id_at(second));
+        CHECK(freetype.firstMember == firstNeeding);
+        CHECK(freetype.assetPath == (firstNeeding == fixture.id_at(first) ? first : second));
+        CHECK(report.value().failures.empty());
+        CHECK(fixture.open_pack().find(fixture.id_at(first)) != nullptr);
+    }
+
+    TEST_CASE("asset_cooker - an export inspector's refusal fails the cook, names the member and writes nothing") {
+        referenced_fixture fixture(cooker_inspect);
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        const std::string refused = fixture.write_engine("fonts/refused.cwr", "refuse to ship needs freetype");
+        fixture.pipeline.write_source("hud.ta", "dep-path engine://fonts/refused.cwr\nhud");
+        fixture.scan();
+
+        const asset_id hud = fixture.pipeline.id_of("hud.ta");
+        core::result<cook_report> report = fixture.cooker.cook(fixture.settings_for({hud}));
+        CONJURE_CHECK_ERROR(report, assets_error::IMPORT_FAILED);
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
+        const cook_report &last = fixture.cooker.last_report();
+        REQUIRE(last.failures.size() == 1);
+        CHECK(last.failures[0].id == fixture.id_at(refused));
+        CHECK(last.failures[0].assetPath == refused);
+        CHECK(last.failures[0].message == "refused " + refused);
+        CHECK(last.assetCount == 0);
+        CHECK(logs.contains(core::log_level::ERR, "refused " + refused));
+    }
+
+    TEST_CASE("asset_cooker - a type without an export inspector cooks as before") {
+        referenced_fixture fixture(cooker_inspect);
+        fixture.scan();
+        core::result<cook_report> report = fixture.cooker.cook(fixture.settings_for({fixture.top}));
+        CONJURE_REQUIRE_OK(report);
+        CHECK(report.value().notices.empty());
+        CHECK(report.value().runtimeComponents.empty());
+        CHECK(report.value().assetCount == 3);
     }
 }

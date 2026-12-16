@@ -19,6 +19,7 @@ kind: header
 |---|---|
 | [`cook_failure`](asset-cooker/cook-failure.md) |  |
 | [`cook_report`](asset-cooker/cook-report.md) |  |
+| [`cook_runtime_component`](asset-cooker/cook-runtime-component.md) | A runtime-loaded component a cooked member needs (its type&#x27;s export inspector named it), with the first member, in uuid order, that needed it. |
 | [`cook_settings`](asset-cooker/cook-settings.md) |  |
 
 ## Classes
@@ -26,6 +27,16 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_cooker`](asset-cooker/asset-cooker.md) | Produces the export pack from the database and the cache. Main thread. |
+
+## Type Aliases
+
+### `cook_extend_roots` {#symbol-cook-extend-roots}
+
+```cpp
+using cook_extend_roots = std::function<std::vector<asset_id>(std::span<const asset_id> closure)>;
+```
+
+Called with a stable closure (nothing left to import, in uuid order); returns more roots, or none. The cook adds the new ones and computes the closure again until the callback returns nothing new. Main thread.
 
 <!-- doc-content:notes:start -->
 

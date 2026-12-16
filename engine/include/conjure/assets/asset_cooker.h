@@ -10,26 +10,56 @@
 #include "conjure/core/types.h"
 #include "conjure/core/vfs/file_system.h"
 
+#include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
 // Export cooking (docs/design/05_assets.md 3.8, 4.7): closure over the dependency graph from the
 // roots, import of stale members, one deterministic content.cpak plus manifest.json. All or
 // nothing: a single failing asset writes no file.
+//
+// Types flagged COOK_WHEN_REFERENCED (fonts, UI documents; docs/design/19_ui_system.md 12.8, D65) are cooked only
+// when the closure reaches them or the settings name them. The export adds what its content uses through
+// extendRoots, and each type's export inspector (asset_type_desc::exportInspector) may add notices, refuse a member
+// or name the runtime components it needs:
+//
+//   cook_settings settings = {};
+//   settings.outputDirectory = "/export/content";
+//   settings.roots = {startupScene};
+//   settings.extendRoots = [&](std::span<const asset_id> closure) { return fonts_text_uses(closure); };
+//   const core::result<cook_report> report = cooker.cook(settings);   // report->notices, ->runtimeComponents
 
 namespace conjure::assets {
+
+    /// <summary>
+    /// Called with a stable closure (nothing left to import, in uuid order); returns more roots, or none. The cook
+    /// adds the new ones and computes the closure again until the callback returns nothing new. Main thread.
+    /// </summary>
+    using cook_extend_roots = std::function<std::vector<asset_id>(std::span<const asset_id> closure)>;
 
     struct cook_settings {
         std::string outputDirectory = {};      // where content.cpak and manifest.json go
         std::string platform = {};             // informational; the database's cache platform is used
         std::vector<asset_id> roots = {};
         std::vector<asset_id> alwaysInclude = {};
+        cook_extend_roots extendRoots = {};    // empty: the closure of the roots is the cook
 
         // Every record instead of the closure of the roots, except NO_IMPORTER and MISSING_SOURCE records, which
         // are skipped with a warning; they still fail the cook when roots or alwaysInclude name them or a member
-        // depends on them.
+        // depends on them. Records of a COOK_WHEN_REFERENCED type are not roots here either, unless named.
         bool includeAll = false;
         bool writeManifest = true;
+    };
+
+    /// <summary>
+    /// A runtime-loaded component a cooked member needs (its type's export inspector named it), with the first
+    /// member, in uuid order, that needed it.
+    /// </summary>
+    struct cook_runtime_component {
+        std::string component = {};            // "freetype"
+        asset_id firstMember = {};
+        std::string assetPath = {};            // the first member's asset path
     };
 
     struct cook_failure {
@@ -45,6 +75,8 @@ namespace conjure::assets {
         u64 contentHash = 0;
         std::vector<cook_failure> failures = {};
         std::vector<std::string> warnings = {};
+        std::vector<std::string> notices = {};                          // the inspectors' notices, sorted, unique
+        std::vector<cook_runtime_component> runtimeComponents = {};     // sorted by component, each once
     };
 
     /// <summary>
@@ -74,9 +106,12 @@ namespace conjure::assets {
             /// <summary>
             /// Scans, computes the closure (roots + alwaysInclude + every engine:// asset, or all
             /// records but the unnamed NO_IMPORTER and MISSING_SOURCE ones, which become report
-            /// warnings unless a member depends on them), drops EXCLUDE_FROM_PACK types, imports stale
-            /// members, verifies every blob and writes the pack. IMPORT_FAILED with every failure listed
-            /// in the report when any member cannot be cooked; nothing is written then.
+            /// warnings unless a member depends on them; in both, a record of a COOK_WHEN_REFERENCED
+            /// type is a root only when the settings name it), imports stale members, asks extendRoots
+            /// for more roots until it names nothing new, drops EXCLUDE_FROM_PACK types, verifies every
+            /// blob, runs each member's export inspector and writes the pack. IMPORT_FAILED with every
+            /// failure listed in the report when any member cannot be cooked or an inspector refuses one;
+            /// nothing is written then.
             /// </summary>
             [[nodiscard]] core::result<cook_report> cook(const cook_settings &settings);
 

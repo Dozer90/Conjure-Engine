@@ -9,8 +9,10 @@
 #include "conjure/core/vfs/path_utils.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,6 +39,14 @@ namespace {
     /// </summary>
     bool is_skippable_stray(asset_record_status status) noexcept {
         return status == asset_record_status::NO_IMPORTER || status == asset_record_status::MISSING_SOURCE;
+    }
+
+    /// <summary>
+    /// True when the record's type is registered with COOK_WHEN_REFERENCED: cooked only when reached or named.
+    /// </summary>
+    bool is_cooked_when_referenced(const asset_type_registry &types, const asset_record &record) noexcept {
+        const asset_type_desc *type = types.find(record.type);
+        return type != nullptr && has_flag(type->flags, asset_type_flags::COOK_WHEN_REFERENCED);
     }
 
     /// <summary>
@@ -86,17 +96,23 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
     }
 
     // Roots: the requested ones, the always-included ones and every engine asset; or everything but
-    // the strays nothing names, so a stray or deleted file does not block an export of the project.
+    // the strays nothing names, so a stray or deleted file does not block an export of the project. A
+    // record of a COOK_WHEN_REFERENCED type is a root in neither case unless the settings name it: it
+    // ships only when the content reaches it (docs/design/19_ui_system.md 12.8, D65). Such a record
+    // is a candidate root until its type is known.
+    const asset_type_registry &types = mDatabase->types();
     std::vector<asset_id> roots = {};
+    std::vector<asset_id> candidates = {};
     std::vector<const asset_record *> skippedStrays = {};
     const std::vector<asset_record> records = mDatabase->records();
     if (settings.includeAll) {
         for (const asset_record &record : records) {
-            if (is_skippable_stray(record.status) && !is_named(settings, record.id)) {
+            const bool named = is_named(settings, record.id);
+            if (is_skippable_stray(record.status) && !named) {
                 skippedStrays.push_back(&record);
                 continue;
             }
-            roots.push_back(record.id);
+            (named ? roots : candidates).push_back(record.id);
         }
     } else {
         roots.insert(roots.end(), settings.roots.begin(), settings.roots.end());
@@ -104,8 +120,58 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         const std::span<const asset_mount> mounts = mDatabase->mounts();
         for (const asset_record &record : records) {
             if (record.mountIndex < mounts.size() && mounts[record.mountIndex].name == ENGINE_MOUNT) {
-                roots.push_back(record.id);
+                candidates.push_back(record.id);
             }
+        }
+    }
+
+    // A record's type is known once it is imported (a never-imported record is stale), so the stale
+    // candidates whose status can cook are imported first: they are the candidates an older cook,
+    // with every one a root, imported in its closure loop, so this imports nothing it did not. A
+    // record that cannot cook (NO_IMPORTER, MISSING_SOURCE ...) is not imported and keeps its unknown
+    // type, so it stays a root and fails as "record is <status>". A candidate whose import fails
+    // fails the cook when the final closure reaches it; one left out (its type, known from an
+    // earlier import, is COOK_WHEN_REFERENCED) becomes a warning.
+    core::flat_hash_set<asset_id> importedThisCook = {};
+    std::vector<cook_failure> candidateFailures = {};
+    {
+        const std::vector<asset_id> stale = mDatabase->stale_ids();
+        std::vector<asset_id> toImport = {};
+        for (const asset_id &id : candidates) {
+            const std::optional<asset_record> record = mDatabase->find(id);
+            if (!record.has_value()) {
+                continue;
+            }
+            const asset_id primary = record->is_sub_asset() ? record->parentId : id;
+            const bool isStale = std::find(stale.begin(), stale.end(), primary) != stale.end();
+            if (isStale && can_cook(record->status)) {
+                toImport.push_back(primary);
+            }
+        }
+        std::sort(toImport.begin(), toImport.end());
+        toImport.erase(std::unique(toImport.begin(), toImport.end()), toImport.end());
+        if (!toImport.empty()) {
+            for (const asset_id &primary : toImport) {
+                importedThisCook.insert(primary);
+            }
+            core::result<import_report> imported = mDatabase->import(toImport, *mJobs);
+            if (!imported.has_value()) {
+                return std::move(imported).get_error();
+            }
+            for (const import_failure &failure : imported.value().failures) {
+                candidateFailures.push_back(cook_failure{failure.id, failure.assetPath, failure.message});
+            }
+            report.warnings.insert(
+              report.warnings.end(),
+              imported.value().warnings.begin(),
+              imported.value().warnings.end()
+            );
+        }
+    }
+    for (const asset_id &id : candidates) {
+        const std::optional<asset_record> record = mDatabase->find(id);
+        if (record.has_value() && !is_cooked_when_referenced(types, *record)) {
+            roots.push_back(id);
         }
     }
     std::sort(roots.begin(), roots.end());
@@ -113,12 +179,13 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
 
     // Dependencies are only known once a source is imported, so the closure and the import of its
     // stale members alternate until no member is left to import. Each primary is imported at most
-    // once per cook (importedThisCook), so the loop ends. Only the final closure's members can
-    // fail as non-cookable.
-    const asset_type_registry &types = mDatabase->types();
+    // once per cook (importedThisCook), so that part ends. The stable closure then goes to
+    // extendRoots, whose new roots start the alternation again; the roots only grow and a root it
+    // names again is not new, so the loop ends with the callback. Only the final closure's members
+    // can fail as non-cookable.
     std::vector<asset_id> members = {};
     std::vector<cook_failure> memberFailures = {};
-    core::flat_hash_set<asset_id> importedThisCook = {};
+    std::vector<asset_id> finalClosure = {};
     while (true) {
         core::result<std::vector<asset_id>> closure = mDatabase->dependency_closure(roots);
         if (!closure.has_value()) {
@@ -157,7 +224,25 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         std::sort(toImport.begin(), toImport.end());
         toImport.erase(std::unique(toImport.begin(), toImport.end()), toImport.end());
         if (toImport.empty()) {
-            break;
+            if (!settings.extendRoots) {
+                finalClosure = std::move(closure).value();
+                break;
+            }
+            const std::vector<asset_id> extra = settings.extendRoots(std::span<const asset_id>(closure.value()));
+            const usize rootCount = roots.size();
+            for (const asset_id &id : extra) {
+                const auto knownEnd = roots.begin() + static_cast<std::ptrdiff_t>(rootCount);
+                if (!std::binary_search(roots.begin(), knownEnd, id)) {
+                    roots.push_back(id);
+                }
+            }
+            if (roots.size() == rootCount) {
+                finalClosure = std::move(closure).value();
+                break;
+            }
+            std::sort(roots.begin(), roots.end());
+            roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+            continue;
         }
         for (const asset_id &primary : toImport) {
             importedThisCook.insert(primary);
@@ -176,8 +261,23 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         );
     }
 
-    // Import failures are already listed ahead of these, so for an asset whose import failed the
-    // import message is the one kept by the per-id deduplication below.
+    // A candidate whose import failed fails the cook only when the final closure reaches it (sorted,
+    // as dependency_closure returns it); one nothing reaches is a warning naming it. Import failures
+    // are listed ahead of the member failures, so for an asset whose import failed the import message
+    // is the one kept by the per-id deduplication below.
+    for (cook_failure &failure : candidateFailures) {
+        if (std::binary_search(finalClosure.begin(), finalClosure.end(), failure.id)) {
+            report.failures.push_back(std::move(failure));
+            continue;
+        }
+        std::string warning = std::format(
+          "'{}' not cooked: nothing reaches it and its import failed: {}",
+          failure.assetPath,
+          failure.message
+        );
+        CONJURE_LOG_WARN(LOG_ASSETS, "cook: {}", warning);
+        report.warnings.push_back(std::move(warning));
+    }
     report.failures.insert(report.failures.end(), memberFailures.begin(), memberFailures.end());
 
     // A skipped stray that a member depends on is one of those failures, not a warning.
@@ -200,7 +300,9 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         report.warnings.push_back(std::move(warning));
     }
 
-    // Every member must have a valid blob now; types unregistered since import are failures too.
+    // Every member must have a valid blob now; types unregistered since import are failures too. Each
+    // member's export inspector reads the blob before it goes into the pack: a refusal is a failure
+    // (nothing is written), notices and runtime components go into the report.
     pack_writer writer = {};
     for (const asset_id &id : members) {
         core::result<cooked_blob> blob = mCache->read(id);
@@ -217,11 +319,46 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
         if (has_flag(type->flags, asset_type_flags::EXCLUDE_FROM_PACK)) {
             continue;
         }
+        if (type->exportInspector) {
+            asset_export_inspection inspection = type->exportInspector(blob.value(), path.value_or(std::string()));
+            for (std::string &notice : inspection.notices) {
+                report.notices.push_back(std::move(notice));
+            }
+            // A handful of components at most, so a linear search. Members are visited in uuid order (the
+            // closure is sorted), so the first member that names a component is the lowest one.
+            for (std::string &component : inspection.runtimeComponents) {
+                const auto known = std::find_if(
+                  report.runtimeComponents.begin(),
+                  report.runtimeComponents.end(),
+                  [&component](const cook_runtime_component &entry) { return entry.component == component; }
+                );
+                if (known == report.runtimeComponents.end()) {
+                    report.runtimeComponents.push_back(
+                      cook_runtime_component{std::move(component), id, path.value_or(std::string())}
+                    );
+                }
+            }
+            if (!inspection.refusal.empty()) {
+                report.failures.push_back(
+                  cook_failure{id, path.value_or(std::string()), std::move(inspection.refusal)}
+                );
+                continue;
+            }
+        }
         core::result<void> added = writer.add(std::move(blob).value(), path.value_or(std::string()));
         if (!added.has_value()) {
             report.failures.push_back(cook_failure{id, path.value_or(std::string()), added.get_error().to_string()});
         }
     }
+
+    std::sort(report.notices.begin(), report.notices.end());
+    report.notices.erase(std::unique(report.notices.begin(), report.notices.end()), report.notices.end());
+    std::sort(report.runtimeComponents.begin(), report.runtimeComponents.end(), [](
+      const cook_runtime_component &a,
+      const cook_runtime_component &b
+    ) {
+        return a.component < b.component;
+    });
 
     if (!report.failures.empty()) {
         std::stable_sort(report.failures.begin(), report.failures.end(), [](

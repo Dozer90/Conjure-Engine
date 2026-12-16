@@ -18,7 +18,7 @@ hot reload with dependency propagation and a deterministic export pack. The bind
 | `asset_slot.h` | `asset_slot` | lock-free per-uuid residency record (never freed before shutdown) |
 | `asset_ref.h` | `asset_ref<T>` (24 bytes, trivially copyable; uuid first, slot pointer second), `asset_handle`, `ASSET_REF_TYPE_NAME` + `reflect_kind_override<asset_ref<T>>` (kind `ASSET_REF`, R25) | non-owning hot-path reference; owning, ref-counted handle; reflected component fields serialise the uuid and read back unbound |
 | `asset_loader.h` | `load_context`, `finalise_context`, `asset_loader`, `typed_asset_loader<T, Intermediate>` | blob -> payload in two stages |
-| `asset_type_registry.h` | `asset_type_desc`, `make_asset_type_desc<T>`, `asset_type_registry`, `asset_type_registry_hooks` | type registration (max 256) |
+| `asset_type_registry.h` | `asset_type_desc` (with the optional `exportInspector`), `asset_export_inspection`, `asset_export_inspector`, `make_asset_type_desc<T>`, `asset_type_registry`, `asset_type_registry_hooks` | type registration (max 256) |
 | `asset_importer.h` | `sub_asset_table`, `import_context`, `imported_asset`, `import_output`, `asset_importer`, `importer_registry` | source bytes -> cooked payloads |
 | `asset_extension_desc.h` | `importer_extension_desc`, `asset_type_extension_desc`, `register_*_extension` | trivially copyable plugin records (R37) |
 | `asset_meta.h` | `sub_asset_entry`, `asset_meta`, `parse/serialize/read/write_asset_meta`, `canonical_settings_hash`, `meta_path_of` | the `.meta` sidecar |
@@ -30,7 +30,7 @@ hot reload with dependency propagation and a deterministic export pack. The bind
 | `asset_manager.h` | `asset_manager_desc`, `asset_event*`, `asset_subscription`, `asset_load_batch`, `asset_manager_stats`, `asset_manager` | the runtime manager |
 | `file_watcher.h` | `file_change`, `file_watcher`, `polling_file_watcher` | debounced change detection |
 | `hot_reload.h` | `hot_reload_report`, `hot_reload_controller` | watcher -> re-import -> reload dependents |
-| `asset_cooker.h` | `cook_settings`, `cook_failure`, `cook_report`, `asset_cooker` | all-or-nothing export |
+| `asset_cooker.h` | `cook_settings` (with `extendRoots`), `cook_extend_roots`, `cook_failure`, `cook_runtime_component`, `cook_report` (with `notices`, `runtimeComponents`), `asset_cooker` | all-or-nothing export |
 | `binary_asset.h` | `binary_asset`, `binary_importer`, `binary_loader`, `register_binary_asset_type` | the built-in type |
 | `assets.h`, `log_category.h` | umbrella, `LOG_ASSETS` | |
 
@@ -62,7 +62,8 @@ source + <source>.meta --scan--> asset_record (hash, importer, settings) --impor
 cache / pack / memory source --load() job: read + load_cpu--> completion --update(): finalise--> publish
 asset_slot.object (atomic) <-- asset_ref<T>::get()            events LOADED/RELOADED/FAILED/UNLOADED
 watcher poll -> hot_reload_controller -> database.import(dirty) -> manager.reload(changed + flagged dependents)
-asset_cooker: scan -> closure -> import stale -> pack_writer (uuid-sorted TOC, dedup payloads) -> content.cpak
+asset_cooker: scan -> closure -> import stale -> extendRoots -> export inspectors -> pack_writer (uuid-sorted TOC,
+              dedup payloads) -> content.cpak
 ```
 
 Load states: `UNLOADED -> QUEUED -> LOADING -> FINALISING -> LOADED` (or `FAILED`); a reload goes
@@ -97,6 +98,24 @@ most once per cook), because a source's dependencies are only known once it has 
 members of the final closure can fail the cook. With `includeAll`, `NO_IMPORTER` and `MISSING_SOURCE` records
 that `roots` and `alwaysInclude` do not name are not roots: each one outside the final closure becomes a
 `cook_report::warnings` entry, so a stray or deleted file does not block an export.
+
+Cooked only when used (`docs/design/19_ui_system.md` 12.8, D65). Every `engine://` record is a root of a cook, except a
+record of a type registered with `asset_type_flags::COOK_WHEN_REFERENCED` (the font and UI types): it is cooked only
+when the closure reaches it or `roots` / `alwaysInclude` name it, and `includeAll` skips it the same way, so an engine
+or project font nothing uses never ships. A record's type is known only once it is imported, so the cook first imports
+the stale candidates (the engine records, or every record under `includeAll`) whose status can cook, the set every older
+cook imported as roots. A candidate whose import fails fails the cook when the final closure reaches it; one whose type
+(known from an earlier import) keeps it out and that nothing reaches becomes a `cook_report::warnings` entry naming it.
+A candidate that cannot cook (`NO_IMPORTER`, ...) is not imported, stays a root and fails as before. Once the closure is
+stable (nothing left to import), `cook_settings::extendRoots` receives it and may return more roots (the export adds the
+fonts that text uses); the new ones start the closure and import again, until the callback names nothing new. An unknown
+id it returns fails the cook like an unknown root. Before the pack is written, each member whose type has an
+`exportInspector` is inspected on the main thread: its notices go into `cook_report::notices` (sorted, each once), the
+runtime-loaded components it needs into `cook_report::runtimeComponents` (sorted by id, each once, with the first member
+in uuid order that needed it), and a refusal into `cook_report::failures`, which writes nothing. The inspector reads the
+cooked blob only, so its answer is deterministic; a type that is never packed (`EXCLUDE_FROM_PACK`) cannot register one,
+since it would never run. `conjure_assets` still knows no concrete type: the font and UI modules register the flag and
+their inspectors.
 
 Records without a usable uuid (corrupt, duplicate or unwritable meta) carry a transient uuid that is
 never persisted, so they are browsable (`records()`, `find_by_path`) and loads of them fail with

@@ -97,7 +97,7 @@ class CONJURE_API asset_type_registry
 <div class="function-declaration" id="function-register-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_type(
     <a href="asset-type-desc.html">asset_type_desc</a> desc);</code></pre></div>
 
-<p>Main thread, before systems run. Fails with <code>TYPE_DUPLICATE</code> if the id is taken, with <code>INVALID_ARGUMENT</code> for an <code>INVALID</code> id, a name whose hash is not the id, or a missing loader whose type differs from the id, and with <code>OUT_OF_RANGE</code> past <code>MAX_ASSET_TYPES</code>.</p>
+<p>Main thread, before systems run. Fails with <code>TYPE_DUPLICATE</code> if the id is taken, with <code>INVALID_ARGUMENT</code> for an <code>INVALID</code> id, a name whose hash is not the id, a loader whose type differs from the id, or an export inspector on an <code>EXCLUDE_FROM_PACK</code> type (it would never run), and with <code>OUT_OF_RANGE</code> past <code>MAX_ASSET_TYPES</code>.</p>
 
 #### `set_hooks` {#function-set-hooks}
 
