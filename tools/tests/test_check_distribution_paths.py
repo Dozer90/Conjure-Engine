@@ -272,9 +272,11 @@ def fake_tree(
   configuration_types: str = "",
   bin_subdirectory: str = "",
   cache_entries: tuple[str, ...] = (),
+  component: bytes | None = b"\x00",
 ) -> tuple[pathlib.Path, pathlib.Path]:
     """A source directory and a configured build directory inside it with bin/[<config>/] binaries; 'cache_entries'
-    are further CMakeCache.txt lines."""
+    are further CMakeCache.txt lines. 'component' is the runtime component library a Distribution tree builds beside
+    the runtime (libconjure_freetype.so), None for a tree without it."""
     source = temporary / name / "source"
     build = source / "build" / "dist"
     source.mkdir(parents=True)
@@ -293,6 +295,8 @@ def fake_tree(
     write(bin_dir / "conjure_runtime", runtime)
     if shared is not None:
         write(bin_dir / "libconjure_shared.so", shared)
+    if component is not None:
+        write(bin_dir / "libconjure_freetype.so", component)
     return source, build
 
 
@@ -664,10 +668,12 @@ def extra_roots_are_checked(tool: ModuleType, temporary: pathlib.Path) -> None:
                 ["is not a directory"], "empty --root")
 
 
-def build_dir_checks_runtime_and_shared(tool: ModuleType, temporary: pathlib.Path) -> None:
-    clean_source, clean_build = fake_tree(temporary, "clean", "Distribution", b"\x00main.cpp\x00", b"\x00log.cpp\x00")
+def build_dir_checks_runtime_shared_and_components(tool: ModuleType, temporary: pathlib.Path) -> None:
+    clean_source, clean_build = fake_tree(temporary, "clean", "Distribution", b"\x00main.cpp\x00", b"\x00log.cpp\x00",
+                                          component=b"\x00ftobjs.c\x00")
     expect_exit(run_tool(tool, ["--build-dir", str(clean_build)]), tool.EXIT_CLEAN,
-                ["conjure_runtime: 10 byte(s) scanned, clean", "libconjure_shared.so: 9 byte(s) scanned, clean"],
+                ["conjure_runtime: 10 byte(s) scanned, clean", "libconjure_shared.so: 9 byte(s) scanned, clean",
+                 "libconjure_freetype.so: 10 byte(s) scanned, clean"],
                 "clean tree")
 
     source = temporary / "dirty_shared" / "source"
@@ -679,6 +685,21 @@ def build_dir_checks_runtime_and_shared(tool: ModuleType, temporary: pathlib.Pat
     expect_exit(run_tool(tool, ["--build-dir", str(build), "--no-shared"]), tool.EXIT_CLEAN, ["clean"],
                 "--no-shared skips the shared library")
 
+    # The runtime component an export copies beside the runtime ships too, so a root in it is a finding (#301).
+    source = temporary / "dirty_component" / "source"
+    component = b"\x00" + under(source, "build/dist/_deps/freetype-src/src/base/ftobjs.c") + b"\x00"
+    _, build = fake_tree(temporary, "dirty_component", "Distribution", b"\x00main.cpp\x00", b"\x00log.cpp\x00",
+                         component=component)
+    result = run_tool(tool, ["--build-dir", str(build)])
+    expect_exit(result, tool.EXIT_FINDINGS,
+                ["conjure_runtime: 10 byte(s) scanned, clean", "libconjure_shared.so: 9 byte(s) scanned, clean",
+                 "libconjure_freetype.so: 0x1 [unknown section]", "ftobjs.c"],
+                "dirty runtime component library")
+    result = run_tool(tool, ["--build-dir", str(build), "--no-shared"])
+    expect_exit(result, tool.EXIT_CLEAN, ["conjure_runtime: 10 byte(s) scanned, clean"],
+                "--no-shared skips the runtime component libraries too")
+    check("libconjure_freetype.so" not in result.output, f"--no-shared read the component library:\n{result.output}")
+
     outside = temporary / "outside_build"
     outside.mkdir()
     (outside / "CMakeCache.txt").write_text(
@@ -686,6 +707,7 @@ def build_dir_checks_runtime_and_shared(tool: ModuleType, temporary: pathlib.Pat
         encoding="utf-8")
     write(outside / "bin" / "conjure_runtime.exe", b"\x00" + under(outside, "generated/abi.cpp") + b"\x00")
     write(outside / "bin" / "conjure_shared.dll", b"\x00")
+    write(outside / "bin" / "conjure_freetype.dll", b"\x00")
     expect_exit(run_tool(tool, ["--build-dir", str(outside)]), tool.EXIT_FINDINGS, ["generated"],
                 "a build directory outside the source directory is a root of its own")
 
@@ -838,6 +860,11 @@ def build_dir_usage_errors(tool: ModuleType, temporary: pathlib.Path) -> None:
                 "missing shared library")
     expect_exit(run_tool(tool, ["--build-dir", str(no_shared), "--no-shared"]), tool.EXIT_CLEAN, ["clean"],
                 "missing shared library with --no-shared")
+    _, no_component = fake_tree(temporary, "usage_no_component", "Distribution", b"\x00", b"\x00", component=None)
+    expect_exit(run_tool(tool, ["--build-dir", str(no_component)]), tool.EXIT_USAGE,
+                ["no conjure_freetype library in", "pass --no-shared to skip it"], "missing runtime component library")
+    expect_exit(run_tool(tool, ["--build-dir", str(no_component), "--no-shared"]), tool.EXIT_CLEAN, ["clean"],
+                "missing runtime component library with --no-shared")
     (no_shared / "bin" / "conjure_runtime").unlink()
     expect_exit(run_tool(tool, ["--build-dir", str(no_shared)]), tool.EXIT_USAGE, ["no conjure_runtime executable"],
                 "missing runtime")
@@ -949,8 +976,8 @@ def main() -> int:
         ("check_distribution_paths - --binary looks for the repository that holds the tool",
          binary_mode_uses_the_repository),
         ("check_distribution_paths - --root adds a directory and must exist", extra_roots_are_checked),
-        ("check_distribution_paths - --build-dir checks the runtime and the shared library against both roots",
-         build_dir_checks_runtime_and_shared),
+        ("check_distribution_paths - --build-dir checks the runtime, the shared library and the runtime components "
+         "against both roots", build_dir_checks_runtime_shared_and_components),
         ("regression - code sweep FU-ROOTS a checkout of Conjure beside its parent project is a root",
          subproject_checkout_is_a_root),
         ("check_distribution_paths - Conjure's own directories add a root only where they lie outside the tree's",

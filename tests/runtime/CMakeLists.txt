@@ -28,9 +28,9 @@
 #                                     the self-test of tools/check_distribution_symbols.py (always registered)
 #   runtime.check_distribution_paths_tool
 #                                     the self-test tools/tests/test_check_distribution_paths.py (always registered)
-#   runtime.distribution_symbols      tools/check_distribution_symbols.py over the Distribution conjure_runtime
-#                                     and conjure_shared
-#   runtime.distribution_paths        tools/check_distribution_paths.py over the same two binaries: neither names
+#   runtime.distribution_symbols      tools/check_distribution_symbols.py over the Distribution conjure_runtime,
+#                                     conjure_shared and the runtime component libraries (conjure_freetype)
+#   runtime.distribution_paths        tools/check_distribution_paths.py over the same binaries: none names
 #                                     the source or build directory of the tree, nor Conjure's own when a parent
 #                                     project adds Conjure from outside them (code sweep F613, follow-up FU-ROOTS);
 #                                     the nightly distribution-export job checks its Distribution tree through

@@ -3,16 +3,16 @@
 cmake/ConjureWarnings.cmake; the managed assemblies of an export, follow-up FU-PDB; Conjure's own checkout as a
 subproject, follow-up FU-ROOTS).
 
-__FILE__ (CONJURE_LOG, CONJURE_ASSERT, assert) and std::source_location embed the path the compiler was given, and
-debug information and a PDB reference embed more. A Distribution build removes the checkout from those paths
-(/d1trimfile on MSVC, -fmacro-prefix-map on GCC and Clang) and carries no debug information, so a shipped binary
-does not name the machine that built it. This tool proves it on the built binaries: it reads every byte of the
-Distribution conjure_runtime and of the conjure_shared library next to it and fails when one of them contains a
-root, that is the source directory or the build directory of the tree, or Conjure's own source or build directory
-when a parent project adds Conjure with add_subdirectory() from outside its own directories. Given --binary it checks
-any file, and it reads a managed assembly and a portable PDB as well as a native binary: the assemblies an export
-ships (Conjure.Managed.dll, Conjure.Bootstrap.dll, the game's scripts) and their .pdb files when the export keeps
-them.
+__FILE__ (CONJURE_LOG, CONJURE_ASSERT, assert) and std::source_location embed the path the compiler was given, and debug
+information and a PDB reference embed more. A Distribution build removes the checkout from those paths (/d1trimfile on
+MSVC, -fmacro-prefix-map on GCC and Clang) and carries no debug information, so a shipped binary does not name the
+machine that built it. This tool proves it on the built binaries: it reads every byte of the Distribution
+conjure_runtime and of the conjure_shared library and the runtime component libraries (conjure_freetype) next to it and
+fails when one of them contains a root, that is the source directory or the build directory of the tree, or Conjure's
+own source or build directory when a parent project adds Conjure with add_subdirectory() from outside its own
+directories. Given --binary it checks any file, and it reads a managed assembly and a portable PDB as well as a native
+binary: the assemblies an export ships (Conjure.Managed.dll, Conjure.Bootstrap.dll, the game's scripts) and their .pdb
+files when the export keeps them.
 
 A root matches in UTF-8 (narrow strings, debug information, PDB paths) and in UTF-16LE (wide strings), with '/'
 and '\\' interchangeable and repeatable between its components ('A:\\\\src' in an escaped string) and ASCII letters
@@ -32,13 +32,14 @@ it, "portable PDB document" or "embedded portable PDB"; in a Mach-O or any other
 section".
 
 Modes:
-    --build-dir <dir> [--config <name>]   checks bin/conjure_runtime[.exe] and the conjure_shared library of a
-                                          configured and built Distribution build directory, against the
-                                          CMAKE_HOME_DIRECTORY and the build directory its CMakeCache.txt names,
-                                          and against Conjure_SOURCE_DIR and Conjure_BINARY_DIR (the directories
-                                          of Conjure's project(), which the Distribution options map too) where
-                                          one lies outside those two; a directory inside another root adds nothing,
-                                          since that root's pattern finds it wherever it occurs.
+    --build-dir <dir> [--config <name>]   checks bin/conjure_runtime[.exe], the conjure_shared library and the runtime
+                                          component libraries next to it (the ones an export copies beside the runtime)
+                                          of a configured and built Distribution build directory, against the
+                                          CMAKE_HOME_DIRECTORY and the build directory its CMakeCache.txt names, and
+                                          against Conjure_SOURCE_DIR and Conjure_BINARY_DIR (the directories of
+                                          Conjure's project(), which the Distribution options map too) where one lies
+                                          outside those two; a directory inside another root adds nothing, since that
+                                          root's pattern finds it wherever it occurs.
                                           The directory must hold a Distribution build (CMAKE_BUILD_TYPE, or
                                           --config for a multi-config generator, binaries in bin/<config>/); any
                                           other configuration exits 77 ("skipped") unless --any-config. A --config
@@ -48,10 +49,10 @@ Modes:
                                           other file byte by byte), against the repository that holds this tool
 
 Options: --root <dir> (repeatable: another root to look for, in either mode), --no-shared (skip the conjure_shared
-library next to the runtime), --any-config, --max-findings <n> (printed per binary, default 20), --no-source-link (a
-portable PDB, the file or one a PE image embeds, whose #GUID heap names SourceLink custom debug information is a
-finding: its map names the URL of the checkout's remote, and so its owner; one whose metadata cannot be read is a
-finding too).
+library and the runtime components next to the runtime), --any-config, --max-findings <n> (printed per binary, default
+20), --no-source-link (a portable PDB, the file or one a PE image embeds, whose #GUID heap names SourceLink custom debug
+information is a finding: its map names the URL of the checkout's remote, and so its owner; one whose metadata cannot be
+read is a finding too).
 
 Exit code 0 when no binary contains a root, 1 when one does (one `<binary>: 0x<offset> [<section>] <encoding>:
 <string>` line per distinct string) or, with --no-source-link, a portable PDB carries a SourceLink map, 2 on usage
@@ -781,7 +782,7 @@ def run_build_dir(
         print(f"{PROGRAM}: the CMakeCache.txt of {build_dir} names no CMAKE_HOME_DIRECTORY", file=sys.stderr)
         return EXIT_USAGE
     code, binaries = symbols.resolve_distribution_binaries(build_dir, cache, config_argument, any_config, with_shared,
-                                                           PROGRAM)
+                                                           PROGRAM, with_components=True)
     if code != EXIT_CLEAN:
         return code
     cache_dir = cache.get("CMAKE_CACHEFILE_DIR", "") or str(build_dir)
@@ -818,7 +819,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--root", action="append", default=[], metavar="DIR",
                         help="another directory whose path must not appear in the binaries (repeatable)")
     parser.add_argument("--no-shared", action="store_true",
-                        help="check the runtime executable only, not the conjure_shared library next to it")
+                        help="check the runtime executable only, not the conjure_shared library and the runtime "
+                             "components next to it")
     parser.add_argument("--any-config", action="store_true",
                         help="check a build directory even when it is not a Distribution build")
     parser.add_argument("--no-source-link", action="store_true",
