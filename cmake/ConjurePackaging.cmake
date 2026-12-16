@@ -4,12 +4,17 @@
 # Two install components, one per kind of tree:
 #
 #   editor   a Development tree (the editor is on): conjure_editor and conjure_shared, nethost.dll on Windows, fonts/,
-#            shaders/, the export-flavoured managed SDK as managed/ (owner decision OWN-INSTALL: the installed editor
-#            runs its scripts from it and project.export copies it), THIRD_PARTY_NOTICES.txt, LICENSE and NOTICE, and
-#            the Visual C++ runtime DLLs the two binaries import
+#            shaders/, the engine content as engine/ (the read-only engine:// mount, docs/design/19_ui_system.md
+#            12.8), the export-flavoured managed SDK as managed/ (the installed editor runs its scripts from it and
+#            project.export copies it), THIRD_PARTY_NOTICES.txt, LICENSE and NOTICE, and the Visual C++ runtime DLLs
+#            the binaries import
 #   player   a Distribution tree: what export step 5 copies into a game (conjure_runtime, conjure_shared, shaders/,
 #            nethost.dll, THIRD_PARTY_NOTICES.txt and the Visual C++ runtime DLLs they import). The editor package
 #            carries it as player/, which project.export uses when no distribution directory is given.
+#
+# Both carry the optional runtime components (conjure_freetype, 19_ui_system.md 12.1.15) with the notices of each,
+# THIRD_PARTY_NOTICES.<component>.txt: the editor loads them itself, and export step 5 copies a component and its
+# notices from player/ into a game whose content needs it.
 #
 # and a third, never part of a package: symbols, the .pdb files of the editor binaries (MSVC), which the packaging
 # script zips into a download of its own.
@@ -45,6 +50,7 @@ packages have no player/, and an export from the installed editor needs a distri
 # Where a single-config tree puts the executables, their shaders, fonts and notices (CMakeLists.txt).
 set(conjurePackageBinDirectory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 get_property(conjurePackageNoticesFile GLOBAL PROPERTY CONJURE_NOTICES_FILE)
+get_property(conjurePackageComponentNoticesFiles GLOBAL PROPERTY CONJURE_NOTICES_COMPONENT_FILES)
 conjure_abi_runtime_facts(conjurePackageDynamicCrt conjurePackageAsan conjurePackageUbsan)
 
 #------------------------------------------------------------------------------
@@ -102,13 +108,22 @@ function(conjure_package_install_crt component)
 endfunction()
 
 # conjure_package_install_engine_files(<component>)
-# What the editor and the player share: conjure_shared, nethost.dll, shaders/ and the third-party notices.
+# What the editor and the player share: conjure_shared, the runtime components, nethost.dll, shaders/, the
+# third-party notices and each component's notices.
 function(conjure_package_install_engine_files component)
     install(TARGETS conjure_shared
         RUNTIME DESTINATION . COMPONENT ${component}
         LIBRARY DESTINATION . COMPONENT ${component}
         ARCHIVE DESTINATION lib COMPONENT sdk EXCLUDE_FROM_ALL
     )
+    # Nothing links a runtime component, so its import library has no reader in a package.
+    if(TARGET conjure_freetype)
+        install(TARGETS conjure_freetype
+            RUNTIME DESTINATION . COMPONENT ${component}
+            LIBRARY DESTINATION . COMPONENT ${component}
+            ARCHIVE DESTINATION lib COMPONENT sdk EXCLUDE_FROM_ALL
+        )
+    endif()
     # The MSVC build links the nethost import library, so the executables load nethost.dll beside them
     # (engine/src/scripting/CMakeLists.txt); elsewhere nethost is linked statically.
     if(MSVC AND TARGET conjure_scripting_nethost)
@@ -123,6 +138,23 @@ function(conjure_package_install_engine_files component)
     if(conjurePackageNoticesFile)
         install(FILES "${conjurePackageNoticesFile}" DESTINATION . COMPONENT ${component})
     endif()
+    # Export step 5 reads a component's notices beside the runtime notices and fails an export that ships the
+    # component without them.
+    if(conjurePackageComponentNoticesFiles)
+        install(FILES ${conjurePackageComponentNoticesFiles} DESTINATION . COMPONENT ${component})
+    endif()
+endfunction()
+
+# The installed binaries whose Visual C++ runtime imports conjure_package_install_crt() reads: <executable>, the
+# shared library and the runtime components.
+function(conjure_package_binaries outVariable executable)
+    set(binaries
+        "${executable}${CMAKE_EXECUTABLE_SUFFIX}"
+        "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_shared${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    if(TARGET conjure_freetype)
+        list(APPEND binaries "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_freetype${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    endif()
+    set(${outVariable} "${binaries}" PARENT_SCOPE)
 endfunction()
 
 #------------------------------------------------------------------------------
@@ -131,9 +163,8 @@ endfunction()
 if(CMAKE_BUILD_TYPE STREQUAL "Distribution" AND TARGET conjure_runtime)
     install(TARGETS conjure_runtime RUNTIME DESTINATION . COMPONENT player)
     conjure_package_install_engine_files(player)
-    conjure_package_install_crt(player
-        "conjure_runtime${CMAKE_EXECUTABLE_SUFFIX}"
-        "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_shared${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    conjure_package_binaries(conjurePackagePlayerBinaries conjure_runtime)
+    conjure_package_install_crt(player ${conjurePackagePlayerBinaries})
 endif()
 
 #------------------------------------------------------------------------------
@@ -151,6 +182,11 @@ install(TARGETS conjure_editor RUNTIME DESTINATION . COMPONENT editor)
 conjure_package_install_engine_files(editor)
 if(TARGET conjure_thirdparty_editor_font_files)
     install(DIRECTORY "${conjurePackageBinDirectory}/fonts/" DESTINATION fonts COMPONENT editor)
+endif()
+# The engine content the editor mounts as engine://. A game never gets the folder: its export cooks what its content
+# reaches into the packs.
+if(TARGET conjure_thirdparty_engine_content_files)
+    install(DIRECTORY "${conjurePackageBinDirectory}/engine/" DESTINATION engine COMPONENT editor)
 endif()
 # managed/ comes from the folder the SDK's build target names (CONJURE_MANAGED_OUTPUT_DIR), never from a path written
 # here. A tree whose binaries ship stops its configure when there is none (cmake/ConjurePackagingChecks.cmake).
@@ -171,9 +207,8 @@ elseif(conjurePackageHasManagedExport)
     install(DIRECTORY "${conjurePackageManagedDirectory}/" DESTINATION managed COMPONENT editor)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/NOTICE" DESTINATION . COMPONENT editor)
-conjure_package_install_crt(editor
-    "conjure_editor${CMAKE_EXECUTABLE_SUFFIX}"
-    "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_shared${CMAKE_SHARED_LIBRARY_SUFFIX}")
+conjure_package_binaries(conjurePackageEditorBinaries conjure_editor)
+conjure_package_install_crt(editor ${conjurePackageEditorBinaries})
 
 if(MSVC)
     install(FILES "$<TARGET_PDB_FILE:conjure_editor>" "$<TARGET_PDB_FILE:conjure_shared>"

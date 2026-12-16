@@ -115,6 +115,24 @@ def layout_checked(tool) -> None:
                 "missing managed/Conjure.Managed.dll",
                 "missing player/shaders/",
             ], problems
+        # The runtime component, its notices, the UI assembly and the engine content are required too.
+        with tempfile.TemporaryDirectory() as scratch:
+            top = pathlib.Path(scratch) / "Conjure"
+            make_package(top, windows)
+            component = "conjure_freetype.dll" if windows else "libconjure_freetype.so"
+            (top / "player" / component).unlink()
+            (top / "player" / "THIRD_PARTY_NOTICES.freetype.txt").unlink()
+            (top / component).unlink()
+            (top / "managed" / "Conjure.Ui.dll").unlink()
+            (top / "engine").rmdir()
+            problems = tool.layout_problems(top, windows)
+            assert problems == [
+                f"missing {component}",
+                "missing engine/",
+                "missing managed/Conjure.Ui.dll",
+                f"missing player/{component}",
+                "missing player/THIRD_PARTY_NOTICES.freetype.txt",
+            ], problems
     with tempfile.TemporaryDirectory() as scratch:
         top = pathlib.Path(scratch) / "Conjure"
         make_package(top, True)

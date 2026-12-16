@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Builds the downloadable Conjure editor (ticket #101) and checks what it built.
 
-1. Builds the Distribution tree's player (conjure_runtime, conjure_shared, the shaders) and the Development tree's
-   editor (conjure_editor, the shaders, the export-flavoured managed SDK), each with tools/build.py and its preset:
+1. Builds the Distribution tree's player (conjure_runtime, conjure_shared, the runtime components, the shaders) and
+   the Development tree's editor (conjure_editor, the runtime components, the engine content, the shaders, the
+   export-flavoured managed SDK), each with tools/build.py and its preset:
    windows-msvc-dist and windows-msvc-dev on Windows, linux-gcc-dist and linux-gcc-dev on Linux. The Development
    tree is configured with CONJURE_TRIM_BUILD_PATHS, so the editor's binaries and shaders name no path of this
    machine (the Distribution player never does), and with CONJURE_VERSION_LABEL, the version the editor shows. On
@@ -79,7 +80,12 @@ PROCESS_TIMEOUT_SECONDS = 600.0
 # (MANAGED_SDK_FILES in engine/src/engine/export_pipeline.cpp). The install rules take the SDK from the
 # CONJURE_MANAGED_OUTPUT_DIR of conjure_managed_sdk_export (cmake/ConjurePackaging.cmake): a change of the managed
 # output that leaves any of them, or the manifest, out of the package fails the layout check and the smoke test.
-MANAGED_HOST_FILES = ("Conjure.Bootstrap.dll", "Conjure.Bootstrap.runtimeconfig.json", "Conjure.Managed.dll")
+MANAGED_HOST_FILES = ("Conjure.Bootstrap.dll", "Conjure.Bootstrap.runtimeconfig.json", "Conjure.Managed.dll",
+                      "Conjure.Ui.dll")
+# The optional runtime components (docs/design/19_ui_system.md 12.1.15, the component table of
+# engine/src/engine/runtime_components.h): the editor loads each from its own folder, and export step 5 copies one,
+# with its THIRD_PARTY_NOTICES.<component>.txt, from player/ into a game whose content needs it.
+RUNTIME_COMPONENTS = (("freetype", "conjure_freetype"),)
 SMOKE_FRAMES = "5"
 # Files per run of tools/check_distribution_paths.py: each is one --binary argument, and a Windows command line holds
 # at most 32767 characters.
@@ -355,10 +361,15 @@ def expected_layout(windows: bool) -> list[str]:
     """The files and folders every editor package holds, relative to its top folder."""
     executable = ".exe" if windows else ""
     shared = "conjure_shared.dll" if windows else "libconjure_shared.so"
+    components = []
+    for component, library in RUNTIME_COMPONENTS:
+        components += [f"{library}.dll" if windows else f"lib{library}.so", f"THIRD_PARTY_NOTICES.{component}.txt"]
     layout = [
-        f"conjure_editor{executable}", shared, "THIRD_PARTY_NOTICES.txt", "LICENSE", "NOTICE",
-        "fonts/", "shaders/", "managed/conjure_managed_sdk.json", *(f"managed/{name}" for name in MANAGED_HOST_FILES),
-        f"player/conjure_runtime{executable}", f"player/{shared}", "player/THIRD_PARTY_NOTICES.txt", "player/shaders/",
+        f"conjure_editor{executable}", shared, *components, "THIRD_PARTY_NOTICES.txt", "LICENSE", "NOTICE",
+        "fonts/", "engine/", "shaders/", "managed/conjure_managed_sdk.json",
+        *(f"managed/{name}" for name in MANAGED_HOST_FILES),
+        f"player/conjure_runtime{executable}", f"player/{shared}", *(f"player/{name}" for name in components),
+        "player/THIRD_PARTY_NOTICES.txt", "player/shaders/",
     ]
     if windows:
         layout += ["nethost.dll", "vcruntime140.dll", "player/nethost.dll", "player/vcruntime140.dll"]
