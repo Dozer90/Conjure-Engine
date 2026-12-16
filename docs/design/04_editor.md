@@ -227,10 +227,15 @@ Wire form:
 `protocol_error_code : std::uint16_t` = `NONE, PARSE_ERROR, INVALID_REQUEST, MESSAGE_TOO_LARGE, UNKNOWN_COMMAND,
 INVALID_ARGS, ENTITY_NOT_FOUND, COMPONENT_NOT_FOUND, TYPE_NOT_FOUND, PATH_NOT_FOUND, ASSET_NOT_FOUND,
 PROJECT_NOT_OPEN, SCENE_NOT_OPEN, WRONG_PLAY_STATE, NOT_AVAILABLE, IO_ERROR, COMPILE_FAILED, BUSY,
-TIMEOUT, CANCELLED, UNAUTHORISED, PROJECT_NOT_TRUSTED, INTERNAL`. `UNKNOWN_COMMAND` details carry `didYouMean` (closest
+TIMEOUT, CANCELLED, UNAUTHORISED, PROJECT_NOT_TRUSTED, STALE_STATE, READ_ONLY_MOUNT, UI_CONTRACT_NAME_TAKEN,
+INTERNAL`. `UNKNOWN_COMMAND` details carry `didYouMean` (closest
 names by edit distance). Codes travel as strings; the enum is internal. `PATH_NOT_FOUND` is a reflection path
 that does not resolve or a file or folder that does not exist, `IO_ERROR` a file or folder that exists and cannot
-be read (or a failed write), `ASSET_NOT_FOUND` an asset reference that names no asset (D20).
+be read (or a failed write), `ASSET_NOT_FOUND` an asset reference that names no asset (D20). Amended 2026-12-16:
+`STALE_STATE` is an asynchronous command that found the scene, the play state or its target changed while it
+waited; `READ_ONLY_MOUNT` a command that would write into a read-only mount (the engine's content), which changed
+nothing; `UI_CONTRACT_NAME_TAKEN` a UI contract name that another document, the generated code or the UI library
+takes (`19_ui_system.md` 20.1, D167).
 
 ### 2.4 Client and server state
 
@@ -1932,6 +1937,7 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 | `asset.delete {closeOpenScene: true}` whose file cannot be removed | the delete's own error (`IO_ERROR`); the scene stays open with its unsaved changes and its undo history, because the file is deleted before the scene is closed (D20) |
 | Child of atomic batch fails | inverses rolled back, `details.failedIndex`, undo entry discarded |
 | `prefab.create`, `scene.save` or `scene.save_as` while playing or paused | `WRONG_PLAY_STATE` (details: current state); nothing written (D21) |
+| `prefab.create`, `prefab.apply`, `scene.save` or `scene.save_as` whose path, or whose prefab, is in the engine's read-only content | `READ_ONLY_MOUNT`; nothing written (amended 2026-12-16; `19_ui_system.md` 20.1, D167) |
 | Async never completes | `TIMEOUT` after 120 s (`--timeout-seconds`), slot freed |
 | Client disconnects | open transaction committed; pending async replies dropped (`CANCELLED` logged) |
 | 9th pending async for a client | `BUSY` |

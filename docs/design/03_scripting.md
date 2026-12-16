@@ -127,6 +127,10 @@ struct conjure_managed_api {
     int32_t (*collect_fields)(int32_t slot, uint8_t *buffer, int32_t capacity) = nullptr; // bytes needed
     int32_t (*collect_garbage)(void) = nullptr;
     int32_t (*shutdown)(void) = nullptr;
+    int32_t (*sample_memory)(conjure_managed_memory *out) = nullptr;
+    int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active) = nullptr;
+    int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count,           // version 6 (U1)
+                                  const uint8_t *payload, int32_t payloadSize) = nullptr;
 };
 ```
 
@@ -134,6 +138,13 @@ As built, `CONJURE_NATIVE_API_VERSION` is 5 (19_ui_system.md 4.6 and 4.2, D37): 
 the `time` group (the bindings' fourteenth, `15_bindings.md` 2.3), appended last, and the frame block's `ui_capture`
 and `unscaled_delta_time`, placed in its tail padding (below). The table holds 138 entries, 21 of them core; a
 version 4 `Conjure.Managed.dll` fails the handshake with `ABI_MISMATCH`.
+
+Since U1 (amended 2026-12-16; `19_ui_system.md` 8.4, 8.5, D165) `CONJURE_NATIVE_API_VERSION` is 6: the `ui` group's 18
+entries, the bindings' fifteenth group (`15_bindings.md` 2.3), are appended last; the managed table's thirteenth
+function is `dispatch_ui_events`, which takes one 48-byte `conjure_ui_event_record` per delivery and one payload blob;
+and the frame block gains `pending_time_scale` (below). The table holds 156 entries, 21 of them core; a version 5
+`Conjure.Managed.dll` fails the handshake with `ABI_MISMATCH`. `sample_memory` and `set_active` were in the managed
+table before U1.
 
 Records (all in `native_api.h`):
 
@@ -145,8 +156,10 @@ Records (all in `native_api.h`):
   `uint8_t ui_capture;` at 461 (`FRAME_UI_CAPTURES_POINTER` 1, `_KEYBOARD` 2, `_GAMEPAD` 4: the flags
   `engine::application::ui_capture()` settled at frame step 3, `06_engine_loop.md` 3.1; 0 until a game UI router
   is installed), `uint8_t reserved[2];` at 462 (written 0; explicit, so the layout hash lists it), `float
-  unscaled_delta_time;` at 464 (`engine_time::unscaledDeltaTime`, which moves at a time scale of 0) and `uint8_t
-  padding[44];` (explicit tail padding: 468 content bytes rounded to the alignment). The block stays 512 bytes.
+  unscaled_delta_time;` at 464 (`engine_time::unscaledDeltaTime`, which moves at a time scale of 0), then (version
+  6, U1, amended 2026-12-16) `float pending_time_scale;` at 468 (the scale the next frame runs at: `time_scale` when
+  the frame starts, then the scale a script requested) and `uint8_t padding[40];` (explicit tail padding: 472
+  content bytes rounded to the alignment; 44 bytes and 468 before version 6). The block stays 512 bytes.
 - `conjure_input_block`: `uint64_t keys_down[8]; uint64_t keys_pressed[8]; uint64_t keys_released[8];
   float mouse_x, mouse_y, mouse_dx, mouse_dy, scroll_x, scroll_y; uint32_t mouse_buttons_down,
   mouse_buttons_pressed, mouse_buttons_released; conjure_gamepad_state gamepads[4];`
@@ -262,6 +275,8 @@ the schema are preserved in `script_entry.fields` (so removed-then-restored fiel
   `AssemblyDependencyResolver(gameDllPath)` + `LoadFromStream` (bytes copied, files never locked), returns
   `null` for everything else (framework, default ALC). The main assembly is loaded with
   `LoadFromStream(dllBytes, pdbBytes)` so `dotnet build` can overwrite the output while the editor runs.
+  Since U1 (amended 2026-12-16; `19_ui_system.md` 9.6) `Load(name)` also returns the SDK's own assembly for
+  `Conjure.Ui`, so the game and `Conjure.Managed` see one `Conjure.Ui`.
 - `AssemblyLoader`: `GameAssemblyLoadContext? _current`, `List<WeakReference> _zombies` for diagnostics.
 - Amended 2026-12-10 (doc 19 binding): the UI load context (U3b; `19_ui_system.md` 9.7, D48).
   `UiAssemblyLoadContext : AssemblyLoadContext(isCollectible: true)` is a second context of its own for
@@ -633,7 +648,7 @@ F257).
 -c Release -r <rid> --self-contained <true|false> -o <export>/managed` and `dotnet build <project>/Scripts -c
 Release -o <export>/managed` (both with `--artifacts-path` below the export directory, so the intermediates never
 land beside the projects). On MSVC the export layout also carries `nethost.dll` beside `conjure_shared`, which
-imports it (`06_engine_loop.md` 3.6 step 5). Framework-dependent exports show a platform message box with the .NET 8
+imports it (`06_engine_loop.md` 3.6 step 5). Framework-dependent exports show a platform message box with the .NET 10
 download URL and exit with code 3 when `get_hostfxr_path` fails. Self-contained exports are validated by the
 CI test `self_contained_publish_hosts`; a platform where it fails has `host_capabilities::self_contained ==
 false` and the export dialog greys the option out.
@@ -664,7 +679,7 @@ always (U1), and `Conjure.UiVerifier.dll` and `Conjure.UiVerifier.targets` when 
 | `script_class_registry.h` | `script_field_info`, `script_class_info`, `class script_class_registry` |
 | `script_component.h` | `script_component`, `script_entry`, `script_set`, `script_entry_id`, `class script_store`, `register_script_component(ecs::component_registry &)` |
 | `script_runtime.h` | `class script_runtime`, `script_runtime_config`, `script_mode`, `collision_event`, `entity_name_source` (3.3) |
-| `script_system.h` | `register_script_systems(ecs::scheduler &, script_runtime &)` (the six EXCLUSIVE systems of 3.2) |
+| `script_system.h` | `register_script_systems(ecs::scheduler &, script_runtime &)` (the EXCLUSIVE systems of 3.2: seven since U1, with `scripting.ui_dispatch`) |
 | `hot_reload.h` | `class hot_reload_controller`, `enum class reload_state : uint8_t` |
 | `managed_build.h` | `class managed_build_runner`, `build_diagnostic`, `build_report` |
 
@@ -872,7 +887,7 @@ namespace conjure::scripting {
 ### 4.1 `Conjure.Managed` SDK layout (`managed/`)
 
 ```
-Conjure.Managed/                      net8.0 class library; AllowUnsafeBlocks, Nullable, TreatWarningsAsErrors,
+Conjure.Managed/                      net10.0 class library; AllowUnsafeBlocks, Nullable, TreatWarningsAsErrors,
                                       InvariantGlobalization, EnableDefaultCompileItems=false
   Interop/NativeApi.g.cs              GENERATED struct NativeApi + delegate* unmanaged fields + LayoutHash
   Interop/ManagedApi.cs               struct ManagedApi; [UnmanagedCallersOnly] entry points
@@ -886,9 +901,18 @@ Conjure.Managed/                      net8.0 class library; AllowUnsafeBlocks, N
   Runtime/Guard.cs                    try/catch wrapper, consecutive fault counters, native logging
   Runtime/NameHash.cs                 FNV-1a 64 identical to core::hash::fnv1a64 (shared test vectors)
   Api/ScriptBehaviour.cs Entity.cs Component.cs Transform.cs Input.cs Key.cs MouseButton.cs GamepadButton.cs
-  Api/Time.cs Log.cs Physics.cs Audio.cs Prefab.cs Scene.cs Attributes.cs AssetRef.cs Color.cs
+  Api/Time.cs Log.cs Physics.cs Audio.cs Prefab.cs Scene.cs Attributes.cs AssetRef.cs
+  Api/UI/*.cs                         UI, UiInstance, UiInstances, IUiContract, UiEvent, UiEventInfo, UiSubscription
+                                      and the two UI exceptions (U1, 19_ui_system.md 8)
+  Runtime/UiDispatcher.cs             dispatch_ui_events: handlers by slot and generation (19 8.5)
   Api/Components/*.cs                 [NativeComponent] mirrors (LocalTransform, Name, Tag, ...; bindings add more)
   Api/Dod/ComponentQuery.cs ChunkView.cs ComponentType.cs
+Conjure.Ui/                           net10.0 class library (U1, 19_ui_system.md 9.6), referenced by Conjure.Managed
+                                      and Game.csproj; Conjure.Managed forwards the types that moved:
+  Color.cs UiChangeMethod.cs          Color moved from Conjure.Managed; the UI change methods
+  UiNativeApi.g.cs                    GENERATED mirror of the native table's ui group
+  UiStatusMapping.cs Exceptions/      the UI statuses' exceptions (READ_ONLY -> UiReadOnlyException)
+  Interop/BindingStatus.g.cs ConjureNativeException.cs UiNative.cs   moved from Conjure.Managed / the table
 Conjure.Managed.Tests/                xunit; one CTest entry conjure_managed_tests (dotnet test)
 Conjure.Ui/                           the restricted SDK UI scripts build against (amended 2026-12-10, below)
 Conjure.Bootstrap/                    OutputType Exe hosting anchor; runtimeconfig.template.json
@@ -978,11 +1002,13 @@ per-slot counters, `apply_fields` stores the blob per slot and `collect_fields` 
 override), `dispatch_collisions` records, `load_game_assembly` succeeds when the path is empty or exists and
 registers classes from `null_script_host::add_fake_class(script_class_info)` and from an optional
 `<assembly>.classes.json` fixture through `native.script_register_class/register_field` (so registry, blob
-and reload paths run), `unload_game_assembly` returns a configurable 0/1. `null_host_recorder` exposes the
-call log for assertions. It is used by every scripting/scene/engine/editor test, by `conjure_editor
---headless` when the runtime is unavailable, and by `conjure_runtime` when `project.json` has no scripting
-section. `dotnet_script_host` is itself headless (no window/GPU); its tests run in CI whenever the SDK is
-present (`actions/setup-dotnet` 8.0.x on all three runners) and print `SKIPPED (no dotnet)` otherwise.
+and reload paths run), `unload_game_assembly` returns a configurable 0/1. Since U1 (amended 2026-12-16) it also
+implements `dispatch_ui_events`: it logs every record and answers each PENDING delivery through a hook standing in for
+the managed handlers (DELIVERED without one); a RELEASED record calls no hook. `null_host_recorder` exposes the call log
+for assertions. It is used by every scripting/scene/engine/editor test, by `conjure_editor --headless` when the runtime
+is unavailable, and by `conjure_runtime` when `project.json` has no scripting section. `dotnet_script_host` is itself
+headless (no window/GPU); its tests run in CI whenever the SDK is present (`actions/setup-dotnet` 10.0.x on all three
+runners) and print `SKIPPED (no dotnet)` otherwise.
 
 ---
 

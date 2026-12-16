@@ -5,8 +5,9 @@ on 2026-12-10, before U0, and is binding from then; later changes are made here.
 are ruled in at the top of 1.4, and Corridor Strike is renamed Corridor Stealth throughout. The owner's ruling of
 2026-12-15 on the U0 exit sweep's ES1 (game UI in a scene with no camera) is also at the top of 1.4, as D156: it adds
 about 0.3k-0.5k to U1, so the totals in the status below are at most about 178k-248k for U0-U6 and 188k-262k for
-U0-U7 (28), and 13.18 lists five items it leaves open for later waves. The working files this
-document names (the owner's proposal `proposal_v0.2.md` and its review digest, the question and answer files
+U0-U7 (28), and 13.18 lists five items it leaves open for later waves (item 5 is settled by D164). D157-D168, of
+2026-12-16, record the decisions taken for the owner while U1 was built; none changes those totals. The working files
+this document names (the owner's proposal `proposal_v0.2.md` and its review digest, the question and answer files
 `owner_questions*.md` and `owner_answers_*`, the topic drafts and reviews under `revN/`, and the earlier revisions
 `19_ui_system_vN.md`) stay in those notes and are not in the repository; what they decided is stated here.
 
@@ -336,7 +337,9 @@ revision 5 (the world-space answer), D80-D86 in revision 7 (the element library 
 round-5 picks and notes: D87-D96 popups and text entry, D97-D110 pointer gestures, D111-D121 painting and media,
 D122-D130 lists, data and formatting, D131-D143 styles and base options, D144-D155 library elements and packaging);
 revision 6 adds none. D156 is the owner's ruling of 2026-12-15 on the U0 exit sweep's ES1, game UI with no camera
-(1.4, 13.18). Revision 3 removed every *provisional* marker the owner's round-2 answers settled, and applied the
+(1.4, 13.18). D157-D168 are decisions taken for the owner while U1 was built (2026-12-16); each records
+where U1's work settled, narrowed or departed from this document, and the sections it amends say so. Revision 3
+removed every *provisional* marker the owner's round-2 answers settled, and applied the
 terms of 6.7 throughout. Round 3 answered every question of `owner_questions_3.md`, and round 4
 answered the one question of `owner_questions_4.md`: how the C# forms he approved are made to
 compile (Q1 (b), D74, decided in revision 6, which also amends D72). The owner answered
@@ -507,6 +510,18 @@ for him are listed with their overrides in `owner_questions_4.md`, and those rev
 | D154 | Starter content: an optional engine module of simple 9-slice images and a style, switched on per project by `ui.starter_content` (default off). Off hides it from pickers, and a reference while off is an import error. Cooked only when referenced. The owner populates it later. | The owner's override of `ui-lib-no-assets` and his note: "Nothing fancy, some simple starter content. An optional module might work here, I can then populate it later and users can choose to include it or not." | 18.10, 19.10, 26.1 |
 | D155 | The template action offers Flat copy and Keep base when the source has a base, and copies a source's UI script into `ui_scripts/` with its class renamed after the new contract. | The owner's overrides of `ui-lib-template-flat`, with his note ("make this an option when creating a new element from another"), and of `ui-lib-template-refuses-script`. | 18.10, 19.10, 20.1 |
 | D156 | Game UI with no camera (2026-12-15; the U0 exit sweep's ES1, option (a)). **The owner's ruling:** option (a), the UI-only view for the GAME target as a U1 row, and his note: UI not placed with `World Space` or `Camera Space` draws whether or not a camera exists. **Screen UI needs no camera:** an element of a GAME context placed by anchors against the context's surface (11.1), sized from the window, the headless target or the Game panel's picture and scaled by the context's scale policy, `UiScale` and, under `PHYSICAL`, the OS scale (6.5, 11.3). From U1, when no camera view of the frame renders into the game picture (the runtime swapchain, the headless runtime's off-screen target, the Game panel's target), the renderer adds one UI-only view that runs `ui_pass` with no 3D, tonemap or blit for every list naming that picture, in context order (13.4). **UI placed from a camera needs one:** world-anchored elements (13.6.1, U5), in-world panels (13.6.2, U6) and the owner's `Camera Space` (not designed yet, 13.18). **Decisions taken for the owner around the ruling** (13.18): the UI-only view clears to opaque black; it is not a camera for anything that reads view cameras (the panel redraw set, occlusion depth); only a view into the game picture counts as one; with no game UI nothing is cleared; the Game panel keeps its target while a game runs and shows the picture while `game_view_status` stays `NO_CAMERA`; a full view-slot table refuses the list as in U0. With no main camera, a world-anchored element is hidden and takes no hits, keeps its last projected position, raises no `AnchorLost` (its entity lives), and one `UI_ANCHOR_NO_CAMERA` WARN per context is logged until a frame with a camera; no world ray is cast; panels log nothing. Screen UI in the same document and context draws and routes as usual, and nothing stops a frame. 13.18 maps the owner's terms to this document's and lists those it lacks, and the screenshot service with no camera, as open items for their waves. | The owner's ruling (1.4): "UI/UX should be drawn regardless of camera if it is NOT using `World Space` or `Camera Space`". Without it a title or menu scene with no camera shows a stale picture and no UI (ES1). The view kind was already designed for preview targets in U4b (13.4); U1 builds it for the GAME target, about 0.3k-0.5k lines including tests (estimate, 28). An anchor with no camera to project through is hidden as `hideBehindCamera` hides one, and comes back with no rebuild: it re-projects as on any camera change (10.10). | 1.4, 3.3, 13.3, 13.4, 13.6.1, 13.6.6, 13.8, 13.18, 14.10, 20.2, 24.2, 27, 28 |
+| D157 | Fonts in U1 (2026-12-16; decisions taken for the owner). **The font document** accepts the `regular` face only; the members that come with U2 (`origin`, `glyphs.ranges`, `glyphs.closure`, `fallback`, `faces.bold`, `faces.italic`, `faces.boldItalic`) are refused naming the member and the wave, as `UI_NOT_YET_SUPPORTED` refuses a UI form. Its `licence` block (`type`, `file`, `copyright`, `notice`) is parsed and cooked into the payload, and the export writes `CONTENT_NOTICES.txt` for the cooked fonts (12.1.10); the licence refusals stay U2. A missing `licence.file` imports with a warning and no licence text; one that is not UTF-8 is `FONT_LICENCE_INVALID`. A USER type's notice is its `licence.notice` if any, so an empty one gives no notice. U1 writes one notice per font document, so two documents that share a licence text list it twice; merging equal notices into one entry is U2's. The export inspector refuses a payload it cannot read. Code points a face lacks raise no import warning; U2's `font.get` computes the count from the sets and the cooked character list. **The engine font:** the four Inter faces are installed and `inter.font.json` names `regular` only (a 411,640-byte payload) until U2 accepts the other faces. The engine content lives in `engine/content/fonts/inter/`, with committed `.meta` files for the document, the four faces and the licence, and two types make those files importable: the font-file type `conjure.text.font_file` (`.ttf`) and the licence type `conjure.text.font_licence` (no file extension, reached only through a committed `.meta`), both `EXCLUDE_FROM_PACK`. The `engine` mount is read-only, and its fixed uuids are claimed first. | OFL 1.1 asks for the licence with each copy, so a U1 export that ships Inter must carry it. Without the two types every engine file would be a `NO_IMPORTER` root that fails every export. The missing-character warning appeared in every game's first startup log, for content nobody can edit. | 12.1.2, 12.1.10, 12.8 |
+| D158 | Metrics and layout in U1 (2026-12-16; decisions taken for the owner). Kerning is cooked only between glyphs of characters below U+3000; CJK, kana and Hangul are not kerned. The kerning reader keeps its own copy of the GSUB lookup-list, coverage and class-definition helpers instead of reusing the kit's, which is editor code, and reads GPOS for the `latn` script, then `DFLT`. A DYNAMIC family draws only the characters of its glyph sets (the cooked character map), even where the face has more. The tofu box's advance is one em. `layout()` and `measure()` return a `core::result`. U1 lays out at `MATCH_MIN` against the 1920 x 1080 reference (11.3); the other scale policies come with U2. Node `layout` accepts `x` and `y` (a number anchor is POINT, with `position` and a `size` that is FIXED, or FIT with `min` and `max`; an anchor pair is STRETCH, with `insets`; an absent axis is STRETCH 0-1 with no insets) and `pivot`, in 0-1 on each axis (`UI_LAYOUT_INVALID` outside); `padding`, `margin`, `renderTransform`, `clip`, `aspect`, container placement and bound placement are `UI_NOT_YET_SUPPORTED`. | The pair search covers every ordered pair of the kerned glyphs, so its cost grows with the square of the glyph count; a runtime module cannot link the kit's reader; the block has schema 1's shape, so no U1 document migrates when U2 completes it. | 11.1, 11.3, 12.1.5 |
+| D159 | The DYNAMIC pool and FreeType in U1 (2026-12-16; decisions taken for the owner). **Keys** are snake_case like every `project.json` key: `ui.text.dynamic_pool_pages` (at most 16,383) and `ui.text.rasterise_per_frame`. **A full pool:** when every page holds a glyph drawn this frame, the glyph that finds no room draws the tofu box, is counted in the pool statistics and logs one WARN per run naming `ui.text.dynamic_pool_pages`; the next frame evicts as usual. Growth past the budget (`TEXT_POOL_OVER_BUDGET`) comes with U2. **Requests:** a request past the frame's request capacity is not queued; its glyph is not drawn that frame and is requested again the next. A request past the rasterise budget draws from the larger of two equally near cached sizes. A glyph whose image is larger than a page (510 px with its border) draws as tofu with a WARN, and a glyph the rasteriser refuses is kept as tofu, with one WARN per font payload, until another rasteriser is installed. **Faces:** a cached face holds a strong reference to its payload, and a payload's faces are released at the start of a frame once the pool is its only holder (a reload or an unload), with no retire list fed by the asset manager; prewarm stays U2. U1 draws one face and no outlines. **FreeType** is pinned as `freetype-2.15.0.tar.xz`, 2,716,928 bytes, SHA-256 `93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5`; `conjure_freetype` is 511,488 bytes in a Development MSVC x64 build. Its notice carries the FTL credit, the MIT text of `src/base/fthash.c` (compiled through `ftbase.c`) and, conservatively, the Old MIT text of the autofit files derived from HarfBuzz, whose code compiles to nothing with HarfBuzz off. | The revision-2 key spelling broke 12.8's snake_case rule; growth past the budget needs U2's statistics; a face released when nothing else holds its payload needs no hook in the asset manager. | 12.1.6, 12.1.7, 12.1.8, 12.1.15 |
+| D160 | UI documents in U1 (2026-12-16; decisions taken for the owner). **The registry** is `assets://ui/project.uiregistry.json`. U1 accepts `create: STARTUP` only (MANUAL is `UI_NOT_YET_SUPPORTED` until U2 adds `UI.Create<T>`) and has no `ui.registry.edit`: `ui.create` makes an empty registry, and fixtures commit theirs. A registration name used twice is `UI_DUPLICATE_NAME`, a C# keyword is `UI_REGISTRATION_NAME_INVALID`, and the name `instances` is allowed. A runtime whose `ui.registry` names no asset, or an asset that is not a registry, fails to start. **Cooked formats:** a document's program is `CUIP` version 1 and a registry `CUIR` version 1; the import stops at its first set of diagnostics and lists them one per line. **The contract hash** (7.5) is pinned byte for byte. A STRING holds 256 bytes by default and at most 64 KiB. **New import codes:** 24.1 lists them. A node may not share a contract property's name (`UI_DUPLICATE_NAME`). A font diagnostic carries a code and a file; a UI diagnostic carries a code and gains the file in U2. **The store:** `write_frontend` takes the frame index, and a frontend write is CHANGED for that one frame. Until UI scripts land, a frontend write to an INPUT member (`UI_WRITE_TO_INPUT`, 9.4) is refused as `READ_ONLY`. **Drawing:** an SDF_TEXT command's `effect` holds the index into `draw_data::effects` that its vertices' `params` carry. A click is the release over the button that was pressed. | The smallest set the U1 forms need, in schema 1's shape; the formats and the hash's bytes are what a second implementation, such as the C# generator or a tool, must match. | 5.1, 6.2, 7.5, 8.7, 13.1, 18.5, 24.1 |
+| D161 | The UI runtime in U1 (2026-12-16; decisions taken for the owner). `UI.Destroy` takes its screen off the presentation stack at once, not at the next step 3. A manager operation past the queue's capacity fails with `QUEUE_FULL`. A property-changed occurrence carries an empty payload. While the game is PAUSED and step 2 does not run, the event queue holds its occurrences, at most 1,024. `update` does not read the frame's delta in U1. `take_events` produces the RELEASED deliveries of a gone instance's subscriptions, and `clear_subscriptions` appends none; native never calls `clear_subscriptions`, because the managed side unsubscribes every subscription on destroy, reload and shutdown. Each record carries `call_id` 0 (U1 has no completion events), and the queue only counts the statuses managed writes back. | U1 has no exit transition, so a deferred removal would only keep a destroyed screen for one more frame; the native subscription lists stay clean without a second path. | 8.5, 8.6, 16.4 |
+| D162 | The engine side of U1 (2026-12-16; decisions taken for the owner). `ui_subsystem` starts after the renderer and before scripting (`06_engine_loop.md` 3.4). It installs the UI event router only when the project names a `ui.registry`, or at `application::start_game_ui` when the editor's Play settings name one. Its systems are `engine.ui_publish` (SYNC, main thread, also while paused, before `engine.render_sync` and `engine.audio_sync`), `engine.ui_update` (SYNC, exclusive, also while paused) and, with a renderer, `engine.ui_extract` (EXTRACT). Dirty glyph-pool pages upload in `engine.ui_extract` whether or not a list is extracted. Before its first non-empty surface the GAME context lays out against the WINDOW surface: the window's framebuffer, or the headless runtime's off-screen target. `renderer_subsystem` names the game picture's target and size (`game_picture_target`), and each host hands the context its picture's target in `game_ui_surface::pictureTarget`. **Baked font pages get no texture in U1:** no U1 paint emits a `FONT_PAGE` reference, so only `DYNAMIC_POOL` pages are uploaded; baked pages get theirs with the wave that bakes them (#284). A time scale a script requests is read back through the frame block's `pending_time_scale`. | The router and the uploads cost nothing in a project without game UI; the GAME context needs a size before a host hands it one, as in an editor with no Game panel. | 4.1, 6.5, 13.2, 17.3 |
+| D163 | Drawing UI in U1 (2026-12-16; decisions taken for the owner). The renderer's UI materials gain `COVERAGE_TEXT` (DYNAMIC text: the vertex colour, its alpha times an R8 coverage page); `COVERAGE_TEXT` and `SDF_TEXT` both sample with the linear sampler in U1, and #266's sampler change moves to U2. The GAME context's list carries `ui_draw_list::gamePicture`, and `render_stats::uiOnlyViews` counts the pictures that got a UI-only view; `profiler.frame_stats` reports it, and `viewsRendered` and `views` stay camera views only. A game-picture list whose target is not display-referred still gets the UI-only view, cleared, and is refused with the `UI_TARGET_NOT_DISPLAY_REFERRED` WARN; an empty game-picture list that finds no view slot is skipped silently. The read-back works after a frame with only a UI-only view. A texture that does not resolve is drawn the same way by `ui_pass` and `soft_raster`: an IMAGE command draws its vertex colour, and an SDF_TEXT or COVERAGE_TEXT command draws nothing; `soft_raster` counts it in `unknownTextures`. The UI shader stays at `engine/shaders/ui.hlsl`. Pending, not ticketed: at 1280 x 720 a one-unit hairline is 0.667 px and snaps to nothing; whether every drawn edge keeps at least one pixel, as a border does (13.1), is decided later. | One rule in both rasterisers keeps the goldens' parity; moving the shader would churn the shader index for nothing. | 3.2, 13.1, 13.2, 13.4, 13.5, 13.18 |
+| D164 | The picture with no camera in the editor (2026-12-16; decisions taken for the owner; settles 13.18 item 5). A `game` screenshot (`view.screenshot` with camera `game`, `ui.screenshot`) of a running game with no camera, whose GAME context paints, takes the game UI's picture. With a Game panel showing it, the screenshot reads the panel's own target, which the panel hands over every frame. In a headless or offscreen editor with no Game panel, the screenshot service makes its own `RGBA8_UNORM` target at the window's size, names it as the picture for the capture, reads it back and releases it. The reply gives the size of the picture taken. A hidden Game panel answers `NOT_AVAILABLE`; a capture whose game stops, or whose picture goes, while it waits ends with `STALE_STATE`; with nothing painted, the existing `COMPONENT_NOT_FOUND` answer stands. A `game` screenshot with a camera, in a headless or offscreen editor, shows the scene without the game UI in U1 (#285). | The panel hands its surface over every frame and would overwrite a target the service named; agents need the picture the player sees on title and menu scenes. | 13.4, 13.18, 20.2 |
+| D165 | The C# boundary in U1 (2026-12-16; decisions taken for the owner). Native API version 6 appends the `ui` group's 18 entries (`ui_is_alive`, `ui_matches`, `ui_find_registered`, the get and set pairs of BOOL, INT, FLOAT, COLOUR, STRING and ASSET, `ui_subscribe`, `ui_unsubscribe`, `ui_show_screen`) and adds the frame block's `pending_time_scale`. `ui_note_subscriber` moves to U4b with its reader, the UI Inspector; `ui_lookup_status` and the facade's `Status` stay U2. The managed table's thirteenth function is `dispatch_ui_events`; its record is 48 bytes with 9 reserved; native writes PENDING for a delivery and RELEASED for a subscription whose target is gone, and managed writes DELIVERED, FAULTED, DISABLED or TARGET_GONE. `conjure_ui_change_method` names the methods, DIRECT to RESET. The bindings' statuses gain `READ_ONLY`, `INSTANCE_NOT_ALIVE`, `CONTRACT_MISMATCH` and `KIND_MISMATCH`; a value of the wrong kind throws `ConjureNativeException`. `BindingStatus` moves to `Conjure.Ui` with `ConjureNativeException`. `UiChangeMethod` is in `Conjure.Ui`; `UiEventInfo` stays in `Conjure.Managed`, because it carries a `UiInstance`, and has no `Context` member; generated event arguments carry `Info` only. `IUiContract<T>` has no static `Asset` in U1, and an ASSET property is a `global::Conjure.AssetId`. `IsValid` never throws on the main thread; off it, it throws `InvalidOperationException` like every entry. The generated global usings have no `UiLibrary` alias until U4a. Besides the facade's own members, a contract may not be named `UiInstances`, `GlobalUsings`, `UiProfiles` or `GeneratedUiInstances`, compared without regard to case, and a registration may not be named like a member of `UiInstances` (`Get`, `Equals`, `GetHashCode`, `GetType`, `ToString`); both are `UI_MEMBER_RESERVED_NAME`, and the single reserved-name table stays U2's. A root namespace that is not a C# namespace is `UI_ROOT_NAMESPACE_INVALID`, and the generated manifest's hash is a hex string. | Each is what U1's SDK calls; `UiInstance` lives in `Conjure.Managed`, so a type that carries it cannot move. | 8.2, 8.3, 8.4, 8.5, 8.7, 9.6 |
+| D166 | Export in U1 (2026-12-16; decisions taken for the owner). A cooked run loads each listed component from its listed file below the exported folder, where the runtime-loading gate admits it; in a shipped game that folder is the runtime's own. The process holds a component: a second application reuses the loaded library, and the last to stop removes the rasteriser before the library unloads. A listed component that does not load stops startup with `RUNTIME_COMPONENT_FAILED`, naming the file. An export that copies no runtime warns for each runtime component its content needs and lists none; a runtime added to that folder later draws DYNAMIC text as missing glyphs. Where the export copies a runtime, a component or a notices fragment missing from the distribution is EXPORT_FAILED. U1's export notes cover the cooked default family and each shipped runtime component, each logged once at INFO with the `export: ` prefix (no `project.export` reply field); the note for an engine font a node names directly, and the notes for settings and script uses, come with U2. The list of loaded components is the engine log's "runtime component ... loaded from" lines; there is no public list in U1. `UI_NO_FONT` and the notes name a node by its name, or by its id when it has none. The registry joins the export's always-included assets, not its roots. `ui.default_font` is checked three times: the project parser takes the path form only (`PROJECT_INVALID` naming the key), the export checks that it names a font document (failing naming the key), and a startup load that fails is one ERROR and draws tofu; step 6 writes the key only when the pack holds the family, and the startup font is held resident. An `includeAll` export cooks no engine font that nothing uses (moved from U2). The managed SDK the export ships gains `Conjure.Ui.dll`. | A missing runtime already leaves the folder unable to start, with a warning, so the component follows the runtime it belongs to; D73's "an export that would need what it left out fails" holds wherever the export ships a runtime. | D73, 12.1.10, 12.1.15, 12.8 |
+| D167 | The editor in U1 (2026-12-16; decisions taken for the owner). `ui.edit` accepts `add_node`, `remove_node`, `set`, `bind`, `unbind`, `add_member`, `set_member`, `remove_member` and `set_route`; the other ops come with U2's forms. Its reply carries `documentRevision`, `contractChanged` and `addedNodes`, and an edit generates no code. `ui.generate` writes the facades and adds the `Conjure.Ui` reference to `Game.csproj`, as one undo entry. `UI_CONTRACT_NAME_TAKEN`, for a contract name two documents share (naming both files) and for `UiLibrary` (`ui.generate`, `ui.create`), is built and tested in U1 (moved from U2). `READ_ONLY_MOUNT` and `UI_CONTRACT_NAME_TAKEN` are protocol error codes, and `READ_ONLY_MOUNT`'s message says to make a copy under `assets://`; the `template` and `extends` forms come with U2 and U4b. `prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as` refuse a path in the engine's read-only content with `READ_ONLY_MOUNT`. The Assets panel lists the `assets` mount only, and the Project settings panel shows the nested `ui.text` object as one read-only row until it gains nested rows. | The ops the U1 forms need, and one rule for contract names in one wave. | 12.8, 20.1 |
+| D168 | Tests in U1 (2026-12-16; decisions taken for the owner). The export test (21.4) boots the exported folder on an in-process `application` with the renderer on the null device and rasterises the frontend's `ui::draw_data` with `soft_raster`, because a headless runtime on the null device extracts no GAME list; it checks that the renderer holds every glyph page the text uses. Its CLR-free case runs on the pull-request legs, and its `dotnet` case is `[dotnet][slow]`, run nightly. Acceptance 4 and 19 compare draw data (viewport, vertices, indices, commands and effects), and acceptance 1 gains U1's probe: the capability table admits no gameplay capability for U1's actions. The fixture's label is `ScoreLabel`. Parity row 5's editor path is `view.screenshot` with camera `game`, an editor `scene_view` target like the Game panel's, because a headless editor draws no panels, and it runs on every Windows pull-request leg where WARP exists. The UI's CPU goldens carry the label `ui_visual`, which the test presets leave out by name and the Windows pull-request legs run beside `kit_visual`. The DYNAMIC metrics case checks the cooked metrics against the reader's and that FreeType's advances are ignored; the SDF and RASTER cases join in U2. | A headless runtime on the null device has no picture to extract into, and a headless editor has no panel target. | 21.4, 21.6, 21.8 |
 
 ### 1.3 Conflicts between the judges and how they are resolved
 
@@ -1321,7 +1336,7 @@ DYNAMIC text (12.1.15).
 
 | Target | Namespace | Depends on | Holds |
 |---|---|---|---|
-| `conjure_text` | `conjure::text` | `conjure_core`, `conjure_assets`; no FreeType: it reaches the rasteriser through the internal interface `text::detail::glyph_rasteriser`, whose one implementation adapts the C interface `conjure_freetype` exports (12.1.15) | The font document (`.font.json`) and its importer, the font-file importer, the licence table and the font export inspector (12.1.2, 12.1.10, 12.1.14); the ImGui-free OpenType reader (gaining `kern` and GPOS kerning) and font check moved out of the kit; the glyph sources of the three render modes (the DYNAMIC pool and the RASTER and SDF bakes, through the rasteriser interface; raw R8 pages, 12.1); fallback chains (12.1.16); line breaking, `layout_cache` and `measure()`. |
+| `conjure_text` | `conjure::text` | `conjure_core`, `conjure_assets`; yyjson privately, so a diagnostic can name its line (amended 2026-12-16); no FreeType: it reaches the rasteriser through the internal interface `text::detail::glyph_rasteriser`, whose one implementation adapts the C interface `conjure_freetype` exports (12.1.15) | The font document (`.font.json`) and its importer, the font-file importer, the licence table and the font export inspector (12.1.2, 12.1.10, 12.1.14); the ImGui-free OpenType reader (gaining `kern` and GPOS kerning) and font check moved out of the kit; the glyph sources of the three render modes (the DYNAMIC pool and the RASTER and SDF bakes, through the rasteriser interface; raw R8 pages, 12.1); fallback chains (12.1.16); line breaking, `layout_cache` and `measure()`. |
 | `conjure_freetype` (runtime component, shared library) | `conjure::text::detail` | No engine library, so any process can load it, test executables included; the FreeType target privately with hidden visibility | The FreeType wrapper behind a C interface (`freetype_component.h`): coverage glyphs with light hinting, `FT_Stroker` outlines, the `sdf` module's bake, per-worker faces (12.1.8) and an `FT_Memory` that allocates through the services the engine passes it; two exported C symbols, `conjure_freetype_identity` and `conjure_freetype_create` (12.1.15, D64). Not an engine module: no manifest; loaded from a compiled-in table |
 | `conjure_ui` | `conjure::ui` | `conjure_core`, `conjure_assets`, `conjure_platform`, `conjure_text`; yyjson privately | `ui_runtime`, contexts, instances, the presentation store, contracts, the `.ui.json` importer and compiler, the interpreter, elements, layout, input routing and focus, the presentation stack and profiles, transitions, styles, string tables and the language list, glyph sets, painting to `ui::draw_data`, the semantic record, the interaction log, and the provider interfaces the engine implements (anchor resolver, image metrics, and the UI-script `frontend_host`, 9.10); from U6, `conjure/ui/components.h`, the plain reflected `world_panel_component` (no ECS include; `ui_subsystem` registers it, as `renderer_subsystem` registers the renderer's, `main:engine/include/conjure/renderer/components.h:28-34`; 13.6.4). |
 
@@ -1444,7 +1459,7 @@ engine/src/ui/media/skeleton_importer.cpp         U7: the ui_skeleton type, its 
 engine/src/renderer/ui/ui_offscreen.cpp           U6 builds it for panels; U7 adds layers and filters
 engine/src/renderer/ui/ui_filters.cpp             U7: BLUR, DILATE, SHADOW, the backdrop copy
 engine/src/renderer/render_stage.h|.cpp           U7: a private scene drawn as a view
-engine/shaders/ui/ui.hlsl                         gains ALPHA_TINT, masks (U4a), LAYER and BACKDROP (U7)
+engine/shaders/ui.hlsl                            gains ALPHA_TINT, masks (U4a), LAYER and BACKDROP (U7)
 engine/shaders/ui/ui_filter.hlsl                  U7: blur, dilate and downsample entry points
 tests/text/                    one test file per public header
 tests/ui/  tests/ui/model/     one test file per public header (test_layout_axis.cpp, test_providers.cpp included);
@@ -1864,7 +1879,8 @@ namespace conjure::ui {
                                                    const change_cause &cause);
             [[nodiscard]] value_view read_backend(u16 member) const noexcept;   // pending if staged, else published
             [[nodiscard]] value_view read_published(u16 member) const noexcept;
-            void write_frontend(u16 member, const value_view &value, const change_cause &cause); // step 4, FRONTEND
+            void write_frontend(u64 frameIndex, u16 member, const value_view &value,
+                                const change_cause &cause);                         // step 4, FRONTEND
             u32 publish(u64 frameIndex, change_sink &changes);                 // step 3; returns the changed count
 
         private:
@@ -1874,6 +1890,9 @@ namespace conjure::ui {
     };
 }
 ```
+
+As built in U1 (amended 2026-12-16, D160): `write_frontend` takes the frame index, and a frontend write is CHANGED for
+that one frame.
 
 Revision 8: `stage` and `write_frontend` take the `change_cause` they store in `lastCause`; a caller with no place
 passes the default (INDIRECT, no place). The per-element state of a control (a toggle's checked state, a slider's
@@ -2168,18 +2187,18 @@ over a HIDDEN surface (14.8). MATCH_MIN would then give scale 0,
 collapse every rectangle, churn the text cache and divide by zero when mapping a pointer. So a context whose surface
 is empty keeps its last non-empty surface for layout and hit testing, skips layout and paint (extraction emits
 nothing for it), and ignores pointer events; its clock, transitions, reactions and backend events continue. On the
-way back the stored layout is still valid, so a restore at the same size relayouts nothing. Open for U1: which
-surface a GAME context lays out against before its first non-empty one. In a non-headless `--offscreen` editor driven
-over the protocol, a play session whose Game tab is never drawn (it can sit behind the Scene tab) hands over only
-HIDDEN, so there is no last surface to keep and no layout for `ui.locate` (amended 2026-12-15).
-Focus is held per (context, player). Gamepad N routes to the context owned by
-player N; keyboard and mouse go to player 0's or the ANY context. Every backend-bound event record carries its context
-and player, and named access is per context (`UI.For(context).Instances.Gameplay`; `UI.Instances` is the default
-context; each context has at most one active profile, 16.6). Split-screen is one context per player with its own
-surface; UI draw lists already carry a viewport (13.4),
-so per-player UI draws correctly in one window. What split-screen still needs is gameplay rendering per viewport and a
-policy for shared modals, both later work under the multiplayer stretch goal. The proposal's `ViewportId` is dropped:
-views share one sprite list today (`engine/include/conjure/renderer/render_scene.h:64`) and there is one window
+way back the stored layout is still valid, so a restore at the same size relayouts nothing. Before its first non-empty
+surface a GAME context lays out against the WINDOW surface: the window's framebuffer, or the headless runtime's
+off-screen target (amended 2026-12-16, D162; this was open for U1). In a non-headless `--offscreen` editor driven over
+the protocol, a play session whose Game tab is never drawn (it can sit behind the Scene tab) hands over only HIDDEN, so
+there is no last surface to keep and no layout for `ui.locate` (amended 2026-12-15). Focus is held per (context,
+player). Gamepad N routes to the context owned by player N; keyboard and mouse go to player 0's or the ANY context.
+Every backend-bound event record carries its context and player, and named access is per context
+(`UI.For(context).Instances.Gameplay`; `UI.Instances` is the default context; each context has at most one active
+profile, 16.6). Split-screen is one context per player with its own surface; UI draw lists already carry a viewport
+(13.4), so per-player UI draws correctly in one window. What split-screen still needs is gameplay rendering per viewport
+and a policy for shared modals, both later work under the multiplayer stretch goal. The proposal's `ViewportId` is
+dropped: views share one sprite list today (`engine/include/conjure/renderer/render_scene.h:64`) and there is one window
 (FIT-14).
 
 ### 6.6 Rejected
@@ -3121,6 +3140,11 @@ qualified-id order; for a document that extends nothing they equal its member id
 exposure (9.19) never changes a hash. Members below EXPOSED are not part of the contract and leave its hash unchanged;
 their own checks use the public hash (7.7) and the frontend hash (9.9).
 
+The bytes, as built in U1 (amended 2026-12-16, D160): every integer is little-endian and every string is a u32 length,
+then its UTF-8 bytes. The contract name comes first; then, for each member in id order, its u32 id, a u8 category (0 a
+property, 1 an event) and its name, then a u8 kind and a u8 direction for a property, or the u32 count of its payload
+fields for an event (0 in U1). Defaults, `maxBytes` and notes are left out.
+
 ### 7.6 Rejected
 
 | Alternative | Cost | Why not |
@@ -3361,7 +3385,7 @@ public readonly partial struct GameplayHud : IUiContract<GameplayHud>
 {
     public const ulong ContractHash = 0x5D3B9A0C11E4F27AUL;
     static ulong IUiContract<GameplayHud>.Hash => ContractHash;
-    static UiAssetId IUiContract<GameplayHud>.Asset => new(0x9C1E5A4B3D2F1E0AUL, 0x7B6C5D4E3F2A1B0CUL);
+    // U1 generates no static Asset member (amended 2026-12-16, D165)
     static GameplayHud IUiContract<GameplayHud>.Wrap(UiInstance instance) => new(instance);
 
     private readonly UiInstance _instance;
@@ -3593,7 +3617,8 @@ from a UI script inside the host's own running `dispatch_ui_frontend`, `WRONG_ST
 call from a UI script, which never calls managed code back, 18.9); `ui_subscribe`, `ui_unsubscribe`; the manager
 (`ui_show_screen`, `ui_push_modal`, `ui_pop_modal`, `ui_show_overlay`, `ui_hide`); settings, input mode and locale;
 `ui_note_subscriber` (records a handler's class and method name for the inspector; a no-op in Distribution, but present
-in every configuration as B3 requires). UI scripts reuse the typed get and set entries; native tells a frontend write
+in every configuration as B3 requires; it lands in U4b with its reader, the UI Inspector: amended 2026-12-16, D165).
+UI scripts reuse the typed get and set entries; native tells a frontend write
 from a backend write by the running dispatch (9.4). The frontend-action entries (`animate`, `play_transition`, `emit`,
 `focus`, `play_sound`, `spawn`, `remove`, `set_state`, `override`, `restore`, `unbind`, `back`, manager operations by
 registration name, `timer_start`, `request_tick`) are reached through `Conjure.Ui`'s generated `UiNativeApi` sub-table
@@ -3616,12 +3641,18 @@ struct conjure_ui_event_record {
     uint32_t call_id;                 // 0 unless a completion event
     uint8_t player;
     uint8_t method;                   // DIRECT, SCRIPT, INDIRECT, TOOL, RESET (revision 8; was the origin)
-    uint8_t status;                   // written by managed: DELIVERED, FAULTED, DISABLED, TARGET_GONE, RELEASED
-    uint8_t reserved[5];
+    uint8_t status;                   // native: PENDING, RELEASED; managed: DELIVERED, FAULTED, DISABLED, TARGET_GONE
+    uint8_t reserved[9];              // 48 bytes in all
 };
 
 int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count, const uint8_t *payload, int32_t payloadSize);
 ```
+
+As built in U1 (amended 2026-12-16, D161, D165): `method` holds a `conjure_ui_change_method` (DIRECT, SCRIPT, INDIRECT,
+TOOL, RESET). Native writes `status` PENDING for a delivery and RELEASED for a subscription whose target instance is
+gone, which managed frees without calling its handler; managed replaces PENDING with what happened. The explicit
+`reserved[9]` makes the record 48 bytes with no implicit padding. Native never calls `clear_subscriptions`: the managed
+side unsubscribes every subscription on destroy, reload and shutdown.
 
 Native holds subscription records (managed slot, generation, instance, member, owner script slot, and a handler name
 outside Distribution); it never holds a delegate (03 D9). The event queue holds occurrences, not deliveries: one
@@ -3693,8 +3724,8 @@ exactly once and no old delegate.
 | `CONTRACT_MISMATCH` | `UiContractMismatchException`, naming the asset and the members whose id, kind or direction differ |
 | `READ_ONLY` | `UiReadOnlyException` (a backend write to an OUTPUT member) |
 | `BINDING_OWNED` | `UiBindingOwnedException`, naming the binding |
-| `UI_WRITE_TO_INPUT` (a frontend write to an INPUT member, 9.4) | `UiReadOnlyException`, naming the member and saying that INPUT members are read-only to the frontend |
-| `NOT_FOUND`, `NOT_EXPOSED`, `AMBIGUOUS`, `KIND_MISMATCH` | Never thrown by finders: they return an invalid struct with that `Status`. A move through an element whose node a compatible reload unexposed throws `ConjureNativeException` naming `NOT_EXPOSED` (6.8) |
+| `UI_WRITE_TO_INPUT` (a frontend write to an INPUT member, 9.4) | `UiReadOnlyException`, naming the member and saying that INPUT members are read-only to the frontend. Until UI scripts land, the frontend write maps to `READ_ONLY` (amended 2026-12-16, D160) |
+| `NOT_FOUND`, `NOT_EXPOSED`, `AMBIGUOUS`, `KIND_MISMATCH` | Never thrown by finders: they return an invalid struct with that `Status`. A typed get or set of a value of another kind than the member's throws `ConjureNativeException` naming `KIND_MISMATCH` (amended 2026-12-16, D165). A move through an element whose node a compatible reload unexposed throws `ConjureNativeException` naming `NOT_EXPOSED` (6.8) |
 | `WRONG_THREAD` | `InvalidOperationException` (03 D10) |
 | `WRONG_STEP` (a frontend write outside a running `dispatch_ui_frontend`, or to an instance other than the dispatching one and its nested widgets; an add, remove, exposure or move outside the host's own dispatch, 9.4, 6.8) | `InvalidOperationException` |
 | `NOT_IN_OVERRIDE` (a `Base` call outside the calling level's override of that function, 18.9) | `InvalidOperationException`, counted as the handler's fault (9.12) |
@@ -4170,7 +4201,7 @@ references only the .NET libraries. `Conjure.Managed` references it; it never re
 
 | Holds | Detail |
 |---|---|
-| Shared value types, used by both sides | `UiText`, `UiId`, `UiCallId`, `UiAssetId`, `UiEventInfo`, the UI enums; `Color` and `ConjureNativeException` move here from `Conjure.Managed` with their full names (`Conjure.Color`, `Conjure.Interop.ConjureNativeException`), and `Conjure.Managed` keeps `[TypeForwardedTo]` lines so an old `Game.dll` still binds |
+| Shared value types, used by both sides | `UiText`, `UiId`, `UiCallId`, `UiAssetId`, the UI enums (`UiChangeMethod` among them; `UiEventInfo` stays in `Conjure.Managed`, because it carries a `UiInstance`, and `BindingStatus` moves here with `ConjureNativeException`: amended 2026-12-16, D165); `Color` and `ConjureNativeException` move here from `Conjure.Managed` with their full names (`Conjure.Color`, `Conjure.Interop.ConjureNativeException`), and `Conjure.Managed` keeps `[TypeForwardedTo]` lines so an old `Game.dll` still binds |
 | Exceptions a UI script can meet | `UiElementNotAliveException`, `UiReadOnlyException` (also raised for `UI_WRITE_TO_INPUT`) and `UiBindingOwnedException` move here with forwarders, so a UI script can catch them by type; an internal helper maps the UI statuses to them, and `Conjure.Managed`'s `NativeCheck` calls it for those statuses (8.7). `WRONG_STEP` stays the BCL's `InvalidOperationException` |
 | The UI-script surface | `UiScript` (the base class), element views (`UiElementView`, `UiPanelView`, `UiLabelView`, `UiImageView`, `UiButtonView`, `UiToggleView`, `UiSliderView`; from revision 8 `UiTextInputView`, `UiScrollerView`, `UiSplitView` and `UiShapeView`, and in U7 `UiParticlesView`, `UiSkeletonView` and `UiModelView`), the actions of 9.2 as protected methods, `AddWidget`, `AddElement`, `RemoveWidget`, `RemoveElement` and `GetDynamicWidgets` (6.8), `UiNewWidget<TView>`, `UiNewElement<TView>`, `UiMember<TView, T>` and the interface `IUiWidgetView<TView>` that generated widget views implement (9.19), `UiTransformView` through every element view's `Transform`, and `Element` on `UiNewWidget<TView>` and on generated widget views (6.8), `protected void CallBase(uint function, int fromLevel, ReadOnlySpan<byte> args)` for generated `Base` views (18.9), read-only settings, the UI clock, input mode, string-table formatting, a `Log` property (Info, Warn, Error) so UI files write `Log.Info(...)` as Game files do; `UiPlacement` (UI scripts only) and `UiDynamicWidget` (both sides) join the shared value types |
 | Native access | A generated `UiNativeApi` struct mirroring the contiguous `ui` group of `conjure_native_api` plus `log_write` and `diagnostics_last_error`, with its own layout hash. `Conjure.Managed` hands it the group's address during `Initialize`; `Conjure.Ui` holds no `[UnmanagedCallersOnly]` entry (03 D9 keeps them in `Conjure.Managed`) |
@@ -6246,7 +6277,8 @@ Glyph set names in v1: `BASIC_LATIN` (U+0020-007E), `LATIN_1` (U+0020-007E and U
 (U+0100-017F), `GREEK` (U+0370-03FF), `CYRILLIC` (U+0400-04FF), `GENERAL_PUNCTUATION` (U+2000-206F), `CURRENCY`
 (U+20A0-20CF), `CJK_SYMBOLS` (U+3000-303F), `HIRAGANA` (U+3040-309F), `KATAKANA` (U+30A0-30FF), `CJK_UNIFIED`
 (U+4E00-9FFF) and `HANGUL` (U+AC00-D7AF). Code points a face lacks are skipped and counted in `font.get`. A name is
-added when a use is named.
+added when a use is named. The import does not warn about a set's characters that a face lacks; U2's `font.get` computes
+the count from the sets and the cooked character list (amended 2026-12-16, D157).
 
 A face is a `.ttf` or, with FreeType, an `.otf` with CFF outlines (12.1.6). A variable font (one with an `fvar` table)
 renders its default instance only, with a warning; named instances wait for a use. A font from the editor's font
@@ -6281,8 +6313,10 @@ size.
 reads the table directory, glyph count, vertical metrics, advances and character map, every read bounds-checked), is
 the only source of metrics. It gains kerning: the legacy `kern` table (format 0) and GPOS pair adjustment (formats 1
 and 2, including extension lookups), reusing the kit's GSUB lookup-list, coverage and class-definition code
-(`main:engine/src/editor/kit/text/glyph_substitution.h:17`). About 0.4k-0.6k lines with tests (estimate). Neither
-library can supply kerning correctly:
+(`main:engine/src/editor/kit/text/glyph_substitution.h:17`). About 0.4k-0.6k lines with tests (estimate). As built
+(amended 2026-12-16, D158), the kerning reader keeps its own copy of those helpers, because the kit's reader is
+editor code; it reads GPOS for the `latn` script, then `DFLT`, and the import cooks pairs only between characters
+below U+3000. Neither library can supply kerning correctly:
 
 - stb_truetype's GPOS reader reads lookup type 2 only, value format 4 only (XAdvance) and no extension lookups
   (`stb_truetype.h:2496-2608` in the pinned v1.26), so a font whose kerning sits behind extension lookups gets none.
@@ -6326,7 +6360,8 @@ at https://download.savannah.gnu.org/releases/freetype/: `freetype-2.15.0.tar.xz
 `freetype-2.15.0.tar.gz` 4.1 MiB, `ft2150.zip` 4.6 MiB (SourceForge lists the same files as 2.7 MB, 4.3 MB and 4.9 MB in
 decimal units, https://sourceforge.net/projects/freetype/files/freetype2/2.15.0/). The GitHub mirror
 `github.com/freetype/freetype` carries the tag `VER-2-15-0`. The exact byte count and the SHA-256 are recorded when
-the archive is pinned, which is the download the owner approved in Q3a (a).
+the archive is pinned, which is the download the owner approved in Q3a (a). As pinned (amended 2026-12-16):
+2,716,928 bytes, SHA-256 `93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5`.
 
 **Licence.** FreeType is offered under the FreeType License (FTL) or GPLv2, and the user picks one. Conjure takes the
 FTL and never GPLv2 (D67). The FTL is not copyleft, so neither Conjure's Apache-2.0 nor a game's licence changes. A
@@ -6338,6 +6373,10 @@ licences: the BDF and PCF drivers (an X Window System style licence), the gzip m
 derived from HarfBuzz (Old MIT: `src/autofit/ft-hb-ft.c`, `ft-hb-decls.h`, `ft-hb-types.h` and `hb-script-list.h`).
 The build compiles no BDF, PCF or gzip module. Whether the module list compiles any of the four autofit files is
 checked when the archive is pinned (U1), and the notice carries the Old MIT text for each one that it does.
+As pinned (amended 2026-12-16, D159): the body of `ft-hb-ft.c` is inside `FT_CONFIG_OPTION_USE_HARFBUZZ` and compiles to
+nothing, and the three headers are included only with HarfBuzz on; the notice carries the Old MIT text anyway
+(`third_party/licenses/freetype_harfbuzz.txt`). `src/base/fthash.c`, which `ftbase.c` includes, is under an MIT text of
+its own, which the notice carries too (`third_party/licenses/freetype_fthash.txt`).
 
 **The owner's licence question** (round 2, Q3a: "if included, does the engine need to use this licence as a
 minimum?"). **No.** Including FreeType changes neither Conjure's licence nor a game's. Conjure stays Apache-2.0 (06 D15,
@@ -6387,6 +6426,11 @@ autofit, smooth and sdf. `ftoption.h` keeps HarfBuzz off, both linked and loaded
 loads a HarfBuzz library it finds on the machine. The build looks for no zlib, bzip2, libpng or Brotli, so nothing else
 is downloaded. Only the runtime component `conjure_freetype` links the FreeType target (12.1.15); `conjure_text` links
 none and includes no FreeType header. The compiled code is roughly 0.4-0.7 MB (estimate, measured in U1).
+As built (amended 2026-12-16, D159): the base module compiles `ftbase`, `ftbitmap`, `ftdebug`, `ftinit`, `ftmm` and
+`ftsystem`. FreeType's own CMake file never runs, so its options are a header of Conjure's
+(`engine/src/text/freetype/config/conjure_ftoption.h`), which also leaves out HVF, Mac fonts, guessed embedded resource
+forks and environment properties, and turns FreeType's file streams off. `conjure_freetype` is 511,488 bytes (0.49 MB)
+in a Development MSVC x64 build.
 
 #### 12.1.7 UI scale, DPI and memory
 
@@ -6411,12 +6455,15 @@ drawn from its glyphs at the layout size, transformed as quads, slightly soft on
 - **DYNAMIC.** A glyph is keyed by (font document and version, face, effective size in quarter pixels, glyph id,
   subpixel phase 0-3, outline width in quarter pixels, 0 for a fill). Glyphs live in one pool shared by every DYNAMIC
   family in the runtime: pages of 512 x 512 R8 (256 KB each), 16 pages by default (4 MB on the CPU plus 4 MB on the
-  GPU), set in `project.json` as `ui.text.dynamicPoolPages`. When a glyph needs room and no page has it, the least
-  recently used page that holds no glyph drawn this frame is cleared and reused. Page-level eviction leaves no
-  fragmentation and depends only on the frame sequence. If every page holds a glyph drawn this frame, the pool grows
-  past its budget, up to four times, with one WARN (`TEXT_POOL_OVER_BUDGET`), and gives the extra pages back once they
-  have been unused for 60 frames. Beyond four times a glyph draws as tofu, counted and reported once; that needs tens of
-  thousands of distinct glyphs on screen at once.
+  GPU), set in `project.json` as `ui.text.dynamic_pool_pages` (at most 16,383; amended 2026-12-16, D159). When a glyph
+  needs room and no page has it, the least recently used page that holds no glyph drawn this frame is cleared and
+  reused. Page-level eviction leaves no fragmentation and depends only on the frame sequence. If every page holds a
+  glyph drawn this frame, the pool grows past its budget, up to four times, with one WARN (`TEXT_POOL_OVER_BUDGET`), and
+  gives the extra pages back once they have been unused for 60 frames. Beyond four times a glyph draws as tofu, counted
+  and reported once; that needs tens of thousands of distinct glyphs on screen at once. In U1 the pool does not grow
+  (amended 2026-12-16, D159): a glyph that finds no room draws the tofu box, is counted, and logs one WARN per run
+  naming `ui.text.dynamic_pool_pages`; growth past the budget comes with U2. A glyph whose image is larger than a page
+  (510 px with its border) draws as tofu with a WARN.
 - **Scale and DPI changes** (a window moved to another monitor under `PHYSICAL`, the player's `UiScale`, a resize
   under `MATCH_MIN`): DYNAMIC rasterises the new sizes on demand and the old ones age out; RASTER picks another
   bucket; SDF does nothing. A drag-resize changes the size every frame; the per-frame budget (12.1.8) bounds the cost.
@@ -6435,8 +6482,9 @@ re-upload read them).
 #### 12.1.8 Rasterising off the main thread
 
 - **Within the frame.** Paint (step 4.8) emits glyph quads. A glyph whose key misses the pool goes on the frame's
-  request list (fixed capacity, deduplicated, in first-request order). A glyph wholly outside its clip is skipped
-  before the lookup, so a long scrolled text requests only what shows.
+  request list (fixed capacity, deduplicated, in first-request order). A request past the capacity is not queued: its
+  glyph is not drawn that frame and is requested again the next (amended 2026-12-16, D159). A glyph wholly outside its
+  clip is skipped before the lookup, so a long scrolled text requests only what shows.
 - **On jobs.** After paint's walk, `core::jobs` `parallel_for` rasterises the requests, each chunk sorted by (face,
   size) so FreeType switches size rarely. The job system runs everything inline with zero workers
   (`main:engine/include/conjure/core/jobs/job_system.h:75-81`). Each worker owns one `FT_Library` and one `FT_Face` per
@@ -6452,14 +6500,18 @@ re-upload read them).
   only after paint); there the main thread destroys every retired face in every worker's library, then drops the
   pool's references to those payload versions. Glyphs of the old version stay in the pool keyed by their version and
   age out like any other. A payload referenced by a prewarm job in flight is therefore never retired before that
-  job has joined.
+  job has joined. As built in U1 (amended 2026-12-16, D159), a payload's faces are released at the start of a
+  frame once the pool is its only holder, which covers a reload and an unload with no retire list fed by the asset
+  manager. A glyph the rasteriser refuses is kept as tofu, with one WARN per font payload, until another rasteriser
+  is installed.
 - **Packing.** The main thread packs results in request order, copies them into pool pages, marks those pages dirty
   and patches the emitted quads' coordinates. Frames are complete: no glyph appears a frame late.
-- **Budget.** One budget, `ui.text.rasterisePerFrame` (default 256), counts every rasterisation started in a frame,
-  in-frame requests and prewarm together: in-frame requests take it first, and prewarm starts only what remains. A
-  request past the budget draws from the nearest cached size of the same glyph, scaled, and is requested again next
-  frame; with no cached size it is rasterised anyway, so the budget never leaves a glyph missing. The budget counts
-  requests, not time, so the result is the same at any worker count.
+- **Budget.** One budget, `ui.text.rasterise_per_frame` (default 256; amended 2026-12-16, D159), counts every
+  rasterisation started in a frame, in-frame requests and prewarm together: in-frame requests take it first, and prewarm
+  starts only what remains. A request past the budget draws from the nearest cached size of the same glyph (the larger
+  of two equally near), scaled, and is requested again next frame; with no cached size it is rasterised anyway, so the
+  budget never leaves a glyph missing. The budget counts requests, not time, so the result is the same at any worker
+  count.
 - **Prewarm.** When an instance is created, and when a context's scale changes, `ui_subsystem` queues the glyphs of
   the instance's static texts at their sizes, plus, with `dynamic.prewarm: CLOSURE`, the family's closure characters at
   the sizes the documents use. After the frame's in-frame requests have joined, prewarm jobs start at low priority
@@ -6537,6 +6589,8 @@ licences commonly price embedding in an application separately from desktop use,
   too, so the notice travels with the cooked content whichever tree built the runtime. Today the export says a game's
   assets are "the game's to list" (`main:engine/include/conjure/engine/export.h:56-58`); for fonts, the engine now
   lists them. OFL 1.1 requires the copyright notice and the licence with each copy, which TEXT satisfies.
+  U1 writes one entry per font document, so two documents that share a licence text list it twice; merging equal
+  entries is U2's (amended 2026-12-16, D157).
 - **Refusal.** The cook fails, listing every failure and writing nothing (05 D11, all-or-nothing,
   `docs/design/05_assets.md:34`), when a font in the export closure is `UNDECLARED`; has a type that ships nothing
   (`COMMERCIAL_DESKTOP`); has a type that ships atlases only with a mode that ships the font program (DYNAMIC); or has
@@ -6798,7 +6852,9 @@ runtime components that a cooked member needs: the font type's inspector returns
 
 - Step 5 copies the library of each required component from the distribution directory. A required component missing
   there is EXPORT_FAILED, naming `copy_runtime`, the component and the file, because the game could not start without
-  it. The files copied before it are kept, as step 5 keeps them today.
+  it. The files copied before it are kept, as step 5 keeps them today. An export that copies no runtime warns for
+  each runtime component its content needs and lists none; a runtime added to that folder later draws DYNAMIC text
+  as missing glyphs (amended 2026-12-16, D166).
 - Step 6 writes `runtime_components` into the exported `project.json`: an array of objects `{component, file,
   identity}`, the export's list of every runtime-loaded component the game may load (`CONVENTIONS.md` section 9).
   `file` is relative to the export's root, and `identity` is the file's `core::runtime_loading::file_identity`
@@ -6858,7 +6914,10 @@ runtime components that a cooked member needs: the font type's inspector returns
   (`engine::detail::executable_directory()`, `main:engine/src/engine/executable_path.h:15`). A missing or refused
   component stops startup with `engine_error::RUNTIME_COMPONENT_FAILED`, naming the file and the reason.
   Distribution shows the error in its message box, as `main.cpp` does for its own errors. A component file that is
-  present but not listed is not loaded. (amended 2026-12-11)
+  present but not listed is not loaded. (amended 2026-12-11) As built (amended 2026-12-16, D166): a cooked run
+  loads each listed component from its listed file below the exported folder, where the runtime-loading gate admits
+  it; in a shipped game that folder is the runtime's own. The process holds a component, so a second application
+  reuses the loaded library.
 - A run from sources (the editor, a Development runtime on an uncooked project, the test executables, all in
   `<build>/bin`, `main:CMakeLists.txt:99-100`) loads every component in the table. A missing one is an ERROR naming the
   file, and the run continues. Work that needs the component fails with its own status. The test executables can
@@ -6914,7 +6973,8 @@ of `conjure_shared`'s link closure and engine code out of the component's, and `
 holds both rules to their names (amended 2026-12-11); the `notices.*` probes check that a `COMPONENT` notice is
 absent from `THIRD_PARTY_NOTICES.txt` and present in its fragment, that `COMPONENT` with `SCOPE EDITOR` or `BUILD`
 fails the configure, that the fragment is rewritten when its registration changes, and that `THIRD_PARTY_NOTICES.md`
-still lists FreeType.
+still lists FreeType. The list of loaded components is the engine log's "runtime component ... loaded from" lines;
+there is no public list in U1 (amended 2026-12-16, D166).
 
 **Cost** (estimates, lines including tests):
 
@@ -7444,7 +7504,8 @@ settings panel shows these keys with the rows it already has: a checkbox for the
 read-only rows for the list (`main:engine/src/editor/ui/panels/project_settings_panel.cpp:304-308,424-430,446-452,501`).
 Each change is one `project.set_settings` merge patch
 (`main:engine/src/editor/core/commands/commands_project.cpp:341-344`). No control is added. Named use: the owner's
-"Users should be able to set a project-specific setting".
+"Users should be able to set a project-specific setting". In U1 the Assets panel lists the `assets` mount only, and
+the Project settings panel shows the nested `ui.text` object as one read-only row (amended 2026-12-16, D167).
 
 **Which font text uses.** The family of a node that draws text is resolved in this order, the same in the editor
 and in every run:
@@ -7565,7 +7626,10 @@ box. A pinned fallback is a payload that the loader's `create_fallback()` builds
 so it names no asset and needs no pack. It serves `get_or_fallback` (05 D14) while a family loads, for a family
 that is missing or failed (one ERROR naming the asset), for a family outside the export set in the editor (above),
 and for text with no font (`UI_NO_FONT`). No configuration silently draws nothing. A `ui.default_font` that names
-no font document is a `project.json` error at load, and the export fails naming the key.
+no font document is a `project.json` error at load, and the export fails naming the key. As built in U1 (amended
+2026-12-16, D166): the project parser checks the path form only (`PROJECT_INVALID` naming the key), the export checks
+that the path names a font document, and at startup a family that does not load is one ERROR and its text draws the tofu
+family.
 
 **What a game ships.**
 
@@ -7594,7 +7658,9 @@ no font document is a `project.json` error at load, and the export fails naming 
     `ui.engine_font_fallback` is true", "... because UI scripts add text elements (first: `CombatLog.OnHit`)", "... because UI scripts write element text
     (first: `ScoreBoard.OnRankChanged`)",
     "... because type role `title` of `assets://ui/main.uistyle.json` names it". Named use: the game maker sees why
-    the pack holds a font and what to change to drop it.
+    the pack holds a font and what to change to drop it. U1's notes cover the cooked default family and each
+    shipped runtime component; the note for an engine font a node names directly, and the notes for settings and
+    script uses, come with U2 (amended 2026-12-16, D166).
   - **Problems** lists `UI_NO_FONT` per node; the console carries the run-time ERRORs above.
 - **Named uses:** a new project and the demos' placeholders show text with no import step, through the default that
   `ui.create` writes; the goldens and the export test use the engine font through that default (21.4); a pixel-font
@@ -7617,8 +7683,9 @@ no font document is a `project.json` error at load, and the export fails naming 
     the export set draws the tofu family in the Game view with one ERROR naming the font and the fix, and draws once
     `assets.always_include` names it, which the export then cooks; a preview of a document that no registry reaches
     draws its own fonts; a style edit during Play that names a new font moves the set, and the font draws;
-    `assets.always_include` reaches the export; an `includeAll` export (no startup scene) cooks no engine font that
-    nothing uses; two cooks of the same input are byte-identical (05 D11).
+    `assets.always_include` reaches the export; two cooks of the same input are byte-identical (05 D11). The
+    `includeAll` case (an export with no startup scene cooks no engine font that nothing uses) moved to U1, with its
+    rule (amended 2026-12-16, D166).
   - U3: a label whose style's type role names a family does not cook the default; a nested WIDGET with no style
     takes its hosts' styles (two hosts, one style without the role, cook the default); a profile override that
     clears a node's family cooks the default; a visual state that names the engine font cooks it; the note names a
@@ -7868,7 +7935,8 @@ namespace conjure::ui {
         math::vec2 position = math::vec2(0.0f);   // pixels of the context's target
         math::vec2 uv = math::vec2(0.0f);
         u32 colour = 0;          // straight-alpha RGBA8, display-referred (linear COLOUR values encoded once at paint)
-        u32 params = 0;          // low 16 bits, SDF_TEXT: index into draw_data::effects; high 16 bits: occlusion slot + 1 (13.6.9, U6)
+        u32 params = 0;          // low 16 bits, SDF_TEXT: index into draw_data::effects, which the command's effect
+                                 // also holds (U1, D160); high 16 bits: occlusion slot + 1 (13.6.9, U6)
     };
 
     struct glyph_page_ref {                       // SDF_TEXT and COVERAGE_TEXT only
@@ -7973,10 +8041,11 @@ paper-white mapping when output is HDR, and is drawn by `ui_pass` after the scen
 box) draws its `fill` as one SOLID quad, then its `image`, then its `border`, then its children. The border is four
 SOLID quads inside the element's rectangle: `width` in reference units (0-64; 0 draws nothing), scaled with the
 context and snapped to whole pixels, at least 1 pixel when it is above 0, with corners covered once. It never
-changes layout or the hit rectangle. A panel's box stays square: a rounded box is a `shape` `RECT` with `radii`, or a
-panel under a `ROUNDED_RECT` mask (13.9, 13.10). This is all the
-owner asked of gradient fills and colour rectangles ("Just the fill/border colour properties"); no gradient is drawn,
-and a colour rectangle is a panel with `fill` and `border`.
+changes layout or the hit rectangle. Other edges have no such floor yet: at 1280 x 720 a one-unit hairline is 0.667 px
+and snaps to nothing, and whether every drawn edge keeps at least one pixel is decided later (amended 2026-12-16, D163).
+A panel's box stays square: a rounded box is a `shape` `RECT` with `radii`, or a panel under a `ROUNDED_RECT` mask
+(13.9, 13.10). This is all the owner asked of gradient fills and colour rectangles ("Just the fill/border colour
+properties"); no gradient is drawn, and a colour rectangle is a panel with `fill` and `border`.
 
 **Opacity multiplies** (revision 8, stated). A node's drawn alpha is its own `opacity` times every ancestor's,
 applied per vertex at extraction. Overlapping children of a faded parent are each blended, not first combined as a
@@ -8023,6 +8092,11 @@ same rule (13.6.5). This keeps `render_scene` the only bridge to the renderer (0
 free of renderer types. From U6, a PANEL context's draw data goes into `render_scene::uiPanels` instead, only in a frame
 that redraws it, with a quad per in-world panel among the meshes; `engine.ui_extract` is then ordered after
 `engine.render_extract` (13.6.6).
+
+As built in U1 (amended 2026-12-16, D162): no U1 paint emits a `FONT_PAGE` reference, so only `DYNAMIC_POOL` pages get
+textures; baked font pages get theirs with the wave that bakes them (#284). Dirty pool pages upload in
+`engine.ui_extract` whether or not a list is extracted. The GAME context's list is marked `ui_draw_list::gamePicture`
+(13.4).
 
 ### 13.3 `ui_pass` and display-space blending
 
@@ -8121,19 +8195,17 @@ Each `ui_draw_list` carries its viewport and target. The game context draws into
 runtime, and in a headless runtime its off-screen target, `RGBA8_UNORM` like the swapchain it stands in for (13.3,
 LD17; amended 2026-12-15); the Game panel's target in the editor, and in a headless or offscreen editor with no Game
 panel the view the screenshot service submits for the `game` camera at the GAME surface's size (6.5, 20.2; with no
-camera there is no such view, an open U1 item, 13.18). A PREVIEW
-context draws into its own target, which the designer shows with `kit::picture`
-(`docs/design/04b_editor_widget_kit.md:2022`). A preview target has no camera, and `ui_pass` runs only inside a camera
-view's graph after its blit (`main:engine/src/renderer/renderer.cpp:1736-1744`, tonemap then the blit branch), so the
-renderer gains a UI-only view kind: clear, then `ui_pass`, with no 3D, tonemap or blit. **It is built in U1, for the
-GAME target** (D156, the owner's ruling of 2026-12-15 on ES1; about 0.3k-0.5k lines with tests, estimate): when no
-camera view of the frame renders into the game picture (a title or menu scene with no camera), the renderer clears the
-picture and draws with this view every list naming it, in context order (from U2, one GAME context per player in
-split-screen), so screen UI never depends on a camera (13.18). A camera view
-into the picture keeps the path above, and no UI-only view is added beside it. U4b points the same view kind at
-PREVIEW targets. Per-player contexts in split-screen are
-lists with sub-rectangle viewports in one target. A PANEL context draws into its panel texture before every view and
-outside the view graphs, so in-world panels take no view slot (13.6.5, 13.6.6).
+camera the service draws into a target of its own, D164, 13.18). A PREVIEW context draws into its own target, which the
+designer shows with `kit::picture` (`docs/design/04b_editor_widget_kit.md:2022`). A preview target has no camera, and
+`ui_pass` runs only inside a camera view's graph after its blit (`main:engine/src/renderer/renderer.cpp:1736-1744`,
+tonemap then the blit branch), so the renderer gains a UI-only view kind: clear, then `ui_pass`, with no 3D, tonemap or
+blit. **It is built in U1, for the GAME target** (D156, the owner's ruling of 2026-12-15 on ES1; about 0.3k-0.5k lines
+with tests, estimate): when no camera view of the frame renders into the game picture (a title or menu scene with no
+camera), the renderer clears the picture and draws with this view every list naming it, in context order (from U2, one
+GAME context per player in split-screen), so screen UI never depends on a camera (13.18). A camera view into the picture
+keeps the path above, and no UI-only view is added beside it. U4b points the same view kind at PREVIEW targets.
+Per-player contexts in split-screen are lists with sub-rectangle viewports in one target. A PANEL context draws into its
+panel texture before every view and outside the view graphs, so in-world panels take no view slot (13.6.5, 13.6.6).
 
 **The drag layer** (revision 8). Each context has one drag layer, painted after OVER_MODALS. It holds only the preview
 of a live drag and drop (14.14). Its commands escape every ancestor's clip through the popup layer's clip escape (11.8,
@@ -8156,7 +8228,9 @@ coverage of an R8 distance field), with the helpers `sdf_target_pixels_per_bake_
 A `raster_texture` carries a `raster_texture_format` (RGBA8 or R8) and its bytes as `pixels`. A command whose indices
 leave the list or name a vertex it does not hold, and an SDF command whose edge gain is not finite, is negative or is
 2^20 or more, is not drawn and counts in `raster_stats::rejectedCommands`; a texture that is missing or not in the
-material's format samples as opaque magenta and counts in `unknownTextures`. (amended 2026-12-11) The GPU path
+material's format counts in `unknownTextures` and is handled as `ui_pass` handles a texture that does not resolve:
+a TEXTURE command draws its vertex colour (white texels), and a COVERAGE or SDF command is not drawn (amended
+2026-12-11; amended 2026-12-16, D163, which replaced opaque magenta so the two rasterisers agree). The GPU path
 refuses the same commands one by one: `ui_pass` skips a command whose index range leaves the list or names a vertex it
 does not hold, whose material it does not know, or whose SDF edge gain is out of that range, counts it in
 `render_stats::uiCommandsRefused` and draws the rest of the list (amended 2026-12-15). UI goldens
@@ -8355,7 +8429,8 @@ namespace conjure::ui {
         u32 pixelHeight = 576;                                 // 16 to 2048
         f32 width = 1.0f;                                      // metres at entity scale 1; height = width * pixelHeight / pixelWidth
         world_panel_lighting lighting = world_panel_lighting::EMISSIVE;
-        f32 brightness = 300.0f;                               // cd/m2 (nits): the luminance of white, EMISSIVE only
+        f32 brightness = 300.0f;                               // cd/m2 (nits): the luminance of white, EMISSIVE only;
+                                                               // provisional, chosen when U6 is planned
         f32 interactDistance = 2.5f;                           // metres from the camera (14.10)
 
         [[nodiscard]] bool operator==(const world_panel_component &other) const noexcept = default;
@@ -8369,7 +8444,7 @@ namespace conjure::ui {
 | `pixelWidth`, `pixelHeight` | The panel context's surface and reference size, in pixels; the panel texture's size. Two `u32` fields, because `math::uvec2` is no reflectable field kind (the closed `field_kind` set has only the float `VEC2`, `main:engine/include/conjure/core/reflect/field_info.h:24-63`); the 16-2048 range is field metadata | The size the designer lays the document out at (19.9) |
 | `width` | The quad's width in metres; the height follows from the aspect, so pixels stay square and two fields never disagree | Fitting a terminal to its wall model |
 | `lighting` | `EMISSIVE`: unlit, the picture's white at `brightness`; `LIT`: the picture as base colour, lit by the scene, with no emission | A terminal screen (EMISSIVE); a printed notice board (LIT) |
-| `brightness` | Luminance of white in cd/m2 (nits), 0 or more, default 300 (estimate; desktop screens give about 250-400); read by EMISSIVE only, as its tooltip says. Lights are in lux and candela (`main:docs/design/02_renderer.md:144,318-320`), so HDR values are luminance, and the tonemap multiplies by 1/(1.2 x 2^EV100) (`main:engine/shaders/tonemap.hlsl:37-43`; `main:engine/src/renderer/exposure_math.cpp:16-18`): revision 5's unitless default of 1.0 drew white at about 2.0e-4 under the default manual EV100 of 12 and about 0.10 at EV100 3 before ACES (estimates), black and dark grey. At 300 white reads white in an interior (EV100 5-8) and dim in daylight (EV100 12), as a real screen does. Automatic exposure still adapts to a panel that fills the view, and ACES and bloom still change the picture: that is scene rendering, outside parity (13.8) | A dim screen in a dark corridor (a lower value); a bright billboard outdoors (a higher one) |
+| `brightness` | Luminance of white in cd/m2 (nits), 0 or more, default 300, **provisional** (amended 2026-12-16): read by EMISSIVE only, as its tooltip says. Lights are in lux and candela (`main:docs/design/02_renderer.md:144,318-320`), so HDR values are luminance, and the tonemap multiplies by 1/(1.2 x 2^EV100) (`main:engine/shaders/tonemap.hlsl:37-43`; `main:engine/src/renderer/exposure_math.cpp:16-18`). Revision 5 reasoned 300 against the then default manual EV100 of 12, where white reads white in an interior and dim in daylight. Since 2026-12-15 every scene the engine makes is lit at an EV 0 scale and the default manual EV100 is 0 (`docs/design/02_renderer.md` 3.8), and at that scale a 300-nit white blows out. The default is therefore a decision taken for the owner when U6 is planned (in-world panels are U6), against goldens at both content scales (EV 0, and a sun-scaled scene at about EV 12); it changes what he sees, so it goes to him then. Automatic exposure still adapts to a panel that fills the view, and ACES and bloom still change the picture: that is scene rendering, outside parity (13.8) | A dim screen in a dark corridor (a lower value); a bright billboard outdoors (a higher one) |
 | `interactDistance` | Metres, 0 or more; 0 takes no world input | A keypad used at arm's length; a wall map clicked across a room |
 
 The picture's density (pixels per metre) is `pixelWidth / width`; it is shown in the Width row's tooltip, not as a
@@ -9188,7 +9263,8 @@ layout, hit testing or input changes. What changes is the drawing:
   each a sub-rectangle of the same picture (6.5, 13.4), and none of them is dropped. The game picture is the target
   the GAME context draws into (13.4): the runtime swapchain, the headless runtime's off-screen target and the Game
   panel's target. Each is `RGBA8_UNORM` since U0 (13.3), so the UI blends in display space exactly as after a
-  camera's blit, and the parity guarantee holds (13.8). The screenshot service is open item 5.
+  camera's blit, and the parity guarantee holds (13.8). The screenshot service with no camera was open item 5, settled
+  by D164.
 - Decisions taken for the owner:
   - The clear colour is opaque black.
   - Only a view into the game picture counts. A scene camera cannot render anywhere else today
@@ -9210,6 +9286,11 @@ layout, hit testing or input changes. What changes is the drawing:
     camera's view. The panel shows a notice instead of its picture when no camera shows the game; from U1 it shows the
     picture whenever the GAME context has a list to draw, and keeps the notice only when it has none. Its status
     (`game_view_status`) stays `NO_CAMERA`, so tests can tell the two cases apart.
+  - As built (amended 2026-12-16, D163): the UI-only view is counted in `render_stats::uiOnlyViews`, which
+    `profiler.frame_stats` reports, and not in `viewsRendered` or `views`; a game-picture list whose target is not
+    display-referred still gets the view, cleared, and is refused with the `UI_TARGET_NOT_DISPLAY_REFERRED` WARN; an
+    empty game-picture list that finds no view slot is skipped silently; the read-back works after a frame with only a
+    UI-only view.
 
 Tests (U1): a runtime scene with no camera draws the HUD on a cleared picture, on the null backend (the UI-only view
 and `ui_pass` in the pass stream, no `uiListsRefused`) and in the headless runtime's read-back, which no longer refuses
@@ -9268,6 +9349,11 @@ then; none blocks U1's other rows. The waves named are decisions taken for the o
    surface's size (13.4; `ui.screenshot`, 20.2). With no camera there is no such view and so no picture to draw into.
    Whether the service then submits a target of its own for the UI-only view, or answers that there is no picture, is
    settled when the U1 row is planned.
+   **Settled (amended 2026-12-16, D164).** With a Game panel showing the game, a `game` screenshot reads the panel's own
+   target, which the panel hands over every frame. With no Game panel the service makes its own `RGBA8_UNORM` target at
+   the window's size, names it as the picture for the capture, reads it back and releases it. The reply gives the size
+   of the picture taken. A `game` screenshot with a camera, in a headless or offscreen editor, shows the scene without
+   the game UI in U1 (#285).
 
 ---
 
@@ -10628,7 +10714,7 @@ stack's. A Floating Window is a component inside a presented document, not a pre
 | `PopModal()`, `PopModal(expected) -> bool` | The top modal goes EXITING; focus is restored when the exit starts. `PopModal(in T expected)` pops only when `expected` is the top modal; otherwise it does nothing, returns false and logs a Development WARN (`NOT_TOP`), so a stale or repeated handler cannot pop the layer below. Back (the CANCEL action or a `back` action) emits the modal's declared back event (`"back": {"emit": "ResumeRequested"}`), and the backend decides what closing means; a modal that owns no backend state may opt in to `"closeOnBack": true` instead (named use: a help or credits popup). Never closing natively by default keeps the rule that gameplay code decides about pause (`proposal_v0.2.md:344`): a native close of Pause would leave `TimeScale` at 0 with no menu. |
 | `ShowOverlay(i, order, interactive = false)` | OVERLAY documents, in the layer the document declares (`overlayLayer`). Never a Back target and never a focus scope unless it says so; never captures navigation. Showing a presented overlay updates its order. |
 | `Hide(i)` | Any layer goes EXITING, then LOADED. Hiding a modal that is not on top first closes every modal above it that it opened, directly or through others (below). |
-| `UI.Destroy(i)` | Invalidates the handle at once: every later call returns `INSTANCE_NOT_ALIVE`. Removal from the stack, the closing of the modals it opened, release of its input blocking and focus restore join the step-3 queue like every other manager operation; there is no exit transition (24.3). |
+| `UI.Destroy(i)` | Invalidates the handle at once: every later call returns `INSTANCE_NOT_ALIVE`. Removal from the stack, the closing of the modals it opened, release of its input blocking and focus restore join the step-3 queue like every other manager operation; there is no exit transition (24.3). In U1 the screen leaves the stack at once (amended 2026-12-16, D161). |
 | `SetProfile(p, resetState)` | A manager operation too (16.6): its composition becomes `ShowScreen`, `ShowOverlay` and `Hide` operations; with `resetState: true` the instances of the composition are then reset (16.6), whose read-your-writes half happens at the call. It never touches the modal stack. |
 
 The queue is a fixed-capacity ring of 4,096 operations per context (estimate), emptied at every step 3; an operation
@@ -11511,13 +11597,14 @@ row, built when a game names them (30).
 resolves names, type-checks bindings and expressions, checks binding cycles, modal exits and focusability, computes the
 contract hash and emits a binary `ui_program` blob (header, string pool, node table, property table, binding table,
 bytecode, contract table, default store image, dependency list). Diagnostics carry the file, a JSON pointer and a line.
-A type-version bump invalidates cooked blobs (05 D8). The importer cannot write C# (importers write no files); the
-generator does (8.1). Revision 2's import checks: a WIDGET named by a registration or a manager action
-(`UI_WIDGET_PRESENTED`); profile names the registry does not declare and overrides of members or non-profilable
-properties (16.6); a `script` whose class is not a valid C# identifier, and a `"body": "SCRIPT"` in a document with no
-`script` (9.9). Revision 3's: the inheritance rules (18.9); a data `spawn` of a document not listed in `spawns`
-(`UI_SPAWN_UNDECLARED`) and a data `remove` of an authored widget (`UI_REMOVE_AUTHORED`) (6.8); a profile segment
-that would hide an `object` member (`UI_PROFILE_RESERVED_NAME`, 16.6); a widget that spawns its own kind
+As built in U1 (amended 2026-12-16, D160), a document's program is cooked in the `CUIP` format and a registry in the
+`CUIR` format, both version 1. A type-version bump invalidates cooked blobs (05 D8). The importer cannot write C#
+(importers write no files); the generator does (8.1). Revision 2's import checks: a WIDGET named by a registration or a
+manager action (`UI_WIDGET_PRESENTED`); profile names the registry does not declare and overrides of members or
+non-profilable properties (16.6); a `script` whose class is not a valid C# identifier, and a `"body": "SCRIPT"` in a
+document with no `script` (9.9). Revision 3's: the inheritance rules (18.9); a data `spawn` of a document not listed in
+`spawns` (`UI_SPAWN_UNDECLARED`) and a data `remove` of an authored widget (`UI_REMOVE_AUTHORED`) (6.8); a profile
+segment that would hide an `object` member (`UI_PROFILE_RESERVED_NAME`, 16.6); a widget that spawns its own kind
 (`UI_SPAWN_CYCLE`, 6.8). Revision 4's: access levels and overrides (`UI_ACCESS_DENIED`, `UI_ACCESS_NOT_APPLICABLE`,
 `UI_CALL_BASE_NO_BASE`, `UI_MEMBER_RESERVED_NAME`; 7.7, 18.9); a `spawn` that is not of a WIDGET
 (`UI_SPAWN_NOT_A_WIDGET`) and the `spawn` `expose` form (`UI_EXPOSE_UNKNOWN_MEMBER`, `UI_EXPOSE_BUILTIN_PROPERTY`,
@@ -11525,10 +11612,10 @@ that would hide an `object` member (`UI_PROFILE_RESERVED_NAME`, 16.6); a widget 
 `libraryPath` (`UI_LIBRARY_PATH_INVALID`, `UI_LIBRARY_PATH_NOT_WIDGET`; 18.8, 18.10), and a base in the engine mount
 read through a mount-qualified side file (18.9). The review of revision 7's: an engine document naming an `assets://`
 path (`UI_ENGINE_REFERENCES_PROJECT`, 12.8), a member or exposed node named like its own contract
-(`UI_MEMBER_RESERVED_NAME`), a member and a named node of one name (`UI_DUPLICATE_NAME`; 7.7), an `emit` whose `args`
-do not match its event's payload, and a repeater `bind` map naming a member the template does not offer at PUBLIC
-or EXPOSED (10.8). Text that resolves
-to no family (`UI_NO_FONT`) is checked over the project, not by the importer, which cannot read `project.json` (12.8).
+(`UI_MEMBER_RESERVED_NAME`), a member and a named node of one name (`UI_DUPLICATE_NAME`; 7.7), an `emit` whose `args` do
+not match its event's payload, and a repeater `bind` map naming a member the template does not offer at PUBLIC or
+EXPOSED (10.8). Text that resolves to no family (`UI_NO_FONT`) is checked over the project, not by the importer, which
+cannot read `project.json` (12.8).
 
 The export cooks the startup scene as its root, always includes the registry named by `project.json` `ui.registry`,
 cooks the dependency closure of both (fonts, styles, string tables of every locale, glyph sets, images, audio, child
@@ -13661,6 +13748,14 @@ protocol case.
 | `ui.preview.open`, `.apply`, `.invoke`, `.input`, `.events`, `.screenshot` | Previews; `.apply {source: "live", registration}` copies a GAME instance during Play (19.6); the screenshot is a lossless `.jxl` by default (PNG on request, as `view.screenshot` offers, `origin/main:engine/src/editor/core/commands/commands_view.cpp:16`), rasterised by `soft_raster` headless or by the GPU with `--offscreen` | U4b |
 | `font.*`, `editor.font.*` | Project fonts and the per-user font library (12.8) | U2 |
 
+**U1** (amended 2026-12-16, D167). `ui.edit` accepts `add_node`, `remove_node`, `set`, `bind`, `unbind`, `add_member`,
+`set_member`, `remove_member` and `set_route`, and replies with `documentRevision`, `contractChanged` and `addedNodes`;
+an edit generates no code. `ui.generate` writes the facades and adds the `Conjure.Ui` reference to `Game.csproj`, as one
+undo entry, and refuses a contract name two documents share, naming both files, and `UiLibrary`
+(`UI_CONTRACT_NAME_TAKEN`). There is no `ui.registry.edit` in U1: `ui.create` makes an empty registry.
+`READ_ONLY_MOUNT`'s message says to make a copy under `assets://`; the `template` and `extends` forms it names above
+come with U2 and U4b.
+
 Revision 8: `ui.catalogue` lists `text_input`, the popup and hover forms, `open` and CONTEXT, the pointer forms and the
 painting forms and kinds, each with its wave; the `ui.edit` ops need no change, because popup fields, the pointer forms,
 paths, masks and emitters are document data, and `ui.library.list` lists the new kinds and revision 8's library
@@ -13987,6 +14082,14 @@ leg builds Distribution). The existing export smoke (`main:.github/workflows/ci.
 `conjure_runtime --headless` for 120 frames on the null device, so it proves that an exported UI project starts, not
 that it draws text.
 
+As built in U1 (amended 2026-12-16, D168): the test boots the exported folder on an in-process `application` with the
+renderer on the null device, not on `headless_engine`, and rasterises the frontend's `ui::draw_data` with `soft_raster`,
+not the extracted `ui_draw_list`, because a headless runtime on the null device extracts no GAME list; it checks instead
+that the renderer holds every glyph page the text uses. The test executable's folder has a `<bin>/engine`, so that the
+text comes from the pack rests on a cooked game's asset manager having the pack as its only source, and on the pack
+holding Inter's font program and no `.ttf`. The fixture's label is `ScoreLabel`, since a node may not share a contract
+property's name (`UI_DUPLICATE_NAME`).
+
 ### 21.5 Allocation gates
 
 `CONJURE_CHECK_NO_ALLOCATIONS` around publish, update, layout, paint and extract of steady frames, animating frames and
@@ -14002,7 +14105,9 @@ entry, the dynamic-widget entries and the exposure entries. At each wave's exit 
 HUD, a Barrage text HUD, Colony sliders and panels, a Rolling Course course-select list, Corridor Stealth prompts with
 device glyphs, and at U6 a Corridor Stealth-shaped world fixture with wall terminals and occluded alert meters (28).
 Since the demos are the module's worked examples (D47), each fixture also proves its demo's row of the coverage matrix
-in 28.
+in 28. U1's acceptance cases are in `tests/integration/test_ui_acceptance.cpp` (01, 03, 04, 08 and 19): 01 is U1's
+probe that the capability table admits no gameplay capability for U1's actions, and 04 and 19 compare draw data
+(viewport, vertices, indices, commands and effects), not extracted vertices (amended 2026-12-16, D168).
 
 Revision 8: The U3 fixture gains a scroll view whose position is bound to a member and a split. The U4a inventory
 fixture gains drag and drop between slots, a stash target with a `when`, a trash target exposed to Game code, and a
@@ -14032,7 +14137,7 @@ Evidence: `docs/design/08_testing.md:31,37`; `tests/support/engine/include/conju
 | `editor and runtime configurations paint identical draw data` | One project state on `headless_engine` with an editor configuration and a runtime configuration gives byte-identical `ui::draw_data` | Pull requests, U1 |
 | `editor cache and exported pack hold identical UI payloads` | Every UI asset's payload hash in the pack equals the editor cache's | Pull requests, with the export test, U1 |
 | `preview and game contexts paint identical draw data` | One document, state, profile, size and clock value (`freezeClock` on both) in a PREVIEW and a GAME context | Pull requests, U4b |
-| `three paths rasterise identical pixels` | A fixture with a full-surface opaque panel and translucent text and panels above it, drawn at 1280 x 720 through the runtime-configuration graph into an `RGBA8_UNORM` target standing for the swapchain, through the Game panel's `scene_view` target and through a preview target: byte-identical read-backs on WARP (one device, one shader, the same inputs, so any difference means the paths diverged) | Nightly WARP; two paths in U1, the third in U4b |
+| `three paths rasterise identical pixels` | A fixture with a full-surface opaque panel and translucent text and panels above it, drawn at 1280 x 720 through the runtime-configuration graph into an `RGBA8_UNORM` target standing for the swapchain, through the Game panel's `scene_view` target and through a preview target: byte-identical read-backs on WARP (one device, one shader, the same inputs, so any difference means the paths diverged) | WARP; two paths in U1, the third in U4b. As built in U1 (amended 2026-12-16, D168) the editor path is `view.screenshot` with camera `game`, an editor `scene_view` target like the Game panel's (a headless editor draws no panels), and the case runs on every Windows pull-request leg where WARP exists, not nightly |
 | `designer and Play screenshots match` | `ui.preview.screenshot` and `ui.screenshot` in Play of one document, state and size, editor with `--offscreen` on WARP: equal bytes | Nightly WARP, U4b |
 | `the editor draws only fonts the export cooks` | In Play and in a preview, a family outside the export font set draws the tofu family, and the draw data equal the exported game's for the same state | Pull requests, U2 |
 | `a panel context and the canvas paint identical draw data` | One document, state and settings in a PANEL context and a PREVIEW context at the panel's pixel size give byte-identical `ui::draw_data` (13.8, item 7) | Pull requests, U6 |
@@ -14330,6 +14435,13 @@ package with a known advisory, a package with no licence text, or unequal `GameS
 scene whose world panel component names a document that is not a SCREEN (`UI_PANEL_NOT_SCREEN`) or that failed import
 (13.6.3, 13.6.4). From revision 7, commands refuse `UI_TEMPLATE_SCRIPTED`, `UI_CONTRACT_NAME_TAKEN` (`ui.create`, a
 contract rename and `ui.generate`, 8.1) and `READ_ONLY_MOUNT` (20.1).
+
+**From U1** (amended 2026-12-16, D160, D165). U1's import adds `UI_SCHEMA`, `UI_JSON_INVALID`, `UI_NAME_INVALID`,
+`UI_ID_INVALID`, `UI_DUPLICATE_ID`, `UI_FORMAT_INVALID`, `UI_LAYOUT_INVALID`, `UI_ROUTE_INVALID`, `UI_UNKNOWN_NODE`,
+`UI_UNKNOWN_EVENT`, `UI_ASSET_NOT_FOUND`, `UI_ASSET_PATH_INVALID`, `UI_BIND_TARGET_INVALID`, `UI_DUPLICATE_BINDING`,
+`UI_KIND_MISMATCH` and `UI_MEMBER_RESERVED_NAME` for the generated names of 8.2; the registry adds
+`UI_REGISTRATION_NAME_INVALID` and reports a registration name used twice as `UI_DUPLICATE_NAME`; `ui.generate` adds
+`UI_ROOT_NAMESPACE_INVALID`.
 
 **From revision 8.** Import errors add `UI_POPUP_ANCHOR_INVALID`, `UI_POPUP_ROW_INVALID`, `UI_POPUP_ON_ROOT`,
 `UI_POPUP_PROFILED` and `UI_TEXT_INPUT_INVALID` (18.8), and the warnings `UI_POPUP_NO_FOCUS` and
@@ -14817,7 +14929,7 @@ request and revision 8's answers and open questions moved the figures and what e
 |---|---|---|---|---|
 | **U0 Prerequisites** | Section 27's U0 rows: time scale (pending, restored at Play and Stop, `simulatedThisFrame`), UI capture flags, display-referred targets (the screenshot service's included, and the `scene_view` colour-format argument), the draw path (no null-device scissor log, LD18), `soft_raster` core, the hand-built test font in `conjure_test_support`, the routing seam (level events never consumed) and Game-panel mapping, module skeletons, the font check and OpenType reader moved into `conjure_text`, the 11 kit `ui::` names and 17 `text::` names, the first half of font pages and image metrics | 6.3k-7.9k | CLR time-scale tests (a set inside UPDATE leaves the frame's `engine_time` unchanged; the getter reads its write; Stop restores the scale); `ui_pass` null-backend tests (after the blit; a scissor per command, shown by `ui_command_scissor`'s unit tests and one graphics-state change per drawn command in the null device's `graphicsStateChanges`; an `RGBA8_SRGB` target refused); with a runtime `engine_config`, the pass stream (`render_stats::passNames`) through the headless runtime's `RGBA8_UNORM` off-screen target is tonemap, blit, `ui_pass` (LD17); the parity suite's first row (21.8); a hand-built `ui_draw_list` matching the `soft_raster` picture of the same lists, drawn in the same case with no committed reference, nightly on WARP and lavapipe, its clipped command the GPU half of a scissor per command (LD18); every scene golden, now drawn through the headless runtime's `RGBA8_UNORM` target and the blit, within D11's tolerance of its reference from the old `RGBA8_SRGB` path (LD17); the `soft_raster` core built and tested in a tree without ImGui; seam tests (ImGui-captured events never reach the UI, releases and level events never consumed, consumed events never reach `input`); Game-panel mapping test; kit tests and goldens green after the move; ABI hash and generator `--check` updated (amended 2026-12-15) | None (every pause flow and Grid Sweeper's timer need the time scale) |
 | **U1 Thin end-to-end slice** (stages 1-3, minimally; `proposal_v0.2.md:494`) | `conjure_text`: the font document (`regular` face, render settings), cooked metrics with `kern` and GPOS kerning, the FreeType pin and wrapper in the runtime component `conjure_freetype` (its C interface with the engine's services, the component table and startup load, the identity check, the cook's component list, the export's copy, the notice fragment and its composition, `runtime_components` and the export notes; 12.1.15), the DYNAMIC pool for Latin (pool uploads, `COVERAGE_TEXT` in `ui.hlsl` and `soft_raster`), one-line measure; the default font (engine content folder and install in every tree, the read-only `engine` mount, `COOK_WHEN_REFERENCED`, `ui.default_font` with no implicit value (written by `ui.create`), the text-node table and the font-use analysis for documents without styles, `cook_settings::extendRoots`, `UI_NO_FONT` at export, the startup load of what the export wrote, the resolution order without the engine step, the tofu pinned fallback; 12.8). `conjure_ui`: one GAME context; slot_map instances; the store with staging (step-1 writes staged too), read-your-writes, publication with the dirty-instance list, equality, directions and origins; BOOL, INT, FLOAT, COLOUR, STRING, ASSET; panel, image, label and button (click); anchors-only layout; paint; hit list; minimal binding records (`fmt`, `ratio`, `select`) with the reverse index and dirty-binding bitset; an importer for a frozen subset of schema 1 (`kind: SCREEN` and the registry's `instances` key included). The minimum to present and to deliver: `UI.ShowScreen`, instant into the base screen slot (no transitions, no focus; about 0.3k lines), and the step-1 `route` with `emit` raising declared component events (about 0.5k lines). `ui_subsystem` with the three systems (step 4 as 4.1, 4.2, 4.7, 4.8); STARTUP creation ordered before scripting's first flush (17.3). `scripting.ui_dispatch`, the managed entry, `UiDispatcher`, `UiSubscription`; the `Conjure.Ui` split with its exceptions and SDK checks; the TSan leg's `text` and `ui` labels. About 20 `ui_*` entries. The generator for properties and events, `UiInstances.g.cs`, `GlobalUsings.g.cs`, the manifest; committed test facades; `ui.create`, `ui.get`, `ui.edit` (subset), `ui.generate`; `project.json`'s `ui` section and the registry (STARTUP) as a cook root. Capability-table baseline, link check, include rule. The UI-only view for the game picture (the owner's ruling of 2026-12-15 on ES1, D156): when no camera view of the frame renders into the game picture, the renderer clears it and draws every list naming it (13.4, 13.18), in the runtime, the headless runtime and the Game panel, which keeps its target while a game runs and shows that picture in place of its no-camera notice; about 0.3k-0.5k | 19.46k-25.96k (19.16k-25.46k before D156) | Acceptance 3 (typed), 4 and 19, using exactly these pieces: `ShowScreen` presents the HUD, a button click's `route` `emit`s `PauseRequested`, a subscription's handler writes `Score` (the `null_script_host` fake, and real C# in a `dotnet` case), and the extracted `ui_draw_list` matches a reference store holding the new value, vertex for vertex, in the same frame, on `headless_engine` (4.1); the equality matrix with its step-1 rows; read-your-writes; acceptance 8's publication half; `world_hash` unchanged by UI activity; `ui_push - an idle frame evaluates nothing` (10.10); steady-frame allocation gate; element goldens at three surfaces (label `ui_visual`); metrics byte-equal across modes (the SDF and RASTER cases from U2); rasterised glyph hashes on every leg; pool placements equal at 0, 2 and 8 workers; parity rows 2 and 3 and two paths of row 5 (21.8); the export test of 21.4 ("Score 120" in DYNAMIC Inter from an exported pack with no font set on the label and `ui.default_font` naming Inter, and no loose engine files, on the Development leg and nightly in the Distribution tree); an export with a prebuilt SDK lacking `Conjure.Ui.dll` fails at the SDK check; the export test also asserts that the folder ships `conjure_freetype` and the FTL credit in `THIRD_PARTY_NOTICES.txt` and that the note names the label and `ui.default_font`; a default family no text uses is not cooked; a label with no font and an empty `ui.default_font` refuses the export with `UI_NO_FONT`; a cooked runtime whose listed component is missing stops at startup naming the file; a rasteriser library whose interface hash differs is refused; the component loads into a statically linked test executable, whose counters count its allocations; `conjure_text` includes no FreeType header and `conjure_shared` links no FreeType target; the `COMPONENT` notices probes; the export smoke boots the UI fixture in `conjure_runtime`; `scripting.ui_property_set_100k`; hosting tests resolve one `Conjure.Ui`; D156's cases (13.18): a scene with no camera draws the HUD on a cleared picture (null backend and headless read-back), a camera into the picture removes the UI-only view with the same draw data, the Scene panel's view during Play does not stop it on the Game panel's picture, the Game panel shows the cleared picture, and a frame with no free view slot refuses the list with one WARN | A `feature_test` UI probe; a Grid Sweeper-shaped HUD fixture |
-| **U2 Stages 1 and 2 complete** | All value kinds (ENUM, LOCALISED_TEXT, ID, ANCHOR storage, RECORD, LIST); exposed elements and the element write queue; `FindParam` over `IUiValue`, `FindListParam`, `FindElement`, `FindElements`, `FindWidget` with statuses, every finder exposed-only (`NOT_EXPOSED`, reachable `FindInstances`; 6.3), `UI.ActiveScreen`; facade `Status`; the WIDGET kind; widget inheritance (`extends`, `overrides`, `add` and `memberOverrides` in schema 1, chain import through side files, qualified ids, flattening, the contract chain in `ui_matches` and the finders, flattened facades with conversions and nested argument types, descendant regeneration, `ui.edit` on inherited targets with `force`, `ui.create {extends}`; 18.9); access levels (`members`, `memberOverrides`, `overridable`, the public hash and the access checks; 7.7, 18.9), `ui.edit` with access and the nesting rewrite; the reserved-name table over every generated identifier, named nodes included (6.8); registrations, `UI.Create` (a WIDGET refused), `Destroy`, `Register`; Span queries and `TryFrom`; contexts with players; schema 1 complete with the full layout model (per-axis placement, universal padding, the render transform with exact hit testing, containers, sizing, scale policies, safe area, clipping) and every form of 18.8 (profile, stack and script forms stored and refused until their wave); the canonical writer and migrations; `row_layout`'s arithmetic shared through `layout_axis.h`; text wrapping, ellipsis, shrink, fallback chains with the rules of 12.1.16, the cook's glyph scan with attribution through the chain and the `.glyphs.json` side files; font documents complete (faces, licence, origin, ranges, closure, fallback); RASTER and SDF (the SDF bake moved here from U1), prewarm with FreeType object lifetime (12.1.8), the pool's over-budget handling and the CJK stress, the export's font programs; the licence table with NOTICE files, the export inspector and `CONTENT_NOTICES.txt`; the export notes' referrers, the editor's export font set (fonts outside it draw the tofu family), `assets.always_include`, `UI_NO_FONT` in Problems and `ui.validate`, the engine font as global fallback (`ui.engine_font_fallback`) and the `includeAll` rule for engine fonts (12.8, 12.1.16); `font_file_importer`; the font library and `editor.font.*`; `font.*`, the asset browser's Create font asset item and the Add font dialog with its Render mode field; string tables with `{name}` and `{name, number}`; the full C# surface except functions, with generated `<Property>Changed` events; subscription lifetime and reload; status mapping; `ui.validate`, `ui.catalogue`, full `ui.edit`, `ui.registry.edit`; `--check` in CI, export closure and cross-check; the `world` block and `worldAnchor` with `offsetM` and `occlusion` stored in schema 1 and refused until their wave (18.8); `libraryPath` stored, validated, listed and edited (`set_library_path`), with its project warnings; the bindable STRETCH anchor end; contract names unique in a project; the empty text (18.8, 18.10, D82, D86) Revision 8 adds: the `popup`, `open`, `hover` and `text_input` forms and CONTEXT, stored and validated, and the glyph closure's filter sets with `UI_TEXT_INPUT_UNBOUNDED_FONT` (18.8, 12.1.13); the pointer forms stored and refused until their wave (`drag`, `raise`, `dragSource`, `dropTarget`, `paging`), the registry's `dragTypes`, the `split` container laid out at a fixed or bound ratio, and the bindable POINT anchor and STRETCH start (11.1, 11.2); DATETIME in the store, contracts, generator and `UiDateTime` (7.2), every list and date form stored and refused with `UI_NOT_YET_SUPPORTED` until its wave, and 18.8's RECORD, ENUM and LIST declaration rows; the style and option forms: entries by type and key, node `style` and `styleOverrides`, widget entries with `parts`, `border`, `richText`, `holdRepeat`, `showForInput`, the TWO_WAY bind object and `ui.default_style` (15.1, 18.8); `skew`, the opacity rule, and the `library` string table with its lookup (11.1, 12.6). | 26.62k-36.60k | Acceptance 2 (without functions), 3 (dynamic, one member of every kind), 5, 6, 7 (with `Status`) and 12 (with reload); the proposal's stage-2 condition: a small HUD (score, health bar, objective text) driven through typed and dynamic access with clear mismatch errors; placement tables and exact hit tests; `FindWidget` statuses; container goldens at three surfaces; text tests across the three modes; the mode-comparison sheet for the owner (13.5); byte-identical round trip; `ui.catalogue`'s JSON Schema accepts every form of 18.8; a string-table edit re-imports the font and the exported pack covers the new character; the export fails on a stale contract, on a document outside the closure, and on an undeclared or desktop-only font, and lists every font in `CONTENT_NOTICES.txt`; a DYNAMIC family ships its font programs while SDF and RASTER payloads hold none; an Apache-2.0 font's NOTICE text reaches `CONTENT_NOTICES.txt`; a font reloaded during prewarm keeps its faces until the join (TSan); CI catches a hand-edited `.g.cs` and an uncommitted test-facade change; the four `ui_lookup` cases (9.19); 18.9's model and runtime tests, a derived facade converting to its base, a base save regenerating descendants in one undo entry; an export whose families are SDF and RASTER, with `ui.default_font` naming one of them, ships no `conjure_freetype`, no FreeType notice and no Inter, and still draws its text; a DYNAMIC family reached only as a fallback ships FreeType; the engine-font closure cases (12.8), a UI project with no startup scene still cooking every asset among them; the fallback chain cases (12.1.16), editing a fallback's list included; every access diagnostic of 7.7; in Play, a font outside the export set draws the tofu family with one ERROR, and draws once `assets.always_include` names it; the engine fallback draws a character a RASTER primary lacks and ships Inter and FreeType; the stage-2 HUD's health bar is a panel whose fill follows `Health / MaximumHealth` through the anchor end; two documents with one contract name fail `ui.generate` Revision 8: every revision-8 form round-trips, and each refusal row fails with its code; a split lays out two panes at a bound ratio within its minimums; a handle's POINT anchor follows a member and lays out only the handle; a skewed button misses a click outside its slanted shape; a project override of `library.ok` wins. | Grid Sweeper-shaped fixture (mines and timer text) |
+| **U2 Stages 1 and 2 complete** | All value kinds (ENUM, LOCALISED_TEXT, ID, ANCHOR storage, RECORD, LIST); exposed elements and the element write queue; `FindParam` over `IUiValue`, `FindListParam`, `FindElement`, `FindElements`, `FindWidget` with statuses, every finder exposed-only (`NOT_EXPOSED`, reachable `FindInstances`; 6.3), `UI.ActiveScreen`; facade `Status`; the WIDGET kind; widget inheritance (`extends`, `overrides`, `add` and `memberOverrides` in schema 1, chain import through side files, qualified ids, flattening, the contract chain in `ui_matches` and the finders, flattened facades with conversions and nested argument types, descendant regeneration, `ui.edit` on inherited targets with `force`, `ui.create {extends}`; 18.9); access levels (`members`, `memberOverrides`, `overridable`, the public hash and the access checks; 7.7, 18.9), `ui.edit` with access and the nesting rewrite; the reserved-name table over every generated identifier, named nodes included (6.8); registrations, `UI.Create` (a WIDGET refused), `Destroy`, `Register`; Span queries and `TryFrom`; contexts with players; schema 1 complete with the full layout model (per-axis placement, universal padding, the render transform with exact hit testing, containers, sizing, scale policies, safe area, clipping) and every form of 18.8 (profile, stack and script forms stored and refused until their wave); the canonical writer and migrations; `row_layout`'s arithmetic shared through `layout_axis.h`; text wrapping, ellipsis, shrink, fallback chains with the rules of 12.1.16, the cook's glyph scan with attribution through the chain and the `.glyphs.json` side files; font documents complete (faces, licence, origin, ranges, closure, fallback); RASTER and SDF (the SDF bake moved here from U1), prewarm with FreeType object lifetime (12.1.8), the pool's over-budget handling and the CJK stress, the export's font programs; the licence table with NOTICE files, the export inspector and `CONTENT_NOTICES.txt`; the export notes' referrers, the editor's export font set (fonts outside it draw the tofu family), `assets.always_include`, `UI_NO_FONT` in Problems and `ui.validate`, the engine font as global fallback (`ui.engine_font_fallback`) (12.8, 12.1.16; the `includeAll` rule for engine fonts moved to U1, D166); `font_file_importer` (a minimal one moved to U1, D157); the font library and `editor.font.*`; `font.*`, the asset browser's Create font asset item and the Add font dialog with its Render mode field; string tables with `{name}` and `{name, number}`; the full C# surface except functions, with generated `<Property>Changed` events; subscription lifetime and reload; status mapping; `ui.validate`, `ui.catalogue`, full `ui.edit`, `ui.registry.edit`; `--check` in CI, export closure and cross-check; the `world` block and `worldAnchor` with `offsetM` and `occlusion` stored in schema 1 and refused until their wave (18.8); `libraryPath` stored, validated, listed and edited (`set_library_path`), with its project warnings; the bindable STRETCH anchor end; the empty text (18.8, 18.10, D82, D86; contract names unique in a project moved to U1, D167) Revision 8 adds: the `popup`, `open`, `hover` and `text_input` forms and CONTEXT, stored and validated, and the glyph closure's filter sets with `UI_TEXT_INPUT_UNBOUNDED_FONT` (18.8, 12.1.13); the pointer forms stored and refused until their wave (`drag`, `raise`, `dragSource`, `dropTarget`, `paging`), the registry's `dragTypes`, the `split` container laid out at a fixed or bound ratio, and the bindable POINT anchor and STRETCH start (11.1, 11.2); DATETIME in the store, contracts, generator and `UiDateTime` (7.2), every list and date form stored and refused with `UI_NOT_YET_SUPPORTED` until its wave, and 18.8's RECORD, ENUM and LIST declaration rows; the style and option forms: entries by type and key, node `style` and `styleOverrides`, widget entries with `parts`, `border`, `richText`, `holdRepeat`, `showForInput`, the TWO_WAY bind object and `ui.default_style` (15.1, 18.8); `skew`, the opacity rule, and the `library` string table with its lookup (11.1, 12.6). | 26.62k-36.60k | Acceptance 2 (without functions), 3 (dynamic, one member of every kind), 5, 6, 7 (with `Status`) and 12 (with reload); the proposal's stage-2 condition: a small HUD (score, health bar, objective text) driven through typed and dynamic access with clear mismatch errors; placement tables and exact hit tests; `FindWidget` statuses; container goldens at three surfaces; text tests across the three modes; the mode-comparison sheet for the owner (13.5); byte-identical round trip; `ui.catalogue`'s JSON Schema accepts every form of 18.8; a string-table edit re-imports the font and the exported pack covers the new character; the export fails on a stale contract, on a document outside the closure, and on an undeclared or desktop-only font, and lists every font in `CONTENT_NOTICES.txt`; a DYNAMIC family ships its font programs while SDF and RASTER payloads hold none; an Apache-2.0 font's NOTICE text reaches `CONTENT_NOTICES.txt`; a font reloaded during prewarm keeps its faces until the join (TSan); CI catches a hand-edited `.g.cs` and an uncommitted test-facade change; the four `ui_lookup` cases (9.19); 18.9's model and runtime tests, a derived facade converting to its base, a base save regenerating descendants in one undo entry; an export whose families are SDF and RASTER, with `ui.default_font` naming one of them, ships no `conjure_freetype`, no FreeType notice and no Inter, and still draws its text; a DYNAMIC family reached only as a fallback ships FreeType; the engine-font closure cases (12.8), a UI project with no startup scene still cooking every asset among them; the fallback chain cases (12.1.16), editing a fallback's list included; every access diagnostic of 7.7; in Play, a font outside the export set draws the tofu family with one ERROR, and draws once `assets.always_include` names it; the engine fallback draws a character a RASTER primary lacks and ships Inter and FreeType; the stage-2 HUD's health bar is a panel whose fill follows `Health / MaximumHealth` through the anchor end; two documents with one contract name fail `ui.generate` Revision 8: every revision-8 form round-trips, and each refusal row fails with its code; a split lays out two panes at a bound ratio within its minimums; a handle's POINT anchor follows a member and lays out only the handle; a skewed button misses a click outside its slanted shape; a project override of `library.ok` wins. | Grid Sweeper-shaped fixture (mines and timer text) |
 | **U3 Stage 3: updates, layouts and input** | The full step-4 scheduler, reaction passes, limits and diagnostics; step-1 element events and UI actions reaching 4.3's element-event reactions; the value subset (10.2); functions with captured arguments, `UiCallId`, completion events; every v1 action; `counter` and `transition`; the UI clock; lifetime states and the four-layer presentation stack with the presentable kinds, input reach, openers, closing from the middle, `PopModal(expected)`, the Back debounce, focus restore, nested focus scopes, interruptions and `ui.explain_input`; the Back rule (`back` events, opt-in `closeOnBack`, `exit`); profiles (registry tree, override sets, composition, transitions, nested `UiProfiles.g.cs` with reserved segments and `UI_PROFILE_SHADOWED`, `UI.SetProfile` with `resetState`, `ui.profile.*`); `<Property>Changed` dispatch and `UiParam<T>.Changed`; button, toggle and slider with `value_changed` and `user_value_edited` and two-way bindings; the `ui.input` map, dead zone and repeat, CAPTURE and PASSIVE, spatial navigation, input mode, `glyph_set`; rich text and glyph tokens; coverage text effects, with RASTER's outline sets baked at import (12.1.7); style assets with tokens and state selectors; UI audio; PERSISTENT, SCENE and OWNER scopes with caps and the OWNER destroy observer; empty surfaces; `play.start` and `play.stop` in order, with the `startup` profile; soft-lock guards; runtime `ui.*` commands with `ui.call`, protocol input through the seam, `ui.screenshot`, and the on-demand semantic record; the change ring; overridable functions and `call_base` (18.9); type roles, profile overrides and visual states in the font-use analysis (12.8); from the review of revision 7, `emit` payloads with `args` and the `event.<field>` value form, and a `use` node as `defaultFocus` (9.2, 10.2, 14.5) Revision 8 adds: pointer capture with the drag threshold, axis arbitration and every cancel; VALUE drags (key steps, track paging, wheel steps); the split's divider drag; the bindable scroll position written back by every user scroll, with `UiScroller` and `UiSplit`; `ui.input.pointer`; `input.inject move`; `CAPTURED_BY` (14.13, 11.4); the change method and its cause rule (7.3); style entries, the default chain and the new precedence (15.1); fill and border (13.1); Rich text (12.3); Repeat while held (14.4); Show for input (14.7); their import refusals. | 26.13k-35.63k | Acceptance 2 (complete: UI functions with captured arguments, `UiCallId` and completion events), 8 (reaction half and the throwing-handler case), 9, 10, 11, 13 (with CANCEL on Pause restoring `TimeScale` to 1), 14 and 19 (complete); the demonstration (a `counter` replaces the score label, no C# change); Gameplay, Pause, Options and a confirmation with Back, the debounce and closing from the middle at `TimeScale = 0` on `headless_engine`, and under editor PAUSED (protocol input held, then delivered); the randomised stack test (24.3); `ui.explain_input` answers; a vehicle-shaped HUD switching `Full` and `Minimal` from C# with a transition; `ScoreChanged` once per published change; `UiParam.Changed` once per published change; the nested-constants compile test before and after a child is added; a RASTER label with an outline draws it from an exported pack with no `conjure_freetype`; the 18.1 HUD shown with `ShowScreen` leaves W and Space in the input snapshot; a loading screen animates and routes input while a REPLACE load is pending and survives it; `play.start` with `OnCreate` subscribing to every STARTUP entry logs no fault; minimise and restore; `input.inject` at `ui.locate`'s centre clicks the button and never reaches gameplay; `ui.screenshot` in Play shows the HUD; an agent drives the menus from a command file; navigation, dead-zone and repeat tables; soft-lock tests; animating-frame allocation gate; `ui.hud_idle` and `ui.hud_steady` budgets; a level restart: `UI.SetProfile(UiProfiles.Gameplay, resetState: true)` then fresh writes publish the fresh values, the HUD's run-time-hidden widgets are shown again, and a slide runs from the drawn state, while a write before the call publishes the default; a three-level `call_base` chain runs in order within one call Revision 8: a horizontal slider inside a vertical scroll view takes sideways drags and leaves vertical ones to the view; a released scroll drag stops where it is; a scroll view and a member follow each other both ways; 7.3's examples table passes as a test table. | Grid Sweeper and Barrage fixtures; the vehicle-shaped HUD; demos held as ruled (Q7a (a)) Revision 8: a scroll view with a bound position and a split. |
 | **U3b UI scripts, the helper library and packages** (Q1a (a), Q1b (a)) | `GameUi.csproj` template and `ui.script.create`; editor build, watch and reload of the UI project; `project.json` `scripting.ui_assembly`; export build; `UiAssemblyLoadContext` and loader; the verifier, its tool, target, policy file and forbidden corpus; `ui::frontend_host` and the step-4 integration of 9.10; the frontend entries and the three managed API entries with the `null_script_host` fake; `UiScript`, element views, actions and `UiScriptHost` with Guard per handler; UI-side generation and frontend hashes; the `script` action; faults, reload, data-only fallback, PAUSED rules; the allowlist policy; UI-script class chains for derived widgets (18.9); the helper library `GameShared` (template with its guarded import, `script.shared.create`, one build queue, both reloads, one export compile copied into both folders; 9.17); NuGet packages (lock file and locked restore, package verification with grantable categories, `ui.packages.review` and `ui.packages.admit`, the closure in `managed/ui/`, `PACKAGE_NOTICES.txt`; 9.18); `OnCreated` again after a reset (16.6); `Base` in UI scripts and the base-step entry (18.9, 9.9), with the unwinding rule and the `new` rule; from the review of revision 4, `CUI0303` (9.8); from the owner's answer to `owner_questions_4.md` Q1, (b), the compile test of every documented C# form and sample with the must-fail file of the one-line writes (8.13) Revision 8 adds: the change method on UI-script handlers, whose writes carry the event's cause (7.3, 9.10); `Conjure.UiLibrary.dll`: its project, the LIBRARY verifier role, the hash check and the load through the UI load context (9.20). | 12.66k-17.94k | The UI-script cases of 21.1 and 21.3, the forbidden corpus's process-wide-store and static-field cases and its `[NotNullWhen]` passing case among them; the end-to-end demonstration again with the counter replaced by a UI script's `OnTick`, no Game change; a UI-only reload during Play disables no Game callback; the export test's scripted case; `scripting.ui_frontend_dispatch_1k` and `ui.hud_idle_scripted` within budget; the `GameShared`, `ui_packages` and export cases of 9.17 and 9.18; base then derived handler for one change, and the CS0263 and CS0509 cases (18.9); a script, data, script `Base` chain makes no nested dispatch, and `base.Highlight(on)` fails with CS0122 (18.9); 8.13's compile test builds every documented form and sample, and each one-line write in its must-fail file fails with CS1612 Revision 8: a forbidden API in a library script fails CI; a hash mismatch refuses the load. | A Colony-shaped panel whose rows a UI script sorts for display, formatting them with a `GameShared` helper and a fixture package |
 | **U4a Stage 4: bindings and reusable components (runtime)** | The expression compiler and interpreter (full grammar), converters, dependency sets, reaction-loop warnings; `visual_states` (evaluated on dependency change), `timer`, `spawn` and `remove`; dynamic widgets (built-in element adds, names and the DynamicWidgets list, `NOT_DYNAMIC`, caps, `spawn` with `kind`, `name` from parameters and `expose`, UI-script adds and removes, document `spawns`, the Game-side list and function route; 6.8); run-time exposure (from UI scripts and `spawn`, the native table, two entries; 9.19); run-time positions (`Transform.Position`, `Element`, data `set` of `position`, `ui_element_position`; 6.8); the reset's dynamic-widget and position parts (16.6); live widget nesting and the basic repeater; palettes, `TextScale`, `ReducedMotion`, `SuppressFlashes`; complete semantics; localisation (plurals and select under the English rule, the `ui.locales` language list, switching, the pseudo-locale; Q5a); `ui.style.edit`, `ui.strings.edit`; data `spawn` of text-drawing kinds and the verifier's `addsTextElements` and `writesElementText` in the font-use analysis (12.8); the element library (revision 7's eleven documents less the two the owner dropped, the deferring library style, sample sets; D80) and the base rules it needs (row context, `selected` by a visual state, the nested modal exit check, the timer form, `next_index`; D86); bases across mounts; the UI document and style types `COOK_WHEN_REFERENCED`; library facades in `<RootNamespace>.UiLibrary`; `ui.library.list` and `READ_ONLY_MOUNT`; the lock and its CI test; the promotion tool (18.10); from the review of revision 7, the repeater's `bind` map, row context for visual states and timers, `remove` with `keep`, a spawned WIDGET's entrance and `remove SELF` hiding a widget not added at run time, the one-way `bind` rule, `empty` and short-circuiting, the lock's wider record, the drift case and the C++ lock writer, the engine-content rules (`ui_samples`, `UI_ENGINE_REFERENCES_PROJECT`), regenerating project documents after an engine update, the deferring-style font rule and the `UiLibrary` alias (6.8, 8.1, 10.2, 10.3, 10.8, 12.8, 18.4, 18.10) Revision 8 adds: the popup layer, hover events and CONTEXT (11.8, 14.11); `text_input` with the editing key table, filters, masking, numeric mode, IME placement and providers, `UiTextInput` and `UiTextInputView` (12.5, 14.12); the eight popup and text elements (18.11); MOVE drags and raise; drag and drop (drag types at run time and in C#, sources, targets, states, events, previews and the drag layer, keyboard and gamepad drags, auto-scroll, every cancel); view fractions; paging; the five pointer elements; `ui.invoke` drop, move, scroll and page; two benchmarks (14.13, 14.14, 11.4, 18.12); the `shape` kind (`RECT`, `ELLIPSE`, `ARC`, `LINE`) with the tessellator and its cache; `reveal`; `mask` (`ELLIPSE`, `ROUNDED_RECT`, `IMAGE`) with `ALPHA_TINT` and the mask stage; hard shadows on graphics and blurred SDF text shadows; `hold`; `arc`; the `ring` container with `select`, `RADIAL_SELECT` and the release phase; `REPORT`; Radial Progress, Hold Button, Radial Slider and Radial Menu (13.9-13.11, 14.15, 18.13); column sets and `cells` stacks (11.9); `date`, `time` and `timespan`, the `format` table, the time-zone provider and `core::utc_offset_minutes_at` (12.9); Date and Time Text and List Row extended (18.14); the change method across nesting; TWO_WAY binds (18.4); widget entries and Style Overrides, net of D85's class-level merge (15.1); `ui.style.edit` entry ops; `next_index` removed; `switcher`, `scale_box`, `toggleGroup` (14.17), action prompts (14.16), focused triggers, `focusable: false`, `hitTest: BLOCK`, MARQUEE, `layout.aspect` and `state()`; the fourteen new library elements and the changes to the kept ones (18.10); the library assembly's export rule (9.20); the starter module and its setting's import rule; the lock's new records. | 41.18k-58.26k | Acceptance 1 (complete: elements created from templates, the capability diff, the forbidden corpus); grammar and type-error tables; binding-cycle import errors; a locale switch with no manufactured change; plural tables for en-GB and fr-FR (with `=0`) and a pl-PL case asserting the documented limit; palette and 150 % text-scale goldens with no clipping; nested-widget goldens; 6.8's tests (the owner's `SubObjectiveText1` flow through `AddSubObjective`, a toast that removes itself, authored widgets refusing removal, the `ui_move` cases); the `ui_expose` cases of 9.19; a UI script adding a label cooks the default family, and with none set the label draws the tofu family alike in a preview and in the exported game (12.8); every library element's behaviour cases and goldens; a host style recolours a nested Checkbox; a project nesting Progress Bar exports Progress Bar and the library style and no other library file, and one using none exports none; a project widget derived from Frame compiles and its facade converts to `UiLibrary.Frame`; the lock test refuses a removed member Revision 8: a Dropdown inside a scroll view opens over the rows below, escapes the clip and closes on Back with focus back on its field; a Context Menu's submenu closes before its menu; typing W into a field in a PASSIVE HUD moves nothing and `UI.CapturesKeyboard` is true; a masked field's text appears in no trace or log; the manual IME check list passes; the owner's inventory fixture moves a stack between two slots by mouse and by gamepad, and Game's new list paints in the drop frame; CANCEL mid-drag returns the preview and Back does not run; a Scrollbar and a scroll view follow each other; two Floating Windows raise on press; a Carousel swipes and its arrows wrap; the U4a goldens of 21.4; Hold Button confirms only when full; Radial Menu chooses on its opening action's release by stick and by locked mouse; the `ui.shapes_animating` and `ui.radial_menu_select` budgets; the formatting suite (12.9); a Table header lined up over rows of a nested WIDGET; Rolling Course's Options built from a Tab Switcher with host pages, Toggle Switches and an Option Rotator, with an Action Prompt Bar showing Select, Back and Next tab, driven by keyboard and pad in a headless run. | Colony-shaped fixture (panels, sliders, bars); the owner's inventory: a panel the HUD's `ShowInventory()` adds and exposes, which another Game script finds by name and moves with `Element.Transform.Position`; the library's host fixtures Revision 8: 21.6's pointer additions. |

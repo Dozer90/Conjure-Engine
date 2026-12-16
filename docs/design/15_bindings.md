@@ -17,7 +17,7 @@ call counters, marshalling rules and the subsystem that installs it all before `
 
 | # | Decision | Rationale |
 |---|---|---|
-| B1 | **One `.inl`, one generator, one hash.** Every non-core entry is a line in `conjure/scripting/native_api.inl` under the comment `// --- bindings (R26) ---`, appended in group order `transform, entity, scene, prefab, physics, audio, input, asset, diagnostics, modules` (as built, later entries are appended at the end whatever their group: `entity_get_tag_text`, `entity_spawn`, then the `camera`, `render`, `rendering` and `time` groups, 2.3). Bindings PRs edit that section and the record block of `native_api.h`; `tools/generate_native_api.py` regenerates `NativeApi.g.cs`, `native_api_hash.h` and (new) `docs/generated/native_api_manifest.json`. | The struct must be complete when `conjure_scripting` compiles (it is a member of `script_runtime`), so the lines cannot live in a wave-4 header. Splitting the table would need a second hash and a second handshake. |
+| B1 | **One `.inl`, one generator, one hash.** Every non-core entry is a line in `conjure/scripting/native_api.inl` under the comment `// --- bindings (R26) ---`, appended in group order `transform, entity, scene, prefab, physics, audio, input, asset, diagnostics, modules` (as built, later entries are appended at the end whatever their group: `entity_get_tag_text`, `entity_spawn`, then the `camera`, `render`, `rendering` and `time` groups and, in U1, the `ui` group, 2.3). Bindings PRs edit that section and the record block of `native_api.h`; `tools/generate_native_api.py` regenerates `NativeApi.g.cs`, `native_api_hash.h` and (new) `docs/generated/native_api_manifest.json`. | The struct must be complete when `conjure_scripting` compiles (it is a member of `script_runtime`), so the lines cannot live in a wave-4 header. Splitting the table would need a second hash and a second handshake. |
 | B2 | **Filtered X-macro.** `conjure/bindings/native_api_entries.h` re-expands the same `.inl` through `CONJURE_BINDINGS_ENTRY_<group>` macros so bindings code enumerates *only* the groups it owns (declarations, fill loop, descriptors) while `call_counters.h` enumerates *all* entries for `native_function_id`. | Zero duplication of names; a new line in the `.inl` without an implementation is a link error, not a null slot. |
 | B3 | **Table is complete after `startup` in every configuration.** A compiled-out or disabled subsystem (`CONJURE_WITH_PHYSICS=OFF`, `rendering.enabled == false`, null audio) gets *stub* entries that return `-NOT_SUPPORTED` and set the last-error message naming the entry. No slot is ever left null for managed to stub (03 2.1 keeps that fallback for safety only). | `test_native_table_complete` holds on every CI job; C# always receives a status it can map, and the counter still increments so `feature_test` exclusions are about reachability, not configuration. |
 | B4 | **Status convention for every bindings-owned `int32_t` entry: `>= 0` success (0, a count, a bool, a needed length), `< 0` failure = `-static_cast<int32_t>(bindings_error)`.** `uint64_t`-returning entries return `0` (`NULL_ENTITY`) on failure. Every failure writes the main-thread last-error buffer read by `diagnostics_last_error`. | One return value per call (no out-status parameter), no allocation, and the message is available only when the caller asks. Core-owned entries keep 03's semantics. |
@@ -27,9 +27,9 @@ call counters, marshalling rules and the subsystem that installs it all before `
 | B8 | **Audio playback is data, not a side channel.** `audio_play/stop/pause/resume` write the `playbackRequest` field of `audio::audio_source` (`12_audio.md` 2.6, R50); `engine.audio_sync` (SYNC) consumes the request, talks to the mixer and writes `isPlaying` back. One-shots with no entity go to `audio_engine::play(clip, play_params{ retain = false })` directly. | Bindings cannot reach the engine's private `audio_subsystem` and must not own an entity -> voice map of its own; the component already is that map (R7). Latency: request in UPDATE, mixer command in SYNC of the same frame. |
 | B9 | **Asset residency from scripts is owned by the subsystem.** `asset_load` stores the returned `asset_handle` in `script_residency` keyed by uuid; `asset_release` erases it; `scene_manager::on_before_unload` clears it only when the unload leaves no entity alive (`scene_manager::unload_leaves_nothing_alive`), and the subsystem's `shutdown` clears it. A hold records no scene, so an additive unload keeps every hold (3.7). The PLAY -> EDIT clear this row once named is not implemented: the editor's play stop restores the scene snapshot without an unload. `asset_ref_get` never loads; `AssetRef<T>.Get`-style payload access does not exist in C# (payloads are native). | Scripts get Unity-like `Load()`/`IsLoaded`, and the engine keeps the invariant "residency is owned by handles" (05 D-section). |
 | B10 | **`[NativeComponent]` mirrors are verified by `core::reflect::type_info::layout_hash()`** (`10_core.md` 2.11: FNV-1a 64 over `(name, kind, offset, size)` per field in order). C# computes the same hash with field names derived by lower-casing the first letter of the C# field (`LinearVelocity` -> `linearVelocity`, R31) and kinds derived from the C# field type. The informal "(offset, size) + total size" of 03 3.9 is superseded by this single definition. | One hash definition, owned by core, already implemented there. |
-| B11 | **C# exceptions carry the status and the native message.** `NativeCheck.ThrowIfFailed(status)` reads `diagnostics_last_error` and throws `ConjureNativeException` or a subclass (`EntityNotAliveException`, `AssetNotLoadedException`, `NotSupportedException`, `InvalidOperationException` for `WRONG_THREAD`/`NOT_IN_PHASE`/`STRUCTURE_LOCKED`). Predicates (`IsAlive`, `IsPlaying`, `HasComponent`) never throw for dead entities; they return false. | Unity-like ergonomics; the D11 guard turns unhandled exceptions into logged faults, never crashes. |
+| B11 | **C# exceptions carry the status and the native message.** `NativeCheck.ThrowIfFailed(status)` reads `diagnostics_last_error` and throws `ConjureNativeException` or a subclass (`EntityNotAliveException`, `AssetNotLoadedException`, `NotSupportedException`, `InvalidOperationException` for `WRONG_THREAD`/`NOT_IN_PHASE`/`STRUCTURE_LOCKED`). Predicates (`IsAlive`, `IsPlaying`, `HasComponent`) never throw for dead entities; they return false. Since U1 (amended 2026-12-16; `19_ui_system.md` 8.7) `NativeCheck` asks `Conjure.Ui`'s `UiStatusMapping` first (`READ_ONLY` -> `UiReadOnlyException`), maps `INSTANCE_NOT_ALIVE` and `CONTRACT_MISMATCH` to `UiInstanceNotAliveException` and `UiContractMismatchException`, and leaves `KIND_MISMATCH` to `ConjureNativeException`. | Unity-like ergonomics; the D11 guard turns unhandled exceptions into logged faults, never crashes. |
 | B12 | **`Conjure.Modules.Registry` is read-only and index-based.** Four entries (`count`, `find`, `info`, `name`) over `modules::module_registry`; no load/unload from scripts. | Loading modules is an editor command with undo semantics (R14); scripts only need "is feature X present". |
-| B13 | **A `modules_*` group exists.** ARCHITECTURE 4.6 listed eight non-core prefixes; the registry needs a ninth, named for what it is rather than hidden under `diagnostics_`. With the hierarchy half of `entity_*` (2.3) bindings owns ten groups (R64 amends R26). As built it owns fourteen (`BINDINGS_GROUP_COUNT`): wave 3 added `camera`, `render` and `rendering`, U0 `time` (2.3). | Prefix = C# static class; `Diagnostics.Modules` would mislead. |
+| B13 | **A `modules_*` group exists.** ARCHITECTURE 4.6 listed eight non-core prefixes; the registry needs a ninth, named for what it is rather than hidden under `diagnostics_`. With the hierarchy half of `entity_*` (2.3) bindings owns ten groups (R64 amends R26). As built it owns fifteen (`BINDINGS_GROUP_COUNT`): wave 3 added `camera`, `render` and `rendering`, U0 `time` and U1 `ui` (2.3; amended 2026-12-16). | Prefix = C# static class; `Diagnostics.Modules` would mislead. |
 | B14 | **Debug drawing is `diagnostics_draw_*`.** Lines/boxes/spheres go to `renderer::debug_draw` through `engine_context::renderer` (no-op success when null); text goes to the engine's `debug_overlay_layer` and is a no-op in Distribution. | The `feature_test` `DebugDrawProbe` needs it; debug draw is a diagnostic facility, not gameplay rendering. |
 
 Rejected: a second generated table for bindings (two hashes, two handshakes); source-generated C# wrappers (03 11);
@@ -81,7 +81,11 @@ enum class bindings_error : u16 {
     SCENE_NOT_FOUND,
     PREFAB_INVALID,         // asset loaded but payload is not an entity archive / archive fails validate()
     TABLE_INCOMPLETE,       // startup: an owned slot could not be filled (only reachable in tests)
-    INTERNAL                // any other core::error from a called module; message carries error.to_string()
+    INTERNAL,               // any other core::error from a called module; message carries error.to_string()
+    READ_ONLY,              // U1: a game script writes a UI member that is not its to write (19 8.7)
+    INSTANCE_NOT_ALIVE,     // U1: the UI instance handle names no live instance
+    CONTRACT_MISMATCH,      // U1: a UI facade's contract hash differs from its document's
+    KIND_MISMATCH           // U1: a UI value of another kind than the member's
 };
 [[nodiscard]] std::string_view bindings_error_name(bindings_error code) noexcept;
 CONJURE_DECLARE_ERROR_CATEGORY(bindings_error, "bindings", bindings_error_name);
@@ -263,8 +267,11 @@ CONJURE_NATIVE_FN(time,      set_scale,            int32_t,  (float scale))     
 ```
 
 117 entries: the wave-4 design held 106 (up to `modules_name`), and the eleven after them were appended later. With
-the 21 core entries the table holds 138 (native API version 5). The four `transform_*` lines already present in 03
-2.1 are the first four above (same signatures; `transform_set_parent` keeps world position, Unity's default).
+the 21 core entries the table holds 138 (native API version 5). Version 6 (U1, amended 2026-12-16; `19_ui_system.md`
+8.4, D165) appends the `ui` group's 18 entries: `ui_is_alive`, `ui_matches`, `ui_find_registered`, the get and set pairs
+of bool, i32, f32, colour, string (a caller buffer; the get returns the length needed) and asset, `ui_subscribe`,
+`ui_unsubscribe` and `ui_show_screen`: 135 bindings entries, 156 in all. The four `transform_*` lines already present in
+03 2.1 are the first four above (same signatures; `transform_set_parent` keeps world position, Unity's default).
 Appending only; a signature change bumps `CONJURE_NATIVE_API_VERSION` (03 D3).
 
 `time_set_scale`, the only entry of the `time` group, the fourteenth the bindings own, never writes `engine_time`
@@ -338,7 +345,8 @@ Facades are `readonly struct`s holding one `Entity` (03 4.1) or `static` classes
 Amended 2026-12-10 (doc 19 binding): in U1 `Color` and `ConjureNativeException` (3.4) move from `Conjure.Managed` to
 `Conjure.Ui`, the restricted SDK UI scripts build against, with their full names `Conjure.Color` and
 `Conjure.Interop.ConjureNativeException`. `Conjure.Managed` keeps `[TypeForwardedTo]` lines so an old `Game.dll` still
-binds, and `Game.csproj` references `Conjure.Ui.dll` (19 9.6).
+binds, and `Game.csproj` references `Conjure.Ui.dll` (19 9.6). As built (amended 2026-12-16), `BindingStatus` moves
+with `ConjureNativeException`, and `BindingStatusNames` stays in `Conjure.Managed`.
 
 ### 2.6 `[NativeComponent]` mirrors beyond `LocalTransform` (`Api/Components/*.cs`)
 
@@ -527,6 +535,9 @@ result cannot be expressed as commands (`entity_duplicate` today) returns `-STRU
    EntityNotAliveException`, `ASSET_NOT_LOADED -> AssetNotLoadedException`, `NOT_SUPPORTED -> NotSupportedException`,
    `WRONG_THREAD/NOT_IN_PHASE/STRUCTURE_LOCKED -> InvalidOperationException`, `INVALID_ARGUMENT -> ArgumentException`,
    `NOT_FOUND/SCENE_NOT_FOUND -> KeyNotFoundException`, rest -> `ConjureNativeException { BindingStatus Status; }`.
+   Since U1 (amended 2026-12-16) the UI statuses come first: `READ_ONLY -> UiReadOnlyException` (through
+   `Conjure.Ui`'s `UiStatusMapping`), `INSTANCE_NOT_ALIVE -> UiInstanceNotAliveException`, `CONTRACT_MISMATCH ->
+   UiContractMismatchException`; `KIND_MISMATCH` takes the rest's `ConjureNativeException`.
 3. The exception unwinds to the `[UnmanagedCallersOnly]` guard of the phase (03 D11): logged with class and
    callback, consecutive-fault counter, disabled after three. Nothing crosses the boundary.
 4. Predicates never throw on dead entities (B11): `IsAlive`, `HasComponent`, `IsPlaying`, `IsSleeping` return
@@ -677,9 +688,10 @@ namespace conjure::bindings {
 
 ```
 Interop/BindingRecords.cs        mirrors of 2.4 (ConjureUuid, RayQuery, ShapeQuery, RaycastHit, AssetInfo, ModuleRecord, FrameStatsBlock, enums)
-Interop/BindingStatus.g.cs       GENERATED from bindings_error.inl
+Interop/BindingStatusNames.g.cs  GENERATED from bindings_error.inl (the BindingStatus enum is in Conjure.Ui since U1)
 Interop/NativeCheck.cs           ThrowIfFailed, ReadLastError, BindingStatusMap
-Interop/ConjureNativeException.cs  + EntityNotAliveException, AssetNotLoadedException
+Interop/BindingExceptions.cs     EntityNotAliveException, AssetNotLoadedException (ConjureNativeException is in
+                                 Conjure.Ui since U1; TypeForwards.cs forwards it, BindingStatus and Color)
 Interop/Utf8Marshal.cs           Encode(ReadOnlySpan<char>, Span<byte>) with pooled fallback, Read(needed-length protocol)
 Api/Transform.cs Rigidbody.cs CharacterController.cs Physics.cs LayerMask.cs RaycastHit.cs
 Api/AudioSource.cs Audio.cs Prefab.cs Scene.cs Input.Bindings.cs (partial) Entity.Hierarchy.cs (partial)
@@ -697,15 +709,15 @@ Shared, scripting-owned and consumed here: `Interop/NativeApi.g.cs` (whole table
 
 ## 5. Threading and ownership
 
-- **Threading.** Every entry runs on the main thread inside one of the six `EXCLUSIVE` scripting systems (R27,
-  03 D10) or the flushes of `frame_begin`, `frame_end` and `set_mode`; `WRONG_THREAD` off the main thread, the only
-  check (3.2: no entry returns `NOT_IN_PHASE`). The world is unlocked there (01 4.7) except inside a DOD
-  scope (B7). Counters, the last-error buffer and the per-frame log bits are plain statics because nothing else
-  touches them; `module_registry` reads happen at a sync point (07 4.6); debug draw appends are mutex-guarded by
-  the renderer. No bindings code runs on a job thread; no threads are created. Amended 2026-12-10 (doc 19 binding):
-  U1 adds a seventh `EXCLUSIVE` scripting system, `scripting.ui_dispatch` (UPDATE, before `scripting.update`), which
-  delivers UI events to Game scripts and is needed with or without UI scripts; the `ui` entries UI scripts call run
-  inside `engine.ui_update`, an `EXCLUSIVE` engine system in SYNC (19 4.3, 9.10, 9.11).
+- **Threading.** Every entry runs on the main thread inside one of the `EXCLUSIVE` scripting systems (seven since U1;
+  R27, 03 D10) or the flushes of `frame_begin`, `frame_end` and `set_mode`; `WRONG_THREAD` off the main thread, the only
+  check (3.2: no entry returns `NOT_IN_PHASE`). The world is unlocked there (01 4.7) except inside a DOD scope (B7).
+  Counters, the last-error buffer and the per-frame log bits are plain statics because nothing else touches them;
+  `module_registry` reads happen at a sync point (07 4.6); debug draw appends are mutex-guarded by the renderer. No
+  bindings code runs on a job thread; no threads are created. Amended 2026-12-10 (doc 19 binding): U1 adds a seventh
+  `EXCLUSIVE` scripting system, `scripting.ui_dispatch` (UPDATE, before `scripting.update`), which delivers UI events to
+  Game scripts and is needed with or without UI scripts; the `ui` entries UI scripts call run inside `engine.ui_update`,
+  an `EXCLUSIVE` engine system in SYNC (19 4.3, 9.10, 9.11).
 - **Ownership.** `engine::application` owns the subsystem (step 16); the subsystem owns `script_residency` and one
   event subscription. `binding_context` pointers are non-owning and stable from `initialise()` to `shutdown()`
   (06 2.5). Thunk targets point into `conjure_scripting`/`conjure_bindings` code, never into managed memory (03 D9).

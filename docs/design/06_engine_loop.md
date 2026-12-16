@@ -853,6 +853,7 @@ target would run near 30 Hz (amended 2026-12-11, code sweep F230).
 | 11 | `audio_subsystem`: `audio_engine` (`miniaudio` or `null`); device failure falls back to `null` with `WARN`; registers audio component types into the ECS and audio asset types (R7) | never fails |
 | 12 | `physics_subsystem`: `physics::physics_settings::from_json(project.physics, extensions.physics_layers)` + `validate()` (R53), `physics_world(settings, jobs)` (Jolt global init is reference counted inside, `14_physics.md` P4), `attach(world)`; `physics::register_components`; `physics::register_asset_types` (`conjure.physics.collision_mesh`, R44); forwards asset `RELOADED` to `on_asset_reloaded` | `PHYSICS_INIT_FAILED` |
 | 13 | `renderer_subsystem`: `renderer::create(renderer_desc)`; `renderer::register_asset_types`; registers renderer component types into the ECS; subscribes to asset events for `upload_*` / `release_*` (R7/R10) | `RENDERER_INIT_FAILED` |
+| 13a | `ui_subsystem` (since U1; `19_ui_system.md` 4.1, 17.3; amended 2026-12-16): owns the game's `ui::ui_runtime` (`engine_context::ui`), registers the UI asset types before step 17's scan and, in a project with `ui.registry`, installs the game UI's event router; at step 17 it installs the UI's providers and, in a runtime, loads the `ui.default_font` family and creates the registry's STARTUP instances before step 20; at step 18 it registers `engine.ui_publish` and `engine.ui_update` (SYNC, also while paused, before `engine.render_sync` and `engine.audio_sync`) and, with a renderer, `engine.ui_extract` (EXTRACT) | a `ui.registry` that names no asset, or an asset that is not a registry, fails step 17 naming the key |
 | 14 | `scripting_subsystem`: constructs `script_runtime` and registers `script_component`; no `initialize` yet because the bindings fill the native table at step 16 (R27) | never fails |
 | 15 | `modules_subsystem`: `module_manager` + consumers (`ecs`, `assets`, `scripting`, and `editor` when the executable registered one), services (`engine_context`, `application`, `ecs::world`, `assets::asset_database`, `scene::scene_manager`), manifest-only static modules for the built-in libraries, `discover` + `add_manifest` + `load_all` (R18/R19); a `modules.required` failure is fatal, others warn; entries reach `application::add_subsystem` through the `application` service during this step only | `MODULE_LOAD_FAILED` |
 | 16 | user-added subsystems (e.g. `bindings::scripting_bindings_subsystem` added by the executables, which fills the non-core `conjure_native_api` entries) in push order | their error |
@@ -871,6 +872,14 @@ intermediate and the blit encodes it into the back buffer (`02_renderer.md` 3.3,
 off-screen size (2.3) step 13 creates the off-screen target in the same format, with depth, so its frame goes through
 the same tonemap and blit; `read_back_offscreen` still returns sRGB-encoded bytes, because the blit encodes them.
 
+As built (U1; `19_ui_system.md` 12.1.15, D166; amended 2026-12-16): runtime components load at the end of
+`start_core()`, after the mounts of step 5 and before step 8 registers any asset type. A cooked project loads exactly
+the components its `project.json` lists, from the listed file below the exported folder once the runtime-loading gate
+admits it, and one that does not load stops startup with `RUNTIME_COMPONENT_FAILED`, naming the component and the file.
+A run from sources loads every component beside the executable and logs one ERROR for a missing or refused one, then
+goes on. The process holds a component until the last application using it stops; that application releases it after
+step 4 of shutdown, once the subsystems, and with them the UI's glyph pool, have stopped.
+
 ### 3.5 Shutdown order (`application::shutdown()`)
 
 Idempotent; called by the destructor if the owner forgot. Each step is guarded by "was started".
@@ -883,7 +892,8 @@ Idempotent; called by the destructor if the owner forgot. Each step is guarded b
    release physics bodies, audio sources and GPU handles while their owners are alive, then `asset_manager.collect()`.
 3. Layers `on_detach` in reverse; pending pushes discarded.
 4. Subsystems `shutdown` in reverse of startup (16 .. 6): user subsystems, modules unload, scripting (unload ALC),
-   renderer, physics, audio, scene, ecs, assets (watcher stopped first), rhi (final garbage collection), platform.
+   `ui_subsystem` (U1), renderer, physics, audio, scene, ecs, assets (watcher stopped first), rhi (final garbage
+   collection), platform.
 5. vfs unmount, `frame_memory` destroyed, `jobs.stop()`, log flush. State `STOPPED`.
 
 ### 3.6 Export pipeline (`conjure/engine/export.h`, `engine/src/engine/export_pipeline.cpp`; R21)
