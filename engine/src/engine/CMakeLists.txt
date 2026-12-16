@@ -99,12 +99,16 @@ set(CONJURE_ENGINE_SOURCES
     subsystems/rhi_subsystem.h
     subsystems/scene_subsystem.cpp
     subsystems/scene_subsystem.h
+    subsystems/ui_subsystem.cpp
+    subsystems/ui_subsystem.h
 )
 
 # conjure::text: the assets subsystem registers the font asset types at startup (docs/design/19_ui_system.md 3.2).
+# conjure::ui: the UI subsystem runs the game's UI runtime and registers the UI asset types (19 3.2).
 set(CONJURE_ENGINE_PRIVATE_DEPS
     conjure::rhi
     conjure::text
+    conjure::ui
 )
 
 if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)

@@ -1,0 +1,820 @@
+#include "conjure/testing/doctest.h"
+
+#include "conjure/testing/allocation_scope.h"
+#include "conjure/testing/log_capture.h"
+#include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_environment.h"
+#include "engine_test_support.h"
+
+#include "engine/subsystems/ui_subsystem.h"
+
+#include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_ref.h"
+#include "conjure/core/error.h"
+#include "conjure/core/log.h"
+#include "conjure/core/math.h"
+#include "conjure/core/result.h"
+#include "conjure/core/string_id.h"
+#include "conjure/core/types.h"
+#include "conjure/core/uuid.h"
+#include "conjure/ecs/entity.h"
+#include "conjure/ecs/world.h"
+#include "conjure/ecs/world_hash.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/application_desc.h"
+#include "conjure/engine/engine_config.h"
+#include "conjure/engine/layer.h"
+#include "conjure/engine/project.h"
+#include "conjure/engine/ui_event_router.h"
+#include "conjure/platform/button_action.h"
+#include "conjure/platform/event.h"
+#include "conjure/platform/input.h"
+#include "conjure/platform/input_state.h"
+#include "conjure/platform/key.h"
+#include "conjure/platform/mouse_button.h"
+#include "conjure/platform/null_backend.h"
+#include "conjure/platform/window.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/scene.h"
+#include "conjure/scene/scene_manager.h"
+#include "conjure/text/glyph_pool.h"
+#include "conjure/ui/contract.h"
+#include "conjure/ui/handles.h"
+#include "conjure/ui/ui_document.h"
+#include "conjure/ui/ui_runtime.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/core/image.h"
+    #include "conjure/renderer/gpu_ids.h"
+    #include "conjure/renderer/render_target.h"
+    #include "conjure/renderer/renderer.h"
+    #include "conjure/rhi/texture_format.h"
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    #include "conjure/scripting/native_api.h"
+#endif
+
+#if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
+    #include "conjure/engine/imgui_layer.h"
+
+    #include <imgui.h>
+#endif
+
+#include <algorithm>
+#include <cstddef>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// ui_subsystem (docs/design/19_ui_system.md 4.1, 4.2, 6.2, 13.2, 17.3): a runtime creates the registry's STARTUP
+// instances during initialise(), the subsystem routes the game's pointer through the HUD (presses on a button are
+// consumed, moves and keys never are), the GAME list goes onto the game's picture (a host's target, the headless
+// runtime's off-screen target) and clears it once the UI paints nothing, a hidden surface still gets a layout, a
+// steady frame allocates nothing, the UI leaves the world_hash alone, and with scripting the event queue hands managed
+// RELEASED records for a gone instance.
+
+using namespace conjure;
+using namespace conjure::engine;
+using namespace conjure::testing;
+
+namespace {
+
+    // The frame loop's own per-frame cost, recorded in docs/design/09_cross_area_resolutions.md 4 item 15a (the same
+    // budget as test_hierarchy_propagation.cpp): 0 in Development; an MSVC Debug build sees the debug-iterator block
+    // of asset_manager::update. This budget may only go down, never up.
+    constexpr u64 EMPTY_FRAME_ALLOCATION_BUDGET = 1;
+
+    // A red screen over the whole surface with a button in its top-left quarter of the 1920 x 1080 reference, which
+    // emits Clicked when clicked.
+    constexpr std::string_view UI_SUBSYSTEM_HUD = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
+      "nextNodeId": 3, "nextMemberId": 2,
+      "contract": {"name": "TestHud", "properties": [], "events": [{"id": 1, "name": "Clicked", "payload": []}]},
+      "root": {"id": 1, "type": "panel", "name": "Root", "colour": [1, 0, 0, 1], "children": [
+        {"id": 2, "type": "button", "name": "Go", "layout": {"pivot": [0, 0],
+          "x": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 960}},
+          "y": {"anchor": 0, "position": 0, "size": {"mode": "FIXED", "value": 540}}}}]},
+      "bindings": [],
+      "routes": [{"node": 2, "on": "clicked", "do": [{"do": "emit", "event": "Clicked"}]}]})";
+
+    constexpr std::string_view UI_SUBSYSTEM_REGISTRY = R"({"format": "conjure.ui_registry", "version": 1,
+      "instances": [{"name": "Hud", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"}]})";
+
+    constexpr std::string_view UI_SUBSYSTEM_REGISTRY_PATH = "assets://ui/game.uiregistry.json";
+    constexpr std::string_view UI_SUBSYSTEM_SETTINGS = R"("ui": {"registry": "assets://ui/game.uiregistry.json"})";
+
+    void ui_subsystem_write(const std::filesystem::path &file, std::string_view text) {
+        std::filesystem::create_directories(file.parent_path());
+        std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+        REQUIRE(stream.is_open());
+        stream << text;
+    }
+
+    /// <summary>
+    /// A project in 'directory' holding the HUD and a registry that starts it, with 'settings' as its project.json
+    /// "ui" member (by default naming that registry), as an application descriptor over 'config'.
+    /// </summary>
+    [[nodiscard]] application_desc ui_subsystem_project(
+      const temp_directory &directory,
+      engine_config config,
+      std::string_view settings = UI_SUBSYSTEM_SETTINGS,
+      std::string_view registry = UI_SUBSYSTEM_REGISTRY
+    ) {
+        ui_subsystem_write(directory.path() / "assets" / "ui" / "hud.ui.json", UI_SUBSYSTEM_HUD);
+        ui_subsystem_write(directory.path() / "assets" / "ui" / "game.uiregistry.json", registry);
+        project loaded = engine_test::write_project(directory.path(), "ui_game", {}, settings);
+        config.projectPath = loaded.root_directory();
+        loaded.apply_to(config);
+        application_desc desc = engine_test::make_desc(config);
+        desc.project = std::move(loaded);
+        return desc;
+    }
+
+    [[nodiscard]] ui_subsystem &ui_subsystem_of(application &app) {
+        return CONJURE_REQUIRE_NOT_NULL(ui_subsystem::find(app.subsystems()));
+    }
+
+    [[nodiscard]] ui::instance_handle ui_subsystem_hud(application &app) {
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        return runtime.find_registered(ui::GAME_CONTEXT, "Hud");
+    }
+
+    [[nodiscard]] const ui_project_settings &ui_subsystem_settings(application &app) {
+        return CONJURE_REQUIRE_NOT_NULL(app.context().project).description().ui;
+    }
+
+    /// <summary>
+    /// Shows the HUD and runs the frame whose step 3 presents and lays it out.
+    /// </summary>
+    void ui_subsystem_show_hud(application &app) {
+        const ui::instance_handle hud = ui_subsystem_hud(app);
+        REQUIRE(hud.is_valid());
+        CONJURE_REQUIRE_OK(app.context().ui->show_screen(hud));
+        CONJURE_REQUIRE_OK(app.step_frame());
+    }
+
+    [[nodiscard]] platform::null_backend &ui_subsystem_window(application &app) {
+        platform::window &window = CONJURE_REQUIRE_NOT_NULL(app.context().window);
+        return CONJURE_REQUIRE_NOT_NULL(window.as_null());
+    }
+
+    [[nodiscard]] math::vec2 ui_subsystem_size(const platform::null_backend &window) {
+        return math::vec2(static_cast<f32>(window.window_size().x), static_cast<f32>(window.window_size().y));
+    }
+
+    [[nodiscard]] platform::event ui_subsystem_button(platform::button_action action) {
+        platform::mouse_button_event event = {};
+        event.button = platform::mouse_button::LEFT;
+        event.action = action;
+        return platform::event(event);
+    }
+
+    [[nodiscard]] platform::event ui_subsystem_key(platform::key code) {
+        platform::key_event event = {};
+        event.keyCode = code;
+        event.action = platform::button_action::PRESS;
+        return platform::event(event);
+    }
+
+    [[nodiscard]] platform::event ui_subsystem_move(f32 x, f32 y) {
+        return platform::event(platform::mouse_move_event{.position = math::vec2(x, y)});
+    }
+
+    /// <summary>
+    /// The world_hash after each of five fixed-delta frames of a runtime holding three placed entities; with 'withUi'
+    /// the HUD is shown, clicked and destroyed in between.
+    /// </summary>
+    [[nodiscard]] std::vector<u64> ui_subsystem_hashes(bool withUi) {
+        temp_directory directory(withUi ? "engine_ui_subsystem_hash_ui" : "engine_ui_subsystem_hash_plain");
+        application app(ui_subsystem_project(directory, engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        scene::scene &active = CONJURE_REQUIRE_NOT_NULL(app.context().scenes).active();
+        for (u32 index = 0; index < 3; ++index) {
+            const core::result<ecs::entity> placed = active.create_entity(core::string_id("placed"));
+            CONJURE_REQUIRE_OK(placed);
+            // Scene entities get a random guid, which the hash covers.
+            CONJURE_REQUIRE_OK(active.set_guid(placed.value(), core::uuid(0x0a11ull, index + 1)));
+            scene::local_transform place = {};
+            place.position = math::vec3(static_cast<f32>(index), 1.0f, 0.0f);
+            CONJURE_REQUIRE_OK(active.set_local_transform(placed.value(), place));
+        }
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        platform::null_backend &window = ui_subsystem_window(app);
+        const math::vec2 size = ui_subsystem_size(window);
+        const u64 queuedBefore = runtime.counters().occurrencesQueued;
+        std::vector<u64> hashes = {};
+        const auto step = [&app, &hashes]() {
+            CONJURE_REQUIRE_OK(app.step_frame(1.0 / 60.0));
+            hashes.push_back(ecs::world_hash(CONJURE_REQUIRE_NOT_NULL(app.context().world)));
+        };
+
+        step();
+        if (withUi) {
+            CONJURE_REQUIRE_OK(runtime.show_screen(ui_subsystem_hud(app)));
+        }
+        step();
+        if (withUi) {
+            window.push_event(ui_subsystem_move(size.x * 0.2f, size.y * 0.2f));
+            window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+            window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+        }
+        step();
+        step();
+        if (withUi) {
+            CHECK(runtime.counters().occurrencesQueued > queuedBefore);
+            app.stop_game_ui();
+        }
+        step();
+        app.shutdown();
+        return hashes;
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    /// <summary>
+    /// An editor on the null device, with a 64 x 64 display-referred target standing in for its Game panel's picture.
+    /// </summary>
+    struct ui_subsystem_editor {
+        temp_directory directory{"engine_ui_subsystem_editor"};
+        application app;
+        renderer::render_target_id picture = {};
+        f32 pictureSize = 64.0f;
+
+        ui_subsystem_editor() :
+            ui_subsystem_editor(UI_SUBSYSTEM_SETTINGS, 64) {
+        }
+
+        /// <summary>
+        /// An editor whose project.json "ui" member is 'settings', its picture 'size' pixels square, with 'overlay'
+        /// (when given) attached at initialise over the game's layers, as the editor's ImGui layer is.
+        /// </summary>
+        ui_subsystem_editor(std::string_view settings, u32 size, std::unique_ptr<layer> overlay = nullptr) :
+            app(ui_subsystem_project(directory, editor_config(), settings)),
+            pictureSize(static_cast<f32>(size)) {
+            if (overlay != nullptr) {
+                REQUIRE(app.layers().push_overlay(std::move(overlay)) != nullptr);
+            }
+            CONJURE_REQUIRE_OK(app.initialise());
+            renderer::render_target_desc desc = {};
+            desc.size = math::uvec2(size, size);
+            desc.colourFormat = rhi::texture_format::RGBA8_UNORM;
+            desc.withDepth = false;
+            renderer::renderer &drawing = CONJURE_REQUIRE_NOT_NULL(app.context().renderer);
+            core::result<renderer::render_target_id> created = drawing.create_render_target(desc);
+            CONJURE_REQUIRE_OK(created);
+            picture = created.value();
+        }
+
+        ~ui_subsystem_editor() {
+            app.shutdown();
+        }
+
+        ui_subsystem_editor(const ui_subsystem_editor &) = delete;
+        ui_subsystem_editor &operator=(const ui_subsystem_editor &) = delete;
+
+        [[nodiscard]] static engine_config editor_config() {
+            engine_config config = engine_test::inline_config();
+            engine_test::enable_null_rendering(config);
+            config.editor = true;
+            return config;
+        }
+
+        /// <summary>
+        /// The Game panel shows the picture in the window rectangle (100, 50) to (164, 114).
+        /// </summary>
+        void show_picture() {
+            game_ui_surface surface = make_game_ui_surface(
+              math::rect{math::vec2(100.0f, 50.0f), math::vec2(164.0f, 114.0f)}, math::vec2(pictureSize)
+            );
+            surface.pictureTarget = picture.to_u64();
+            app.set_game_ui_surface(surface);
+        }
+
+        [[nodiscard]] const renderer::render_stats &stats() {
+            return CONJURE_REQUIRE_NOT_NULL(app.context().renderer).stats();
+        }
+    };
+#endif
+}
+
+TEST_SUITE("engine/ui_subsystem") {
+
+    TEST_CASE("ui_subsystem - the project's default text budgets are the glyph pool's") {
+        const ui_text_settings pool = {text::DEFAULT_GLYPH_POOL_PAGES, text::DEFAULT_RASTERISE_PER_FRAME};
+        CHECK(ui_text_settings{} == pool);
+    }
+
+    TEST_CASE("ui_subsystem - without ui.registry the runtime exists but routes, creates and draws nothing") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CHECK(app.context().ui == nullptr);
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().ui != nullptr);
+        CHECK(app.current_ui_event_router() == nullptr);
+        CHECK_FALSE(app.context().ui->active_screen(ui::GAME_CONTEXT).is_valid());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.game_ui_has_list());
+        app.shutdown();
+        CHECK(app.context().ui == nullptr);
+    }
+
+    TEST_CASE("ui_subsystem - a runtime creates the registry's STARTUP instances during initialise, hidden") {
+        log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_startup");
+        application app(ui_subsystem_project(directory, engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+
+        // Before the first frame, so before scripting's first flush: every OnCreate finds the instance.
+        const ui::instance_handle hud = ui_subsystem_hud(app);
+        CHECK(hud.is_valid());
+        CHECK(app.context().ui->is_alive(hud));
+        CHECK_FALSE(app.context().ui->active_screen(ui::GAME_CONTEXT).is_valid());
+        CHECK(app.current_ui_event_router() == &ui_subsystem_of(app));
+
+        // Started already: starting again creates nothing more; stopping destroys them.
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        CHECK(ui_subsystem_hud(app) == hud);
+        app.stop_game_ui();
+        CHECK_FALSE(app.context().ui->is_alive(hud));
+        CHECK_FALSE(ui_subsystem_hud(app).is_valid());
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.shutdown();
+        CHECK(app.current_ui_event_router() == nullptr);
+    }
+
+    TEST_CASE("ui_subsystem - a press on a HUD button is consumed, but moves and keys always reach the input state") {
+        temp_directory directory("engine_ui_subsystem_routing");
+        application app(ui_subsystem_project(directory, engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        platform::null_backend &window = ui_subsystem_window(app);
+        const platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        // The null window's framebuffer is its logical size: a window position is a surface pixel.
+        REQUIRE(window.framebuffer_size() == window.window_size());
+        const math::vec2 size = ui_subsystem_size(window);
+
+        // Over the button (the top-left quarter of the reference, so of any surface under MATCH_MIN at 16:9).
+        window.push_event(ui_subsystem_move(size.x * 0.2f, size.y * 0.2f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        CHECK(input.snapshot().mousePosition == math::vec2(size.x * 0.2f, size.y * 0.2f));
+
+        // The cursor stays continuous over the button; the press is the button's, W and Space are the game's.
+        window.push_event(ui_subsystem_move(size.x * 0.25f, size.y * 0.2f));
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        window.push_event(ui_subsystem_key(platform::key::W));
+        window.push_event(ui_subsystem_key(platform::key::SPACE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(input.snapshot().mousePosition == math::vec2(size.x * 0.25f, size.y * 0.2f));
+        CHECK(input.snapshot().mouseDelta == math::vec2(size.x * 0.05f, 0.0f));
+        CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+        CHECK(input.snapshot().is_key_pressed(platform::key::W));
+        CHECK(input.snapshot().is_key_pressed(platform::key::SPACE));
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+
+        window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+
+        // Off the button, over the red panel: no capture, and a press reaches the game.
+        window.push_event(ui_subsystem_move(size.x * 0.9f, size.y * 0.9f));
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        CHECK(input.snapshot().is_mouse_button_pressed(platform::mouse_button::LEFT));
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - a pointer move maps from window units to the picture's pixels") {
+        temp_directory directory("engine_ui_subsystem_scale");
+        application app(ui_subsystem_project(directory, engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        platform::null_backend &window = ui_subsystem_window(app);
+        window.simulate_content_scale(math::vec2(2.0f, 2.0f));
+        ui_subsystem_show_hud(app);
+        const math::uvec2 units = window.window_size();
+        REQUIRE(window.framebuffer_size() == math::uvec2(units.x * 2, units.y * 2));
+        const math::vec2 size = ui_subsystem_size(window);
+
+        // The button spans the left half of the picture's width, so of the window's: 0.45 is over it, 0.55 past it.
+        window.push_event(ui_subsystem_move(size.x * 0.45f, size.y * 0.2f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        window.push_event(ui_subsystem_move(size.x * 0.55f, size.y * 0.2f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - a runtime whose ui.registry names no asset fails initialise and keeps no UI") {
+        log_capture logs = {};
+        logs.allow_errors();
+        temp_directory directory("engine_ui_subsystem_no_registry");
+        application app(ui_subsystem_project(
+          directory, engine_test::inline_config(), R"("ui": {"registry": "assets://ui/missing.uiregistry.json"})"
+        ));
+        const core::result<void> started = app.initialise();
+        REQUIRE_FALSE(started.has_value());
+        CHECK(started.get_error().generic_code() == core::error_code::NOT_FOUND);
+        CHECK(started.get_error().message().find("ui.registry") != std::string::npos);
+        CHECK(app.context().ui == nullptr);
+        CHECK(app.current_ui_event_router() == nullptr);
+        app.shutdown();
+        CHECK(app.context().ui == nullptr);
+    }
+
+    TEST_CASE("ui_subsystem - a registry document that does not load creates no instance, and the others start") {
+        log_capture logs = {};
+        logs.allow_errors();
+        temp_directory directory("engine_ui_subsystem_broken");
+        ui_subsystem_write(directory.path() / "assets" / "ui" / "broken.ui.json", R"({"format": "conjure.ui"})");
+        constexpr std::string_view registry = R"({"format": "conjure.ui_registry", "version": 1, "instances": [
+          {"name": "Broken", "asset": "assets://ui/broken.ui.json", "create": "STARTUP"},
+          {"name": "Hud", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"}]})";
+        application app(ui_subsystem_project(directory, engine_test::inline_config(), UI_SUBSYSTEM_SETTINGS, registry));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK(ui_subsystem_hud(app).is_valid());
+        CHECK_FALSE(app.context().ui->find_registered(ui::GAME_CONTEXT, "Broken").is_valid());
+        const std::vector<std::string> errors = logs.messages(core::log_level::ERR);
+        CHECK(std::ranges::count_if(errors, [](const std::string &text) {
+                  return text.find("'Broken' of the UI registry creates no instance") != std::string::npos;
+              })
+              == 1);
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - game UI activity leaves world_hash unchanged") {
+        // The same frames with and without the HUD shown, clicked and destroyed hash the same world, frame by frame.
+        const std::vector<u64> plain = ui_subsystem_hashes(false);
+        const std::vector<u64> withUi = ui_subsystem_hashes(true);
+        REQUIRE(plain.size() == 5);
+        CHECK(withUi == plain);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE("ui_subsystem - the editor draws the game's UI onto its Game panel's picture, never its back buffer") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        // The editor creates the game's instances at Play only.
+        CHECK_FALSE(ui_subsystem_hud(app).is_valid());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+
+        // No Game panel yet (the WINDOW surface): the editor's back buffer is not the game's picture.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.game_ui_has_list());
+        CHECK(editor.stats().uiListsDrawn == 0);
+
+        // The panel shows the picture: the list goes onto its target, which no camera renders into.
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.game_ui_has_list());
+        CHECK(editor.stats().uiListsDrawn == 1);
+        CHECK(editor.stats().uiListsRefused == 0);
+        CHECK(editor.stats().uiOnlyViews == 1);
+
+        // Stop: one empty list clears the picture, then no list is extracted.
+        app.stop_game_ui();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.game_ui_has_list());
+        CHECK(editor.stats().uiOnlyViews == 1);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(editor.stats().uiOnlyViews == 0);
+        CHECK(editor.stats().uiListsDrawn == 0);
+    }
+
+    TEST_CASE("ui_subsystem - a hidden surface keeps a layout, routes nothing and draws nothing") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        // Edit mode: the Game panel hands over a hidden surface every frame before Play.
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        const u64 layoutsBefore = app.context().ui->counters().layoutsRun;
+        ui_subsystem_show_hud(app);
+        // A layout exists before the first non-empty surface: the context laid out against the whole picture.
+        CHECK(app.context().ui->counters().layoutsRun > layoutsBefore);
+        platform::null_backend &window = ui_subsystem_window(app);
+        window.push_event(ui_subsystem_move(10.0f, 10.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        CHECK_FALSE(app.game_ui_has_list());
+        CHECK(editor.stats().uiListsDrawn == 0);
+
+        // The panel opens: the picture's top-left corner is at window (100, 50), one window unit per pixel.
+        editor.show_picture();
+        window.push_event(ui_subsystem_move(110.0f, 60.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.game_ui_has_list());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+
+        // A second Play while the panel is hidden is a new game: it lays out before its first picture too.
+        app.stop_game_ui();
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        const u64 secondPlayBefore = app.context().ui->counters().layoutsRun;
+        ui_subsystem_show_hud(app);
+        CHECK(app.context().ui->counters().layoutsRun > secondPlayBefore);
+        app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - a cursor that leaves while the surface is hidden no longer hovers the button") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        platform::null_backend &window = ui_subsystem_window(app);
+        window.push_event(ui_subsystem_move(110.0f, 60.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+
+        app.set_game_ui_surface(game_ui_surface::hidden());
+        window.push_event(platform::event(platform::cursor_enter_event{.entered = false}));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+
+        // The picture comes back with the cursor still outside the window: nothing is hovered until it moves in.
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        window.push_event(ui_subsystem_move(110.0f, 60.0f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - a pointer maps through the Game panel's picture at its pixel scale") {
+        // 128 pixels shown in 64 window units: two pixels per unit. The button is the picture's top-left 64 x 36.
+        ui_subsystem_editor editor(UI_SUBSYSTEM_SETTINGS, 128);
+        application &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        platform::null_backend &window = ui_subsystem_window(app);
+        window.push_event(ui_subsystem_move(128.0f, 60.0f));       // pixel (56, 20)
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        window.push_event(ui_subsystem_move(136.0f, 60.0f));       // pixel (72, 20), past the button
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        app.stop_game_ui();
+    }
+
+#if defined(CONJURE_BUILD_EDITOR) && CONJURE_BUILD_EDITOR
+    TEST_CASE("ui_subsystem - a person's click on the Game panel's picture reaches the HUD once ImGui lets go") {
+        // The editor's ImGui layer sees every pumped event before the game's UI does. Until the Game panel's handoff
+        // takes effect at a NewFrame, ImGui wants the mouse, and the layer keeps the person's moves and presses.
+        std::unique_ptr<imgui_layer> owned = std::make_unique<imgui_layer>();
+        imgui_layer &imgui = *owned;
+        ui_subsystem_editor editor(UI_SUBSYSTEM_SETTINGS, 128, std::move(owned));
+        application &app = editor.app;
+        editor.show_picture();
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+        const platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        platform::null_backend &window = ui_subsystem_window(app);
+        REQUIRE(imgui.context() != nullptr);
+
+        // A handler of the HUD's Clicked event, as a game script's subscription is.
+        const ui::instance_handle hud = ui_subsystem_hud(app);
+        ui::member_index clicked = ui::NO_MEMBER;
+        {
+            const std::optional<assets::asset_id> id = app.context().assets->find("assets://ui/hud.ui.json");
+            REQUIRE(id.has_value());
+            const core::result<assets::asset_handle> document = app.context().assets->load_blocking(*id);
+            CONJURE_REQUIRE_OK(document);
+            const ui::ui_document &loaded = CONJURE_REQUIRE_NOT_NULL(document.value().get<ui::ui_document>());
+            const ui::contract_event *event = loaded.contract().find_event("Clicked");
+            REQUIRE(event != nullptr);
+            clicked = event->index;
+        }
+        ui::subscription_desc subscription = {};
+        subscription.instance = hud;
+        subscription.event = clicked;
+        subscription.managedSlot = 3;
+        subscription.managedGeneration = 1;
+        CONJURE_REQUIRE_OK(runtime.subscribe(subscription));
+
+        // The frame pumps its events before its NewFrame recomputes WantCaptureMouse, so the value set here is the
+        // one the layer reads during the next step, as the previous frame's NewFrame would have left it.
+        const auto imgui_wants_mouse = [&imgui](bool wants) {
+            ImGui::SetCurrentContext(imgui.context());
+            ImGui::GetIO().WantCaptureMouse = wants;
+        };
+        const u64 queuedBefore = runtime.counters().occurrencesQueued;
+        const u64 consumedBefore = imgui.stats().eventsConsumed;
+
+        // ImGui holds the mouse: the move and the press stop at the layer. The release passes, but nothing is armed.
+        imgui_wants_mouse(true);
+        window.push_event(ui_subsystem_move(128.0f, 60.0f));       // pixel (56, 20), over the button
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(imgui.stats().eventsConsumed == consumedBefore + 2);
+        CHECK(app.ui_capture() == ui_capture_flags::NONE);
+        CHECK(runtime.counters().occurrencesQueued == queuedBefore);
+
+        // ImGui lets go: the person's next move reaches the UI through the picture's map, and the press over the
+        // button stays with the UI instead of reaching the input state.
+        imgui_wants_mouse(false);
+        window.push_event(ui_subsystem_move(129.0f, 60.0f));       // pixel (58, 20)
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(imgui.stats().eventsConsumed == consumedBefore + 2);
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+        CHECK(runtime.counters().occurrencesQueued == queuedBefore);
+
+        // The release in a later frame is the click: the HUD emits Clicked once, for its handler.
+        imgui_wants_mouse(false);
+        window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(runtime.counters().occurrencesQueued == queuedBefore + 1);
+        std::vector<ui::event_delivery> records = {};
+        std::vector<std::byte> payload = {};
+        REQUIRE(runtime.take_events(records, payload) == 1);
+        CHECK(records[0].instance == hud);
+        CHECK(records[0].event == clicked);
+        CHECK(records[0].managedSlot == subscription.managedSlot);
+        CHECK(records[0].managedGeneration == subscription.managedGeneration);
+        CHECK_FALSE(records[0].released);
+        app.stop_game_ui();
+    }
+#endif
+
+    TEST_CASE("ui_subsystem - Play starts the UI from the settings the editor hands over") {
+        log_capture logs = {};
+        logs.allow_errors();
+        // The editor opened a project with no UI; the game maker's first UI document set ui.registry since.
+        ui_subsystem_editor editor("", 64);
+        application &app = editor.app;
+        CHECK(app.current_ui_event_router() == nullptr);
+        editor.show_picture();
+
+        ui_project_settings missing = {};
+        missing.registry = "assets://ui/missing.uiregistry.json";
+        const core::result<void> failed = app.start_game_ui(missing);
+        REQUIRE_FALSE(failed.has_value());
+        CHECK(failed.get_error().generic_code() == core::error_code::NOT_FOUND);
+        CHECK_FALSE(ui_subsystem_hud(app).is_valid());
+
+        ui_project_settings settings = {};
+        settings.registry = std::string(UI_SUBSYSTEM_REGISTRY_PATH);
+        settings.defaultFont = "assets://fonts/none.font.json";
+        CONJURE_REQUIRE_OK(app.start_game_ui(settings));
+        CHECK(ui_subsystem_hud(app).is_valid());
+        CHECK(app.current_ui_event_router() == &ui_subsystem_of(app));
+        CHECK(logs.contains(core::log_level::ERR, "ui.default_font 'assets://fonts/none.font.json'"));
+
+        // The router is in place: a press on the button is the UI's.
+        ui_subsystem_show_hud(app);
+        const platform::input &input = CONJURE_REQUIRE_NOT_NULL(app.context().input);
+        platform::null_backend &window = ui_subsystem_window(app);
+        window.push_event(ui_subsystem_move(110.0f, 60.0f));
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.ui_capture() == ui_capture_flags::POINTER);
+        CHECK_FALSE(input.snapshot().is_mouse_button_down(platform::mouse_button::LEFT));
+        app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - a steady frame of a shown HUD allocates nothing") {
+        ui_subsystem_editor editor = {};
+        application &app = editor.app;
+        editor.show_picture();
+        // The same editor before Play, with no instance, stays within the frame loop's recorded budget: a failure here
+        // is not the UI's. The UI frame is held to this empty frame, so the UI adds nothing to it.
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        u64 emptyFrame = 0;
+        for (u32 frame = 0; frame < 3; ++frame) {
+            allocation_scope scope = {};
+            CONJURE_REQUIRE_OK(app.step_frame());
+            emptyFrame = std::max(emptyFrame, scope.allocation_count());
+        }
+        CHECK_MESSAGE(
+          emptyFrame <= EMPTY_FRAME_ALLOCATION_BUDGET,
+          "the editor's empty frame allocated " << emptyFrame << " block(s); the recorded frame-loop budget is "
+            << EMPTY_FRAME_ALLOCATION_BUDGET << " (09_cross_area_resolutions.md 4 item 15a)"
+        );
+
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        ui_subsystem_show_hud(app);
+        // Both slots of the render scene pair get their list, and publish, update, layout, paint and extract warm up.
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        REQUIRE(app.game_ui_has_list());
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CAPTURE(frame);
+            allocation_scope scope = {};
+            CONJURE_REQUIRE_OK(app.step_frame());
+            const u64 allocations = scope.allocation_count();
+            CHECK_MESSAGE(
+              allocations <= emptyFrame,
+              "a steady UI frame allocated " << allocations << " block(s); the empty frame " << emptyFrame
+            );
+        }
+        CHECK(app.game_ui_has_list());
+        app.stop_game_ui();
+    }
+
+    TEST_CASE("ui_subsystem - a headless runtime draws its UI onto the off-screen target with no camera [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_offscreen");
+        application app(ui_subsystem_project(directory, engine_test::software_offscreen_config(64, 64)));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ui_subsystem_show_hud(app);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.game_ui_has_list());
+        const renderer::render_stats &stats = CONJURE_REQUIRE_NOT_NULL(app.context().renderer).stats();
+        CHECK(stats.uiListsDrawn == 1);
+        CHECK(stats.uiOnlyViews == 1);
+
+        // The red root panel fills the picture outside the button, which paints nothing.
+        const core::result<core::image> readBack = app.read_back_offscreen();
+        CONJURE_REQUIRE_OK(readBack);
+        const core::rgba8 corner = readBack.value().pixel(60, 60);
+        CHECK(corner.r == 255);
+        CHECK(corner.g == 0);
+        CHECK(corner.b == 0);
+        CHECK(corner.a == 255);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        app.shutdown();
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("ui_subsystem - scripting takes a click as a PENDING record and a gone instance as a RELEASED one") {
+        temp_directory directory("engine_ui_subsystem_events");
+        engine_config config = engine_test::inline_config();
+        config.scripting.enabled = true;
+        config.scripting.required = true;
+        config.scripting.useNullHost = true;
+        config.scripting.hotReload = false;
+        application app(ui_subsystem_project(directory, config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(app.context().scripting != nullptr);
+        ui_subsystem &subsystem = ui_subsystem_of(app);
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(app.context().ui);
+
+        const ui::instance_handle hud = ui_subsystem_hud(app);
+        ui::member_index clicked = ui::NO_MEMBER;
+        {
+            const std::optional<assets::asset_id> id = app.context().assets->find("assets://ui/hud.ui.json");
+            REQUIRE(id.has_value());
+            const core::result<assets::asset_handle> document = app.context().assets->load_blocking(*id);
+            CONJURE_REQUIRE_OK(document);
+            const ui::ui_document &loaded = CONJURE_REQUIRE_NOT_NULL(document.value().get<ui::ui_document>());
+            const ui::contract_event *event = loaded.contract().find_event("Clicked");
+            REQUIRE(event != nullptr);
+            clicked = event->index;
+        }
+        ui::subscription_desc subscription = {};
+        subscription.instance = hud;
+        subscription.event = clicked;
+        subscription.managedSlot = 7;
+        subscription.managedGeneration = 1;
+        CONJURE_REQUIRE_OK(runtime.subscribe(subscription));
+        ui_subsystem_show_hud(app);
+        CHECK(subsystem.event_counters().recordsTaken == 0);
+
+        platform::null_backend &window = ui_subsystem_window(app);
+        const math::vec2 size = ui_subsystem_size(window);
+        window.push_event(ui_subsystem_move(size.x * 0.2f, size.y * 0.2f));
+        window.push_event(ui_subsystem_button(platform::button_action::PRESS));
+        window.push_event(ui_subsystem_button(platform::button_action::RELEASE));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        const ui_event_counters clickedCounters = subsystem.event_counters();
+        CHECK(clickedCounters.recordsTaken == 1);
+        const auto returned = [](const ui_event_counters &counters, conjure_ui_event_status status) {
+            return counters.returnedByStatus[static_cast<usize>(status)];
+        };
+        // Managed answers the PENDING record (the null host delivers it once its runtime is ready).
+        CHECK(
+          returned(clickedCounters, conjure_ui_event_status::PENDING)
+            + returned(clickedCounters, conjure_ui_event_status::DELIVERED)
+          == 1
+        );
+        CHECK(returned(clickedCounters, conjure_ui_event_status::RELEASED) == 0);
+
+        // The instance goes: its subscription comes back once, RELEASED, and nothing more after it.
+        CONJURE_REQUIRE_OK(runtime.destroy_instance(hud));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(subsystem.event_counters().recordsTaken == 2);
+        CHECK(returned(subsystem.event_counters(), conjure_ui_event_status::RELEASED) == 1);
+        app.shutdown();
+    }
+#endif
+}

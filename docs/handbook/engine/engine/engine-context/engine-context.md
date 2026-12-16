@@ -54,6 +54,7 @@ struct engine_context
 <tr><td>public</td><td><code class="signature">scripting</code></td><td><code class="signature"><a href="../../scripting/script-runtime/script-runtime.html">conjure::<wbr>scripting::<wbr>script_<wbr>runtime</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">stats</code></td><td><code class="signature"><span class="k">const</span> <a href="../frame-stats/frame-stats.html">frame_stats</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">time</code></td><td><code class="signature"><span class="k">const</span> <a href="../engine-time/engine-time.html">engine_time</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
+<tr><td>public</td><td><code class="signature">ui</code></td><td><code class="signature"><a href="../../ui/ui-runtime/ui-runtime.html">conjure::<wbr>ui::<wbr>ui_<wbr>runtime</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">window</code></td><td><code class="signature"><a href="../../platform/window/window.html">platform::window</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>public</td><td><code class="signature">world</code></td><td><code class="signature"><a href="../../ecs/world/world.html">ecs::world</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 </tbody>

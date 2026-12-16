@@ -68,6 +68,10 @@ namespace conjure::modules {
     class module_manager;
 }
 
+namespace conjure::ui {
+    class ui_runtime;
+}
+
 namespace conjure::engine {
 
     class application;
@@ -119,5 +123,9 @@ namespace conjure::engine {
         // Distribution builds, so every Diagnostics.Draw call is a silent no-op there. Thread-safe
         // (renderer::debug_draw).
         conjure::renderer::debug_draw *debugDraw = nullptr;
+        // Appended after debugDraw for the same reason. The game's UI runtime (docs/design/19_ui_system.md 3.2),
+        // owned by the UI subsystem: set at its startup, cleared at its shutdown; nullptr without one (no UI
+        // subsystem in this application), before that startup and after that shutdown. Main thread only.
+        conjure::ui::ui_runtime *ui = nullptr;
     };
 }

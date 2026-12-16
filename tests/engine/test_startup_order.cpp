@@ -192,10 +192,16 @@ TEST_SUITE("engine/startup_order") {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
         CHECK(position("renderer") > position("scene"));
         CHECK(position("renderer") < position("modules"));
+        // The game UI starts right after the renderer, whose picture it draws on (docs/design/19_ui_system.md 17.3).
+        CHECK(position("ui") == position("renderer") + 1);
 #endif
+        CHECK(position("ui") > position("scene"));
+        CHECK(position("ui") < position("modules"));
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
         CHECK(position("scripting") < position("modules"));
         CHECK(position("scripting") > position("scene"));
+        // Before scripting, so post_startup creates the game's UI before any script's OnCreate.
+        CHECK(position("ui") < position("scripting"));
 #endif
         app.shutdown();
     }

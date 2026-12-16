@@ -55,6 +55,7 @@ set(CONJURE_ENGINE_TEST_SOURCES
     test_rhi_subsystem.cpp
     test_startup_order.cpp
     test_ui_event_router.cpp
+    test_ui_subsystem.cpp
 )
 
 set(CONJURE_ENGINE_TEST_DEPS
@@ -64,6 +65,8 @@ set(CONJURE_ENGINE_TEST_DEPS
     conjure::platform
     conjure::rhi
     conjure::scene
+    conjure::text
+    conjure::ui
 )
 if(TARGET conjure::renderer)
     list(APPEND CONJURE_ENGINE_TEST_SOURCES test_renderer_subsystem.cpp)

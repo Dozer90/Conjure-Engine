@@ -13,7 +13,7 @@ go through `application::step_frame()`.
 | Public types | `application`, `application_desc`, `command_line`, `engine_config`, `project`, `engine_context`, `engine_subsystem`, `layer`, `layer_stack`, `game_layer`, `imgui_layer` (editor), `debug_overlay_layer` (non-Distribution), `engine_time`, `fixed_step_clock`, `frame_memory`, `frame_stats`, `engine_phase`, `engine_error`, `exit_code`, `engine_version`, `export`, `diagnostics/check_registry`, `ui_event_router` (with `ui_capture_flags` and `game_ui_surface`) | 06 2, 4; 19 4.2 |
 | Frame loop | `frame_loop.{h,cpp}` (steps 1-16 of 06 3.1, the failure rules of 06 6), `frame_pacer.{h,cpp}` (06 3.3), `main_thread_queue.{h,cpp}` | 06 3.1, 3.3, 6 |
 | Services | `engine_services.h` (every module object as a `unique_ptr`, declared in startup order), `executable_path.{h,cpp}` | 06 5 |
-| Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3 |
+| Subsystem adapters | `subsystems/{platform,rhi,assets,ecs,scene,audio,physics,renderer,ui,scripting,modules}_subsystem.{h,cpp}`, `subsystems/renderer_components.h`, `subsystems/audio_components.h` (the `CONJURE_COMPONENT` names of the renderer and audio components, R7), `subsystems/model_prefab_converter.{h,cpp}` | 06 2.9, 3.4; 09 section 3; 19 4.1, 17.3 |
 | Module consumers | `module_consumers/{ecs,assets,scripting}_module_consumer.{h,cpp}`, `module_consumers/module_content_file_system.{h,cpp}` (`modules://<name>/`, R24), `builtin_modules.{h,cpp}` (manifest-only static modules, R18) | 07 D3/D6/4.1/9 |
 | Export | `export_pipeline.cpp`, `export_commands.{h,cpp}` (the dotnet command lines of step 3) | 06 3.6, R21, R39 |
 
@@ -21,7 +21,7 @@ go through `application::step_frame()`.
 
 `application::initialise()` runs the twenty steps of 06 3.4: log sinks, `validate()`, the job system, frame
 memory, the vfs mounts (`project://`, `assets://`, `engine://`, `cooked://`; `modules://` joins at step 15),
-then the adapters in the order platform, rhi, assets, ecs, scene, audio, physics, renderer, scripting,
+then the adapters in the order platform, rhi, assets, ecs, scene, audio, physics, renderer, ui, scripting,
 modules (the subsystems a module entry adds through the `application` service join right behind it, step
 15), the user-added subsystems (step 16), every `post_startup` (the asset scan happens here, R33), every
 `register_systems` + `scheduler::finalise()`, the layers' `on_attach` and the startup scene. `register_systems`
@@ -119,6 +119,26 @@ those another writer (a script's `component_add`, an editor command) put on an e
 Disabled and inactive entities are kept up to date; a steady state changes nothing, stamps no column and allocates
 nothing beyond the growth of that set.
 `test_renderer_subsystem.cpp` runs the cases on the null device and with rendering disabled.
+
+`ui_subsystem` (`docs/design/19_ui_system.md` 4.1, 17.3) owns the game's `ui::ui_runtime`, published as
+`engine_context::ui`. Its startup registers the UI asset types before the asset scan and, in a project with
+`ui.registry` and no router a host installed first, installs the subsystem as the application's `ui_event_router`:
+pointer moves are mapped from window coordinates into the surface's pixels (the `game_ui_surface` transform in
+PICTURE mode, the game picture's size over the window's size in WINDOW mode). `post_startup` installs the image-metrics provider (the
+renderer's loaded texture assets), the font provider (loaded font families, `ui.default_font` for the null id, the
+tofu fallback while a family loads), the UI event queue as the script runtime's event source, and in a runtime creates
+the registry's STARTUP instances before the startup scene; the editor creates them at Play
+(`application::start_game_ui`, given the ui settings of the project it edits, which may have gained `ui.registry` or
+a new `ui.default_font` since startup) and destroys them at Stop (`stop_game_ui`). `engine.ui_publish` and `engine.ui_update`
+run in SYNC before `engine.render_sync` and `engine.audio_sync`, also paused; `engine.ui_extract` (EXTRACT, with a
+renderer) uploads the glyph pool's dirty pages through `renderer_subsystem::upload_ui_glyph_page` and copies the GAME
+paint into `render_scene::uiLists` with `gamePicture` set, onto the host's target, the headless off-screen target or
+a windowed runtime's swapchain, never the editor's back buffer. Once the UI paints nothing one empty list clears the
+picture, then none is extracted. The event queue maps each `ui::event_delivery` to a `conjure_ui_event_record`
+(RELEASED for a gone instance's subscription, else PENDING; `call_id` 0) and only counts the statuses managed writes
+back. `tests/engine/test_ui_subsystem.cpp` covers startup and its failures, routing and pointer scaling, the hidden
+surface, the editor's picture and Play settings, the headless target on the software adapter, steady-frame
+allocations, an unchanged `world_hash` and the event queue.
 
 A startup scene whose source no longer imports (`asset_record_status::IMPORT_FAILED`, the cache keeps the old
 blob) is `STARTUP_SCENE_FAILED` for the runtime; the editor loads the cached copy. When the startup scene does not

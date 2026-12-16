@@ -482,10 +482,12 @@ from a note in detail, the note is right.
     A Debug test executable still sees one block per frame, the
     debug-iterator proxy of the local `std::vector` in `assets::detail::completion_queue::drain`
     (`asset_manager::update`), so `test_hierarchy_propagation` pins `EMPTY_FRAME_ALLOCATION_BUDGET = 1` (13
-    before); the prefab churn costs 20 blocks per frame in Development and 258 in Debug, none in the frame
-    loop (101 the local graveyard vector of `core::event::finish_emit` behind `scene::bump_structure`, 100 the
-    temporary `command_buffer` that `std::swap` builds in `ecs::world::drain_deferred` once per
-    `scene::destroy`, 57 the archive shape, link pass and report vectors of `prefab::instantiate_many`), so
+    before), and `test_ui_subsystem` holds its empty frame to a copy of that constant (the two cases are in
+    different test executables), so both copies go down together; the prefab churn costs 20 blocks per frame
+    in Development and 258 in Debug, none in the frame loop (101 the local graveyard vector of
+    `core::event::finish_emit` behind `scene::bump_structure`, 100 the temporary `command_buffer` that
+    `std::swap` builds in `ecs::world::drain_deferred` once per `scene::destroy`, 57 the archive shape, link
+    pass and report vectors of `prefab::instantiate_many`), so
     `test_prefab_spawn_destroy` pins `STEADY_FRAME_ALLOCATION_BUDGET = 258` (542 before). Both budgets may only
     go down. They and the renderer_subsystem gate (a frame with a camera, a mesh and a light costs no more than
     the empty frame, both measured in the same executable over five baseline frames) were measured on MSVC

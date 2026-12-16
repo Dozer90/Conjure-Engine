@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`game_ui_surface`](ui-event-router/game-ui-surface.md) | The game&#x27;s picture in the window and the map from window coordinates (those pointer events carry, <code>platform::mouse_move_event::position</code>) to surface pixels: surface = <code>xAxis</code> * x + <code>yAxis</code> * y + offset, a 2 x 3 affine transform. Only a <code>PICTURE</code> surface sets the rectangle, the size and the transform; a <code>WINDOW</code> surface takes its size and scale from the game&#x27;s whole picture (the window, or a headless runtime&#x27;s off-screen target). |
+| [`game_ui_surface`](ui-event-router/game-ui-surface.md) | The game&#x27;s picture in the window and the map from window coordinates (those pointer events carry, <code>platform::mouse_move_event::position</code>) to surface pixels: surface = <code>xAxis</code> * x + <code>yAxis</code> * y + offset, a 2 x 3 affine transform. Only a <code>PICTURE</code> surface sets the rectangle, the size and the transform; a <code>WINDOW</code> surface takes its size and scale from the game&#x27;s whole picture (the window, or a headless runtime&#x27;s off-screen target). <code>pictureTarget</code> names the render target that holds the picture, which the game UI draws into: a host that renders the picture off-screen (the editor&#x27;s Game panel, a screenshot of the game) sets its target; 0, the default, is the window&#x27;s swapchain, or a headless runtime&#x27;s off-screen target. |
 
 ## Classes
 
@@ -34,7 +34,8 @@ enum class game_ui_surface_mode : u8 {
     WINDOW,     // no host maps the picture: the surface is the game's whole picture (the window's framebuffer;
                 // a headless runtime's off-screen target)
     PICTURE,    // a host shows the picture at windowRect: pointer events map through the transform
-    HIDDEN      // a host shows no picture: the surface is empty; the UI keeps its last layout, ignores pointers
+    HIDDEN      // a host shows no picture: the surface is empty; the UI keeps its last non-empty surface's
+                // layout (the WINDOW surface's when it has had none), paints nothing and ignores pointers
 };
 ```
 

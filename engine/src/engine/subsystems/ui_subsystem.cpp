@@ -1,0 +1,662 @@
+#include "engine/subsystems/ui_subsystem.h"
+
+#include "conjure/engine/application.h"
+#include "conjure/engine/engine_config.h"
+#include "conjure/engine/log_category.h"
+#include "conjure/engine/project.h"
+
+#include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_slot.h"
+#include "conjure/core/assert.h"
+#include "conjure/core/jobs/main_thread.h"
+#include "conjure/core/log.h"
+#include "conjure/ecs/scheduler.h"
+#include "conjure/ecs/system_phase.h"
+#include "conjure/text/glyph_pool.h"
+#include "conjure/text/text_layout.h"
+#include "conjure/ui/draw_data.h"
+#include "conjure/ui/register.h"
+#include "conjure/ui/ui_document.h"
+#include "conjure/ui/ui_registry.h"
+#include "conjure/ui/ui_runtime.h"
+#include "conjure/ui/value.h"
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "engine/subsystems/renderer_subsystem.h"
+
+    #include "conjure/renderer/texture_asset.h"
+    #include "conjure/renderer/ui_draw_list.h"
+#endif
+
+#include <cstddef>
+#include <format>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+using namespace conjure;
+using namespace conjure::engine;
+
+// The draw data is copied into the renderer's list flat (docs/design/19_ui_system.md 13.2), its materials and the
+// change methods by value, so each layout is pinned against the other side here, where both are in view.
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+static_assert(sizeof(ui::draw_vertex) == sizeof(renderer::ui_vertex), "draw_vertex and ui_vertex share one layout");
+static_assert(offsetof(ui::draw_vertex, position) == offsetof(renderer::ui_vertex, position), "position offset");
+static_assert(offsetof(ui::draw_vertex, uv) == offsetof(renderer::ui_vertex, uv), "uv offset");
+static_assert(offsetof(ui::draw_vertex, colour) == offsetof(renderer::ui_vertex, colour), "colour offset");
+static_assert(offsetof(ui::draw_vertex, params) == offsetof(renderer::ui_vertex, params), "params offset");
+static_assert(std::is_trivially_copyable_v<ui::draw_vertex> && std::is_trivially_copyable_v<renderer::ui_vertex>);
+static_assert(
+  static_cast<u8>(ui::draw_material::SOLID) == static_cast<u8>(renderer::ui_material::SOLID)
+  && static_cast<u8>(ui::draw_material::IMAGE) == static_cast<u8>(renderer::ui_material::IMAGE)
+  && static_cast<u8>(ui::draw_material::SDF_TEXT) == static_cast<u8>(renderer::ui_material::SDF_TEXT)
+  && static_cast<u8>(ui::draw_material::COVERAGE_TEXT) == static_cast<u8>(renderer::ui_material::COVERAGE_TEXT),
+  "ui::draw_material converts to renderer::ui_material by value"
+);
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+static_assert(
+  static_cast<u8>(ui::change_method::DIRECT) == static_cast<u8>(conjure_ui_change_method::DIRECT)
+  && static_cast<u8>(ui::change_method::SCRIPT) == static_cast<u8>(conjure_ui_change_method::SCRIPT)
+  && static_cast<u8>(ui::change_method::INDIRECT) == static_cast<u8>(conjure_ui_change_method::INDIRECT)
+  && static_cast<u8>(ui::change_method::TOOL) == static_cast<u8>(conjure_ui_change_method::TOOL)
+  && static_cast<u8>(ui::change_method::RESET) == static_cast<u8>(conjure_ui_change_method::RESET),
+  "ui::change_method converts to conjure_ui_change_method by value"
+);
+static_assert(
+  static_cast<usize>(conjure_ui_event_status::RELEASED) + 1 == ui_event_counters{}.returnedByStatus.size(),
+  "ui_event_counters counts every conjure_ui_event_status"
+);
+#endif
+
+namespace {
+
+    [[nodiscard]] math::rect ui_subsystem_surface_rect(math::vec2 size) noexcept {
+        return math::rect{math::vec2(0.0f), size};
+    }
+
+    [[nodiscard]] math::vec2 ui_subsystem_to_vec2(math::uvec2 size) noexcept {
+        return math::vec2(static_cast<f32>(size.x), static_cast<f32>(size.y));
+    }
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// ui_event_queue
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+
+ui_subsystem::ui_event_queue::ui_event_queue(ui::ui_runtime &runtime) :
+    mRuntime(&runtime) {
+}
+
+ui_subsystem::ui_event_queue::~ui_event_queue() = default;
+
+scripting::ui_event_batch ui_subsystem::ui_event_queue::take_ui_events() {
+    const u32 count = mRuntime->take_events(mDeliveries, mPayload);
+    mRecords.resize(count);
+    for (u32 index = 0; index < count; ++index) {
+        const ui::event_delivery &delivery = mDeliveries[index];
+        conjure_ui_event_record &record = mRecords[index];
+        record = {};
+        record.instance = delivery.instance.to_u64();
+        record.context = static_cast<u32>(delivery.context);
+        record.member = delivery.event;
+        record.subscription = delivery.managedSlot;
+        record.subscription_generation = delivery.managedGeneration;
+        record.payload_offset = delivery.payloadOffset;
+        record.payload_size = delivery.payloadSize;
+        record.call_id = 0;
+        record.player = delivery.player;
+        record.method = static_cast<u8>(delivery.method);
+        record.status = static_cast<u8>(
+          delivery.released ? conjure_ui_event_status::RELEASED : conjure_ui_event_status::PENDING
+        );
+    }
+    mCounters.recordsTaken += count;
+    const std::span<const u8> payload(reinterpret_cast<const u8 *>(mPayload.data()), mPayload.size());
+    return scripting::ui_event_batch{.records = std::span<conjure_ui_event_record>(mRecords), .payload = payload};
+}
+
+void ui_subsystem::ui_event_queue::ui_events_dispatched(
+  std::span<const conjure_ui_event_record> records,
+  i32 result
+) {
+    CONJURE_UNUSED(result);
+    for (const conjure_ui_event_record &record : records) {
+        const usize status = record.status;
+        if (status < mCounters.returnedByStatus.size()) {
+            ++mCounters.returnedByStatus[status];
+        }
+    }
+}
+
+#endif
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Providers
+
+ui_subsystem::texture_metrics::texture_metrics(const assets::asset_manager &assets) noexcept :
+    mAssets(&assets) {
+}
+
+std::optional<ui::image_metrics> ui_subsystem::texture_metrics::find_image(assets::asset_id image) const noexcept {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    const assets::asset_slot *slot = mAssets->find_slot(image);
+    if (slot == nullptr
+        || slot->type.load(std::memory_order_acquire) != assets::asset_type_traits<renderer::texture_asset>::id()) {
+        return std::nullopt;
+    }
+    const auto *texture = static_cast<const renderer::texture_asset *>(slot->object.load(std::memory_order_acquire));
+    if (texture == nullptr) {
+        return std::nullopt;
+    }
+    ui::image_metrics metrics = {};
+    metrics.width = texture->width();
+    metrics.height = texture->height();
+    metrics.colourSpace = texture->colour_space() == renderer::texture_colour_space::LINEAR
+      ? ui::image_colour_space::LINEAR
+      : ui::image_colour_space::SRGB;
+    return metrics;
+#else
+    CONJURE_UNUSED(image);
+    return std::nullopt;
+#endif
+}
+
+ui_subsystem::loaded_fonts::loaded_fonts(
+  const assets::asset_manager &assets,
+  const text::font_family *fallback,
+  assets::asset_id defaultFont
+) noexcept :
+    mAssets(&assets),
+    mFallback(fallback),
+    mDefaultFont(defaultFont) {
+}
+
+const text::font_family *ui_subsystem::loaded_fonts::find_family(assets::asset_id family) const noexcept {
+    const assets::asset_id wanted = family.is_null() ? mDefaultFont : family;
+    if (wanted.is_null()) {
+        return nullptr;
+    }
+    const assets::asset_slot *slot = mAssets->find_slot(wanted);
+    if (slot == nullptr) {
+        return nullptr;
+    }
+    const auto *loaded = static_cast<const text::font_family *>(slot->object.load(std::memory_order_acquire));
+    if (loaded != nullptr
+        && slot->type.load(std::memory_order_acquire) == assets::asset_type_traits<text::font_family>::id()) {
+        return loaded;
+    }
+    return mFallback;
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// ui_subsystem
+
+ui_subsystem::ui_subsystem(engine_services &services) :
+    mServices(&services) {
+}
+
+ui_subsystem::~ui_subsystem() = default;
+
+std::string_view ui_subsystem::name() const noexcept {
+    return "ui";
+}
+
+core::result<void> ui_subsystem::startup(engine_context &context) {
+    mContext = &context;
+    CONJURE_TRY(ui::register_asset_types(mServices->assetManager->types(), mServices->importers));
+
+    ui::runtime_desc desc = {};
+    if (context.project != nullptr) {
+        const ui_text_settings &budgets = context.project->description().ui.text;
+        desc.pool.pages = budgets.dynamicPoolPages;
+        desc.pool.rasterisePerFrame = budgets.rasterisePerFrame;
+    }
+    desc.jobs = &mServices->jobs;
+    mRuntime = std::make_unique<ui::ui_runtime>(desc);
+    context.ui = mRuntime.get();
+
+    // Only a game with a UI routes events through it.
+    if (context.project != nullptr && !context.project->description().ui.registry.empty()) {
+        install_router();
+    }
+    return core::result<void>::success();
+}
+
+core::result<void> ui_subsystem::post_startup(engine_context &context) {
+    assets::asset_manager &assets = *mServices->assetManager;
+    if (context.app != nullptr) {
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        mRenderer = renderer_subsystem::find(context.app->subsystems());
+#endif
+    }
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mServices->renderer != nullptr) {
+        mImages = std::make_unique<texture_metrics>(assets);
+        mRuntime->set_image_metrics_provider(mImages.get());
+    }
+#endif
+
+    mFonts = std::make_unique<loaded_fonts>(assets, assets.fallback<text::font_family>(), assets::asset_id{});
+    mRuntime->set_font_provider(mFonts.get());
+    const ui_project_settings settings =
+      context.project != nullptr ? context.project->description().ui : ui_project_settings{};
+    use_default_font(settings.defaultFont);
+    mSubscription = assets.subscribe([this](const assets::asset_event &event) {
+        this->handle_asset_event(event);
+    });
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    if (mServices->scripting != nullptr) {
+        mEventQueue = std::make_unique<ui_event_queue>(*mRuntime);
+        mServices->scripting->set_ui_event_source(mEventQueue.get());
+    }
+#endif
+
+    if (!context.config->editor) {
+        CONJURE_TRY(start_game(settings));
+    }
+    return core::result<void>::success();
+}
+
+core::result<void> ui_subsystem::register_systems(ecs::scheduler &scheduler, engine_context &context) {
+    CONJURE_UNUSED(context);
+    const core::string_id renderSync = core::string_id::intern("engine.render_sync");
+    const core::string_id audioSync = core::string_id::intern("engine.audio_sync");
+
+    ecs::system_desc publish = {};
+    publish.name = core::string_id::intern(SYSTEM_PUBLISH);
+    publish.phase = ecs::system_phase::SYNC;
+    publish.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
+    publish.before.push_back(renderSync);
+    publish.before.push_back(audioSync);
+    publish.run = [this](ecs::system_context &systemContext) {
+        this->publish(systemContext);
+    };
+    CONJURE_TRY(scheduler.add_system(std::move(publish)));
+
+    ecs::system_desc update = {};
+    update.name = core::string_id::intern(SYSTEM_UPDATE);
+    update.phase = ecs::system_phase::SYNC;
+    update.flags = ecs::system_flags::EXCLUSIVE | ecs::system_flags::RUNS_WHILE_PAUSED;
+    update.after.push_back(core::string_id::intern(SYSTEM_PUBLISH));
+    update.before.push_back(audioSync);
+    update.run = [this](ecs::system_context &systemContext) {
+        this->update(systemContext);
+    };
+    CONJURE_TRY(scheduler.add_system(std::move(update)));
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mServices->renderer != nullptr) {
+        ecs::system_desc extract = {};
+        extract.name = core::string_id::intern(SYSTEM_EXTRACT);
+        extract.phase = ecs::system_phase::EXTRACT;
+        extract.flags = ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED;
+        extract.run = [this](ecs::system_context &) {
+            if (mServices->extractTarget != nullptr) {
+                this->extract(*mServices->extractTarget);
+            }
+        };
+        CONJURE_TRY(scheduler.add_system(std::move(extract)));
+    }
+#endif
+    return core::result<void>::success();
+}
+
+void ui_subsystem::shutdown(engine_context &context) {
+    if (mInstalledRouter && context.app != nullptr && context.app->current_ui_event_router() == this) {
+        context.app->set_ui_event_router(nullptr);
+    }
+    mInstalledRouter = false;
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    // The scripting subsystem stops first and usually has destroyed its runtime by now.
+    if (mServices->scripting != nullptr && mEventQueue != nullptr) {
+        mServices->scripting->set_ui_event_source(nullptr);
+    }
+    mEventQueue.reset();
+#endif
+    if (mSubscription.is_valid() && mServices->assetManager != nullptr) {
+        mServices->assetManager->unsubscribe(mSubscription);
+    }
+    mSubscription = {};
+    if (mRuntime != nullptr) {
+        mRuntime->destroy_all_instances();
+        mRuntime->set_font_provider(nullptr);
+        mRuntime->set_image_metrics_provider(nullptr);
+    }
+    mDocuments.clear();
+    mRegistry = {};
+    context.ui = nullptr;
+    mRuntime.reset();
+    mFonts.reset();
+    mDefaultFontPath.clear();
+    mImages.reset();
+    mRenderer = nullptr;
+    mContext = nullptr;
+    mGameStarted = false;
+    mGameListExtracted = false;
+    mHadSurface = false;
+}
+
+bool ui_subsystem::route_event(const platform::event &event) {
+    if (mRuntime == nullptr) {
+        return false;
+    }
+    refresh_surface();
+    if (mSurfaceEmpty) {
+        // The runtime drops its hover on a cursor leave and an armed press on a focus loss, surface or not.
+        const bool level = platform::event_as<platform::focus_event>(event) != nullptr
+          || platform::event_as<platform::cursor_enter_event>(event) != nullptr;
+        return level && mRuntime->route_event(event);
+    }
+    if (platform::event_as<platform::mouse_move_event>(event) != nullptr) {
+        return mRuntime->route_event(to_surface_event(event));
+    }
+    return mRuntime->route_event(event);
+}
+
+ui_capture_flags ui_subsystem::settle_capture_flags() {
+    if (mRuntime == nullptr) {
+        return ui_capture_flags::NONE;
+    }
+    refresh_surface();
+    return !mSurfaceEmpty && mRuntime->captures_pointer() ? ui_capture_flags::POINTER : ui_capture_flags::NONE;
+}
+
+core::result<void> ui_subsystem::start_game(const ui_project_settings &settings) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "ui_subsystem::start_game is main-thread only");
+    if (mGameStarted || mRuntime == nullptr) {
+        return core::result<void>::success();
+    }
+    const std::string &registryPath = settings.registry;
+    if (registryPath.empty()) {
+        return core::result<void>::success();
+    }
+    assets::asset_manager &assets = *mServices->assetManager;
+    const std::optional<assets::asset_id> registryId = assets.find(registryPath);
+    if (!registryId.has_value()) {
+        return core::make_error(
+          core::error_code::NOT_FOUND,
+          std::format("ui: the UI registry '{}' (project.json ui.registry) is not a known asset", registryPath)
+        );
+    }
+    CONJURE_TRY_ASSIGN(
+      assets::asset_handle registry,
+      assets.load_blocking(*registryId, assets::blocking_load_warning::EXPECTED)
+    );
+    const ui::registry_asset *entries = registry.get<ui::registry_asset>();
+    if (entries == nullptr) {
+        return core::make_error(
+          core::error_code::INVALID_STATE,
+          std::format("ui: '{}' did not load as a UI registry", registryPath)
+        );
+    }
+    use_default_font(settings.defaultFont);
+    install_router();
+
+    for (const ui::registry_instance &entry : entries->instances) {
+        if (entry.create != ui::registry_create::STARTUP) {
+            continue;
+        }
+        const core::result<assets::asset_handle> loaded =
+          assets.load_blocking(entry.document, assets::blocking_load_warning::EXPECTED);
+        const ui::ui_document *document = loaded.has_value() ? loaded.value().get<ui::ui_document>() : nullptr;
+        if (document == nullptr) {
+            CONJURE_LOG_ERROR(
+              LOG_ENGINE,
+              "ui: '{}' of the UI registry creates no instance: its document {} did not load{}",
+              entry.name,
+              entry.document,
+              loaded.has_value() ? std::string() : std::format(" ({})", loaded.get_error().to_string())
+            );
+            continue;
+        }
+        const core::result<ui::instance_handle> created = mRuntime->create_instance(ui::GAME_CONTEXT, *document);
+        if (!created.has_value()) {
+            CONJURE_LOG_ERROR(
+              LOG_ENGINE,
+              "ui: '{}' of the UI registry creates no instance: {}",
+              entry.name,
+              created.get_error().to_string()
+            );
+            continue;
+        }
+        const core::result<void> registered =
+          mRuntime->register_instance(ui::GAME_CONTEXT, entry.name, created.value());
+        if (!registered.has_value()) {
+            CONJURE_LOG_ERROR(
+              LOG_ENGINE,
+              "ui: '{}' of the UI registry is not registered: {}",
+              entry.name,
+              registered.get_error().to_string()
+            );
+            CONJURE_UNUSED(mRuntime->destroy_instance(created.value()));
+            continue;
+        }
+        mDocuments.push_back(loaded.value());
+    }
+    mRegistry = std::move(registry);
+    mGameStarted = true;
+    return core::result<void>::success();
+}
+
+void ui_subsystem::stop_game() {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "ui_subsystem::stop_game is main-thread only");
+    if (mRuntime != nullptr) {
+        mRuntime->destroy_all_instances();
+    }
+    mDocuments.clear();
+    mRegistry = {};
+    mGameStarted = false;
+    // Each Play is a new game: its instances lay out before their first picture. The clearing list still goes out.
+    mHadSurface = false;
+}
+
+ui_event_counters ui_subsystem::event_counters() const noexcept {
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    if (mEventQueue != nullptr) {
+        return mEventQueue->counters();
+    }
+#endif
+    return ui_event_counters{};
+}
+
+ui_subsystem *ui_subsystem::find(std::span<const std::unique_ptr<engine_subsystem>> subsystems) noexcept {
+    for (const std::unique_ptr<engine_subsystem> &subsystem : subsystems) {
+        ui_subsystem *found = dynamic_cast<ui_subsystem *>(subsystem.get());
+        if (found != nullptr) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+/*===========================================================================*/
+/*===========================================================================*/
+// Private methods
+
+void ui_subsystem::install_router() noexcept {
+    // A router a host installed first stays.
+    if (!mInstalledRouter && mContext != nullptr && mContext->app != nullptr
+        && mContext->app->current_ui_event_router() == nullptr) {
+        mContext->app->set_ui_event_router(this);
+        mInstalledRouter = true;
+    }
+}
+
+void ui_subsystem::use_default_font(const std::string &path) {
+    if (mFonts == nullptr || path == mDefaultFontPath) {
+        return;
+    }
+    mDefaultFontPath = path;
+    assets::asset_id defaultFont = {};
+    if (!path.empty()) {
+        defaultFont = mServices->assetManager->find(path).value_or(assets::asset_id{});
+        if (defaultFont.is_null()) {
+            CONJURE_LOG_ERROR(LOG_ENGINE, "ui: ui.default_font '{}' is not a known asset; it draws as tofu", path);
+        }
+    }
+    mFonts->set_default_font(defaultFont);
+    mRuntime->invalidate_content();
+}
+
+void ui_subsystem::refresh_surface() noexcept {
+    const game_ui_surface fallback = {};
+    const game_ui_surface &surface =
+      mContext != nullptr && mContext->app != nullptr ? mContext->app->current_game_ui_surface() : fallback;
+
+    // The game's whole picture: a headless runtime's off-screen target, else the window's framebuffer.
+    math::vec2 picture = math::vec2(0.0f);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    if (mRenderer != nullptr) {
+        picture = ui_subsystem_to_vec2(mRenderer->game_picture_size());
+    }
+#endif
+    math::vec2 windowSize = math::vec2(0.0f);
+    if (mServices->window != nullptr) {
+        windowSize = ui_subsystem_to_vec2(mServices->window->window_size());
+        if (!(picture.x > 0.0f) || !(picture.y > 0.0f)) {
+            picture = ui_subsystem_to_vec2(mServices->window->framebuffer_size());
+        }
+    }
+    mPointerScale = math::vec2(
+      windowSize.x > 0.0f ? picture.x / windowSize.x : 1.0f,
+      windowSize.y > 0.0f ? picture.y / windowSize.y : 1.0f
+    );
+    const math::rect wholePicture = ui_subsystem_surface_rect(picture);
+
+    mPictureMapped = surface.mode == game_ui_surface_mode::PICTURE;
+    mPictureTarget = surface.pictureTarget;
+    math::rect rect = {};
+    if (surface.mode == game_ui_surface_mode::WINDOW) {
+        rect = wholePicture;
+    } else if (!surface.is_empty()) {
+        rect = ui_subsystem_surface_rect(surface.surfaceSize);
+    }
+    mSurfaceEmpty = surface.is_empty() || rect.is_empty();
+    // A context that never had a surface lays out against the whole picture, so a layout exists before the first one.
+    mSurfaceRect = mSurfaceEmpty && !mHadSurface ? wholePicture : rect;
+    if (mRuntime != nullptr) {
+        mRuntime->set_surface(ui::GAME_CONTEXT, mSurfaceEmpty && mHadSurface ? math::rect{} : mSurfaceRect);
+    }
+}
+
+platform::event ui_subsystem::to_surface_event(const platform::event &event) const noexcept {
+    const platform::mouse_move_event *move = platform::event_as<platform::mouse_move_event>(event);
+    CONJURE_ASSERT(move != nullptr, "to_surface_event maps pointer moves only");
+    platform::mouse_move_event mapped = *move;
+    if (mPictureMapped && mContext != nullptr && mContext->app != nullptr) {
+        mapped.position = mContext->app->current_game_ui_surface().to_surface(move->position);
+    } else {
+        mapped.position = move->position * mPointerScale;
+    }
+    return platform::event(mapped);
+}
+
+void ui_subsystem::handle_asset_event(const assets::asset_event &event) {
+    const bool changed = event.kind == assets::asset_event_kind::LOADED
+      || event.kind == assets::asset_event_kind::RELOADED || event.kind == assets::asset_event_kind::UNLOADED;
+    if (!changed || mRuntime == nullptr) {
+        return;
+    }
+    bool measured = event.type == assets::asset_type_traits<text::font_family>::id();
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    measured = measured || event.type == assets::asset_type_traits<renderer::texture_asset>::id();
+#endif
+    if (measured) {
+        mRuntime->invalidate_content();
+    }
+}
+
+void ui_subsystem::publish(ecs::system_context &systemContext) {
+    refresh_surface();
+    mRuntime->publish(systemContext.frame().frameIndex);
+}
+
+void ui_subsystem::update(ecs::system_context &systemContext) {
+    mRuntime->update(systemContext.delta_time());
+    if (!mSurfaceEmpty) {
+        mHadSurface = true;
+    }
+}
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+
+void ui_subsystem::extract(renderer::render_scene &target) {
+    const text::glyph_pool &pool = mRuntime->glyph_pool();
+    if (mRenderer != nullptr) {
+        for (const u16 page : pool.dirty_pages()) {
+            CONJURE_UNUSED(mRenderer->upload_ui_glyph_page(page, pool.page_pixels(page)));
+        }
+    }
+
+    // Only onto a real picture: a host's target, a headless runtime's off-screen target or a windowed runtime's
+    // swapchain. The editor's swapchain is its own back buffer, never the game's.
+    renderer::render_target_id picture = {};
+    bool hasPicture = false;
+    if (mPictureTarget != 0) {
+        picture = renderer::render_target_id::from_u64(mPictureTarget);
+        hasPicture = true;
+    } else if (mRenderer != nullptr && mRenderer->game_picture_target().is_valid()) {
+        picture = mRenderer->game_picture_target();
+        hasPicture = true;
+    } else {
+        hasPicture = !mContext->config->editor && mServices->swapchain != nullptr;
+    }
+    const ui::draw_data *paint = mRuntime->draw_data_of(ui::GAME_CONTEXT);
+    const bool hasCommands = paint != nullptr && !paint->commands.empty();
+    // With nothing to draw, one empty list clears what the last list drew and then no list is extracted.
+    if (!hasPicture || mSurfaceEmpty || (!hasCommands && !mGameListExtracted)) {
+        mGameListExtracted = false;
+        return;
+    }
+
+    renderer::ui_draw_list &list = target.add_ui_list();
+    list.target = picture;
+    list.gamePicture = true;
+    mGameListExtracted = hasCommands;
+    if (!hasCommands) {
+        return;
+    }
+    list.viewport = paint->viewport;
+    list.vertices.resize(paint->vertices.size());
+    for (usize index = 0; index < paint->vertices.size(); ++index) {
+        const ui::draw_vertex &source = paint->vertices[index];
+        list.vertices[index] = renderer::ui_vertex{source.position, source.uv, source.colour, source.params};
+    }
+    list.indices.assign(paint->indices.begin(), paint->indices.end());
+    list.commands.resize(paint->commands.size());
+    for (usize index = 0; index < paint->commands.size(); ++index) {
+        const ui::draw_command &source = paint->commands[index];
+        renderer::ui_draw_command &command = list.commands[index];
+        command = {};
+        command.clip = source.clip;
+        command.firstIndex = source.firstIndex;
+        command.indexCount = source.indexCount;
+        command.material = static_cast<renderer::ui_material>(source.material);
+        switch (source.material) {
+            case ui::draw_material::SOLID:
+                break;
+            case ui::draw_material::IMAGE:
+                command.texture = mServices->renderer->find_texture(source.texture);
+                break;
+            case ui::draw_material::SDF_TEXT:
+            case ui::draw_material::COVERAGE_TEXT:
+                // A FONT_PAGE command has no texture: only DYNAMIC_POOL pages are uploaded.
+                if (source.glyphs.from == ui::glyph_page_ref::source::DYNAMIC_POOL && mRenderer != nullptr) {
+                    command.texture = mRenderer->ui_glyph_page(source.glyphs.page);
+                }
+                if (source.material == ui::draw_material::SDF_TEXT && source.effect < paint->effects.size()) {
+                    command.edgeGain = paint->effects[source.effect].edgeGain;
+                }
+                break;
+        }
+    }
+}
+
+#endif

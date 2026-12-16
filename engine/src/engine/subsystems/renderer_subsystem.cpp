@@ -38,6 +38,7 @@
 #include "conjure/rhi/device.h"
 #include "conjure/rhi/texture_format.h"
 #include "conjure/scene/components.h"
+#include "conjure/text/glyph_pool.h"
 
 #include <algorithm>
 #include <format>
@@ -56,6 +57,10 @@ namespace {
     // a renderer exists: the bounds come from the mesh asset, not the GPU, so a headless run on the null device (or
     // with rendering disabled) has them too. A build without the renderer compiles this file out and has none.
     constexpr std::string_view SYSTEM_BOUNDS = "engine.render_bounds";
+
+    // The asset id a glyph pool page is uploaded under: this high word with the page in the low one. Its version
+    // nibble is 0, so no generated (version 4) asset uuid is ever one of them.
+    constexpr u64 UI_GLYPH_PAGE_ID_HIGH = 0x434F4E4A55490000ull;
 
     // The owned set is swept of entries whose entity died (or lost its bounds) once it doubles past its size after
     // the last sweep, so spawning and destroying mesh entities keeps it bounded at an amortised constant cost.
@@ -478,6 +483,13 @@ void renderer_subsystem::shutdown(engine_context &context) {
     mOffscreenTarget = {};
     mOffscreenSize = math::uvec2(0, 0);
     mOffscreenDebugMode = renderer::view_debug_mode::NONE;
+    for (const renderer::gpu_texture_id page : mUiGlyphPages) {
+        if (page.is_valid() && mServices->renderer != nullptr) {
+            mServices->renderer->release_texture(page);
+        }
+    }
+    mUiGlyphPages.clear();
+    mUiGlyphPages.shrink_to_fit();
     mServices->renderer.reset();
     mServices->shaders.reset();
 }
@@ -542,6 +554,27 @@ renderer::view_debug_mode renderer_subsystem::to_view_debug_mode(offscreen_debug
 
 bool renderer_subsystem::has_offscreen_target() const noexcept {
     return mOffscreenTarget.is_valid();
+}
+
+renderer::gpu_texture_id renderer_subsystem::upload_ui_glyph_page(u16 page, std::span<const u8> pixels) {
+    if (mServices->renderer == nullptr || page >= text::GLYPH_POOL_MAX_PAGES) {
+        return renderer::gpu_texture_id();
+    }
+    const renderer::gpu_texture_id texture = mServices->renderer->upload_glyph_page(
+      assets::asset_id(UI_GLYPH_PAGE_ID_HIGH, page),
+      text::GLYPH_POOL_PAGE_SIZE,
+      text::GLYPH_POOL_PAGE_SIZE,
+      std::as_bytes(pixels)
+    );
+    if (page >= mUiGlyphPages.size()) {
+        mUiGlyphPages.resize(usize{page} + 1);
+    }
+    mUiGlyphPages[page] = texture;
+    return texture;
+}
+
+renderer::gpu_texture_id renderer_subsystem::ui_glyph_page(u16 page) const noexcept {
+    return page < mUiGlyphPages.size() ? mUiGlyphPages[page] : renderer::gpu_texture_id();
 }
 
 core::result<core::image> renderer_subsystem::read_back_offscreen() {

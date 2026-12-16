@@ -19,7 +19,8 @@
 // editor with no Game panel (WINDOW, the default: the window's framebuffer when windowed, the off-screen target of
 // rendering.offscreenWidth x offscreenHeight in a headless runtime), a rectangle of the window while the Game panel
 // shows it during a game, PLAYING or PAUSED (PICTURE), or nowhere while the panel is hidden or closed, has no area,
-// or no game runs (HIDDEN).
+// or no game runs (HIDDEN). Each host also names the render target that holds the picture (pictureTarget), so the
+// game UI draws onto the picture the player sees.
 //
 //   class my_router final : public engine::ui_event_router {
 //       bool route_event(const platform::event &event) override { return hit_a_button(event); }
@@ -50,7 +51,8 @@ namespace conjure::engine {
         WINDOW,     // no host maps the picture: the surface is the game's whole picture (the window's framebuffer;
                     // a headless runtime's off-screen target)
         PICTURE,    // a host shows the picture at windowRect: pointer events map through the transform
-        HIDDEN      // a host shows no picture: the surface is empty; the UI keeps its last layout, ignores pointers
+        HIDDEN      // a host shows no picture: the surface is empty; the UI keeps its last non-empty surface's
+                    // layout (the WINDOW surface's when it has had none), paints nothing and ignores pointers
     };
 
     /// <summary>
@@ -58,6 +60,9 @@ namespace conjure::engine {
     /// platform::mouse_move_event::position) to surface pixels: surface = xAxis * x + yAxis * y + offset, a 2 x 3
     /// affine transform. Only a PICTURE surface sets the rectangle, the size and the transform; a WINDOW surface
     /// takes its size and scale from the game's whole picture (the window, or a headless runtime's off-screen target).
+    /// pictureTarget names the render target that holds the picture, which the game UI draws into: a host that
+    /// renders the picture off-screen (the editor's Game panel, a screenshot of the game) sets its target; 0, the
+    /// default, is the window's swapchain, or a headless runtime's off-screen target.
     /// </summary>
     struct game_ui_surface {
         math::rect windowRect = {};                     // the picture, in window coordinates
@@ -66,6 +71,8 @@ namespace conjure::engine {
         math::vec2 yAxis = math::vec2(0.0f, 1.0f);      // second column
         math::vec2 offset = math::vec2(0.0f);           // translation column
         game_ui_surface_mode mode = game_ui_surface_mode::WINDOW;
+        // The picture's render target as an opaque id (renderer::render_target_id::to_u64()); 0 = the swapchain
+        u64 pictureTarget = 0;
 
         /// <summary>
         /// The surface of a host that shows no picture this frame.

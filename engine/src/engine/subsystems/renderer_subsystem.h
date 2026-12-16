@@ -118,6 +118,7 @@ namespace conjure::engine {
             renderer::render_target_id mOffscreenTarget = {};   // the headless runtime's target; invalid = none
             math::uvec2 mOffscreenSize = math::uvec2(0, 0);
             renderer::view_debug_mode mOffscreenDebugMode = renderer::view_debug_mode::NONE;
+            std::vector<renderer::gpu_texture_id> mUiGlyphPages = {};    // by glyph pool page; released at shutdown
 
         public:
             explicit renderer_subsystem(engine_services &services);
@@ -200,6 +201,19 @@ namespace conjure::engine {
             [[nodiscard]] math::uvec2 game_picture_size() const noexcept {
                 return mOffscreenTarget.is_valid() ? mOffscreenSize : math::uvec2(0, 0);
             }
+
+            /// <summary>
+            /// Uploads one page of the game UI's DYNAMIC glyph pool (docs/design/19_ui_system.md 13.2): 'pixels' is
+            /// the whole GLYPH_POOL_PAGE_SIZE square R8 page, rows top to bottom. The page keeps its texture across
+            /// uploads, so a draw command names it by ui_glyph_page(page). An invalid id without a renderer or for a
+            /// page past GLYPH_POOL_MAX_PAGES. Main thread.
+            /// </summary>
+            renderer::gpu_texture_id upload_ui_glyph_page(u16 page, std::span<const u8> pixels);
+
+            /// <summary>
+            /// The texture of a glyph pool page upload_ui_glyph_page uploaded, or an invalid id.
+            /// </summary>
+            [[nodiscard]] renderer::gpu_texture_id ui_glyph_page(u16 page) const noexcept;
 
             /// <summary>
             /// Reads the off-screen target back as an RGBA8 image of the configured size (waits for the GPU; main

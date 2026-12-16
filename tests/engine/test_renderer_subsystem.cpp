@@ -50,6 +50,7 @@
 #include "conjure/scene/register.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/text/glyph_pool.h"
 #include "engine/engine_services.h"
 #include "engine/executable_path.h"
 #include "engine/subsystems/model_prefab_converter.h"
@@ -849,6 +850,39 @@ TEST_SUITE("engine/renderer_subsystem") {
         CHECK(passes[passes.size() - 2] == "tonemap");
         CHECK(passes.back() == "blit");
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("renderer_subsystem - a glyph pool page keeps its texture across uploads until shutdown") {
+        // The game UI's DYNAMIC pages (docs/design/19_ui_system.md 13.2): each page goes up whole, under an asset id
+        // of its own, and a draw command names it by its page.
+        REQUIRE_FALSE(engine_test::shader_directory().empty());
+        log_capture logs = {};
+        direct_offscreen_startup fixture(math::uvec2(48, 24), rhi::device_desc{}.nullMaxTextureDimension2d);
+        CONJURE_REQUIRE_OK(fixture.started);
+        renderer_subsystem &subsystem = *fixture.subsystem;
+        const std::vector<u8> pixels(usize{text::GLYPH_POOL_PAGE_SIZE} * text::GLYPH_POOL_PAGE_SIZE, u8{0x80});
+
+        CHECK_FALSE(subsystem.ui_glyph_page(2).is_valid());
+        const renderer::gpu_texture_id page = subsystem.upload_ui_glyph_page(2, pixels);
+        REQUIRE(page.is_valid());
+        CHECK(subsystem.ui_glyph_page(2) == page);
+        CHECK_FALSE(subsystem.ui_glyph_page(0).is_valid());
+        CHECK_FALSE(subsystem.ui_glyph_page(3).is_valid());
+        CHECK(subsystem.upload_ui_glyph_page(2, pixels) == page);
+        const renderer::gpu_texture_id first = subsystem.upload_ui_glyph_page(0, pixels);
+        CHECK(first.is_valid());
+        CHECK(first != page);
+
+        // Past the pool's largest page count: nothing is uploaded.
+        const u16 beyond = static_cast<u16>(text::GLYPH_POOL_MAX_PAGES);
+        CHECK_FALSE(subsystem.upload_ui_glyph_page(beyond, pixels).is_valid());
+        CHECK_FALSE(subsystem.ui_glyph_page(beyond).is_valid());
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        subsystem.shutdown(fixture.context);
+        CHECK_FALSE(subsystem.ui_glyph_page(2).is_valid());
+        CHECK_FALSE(subsystem.ui_glyph_page(0).is_valid());
+        fixture.subsystem.reset();
     }
 
     TEST_CASE("renderer_subsystem - the off-screen target reads back after a frame that drew only the game UI") {

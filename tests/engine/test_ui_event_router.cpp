@@ -124,6 +124,22 @@ TEST_SUITE("engine/ui_event_router") {
         CHECK_FALSE(picture.is_empty());
     }
 
+    TEST_CASE("game_ui_surface - the picture's target defaults to the swapchain and a host's target is kept") {
+        const game_ui_surface window = {};
+        CHECK(window.pictureTarget == 0);
+        CHECK(game_ui_surface::hidden().pictureTarget == 0);
+
+        const math::rect picture{math::vec2(0.0f), math::vec2(320.0f, 180.0f)};
+        game_ui_surface surface = make_game_ui_surface(picture, math::vec2(640.0f, 360.0f));
+        CHECK(surface.pictureTarget == 0);
+        const game_ui_surface swapchain = surface;
+        // The host names the target it renders the picture into; the target is part of the surface's identity.
+        surface.pictureTarget = (u64{1} << 32) | u64{7};
+        CHECK(surface != swapchain);
+        CHECK_FALSE(surface.is_empty());
+        CHECK(surface.to_surface(picture.max) == swapchain.to_surface(picture.max));
+    }
+
     TEST_CASE("make_game_ui_surface - maps the picture's corners to the origin and the surface size") {
         // A picture at (100, 50) drawn 400 x 300 in window coordinates on a 600 x 450 pixel target (150 %).
         const math::rect picture{math::vec2(100.0f, 50.0f), math::vec2(500.0f, 350.0f)};

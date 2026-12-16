@@ -697,6 +697,22 @@ TEST_SUITE("engine/application") {
         CHECK(app.current_game_ui_surface() == game_ui_surface{});
     }
 
+    TEST_CASE("application - starting and stopping the game UI without a registry creates nothing and draws nothing") {
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CHECK_FALSE(app.game_ui_has_list());
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_project_settings{}));
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_project_settings{}));     // again: nothing more
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.game_ui_has_list());
+        app.stop_game_ui();
+        app.stop_game_ui();                             // nothing left to stop
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK_FALSE(app.game_ui_has_list());
+        app.shutdown();
+        CHECK_FALSE(app.game_ui_has_list());
+    }
+
     TEST_CASE("application - PAUSED skips the fixed loop, STEP_ONCE runs one frame then pauses") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());

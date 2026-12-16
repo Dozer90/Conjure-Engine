@@ -152,6 +152,12 @@ class CONJURE_API application
 
 <p>True from <code><a href="#function-step-fixed-1">step_fixed</a>()</code> until the frame that runs it has taken the request (its step 1), or until <code><a href="#function-cancel-fixed-steps-1">cancel_fixed_steps</a>()</code>. Once it is <code>false</code> after a <code><a href="#function-step-fixed-1">step_fixed</a>()</code>, the forced frame has run or is running. The editor&#x27;s <code>play.step</code> answers on it: under the scaled rule the frame may run no fixed step at all.</p>
 
+#### `game_ui_has_list` {#function-game-ui-has-list}
+
+<div class="function-declaration" id="function-game-ui-has-list-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> game_ui_has_list() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True when the last frame drew the game UI onto the game picture (it extracted a list with at least one command): the editor&#x27;s Game panel shows the picture for it when no camera draws the game. False without a UI subsystem, before the first frame and after <code><a href="#function-shutdown-1">shutdown</a>()</code>.</p>
+
 #### `initialise` {#function-initialise}
 
 <div class="function-declaration" id="function-initialise-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; initialise();</code></pre></div>
@@ -263,6 +269,13 @@ class CONJURE_API application
 
 <p>Shutdown in the documented order. Idempotent; a <code>CREATED</code> <code><a href="application.html">application</a></code> has nothing to do.</p>
 
+#### `start_game_ui` {#function-start-game-ui}
+
+<div class="function-declaration" id="function-start-game-ui-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; start_game_ui(
+    <span class="k">const</span> <a href="../project/ui-project-settings.html">ui_project_settings</a> &amp;settings);</code></pre></div>
+
+<p>Creates the game UI instances the registry <code>settings</code> names (<code>project.json</code> &quot;<code>ui.registry</code>&quot;) starts with, routes the game&#x27;s input to them and draws text that names no family with the settings&#x27; &quot;<code>default_font</code>&quot;. The editor&#x27;s Play calls it before scripts start, with the settings of the project it edits (UI commands change them while the editor runs), so every OnCreate finds the instances presented; a runtime (<code>engine_config::editor</code> <code>false</code>) starts them itself during <code><a href="#function-initialise-1">initialise</a>()</code>, before the startup scene loads, and the editor&#x27;s <code><a href="#function-initialise-1">initialise</a>()</code> starts none. Succeeds and creates nothing without a registry, without a UI subsystem, or when they exist already; fails with <code>NOT_FOUND</code>, the registry load&#x27;s error or <code>INVALID_STATE</code> for an asset that is not a UI registry, creating nothing. Main thread only.</p>
+
 #### `startup_scene_failure` {#function-startup-scene-failure}
 
 <div class="function-declaration" id="function-startup-scene-failure-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::optional&lt;<a href="../../core/error/error.html">core::error</a>&gt; &amp;startup_scene_failure() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -294,6 +307,12 @@ class CONJURE_API application
     <a href="../../core/types.html#symbol-f64">f64</a> deltaSeconds);</code></pre></div>
 
 <p>As <code><a href="#function-step-frame-1">step_frame</a>()</code>, but <code>deltaSeconds</code> replaces the clock / forced delta for this frame (tests), except on the first frame, which always runs exactly fixedDeltaSeconds so a run is deterministic from frame 0. The value is clamped like any frame delta: a negative or non-finite delta is a zero-length frame.</p>
+
+#### `stop_game_ui` {#function-stop-game-ui}
+
+<div class="function-declaration" id="function-stop-game-ui-1"><pre><code><span class="k">void</span> stop_game_ui() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Destroys every game UI instance with its subscriptions and queued events. The editor&#x27;s Stop calls it after scripts stop, so OnDestroy can still dispose its subscriptions. Safe when nothing was started and when called twice. Main thread only.</p>
 
 #### `subsystems` {#function-subsystems}
 

@@ -153,6 +153,12 @@ class scheduler;
 class script_runtime;
 ```
 
+### `ui_runtime` {#symbol-ui-runtime}
+
+```cpp
+class ui_runtime;
+```
+
 ### `vfs::file_system` {#symbol-vfs-file-system}
 
 ```cpp

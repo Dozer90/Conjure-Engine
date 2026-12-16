@@ -12,6 +12,7 @@
 #include "engine/subsystems/platform_subsystem.h"
 #include "engine/subsystems/rhi_subsystem.h"
 #include "engine/subsystems/scene_subsystem.h"
+#include "engine/subsystems/ui_subsystem.h"
 
 #if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
     #include "engine/subsystems/audio_subsystem.h"
@@ -499,6 +500,24 @@ void application::set_game_ui_surface(const game_ui_surface &surface) noexcept {
     mGameUiSurface = surface;
 }
 
+core::result<void> application::start_game_ui(const ui_project_settings &settings) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "application::start_game_ui is main-thread only");
+    ui_subsystem *ui = ui_subsystem::find(mSubsystems);
+    return ui != nullptr ? ui->start_game(settings) : core::result<void>::success();
+}
+
+void application::stop_game_ui() noexcept {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "application::stop_game_ui is main-thread only");
+    if (ui_subsystem *ui = ui_subsystem::find(mSubsystems); ui != nullptr) {
+        ui->stop_game();
+    }
+}
+
+bool application::game_ui_has_list() const noexcept {
+    const ui_subsystem *ui = ui_subsystem::find(mSubsystems);
+    return ui != nullptr && ui->has_game_list();
+}
+
 std::filesystem::path application::engine_directory() const {
     // Startup step 5 records it; before that, and after shutdown, the answer is asked again.
     if (mServices != nullptr && !mServices->engineDirectory.empty()) {
@@ -656,6 +675,7 @@ core::result<void> application::start_subsystems() {
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     mSubsystems.push_back(std::make_unique<renderer_subsystem>(services));
 #endif
+    mSubsystems.push_back(std::make_unique<ui_subsystem>(services));
 #if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
     mSubsystems.push_back(std::make_unique<scripting_subsystem>(services));
 #else

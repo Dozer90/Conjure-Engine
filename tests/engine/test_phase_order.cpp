@@ -11,8 +11,11 @@
 #include "conjure/engine/application.h"
 #include "conjure/engine/engine_config.h"
 
+#include <algorithm>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The frame sequence (docs/design/06_engine_loop.md 3.1, D10, R2): probe systems record the exact phase
@@ -28,6 +31,37 @@ namespace {
         engine_config config = engine_test::inline_config();
         config.time.forcedFrameDeltaSeconds = 1.0f / 30.0f;
         return config;
+    }
+
+    /// <summary>
+    /// The stage of 'phase' that runs the system named 'name'; REQUIREs one.
+    /// </summary>
+    [[nodiscard]] usize phase_order_stage_of(
+      ecs::scheduler &scheduler,
+      ecs::system_phase phase,
+      std::string_view name
+    ) {
+        const ecs::system_id id = scheduler.find_system(phase, core::string_id::intern(name));
+        REQUIRE(id.is_valid());
+        const std::span<const ecs::stage_info> stages = scheduler.stages(phase);
+        for (usize stage = 0; stage < stages.size(); ++stage) {
+            const std::vector<ecs::system_id> &systems = stages[stage].systems;
+            if (std::find(systems.begin(), systems.end(), id) != systems.end()) {
+                return stage;
+            }
+        }
+        FAIL("the system is in no stage of its phase");
+        return stages.size();
+    }
+
+    [[nodiscard]] ecs::system_flags phase_order_flags_of(
+      const ecs::scheduler &scheduler,
+      ecs::system_phase phase,
+      std::string_view name
+    ) {
+        const ecs::system_desc &desc =
+          CONJURE_REQUIRE_NOT_NULL(scheduler.system(scheduler.find_system(phase, core::string_id::intern(name))));
+        return desc.flags;
     }
 }
 
@@ -170,6 +204,38 @@ TEST_SUITE("engine/phase_order") {
         CONJURE_REQUIRE_OK(app.step_frame());
         const std::vector<std::string> expected = {"FRAME_BEGIN", "TRANSFORM", "SYNC", "FRAME_END"};
         CHECK(log == expected);
+        app.shutdown();
+    }
+
+    TEST_CASE("phase_order - the game UI publishes, then updates, before the render and audio sync, also paused") {
+        // docs/design/19_ui_system.md 4.1 steps 3 to 5: SYNC publishes, then updates (layout and paint), and the
+        // EXTRACT phase copies the paint into the render scene.
+        engine_config config = engine_test::inline_config();
+        engine_test::enable_null_rendering(config);
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        ecs::scheduler &scheduler = CONJURE_REQUIRE_NOT_NULL(app.context().scheduler);
+        constexpr ecs::system_phase SYNC = ecs::system_phase::SYNC;
+        const usize publish = phase_order_stage_of(scheduler, SYNC, "engine.ui_publish");
+        const usize update = phase_order_stage_of(scheduler, SYNC, "engine.ui_update");
+        CHECK(publish < update);
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        CHECK(publish < phase_order_stage_of(scheduler, SYNC, "engine.render_sync"));
+        const ecs::system_flags extract =
+          phase_order_flags_of(scheduler, ecs::system_phase::EXTRACT, "engine.ui_extract");
+        CHECK(extract == (ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED));
+#endif
+#if defined(CONJURE_WITH_AUDIO) && CONJURE_WITH_AUDIO
+        CHECK(update < phase_order_stage_of(scheduler, SYNC, "engine.audio_sync"));
+#endif
+        CHECK(
+          phase_order_flags_of(scheduler, SYNC, "engine.ui_publish")
+          == (ecs::system_flags::MAIN_THREAD | ecs::system_flags::RUNS_WHILE_PAUSED)
+        );
+        CHECK(
+          phase_order_flags_of(scheduler, SYNC, "engine.ui_update")
+          == (ecs::system_flags::EXCLUSIVE | ecs::system_flags::RUNS_WHILE_PAUSED)
+        );
         app.shutdown();
     }
 

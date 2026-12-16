@@ -9,6 +9,7 @@
 #include "conjure/engine/fixed_step_clock.h"
 #include "conjure/engine/frame_stats.h"
 #include "conjure/engine/layer_stack.h"
+#include "conjure/engine/project.h"
 #include "conjure/engine/ui_event_router.h"
 
 #include "conjure/core/api.h"
@@ -323,6 +324,33 @@ namespace conjure::engine {
             [[nodiscard]] const game_ui_surface &current_game_ui_surface() const noexcept {
                 return mGameUiSurface;
             }
+
+            /// <summary>
+            /// Creates the game UI instances the registry 'settings' names (project.json "ui.registry") starts with
+            /// (docs/design/19_ui_system.md 17.3), routes the game's input to them and draws text that names no
+            /// family with the settings' "default_font". The editor's Play calls it before scripts start, with the
+            /// settings of the project it edits (UI commands change them while the editor runs), so every OnCreate
+            /// finds the instances presented; a runtime (engine_config::editor false) starts them itself during
+            /// initialise(), before the startup scene loads, and the editor's initialise() starts none. Succeeds and
+            /// creates nothing without a registry, without a UI subsystem, or when they exist already; fails with
+            /// NOT_FOUND, the registry load's error or INVALID_STATE for an asset that is not a UI registry, creating
+            /// nothing. Main thread only.
+            /// </summary>
+            [[nodiscard]] core::result<void> start_game_ui(const ui_project_settings &settings);
+
+            /// <summary>
+            /// Destroys every game UI instance with its subscriptions and queued events (19 17.3). The editor's Stop
+            /// calls it after scripts stop, so OnDestroy can still dispose its subscriptions. Safe when nothing was
+            /// started and when called twice. Main thread only.
+            /// </summary>
+            void stop_game_ui() noexcept;
+
+            /// <summary>
+            /// True when the last frame drew the game UI onto the game picture (it extracted a list with at least one
+            /// command): the editor's Game panel shows the picture for it when no camera draws the game. False
+            /// without a UI subsystem, before the first frame and after shutdown().
+            /// </summary>
+            [[nodiscard]] bool game_ui_has_list() const noexcept;
 
             [[nodiscard]] simulation_mode current_simulation_mode() const noexcept {
                 return mSimulationMode;
