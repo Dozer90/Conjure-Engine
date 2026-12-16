@@ -1,0 +1,21 @@
+{
+  "setup": [
+    {
+      "cmd": "ui.create",
+      "args": {
+        "path": "ui/hud",
+        "kind": "SCREEN"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "ui.generate",
+    "args": {}
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "referenceAdded": false
+    }
+  }
+}

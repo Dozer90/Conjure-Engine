@@ -1,0 +1,18 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "asset.set",
+    "args": {
+      "asset": "engine://fonts/inter/inter.font.json",
+      "path": "name",
+      "value": "renamed"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "READ_ONLY_MOUNT",
+      "messageContains": "read-only engine:// mount"
+    }
+  }
+}

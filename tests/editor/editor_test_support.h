@@ -65,6 +65,9 @@ namespace editor_test {
         std::string extraProjectJson = "";              // extra members of project.json
         std::string userSettingsJson = "";              // editor_settings.json written before the start ("" = none)
         std::vector<std::string> engineArguments = {};  // forwarded to the engine
+        // Called with the project folder after project.json is written and before the start, so a case can add the
+        // files its project already holds when the editor opens it (needs a project)
+        std::function<void(const std::filesystem::path &)> beforeStart = {};
     };
 
     /// <summary>

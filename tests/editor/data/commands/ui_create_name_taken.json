@@ -1,0 +1,25 @@
+{
+  "setup": [
+    {
+      "cmd": "ui.create",
+      "args": {
+        "path": "ui/hud",
+        "kind": "SCREEN"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "ui.create",
+    "args": {
+      "path": "ui/other",
+      "kind": "SCREEN",
+      "contract": "HUD"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "messageContains": "is taken by assets://ui/hud.ui.json"
+    }
+  }
+}

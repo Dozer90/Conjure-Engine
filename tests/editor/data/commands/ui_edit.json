@@ -1,0 +1,55 @@
+{
+  "_comment": "expectedRevision is the FNV-1a 64 hash of the bytes ui.create writes: a change to the new document's text or to the JSON writer's layout moves it.",
+  "setup": [
+    {
+      "cmd": "ui.create",
+      "args": {
+        "path": "ui/hud",
+        "kind": "SCREEN"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "ui.edit",
+    "args": {
+      "path": "ui/hud.ui.json",
+      "expectedRevision": "da16f58227cbba37",
+      "ops": [
+        {
+          "op": "add_member",
+          "category": "PROPERTY",
+          "member": {
+            "name": "Title",
+            "kind": "STRING",
+            "direction": "in",
+            "default": ""
+          }
+        },
+        {
+          "op": "add_node",
+          "parent": "Root",
+          "node": {
+            "type": "label",
+            "name": "TitleLabel"
+          }
+        },
+        {
+          "op": "bind",
+          "node": "TitleLabel",
+          "prop": "text",
+          "source": "Title"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "path": "assets://ui/hud.ui.json",
+      "contractChanged": true,
+      "addedNodes": [
+        2
+      ]
+    }
+  }
+}

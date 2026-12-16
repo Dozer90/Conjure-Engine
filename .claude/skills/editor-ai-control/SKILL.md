@@ -95,8 +95,8 @@ The commands an inspect-only session runs (flag `read_only`):
 `physics.overlap_sphere`, `physics.raycast`, `play.state`, `profiler.frame_stats`, `project.info`,
 `project.list_scenes`, `project.trust_state`, `reflection.asset_types`, `reflection.components`, `reflection.type`,
 `render.resolved_settings`, `scene.get_hierarchy`, `scene.info`, `scene.query`, `script.list`, `script.read`,
-`selection.get`, `session.hello`, `session.ping`, `session.subscribe`, `view.debug_view`, `view.get_camera`,
-`view.mode`, `view.pick`
+`selection.get`, `session.hello`, `session.ping`, `session.subscribe`, `ui.get`, `view.debug_view`,
+`view.get_camera`, `view.mode`, `view.pick`
 <!-- END GENERATED read-only -->
 
 ### 1.2 Projects must be trusted before they open
@@ -183,7 +183,7 @@ The error codes:
 `PARSE_ERROR`, `INVALID_REQUEST`, `MESSAGE_TOO_LARGE`, `UNKNOWN_COMMAND`, `INVALID_ARGS`, `ENTITY_NOT_FOUND`,
 `COMPONENT_NOT_FOUND`, `TYPE_NOT_FOUND`, `PATH_NOT_FOUND`, `ASSET_NOT_FOUND`, `PROJECT_NOT_OPEN`, `SCENE_NOT_OPEN`,
 `WRONG_PLAY_STATE`, `NOT_AVAILABLE`, `IO_ERROR`, `COMPILE_FAILED`, `BUSY`, `TIMEOUT`, `CANCELLED`, `UNAUTHORISED`,
-`PROJECT_NOT_TRUSTED`, `STALE_STATE`, `INTERNAL`
+`PROJECT_NOT_TRUSTED`, `STALE_STATE`, `READ_ONLY_MOUNT`, `UI_CONTRACT_NAME_TAKEN`, `INTERNAL`
 <!-- END GENERATED error-codes -->
 
 ## 3. Discover before you guess
@@ -308,11 +308,12 @@ The commands that change the project's files (flag `on_disk`):
 
 <!-- BEGIN GENERATED on-disk (python tools/generate_agent_skills.py) -->
 `asset.create_folder`, `asset.create_material`, `asset.delete`, `asset.import`, `asset.restore`, `asset.set`,
-`prefab.apply`, `project.set_settings`, `script.create`, `script.delete`, `script.write`
+`prefab.apply`, `project.set_settings`, `script.create`, `script.delete`, `script.write`, `ui.create`, `ui.edit`,
+`ui.generate`
 <!-- END GENERATED on-disk -->
 
 <!-- BEGIN GENERATED catalogue (python tools/generate_agent_skills.py) -->
-## 5. Catalogue (123 commands)
+## 5. Catalogue (127 commands)
 
 | Group | Commands |
 |---|---|
@@ -335,6 +336,7 @@ The commands that change the project's files (flag `on_disk`):
 | script | `attach`, `compile`, `create`, `delete`, `gc`, `list`, `read`, `reload`, `write` |
 | selection | `clear`, `get`, `set` |
 | session | `hello`, `ping`, `subscribe` |
+| ui | `create`, `edit`, `generate`, `get` |
 | view | `debug_draw`, `debug_view`, `focus`, `get_camera`, `mode`, `pick`, `screenshot`, `set_camera`, `set_debug_view`, `set_mode` |
 <!-- END GENERATED catalogue -->
 

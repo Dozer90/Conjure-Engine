@@ -7,12 +7,15 @@
 #include "conjure/assets/asset_cache.h"
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_meta.h"
+#include "conjure/assets/asset_ref.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/result.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/editor/command_dispatcher.h"
 #include "conjure/editor/command_registry.h"
 #include "conjure/editor/editor_command.h"
@@ -20,6 +23,9 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/scene/components.h"
+#include "conjure/scene/register.h"
+#include "editor/core/commands/command_support.h"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +33,7 @@
 #include <format>
 #include <fstream>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -2861,5 +2868,183 @@ TEST_SUITE("editor/commands_asset_prefab") {
             destroy(ROOT);
             CHECK(instantiate(ROOT) == moved);
         }
+    }
+
+    TEST_CASE("asset commands - a read-only mount's assets are refused before anything is written") {
+        // The engine's content is mounted read-only over a file system of its own; this mount stands in for it.
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path own = editor.project_directory() / "assets" / "materials" / "own.cmat";
+        write_file(own, R"({"name": "own", "metallicFactor": 0.25})");
+        (void) editor.ok("asset.import", core::json::object({{"source", "materials/own.cmat"}}));
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        const std::optional<assets::asset_id> ownId = database->find_by_path("assets://materials/own.cmat");
+        REQUIRE(ownId.has_value());
+        constexpr std::string_view STONE = R"({"name": "stone", "metallicFactor": 0.25})";
+        CONJURE_REQUIRE_OK(vendor.write_file("materials/stone.cmat", std::as_bytes(std::span(STONE))));
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = database->find(*ownId)->importerId;
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(vendor, "materials/stone.cmat.meta", meta));
+        CONJURE_REQUIRE_OK(database->add_mount("vendor", "", vendor, true));
+        CONJURE_REQUIRE_OK(database->add_file("vendor://materials/stone.cmat"));
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        const auto refused = [&editor](std::string_view command, core::json::document args) {
+            const protocol_response response = editor.send(command, std::move(args));
+            CHECK_FALSE(response.ok);
+            CHECK(response.errorCode == support::READ_ONLY_MOUNT_CODE);
+            const bool named = response.errorMessage.find("read-only vendor://") != std::string::npos;
+            CHECK_MESSAGE(named, response.errorMessage);
+        };
+        constexpr std::string_view PATH = "vendor://materials/stone.cmat";
+        refused("asset.set", core::json::object({{"asset", PATH}, {"path", "metallicFactor"}, {"value", 0.5}}));
+        refused("asset.delete", core::json::object({{"asset", PATH}}));
+        refused("asset.reimport", core::json::object({{"asset", PATH}, {"importer", meta.importerId}}));
+        refused("asset.restore", core::json::object({{"path", PATH}, {"contentBase64", "e30="}}));
+        refused("asset.create_material", core::json::object({{"path", "vendor://materials/new"}}));
+        refused("asset.create_folder", core::json::object({{"path", "vendor://more"}}));
+        refused(
+          "asset.import",
+          core::json::object({{"source", own.generic_string()}, {"destination", "vendor://materials/copy.cmat"}})
+        );
+
+        const core::result<std::string> text = vendor.read_text_file("materials/stone.cmat");
+        CONJURE_REQUIRE_OK(text);
+        CHECK(text.value() == STONE);
+        CHECK_FALSE(vendor.exists("materials/new.cmat"));
+        CHECK_FALSE(vendor.exists("more"));
+        CHECK_FALSE(vendor.exists("materials/copy.cmat"));
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("prefab.create - a path in a read-only mount is refused before anything is written") {
+        // The engine's content is mounted read-only over a file system of its own; this mount stands in for it.
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        CONJURE_REQUIRE_OK(database->add_mount("vendor", "", vendor, true));
+        const std::string root = editor.create_entity("Cell");
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response response =
+          editor.send("prefab.create", core::json::object({{"entity", root}, {"path", "vendor://prefabs/cell"}}));
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::READ_ONLY_MOUNT);
+        CHECK_MESSAGE(response.errorMessage.find("read-only vendor://") != std::string::npos, response.errorMessage);
+        CHECK_FALSE(vendor.exists("prefabs/cell.prefab.json"));
+        CHECK_FALSE(vendor.exists("prefabs/cell.prefab.json.meta"));
+        CHECK_FALSE(database->find_by_path("vendor://prefabs/cell.prefab.json").has_value());
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("prefab.apply - an instance of a prefab in a read-only mount is refused before anything is written") {
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        // The prefab's text comes from one the project made; the read-only mount holds its copy under its own uuid.
+        const std::string original = editor.create_entity("Cell");
+        (void) editor.ok("prefab.create", core::json::object({{"entity", original}, {"path", "prefabs/cell"}}));
+        const std::string text = editor_test::read_text_file(
+          editor.project_directory() / "assets" / "prefabs" / "cell.prefab.json"
+        );
+        CONJURE_REQUIRE_OK(vendor.write_file("prefabs/cell.prefab.json", std::as_bytes(std::span(text))));
+        assets::asset_meta meta = {};
+        meta.id = assets::asset_id::generate();
+        meta.importerId = std::string(scene::PREFAB_IMPORTER_ID);
+        CONJURE_REQUIRE_OK(assets::write_asset_meta(vendor, "prefabs/cell.prefab.json.meta", meta));
+        CONJURE_REQUIRE_OK(database->add_mount("vendor", "", vendor, true));
+        CONJURE_REQUIRE_OK(database->add_file("vendor://prefabs/cell.prefab.json"));
+        // The instance names the read-only prefab, as an instance of the engine's content would.
+        const std::optional<core::uuid> guid = core::uuid::parse(original);
+        REQUIRE(guid.has_value());
+        const ecs::entity entity = editor.context().scene().find_guid(*guid);
+        REQUIRE_FALSE(entity.is_null());
+        scene::prefab_instance *instance = editor.context().world().get<scene::prefab_instance>(entity);
+        REQUIRE(instance != nullptr);
+        instance->prefab = assets::asset_ref<scene::prefab_asset>(meta.id);
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response response = editor.send("prefab.apply", core::json::object({{"entity", original}}));
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::READ_ONLY_MOUNT);
+        CHECK_MESSAGE(response.errorMessage.find("read-only vendor://") != std::string::npos, response.errorMessage);
+        const core::result<std::string> kept = vendor.read_text_file("prefabs/cell.prefab.json");
+        CONJURE_REQUIRE_OK(kept);
+        CHECK(kept.value() == text);
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("scene.save_as - a path in a read-only mount is refused and the scene keeps its path") {
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        CONJURE_REQUIRE_OK(database->add_mount("vendor", "", vendor, true));
+        (void) editor.create_entity("x");
+        const std::string path = editor.context().scene_path();
+
+        const protocol_response response =
+          editor.send("scene.save_as", core::json::object({{"path", "vendor://scenes/level"}}));
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::READ_ONLY_MOUNT);
+        CHECK_MESSAGE(response.errorMessage.find("read-only vendor://") != std::string::npos, response.errorMessage);
+        CHECK_FALSE(vendor.exists("scenes/level.scene.json"));
+        CHECK_FALSE(database->find_by_path("vendor://scenes/level.scene.json").has_value());
+        CHECK(editor.context().scene_path() == path);
+        CHECK(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("scene.save - a scene whose path lies in a read-only mount is refused and stays dirty") {
+        core::vfs::memory_file_system vendor = {};
+        editor_test::headless_editor editor = {};
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        CONJURE_REQUIRE_OK(database->add_mount("vendor", "", vendor, true));
+        // A scene opened from the read-only mount, as one of the engine's content would be, then edited.
+        editor.context().set_scene_state(true, "vendor://scenes/level.scene.json");
+        (void) editor.create_entity("x");
+        REQUIRE(editor.context().scene_dirty());
+
+        const protocol_response response = editor.send("scene.save");
+        CHECK_FALSE(response.ok);
+        CHECK(response.errorCode == protocol_error_code::READ_ONLY_MOUNT);
+        CHECK_MESSAGE(response.errorMessage.find("read-only vendor://") != std::string::npos, response.errorMessage);
+        CHECK_FALSE(vendor.exists("scenes/level.scene.json"));
+        CHECK_FALSE(database->find_by_path("vendor://scenes/level.scene.json").has_value());
+        CHECK(editor.context().scene_path() == "vendor://scenes/level.scene.json");
+        CHECK(editor.context().scene_dirty());
+    }
+
+    TEST_CASE("regression - #296 the undo of an asset.delete of a file no importer reads puts it back") {
+        // A file no importer reads is restored without an import, so the undo keeps the file's only copy.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "assets" / "notes" / "readme.txt";
+        write_file(file, "keep me");
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        const core::result<assets::asset_id> id = database->add_file("assets://notes/readme.txt");
+        CONJURE_REQUIRE_OK(id);
+        REQUIRE(database->find(id.value())->importerId.empty());
+        std::filesystem::path metaFile = file;
+        metaFile += ".meta";
+        const std::string metaText = editor_test::read_text_file(metaFile);
+
+        (void) editor.ok("asset.delete", core::json::object({{"asset", "notes/readme.txt"}}));
+        REQUIRE_FALSE(std::filesystem::exists(file));
+        (void) editor.ok("history.undo");
+
+        REQUIRE(std::filesystem::is_regular_file(file));
+        CHECK(editor_test::read_text_file(file) == "keep me");
+        CHECK(editor_test::read_text_file(metaFile) == metaText);
+        CHECK(database->find_by_path("assets://notes/readme.txt") == id.value());
+        (void) editor.ok("history.redo");
+        CHECK_FALSE(std::filesystem::exists(file));
     }
 }

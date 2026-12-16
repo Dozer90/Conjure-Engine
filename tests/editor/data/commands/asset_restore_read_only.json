@@ -1,0 +1,17 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "asset.restore",
+    "args": {
+      "path": "engine://fonts/inter/inter.font.json",
+      "contentBase64": "e30="
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "READ_ONLY_MOUNT",
+      "messageContains": "read-only engine:// mount"
+    }
+  }
+}

@@ -34,6 +34,8 @@ namespace conjure::editor {
             "UNAUTHORISED",
             "PROJECT_NOT_TRUSTED",
             "STALE_STATE",
+            "READ_ONLY_MOUNT",
+            "UI_CONTRACT_NAME_TAKEN",
             "INTERNAL",
         };
 
@@ -60,6 +62,8 @@ namespace conjure::editor {
             protocol_error_code::UNAUTHORISED,
             protocol_error_code::PROJECT_NOT_TRUSTED,
             protocol_error_code::STALE_STATE,
+            protocol_error_code::READ_ONLY_MOUNT,
+            protocol_error_code::UI_CONTRACT_NAME_TAKEN,
             protocol_error_code::INTERNAL,
         };
     }

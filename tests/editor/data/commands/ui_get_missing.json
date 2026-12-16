@@ -1,0 +1,15 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "ui.get",
+    "args": {
+      "path": "ui/missing.ui.json"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "PATH_NOT_FOUND"
+    }
+  }
+}

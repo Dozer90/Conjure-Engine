@@ -809,6 +809,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             const std::string path = normalise_prefab_path(pathText);
             CONJURE_TRY(check_prefab_path(pathText, path));
+            CONJURE_TRY(require_writable(context, path));
             if (database->find_by_path(path).has_value()) {
                 return invalid_args(std::format("'{}' already exists", path));
             }
@@ -966,7 +967,7 @@ namespace conjure::editor::support {
         core::result<command_outcome> prefab_apply(command_invocation &invocation) {
             editor_context &context = invocation.context;
             scene::scene &scene = context.scene();
-            CONJURE_TRY(require_database(context));
+            CONJURE_TRY_ASSIGN(const assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const ecs::entity entity, resolve_entity(invocation, invocation.args["entity"]));
             const ecs::entity root = scene::prefab::instance_root_of(scene, entity);
             if (root.is_null()) {
@@ -977,6 +978,11 @@ namespace conjure::editor::support {
                 return invalid_args("the entity is not part of a prefab instance");
             }
             const assets::asset_id id = instance->prefab.id();
+            // Refused at dispatch, before the prefab loads: applying would rewrite a prefab file in a read-only
+            // mount.
+            if (const std::optional<std::string> assetPath = database->asset_path_of(id); assetPath.has_value()) {
+                CONJURE_TRY(require_writable(context, *assetPath));
+            }
 
             prefab_completion completion = {};
             completion.command = "prefab.apply";
@@ -1076,7 +1082,8 @@ namespace conjure::editor::support {
             "Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing "
             "state only: play.stop would discard the marked instance and keep the file. Asynchronous: it answers "
             "once the new prefab has loaded (inside editor.batch at once), with STALE_STATE and the file removed "
-            "when the scene, the play state, the entity or its subtree changed meanwhile.",
+            "when the scene, the play state, the entity or its subtree changed meanwhile. A path in the engine's "
+            "read-only content is READ_ONLY_MOUNT.",
             std::format(
               R"({{"type":"object","properties":{{"entity":{},"path":{{"type":"string"}},"uuid":{{"type":"string"}}}},)"
               R"("required":["entity","path"]}})",
@@ -1120,7 +1127,8 @@ namespace conjure::editor::support {
             "Writes an instance's current state back into its prefab asset. While playing the file change is kept: "
             "play.stop records it for undo with the session's other file changes. Asynchronous: it answers once the "
             "prefab is loaded (at once when it is resident or inside editor.batch) and applies the instance as it is "
-            "then, with STALE_STATE when the scene or the play state changed or the entity left the instance.",
+            "then, with STALE_STATE when the scene or the play state changed or the entity left the instance. An "
+            "instance of a prefab in the engine's read-only content is READ_ONLY_MOUNT.",
             std::format(R"({{"type":"object","properties":{{"entity":{}}},"required":["entity"]}})", entityRef),
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"
             R"("guid":{"type":"string"},"revision":{"type":"integer"}}})",

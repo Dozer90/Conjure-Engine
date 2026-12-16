@@ -40,31 +40,6 @@
 namespace conjure::editor::support {
 
     namespace {
-        std::string normalise_asset_path(std::string_view text) {
-            std::string path = std::string(core::str::trim(text));
-            if (path.find("://") == std::string::npos) {
-                while (!path.empty() && (path.front() == '/' || path.front() == '\\')) {
-                    path.erase(path.begin());
-                }
-                path = "assets://" + core::str::replace_all(path, "\\", "/");
-            }
-            return path;
-        }
-
-        /// <summary>
-        /// normalise_asset_path() for a path a command writes or registers: the relative part is canonical and
-        /// must stay inside its mount (contained_relative_path). Lookups keep normalise_asset_path().
-        /// </summary>
-        core::result<std::string> checked_asset_path(std::string_view text) {
-            const std::string path = normalise_asset_path(text);
-            const std::optional<assets::asset_path_parts> parts = assets::split_asset_path(path);
-            if (!parts.has_value()) {
-                return invalid_args(std::format("'{}' is not an asset path (mount://relative)", text));
-            }
-            CONJURE_TRY_ASSIGN(const std::string relative, contained_relative_path(text, *parts));
-            return assets::make_asset_path(parts->mount, relative, parts->subPath);
-        }
-
         core::result<assets::asset_database *> require_database(editor_context &context) {
             assets::asset_database *database = context.asset_database();
             if (database == nullptr) {
@@ -155,14 +130,15 @@ namespace conjure::editor::support {
             if (!assetPath.has_value() || !filePath.has_value()) {
                 return core::make_error(protocol_error_code::ASSET_NOT_FOUND, "the asset has no source file");
             }
-            core::result<std::vector<std::byte>> bytes = database.vfs().read_file(*filePath);
+            core::vfs::file_system &files = source_files(database, primary);
+            core::result<std::vector<std::byte>> bytes = files.read_file(*filePath);
             if (!bytes.has_value()) {
                 return read_failure(*filePath, bytes.get_error());
             }
             command_inverse inverse = {};
             inverse.name = "asset.restore";
             inverse.args = core::json::object({{"path", *assetPath}, {"contentBase64", base64_encode(bytes.value())}});
-            core::result<std::vector<std::byte>> meta = database.vfs().read_file(assets::meta_path_of(*filePath));
+            core::result<std::vector<std::byte>> meta = files.read_file(assets::meta_path_of(*filePath));
             if (meta.has_value()) {
                 inverse.args.set("metaBase64", base64_encode(meta.value()));
             }
@@ -390,6 +366,11 @@ namespace conjure::editor::support {
                 }
                 id = added.value();
             }
+            // A file no importer reads (its .meta names none) has nothing to cook: it is back, and that is all.
+            const std::optional<assets::asset_record> record = database.find(*id);
+            if (record.has_value() && record->importerId.empty()) {
+                return *id;
+            }
             CONJURE_TRY(import_now(context, database, *id));
             return *id;
         }
@@ -498,7 +479,8 @@ namespace conjure::editor::support {
             if (!filePath.has_value()) {
                 return core::make_error(protocol_error_code::ASSET_NOT_FOUND, "the asset has no source file");
             }
-            const core::result<std::unique_ptr<core::vfs::file>> opened = database.vfs().open_read(*filePath);
+            const core::result<std::unique_ptr<core::vfs::file>> opened =
+              source_files(database, id).open_read(*filePath);
             if (!opened.has_value()) {
                 return read_failure(*filePath, opened.get_error());
             }
@@ -686,6 +668,9 @@ namespace conjure::editor::support {
                 }
             }
             const bool copiedIn = assetPath.empty();
+            if (!copiedIn) {
+                CONJURE_TRY(require_writable(context, assetPath));
+            }
             source_backup backup = {};
             assets::asset_record record = {};
             if (copiedIn) {
@@ -695,6 +680,7 @@ namespace conjure::editor::support {
                 const std::filesystem::path source = project_relative_path(context, sourceText);
                 const std::string fileName = source.filename().generic_string();
                 CONJURE_TRY_ASSIGN(assetPath, checked_asset_path(destination.empty() ? fileName : destination));
+                CONJURE_TRY(require_writable(context, assetPath));
                 CONJURE_TRY_ASSIGN(record, copy_in_and_import(invocation, *database, source, assetPath, backup));
             } else {
                 CONJURE_TRY_ASSIGN(record, import_in_place(context, *database, assetPath, invocation.args));
@@ -797,6 +783,7 @@ namespace conjure::editor::support {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(const std::string path, checked_asset_path(pathText));
+            CONJURE_TRY(require_writable(context, path));
             if (context.filesystem().exists(path)) {
                 return invalid_args(std::format("'{}' already exists", path));
             }
@@ -819,6 +806,7 @@ namespace conjure::editor::support {
             if (!resolved.has_value()) {
                 // Not an asset: an empty folder inside the mount may be deleted.
                 CONJURE_TRY_ASSIGN(const std::string path, checked_asset_path(reference));
+                CONJURE_TRY(require_writable(context, path));
                 const core::result<core::vfs::file_stat> stat = context.filesystem().stat(path);
                 if (!stat.has_value() || !stat.value().isDirectory) {
                     return core::error(resolved.get_error());
@@ -840,6 +828,7 @@ namespace conjure::editor::support {
             }
             const std::optional<std::string> assetPath = database->asset_path_of(id);
             const std::string shownPath = assetPath.value_or(id.to_string());
+            CONJURE_TRY(require_writable(context, shownPath));
             const bool openScene = context.is_open_scene(id);
             if (openScene) {
                 CONJURE_TRY(check_open_scene_delete(invocation, shownPath));
@@ -904,6 +893,9 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(assets::asset_database *database, require_database(context));
             CONJURE_TRY_ASSIGN(const std::string_view reference, require_string(invocation.args, "asset"));
             CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_asset(*database, reference));
+            if (invocation.args.contains("importer")) {
+                CONJURE_TRY(require_writable(context, database->asset_path_of(id).value_or("")));
+            }
             // Before the importer is switched: a reimport that cannot read its source changes nothing.
             CONJURE_TRY(require_source_file(*database, id));
             CONJURE_TRY(apply_importer_argument(*database, id, invocation.args));
@@ -926,6 +918,7 @@ namespace conjure::editor::support {
             if (!core::str::ends_with(path, ".cmat")) {
                 path += ".cmat";
             }
+            CONJURE_TRY(require_writable(context, path));
             if (database->find_by_path(path).has_value()) {
                 return invalid_args(std::format("'{}' already exists", path));
             }
@@ -1037,6 +1030,7 @@ namespace conjure::editor::support {
             }
             CONJURE_TRY_ASSIGN(const std::string pointer, json_pointer_of(pathText));
             CONJURE_TRY_ASSIGN(const assets::asset_id id, resolve_asset(*database, reference));
+            CONJURE_TRY(require_writable(context, database->asset_path_of(id).value_or("")));
             const std::optional<std::string> filePath = database->file_path_of(id);
             if (!filePath.has_value()) {
                 return core::make_error(protocol_error_code::ASSET_NOT_FOUND, "the asset has no source file");
@@ -1099,6 +1093,7 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::string_view pathText, require_string(invocation.args, "path"));
             CONJURE_TRY_ASSIGN(const std::string_view contentText, require_string(invocation.args, "contentBase64"));
             CONJURE_TRY_ASSIGN(const std::string assetPath, checked_asset_path(pathText));
+            CONJURE_TRY(require_writable(context, assetPath));
             CONJURE_TRY_ASSIGN(const std::string filePath, file_path_for(*database, assetPath));
             CONJURE_TRY_ASSIGN(const std::vector<std::byte> content, base64_decode(contentText));
             // Both payloads are decoded before anything is written, so a malformed .meta changes no file.

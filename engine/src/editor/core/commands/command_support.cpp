@@ -24,6 +24,9 @@
 #include <format>
 #include <initializer_list>
 #include <limits>
+#include <optional>
+#include <span>
+#include <string>
 #include <system_error>
 #include <unordered_set>
 #include <utility>
@@ -593,6 +596,60 @@ namespace conjure::editor::support {
             return invalid_args(std::format("'{}' names no path inside the {}:// root", text, parts.mount));
         }
         return relative;
+    }
+
+    std::string normalise_asset_path(std::string_view text) {
+        std::string path = std::string(core::str::trim(text));
+        if (path.find("://") == std::string::npos) {
+            while (!path.empty() && (path.front() == '/' || path.front() == '\\')) {
+                path.erase(path.begin());
+            }
+            path = "assets://" + core::str::replace_all(path, "\\", "/");
+        }
+        return path;
+    }
+
+    core::result<std::string> checked_asset_path(std::string_view text) {
+        const std::string path = normalise_asset_path(text);
+        const std::optional<assets::asset_path_parts> parts = assets::split_asset_path(path);
+        if (!parts.has_value()) {
+            return invalid_args(std::format("'{}' is not an asset path (mount://relative)", text));
+        }
+        CONJURE_TRY_ASSIGN(const std::string relative, contained_relative_path(text, *parts));
+        return assets::make_asset_path(parts->mount, relative, parts->subPath);
+    }
+
+    core::vfs::file_system &source_files(assets::asset_database &database, const assets::asset_id &id) {
+        const std::optional<assets::asset_record> record = database.find(id);
+        const std::span<const assets::asset_mount> mounts = database.mounts();
+        const bool known = record.has_value() && record->mountIndex < mounts.size() &&
+          mounts[record->mountIndex].fileSystem != nullptr;
+        if (!known) {
+            return database.vfs();
+        }
+        return *mounts[record->mountIndex].fileSystem;
+    }
+
+    core::result<void> require_writable(editor_context &context, std::string_view assetPath) {
+        const assets::asset_database *database = context.asset_database();
+        const std::optional<assets::asset_path_parts> parts = assets::split_asset_path(assetPath);
+        if (database == nullptr || !parts.has_value()) {
+            return core::result<void>::success();
+        }
+        for (const assets::asset_mount &mount : database->mounts()) {
+            if (mount.name == parts->mount && mount.readOnly) {
+                return core::make_error(
+                  READ_ONLY_MOUNT_CODE,
+                  std::format(
+                    "'{}' lies in the read-only {}:// mount (the engine's content), which no command changes; make a "
+                    "copy under assets:// to change it",
+                    assetPath,
+                    mount.name
+                  )
+                );
+            }
+        }
+        return core::result<void>::success();
     }
 
     core::result<std::string> file_path_for(assets::asset_database &database, std::string_view assetPath) {

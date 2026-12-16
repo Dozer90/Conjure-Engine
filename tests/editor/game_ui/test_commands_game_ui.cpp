@@ -1,0 +1,439 @@
+#include "conjure/testing/doctest.h"
+
+#include "editor_test_support.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/json/document.h"
+#include "conjure/core/types.h"
+#include "conjure/editor/editor_context.h"
+#include "conjure/editor/editor_error.h"
+#include "conjure/editor/protocol/protocol_message.h"
+#include "conjure/editor/undo_stack.h"
+#include "conjure/engine/project.h"
+#include "editor/core/commands/command_support.h"
+#include "editor/core/game_ui/game_ui_codegen.h"
+#include "engine/executable_path.h"
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+// ui.create, ui.get, ui.edit and ui.generate (docs/design/19_ui_system.md 20.1).
+
+using namespace conjure;
+using namespace conjure::editor;
+
+namespace {
+
+    constexpr std::string_view ENGINE_FONT = "engine://fonts/inter/inter.font.json";
+    constexpr std::string_view FIRST_REGISTRY = "assets://ui/project.uiregistry.json";
+
+    // The managed references of the game template's Game.csproj, as a project made before the UI module has them.
+    constexpr std::string_view GAME_PROJECT = "<Project Sdk=\"Microsoft.NET.Sdk\">\r\n"
+                                              "  <PropertyGroup>\r\n"
+                                              "    <RootNamespace>Arena</RootNamespace>\r\n"
+                                              "  </PropertyGroup>\r\n"
+                                              "  <ItemGroup>\r\n"
+                                              "    <Reference Include=\"Conjure.Managed\">\r\n"
+                                              "      <HintPath>$(ConjureManagedDir)/Conjure.Managed.dll</HintPath>\r\n"
+                                              "      <Private>false</Private>\r\n"
+                                              "    </Reference>\r\n"
+                                              "  </ItemGroup>\r\n"
+                                              "</Project>\r\n";
+
+    void write_file(const std::filesystem::path &path, std::string_view text) {
+        std::error_code ignored = {};
+        std::filesystem::create_directories(path.parent_path(), ignored);
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        REQUIRE(output.is_open());
+        output << text;
+    }
+
+    bool contains(std::string_view text, std::string_view part) {
+        return text.find(part) != std::string_view::npos;
+    }
+
+    std::string revision_of(editor_test::headless_editor &editor, std::string_view path) {
+        return std::string(editor.ok("ui.get", core::json::object({{"path", path}})).root()["revision"].as_string());
+    }
+
+    core::json::document tree_of(editor_test::headless_editor &editor, std::string_view path) {
+        const core::json::document read = editor.ok("ui.get", core::json::object({{"path", path}}));
+        return core::json::document::from_value(read.root()["tree"]);
+    }
+
+    core::json::document edit_args(std::string_view path, std::string_view revision, core::json::document ops) {
+        return core::json::object({{"path", path}, {"expectedRevision", revision}, {"ops", ops}});
+    }
+}
+
+TEST_SUITE("editor/game_ui/commands") {
+
+    TEST_CASE("ui.create - the first document writes the registry and the default font, and undo takes them back") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+
+        const core::json::document created = editor.ok(
+          "ui.create",
+          core::json::object({{"path", "ui/gameplay_hud"}, {"kind", "SCREEN"}})
+        );
+
+        CHECK(created.root()["path"].as_string() == "assets://ui/gameplay_hud.ui.json");
+        CHECK(created.root()["contract"].as_string() == "GameplayHud");
+        CHECK(created.root()["registry"].as_string() == FIRST_REGISTRY);
+        CHECK(created.root()["registryCreated"].as_bool());
+        CHECK(created.root()["defaultFont"].as_string() == ENGINE_FONT);
+        const std::string text = editor_test::read_text_file(root / "assets" / "ui" / "gameplay_hud.ui.json");
+        CHECK(contains(text, "\"name\": \"GameplayHud\""));
+        CHECK(contains(editor_test::read_text_file(root / "assets" / "ui" / "project.uiregistry.json"), "instances"));
+        const engine::project_description &description = editor.context().project()->description();
+        CHECK(description.ui.registry == FIRST_REGISTRY);
+        CHECK(description.ui.defaultFont == ENGINE_FONT);
+        CHECK(contains(editor_test::read_text_file(root / "project.json"), ENGINE_FONT));
+        CHECK(created.root()["documentRevision"].as_string() == revision_of(editor, "ui/gameplay_hud.ui.json"));
+
+        (void) editor.ok("history.undo");
+        const editor_test::editor_snapshot undone = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(undone == before, editor_test::describe_difference(before, undone));
+        CHECK(editor.context().project()->description().ui.registry.empty());
+
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(root / "assets" / "ui" / "gameplay_hud.ui.json") == text);
+        CHECK(editor.context().project()->description().ui.defaultFont == ENGINE_FONT);
+    }
+
+    TEST_CASE("ui.create - a default font the project already names is kept") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.extraProjectJson = R"("ui": {"default_font": "assets://fonts/game.font.json"})";
+        // The font the project names is one of its assets.
+        options.beforeStart = [](const std::filesystem::path &project) {
+            write_file(
+              project / "assets" / "fonts" / "game.font.json",
+              R"({"format": "conjure.font", "version": 1, "faces": {"regular": "game.ttf"}, )"
+              R"("render": {"mode": "DYNAMIC"}})"
+            );
+            std::error_code copyError = {};
+            std::filesystem::copy_file(
+              engine::executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+              project / "assets" / "fonts" / "game.ttf",
+              copyError
+            );
+            REQUIRE_FALSE(copyError);
+        };
+        editor_test::headless_editor editor(options);
+
+        const core::json::document created =
+          editor.ok("ui.create", core::json::object({{"path", "ui/pause"}, {"kind", "SCREEN"}, {"contract", "Pause"}}));
+
+        CHECK(created.root()["defaultFont"].as_string() == "assets://fonts/game.font.json");
+        const engine::project_description &description = editor.context().project()->description();
+        CHECK(description.ui.defaultFont == "assets://fonts/game.font.json");
+        CHECK(description.ui.registry == FIRST_REGISTRY);
+    }
+
+    TEST_CASE("ui.create - a later document leaves an empty default font empty") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.extraProjectJson = R"("ui": {"registry": "assets://ui/project.uiregistry.json"})";
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path projectFile = editor.project_directory() / "project.json";
+        const std::string projectText = editor_test::read_text_file(projectFile);
+
+        const core::json::document created =
+          editor.ok("ui.create", core::json::object({{"path", "ui/pause"}, {"kind", "SCREEN"}}));
+
+        CHECK(created.root()["defaultFont"].as_string().empty());
+        CHECK_FALSE(created.root()["registryCreated"].as_bool());
+        CHECK(editor.context().project()->description().ui.defaultFont.empty());
+        CHECK(editor_test::read_text_file(projectFile) == projectText);
+        const std::vector<const undo_entry *> history = editor.context().undo().entries();
+        REQUIRE_FALSE(history.empty());
+        REQUIRE(history.back()->undo.size() == 1);
+        CHECK(history.back()->undo.front().name == "asset.delete");
+    }
+
+    TEST_CASE("ui.create - a contract name another document, UiLibrary or the generated code takes is refused") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        SUBCASE("a name another document uses, in any case") {
+            const protocol_response refused = editor.send(
+              "ui.create",
+              core::json::object({{"path", "ui/other"}, {"kind", "SCREEN"}, {"contract", "HUD"}})
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == support::CONTRACT_NAME_TAKEN_CODE);
+            CHECK(contains(refused.errorMessage, "assets://ui/hud.ui.json"));
+        }
+        SUBCASE("UiLibrary") {
+            const protocol_response refused = editor.send(
+              "ui.create",
+              core::json::object({{"path", "ui/library"}, {"kind", "SCREEN"}, {"contract", "UiLibrary"}})
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == support::CONTRACT_NAME_TAKEN_CODE);
+            CHECK(contains(refused.errorMessage, "'UiLibrary' is taken"));
+        }
+        SUBCASE("a generated type's name") {
+            const protocol_response refused = editor.send(
+              "ui.create",
+              core::json::object({{"path", "ui/instances"}, {"kind", "SCREEN"}, {"contract", "UiInstances"}})
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == support::CONTRACT_NAME_TAKEN_CODE);
+            CHECK(contains(refused.errorMessage, "'UiInstances' is taken"));
+        }
+        SUBCASE("a name Game code cannot use is invalid, not taken") {
+            const protocol_response refused = editor.send(
+              "ui.create",
+              core::json::object({{"path", "ui/broken"}, {"kind", "SCREEN"}, {"contract", "9Lives"}})
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK_FALSE(contains(refused.errorMessage, "is taken"));
+            CHECK(contains(refused.errorDetails.to_string(), "UI_NAME_INVALID"));
+        }
+        SUBCASE("an existing file") {
+            const core::json::document args =
+              core::json::object({{"path", "ui/hud.ui.json"}, {"kind", "SCREEN"}, {"contract", "Other"}});
+            CHECK(editor.fail("ui.create", args) == protocol_error_code::INVALID_ARGS);
+        }
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+    }
+
+    TEST_CASE("ui.get / ui.edit - ops apply in order, ids come from the document and undo writes the old bytes") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        constexpr std::string_view PATH = "assets://ui/hud.ui.json";
+        (void) editor.ok("ui.create", core::json::object({{"path", PATH}, {"kind", "SCREEN"}}));
+        const std::filesystem::path file = editor.project_directory() / "assets" / "ui" / "hud.ui.json";
+        const std::string original = editor_test::read_text_file(file);
+        const std::string revision = revision_of(editor, PATH);
+        const core::json::document source =
+          editor.ok("ui.get", core::json::object({{"path", PATH}, {"form", "SOURCE"}}));
+        CHECK(source.root()["source"].as_string() == original);
+        CHECK_FALSE(source.root()["readOnly"].as_bool(true));
+
+        const core::json::document ops = core::json::document::parse(R"([
+          {"op": "add_member", "category": "PROPERTY",
+           "member": {"name": "Score", "kind": "INT", "direction": "in", "default": 0}},
+          {"op": "add_member", "category": "EVENT", "member": {"name": "Paused"}},
+          {"op": "add_node", "parent": "Root", "node": {"type": "label", "name": "ScoreLabel"}},
+          {"op": "add_node", "parent": 1, "node": {"type": "button", "name": "PauseButton"}},
+          {"op": "set", "node": "ScoreLabel", "prop": "text", "value": "0"},
+          {"op": "set", "node": 3, "prop": "layout.x", "value": {"anchor": 1, "position": -16}},
+          {"op": "bind", "node": "ScoreLabel", "prop": "text", "source": "Score", "convert": [{"fmt": "{0, number}"}]},
+          {"op": "set_route", "node": "PauseButton", "on": "clicked", "do": [{"do": "emit", "event": "Paused"}]}
+        ])").value();
+        const core::json::document edited = editor.ok("ui.edit", edit_args(PATH, revision, ops));
+
+        CHECK(edited.root()["contractChanged"].as_bool());
+        REQUIRE(edited.root()["addedNodes"].size() == 2);
+        CHECK(edited.root()["addedNodes"][0].as_u64() == 2);
+        CHECK(edited.root()["addedNodes"][1].as_u64() == 3);
+        const core::json::document tree = tree_of(editor, PATH);
+        CHECK(tree.root()["nextNodeId"].as_u64() == 4);
+        CHECK(tree.root()["nextMemberId"].as_u64() == 3);
+        CHECK(tree.root()["contract"]["properties"][0]["id"].as_u64() == 1);
+        CHECK(tree.root()["contract"]["events"][0]["id"].as_u64() == 2);
+        CHECK(tree.root()["root"]["children"][0]["name"].as_string() == "ScoreLabel");
+        CHECK(tree.root()["root"]["children"][1]["layout"]["x"]["position"].as_i64() == -16);
+        CHECK(tree.root()["bindings"].size() == 1);
+        CHECK(tree.root()["routes"].size() == 1);
+        const std::string next = std::string(edited.root()["documentRevision"].as_string());
+        CHECK(next == revision_of(editor, PATH));
+
+        SUBCASE("an edit from a stale read is STALE_STATE with the current revision, and writes nothing") {
+            const protocol_response stale = editor.send(
+              "ui.edit",
+              edit_args(PATH, revision, core::json::document::parse(R"([{"op": "remove_node", "node": 2}])").value())
+            );
+            CHECK_FALSE(stale.ok);
+            CHECK(stale.errorCode == protocol_error_code::STALE_STATE);
+            CHECK(stale.errorDetails.root()["revision"].as_string() == next);
+            CHECK(next == revision_of(editor, PATH));
+        }
+        SUBCASE("removing a node takes its bindings and routes with it") {
+            const core::json::document removed = editor.ok(
+              "ui.edit",
+              edit_args(
+                PATH,
+                next,
+                core::json::document::parse(R"([{"op": "remove_node", "node": "ScoreLabel"}])").value()
+              )
+            );
+            CHECK_FALSE(removed.root()["contractChanged"].as_bool(true));
+            const core::json::document after = tree_of(editor, PATH);
+            CHECK(after.root()["root"]["children"].size() == 1);
+            CHECK(after.root()["bindings"].size() == 0);
+            CHECK(after.root()["routes"].size() == 1);
+        }
+        SUBCASE("an edit that leaves the document invalid is refused with every problem and writes nothing") {
+            const protocol_response refused = editor.send(
+              "ui.edit",
+              edit_args(
+                PATH,
+                next,
+                core::json::document::parse(
+                  R"([{"op": "set_member", "member": "Score", "values": {"kind": "SIDEWAYS"}}])"
+                ).value()
+              )
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorDetails.root()["diagnostics"].size() > 0);
+            CHECK(next == revision_of(editor, PATH));
+        }
+        SUBCASE("the root node cannot be removed and a failed op names its index") {
+            const protocol_response refused = editor.send(
+              "ui.edit",
+              edit_args(
+                PATH,
+                next,
+                core::json::document::parse(R"([{"op": "set", "node": 1, "prop": "name", "value": "Top"},
+                                                 {"op": "remove_node", "node": 1}])")
+                  .value()
+              )
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorDetails.root()["failedIndex"].as_u64() == 1);
+            CHECK(next == revision_of(editor, PATH));
+        }
+        SUBCASE("a set through a property that holds a value is refused and names the op") {
+            const usize entries = editor.context().undo().size();
+            const protocol_response refused = editor.send(
+              "ui.edit",
+              edit_args(
+                PATH,
+                next,
+                core::json::document::parse(R"([{"op": "set", "node": 1, "prop": "name", "value": "Top"},
+                                                 {"op": "set", "node": "ScoreLabel", "prop": "text.size",
+                                                  "value": 12}])")
+                  .value()
+              )
+            );
+            CHECK_FALSE(refused.ok);
+            CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(refused.errorDetails.root()["failedIndex"].as_u64() == 1);
+            CHECK(contains(refused.errorMessage, "'text.size' cannot be set"));
+            CHECK(next == revision_of(editor, PATH));
+            CHECK(editor.context().undo().size() == entries);
+        }
+        SUBCASE("undo writes the old bytes and redo the edited ones") {
+            const std::string editedText = editor_test::read_text_file(file);
+            (void) editor.ok("history.undo");
+            CHECK(editor_test::read_text_file(file) == original);
+            (void) editor.ok("history.redo");
+            CHECK(editor_test::read_text_file(file) == editedText);
+        }
+    }
+
+    TEST_CASE("ui.create / ui.edit - the engine's read-only content is refused before anything is written") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+
+        const protocol_response created =
+          editor.send("ui.create", core::json::object({{"path", "engine://ui/hud"}, {"kind", "SCREEN"}}));
+        CHECK_FALSE(created.ok);
+        CHECK(created.errorCode == support::READ_ONLY_MOUNT_CODE);
+        CHECK(contains(created.errorMessage, "read-only"));
+        const protocol_response edited = editor.send(
+          "ui.edit",
+          edit_args("engine://ui/hud.ui.json", "0", core::json::document::parse(R"([{"op": "unbind"}])").value())
+        );
+        CHECK_FALSE(edited.ok);
+        CHECK(edited.errorCode == support::READ_ONLY_MOUNT_CODE);
+
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().project()->description().ui.registry.empty());
+    }
+
+    TEST_CASE("ui.generate - one generation is one undo entry that restores the folder and Game.csproj") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        const std::filesystem::path project = root / "scripts" / "Game.csproj";
+        const std::filesystem::path folder = root / "scripts" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER);
+        write_file(project, GAME_PROJECT);
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        const usize entries = editor.context().undo().size();
+
+        const core::json::document generated = editor.ok("ui.generate");
+
+        CHECK(generated.root()["referenceAdded"].as_bool());
+        CHECK(generated.root()["written"].size() > 0);
+        CHECK(std::filesystem::is_regular_file(folder / "Hud.g.cs"));
+        CHECK(std::filesystem::is_regular_file(folder / "ui_contracts.json"));
+        const std::string withReference = editor_test::read_text_file(project);
+        CHECK(contains(
+          withReference,
+          "    </Reference>\r\n    <Reference Include=\"Conjure.Ui\">\r\n"
+          "      <HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>\r\n"
+          "      <Private>false</Private>\r\n    </Reference>\r\n  </ItemGroup>"
+        ));
+        CHECK(contains(editor_test::read_text_file(folder / "Hud.g.cs"), "namespace Arena;"));
+        CHECK(editor.context().undo().size() == entries + 1);
+
+        // Nothing changed since: no file is written and nothing is recorded.
+        const core::json::document again = editor.ok("ui.generate");
+        CHECK(again.root()["written"].size() == 0);
+        CHECK_FALSE(again.root()["referenceAdded"].as_bool(true));
+        CHECK(editor.context().undo().size() == entries + 1);
+
+        (void) editor.ok("history.undo");
+        CHECK_FALSE(std::filesystem::exists(folder / "Hud.g.cs"));
+        CHECK_FALSE(std::filesystem::exists(folder / "ui_contracts.json"));
+        CHECK(editor_test::read_text_file(project) == GAME_PROJECT);
+
+        (void) editor.ok("history.redo");
+        CHECK(std::filesystem::is_regular_file(folder / "Hud.g.cs"));
+        CHECK(editor_test::read_text_file(project) == withReference);
+    }
+
+    TEST_CASE("ui.generate - two documents with one contract name are refused naming both files, writing nothing") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path root = editor.project_directory();
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/hud"}, {"kind", "SCREEN"}}));
+        // A copy made outside the editor, which ui.create would have refused.
+        write_file(
+          root / "assets" / "ui" / "hud_copy.ui.json",
+          editor_test::read_text_file(root / "assets" / "ui" / "hud.ui.json")
+        );
+        REQUIRE(editor.context().asset_database()->scan().has_value());
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response refused = editor.send("ui.generate");
+
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == support::CONTRACT_NAME_TAKEN_CODE);
+        CHECK(contains(refused.errorMessage, "assets://ui/hud.ui.json"));
+        CHECK(contains(refused.errorMessage, "assets://ui/hud_copy.ui.json"));
+        REQUIRE(refused.errorDetails.root()["diagnostics"].size() > 0);
+        CHECK(refused.errorDetails.root()["diagnostics"][0]["code"].as_string() == game_ui::CONTRACT_NAME_TAKEN);
+        const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+        CHECK_MESSAGE(after == before, editor_test::describe_difference(before, after));
+        CHECK(editor.context().undo().size() == entries);
+        CHECK_FALSE(std::filesystem::exists(root / "scripts" / std::filesystem::path(game_ui::GENERATED_UI_FOLDER)));
+    }
+}

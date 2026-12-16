@@ -13,8 +13,8 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `5d076fb05fc47b26`
-- commands: 123
+- schemaHash: `fc640512e7025426`
+- commands: 127
 
 ## `asset.create_folder`
 
@@ -1444,7 +1444,8 @@ Flags: `mutates`, `requires_project`, `requires_scene`, `async`, `on_disk`, `syn
 Writes an instance's current state back into its prefab asset. While playing the file change is kept: play.stop
 records it for undo with the session's other file changes. Asynchronous: it answers once the prefab is loaded (at
 once when it is resident or inside editor.batch) and applies the instance as it is then, with STALE_STATE when the
-scene or the play state changed or the entity left the instance.
+scene or the play state changed or the entity left the instance. An instance of a prefab in the engine's read-only
+content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -1466,7 +1467,7 @@ Flags: `mutates`, `requires_project`, `requires_scene`, `editing_only`, `async`,
 Saves an entity's subtree as a .prefab.json asset and marks the subtree as its first instance. Editing state only:
 play.stop would discard the marked instance and keep the file. Asynchronous: it answers once the new prefab has
 loaded (inside editor.batch at once), with STALE_STATE and the file removed when the scene, the play state, the
-entity or its subtree changed meanwhile.
+entity or its subtree changed meanwhile. A path in the engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -1998,7 +1999,7 @@ Result:
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
 Writes the open scene to its path. Editing state only: while playing, the scene holds the play session's state,
-which play.stop discards.
+which play.stop discards. A scene whose path is in the engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2012,7 +2013,8 @@ Result:
 
 Flags: `mutates`, `requires_scene`, `editing_only`, `no_undo`
 
-Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save.
+Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A path in the
+engine's read-only content is READ_ONLY_MOUNT.
 
 Arguments:
 
@@ -2324,6 +2326,112 @@ Arguments:
 Result:
 
 - `subscribed`: `array<string>`
+
+## `ui.create`
+
+Flags: `mutates`, `requires_project`, `on_disk`
+
+Creates a UI document with an empty root panel and its contract (the path's stem in PascalCase unless contract names
+one). The project's first document also writes the empty registry assets://ui/project.uiregistry.json and sets
+ui.registry to it, and sets ui.default_font to the engine font when empty; values already set are kept. A contract
+name another document of the project uses, UiLibrary or a name the generated code takes is UI_CONTRACT_NAME_TAKEN; a
+path in the engine's read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what
+it wrote.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `path` | `string` | yes | |
+| `kind` | `"SCREEN"` | yes | |
+| `contract` | `string` | no | |
+
+Result:
+
+- `path`: `string`
+- `uuid`: `string`
+- `contract`: `string`
+- `documentRevision`: `string`
+- `registry`: `string`
+- `registryCreated`: `boolean`
+- `defaultFont`: `string`
+
+## `ui.edit`
+
+Flags: `mutates`, `requires_project`, `on_disk`
+
+Applies ops to a UI document in order, all or nothing: add_node {parent, node, index?}, remove_node {node} (with its
+children, bindings and routes), set {node, prop, value} (prop a dotted path such as layout.x.position; null clears
+it), bind {node, prop, source, convert?, mode?}, unbind {node, prop}, add_member {category: PROPERTY or EVENT,
+member}, set_member {member, values}, remove_member {member} and set_route {node, on, do} (do null removes the
+route). A node is named by its id or its name, a member by its name; ids are assigned by the editor.
+expectedRevision is the revision ui.get gave: another one is STALE_STATE with details.revision. A document the edit
+leaves invalid is refused with every problem in details.diagnostics. The reply's documentRevision is the next
+expectedRevision; contractChanged says when ui.generate has new code to write. A path in the engine's read-only
+content is READ_ONLY_MOUNT.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `path` | `string` | yes | |
+| `expectedRevision` | `string` | yes | |
+| `ops` | `array<object>` | yes | `ops[]`: other keys: `any` |
+| `ops[].op` | `string` | yes | |
+
+Result:
+
+- `path`: `string`
+- `uuid`: `string`
+- `documentRevision`: `string`
+- `contractChanged`: `boolean`
+- `addedNodes`: `array<any>`
+
+## `ui.generate`
+
+Flags: `mutates`, `requires_project`, `on_disk`
+
+Writes the C# of the project's UI documents into scripts/Generated/UI (a facade per contract, UiInstances.g.cs,
+GlobalUsings.g.cs, ui_contracts.json) and removes generated files no document makes any more; an existing
+scripts/Game.csproj without a Conjure.Ui reference gains one. All or nothing: any problem (two documents with one
+contract name is UI_CONTRACT_NAME_TAKEN, naming both files) writes nothing and lists every problem in
+details.diagnostics. One undo entry; a generation that changes nothing records none. restore is the form undo and
+redo send.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `restore` | `map<string,any>` | no | |
+
+Result:
+
+- `written`: `array<any>`
+- `removed`: `array<any>`
+- `referenceAdded`: `boolean`
+
+## `ui.get`
+
+Flags: `requires_project`, `read_only`
+
+Reads a UI document, the engine's included: its JSON tree (form TREE, the default) or its text (form SOURCE), its
+revision for ui.edit's expectedRevision, and readOnly for the engine's content.
+
+Arguments:
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `path` | `string` | yes | |
+| `form` | `"TREE" \| "SOURCE"` | no | |
+
+Result:
+
+- `path`: `string`
+- `revision`: `string`
+- `readOnly`: `boolean`
+- `form`: `string`
+- `tree`: `object`
+- `source`: `string`
 
 ## `view.debug_draw`
 

@@ -1,0 +1,16 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "asset.create_folder",
+    "args": {
+      "path": "engine://fonts/extra"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "READ_ONLY_MOUNT",
+      "messageContains": "read-only engine:// mount"
+    }
+  }
+}

@@ -58,6 +58,18 @@ TEST_SUITE("editor/editor_error") {
         CHECK(all_error_codes().back() == protocol_error_code::INTERNAL);
     }
 
+    TEST_CASE("protocol_error_code - READ_ONLY_MOUNT and UI_CONTRACT_NAME_TAKEN are codes of their own") {
+        for (const protocol_error_code code :
+             {protocol_error_code::READ_ONLY_MOUNT, protocol_error_code::UI_CONTRACT_NAME_TAKEN}) {
+            CAPTURE(to_string(code));
+            CHECK(parse_error_code(to_string(code)) == code);
+            CHECK(classify_error(core::make_error(code, "refused")) == code);
+        }
+        CHECK(to_string(protocol_error_code::READ_ONLY_MOUNT) == "READ_ONLY_MOUNT");
+        CHECK(to_string(protocol_error_code::UI_CONTRACT_NAME_TAKEN) == "UI_CONTRACT_NAME_TAKEN");
+        CHECK(all_error_codes().back() == protocol_error_code::INTERNAL);
+    }
+
     TEST_CASE("protocol_error_code - make_error carries the editor category, the code and the message") {
         const core::error error = core::make_error(protocol_error_code::ENTITY_NOT_FOUND, "no such entity");
         CHECK(error.is(protocol_error_code::ENTITY_NOT_FOUND));

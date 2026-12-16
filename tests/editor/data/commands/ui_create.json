@@ -1,0 +1,20 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "ui.create",
+    "args": {
+      "path": "ui/hud",
+      "kind": "SCREEN"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "path": "assets://ui/hud.ui.json",
+      "contract": "Hud",
+      "registry": "assets://ui/project.uiregistry.json",
+      "registryCreated": true,
+      "defaultFont": "engine://fonts/inter/inter.font.json"
+    }
+  }
+}

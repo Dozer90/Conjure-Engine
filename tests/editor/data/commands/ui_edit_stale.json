@@ -1,0 +1,34 @@
+{
+  "setup": [
+    {
+      "cmd": "ui.create",
+      "args": {
+        "path": "ui/hud",
+        "kind": "SCREEN"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "ui.edit",
+    "args": {
+      "path": "ui/hud.ui.json",
+      "expectedRevision": "0",
+      "ops": [
+        {
+          "op": "add_node",
+          "parent": "Root",
+          "node": {
+            "type": "label",
+            "name": "Title"
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "STALE_STATE"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "ui.create",
+    "args": {
+      "path": "engine://ui/hud",
+      "kind": "SCREEN"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "READ_ONLY_MOUNT",
+      "messageContains": "read-only engine:// mount"
+    }
+  }
+}

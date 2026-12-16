@@ -1,0 +1,31 @@
+{
+  "setup": [
+    {
+      "cmd": "ui.create",
+      "args": {
+        "path": "ui/hud",
+        "kind": "SCREEN"
+      }
+    }
+  ],
+  "request": {
+    "cmd": "ui.get",
+    "args": {
+      "path": "ui/hud.ui.json"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "result": {
+      "path": "assets://ui/hud.ui.json",
+      "form": "TREE",
+      "readOnly": false,
+      "tree": {
+        "kind": "SCREEN",
+        "contract": {
+          "name": "Hud"
+        }
+      }
+    }
+  }
+}

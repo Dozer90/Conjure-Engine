@@ -136,6 +136,7 @@ namespace conjure::editor::support {
         }
 
         core::result<void> save_to(editor_context &context, const std::string &path) {
+            CONJURE_TRY(require_writable(context, path));
             const core::result<void> saved = scene::scene_serializer::save_scene_file(
               context.scene(),
               context.filesystem(),
@@ -410,7 +411,8 @@ namespace conjure::editor::support {
           make_command(
             "scene.save",
             "Writes the open scene to its path. Editing state only: while playing, the scene holds the play "
-            "session's state, which play.stop discards.",
+            "session's state, which play.stop discards. A scene whose path is in the engine's read-only content "
+            "is READ_ONLY_MOUNT.",
             R"({"type":"object"})",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::REQUIRES_SCENE |
@@ -422,7 +424,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "scene.save_as",
-            "Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save.",
+            "Writes the open scene to a new path, which becomes its path. Editing state only, like scene.save. A "
+            "path in the engine's read-only content is READ_ONLY_MOUNT.",
             R"({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]})",
             R"({"type":"object","properties":{"path":{"type":"string"}}})",
             command_flags::MUTATES | command_flags::NO_UNDO | command_flags::REQUIRES_SCENE |

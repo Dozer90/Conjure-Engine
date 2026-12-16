@@ -14,6 +14,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 #include "conjure/core/uuid.h"
+#include "conjure/core/vfs/file_system.h"
 #include "conjure/ecs/component.h"
 #include "conjure/ecs/component_registry.h"
 #include "conjure/ecs/entity.h"
@@ -323,10 +324,47 @@ namespace conjure::editor::support {
     );
 
     /// <summary>
+    /// An asset path as a client may write it: a path with no scheme is relative to assets://, a leading separator
+    /// and backslashes included ("/ui\hud.ui.json" -> "assets://ui/hud.ui.json"). Lookups use this spelling.
+    /// </summary>
+    [[nodiscard]] std::string normalise_asset_path(std::string_view text);
+
+    /// <summary>
+    /// normalise_asset_path() for a path a command writes or registers: the relative part is canonical and must stay
+    /// inside its mount (contained_relative_path).
+    /// </summary>
+    [[nodiscard]] core::result<std::string> checked_asset_path(std::string_view text);
+
+    /// <summary>
     /// The database-relative file path of an asset path ("assets://a/b.png" -> "<mount root>/a/b.png");
-    /// INVALID_ARGS when the path leaves its mount, ASSET_NOT_FOUND for an unknown mount.
+    /// INVALID_ARGS when the path leaves its mount, ASSET_NOT_FOUND for an unknown mount. The path lies in the file
+    /// system of its mount (asset_mount::fileSystem), which is the database's own for every mount but the engine's.
     /// </summary>
     [[nodiscard]] core::result<std::string> file_path_for(assets::asset_database &database, std::string_view assetPath);
+
+    /// <summary>
+    /// The file system that holds the source of a record: its mount's (the engine's content lies in a file system of
+    /// its own), the database's when the record is unknown.
+    /// </summary>
+    [[nodiscard]] core::vfs::file_system &source_files(assets::asset_database &database, const assets::asset_id &id);
+
+    /// <summary>
+    /// The code of a command refused because its write set names a path in a read-only mount.
+    /// </summary>
+    inline constexpr protocol_error_code READ_ONLY_MOUNT_CODE = protocol_error_code::READ_ONLY_MOUNT;
+
+    /// <summary>
+    /// The code of a UI contract name another project document, the generated code or the UI library takes.
+    /// </summary>
+    inline constexpr protocol_error_code CONTRACT_NAME_TAKEN_CODE = protocol_error_code::UI_CONTRACT_NAME_TAKEN;
+
+    /// <summary>
+    /// The engine's content is read-only (docs/design/19_ui_system.md 20.1): READ_ONLY_MOUNT_CODE naming 'assetPath'
+    /// when it lies in a read-only mount of the asset database, success otherwise (a path of no known mount included:
+    /// the command's own checks answer for it). The ui.* and asset.* commands that write, prefab.create, prefab.apply,
+    /// scene.save and scene.save_as call it before their first write.
+    /// </summary>
+    [[nodiscard]] core::result<void> require_writable(editor_context &context, std::string_view assetPath);
 
     /// <summary>
     /// Imports one asset synchronously on the engine's job system. NOT_AVAILABLE without a job system,
@@ -478,6 +516,7 @@ namespace conjure::editor::support {
     void register_profiler_commands(command_registry &registry);
     void register_theme_commands(command_registry &registry);
     void register_preference_commands(command_registry &registry);
+    void register_game_ui_commands(command_registry &registry);
 
     /*-----------------------------------------------------------------------*/
     // Schema fragments shared by several commands

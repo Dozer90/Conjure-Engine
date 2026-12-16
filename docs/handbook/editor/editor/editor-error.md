@@ -45,6 +45,10 @@ enum class protocol_error_code : u16 {
     PROJECT_NOT_TRUSTED,    // nobody answered for the project on this machine; project.trust comes first
     STALE_STATE,            // an asynchronous command found the scene, the play state or its target changed
                             // between dispatch and completion; it changed nothing
+    READ_ONLY_MOUNT,        // the command would write into a read-only mount (the engine's content); it changed
+                            // nothing
+    UI_CONTRACT_NAME_TAKEN, // a UI contract name another document, the generated code or the UI library takes;
+                            // the message names both files
     INTERNAL,               // an invariant failed; the message says which
     COUNT
 };

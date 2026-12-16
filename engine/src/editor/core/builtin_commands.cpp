@@ -17,6 +17,7 @@ namespace conjure::editor {
         support::register_component_commands(registry);
         support::register_asset_commands(registry);
         support::register_prefab_commands(registry);
+        support::register_game_ui_commands(registry);
         support::register_script_commands(registry);
         support::register_play_commands(registry);
         support::register_input_commands(registry);

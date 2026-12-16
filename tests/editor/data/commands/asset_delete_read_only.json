@@ -1,0 +1,16 @@
+{
+  "setup": [],
+  "request": {
+    "cmd": "asset.delete",
+    "args": {
+      "asset": "engine://fonts/inter/inter.font.json"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "error": {
+      "code": "READ_ONLY_MOUNT",
+      "messageContains": "read-only engine:// mount"
+    }
+  }
+}

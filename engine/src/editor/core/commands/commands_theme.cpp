@@ -38,7 +38,7 @@ namespace conjure::editor::support {
         /// <summary>
         /// What the paths of a theme's problems name.
         /// </summary>
-        enum class problem_paths : u8 {
+        enum class theme_problem_paths : u8 {
             THEME = 0,          // the theme's own members ("colours.text")
             THEME_ARGUMENT,     // the members of the theme argument ("args.theme.colours.text")
             RENAMED_ARGUMENT    // as THEME_ARGUMENT, but the name came from the name argument ("args.name")
@@ -55,11 +55,11 @@ namespace conjure::editor::support {
         /// The path of one problem: each problem names the argument it came from, so with a name argument only a
         /// name problem moves to args.name and every other one stays below args.theme.
         /// </summary>
-        [[nodiscard]] std::string problem_path(const theme_problem &problem, problem_paths paths) {
-            if (paths == problem_paths::THEME) {
+        [[nodiscard]] std::string problem_path(const theme_problem &problem, theme_problem_paths paths) {
+            if (paths == theme_problem_paths::THEME) {
                 return problem.path;
             }
-            if (paths == problem_paths::RENAMED_ARGUMENT && problem.rule == theme_rule::NAME) {
+            if (paths == theme_problem_paths::RENAMED_ARGUMENT && problem.rule == theme_rule::NAME) {
                 return argument_path("args", problem.path);
             }
             return argument_path("args.theme", problem.path);
@@ -70,7 +70,7 @@ namespace conjure::editor::support {
         /// </summary>
         [[nodiscard]] core::json::document problems_json(
           const std::vector<theme_problem> &problems,
-          problem_paths paths
+          theme_problem_paths paths
         ) {
             core::json::document list = core::json::document::array();
             for (const theme_problem &problem : problems) {
@@ -97,7 +97,7 @@ namespace conjure::editor::support {
                 row.set("file", std::string_view(entry.fileName));
             }
             if (!entry.valid()) {
-                row.set("problems", problems_json(entry.problems, problem_paths::THEME));
+                row.set("problems", problems_json(entry.problems, theme_problem_paths::THEME));
             }
             return row;
         }
@@ -109,7 +109,7 @@ namespace conjure::editor::support {
         [[nodiscard]] core::error refuse_theme(
           command_invocation &invocation,
           const std::vector<theme_problem> &problems,
-          problem_paths paths
+          theme_problem_paths paths
         ) {
             invocation.errorDetails.set("problems", problems_json(problems, paths));
             const theme_problem &first = problems.front();
@@ -237,7 +237,7 @@ namespace conjure::editor::support {
             } else {
                 outcome.result.set_null("theme");
             }
-            outcome.result.set("problems", problems_json(entry->problems, problem_paths::THEME));
+            outcome.result.set("problems", problems_json(entry->problems, theme_problem_paths::THEME));
             return outcome;
         }
 
@@ -249,7 +249,7 @@ namespace conjure::editor::support {
                 return unknown_theme(invocation, name);
             }
             if (!entry->valid()) {
-                invocation.errorDetails.set("problems", problems_json(entry->problems, problem_paths::THEME));
+                invocation.errorDetails.set("problems", problems_json(entry->problems, theme_problem_paths::THEME));
                 return invalid_args(std::format(
                   "args.name: the theme '{}' cannot be applied: {}{}",
                   entry->name,
@@ -278,7 +278,7 @@ namespace conjure::editor::support {
             editor_context &context = invocation.context;
             theme_parse_result parsed = parse_theme(invocation.args["theme"]);
             if (!parsed.ok()) {
-                return refuse_theme(invocation, parsed.problems, problem_paths::THEME_ARGUMENT);
+                return refuse_theme(invocation, parsed.problems, theme_problem_paths::THEME_ARGUMENT);
             }
             theme value = std::move(parsed.value);
             const bool renamed = invocation.args.contains("name");
@@ -291,7 +291,7 @@ namespace conjure::editor::support {
                 return refuse_theme(
                   invocation,
                   problems,
-                  renamed ? problem_paths::RENAMED_ARGUMENT : problem_paths::THEME_ARGUMENT
+                  renamed ? theme_problem_paths::RENAMED_ARGUMENT : theme_problem_paths::THEME_ARGUMENT
                 );
             }
             if (find_builtin_theme(value.name) != nullptr) {

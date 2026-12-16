@@ -150,6 +150,7 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_console.cpp
     core/commands/commands_editor.cpp
     core/commands/commands_entity.cpp
+    core/commands/commands_game_ui.cpp
     core/commands/commands_history.cpp
     core/commands/commands_input.cpp
     core/commands/commands_modules.cpp

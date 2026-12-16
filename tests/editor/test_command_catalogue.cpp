@@ -363,7 +363,8 @@ TEST_SUITE("editor/command_catalogue") {
             "project.info", "project.list_scenes", "project.trust_state", "reflection.asset_types",
             "reflection.components", "reflection.type", "render.resolved_settings", "scene.get_hierarchy",
             "scene.info", "scene.query", "script.list", "script.read", "selection.get", "session.hello",
-            "session.ping", "session.subscribe", "view.debug_view", "view.get_camera", "view.mode", "view.pick",
+            "session.ping", "session.subscribe", "ui.get", "view.debug_view", "view.get_camera", "view.mode",
+            "view.pick",
         };
         command_registry registry = {};
         register_builtin_commands(registry);
@@ -420,7 +421,7 @@ TEST_SUITE("editor/command_catalogue") {
             CHECK(response.errorMessage.find(descriptor->name) != std::string::npos);
             ++refused;
         }
-        CHECK(allowed == 37);
+        CHECK(allowed == 38);
         CHECK(refused == editor.context().registry().size() - allowed);
 
         // Nothing happened: editor.quit, play.start, scene.close, entity.destroy_many and the rest never ran.

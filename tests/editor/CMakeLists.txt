@@ -71,6 +71,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_theme_library.cpp
     test_undo_stack.cpp
     test_user_settings.cpp
+    game_ui/test_commands_game_ui.cpp
     game_ui/test_game_ui_codegen.cpp
     protocol/test_access_token.cpp
     protocol/test_audit_log.cpp

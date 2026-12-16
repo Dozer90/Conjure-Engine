@@ -217,6 +217,9 @@ namespace editor_test {
         }
         if (options.withProject) {
             write_project_file(mDirectory.path(), options);
+            if (options.beforeStart) {
+                options.beforeStart(mDirectory.path());
+            }
             editorOptions.projectPath = mDirectory.path();
             // The scratch project is the test's own: answered for this editor only, as --trust-project does. No
             // trust store is named, so nothing a case trusts is remembered anywhere (04_editor.md D27).
