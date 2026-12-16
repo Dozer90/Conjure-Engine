@@ -394,7 +394,10 @@ TEST_SUITE("runtime/runtime_boot") {
         CHECK(contains(output, "startup scene 'assets://scenes/main.scene.json' loaded"));
         CHECK(contains(output, "shutting down after 60 frame(s)"));
         CHECK_FALSE(contains(output, "[ERROR]"));
-        // The HUD's document, registry and default font loaded from the pack: no UI diagnostic, no tofu.
+        // The HUD's registry, document and default font loaded from the pack: a failure there logs a UI diagnostic or
+        // says the default font draws as tofu. No script runs, so the HUD stays hidden and this process draws no text:
+        // text drawn from the pack's font programs is checked in process by test_export's Score 120 picture, since a
+        // headless runtime on the null device has no picture to compare and reports no glyph counts.
         CHECK_FALSE(contains(output, "UI_"));
         CHECK_FALSE(contains(output, "tofu"));
     }
