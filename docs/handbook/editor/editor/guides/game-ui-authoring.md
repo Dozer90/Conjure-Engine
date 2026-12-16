@@ -61,7 +61,7 @@ CONJURE_REQUIRE_OK(game_ui::apply_generated_files(folder, written.value()));
 <!-- doc-content:at_a_glance:start -->
 | You want to... | Use |
 |---|---|
-| Create a UI document (and, for the project's first, its registry and default font) | `ui.create {path, kind: "SCREEN", contract?}` |
+| Create a UI document (and, when `ui.registry` is empty, its registry and default font) | `ui.create {path, kind: "SCREEN", contract?}` |
 | Read a document and its revision, the engine's included | `ui.get {path, form?: "TREE" or "SOURCE"}` |
 | Change a document, all or nothing | `ui.edit {path, expectedRevision, ops}` |
 | Write the C# facades into `scripts/Generated/UI` | `ui.generate {}` |
@@ -106,12 +106,12 @@ PascalCase unless `contract` names one. It refuses, before writing anything:
 - a contract name the generated code or the UI library takes (`reserved_contract_name_reason`), or that another
   document of the project already uses, compared without case: `UI_CONTRACT_NAME_TAKEN`, naming the other document.
 
-The project's first document brings the rest. When `project.json`'s `ui.registry` is empty, `ui.create` writes the
-empty registry `assets://ui/project.uiregistry.json` (unless that file exists already; `registryCreated` says which),
-sets `ui.registry` to it, and sets `ui.default_font` to the engine font `engine://fonts/inter/inter.font.json` when
-it is empty. A later document changes no setting, so a default font cleared on purpose stays cleared. Undo removes
-what the command wrote, the document, the registry and the settings change, as one entry; redo writes the same bytes
-and `.meta` files again, so the uuids stay.
+A document created while `project.json`'s `ui.registry` is empty brings the rest: `ui.create` writes the empty registry
+`assets://ui/project.uiregistry.json` (unless that file exists already; `registryCreated` says which), sets
+`ui.registry` to it, and sets `ui.default_font` to the engine font `engine://fonts/inter/inter.font.json` when it is
+empty. A document created while `ui.registry` names a registry changes no setting, so a default font cleared on purpose
+stays cleared. Undo removes what the command wrote, the document, the registry and the settings change, as one entry;
+redo writes the same bytes and `.meta` files again, so the uuids stay.
 
 ### Reading and the revision
 

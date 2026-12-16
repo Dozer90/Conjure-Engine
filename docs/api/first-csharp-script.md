@@ -44,17 +44,26 @@ each): a build copies their assemblies beside `Game.dll`, where your scripts loa
 `scripts/obj/` are never part of your code.
 
 `Conjure.Ui.dll` holds the types that your scripts and your game's UI share, such as `Color`. A `Game.csproj` that an
-older editor wrote references only `Conjure.Managed.dll`. Its scripts still build until they use one of the shared
-types, such as `Color`, or catch `EntityNotAliveException` or `AssetNotLoadedException`; then the build fails. Add the
-second reference, as a new `Game.csproj` has it, or generate your UI's code once, which adds it for you
-([Generated UI code](generated-ui-code.md)):
+older editor wrote references only `Conjure.Managed.dll`. **Compile scripts** and an export add the `Conjure.Ui.dll`
+reference to such a file before they build, and change nothing else in it. The Console says so once:
 
-```xml
-<Reference Include="Conjure.Ui">
-  <HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>
-  <Private>false</Private>
-</Reference>
+```text
+script.compile added the Conjure.Ui reference to scripts/Game.csproj, which this version of Conjure's scripts need
 ```
+
+> [!NOTE]
+> If you build your scripts outside the Conjure editor, add the reference yourself. The editor also leaves a
+> `Game.csproj` as it is when the file is a link to a file elsewhere, when it cannot make sense of the file, or when it
+> cannot write it, which the Console shows as a warning. Without the reference, scripts that use `Color`, or catch
+> `EntityNotAliveException` or `AssetNotLoadedException`, fail to build. Add it beside the `Conjure.Managed` reference,
+> as a new `Game.csproj` has it:
+>
+> ```xml
+> <Reference Include="Conjure.Ui">
+>   <HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>
+>   <Private>false</Private>
+> </Reference>
+> ```
 
 ### A code editor
 

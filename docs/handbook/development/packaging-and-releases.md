@@ -81,7 +81,9 @@ export from such an installed editor needs a distribution directory.
 
 The installed editor looks for `player/` beside its executable. `project.export` without a distribution directory
 copies it into the game when it holds every file a player needs: the runtime, `conjure_shared`, `nethost.dll` where an
-MSVC build with scripting loads it, `shaders/`, and the third-party notices. A `player/` that lacks one of them is a
+MSVC build with scripting loads it, `shaders/`, the third-party notices, and each runtime component's library and
+notices (`conjure_freetype` and `THIRD_PARTY_NOTICES.freetype.txt`). A component ships only in a game whose content
+needs it, so the folder must hold every one an exported game can need. A `player/` that lacks one of them is a
 broken install: the export fails with `PATH_NOT_FOUND` before it cooks anything, names the first missing file and asks
 for a reinstall. A named distribution directory, or `copyRuntime` set to `false`, gets past it. A build tree has no
 `player/`, so an export from it writes the pack and project files only, with a warning.

@@ -36,10 +36,26 @@ The export works in six steps, which the progress bar and the Console name:
 |---|---|
 | `build_game_module` | builds a native game module, when your project has one; the editor skips it |
 | `cook_assets` | packs the assets your game uses into one file ([What goes into the pack](#what-goes-into-the-pack)) |
-| `publish_managed` | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` |
+| `publish_managed` | builds your C# scripts and copies them, with Conjure's own assemblies, into `managed` ([Scripts from an older editor](#scripts-from-an-older-editor)) |
 | `export_modules` | copies the modules your project uses |
 | `copy_runtime` | copies the program that runs your game, its shaders, its licence notices and the runtime components your game needs ([Runtime components](#runtime-components)) |
 | `write_project` | writes the game's own `project.json` |
+
+### Scripts from an older editor
+
+A `scripts/Game.csproj` that an older editor wrote lacks the `Conjure.Ui.dll` reference that this version's scripts
+need ([Your first C# script](first-csharp-script.md#where-your-scripts-live)). `publish_managed` adds it before it
+builds your scripts, changes nothing else in the file, and says so in the Console:
+
+```text
+export: the scripts project '.../scripts/Game.csproj' gained the Conjure.Ui reference that this version's scripts need
+```
+
+If it cannot update the file, it builds the file as it is, and the Export panel shows a warning:
+
+```text
+the Conjure.Ui reference could not be added to the scripts project: ...
+```
 
 ## What the folder holds
 
@@ -157,8 +173,8 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 |---|---|
 | `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
-| `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the editor's `player` folder lacks the FreeType library or its notice: reinstall Conjure |
-| `the editor's player folder '...' has no ...` | part of your Conjure install is missing ([Getting Conjure](getting-conjure.md#exporting-your-game)) |
+| `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `export.run` named as `distributionDirectory` lacks the FreeType library or its notice: copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |
+| `the editor's player folder '...' has no ...` | part of your Conjure install is missing, such as the FreeType library or its notice. Every export checks the whole folder before it writes anything, even for a game without text: reinstall Conjure ([Getting Conjure](getting-conjure.md#exporting-your-game)) |
 | `the prebuilt SDK in '...' is framework-dependent and cannot make a self-contained export; ...` | set **Export mode** to **Framework-dependent** ([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)) |
 
 An editor built from source has no `player` folder. Its export packs your game and writes its `project.json`, but

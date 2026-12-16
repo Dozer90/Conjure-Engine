@@ -140,9 +140,9 @@ and exits with 1 when it reports any.
   `DOTNET_CLI_TELEMETRY_OPTOUT` to `1` in its workflow-level `env`, and no job or step sets it to anything else.
 - Comments, quoted text and bracket arguments that only mention dotnet are not commands and are not reported.
 
-`tools/check_portability.py` holds the code a Distribution build ships (`engine/src`, `engine/include` and
-`runtime/src` without the editor, and the shipped C# of `Conjure.Managed` and `Conjure.Bootstrap`) to the
-repository's console-portability rules. Its data lives in `tools/portability/`:
+`tools/check_portability.py` holds the code a Distribution build ships (`engine/src`, `engine/include` and `runtime/src`
+without the editor, and the shipped C# of `Conjure.Managed`, `Conjure.Bootstrap` and `Conjure.Ui`) to the repository's
+console-portability rules. Its data lives in `tools/portability/`:
 
 | File | Holds | The check fails when |
 |---|---|---|
