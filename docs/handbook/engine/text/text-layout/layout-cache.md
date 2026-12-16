@@ -78,7 +78,7 @@ class CONJURE_API layout_cache
 <div class="function-declaration" id="function-layout-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/result/result.html">core::result</a>&lt;<a href="laid-out-text.html">laid_out_text</a>&gt; layout(
     <span class="k">const</span> <a href="layout-request.html">layout_request</a> &amp;request);</code></pre></div>
 
-<p>Lays out a run. Fails with <code>INVALID_ARGUMENT</code> on text that is not UTF-8 or a size outside 1 to 4096 pixels; a tofu family lays out tofu boxes of the em&#x27;s width.</p>
+<p>Lays out a run. Fails with <code>INVALID_ARGUMENT</code> on text that is not UTF-8, a size outside 1 to 4096 pixels, or a <code>maxWidthPx</code> that is negative or not finite; a tofu family lays out tofu boxes of the em&#x27;s width.</p>
 
 #### `measure` {#function-measure}
 

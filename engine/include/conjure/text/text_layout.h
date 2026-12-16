@@ -142,8 +142,9 @@ namespace conjure::text {
 
     /// <summary>
     /// What layout() and measure() set: text in one style on one line, UTF-8 in char storage as the UI store holds
-    /// it (validated). Text past maxWidthPx (0: no limit) is cut at a glyph boundary and the result says so; this
-    /// build neither wraps nor adds an ellipsis.
+    /// it (validated). Text past maxWidthPx is cut at a glyph boundary and the result says so; this build neither
+    /// wraps nor adds an ellipsis. maxWidthPx 0 means no limit, not no room: a caller whose box is 0 pixels wide or
+    /// less lays nothing out rather than asking for 0. A maxWidthPx that is negative or not finite is refused.
     /// </summary>
     struct layout_request {
         std::string_view text = {};
@@ -232,8 +233,8 @@ namespace conjure::text {
             void clear() noexcept;
 
             /// <summary>
-            /// Lays out a run. Fails with INVALID_ARGUMENT on text that is not UTF-8 or a size outside 1 to 4096
-            /// pixels; a tofu family lays out tofu boxes of the em's width.
+            /// Lays out a run. Fails with INVALID_ARGUMENT on text that is not UTF-8, a size outside 1 to 4096 pixels,
+            /// or a maxWidthPx that is negative or not finite; a tofu family lays out tofu boxes of the em's width.
             /// </summary>
             [[nodiscard]] core::result<laid_out_text> layout(const layout_request &request);
 

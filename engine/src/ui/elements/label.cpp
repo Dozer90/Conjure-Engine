@@ -102,14 +102,18 @@ namespace conjure::ui::detail {
             return run;
         }
 
-        // A FIT width is the text's own; any other width cuts the text at the last glyph that fits.
+        // A FIT width is the text's own; any other width cuts the text at the last glyph that fits, and a box with no
+        // width holds no glyph (a maxWidthPx of 0 would mean no limit).
         const bool fitsWidth = node.x.placement == axis_placement::mode::POINT &&
           node.x.size == axis_placement::size_mode::FIT;
+        if (!fitsWidth && !(rect.width() > 0.0f)) {
+            return run;
+        }
         const text::font_family &family = resolve_family(services.fonts, label.font);
         const text::layout_request request = {
           .text = label.text,
           .style = {.family = family, .sizePx = sizePx},
-          .maxWidthPx = fitsWidth ? 0.0f : std::max(rect.width(), 0.0f),
+          .maxWidthPx = fitsWidth ? 0.0f : rect.width(),
         };
         const core::result<text::laid_out_text> laid = text::layout(*services.layouts, request);
         if (!laid.has_value()) {

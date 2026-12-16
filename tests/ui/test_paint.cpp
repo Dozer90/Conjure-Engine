@@ -199,6 +199,31 @@ TEST_SUITE("ui/paint") {
         paint_test_check_glyph_quads(rig);
     }
 
+    TEST_CASE("paint - a label laid out 0 pixels wide or less draws nothing and asks the pool for nothing") {
+        // On the 1920-pixel surface: a FIXED width of 0, a STRETCH whose insets meet, and a STRETCH whose insets cross.
+        const std::string fixed = R"({"id": 2, "type": "label", "name": "Fixed", "text": "a0x", "size": 20,
+          "layout": {"pivot": [0, 0], "x": {"anchor": 0, "position": 10, "size": {"mode": "FIXED", "value": 0}},
+          "y": {"anchor": 0, "position": 10}}})";
+        const std::string collapsed = R"({"id": 3, "type": "label", "name": "Collapsed", "text": "a0x", "size": 20,
+          "layout": {"pivot": [0, 0], "x": {"anchor": [0, 1], "insets": [960, 960]},
+          "y": {"anchor": 0, "position": 40}}})";
+        const std::string crossed = R"({"id": 4, "type": "label", "name": "Crossed", "text": "a0x", "size": 20,
+          "layout": {"pivot": [0, 0], "x": {"anchor": [0, 1], "insets": [1000, 1000]},
+          "y": {"anchor": 0, "position": 70}}})";
+        paint_rig rig = {};
+        detail::element_tree &tree = rig.show(screen_json(fixed + ", " + collapsed + ", " + crossed));
+        rig.frame();
+
+        REQUIRE(tree.elements().size() == 4);
+        CHECK(tree.elements()[1].rect.width() == 0.0f);
+        CHECK(tree.elements()[2].rect.width() == 0.0f);
+        CHECK(tree.elements()[3].rect.width() == 0.0f);    // layout keeps a crossed stretch at 0 wide
+        CHECK(rig.quads_of(draw_material::COVERAGE_TEXT) == 0);
+        CHECK(rig.quads_of(draw_material::SOLID) == 0);
+        CHECK(rig.pool.stats().glyphsRasterised == 0);
+        CHECK(rig.pool.stats().glyphsCached == 0);
+    }
+
     TEST_CASE("paint - a missing character and a refused glyph draw the tofu box as solid quads and a space draws "
               "nothing") {
         paint_rig rig = {};
