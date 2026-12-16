@@ -25,6 +25,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -415,6 +416,39 @@ TEST_SUITE("editor/command_support") {
         // conjure_shared of a Windows build with scripting imports nethost.dll when it loads.
         CHECK(contains("nethost.dll") == (CONJURE_PLATFORM_WINDOWS == 1));
 #endif
+    }
+
+    TEST_CASE("player_entries - names each runtime component's library and notices, as export step 5 needs them") {
+        // A player folder without conjure_freetype passed the check and an export of a game with DYNAMIC text then
+        // failed in step 5, keeping the files it had copied before.
+        const std::vector<std::string> entries = player_entries();
+        for (const std::string &file : engine::export_pipeline::runtime_component_files()) {
+            CAPTURE(file);
+            CHECK(std::find(entries.begin(), entries.end(), file) != entries.end());
+        }
+        CHECK(std::find(entries.begin(), entries.end(), core::dynamic_library::decorate_name("conjure_freetype")) !=
+              entries.end());
+        CHECK(std::find(entries.begin(), entries.end(), "THIRD_PARTY_NOTICES.freetype.txt") != entries.end());
+    }
+
+    TEST_CASE("default_distribution_directory - a player folder without conjure_freetype is refused naming it") {
+        const std::array<std::string, 2> component = {
+            core::dynamic_library::decorate_name("conjure_freetype"),
+            "THIRD_PARTY_NOTICES.freetype.txt",
+        };
+        for (const std::string &missing : component) {
+            CAPTURE(missing);
+            const testing::temp_directory directory = {};
+            const std::filesystem::path player = make_player(directory, "player");
+            std::error_code error = {};
+            REQUIRE(std::filesystem::remove(player / missing, error));
+            CHECK(missing_player_entry(player) == missing);
+            const core::result<std::filesystem::path> chosen = default_distribution_directory(player);
+            CONJURE_CHECK_ERROR(chosen, protocol_error_code::PATH_NOT_FOUND);
+            if (!chosen.has_value()) {
+                CHECK(chosen.get_error().message().find(std::format("has no {}", missing)) != std::string::npos);
+            }
+        }
     }
 
     TEST_CASE("regression - #101 a complete player folder is the default distribution directory") {

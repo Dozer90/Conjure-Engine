@@ -394,16 +394,20 @@ UI fixtures (`tests/ui/data/`) are committed under `managed/Conjure.TestScripts/
 `game_ui_codegen - committed test facades match the generator` fails when they differ from what the generator
 writes; rerun that case with `--conjure-update-golden` after a generator change and commit the files.
 
-`core/commands/commands_game_ui.cpp` holds the authoring commands (19 20.1): `ui.create` (a SCREEN document; the
-project's first one also writes `assets://ui/project.uiregistry.json` and fills an empty `ui.registry` and
-`ui.default_font`), `ui.get` (the tree or the text and its revision, a hash of the bytes), `ui.edit` (ops applied all or
-nothing against `expectedRevision`, then checked with `ui::parse_ui_contract`) and `ui.generate` (the generator above
-into `scripts/Generated/UI`, plus a `Conjure.Ui` reference in an existing `Game.csproj`; its undo and redo are its own
-`restore` form). A path in a read-only mount of the asset database (the engine's content) is refused by the `ui.*`
-and `asset.*` commands that write, `prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as`, before their
-first write (`support::require_writable`). `asset.reimport` without `importer` still runs on an engine asset: its
-output goes to the import cache, and the mount's `.meta` files are only read. These refusals answer the protocol codes
-`READ_ONLY_MOUNT` and `UI_CONTRACT_NAME_TAKEN`.
+`core/commands/commands_game_ui.cpp` holds the authoring commands (19 20.1): `ui.create` (a SCREEN document; the one
+made while `ui.registry` is empty also writes `assets://ui/project.uiregistry.json` and fills `ui.registry`, and
+`ui.default_font` when that is empty too), `ui.get` (the tree or the text and its revision, a hash of the bytes),
+`ui.edit` (ops applied all or nothing against `expectedRevision`, then checked with `ui::parse_ui_contract`) and
+`ui.generate` (the generator above into `scripts/Generated/UI`, plus a `Conjure.Ui` reference in an existing
+`Game.csproj`; its undo and redo are its own `restore` form). `script.compile` adds the same reference, outside the undo
+history, to a `Game.csproj` written before Conjure.Ui existed, as export step 3 does
+(`engine::add_ui_reference_to_game_project`, `conjure/engine/export.h`): `Conjure.Managed` names types that moved to
+`Conjure.Ui` (`Color`, the engine's exception base class), so such a project's scripts compile only with it. A path in a
+read-only mount of the asset database (the engine's content) is refused by the `ui.*` and `asset.*` commands that write,
+`prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as`, before their first write
+(`support::require_writable`). `asset.reimport` without `importer` still runs on an engine asset: its output goes to the
+import cache, and the mount's `.meta` files are only read. These refusals answer the protocol codes `READ_ONLY_MOUNT`
+and `UI_CONTRACT_NAME_TAKEN`.
 
 ## Modules
 

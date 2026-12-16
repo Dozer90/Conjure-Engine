@@ -17,7 +17,7 @@
       "engine/src/engine/imgui_layer.cpp",
       "engine/include/conjure/engine/imgui_layer.h"
     ],
-    "managed_roots": ["managed/Conjure.Managed/", "managed/Conjure.Bootstrap/"]
+    "managed_roots": ["managed/Conjure.Managed/", "managed/Conjure.Bootstrap/", "managed/Conjure.Ui/"]
   },
   "loader": {
     "about": "Every load goes through core::dynamic_library; only its backends call the operating system's loader.",

@@ -7,6 +7,7 @@
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
+#include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 #include "conjure/ui/contract.h"
 #include "conjure/ui/register.h"
@@ -378,8 +379,9 @@ namespace conjure::editor::support {
                 );
             }
 
-            // The project's first document brings the registry, and the default font when it is empty. A later
-            // document keeps both: an empty default font there was cleared on purpose, so no font is cooked.
+            // A document made while ui.registry is empty (the project's first) brings the registry, and the default
+            // font when it is empty. A later document keeps both: an empty default font there was cleared on purpose,
+            // so no font is cooked.
             const engine::project_description &description = session.project->description();
             const bool firstDocument = description.ui.registry.empty();
             const std::string registry = firstDocument ? std::string(FIRST_REGISTRY_PATH) : description.ui.registry;
@@ -984,50 +986,6 @@ namespace conjure::editor::support {
             return std::optional<std::string>(std::move(text));
         }
 
-        /// <summary>
-        /// A Game.csproj's text with a reference to Conjure.Ui (the shared types the generated code uses) after its
-        /// Conjure.Managed reference, or in an ItemGroup of its own when it has none; nullopt when it already has one.
-        /// The file's line ends and the reference's indentation are kept.
-        /// </summary>
-        [[nodiscard]] core::result<std::optional<std::string>> with_ui_reference(std::string_view text) {
-            if (text.find("Include=\"Conjure.Ui\"") != std::string_view::npos) {
-                return std::optional<std::string>();
-            }
-            const std::string_view eol = text.find("\r\n") != std::string_view::npos ? "\r\n" : "\n";
-            const usize managed = text.find("<Reference Include=\"Conjure.Managed\"");
-            const usize close = managed == std::string_view::npos ? managed : text.find("</Reference>", managed);
-            if (close != std::string_view::npos) {
-                const usize lineStart = text.rfind('\n', managed) + 1;
-                const std::string indent = std::string(text.substr(lineStart, managed - lineStart));
-                const usize at = close + std::string_view("</Reference>").size();
-                const std::string block = std::format(
-                  "{0}{1}<Reference Include=\"Conjure.Ui\">"
-                  "{0}{1}  <HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>"
-                  "{0}{1}  <Private>false</Private>"
-                  "{0}{1}</Reference>",
-                  eol,
-                  indent
-                );
-                return std::optional<std::string>(
-                  std::string(text.substr(0, at)) + block + std::string(text.substr(at))
-                );
-            }
-            const usize end = text.rfind("</Project>");
-            if (end == std::string_view::npos) {
-                return invalid_args("scripts/Game.csproj has no </Project>: the Conjure.Ui reference cannot be added");
-            }
-            const std::string block = std::format(
-              "  <ItemGroup>"
-              "{0}    <Reference Include=\"Conjure.Ui\">"
-              "{0}      <HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>"
-              "{0}      <Private>false</Private>"
-              "{0}    </Reference>"
-              "{0}  </ItemGroup>{0}",
-              eol
-            );
-            return std::optional<std::string>(std::string(text.substr(0, end)) + block + std::string(text.substr(end)));
-        }
-
         [[nodiscard]] core::json::document generation_result(
           std::span<const editor::game_ui::generated_file_state> after
         ) {
@@ -1140,7 +1098,15 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const std::optional<std::string> projectText, read_project_file(gameProject));
             std::optional<std::string> updatedProject = std::nullopt;
             if (projectText.has_value()) {
-                CONJURE_TRY_ASSIGN(updatedProject, with_ui_reference(*projectText));
+                // The generated code names Conjure.Ui's types, so a project file without the reference gains it.
+                core::result<std::optional<std::string>> referenced =
+                  engine::game_project_with_ui_reference(*projectText);
+                if (!referenced.has_value()) {
+                    return invalid_args(
+                      "scripts/Game.csproj has no </Project>: the Conjure.Ui reference cannot be added"
+                    );
+                }
+                updatedProject = std::move(referenced).value();
             }
             const core::result<std::vector<editor::game_ui::generated_file_state>> states =
               editor::game_ui::write_generated_files(folder, files.value());
@@ -1185,12 +1151,12 @@ namespace conjure::editor::support {
           make_command(
             "ui.create",
             "Creates a UI document with an empty root panel and its contract (the path's stem in PascalCase unless "
-            "contract names one). The project's first document also writes the empty registry "
-            "assets://ui/project.uiregistry.json and sets ui.registry to it, and sets ui.default_font to the engine "
-            "font when empty; values already set are kept. A contract name another document of the project uses, "
-            "UiLibrary or a name the generated code takes is UI_CONTRACT_NAME_TAKEN; a path in the engine's "
-            "read-only content is READ_ONLY_MOUNT. This version creates SCREEN documents. Undo removes what it "
-            "wrote.",
+            "contract names one). When ui.registry is empty it also writes the empty registry "
+            "assets://ui/project.uiregistry.json (unless that file exists) and sets ui.registry to it, and sets "
+            "ui.default_font to the engine font when that is empty too; values already set are kept. A contract name "
+            "another document of the project uses, UiLibrary or a name the generated code takes is "
+            "UI_CONTRACT_NAME_TAKEN; a path in the engine's read-only content is READ_ONLY_MOUNT. This version creates "
+            "SCREEN documents. Undo removes what it wrote.",
             R"({"type":"object","properties":{"path":{"type":"string"},)"
             R"("kind":{"type":"string","enum":["SCREEN"]},"contract":{"type":"string"}},)"
             R"("required":["path","kind"]})",

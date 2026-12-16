@@ -442,8 +442,11 @@ namespace conjure::editor::support {
     /// installed editor carries as player/ (cmake/ConjurePackaging.cmake), which export step 5 copies into a game. The
     /// runtime executable (engine::export_pipeline::runtime_executable_name()), the conjure_shared library
     /// (core::dynamic_library::decorate_name()), nethost.dll in an MSVC build with scripting (conjure_shared imports
-    /// it when it loads), the shaders/ folder and the third-party notices (engine::export_pipeline::NOTICES_FILE_NAME).
-    /// A folder's name ends in '/'.
+    /// it when it loads), the shaders/ folder, the third-party notices (engine::export_pipeline::NOTICES_FILE_NAME)
+    /// and, for each runtime component, its library and notices fragment
+    /// (engine::export_pipeline::runtime_component_files(), conjure_freetype for DYNAMIC text): step 5 copies those
+    /// into any game whose cook needs them, so a folder without one would fail only that export, late. A folder's
+    /// name ends in '/'.
     /// </summary>
     [[nodiscard]] std::vector<std::string> player_entries();
 
@@ -470,8 +473,8 @@ namespace conjure::editor::support {
     /// The folder export step 5 copies the runtime from when a request names none, given the editor's player folder
     /// 'player' (player_directory()): that folder when holds_player() accepts it, and an empty path when nothing is
     /// there (a build tree), which exports the pack and project files only. A player folder that is there but lacks
-    /// an entry is a broken install whose games could not start: PATH_NOT_FOUND naming the first missing entry and
-    /// asking for a reinstall.
+    /// an entry is a broken install that cannot start every game (the runtime components serve only the games that use
+    /// them): PATH_NOT_FOUND naming the first missing entry and asking for a reinstall.
     /// </summary>
     [[nodiscard]] core::result<std::filesystem::path> default_distribution_directory(
       const std::filesystem::path &player

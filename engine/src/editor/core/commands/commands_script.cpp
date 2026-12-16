@@ -753,6 +753,23 @@ namespace conjure::editor::support {
                   "no scripts/Game.csproj: create a script first"
                 );
             }
+            // A project file written before Conjure.Ui existed gains its reference, without which a script that names
+            // Color or catches an engine exception no longer compiles. A file that cannot be updated is built as it
+            // is: the build's own errors then say what is missing.
+            const core::result<bool> referenced = engine::add_ui_reference_to_game_project(project);
+            if (!referenced.has_value()) {
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "script.compile could not add the Conjure.Ui reference to scripts/Game.csproj: {}",
+                  referenced.get_error().message()
+                );
+            } else if (referenced.value()) {
+                CONJURE_LOG_INFO(
+                  LOG_EDITOR,
+                  "script.compile added the Conjure.Ui reference to scripts/Game.csproj, which this version of "
+                  "Conjure's scripts need"
+                );
+            }
             std::unique_ptr<scripting::managed_build_runner> runner =
               std::make_unique<scripting::managed_build_runner>(context.engine_context().jobs);
             runner->set_dotnet_executable(context.dotnet_executable());
@@ -1214,8 +1231,10 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "script.compile",
-            "Runs dotnet build on <project>/scripts/Game.csproj and answers with the diagnostics. Without a usable "
-            ".NET SDK it answers NOT_AVAILABLE naming the version global.json asks for and Microsoft's download page.",
+            "Runs dotnet build on <project>/scripts/Game.csproj and answers with the diagnostics. A Game.csproj that "
+            "references Conjure.Managed but not Conjure.Ui (one written before Conjure.Ui existed) gains the "
+            "Conjure.Ui reference first; that edit is not an undo entry. Without a usable .NET SDK it answers "
+            "NOT_AVAILABLE naming the version global.json asks for and Microsoft's download page.",
             R"({"type":"object","properties":{"configuration":{"type":"string"}}})",
             R"({"type":"object","properties":{"succeeded":{"type":"boolean"},"diagnostics":{"type":"array"},)"
             R"("durationMs":{"type":"number"}}})",

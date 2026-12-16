@@ -3,6 +3,7 @@
 #include "editor_test_support.h"
 
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_assets.h"
 
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/document.h"
@@ -712,6 +713,66 @@ TEST_SUITE("editor/commands_script") {
         const protocol_response broken = editor.send("script.compile");
         REQUIRE_FALSE(broken.ok);
         CHECK(broken.errorCode == protocol_error_code::COMPILE_FAILED);
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.compile - a Game.csproj made before Conjure.Ui gains its reference before the build, once") {
+        // The project file script.create wrote before Conjure.Ui existed references Conjure.Managed.dll alone: a
+        // script that names Color or catches an engine exception no longer compiled against it. script.compile adds
+        // the reference before it builds, even when the build then fails (here: no dotnet), and records no undo entry.
+        editor_test::headless_editor editor = {};
+        editor.context().set_dotnet_executable(editor_test::missing_dotnet_executable());
+        const std::filesystem::path project = editor.project_directory() / "scripts" / "Game.csproj";
+        const std::string old =
+          editor_test::read_text_file(testing::repo_asset("legacy/pre_ui_scripts/Game.csproj"));
+        REQUIRE(old.find("Conjure.Ui") == std::string::npos);
+        write_file(project, old);
+        const core::result<std::optional<std::string>> expected = engine::game_project_with_ui_reference(old);
+        CONJURE_REQUIRE_OK(expected);
+        REQUIRE(expected.value().has_value());
+        const usize entries = editor.context().undo().size();
+
+        const protocol_response first = editor.send("script.compile");
+        CHECK_FALSE(first.ok);
+        CHECK(first.errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK(editor_test::read_text_file(project) == *expected.value());
+        CHECK(editor.context().undo().size() == entries);
+
+        // An updated project, as one the template wrote, is not written again.
+        const std::filesystem::file_time_type written = std::filesystem::last_write_time(project);
+        const protocol_response second = editor.send("script.compile");
+        CHECK_FALSE(second.ok);
+        CHECK(editor_test::read_text_file(project) == *expected.value());
+        CHECK(std::filesystem::last_write_time(project) == written);
+    }
+#endif
+
+#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
+    TEST_CASE("script.compile - a project made before Conjure.Ui compiles its scripts that use Color and catch engine "
+              "exceptions [dotnet][slow]" * doctest::timeout(600)) {
+        // tests/assets/legacy/pre_ui_scripts: the Game.csproj script.create wrote before Conjure.Ui existed
+        // and PreUiProbe.cs, which holds a Color, draws through Diagnostics.Draw and catches EntityNotAliveException.
+        // Against that project file alone the build failed with CS1070 and CS0012.
+        CONJURE_TEST_REQUIRE(testing::precondition::DOTNET_RUNTIME);
+        REQUIRE_MESSAGE(editor_test::dotnet_available(), "no dotnet answers --version: the [dotnet] case cannot run");
+        editor_test::headless_editor editor = {};
+        editor.context().set_dotnet_executable("dotnet");
+        const std::filesystem::path scripts = editor.project_directory() / "scripts";
+        for (const std::string_view name : {"Game.csproj", "PreUiProbe.cs"}) {
+            const std::string text = editor_test::read_text_file(
+              testing::repo_asset(std::format("legacy/pre_ui_scripts/{}", name))
+            );
+            write_file(scripts / name, text);
+        }
+
+        const protocol_response response = editor.send("script.compile");
+        REQUIRE_MESSAGE(response.ok, response.errorMessage << " " << response.errorDetails.to_string());
+        CHECK(response.result.root()["succeeded"].as_bool(false));
+        CHECK(response.result.root()["errors"].as_i64(-1) == 0);
+        CHECK(std::filesystem::is_regular_file(scripts / "bin" / "Debug" / "Game.dll"));
+        CHECK(editor_test::read_text_file(scripts / "Game.csproj").find("<Reference Include=\"Conjure.Ui\">") !=
+              std::string::npos);
     }
 #endif
 

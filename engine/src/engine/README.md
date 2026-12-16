@@ -238,7 +238,11 @@ export, or that is or holds one the export reads from (the distribution director
 the running program's folder), keeps everything and the report warns. A file that cannot be removed (a running
 exported game on Windows) is `EXPORT_FAILED` naming it. `export_report::steps` lists the steps that did work and
 `skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at `managed/` once step 3
-published the game's assembly (F080 (d)).
+published the game's assembly (F080 (d)). Before it builds, step 3 adds the `Conjure.Ui` reference to a scripts project
+written before Conjure.Ui existed (`add_ui_reference_to_game_project` in `dotnet_sdk.cpp`, which the editor's
+`script.compile` and `ui.generate` share), with a report note; one it cannot update is built as it is, with a warning.
+`export_pipeline::runtime_component_files()` names what step 5 takes from a distribution directory for each runtime
+component, which the editor's check of its player folder uses.
 
 The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
 (`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the

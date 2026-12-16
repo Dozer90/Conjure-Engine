@@ -925,6 +925,9 @@ namespace conjure::editor::support {
 #endif
         entries.emplace_back("shaders/");
         entries.emplace_back(engine::export_pipeline::NOTICES_FILE_NAME);
+        for (std::string &file : engine::export_pipeline::runtime_component_files()) {
+            entries.push_back(std::move(file));
+        }
         return entries;
     }
 
@@ -964,8 +967,8 @@ namespace conjure::editor::support {
         }
         const std::u8string folder = player.generic_u8string();
         return path_not_found(std::format(
-          "the editor's player folder '{}' has no {}, so an exported game could not start: reinstall Conjure, or pass "
-          "distributionDirectory (copyRuntime false exports without the runtime)",
+          "the editor's player folder '{}' has no {}, which an exported game can need to start: reinstall Conjure, or "
+          "pass distributionDirectory (copyRuntime false exports without the runtime)",
           std::string(folder.begin(), folder.end()),
           missing
         ));

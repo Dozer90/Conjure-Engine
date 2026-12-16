@@ -3120,6 +3120,45 @@ TEST_SUITE("engine/export") {
         CHECK(logged_paths(logs, STAGING_LINE).size() == 1);
     }
 
+    TEST_CASE("export_pipeline - publish_managed gives a scripts project made before Conjure.Ui its reference, once") {
+        // A Game.csproj that script.create wrote before Conjure.Ui existed references Conjure.Managed.dll alone, and a
+        // script that names Color or catches an engine exception no longer compiles against it. Step 3 adds the
+        // reference before it asks dotnet for its SDK, so the update is seen even where no dotnet answers; a project
+        // that has it keeps its bytes.
+        log_capture logs = {};
+        temp_directory directory("engine_export_pre_ui_project");
+        const std::filesystem::path prebuilt = write_prebuilt_sdk(directory, "editor/managed", prebuilt_manifest());
+        const project loaded = engine_test::write_project(directory.path() / "project", "pre_ui_project");
+        const std::string old = file_text(repo_asset("legacy/pre_ui_scripts/Game.csproj"));
+        REQUIRE(old.find("Include=\"Conjure.Managed\"") != std::string::npos);
+        REQUIRE(old.find("Conjure.Ui") == std::string::npos);
+        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", old));
+        const std::filesystem::path scripts = directory.path() / "project" / "scripts" / "Game.csproj";
+        const core::result<std::optional<std::string>> expected = game_project_with_ui_reference(old);
+        CONJURE_REQUIRE_OK(expected);
+        REQUIRE(expected.value().has_value());
+        const std::filesystem::path dotnet = std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD);
+        constexpr std::string_view GAINED = "gained the Conjure.Ui reference";
+
+        const core::result<export_report> first =
+          export_prebuilt(loaded, scripting_settings{}, prebuilt, directory.path() / "out", dotnet, scripts);
+        CONJURE_CHECK_ERROR(first, engine_error::EXPORT_FAILED);
+        CHECK(file_text(scripts) == *expected.value());
+        CHECK(logs.contains(core::log_level::INFO, GAINED));
+
+        const core::result<export_report> second =
+          export_prebuilt(loaded, scripting_settings{}, prebuilt, directory.path() / "out", dotnet, scripts);
+        CONJURE_CHECK_ERROR(second, engine_error::EXPORT_FAILED);
+        CHECK(file_text(scripts) == *expected.value());
+        usize gained = 0;
+        for (const std::string &line : logs.messages(core::log_level::INFO)) {
+            if (line.find(GAINED) != std::string::npos) {
+                ++gained;
+            }
+        }
+        CHECK(gained == 1);
+    }
+
 #if CONJURE_ENGINE_TEST_HAS_DOTNET
     TEST_CASE("regression - #281 the fixtures of the dotnet export cases are copied and written past MAX_PATH") {
         // The [dotnet][slow] cases lay out their fixture below the case's temp directory, which lies in the build
@@ -3315,6 +3354,38 @@ TEST_SUITE("engine/export") {
         const std::string game = file_text(managed / "Game.dll");
         CHECK(game.find("Mover") != std::string::npos);
         CHECK(game.find("Conjure.Managed") != std::string::npos);
+    }
+
+    TEST_CASE(
+      "export_pipeline - an export builds the scripts of a project made before Conjure.Ui [dotnet][slow]" *
+      doctest::timeout(DOTNET_SUBCASE_SECONDS)
+    ) {
+        // tests/assets/legacy/pre_ui_scripts holds the Game.csproj script.create wrote before Conjure.Ui
+        // existed (Conjure.Managed.dll alone) and a script that holds a Color, draws through Diagnostics.Draw and
+        // catches EntityNotAliveException: the compile needs Conjure.Ui, which step 3 adds to the project first.
+        log_capture logs = {};
+        temp_directory directory("engine_export_pre_ui_scripts");
+        const std::filesystem::path bootstrap = stage_engine_managed(directory);
+        const std::filesystem::path projectDir = directory.path() / "project";
+        copy_from_source("tests/assets/legacy/pre_ui_scripts", projectDir / "scripts");
+        const std::filesystem::path scripts = projectDir / "scripts" / "Game.csproj";
+        REQUIRE(file_text(scripts).find("Conjure.Ui") == std::string::npos);
+        const project loaded = engine_test::write_project(projectDir, "pre_ui_scripts");
+        write_file(projectDir / "assets" / "data" / "notes.bytes", "x");
+
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const core::result<export_report> ran = export_managed(loaded, false, bootstrap, scripts, outputDir, {});
+        REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());
+        CHECK(ran.value().managedPublished);
+        const std::vector<std::string> &notes = ran.value().notes;
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string &note) {
+            return note.find("gained the Conjure.Ui reference") != std::string::npos;
+        }));
+        CHECK(file_text(scripts).find("<Reference Include=\"Conjure.Ui\">") != std::string::npos);
+        const std::filesystem::path managed = outputDir / "managed";
+        REQUIRE(std::filesystem::is_regular_file(managed / "Conjure.Ui.dll"));
+        REQUIRE(std::filesystem::is_regular_file(managed / "Game.dll"));
+        CHECK(file_text(managed / "Game.dll").find("PreUiProbe") != std::string::npos);
     }
 
     TEST_CASE(
@@ -4210,6 +4281,19 @@ TEST_SUITE("engine/export") {
         CHECK(message.find("'freetype'") != std::string::npos);
         CHECK(message.find(std::format("'{}'", missing)) != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - runtime_component_files names each component's library, then its notices") {
+        // The files step 5 needs from a distribution directory for a game that uses each component: the editor holds
+        // its player folder to them (command_support.cpp, player_entries).
+        const std::vector<std::string> files = export_pipeline::runtime_component_files();
+        CHECK(files.size() % 2 == 0);
+        const std::vector<std::string> freetype = {
+            core::dynamic_library::decorate_name("conjure_freetype"),
+            "THIRD_PARTY_NOTICES.freetype.txt",
+        };
+        const auto at = std::search(files.begin(), files.end(), freetype.begin(), freetype.end());
+        CHECK(at != files.end());
     }
 }
 

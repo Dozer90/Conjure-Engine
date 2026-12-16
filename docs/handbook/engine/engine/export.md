@@ -40,6 +40,13 @@ Called before each step with its name and the fraction of steps completed so far
 
 ### Public
 
+#### `add_ui_reference_to_game_project` {#function-add-ui-reference-to-game-project}
+
+<div class="function-declaration" id="function-add-ui-reference-to-game-project-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">bool</span>&gt; add_ui_reference_to_game_project(
+    <span class="k">const</span> std::filesystem::path &amp;project);</code></pre></div>
+
+<p>Adds the <code>Conjure.Ui</code> reference to the scripts project at <code>project</code> in place when the project references <code>Conjure.Managed.dll</code> and not <code>Conjure.Ui</code>, as every <code>Game.csproj</code> the editor wrote before <code>Conjure.Ui</code> existed does; <code>true</code> when it replaced the file. Anything else is left as it is and gives <code>false</code>: a path with no regular file, a symbolic link (replacing it would not change its target), a project that names <code>Conjure.Ui</code> already (it is not written, so the file is unchanged) or does not reference <code>Conjure.Managed.dll</code>, and text with nowhere to put the reference (<code><a href="#function-game-project-with-ui-reference-1">game_project_with_ui_reference</a>()</code> refuses it); the build then reports what is wrong with the file. The new text is <code><a href="#function-game-project-with-ui-reference-1">game_project_with_ui_reference</a>()</code>&#x27;s, written through <code>core::vfs::write_native_file_atomic</code>, so the file holds the old bytes or the new ones; a read-only file is not replaced. <code>IO_FAILURE</code> (core) naming the file when it cannot be read or replaced.</p>
+
 #### `dotnet_sdk_download_page` {#function-dotnet-sdk-download-page}
 
 <div class="function-declaration" id="function-dotnet-sdk-download-page-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> std::string dotnet_sdk_download_page();</code></pre></div>
@@ -54,6 +61,13 @@ Called before each step with its name and the fraction of steps completed so far
     <a href="../core/types.html#symbol-f64">f64</a> timeoutSeconds);</code></pre></div>
 
 <p>Runs <code>&lt;dotnet&gt; --version</code> in <code>workingDirectory</code> (dotnet reads the <code>global.json</code> in it or above it from there) and returns the version of the SDK it selects. <code>DEPENDENCY_FAILURE</code> (core) carrying <code><a href="#function-missing-dotnet-sdk-message-1">missing_dotnet_sdk_message</a>()</code> when dotnet could not be started, did not answer within <code>timeoutSeconds</code> (0 waits without a limit), exited with a code other than 0 (no SDK installed, or none that such a <code>global.json</code> accepts) or printed a version that <code><a href="#function-is-usable-dotnet-sdk-version-1">is_usable_dotnet_sdk_version</a>()</code> refuses. <code>workingDirectory</code> must exist; empty runs in the current directory. Blocks the calling thread while dotnet runs.</p>
+
+#### `game_project_with_ui_reference` {#function-game-project-with-ui-reference}
+
+<div class="function-declaration" id="function-game-project-with-ui-reference-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;std::optional&lt;std::string&gt;&gt; game_project_with_ui_reference(
+    std::string_view text);</code></pre></div>
+
+<p>The text of a game&#x27;s scripts project (<code>Game.csproj</code>) with a reference to <code>Conjure.Ui.dll</code> in ConjureManagedDir, the way the game template managed/Conjure.Templates/Game/Game.csproj holds it: right after the element of the text&#x27;s <code>Conjure.Managed</code> reference (its &lt;/Reference&gt;, or its &quot;/&gt;&quot; when it closes itself) with that reference&#x27;s indentation, so it shares that reference&#x27;s ItemGroup and any condition on it; in an ItemGroup of its own before the last &lt;/Project&gt; when there is no such reference, or when that reference does not end before the next Reference or the end of its ItemGroup. Text inside XML comments is ignored throughout. The added lines end as the text&#x27;s do (CRLF when it holds one, LF otherwise) and nothing else changes. Nothing (nullopt) when the text already names Include=&quot;<code>Conjure.Ui</code>&quot;. <code>INVALID_ARGUMENT</code> (core) when there is neither a place after a <code>Conjure.Managed</code> reference nor a &lt;/Project&gt;.</p>
 
 #### `is_usable_dotnet_sdk_version` {#function-is-usable-dotnet-sdk-version}
 

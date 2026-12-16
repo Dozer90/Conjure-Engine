@@ -1165,6 +1165,14 @@ namespace {
     }
 
     /// <summary>
+    /// The file of a runtime component's licence notices the build writes beside the runtime:
+    /// THIRD_PARTY_NOTICES.<id>.txt, the id being core::runtime_component_name.
+    /// </summary>
+    [[nodiscard]] std::string component_notices_file(core::runtime_component component) {
+        return std::format("THIRD_PARTY_NOTICES.{}.txt", core::runtime_component_name(component));
+    }
+
+    /// <summary>
     /// Step 5's runtime components (docs/design/19_ui_system.md 12.1.15): copies from 'source' into 'output' the
     /// library of each component the cook needs ('needed', in id order) and appends its THIRD_PARTY_NOTICES.<id>.txt to
     /// 'notices' (append_notices_fragment). Returns the copied libraries as listings whose file is relative to
@@ -1201,8 +1209,7 @@ namespace {
                 );
             }
             const std::string library = core::dynamic_library::decorate_name(row->library);
-            const std::string fragment =
-              std::format("THIRD_PARTY_NOTICES.{}.txt", core::runtime_component_name(row->component));
+            const std::string fragment = component_notices_file(row->component);
             std::error_code probe = {};
             for (const std::string &file : {library, fragment}) {
                 if (!std::filesystem::is_regular_file(source / file, probe)) {
@@ -1389,6 +1396,16 @@ std::string export_pipeline::runtime_executable_name() {
 #else
     return "conjure_runtime";
 #endif
+}
+
+std::vector<std::string> export_pipeline::runtime_component_files() {
+    std::vector<std::string> files = {};
+    files.reserve(detail::RUNTIME_COMPONENT_TABLE.size() * 2);
+    for (const detail::runtime_component_row &row : detail::RUNTIME_COMPONENT_TABLE) {
+        files.push_back(core::dynamic_library::decorate_name(row.library));
+        files.push_back(component_notices_file(row.component));
+    }
+    return files;
 }
 
 
@@ -1692,6 +1709,26 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             if (!prebuilt.empty()) {
                 CONJURE_LOG_INFO(LOG_ENGINE, "export: copying the prebuilt SDK '{}'", display_utf8(prebuilt));
                 CONJURE_TRY(copy_prebuilt_managed_sdk(prebuilt, managed, config.scripting.exportDebugSymbols));
+            }
+            // A scripts project written before Conjure.Ui existed gains that reference first, as at script.compile
+            // (add_ui_reference_to_game_project). One that cannot be updated is built as it is, with a warning: the
+            // build's own errors then say what is missing.
+            if (!settings.scriptsProject.empty()) {
+                const core::result<bool> referenced = add_ui_reference_to_game_project(settings.scriptsProject);
+                if (!referenced.has_value()) {
+                    report.warnings.push_back(std::format(
+                      "the Conjure.Ui reference could not be added to the scripts project: {}",
+                      referenced.get_error().message()
+                    ));
+                } else if (referenced.value()) {
+                    export_note(
+                      report,
+                      std::format(
+                        "the scripts project '{}' gained the Conjure.Ui reference that this version's scripts need",
+                        display_utf8(settings.scriptsProject)
+                      )
+                    );
+                }
             }
             const bool runsDotnet = prebuilt.empty() || !settings.scriptsProject.empty();
             if (runsDotnet) {

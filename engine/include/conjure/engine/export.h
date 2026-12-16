@@ -9,6 +9,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,7 +35,10 @@
 //      compiling in export_settings::artifactsDirectory, by default a folder the step removes when it ends. An
 //      installed editor has no Conjure.Bootstrap project: it names the prebuilt SDK of its install layout instead
 //      (export_settings::prebuiltManagedDirectory, owner decision OWN-INSTALL), which the step copies, building only
-//      the game scripts against it, so a project without game scripts needs no .NET SDK at all. Either way the step
+//      the game scripts against it, so a project without game scripts needs no .NET SDK at all. A scripts project
+//      that references Conjure.Managed.dll but not Conjure.Ui.dll (one written before Conjure.Ui existed) gains that
+//      reference in place first (add_ui_reference_to_game_project() below, with a note in the report); one that
+//      cannot be updated is built as it is, with a warning. Either way the step
 //      leaves the XML documentation files of the assemblies (<stem>.xml beside <stem>.dll) out of <dir>/managed,
 //      since only IDEs read them (code sweep B3-DL1-EXPORT-XML). Before the first
 //      dotnet command the step asks dotnet for its SDK (find_dotnet_sdk() below) and fails
@@ -129,6 +133,42 @@ namespace conjure::engine {
       std::string_view dotnet,
       const std::filesystem::path &workingDirectory,
       f64 timeoutSeconds
+    );
+
+    // A game's scripts project written before Conjure.Ui existed references Conjure.Managed.dll alone. Conjure.Managed
+    // names types that now live in Conjure.Ui (Color, the base class of the engine's exceptions): its type forwarders
+    // let a Game.dll built earlier bind, but a compile of a script that names one of them needs the Conjure.Ui
+    // reference too (CS1070, CS0012). script.compile and export step 3 add it to such a project before they build,
+    // and ui.generate before the code it writes needs it.
+
+    /// <summary>
+    /// The text of a game's scripts project (Game.csproj) with a reference to Conjure.Ui.dll in ConjureManagedDir, the
+    /// way the game template managed/Conjure.Templates/Game/Game.csproj holds it: right after the element of the
+    /// text's Conjure.Managed reference (its &lt;/Reference&gt;, or its "/&gt;" when it closes itself) with that
+    /// reference's indentation, so it shares that reference's ItemGroup and any condition on it; in an ItemGroup of
+    /// its own before the last &lt;/Project&gt; when there is no such reference, or when that reference does not end
+    /// before the next Reference or the end of its ItemGroup. Text inside XML comments is ignored throughout. The
+    /// added lines end as the text's do (CRLF when it holds one, LF otherwise) and nothing else changes. Nothing
+    /// (nullopt) when the text already names Include="Conjure.Ui". INVALID_ARGUMENT (core) when there is neither a
+    /// place after a Conjure.Managed reference nor a &lt;/Project&gt;.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<std::optional<std::string>> game_project_with_ui_reference(
+      std::string_view text
+    );
+
+    /// <summary>
+    /// Adds the Conjure.Ui reference to the scripts project at 'project' in place when the project references
+    /// Conjure.Managed.dll and not Conjure.Ui, as every Game.csproj the editor wrote before Conjure.Ui existed does;
+    /// true when it replaced the file. Anything else is left as it is and gives false: a path with no regular file,
+    /// a symbolic link (replacing it would not change its target), a project that names Conjure.Ui already (it is
+    /// not written, so the file is unchanged) or does not reference Conjure.Managed.dll, and text with nowhere to put
+    /// the reference (game_project_with_ui_reference() refuses it); the build then reports what is wrong with the
+    /// file. The new text is game_project_with_ui_reference()'s, written through core::vfs::write_native_file_atomic,
+    /// so the file holds the old bytes or the new ones; a read-only file is not replaced. IO_FAILURE (core) naming the
+    /// file when it cannot be read or replaced.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<bool> add_ui_reference_to_game_project(
+      const std::filesystem::path &project
     );
 
     /// <summary>
@@ -245,6 +285,16 @@ namespace conjure::engine {
             /// conjure_runtime.exe on Windows, conjure_runtime elsewhere.
             /// </summary>
             [[nodiscard]] static std::string runtime_executable_name();
+
+            /// <summary>
+            /// The files step 5 takes from export_settings::distributionDirectory for each runtime component the
+            /// engine ships (docs/design/19_ui_system.md 12.1.15), component by component: its library
+            /// (conjure_freetype.dll on Windows, libconjure_freetype.so on Linux), then its licence notices
+            /// THIRD_PARTY_NOTICES.&lt;id&gt;.txt. Step 5 copies a component only into a game whose cook needs it, so a
+            /// distribution directory that should serve every game, such as an installed editor's player folder,
+            /// holds them all.
+            /// </summary>
+            [[nodiscard]] static std::vector<std::string> runtime_component_files();
 
         private:
             engine_context *mContext = nullptr;
