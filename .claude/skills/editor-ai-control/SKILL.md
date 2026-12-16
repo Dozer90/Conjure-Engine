@@ -29,6 +29,12 @@ build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --a
 build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless --exec cmds.json --out out.ndjson
 ```
 
+On Windows run `conjure_editor_cli.exe` for every line but the first: `conjure_editor.exe` is a GUI program, so
+PowerShell returns from it at once (before `--exec` or `--export` finishes, with no exit code) and shows nothing it
+prints.
+The twin lands beside it, takes the same flags and runs the same editor (`docs/design/04_editor.md` D29). A program
+that starts the editor with its own pipes, as `--ai-stdio` needs, may run either.
+
 | Flag | Meaning |
 |---|---|
 | `--project <dir>` | the project directory (`project.json`); `--headless` without it still runs, `REQUIRES_PROJECT` commands answer `PROJECT_NOT_OPEN`, and the TCP port needs `--ai-token` or `--ai-inspect-token` (there is no project folder to write the tokens to) |
@@ -409,6 +415,8 @@ demo of `docs/design/17_demo_games.md` 2.1 and is what the e2e tests replay. Run
 build/<preset>/bin/conjure_editor --project <dir> --trust-project --headless \
   --exec tests/editor/data/commands/build_grid_sweeper.json --out out.ndjson
 ```
+
+(On Windows `build/<preset>/bin/conjure_editor_cli.exe`, section 1.)
 
 Its steps, which are the pattern for any scene an agent builds:
 

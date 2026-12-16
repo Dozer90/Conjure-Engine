@@ -28,7 +28,7 @@ Usage and complete examples are described in the reference sections below.
 | You want to... | Use |
 |---|---|
 | Export a project from code | `export_pipeline pipeline(app.context()); pipeline.run(settings)` |
-| Export from the editor | `conjure_editor --headless --project <dir> --trust-project --export <out>` (`--trust-project` answers for a project the editor has not been told to trust, C++ guide: [Project trust](../../../editor/editor/guides/headless-and-commands.md#project-trust)) or the `project.export` command |
+| Export from the editor | `conjure_editor --headless --project <dir> --trust-project --export <out>` (on Windows `conjure_editor_cli`, the console twin a shell waits for; `--trust-project` answers for a project the editor has not been told to trust, C++ guide: [Project trust](../../../editor/editor/guides/headless-and-commands.md#project-trust)) or the `project.export` command |
 | Choose what goes into the folder | `export_settings`: `alwaysInclude`, `copyRuntime`, `copyShaders`, `publishManaged`, `buildNativeModule` |
 | Know what was written | the returned `export_report` |
 | Know why a font or a runtime component ships | `export_report::notes`, also logged as `export: ...` ([The game UI in an export](#the-game-ui-in-an-export)) |

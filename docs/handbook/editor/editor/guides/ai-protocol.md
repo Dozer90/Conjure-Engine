@@ -35,8 +35,8 @@ Usage and complete examples are described in the reference sections below.
 | Let a program look without letting it change anything | give it `ai_token_inspect` instead: it runs the commands flagged `read_only` and is refused the rest (see [Two tokens](access-and-audit.md#two-tokens-full-control-and-inspect-only)) |
 | See what clients did | `<project>/.conjure/ai_audit.log`, one JSON line per command (see [The audit log](access-and-audit.md#the-audit-log)) |
 | Open a project the editor did not create | `project.trust {"path": "<dir>"}` once (the answer is remembered per user on this machine, outside the project), then `project.open`; `--trust-project` answers for one run. Until then `project.open` answers `PROJECT_NOT_TRUSTED` and a headless `--project` exits with 2: opening runs the project's scripts and native modules, and that is never implied (see [Project trust](headless-and-commands.md#project-trust)) |
-| Talk over standard input and output | `conjure_editor --project <dir> --trust-project --headless --ai-stdio` (requests on stdin, responses and events on stdout, logs on stderr); without `--ai-port` the editor exits with code 0 once standard input ends |
-| Run a prepared command file and exit | `conjure_editor --project <dir> --trust-project --headless --exec commands.json [--out replies.ndjson] [--keep-going]` (without `--out` standard output carries only the NDJSON and the log goes to stderr) |
+| Talk over standard input and output | `conjure_editor --project <dir> --trust-project --headless --ai-stdio` (on Windows from a terminal, its console twin `conjure_editor_cli`; requests on stdin, responses and events on stdout, logs on stderr); without `--ai-port` the editor exits with code 0 once standard input ends |
+| Run a prepared command file and exit | `conjure_editor --project <dir> --trust-project --headless --exec commands.json [--out replies.ndjson] [--keep-going]` (on Windows `conjure_editor_cli`, which a shell waits for; without `--out` standard output carries only the NDJSON and the log goes to stderr) |
 | Choose a token yourself | `--ai-token <t>` replaces the generated full-control token, `--ai-inspect-token <t>` the inspect-only one; either makes stdio and loopback clients present a token too. A command line is visible to other users of the machine, so prefer the generated tokens there |
 | Discover commands, components, assets | `editor.schema`, `reflection.components`, `reflection.type`, `reflection.asset_types`, `editor.state` |
 | Address an entity | by guid string or by hierarchy path `"Board/Cell_3"`, matched by name from the scene roots: a root's name alone is a one-segment path. A segment that matches several siblings answers `INVALID_ARGS` with their guids in `details.candidates` |
@@ -660,6 +660,11 @@ again](../../../engine/engine/guides/export-and-diagnostics.md#exporting-into-th
 
 `conjure_editor [options] [engine options]`. `--help` prints the editor's options, then the engine options it passes
 on, such as `--software-adapter`. An option neither the editor nor the engine knows is a bad argument (exit code 3).
+
+On Windows a terminal, a script or an agent runs `conjure_editor_cli`, the editor's console twin beside
+`conjure_editor.exe`. Both take the same options. `conjure_editor.exe` is a GUI program, so PowerShell returns from it
+at once, before `--exec` or `--export` has finished, and shows nothing it prints. A program that starts the editor with
+its own pipes, as `--ai-stdio` needs, may run either.
 
 - `--project <dir>`: open the project in `<dir>` (its `project.json`).
 - `--headless`: no window. The platform, rhi and audio are the null ones, and scripting runs on the null host.

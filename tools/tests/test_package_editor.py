@@ -4,7 +4,8 @@
 Asserts that a release tag gives its label only when its version is the project's, that a label CMake would refuse is
 refused, that the package name is read from a CPack configuration, that the checksum file has the format CPack writes,
 that the layout check names what an unpacked package lacks and every debug Visual C++ runtime it carries (fake
-folders, for both platforms), and that unpacking a .zip and a .tar.gz gives their single top folder. It also reads
+folders, for both platforms), that the subsystem of a PE file is read and the Windows editor is held to a GUI
+program with a console twin, and that unpacking a .zip and a .tar.gz gives their single top folder. It also reads
 .github/workflows/release.yml, which runs the script: each package job deletes the fixed release folder its copy step
 made, never a folder an inherited RELEASE_ROOT names.
 Runs as the CTest entry `build.package_tool`; no third-party test framework is needed.
@@ -145,6 +146,60 @@ def layout_checked(tool) -> None:
             "the debug Visual C++ runtime vcruntime140_1d.dll",
             "the debug Visual C++ runtime vcruntime140d.dll",
         ], problems
+
+
+def pe_image(subsystem: int, pe32_plus: bool, offset: int = 0x80) -> bytes:
+    """The headers of a PE file whose optional header names <subsystem>, as far as pe_subsystem() reads them."""
+    image = bytearray(offset + 4 + 20 + 96)
+    image[0:2] = b"MZ"
+    image[0x3C:0x40] = offset.to_bytes(4, "little")
+    image[offset:offset + 4] = b"PE\0\0"
+    optional = offset + 4 + 20
+    image[optional:optional + 2] = (0x20B if pe32_plus else 0x10B).to_bytes(2, "little")
+    image[optional + 68:optional + 70] = subsystem.to_bytes(2, "little")
+    return bytes(image)
+
+
+def subsystems_read(tool) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        folder = pathlib.Path(scratch)
+        for pe32_plus in (True, False):
+            for subsystem in (tool.PE_SUBSYSTEM_GUI, tool.PE_SUBSYSTEM_CONSOLE):
+                path = folder / f"image_{pe32_plus}_{subsystem}.exe"
+                path.write_bytes(pe_image(subsystem, pe32_plus, offset=0xF8))
+                assert tool.pe_subsystem(path) == subsystem, (pe32_plus, subsystem, tool.pe_subsystem(path))
+        (folder / "script.exe").write_bytes(b"#!/bin/sh\n")
+        assert tool.pe_subsystem(folder / "script.exe") is None
+        broken = bytearray(pe_image(tool.PE_SUBSYSTEM_GUI, True))
+        broken[0x80:0x84] = b"NE\0\0"
+        (folder / "broken.exe").write_bytes(bytes(broken))
+        assert tool.pe_subsystem(folder / "broken.exe") is None
+        (folder / "short.exe").write_bytes(pe_image(tool.PE_SUBSYSTEM_GUI, True)[:0x80 + 60])
+        assert tool.pe_subsystem(folder / "short.exe") is None
+
+        top = folder / "Conjure"
+        top.mkdir()
+        (top / "conjure_editor.exe").write_bytes(pe_image(tool.PE_SUBSYSTEM_GUI, True))
+        (top / "conjure_editor_cli.exe").write_bytes(pe_image(tool.PE_SUBSYSTEM_CONSOLE, True))
+        assert tool.subsystem_problems(top) == [], tool.subsystem_problems(top)
+        # The GUI editor built as a console program again (the console window #295 removed), and a twin built as a
+        # GUI program, which PowerShell would not wait for.
+        (top / "conjure_editor.exe").write_bytes(pe_image(tool.PE_SUBSYSTEM_CONSOLE, True))
+        (top / "conjure_editor_cli.exe").write_bytes(pe_image(tool.PE_SUBSYSTEM_GUI, True))
+        problems = tool.subsystem_problems(top)
+        assert problems == [
+            "conjure_editor.exe is not a GUI program (subsystem 3, wanted 2)",
+            "conjure_editor_cli.exe is not a console program (subsystem 2, wanted 3)",
+        ], problems
+
+    # The twin is part of the Windows layout, and the Linux package has none.
+    with tempfile.TemporaryDirectory() as scratch:
+        top = pathlib.Path(scratch) / "Conjure"
+        make_package(top, True)
+        (top / "conjure_editor_cli.exe").unlink()
+        problems = tool.layout_problems(top, True)
+        assert problems == ["missing conjure_editor_cli.exe"], problems
+    assert not any("conjure_editor_cli" in entry for entry in tool.expected_layout(False)), tool.expected_layout(False)
 
 
 def archives_unpacked(tool) -> None:
@@ -671,6 +726,8 @@ def main() -> int:
         ("package_editor - the checksum file has CPack's format", checksum_format),
         ("package_editor - the layout check names what is missing and every debug runtime", layout_checked),
         ("package_editor - a .zip and a .tar.gz unpack into their one top folder", archives_unpacked),
+        ("package_editor - the subsystem of a PE file is read, the editor's two executables are held to theirs and "
+         "the Windows layout holds the twin", subsystems_read),
         ("package_editor - a file that names a root is found, past the first batch", path_findings_reported),
         ("package_editor - the dependency sources outside a tree are roots of the path check", dependency_roots_read),
         ("package_editor - the Development tree links with its temporary files in the tree", link_temp_in_tree),

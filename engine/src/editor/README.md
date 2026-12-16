@@ -11,7 +11,7 @@ beside it; these notes are the short version for people changing the code.
 | `conjure::editor_kit` | the widget kit (`docs/design/04b_editor_widget_kit.md`, 04_editor.md D28): tokens, typography, icons, the painter, `widget_scope`, the layout core, the frame record, the stock style, and the controls, fields, containers, popups, views and colour editors | `engine/include/conjure/editor/kit/*.h` |
 | `conjure::editor_kit_hooks` | `kit/imgui_test_hooks.cpp`: ImGui's four test-engine hooks, linked into the ImGui target's interface | - |
 | `conjure::editor_ui` | the Dear ImGui docking workspace, the panels, the property drawers and the ImGuizmo gizmos | `engine/include/conjure/editor/ui/**.h` |
-| `conjure_editor` | `editor/src/main.cpp`: command line, `editor_application`, the UI layer | - |
+| `conjure_editor` | `editor/src/main.cpp`: command line, `editor_application`, the UI layer; on Windows a GUI program, with its console twin `conjure_editor_cli` built from the same sources for terminals, scripts and CI (04_editor.md D29) | - |
 
 `editor_core` never includes ImGui or sockets in a public header; `editor_kit` and `editor_ui` keep ImGui in `src/`,
 and outside `kit/` only the files listed under `kit_only_exceptions` in `tools/style_exceptions.json` may reach it

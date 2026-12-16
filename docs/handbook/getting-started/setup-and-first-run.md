@@ -158,6 +158,11 @@ build/<preset>/bin/conjure_runtime --project build/minimal_project
 build/<preset>/bin/conjure_runtime --project build/minimal_project --headless --frames 60
 ```
 
+On Windows the editor is two executables built from the same sources. `conjure_editor.exe` is a GUI program: it
+opens no console window, PowerShell does not wait for it, and nothing it prints reaches a terminal. Its console twin,
+`conjure_editor_cli.exe`, lands beside it and is the one a terminal, a script or CI runs with `--headless`, `--exec`,
+`--export`, `--ai-stdio` or `--help`. Building `conjure_editor` builds both. Linux has one executable.
+
 A windowed start opens `shaders/index.json` next to the executable, which is where `conjure_shaders` builds it
 (`build/<preset>/bin/shaders/`), so both executables run from a fresh single-configuration build tree as they are.
 The multi-configuration `windows-vs` tree is the exception: its executables land in `bin/<Config>/` and do not find

@@ -225,7 +225,8 @@ The question in the window, and what it does to the open flows of the start scre
 
 > [!IMPORTANT]
 > A script that runs `conjure_editor --headless --project <dir> ...` must pass `--trust-project`, or trust the
-> project once with `project.trust`. Without an answer the run exits with 2 and says so on standard error.
+> project once with `project.trust`. Without an answer the run exits with 2 and says so on standard error. On
+> Windows the script runs `conjure_editor_cli`, the console twin a shell waits for.
 
 > [!WARNING]
 > Trust belongs to the folder's path, not to its files. What is later put into a trusted folder runs without a

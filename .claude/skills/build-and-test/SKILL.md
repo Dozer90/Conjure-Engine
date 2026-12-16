@@ -145,7 +145,7 @@ asking for GitHub-hosted runners, run the same jobs on GitHub-hosted Windows Ser
 
 - the Windows runner (`self-hosted, Windows, X64`): the legs `windows-msvc-debug` and `windows-msvc-dev` (the
   Development leg also runs the export smoke: a copy of `samples/feature_test` with the downloaded assets its
-  `samples/feature_test/downloaded_assets.json` lists staged into it, exported by `conjure_editor --headless
+  `samples/feature_test/downloaded_assets.json` lists staged into it, exported by `conjure_editor_cli --headless
   --trust-project --export` and booted by `conjure_runtime --headless --scripting --frames 120`, so the exported
   `Game.dll` runs on the CLR; the step fails on either exit code) and the `style-and-headers` job;
 - the Linux runner (`self-hosted, Linux, X64`, Ubuntu 26.04): the legs `linux-gcc-debug` and `linux-clang-sanitize`

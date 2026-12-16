@@ -25,11 +25,13 @@ workspace, the panels, the property drawers, the ImGuizmo gizmos), plus `conjure
 test-engine hooks, linked into the ImGui target's interface) and `editor/src/main.cpp`. The libraries are declared
 from `engine/CMakeLists.txt` (`editor` is the last entry of `CONJURE_ENGINE_MODULES`), join `conjure_shared` and are
 absent from Distribution; `conjure_editor` links `conjure::shared` and nothing else from the engine. Like
-`conjure_runtime`, the executable reads its arguments as UTF-8 (`editor/src/editor_arguments.h`, the Windows
+`conjure_runtime`, the executable reads its arguments as UTF-8 (`editor/src/editor_platform.h`, the Windows
 backend re-reads the wide command line) and on Windows embeds an `activeCodePage` UTF-8 manifest
-(`editor/src/conjure_editor.manifest`), so a project path outside the legacy code page survives; it keeps the
-console subsystem in every configuration it is built in, and its run path is its own directory, where
-`conjure_shared` sits. This chapter
+(`editor/src/conjure_editor.manifest`), so a project path outside the legacy code page survives. On Windows it is
+two executables from the same sources: `conjure_editor`, a GUI program that opens no console window and shows a
+failed start in an error box, and `conjure_editor_cli`, its console twin, which terminals, scripts, CI and agents
+run. Linux and macOS have the one `conjure_editor`. Its run path is its own directory, where `conjure_shared`
+sits. This chapter
 is for people changing the editor or adding commands and panels.
 
 See `engine/src/editor/README.md` for additional implementation notes.
@@ -468,7 +470,8 @@ message), `test_batch_command`, the per-area command files,
 scenario `tests/integration/test_ai_protocol_e2e.cpp`), the UI panels drawn inside `imgui_frame_scope` on the
 null rhi, the widget kit's tests under `tests/editor/kit/` ([Testing](widget-kit.md#testing) of the widget
 kit), and `test_editor_process` (label `process`, excluded from the default presets) spawning the real
-`conjure_editor --headless --exec`. A case whose name carries `[slow]` gets the label `slow` from the same side
+`conjure_editor --headless --exec` (on Windows its console twin `conjure_editor_cli`, and the GUI editor for its
+subsystem and streams). A case whose name carries `[slow]` gets the label `slow` from the same side
 file of `tests/editor/CMakeLists.txt`, so only the nightly presets run it. Every undoable fixture must change
 the snapshot (the serialised scene and the project files) before its undo round trip counts; a fixture whose
 effect the snapshot cannot see (an empty folder) says `"expectChange": false` with a `_comment` naming the case

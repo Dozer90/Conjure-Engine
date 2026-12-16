@@ -84,6 +84,10 @@ The installer adds **Conjure** to the Start menu, and Conjure appears under **Se
    download.
 2. Run `conjure_editor.exe` in that folder.
 
+The folder also holds `conjure_editor_cli.exe`. It is the same editor, made to be run from a terminal or a script,
+which waits for it and shows what it prints. Start the editor itself with `conjure_editor.exe`, which opens no
+console window beside it.
+
 Keep the folder whole. The editor uses the folders that sit beside it: `fonts`, `shaders`, `managed` (what your C#
 scripts are built against) and `player` (the game player that every export copies). Move the folder as a whole, or
 not at all.

@@ -32,7 +32,8 @@ times, 2 m further along -z each time: a 100 x 100 grid. The boxes start 0.25 m 
 
 ## Building the scene
 
-Run the editor headless from this folder (`conjure_editor` is in a build's `bin/` folder):
+Run the editor headless from this folder (`conjure_editor` is in a build's `bin/` folder; on Windows run its
+console twin `conjure_editor_cli`, which the shell waits for):
 
 ```
 conjure_editor --headless --exec commands/build_stress_test.json --project <dir> --trust-project

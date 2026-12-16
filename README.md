@@ -36,13 +36,18 @@ build/<preset>/bin/conjure_editor --project <project dir> --trust-project --head
 build/<preset>/bin/conjure_runtime --project <out dir>                                  # run the exported game
 ```
 
+On Windows `conjure_editor.exe` is a GUI program: it opens no console window, so PowerShell does not wait for it and
+it prints nothing to a terminal. A terminal or a script runs its console twin `conjure_editor_cli.exe`, which the same
+build puts beside it, for `--headless`, `--exec`, `--export`, `--ai-stdio` and `--help`, as in the export above.
+
 The editor opens a project only after you answered for it: the window asks the first time, and a headless run
 such as the export above needs `--trust-project` unless the project was trusted before
 ([docs/handbook/editor/editor/guides/headless-and-commands.md](docs/handbook/editor/editor/guides/headless-and-commands.md#project-trust)).
 
 To try the editor on a ready-made project, copy `tests/assets/projects/minimal` into `build/` (ignored by git)
 first, as CI does: the editor writes `.meta` sidecars and a `.conjure/` folder into the project it opens, and
-those must never land in the repository. `conjure_editor --help` lists the editor flags;
+those must never land in the repository. `conjure_editor --help` (`conjure_editor_cli --help` on Windows) lists the
+editor flags;
 [docs/handbook/engine/engine/guides/running-the-engine.md](docs/handbook/engine/engine/guides/running-the-engine.md)
 covers the runtime and engine flags, and
 [.claude/skills/editor-ai-control/SKILL.md](.claude/skills/editor-ai-control/SKILL.md) drives the editor from an agent.

@@ -39,9 +39,9 @@ folders lie in `bin/`.
 
 | Component | Tree | Installs | In a package |
 |---|---|---|---|
-| `editor` | Development: any tree with `conjure_editor` | `conjure_editor`, `conjure_shared`, the runtime component `conjure_freetype`, `nethost.dll` (MSVC with scripting), `fonts/`, `shaders/`, the engine content as `engine/`, the export-flavoured managed SDK as `managed/`, `THIRD_PARTY_NOTICES.txt`, the component's notices `THIRD_PARTY_NOTICES.freetype.txt`, `LICENSE`, `NOTICE`, and the Visual C++ runtime DLLs the binaries import | the package's top folder |
+| `editor` | Development: any tree with `conjure_editor` | `conjure_editor` (on Windows with its console twin `conjure_editor_cli`), `conjure_shared`, the runtime component `conjure_freetype`, `nethost.dll` (MSVC with scripting), `fonts/`, `shaders/`, the engine content as `engine/`, the export-flavoured managed SDK as `managed/`, `THIRD_PARTY_NOTICES.txt`, the component's notices `THIRD_PARTY_NOTICES.freetype.txt`, `LICENSE`, `NOTICE`, and the Visual C++ runtime DLLs the binaries import | the package's top folder |
 | `player` | Distribution, with `conjure_runtime` | `conjure_runtime`, `conjure_shared`, `conjure_freetype`, `nethost.dll` (MSVC with scripting), `shaders/`, `THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.freetype.txt`, and the Visual C++ runtime DLLs they import: what an export copies into a game | `player/`, through [`CONJURE_PACKAGE_PLAYER_BUILD_DIR`](#the-player-folder) |
-| `symbols` | Development, MSVC | `conjure_editor.pdb` and `conjure_shared.pdb` | none: excluded from the default install; `tools/package_editor.py` zips it as a download of its own |
+| `symbols` | Development, MSVC | `conjure_editor.pdb`, `conjure_editor_cli.pdb`, `conjure_shared.pdb` and `conjure_freetype.pdb` | none: excluded from the default install; `tools/package_editor.py` zips it as a download of its own |
 | `sdk` | both | the import libraries of `conjure_shared` and `conjure_freetype`, into `lib/` | none: excluded from the default install |
 
 What the rules take, and what they leave out:
@@ -101,7 +101,8 @@ Each archive holds one top folder named after the package:
 
 | Entry | Windows | Linux |
 |---|---|---|
-| the editor | `conjure_editor.exe` | `conjure_editor` |
+| the editor | `conjure_editor.exe`, a GUI program: the Start menu's shortcut and the installer's last page start it | `conjure_editor` |
+| the editor for terminals and scripts | `conjure_editor_cli.exe`, its console twin from the same sources | none: `conjure_editor` is both |
 | the engine library | `conjure_shared.dll` | `libconjure_shared.so` |
 | the runtime component | `conjure_freetype.dll` | `libconjure_freetype.so` |
 | the .NET host library | `nethost.dll` | none: linked statically |
@@ -220,7 +221,8 @@ A run takes these steps and stops at the first that fails, with `package_editor:
 code 1:
 
 1. **Builds both trees**, unless `--skip-build`, with `tools/build.py` and their presets. The Distribution tree builds
-   `conjure_runtime` and `conjure_shaders`. The Development tree builds `conjure_editor`, `conjure_shaders` and
+   `conjure_runtime` and `conjure_shaders`. The Development tree builds `conjure_editor` (on Windows also
+   `conjure_editor_cli`), `conjure_shaders` and
    `conjure_managed_sdk_export`, configured with `CONJURE_VERSION_LABEL=<label>`, `CONJURE_TRIM_BUILD_PATHS=ON` and
    `CONJURE_PACKAGE_PLAYER_BUILD_DIR=<Distribution tree>`. On Windows it is built with `TEMP` and `TMP` in
    `<development tree>/link_temp` ([The symbols](#the-symbols)).
@@ -241,7 +243,11 @@ code 1:
       holds a debug Visual C++ runtime;
     - it runs `tools/check_distribution_paths.py --binary` over every unpacked file, and reads every file for this
       machine's traces;
-    - the unpacked editor creates a project and answers `session.hello` with `engineVersion` `<version>-<label>`;
+    - on Windows, `conjure_editor.exe` must be a GUI program and `conjure_editor_cli.exe` a console one, read from
+      the subsystem in their PE headers: a console `conjure_editor.exe` opens a console window beside the editor;
+    - the unpacked editor creates a project and answers `session.hello` with `engineVersion` `<version>-<label>`. On
+      Windows this and the steps below run `conjure_editor_cli.exe`, which the script waits for as a shell does, and
+      `conjure_editor.exe` answers the same `session.hello` with no console and no redirected streams;
     - it exports the project with no distribution directory, so the game gets the runtime from `player/` and the
       four files of the scripted game from `managed/`, and runs the exported game headless for five frames;
     - with the runtime taken out of `player/`, an export must fail, name the missing file, and write neither
@@ -329,11 +335,11 @@ of `project.nsi`, a `WriteRegStr` line or a define such as `INST_DIRECTORY` amon
 
 ### The symbols
 
-`conjure_editor.pdb` and `conjure_shared.pdb` carry every absolute path of the build: the build tree, the .NET host
-headers, Visual Studio and the Windows SDK, and the temporary files of the linker. The MSVC linker writes
-`lnk{GUID}.tmp` files into `TEMP` and records their paths, so the script builds the Development tree with `TEMP` and
-`TMP` in `<development tree>/link_temp`. The symbols zip therefore names the build tree, never the account's temp
-folder. The binaries themselves name their `.pdb` by file name alone (`/PDBALTPATH:%_PDB%`, from
+`conjure_editor.pdb`, `conjure_editor_cli.pdb`, `conjure_shared.pdb` and `conjure_freetype.pdb` carry every absolute
+path of the build: the build tree, the .NET host headers, Visual Studio and the Windows SDK, and the temporary files of
+the linker. The MSVC linker writes `lnk{GUID}.tmp` files into `TEMP` and records their paths, so the script builds the
+Development tree with `TEMP` and `TMP` in `<development tree>/link_temp`. The symbols zip therefore names the build tree, never the account's
+temp folder. The binaries themselves name their `.pdb` by file name alone (`/PDBALTPATH:%_PDB%`, from
 `CONJURE_TRIM_BUILD_PATHS`). Because `conjure_shared.pdb` names the .NET host headers' folder, the release workflow
 builds in a release folder outside the runner's work folder and installs .NET inside it, so the symbols name that
 folder, Visual Studio and the Windows SDK, and no folder of the runner
@@ -341,8 +347,9 @@ folder, Visual Studio and the Windows SDK, and no folder of the runner
 
 Before it zips them, the script reads every `.pdb` for the account and its folders and refuses symbols that name
 them. A temp folder in a finding means that the binaries were linked outside the script, as in a tree built by hand
-and packaged with `--skip-build`: delete `conjure_editor` and `conjure_shared` from that tree's `bin/` and run the
-script without `--skip-build`, which links them again with `TEMP` in the tree.
+and packaged with `--skip-build`: delete `conjure_editor`, `conjure_editor_cli`, `conjure_shared` and
+`conjure_freetype` from that tree's `bin/` and run the script without `--skip-build`, which links them again with
+`TEMP` in the tree.
 
 <a id="local-symbols"></a>
 

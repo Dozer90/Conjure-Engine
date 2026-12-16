@@ -92,6 +92,10 @@ conjure_editor --project C:/games/grid_sweeper --trust-project --headless --expo
   --distribution C:/conjure/bin                                     # also copy the runtime, see below
 ```
 
+On Windows only the first line runs `conjure_editor`, the GUI program. The headless lines run its console twin
+`conjure_editor_cli`, from the same folder: a shell waits for a console program and shows what it prints, where
+PowerShell returns at once from a GUI one.
+
 Opening a project runs its scripts and native modules, so the editor opens one only after you answered for it.
 The window asks the first time, in a dialog titled "Trust this project?", and remembers the answer for you on this
 machine, outside the project. A headless run cannot ask: `--trust-project` answers for that run, and without an

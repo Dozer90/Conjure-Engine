@@ -945,9 +945,10 @@ not (D15). `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, its
 `export_pipeline` with `sub_scene` in `alwaysInclude`, checks that both roots (the startup scene and `sub_scene`,
 which only a script names) are in the cooked manifest, runs the exported `conjure_runtime` headless as a process for
 60 frames (exit 0), and loads the exported folder into the same component counts as the development project. The CI
-`windows-msvc-dev` export smoke exports the same sample with `conjure_editor --export` and boots the result with
-`--headless --scripting` for 120 frames, so the exported `Game.dll` runs on the CLR; the editor's export names no
-`alwaysInclude`, so `sub_scene` is not cooked there and only the two exit codes gate the step.
+`windows-msvc-dev` export smoke exports the same sample with `conjure_editor_cli --export` (the editor's console
+twin, 04_editor.md D29) and boots the result with `--headless --scripting` for 120 frames, so the exported
+`Game.dll` runs on the CLR; the editor's export names no `alwaysInclude`, so `sub_scene` is not cooked there and
+only the two exit codes gate the step.
 
 ---
 

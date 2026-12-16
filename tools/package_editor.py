@@ -2,9 +2,9 @@
 """Builds the downloadable Conjure editor (ticket #101) and checks what it built.
 
 1. Builds the Distribution tree's player (conjure_runtime, conjure_shared, the runtime components, the shaders) and
-   the Development tree's editor (conjure_editor, the runtime components, the engine content, the shaders, the
-   export-flavoured managed SDK), each with tools/build.py and its preset:
-   windows-msvc-dist and windows-msvc-dev on Windows, linux-gcc-dist and linux-gcc-dev on Linux. The Development
+   the Development tree's editor (conjure_editor and, on Windows, its console twin conjure_editor_cli; the runtime
+   components, the engine content, the shaders, the export-flavoured managed SDK), each with tools/build.py and its
+   preset: windows-msvc-dist and windows-msvc-dev on Windows, linux-gcc-dist and linux-gcc-dev on Linux. The Development
    tree is configured with CONJURE_TRIM_BUILD_PATHS, so the editor's binaries and shaders name no path of this
    machine (the Distribution player never does), and with CONJURE_VERSION_LABEL, the version the editor shows. On
    Windows it is built with TEMP and TMP in <development tree>/link_temp: the linker records the paths of its
@@ -28,8 +28,10 @@
    its layout, runs
    tools/check_distribution_paths.py over every file in it with the checkout, both build trees and the dependency
    sources they take from elsewhere as roots (code sweep F613: no file may name them), reads every file for this
-   machine's account and folders as in 3, asks the unpacked editor for session.hello (its engineVersion must be
-   <version>-<label>), has the unpacked editor create
+   machine's account and folders as in 3, on Windows checks that conjure_editor.exe is a GUI program and
+   conjure_editor_cli.exe a console one (04_editor.md D29: no console window opens beside the editor the shortcuts
+   start), asks the unpacked editor for session.hello (its engineVersion must be <version>-<label>; on Windows both
+   executables are asked), has the unpacked editor (the console twin on Windows, which a shell waits for) create
    a project and export it with no distribution directory (so the export takes player/ and the prebuilt SDK of
    managed/), and runs the exported game headless for a few frames. Then, with the runtime taken out of player/, the
    export must fail, name it and write nothing, while an export that names a distribution directory, and one with
@@ -72,6 +74,10 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WINDOWS = os.name == "nt"
+# The Subsystem values of a Windows executable's optional header: the GUI editor opens no console window, its twin is
+# the console program a shell waits for (04_editor.md D29).
+PE_SUBSYSTEM_GUI = 2
+PE_SUBSYSTEM_CONSOLE = 3
 LABEL_PATTERN = re.compile(r"^[0-9A-Za-z.]+$")
 PROJECT_VERSION_PATTERN = re.compile(r"project\(\s*Conjure\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)")
 PACKAGE_NAME_PATTERN = re.compile(r'^set\(CPACK_PACKAGE_FILE_NAME "([^"]+)"\)$', re.MULTILINE)
@@ -344,8 +350,8 @@ def write_symbols(dev_dir: pathlib.Path, packages: pathlib.Path, base_name: str,
                     f"the symbols of {dev_dir} name this machine's account or one of its folders, so they cannot be "
                     "published. A build tree under the home folder names the account: pass --local-symbols for a "
                     "zip that stays on this machine. A temp folder means the binaries were linked outside this "
-                    "script: delete conjure_editor and conjure_shared from its bin/ and run it without --skip-build, "
-                    "which links them with TEMP in the tree.\n" + report
+                    "script: delete conjure_editor, conjure_editor_cli, conjure_shared and conjure_freetype from its "
+                    "bin/ and run it without --skip-build, which links them with TEMP in the tree.\n" + report
                 )
             print("package_editor: the symbols zip is for this machine only (--local-symbols), and names:\n" + report,
                   flush=True)
@@ -365,15 +371,42 @@ def expected_layout(windows: bool) -> list[str]:
     for component, library in RUNTIME_COMPONENTS:
         components += [f"{library}.dll" if windows else f"lib{library}.so", f"THIRD_PARTY_NOTICES.{component}.txt"]
     layout = [
-        f"conjure_editor{executable}", shared, *components, "THIRD_PARTY_NOTICES.txt", "LICENSE", "NOTICE",
-        "fonts/", "engine/", "shaders/", "managed/conjure_managed_sdk.json",
-        *(f"managed/{name}" for name in MANAGED_HOST_FILES),
+        f"conjure_editor{executable}", *(["conjure_editor_cli.exe"] if windows else []), shared, *components,
+        "THIRD_PARTY_NOTICES.txt", "LICENSE", "NOTICE", "fonts/", "engine/", "shaders/",
+        "managed/conjure_managed_sdk.json", *(f"managed/{name}" for name in MANAGED_HOST_FILES),
         f"player/conjure_runtime{executable}", f"player/{shared}", *(f"player/{name}" for name in components),
         "player/THIRD_PARTY_NOTICES.txt", "player/shaders/",
     ]
     if windows:
         layout += ["nethost.dll", "vcruntime140.dll", "player/nethost.dll", "player/vcruntime140.dll"]
     return layout
+
+
+def pe_subsystem(path: pathlib.Path) -> int | None:
+    """The Subsystem field of the Windows executable <path> (PE_SUBSYSTEM_GUI, PE_SUBSYSTEM_CONSOLE, ...): the u16 at
+    offset 68 of the optional header, which follows the PE signature and the 20-byte file header, in PE32 and PE32+
+    alike. None when <path> is no PE file."""
+    with path.open("rb") as stream:
+        dos = stream.read(64)
+        if len(dos) < 64 or dos[:2] != b"MZ":
+            return None
+        stream.seek(int.from_bytes(dos[0x3C:0x40], "little"))
+        header = stream.read(4 + 20 + 70)
+    if len(header) < 94 or header[:4] != b"PE\0\0":
+        return None
+    return int.from_bytes(header[92:94], "little")
+
+
+def subsystem_problems(top: pathlib.Path) -> list[str]:
+    """What is wrong with the subsystems of the Windows editor package <top>: conjure_editor.exe must be a GUI
+    program and conjure_editor_cli.exe a console one (04_editor.md D29)."""
+    problems = []
+    for name, wanted, kind in (("conjure_editor.exe", PE_SUBSYSTEM_GUI, "a GUI program"),
+                               ("conjure_editor_cli.exe", PE_SUBSYSTEM_CONSOLE, "a console program")):
+        found = pe_subsystem(top / name)
+        if found != wanted:
+            problems.append(f"{name} is not {kind} (subsystem {found}, wanted {wanted})")
+    return problems
 
 
 def layout_problems(top: pathlib.Path, windows: bool) -> list[str]:
@@ -695,6 +728,12 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         if problems:
             raise PackagingError(f"{archive.name}: " + "; ".join(problems))
         print(f"smoke test: {archive.name} holds the editor, its folders and player/", flush=True)
+        if WINDOWS:
+            problems = subsystem_problems(top)
+            if problems:
+                raise PackagingError(f"{archive.name}: " + "; ".join(problems))
+            print("smoke test: conjure_editor.exe is a GUI program and conjure_editor_cli.exe a console one",
+                  flush=True)
         findings = build_path_findings(top, roots)
         if findings:
             raise PackagingError(f"{len(findings)} strings in {archive.name} name the checkout or a build tree (code "
@@ -706,7 +745,8 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         print(f"smoke test: no file of {archive.name} names the checkout, a build tree, this machine's account or one "
               "of its folders", flush=True)
 
-        editor = top / f"conjure_editor{executable}"
+        # The console twin on Windows: a shell waits for it and reads its streams, as for a script's run.
+        editor = top / ("conjure_editor_cli.exe" if WINDOWS else "conjure_editor")
         config = work / "user_config"
         trust = work / "trust.json"
         game = work / "SmokeGame"
@@ -724,6 +764,20 @@ def smoke_test(archive: pathlib.Path, roots: list[pathlib.Path], scratch_folder:
         if shown != release_version:
             raise PackagingError(f"the unpacked editor reports engine version {shown!r}, not {release_version!r}")
         print(f"smoke test: the unpacked editor reports version {release_version}", flush=True)
+        if WINDOWS:
+            # The GUI editor answers the same request through --out, so the check reads none of its streams: a
+            # shortcut gives it none. Python waits for a GUI program, where PowerShell returns at once.
+            hello = work / "hello.json"
+            hello.write_text(json.dumps([{"id": 1, "cmd": "session.hello", "args": {"clientName": "package_editor"}}]),
+                             encoding="utf-8")
+            gui_answers = work / "hello_gui.ndjson"
+            run([str(top / "conjure_editor.exe"), *common, "--exec", str(hello), "--out", str(gui_answers)],
+                timeout=PROCESS_TIMEOUT_SECONDS)
+            shown = response_result(gui_answers.read_text(encoding="utf-8"), 1).get("engineVersion")
+            if shown != release_version:
+                raise PackagingError(f"the unpacked GUI editor reports engine version {shown!r}, not "
+                                     f"{release_version!r}")
+            print(f"smoke test: the unpacked GUI editor also runs and reports version {release_version}", flush=True)
         exported = work / "exported"
         run([str(editor), *common, "--project", str(game), "--trust-project", "--export", str(exported)],
             timeout=PROCESS_TIMEOUT_SECONDS)
@@ -820,7 +874,8 @@ def main() -> int:
         everyday = not args.skip_build and check_everyday_tree(dev_dir, dev_preset, args.use_everyday_tree)
         if not args.skip_build:
             build_tree(dist_preset, dist_dir, ["conjure_runtime", "conjure_shaders"], [])
-            build_tree(dev_preset, dev_dir, ["conjure_editor", "conjure_shaders", "conjure_managed_sdk_export"], [
+            editor_targets = ["conjure_editor", "conjure_editor_cli"] if WINDOWS else ["conjure_editor"]
+            build_tree(dev_preset, dev_dir, [*editor_targets, "conjure_shaders", "conjure_managed_sdk_export"], [
                 f"-DCONJURE_VERSION_LABEL={label}",
                 "-DCONJURE_TRIM_BUILD_PATHS=ON",
                 f"-DCONJURE_PACKAGE_PLAYER_BUILD_DIR={dist_dir.as_posix()}",

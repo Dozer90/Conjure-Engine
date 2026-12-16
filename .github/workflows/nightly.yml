@@ -396,7 +396,7 @@ jobs:
         run: |
           cmake --preset ${{ matrix.dev-preset }} || exit /b 1
           cmake --build --preset ${{ matrix.dev-preset }} --parallel ^
-            --target conjure_editor conjure_runtime || exit /b 1
+            --target conjure_editor conjure_editor_cli conjure_runtime || exit /b 1
       # The process cases and the two checks of the Distribution binaries that tests/runtime/CMakeLists.txt registers
       # in a Distribution tree when the configure found Python 3 (setup-python above provides it), both label process:
       # runtime.distribution_symbols (no editor symbol in conjure_runtime or conjure_shared) and
@@ -435,7 +435,8 @@ jobs:
       # line the project's ExportProbe script writes when it is created, and checks the runtime's exported symbols.
       # Nobody on the runner answered for the copied project, so the export needs --trust-project or it exits with 2
       # (PROJECT_NOT_TRUSTED, 04_editor.md D27). It needs both builds and nothing else, so a red symbol or path check in
-      # the step before does not hide it.
+      # the step before does not hide it. On Windows the export runs through conjure_editor_cli.exe, the console twin
+      # PowerShell waits for (04_editor.md D29).
       - name: Export and run
         id: export
         if: ${{ !cancelled() && steps.build-dist.outcome == 'success' && steps.build-dev.outcome == 'success' }}
@@ -444,7 +445,7 @@ jobs:
           $project = Join-Path $env:RUNNER_TEMP 'export_project'
           if (Test-Path -LiteralPath $project) { Remove-Item -LiteralPath $project -Recurse -Force }
           Copy-Item -Recurse tests/assets/projects/scripted $project
-          build/${{ matrix.dev-preset }}/bin/conjure_editor.exe --headless --project $project `
+          build/${{ matrix.dev-preset }}/bin/conjure_editor_cli.exe --headless --project $project `
             --trust-project --export build/export_out --distribution build/${{ matrix.dist-preset }}/bin
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $shipped = @('THIRD_PARTY_NOTICES.txt', 'vcruntime140.dll', 'managed/Conjure.Bootstrap.dll',

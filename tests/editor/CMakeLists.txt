@@ -7,8 +7,9 @@
 # Everything runs headless over the null platform, rhi and audio backends, except the [gpu]
 # screenshot case of test_scene_view and parity row 5, which draw on WARP and skip (exit 77) without
 # precondition::SOFTWARE_GPU_ADAPTER; the UI cases build an ImGui frame without a renderer backend
-# (imgui_frame_scope). test_editor_process (label process) spawns the real conjure_editor executable and the
-# [slow] cases (label slow) take seconds each; both are excluded from the default test presets.
+# (imgui_frame_scope). test_editor_process (label process) spawns the real conjure_editor executable (on Windows its
+# console twin conjure_editor_cli, 04_editor.md D29) and the [slow] cases (label slow) take seconds each; both are
+# excluded from the default test presets.
 
 if(NOT TARGET conjure::editor_core)
     return()
@@ -258,9 +259,17 @@ target_compile_definitions(conjure_editor_tests PRIVATE
     # The public headers, which the widget catalogue's test reads to hold the catalogue to the widgets' declarations.
     CONJURE_EDITOR_TEST_INCLUDE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/include>"
 )
+# The process cases run the editor as a terminal or a script does: on Windows through its console twin, which a shell
+# waits for (04_editor.md D29). CONJURE_EDITOR_GUI_EXECUTABLE is the editor the shortcuts start, whose subsystem a
+# case checks; elsewhere the two are one executable. Building conjure_editor builds the twin.
 if(TARGET conjure_editor)
+    set(editorProcessTarget conjure_editor)
+    if(TARGET conjure_editor_cli)
+        set(editorProcessTarget conjure_editor_cli)
+    endif()
     target_compile_definitions(conjure_editor_tests PRIVATE
-        CONJURE_EDITOR_EXECUTABLE="$<TARGET_FILE:conjure_editor>"
+        CONJURE_EDITOR_EXECUTABLE="$<TARGET_FILE:${editorProcessTarget}>"
+        CONJURE_EDITOR_GUI_EXECUTABLE="$<TARGET_FILE:conjure_editor>"
     )
     add_dependencies(conjure_editor_tests conjure_editor)
 endif()

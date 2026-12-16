@@ -26,6 +26,8 @@ RequestExecutionLevel user
 !define APP_VERSION "@CPACK_PACKAGE_VERSION@"
 !define APP_PUBLISHER "@CPACK_PACKAGE_VENDOR@"
 !define APP_FOLDER "@CPACK_PACKAGE_INSTALL_DIRECTORY@"
+; The GUI editor, which the shortcuts and the finish page start: no console window opens beside it. Its console twin,
+; conjure_editor_cli.exe, is installed next to it for terminals and scripts and gets no shortcut (04_editor.md D29).
 !define APP_EXE "conjure_editor.exe"
 !define UNINSTALLER "Uninstall.exe"
 !define SETTINGS_KEY "Software\Conjure"

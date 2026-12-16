@@ -28,10 +28,16 @@
 #include <vector>
 
 // The real executable (docs/design/08_testing.md 6.3 item 8, label process): conjure_editor --headless --exec runs
-// the Grid Sweeper file into a scratch project and saves the same scene the in-process runner produces.
+// the Grid Sweeper file into a scratch project and saves the same scene the in-process runner produces. On Windows
+// CONJURE_EDITOR_EXECUTABLE is the editor's console twin conjure_editor_cli, the program a terminal or a script runs,
+// and CONJURE_EDITOR_GUI_EXECUTABLE the GUI editor the shortcuts start (04_editor.md D29); elsewhere both name
+// conjure_editor.
 
 #ifndef CONJURE_EDITOR_EXECUTABLE
     #define CONJURE_EDITOR_EXECUTABLE ""
+#endif
+#ifndef CONJURE_EDITOR_GUI_EXECUTABLE
+    #define CONJURE_EDITOR_GUI_EXECUTABLE ""
 #endif
 
 using namespace conjure;
@@ -145,6 +151,46 @@ namespace {
     }
 
     /// <summary>
+    /// The hint a bad argument prints, which names the executable that runs: on Windows the console twin,
+    /// conjure_editor_cli (04_editor.md D29).
+    /// </summary>
+    std::string help_hint() {
+        const std::string executable = CONJURE_EDITOR_EXECUTABLE;
+        return std::format("'{} --help'", std::filesystem::path(executable).stem().string());
+    }
+
+    /// <summary>
+    /// The 'count' bytes of 'bytes' from 'at' as a little-endian number.
+    /// </summary>
+    u32 little_endian(std::string_view bytes, usize at, usize count) {
+        u32 value = 0;
+        for (usize index = 0; index < count; ++index) {
+            value |= static_cast<u32>(static_cast<unsigned char>(bytes[at + index])) << (8U * index);
+        }
+        return value;
+    }
+
+    /// <summary>
+    /// The Subsystem field of the Windows executable at 'path' (2 a GUI program, 3 a console one): the u16 at offset
+    /// 68 of the optional header, which follows the PE signature and the 20-byte file header, in PE32 and PE32+
+    /// alike. 0 when the file is no PE image.
+    /// </summary>
+    u32 pe_subsystem(const std::filesystem::path &path) {
+        std::ifstream stream(path, std::ios::binary);
+        std::string dos(64, '\0');
+        if (!stream.read(dos.data(), static_cast<std::streamsize>(dos.size())) || !dos.starts_with("MZ")) {
+            return 0;
+        }
+        std::string header(4 + 20 + 70, '\0');
+        stream.seekg(static_cast<std::streamoff>(little_endian(dos, 0x3C, 4)));
+        if (!stream.read(header.data(), static_cast<std::streamsize>(header.size()))
+            || std::string_view(header).substr(0, 4) != std::string_view("PE\0\0", 4)) {
+            return 0;
+        }
+        return little_endian(header, 4 + 20 + 68, 2);
+    }
+
+    /// <summary>
     /// The lines of standard output that are neither a protocol response nor a protocol event (empty = clean).
     /// </summary>
     std::string non_protocol_lines(const std::string &output) {
@@ -209,6 +255,46 @@ TEST_SUITE("editor/editor_process") {
     }
 #endif
 
+    TEST_CASE("regression - #295 editor_process the Windows editor opens no console window and its console twin "
+      "is the program a shell waits for [process]") {
+        const std::string executable = CONJURE_EDITOR_EXECUTABLE;
+        const std::string gui = CONJURE_EDITOR_GUI_EXECUTABLE;
+        REQUIRE_MESSAGE(!executable.empty(), "the conjure_editor executable path was not configured");
+        REQUIRE_MESSAGE(!gui.empty(), "the GUI editor's path was not configured");
+        if constexpr (CONJURE_PLATFORM_WINDOWS == 0) {
+            // No console window to hide: the editor is one executable, and the build makes no twin.
+            CHECK_FALSE(std::filesystem::exists(std::filesystem::path(gui).parent_path() / "conjure_editor_cli"));
+            return;
+        }
+        constexpr u32 SUBSYSTEM_GUI = 2;
+        constexpr u32 SUBSYSTEM_CONSOLE = 3;
+        CHECK(std::filesystem::path(gui).stem() == "conjure_editor");
+        CHECK(std::filesystem::path(executable).stem() == "conjure_editor_cli");
+        CHECK(pe_subsystem(std::filesystem::path(gui)) == SUBSYSTEM_GUI);
+        CHECK(pe_subsystem(std::filesystem::path(executable)) == SUBSYSTEM_CONSOLE);
+
+        // Both run the same editor and talk through the streams a program redirects: the protocol on standard
+        // output, the log on standard error. The docs pictures and the soak drive the GUI editor so, over pipes.
+        testing::temp_directory directory = {};
+        const std::filesystem::path hello = directory.path() / "hello.json";
+        write_text(hello, R"([{"id":1,"cmd":"session.hello","args":{"clientName":"editor_process"}}])");
+        for (const std::string &program : {gui, executable}) {
+            CAPTURE(program);
+            const core::process_result result =
+              run_editor_at(program, {"--headless", "--ai-port", "0", "--exec", path_argument(hello)});
+            CHECK_FALSE(result.timedOut);
+            CHECK_MESSAGE(result.exitCode == 0, result.standardOutput << result.standardError);
+            CHECK(result.standardOutput.find("\"engineVersion\"") != std::string::npos);
+            CHECK_MESSAGE(result.standardError.find("[INFO ]") != std::string::npos, result.standardError);
+        }
+
+        // The twin's usage line names the twin, so a line copied from it into a script starts the program a shell
+        // waits for. (F079 holds its help hint to its name.)
+        const core::process_result help = run_editor({"--help"});
+        CHECK(help.exitCode == 0);
+        CHECK_MESSAGE(help.standardOutput.starts_with("conjure_editor_cli [options]"), help.standardOutput);
+    }
+
     TEST_CASE("editor_process - a bad flag exits 3 with the usage and a missing project exits 2 [process]") {
         const std::string executable = CONJURE_EDITOR_EXECUTABLE;
         REQUIRE_MESSAGE(!executable.empty(), "the conjure_editor executable path was not configured");
@@ -238,7 +324,7 @@ TEST_SUITE("editor/editor_process") {
         const std::filesystem::path project = directory.path() / "project";
         write_project(project);
         constexpr int BAD_ARGUMENTS_EXIT = static_cast<int>(engine::exit_code::BAD_ARGUMENTS);
-        constexpr std::string_view HELP_HINT = "'conjure_editor --help'";
+        const std::string helpHint = help_hint();
         // Every run names a command file that does not exist: startup fails before it is read, and a regression
         // that let startup pass ends at the unreadable file instead of looping frames until the timeout.
         SUBCASE("an option neither the editor nor the engine knows") {
@@ -247,7 +333,7 @@ TEST_SUITE("editor/editor_process") {
             });
             CHECK_MESSAGE(result.exitCode == BAD_ARGUMENTS_EXIT, result.standardError);
             CHECK(result.standardError.find("--bogus-flag") != std::string::npos);
-            CHECK(result.standardError.find(HELP_HINT) != std::string::npos);
+            CHECK(result.standardError.find(helpHint) != std::string::npos);
         }
         SUBCASE("an unknown option is named before a missing project is noticed") {
             const core::process_result result = run_editor({
@@ -273,7 +359,7 @@ TEST_SUITE("editor/editor_process") {
             });
             CHECK_MESSAGE(result.exitCode == BAD_ARGUMENTS_EXIT, result.standardError);
             CHECK(result.standardError.find("INVALID_CONFIG") != std::string::npos);
-            CHECK(result.standardError.find(HELP_HINT) != std::string::npos);
+            CHECK(result.standardError.find(helpHint) != std::string::npos);
         }
         SUBCASE("project settings that do not validate are the project's fault") {
             // A frame delta cap below the fixed step fails validate() with or without any flag.
@@ -288,7 +374,7 @@ TEST_SUITE("editor/editor_process") {
             CHECK_MESSAGE(result.exitCode == 2, result.standardError);
             CHECK(result.standardError.find("INVALID_CONFIG") != std::string::npos);
             CHECK(result.standardError.find("maxFrameDeltaSeconds") != std::string::npos);
-            CHECK(result.standardError.find(HELP_HINT) == std::string::npos);
+            CHECK(result.standardError.find(helpHint) == std::string::npos);
         }
     }
 
@@ -373,7 +459,7 @@ TEST_SUITE("editor/editor_process") {
             CHECK_MESSAGE(result.exitCode == BAD_ARGUMENTS_EXIT, result.standardError);
             CHECK(result.standardError.find("--exec: cannot read") != std::string::npos);
             CHECK(result.standardError.find("nope.json") != std::string::npos);
-            CHECK(result.standardError.find("'conjure_editor --help'") != std::string::npos);
+            CHECK(result.standardError.find(help_hint()) != std::string::npos);
             CHECK(result.standardError.find(ENGINE_RUNNING) == std::string::npos);
             CHECK(result.standardOutput.empty());
             CHECK_FALSE(std::filesystem::exists(project / ".conjure"));
@@ -532,7 +618,7 @@ TEST_SUITE("editor/editor_process") {
         CHECK_MESSAGE(result.exitCode == 2, result.standardOutput << result.standardError);
         CHECK(result.standardError.find("PROJECT_NOT_TRUSTED") != std::string::npos);
         CHECK(result.standardError.find("--trust-project") != std::string::npos);
-        CHECK(result.standardError.find("'conjure_editor --help'") == std::string::npos);
+        CHECK(result.standardError.find(help_hint()) == std::string::npos);
         CHECK(result.standardError.find(ENGINE_RUNNING) == std::string::npos);
         CHECK(result.standardOutput.empty());
         CHECK_FALSE(std::filesystem::exists(project / ".conjure"));

@@ -3,11 +3,12 @@
 #
 # Two install components, one per kind of tree:
 #
-#   editor   a Development tree (the editor is on): conjure_editor and conjure_shared, nethost.dll on Windows, fonts/,
-#            shaders/, the engine content as engine/ (the read-only engine:// mount, docs/design/19_ui_system.md
-#            12.8), the export-flavoured managed SDK as managed/ (the installed editor runs its scripts from it and
-#            project.export copies it), THIRD_PARTY_NOTICES.txt, LICENSE and NOTICE, and the Visual C++ runtime DLLs
-#            the binaries import
+#   editor   a Development tree (the editor is on): conjure_editor (on Windows with its console twin
+#            conjure_editor_cli, 04_editor.md D29) and conjure_shared, nethost.dll on Windows, fonts/, shaders/, the
+#            engine content as engine/ (the read-only engine:// mount, docs/design/19_ui_system.md 12.8), the
+#            export-flavoured managed SDK as managed/ (the installed editor runs its scripts from it and
+#            project.export copies it), THIRD_PARTY_NOTICES.txt, LICENSE and NOTICE, and the Visual C++ runtime
+#            DLLs the binaries import
 #   player   a Distribution tree: what export step 5 copies into a game (conjure_runtime, conjure_shared, shaders/,
 #            nethost.dll, THIRD_PARTY_NOTICES.txt and the Visual C++ runtime DLLs they import). The editor package
 #            carries it as player/, which project.export uses when no distribution directory is given.
@@ -145,12 +146,15 @@ function(conjure_package_install_engine_files component)
     endif()
 endfunction()
 
-# The installed binaries whose Visual C++ runtime imports conjure_package_install_crt() reads: <executable>, the
+# conjure_package_binaries(<out variable> <executable>...)
+# The installed binaries whose Visual C++ runtime imports conjure_package_install_crt() reads: each <executable>, the
 # shared library and the runtime components.
-function(conjure_package_binaries outVariable executable)
-    set(binaries
-        "${executable}${CMAKE_EXECUTABLE_SUFFIX}"
-        "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_shared${CMAKE_SHARED_LIBRARY_SUFFIX}")
+function(conjure_package_binaries outVariable)
+    set(binaries "")
+    foreach(executable IN LISTS ARGN)
+        list(APPEND binaries "${executable}${CMAKE_EXECUTABLE_SUFFIX}")
+    endforeach()
+    list(APPEND binaries "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_shared${CMAKE_SHARED_LIBRARY_SUFFIX}")
     if(TARGET conjure_freetype)
         list(APPEND binaries "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_freetype${CMAKE_SHARED_LIBRARY_SUFFIX}")
     endif()
@@ -178,7 +182,13 @@ if(NOT CONJURE_TRIM_BUILD_PATHS)
     message(STATUS "packaging: CONJURE_TRIM_BUILD_PATHS is OFF, so the editor packages of this tree name its source "
                    "and build directories (tools/package_editor.py turns it on)")
 endif()
-install(TARGETS conjure_editor RUNTIME DESTINATION . COMPONENT editor)
+# On Windows conjure_editor is the GUI program the shortcuts start and conjure_editor_cli its console twin for
+# terminals and scripts (04_editor.md D29); both ship.
+set(conjurePackageEditorTargets conjure_editor)
+if(TARGET conjure_editor_cli)
+    list(APPEND conjurePackageEditorTargets conjure_editor_cli)
+endif()
+install(TARGETS ${conjurePackageEditorTargets} RUNTIME DESTINATION . COMPONENT editor)
 conjure_package_install_engine_files(editor)
 if(TARGET conjure_thirdparty_editor_font_files)
     install(DIRECTORY "${conjurePackageBinDirectory}/fonts/" DESTINATION fonts COMPONENT editor)
@@ -207,12 +217,18 @@ elseif(conjurePackageHasManagedExport)
     install(DIRECTORY "${conjurePackageManagedDirectory}/" DESTINATION managed COMPONENT editor)
 endif()
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" "${PROJECT_SOURCE_DIR}/NOTICE" DESTINATION . COMPONENT editor)
-conjure_package_binaries(conjurePackageEditorBinaries conjure_editor)
+conjure_package_binaries(conjurePackageEditorBinaries ${conjurePackageEditorTargets})
 conjure_package_install_crt(editor ${conjurePackageEditorBinaries})
+set(conjurePackageEditorPdbs "")
+foreach(conjurePackageEditorTarget IN LISTS conjurePackageEditorTargets ITEMS conjure_shared)
+    list(APPEND conjurePackageEditorPdbs "$<TARGET_PDB_FILE:${conjurePackageEditorTarget}>")
+endforeach()
+if(TARGET conjure_freetype)
+    list(APPEND conjurePackageEditorPdbs "$<TARGET_PDB_FILE:conjure_freetype>")
+endif()
 
 if(MSVC)
-    install(FILES "$<TARGET_PDB_FILE:conjure_editor>" "$<TARGET_PDB_FILE:conjure_shared>"
-        DESTINATION . COMPONENT symbols EXCLUDE_FROM_ALL)
+    install(FILES ${conjurePackageEditorPdbs} DESTINATION . COMPONENT symbols EXCLUDE_FROM_ALL)
 endif()
 
 #------------------------------------------------------------------------------

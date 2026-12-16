@@ -1,4 +1,4 @@
-#include "editor_arguments.h"
+#include "editor_platform.h"
 
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_options.h"
@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <memory>
 #include <span>
@@ -42,7 +43,7 @@
 //      while serving the AI protocol. --exec and --export do not return it: they exit with what their requests
 //      reported
 //
-// The arguments are read as UTF-8 (editor_arguments.h; on Windows the manifest makes UTF-8 the process code page),
+// The arguments are read as UTF-8 (editor_platform.h; on Windows the manifest makes UTF-8 the process code page),
 // so a project path outside the legacy code page opens. Whenever standard output carries protocol lines
 // (--ai-stdio, --exec without --out, --export) every log message goes to standard error instead. With --ai-stdio
 // the reader thread may still block in getline on the terminal when the session ends, so the process leaves
@@ -51,13 +52,46 @@
 // Project trust (04_editor.md D27): this is the one place that names the per-user trust store. Without
 // --trust-store the answers are remembered in default_trust_store_file(); when the system names no such folder a
 // WARN says that answers hold for the session only.
+//
+// On Windows the file is compiled twice (04_editor.md D29): into conjure_editor, a GUI program, and into its console
+// twin conjure_editor_cli. CMake names the executable in CONJURE_EDITOR_PROGRAM_NAME, so the twin's messages, its
+// help hint and the usage line of its --help name the twin: the GUI editor prints nothing to a terminal that starts
+// it. A GUI editor started from a shortcut has no standard streams, so a start that fails before the window opens is
+// also shown in an error box, and --help in an information box, as the runtime does (editor_platform.h).
+
+#ifndef CONJURE_EDITOR_PROGRAM_NAME
+    #define CONJURE_EDITOR_PROGRAM_NAME "conjure_editor"
+#endif
 
 namespace {
     using namespace conjure;
 
     constexpr int EXIT_STARTUP_FAILURE = editor::EXIT_STARTUP_FAILURE;  // 04_editor.md 3.11
     constexpr int EXIT_BAD_ARGUMENTS = static_cast<int>(engine::exit_code::BAD_ARGUMENTS);
-    constexpr std::string_view HELP_HINT = "conjure_editor: run 'conjure_editor --help' for the options\n";
+    constexpr std::string_view PROGRAM_NAME = CONJURE_EDITOR_PROGRAM_NAME;
+
+    /// <summary>
+    /// The editor's options text with its usage line naming this executable, so a usage line copied into a script
+    /// on Windows names the console twin, which a shell waits for (04_editor.md D29).
+    /// </summary>
+    std::string help_text() {
+        std::string text = editor::editor_options_help();
+        constexpr std::string_view USAGE_PROGRAM = "conjure_editor ";
+        if (text.starts_with(USAGE_PROGRAM)) {
+            text.replace(0, USAGE_PROGRAM.size() - 1, PROGRAM_NAME);
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// Shows 'message', which has just gone to standard error, in an error box when nothing reads standard error:
+    /// the Windows GUI editor started from a shortcut (04_editor.md D29) must not end a failed start without a word.
+    /// </summary>
+    void show_failure_without_standard_error(std::string_view message) {
+        if (!editor_app::has_standard_error()) {
+            editor_app::show_error_dialog(PROGRAM_NAME, message);
+        }
+    }
 
     /// <summary>
     /// Replaces the console sink, which writes every message below WARN to standard output, with one that writes
@@ -99,12 +133,20 @@ namespace {
     int run_editor(std::span<const std::string_view> arguments) {
         const core::result<editor::editor_options> parsed = editor::parse_editor_options(arguments);
         if (!parsed.has_value()) {
-            std::cerr << "conjure_editor: " << parsed.get_error().message() << "\n\n" << editor::editor_options_help();
+            const std::string message = parsed.get_error().message();
+            std::cerr << PROGRAM_NAME << ": " << message << "\n\n" << help_text();
+            show_failure_without_standard_error(
+              std::format("{}\n\nRun '{} --help' for the options.", message, PROGRAM_NAME)
+            );
             return EXIT_BAD_ARGUMENTS;
         }
         editor::editor_options options = parsed.value();
         if (options.showHelp) {
-            std::cout << editor::editor_options_help();
+            const std::string help = help_text();
+            std::cout << help;
+            if (!editor_app::has_standard_output()) {
+                editor_app::show_info_dialog(PROGRAM_NAME, help);
+            }
             return static_cast<int>(engine::exit_code::OK);
         }
         if (options.stdout_carries_protocol()) {
@@ -128,12 +170,14 @@ namespace {
             return editor::ui::create_editor_layer(context);
         });
         if (!initialised.has_value()) {
-            std::cerr << "conjure_editor: " << initialised.get_error().to_string() << '\n';
+            const std::string message = initialised.get_error().to_string();
+            std::cerr << PROGRAM_NAME << ": " << message << '\n';
             application.shutdown();
             const int exitCode = startup_exit_code(options, initialised.get_error());
             if (exitCode == EXIT_BAD_ARGUMENTS) {
-                std::cerr << HELP_HINT;
+                std::cerr << PROGRAM_NAME << ": run '" << PROGRAM_NAME << " --help' for the options\n";
             }
+            show_failure_without_standard_error(message);
             return exitCode;
         }
         const int exitCode = application.run();
