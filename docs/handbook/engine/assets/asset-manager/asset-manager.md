@@ -179,7 +179,7 @@ class CONJURE_API asset_manager
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     <a href="../asset-manager.html#symbol-blocking-load-warning">blocking_load_warning</a> warning = blocking_load_warning::WARN_INSIDE_FRAME);</code></pre></div>
 
-<p>Main thread. Runs the whole pipeline inline, dependencies first, and returns the <code>LOADED</code> handle or the failure (the slot is then <code>FAILED</code>). Waits for an in-flight job up to <code>blockingTimeoutSeconds</code> (<code>TIMEOUT</code>; the slot then stays with the async pipeline, which finishes it on a later <code><a href="#function-update-1">update</a>()</code>). Inside a frame it logs one <code>WARN</code> per frame unless <code>warning</code> is <code>blocking_load_warning::EXPECTED</code>; an <code>EXPECTED</code> call does not use up the frame&#x27;s <code>WARN</code>.</p>
+<p>Main thread. Runs the whole pipeline inline, dependencies first, and returns the <code>LOADED</code> handle or the failure (the slot is then <code>FAILED</code>). Waits for an in-flight job up to <code>blockingTimeoutSeconds</code> (<code>TIMEOUT</code>; the slot then stays with the async pipeline, which finishes it on a later <code><a href="#function-update-1">update</a>()</code>). Inside a frame it logs one <code>WARN</code> per frame, worded for a native or a script caller as <code>warning</code> says, unless <code>warning</code> is <code>blocking_load_warning::EXPECTED</code>; an <code>EXPECTED</code> call does not use up the frame&#x27;s <code>WARN</code>.</p>
 
 #### `make_handle` {#function-make-handle}
 

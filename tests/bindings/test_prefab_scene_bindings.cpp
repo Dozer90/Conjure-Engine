@@ -79,6 +79,25 @@ TEST_SUITE("bindings/prefab_scene_bindings") {
         CHECK(api.scene_structure_version() > 1);
     }
 
+    TEST_CASE("regression - #268 a script's scene_request_load inside a frame raises no hitch WARN") {
+        log_capture logs = {};
+        scene_fixture_pair fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const utf8_argument path = utf8(SCENE_A);
+        fixture.base.assets.begin_frame(1);
+        CHECK(api.scene_request_load(path.data, path.length, 1) == 0);
+        fixture.base.assets.end_frame();
+        fixture.base.assets.begin_frame(2);
+        fixture.base.assets.flush();
+        fixture.base.step();
+        CHECK(api.scene_is_loaded(path.data, path.length) == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // The frame does report a blocking load, so the silence above is the entry's.
+        CONJURE_REQUIRE_OK(fixture.base.assets.load_blocking(fixture.sceneB));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        fixture.base.assets.end_frame();
+    }
+
     TEST_CASE("scene - additive load keeps the existing entities") {
         scene_fixture_pair fixture = {};
         conjure_native_api &api = fixture.base.api();

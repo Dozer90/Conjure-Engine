@@ -72,9 +72,11 @@ headers), `scene_observers.cpp`, `scene_link_pass.cpp` (`instantiate_archive`, h
   10k subtree dies in one call without recursion; a raw `destroy_entity` of a root forgets the root. Raw
   `add/remove<parent>` unlinks immediately where it can and queues a repair that
   `scene.apply_hierarchy_changes` (TRANSFORM, EXCLUSIVE, before propagation) applies in the same frame
-  with one WARN per frame; a raw detach keeps the owner of the tree it left (the REMOVED observer reads
-  it while the link is still there), so the entity still dies with its loaded scene. Repairs are applied
-  one flush each: `retag_subtree` and `refresh_inactive_subtree` decide from the live mask, so two repairs
+  with one WARN per frame (a raw edit its caller marked with `expect_reported_parent_edit`, a script's
+  `Parent` write that the bindings report in C# words, is repaired the same way but left out of that WARN; the
+  repair pass drops marks no event consumed); a raw detach keeps the owner of the tree it left (the REMOVED
+  observer reads it while the link is still there), so the entity still dies with its loaded scene. Repairs are
+  applied one flush each: `retag_subtree` and `refresh_inactive_subtree` decide from the live mask, so two repairs
   on one subtree in a frame must each see the previous one landed (one archetype move per repaired entity,
   bounded by the repair count). `deferred_set_parent` (the bindings' locked-scope route, R55) records the
   same commands plus a repair entry that names the parent the flush installs: the entry waits in the queue

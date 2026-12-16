@@ -163,7 +163,8 @@ whatever became of its slot; the load-time cycle check only follows slots whose 
 
 `load_blocking` runs the pipeline inline (dependencies first, cycle guarded) and waits for a job
 that already owns the slot up to `blockingTimeout` (`TIMEOUT`); inside a frame it logs one WARN per
-frame (R23). `shutdown()` waits for in-flight jobs and discards their completions; the destructor
+frame (R23). A script caller (`WARN_INSIDE_FRAME_SCRIPT`) gets the WARN in C# words; `EXPECTED` callers are not
+reported. `shutdown()` waits for in-flight jobs and discards their completions; the destructor
 asserts that no external `asset_handle` is alive.
 
 ## Testing

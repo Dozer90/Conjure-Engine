@@ -50,11 +50,12 @@ What happened to a slot.
 ```cpp
 enum class blocking_load_warning : u8 {
     WARN_INSIDE_FRAME = 0,
-    EXPECTED
+    EXPECTED,
+    WARN_INSIDE_FRAME_SCRIPT
 };
 ```
 
-Whether <code>asset_manager::load_blocking</code> logs its once-per-frame hitch <code>WARN</code> when it is called inside a frame. <code>WARN_INSIDE_FRAME</code> is the default and the right choice for game code, where a blocking load is a mistake worth seeing. <code>EXPECTED</code> is for a tool whose contract is to finish inside the call (the editor&#x27;s prefab commands inside <code>editor.batch</code> and in undo and redo replays): the load still blocks the frame, it is only not reported. Outside a frame neither logs anything.
+Whether <code>asset_manager::load_blocking</code> logs its once-per-frame hitch <code>WARN</code> when it is called inside a frame, and in whose words. <code>WARN_INSIDE_FRAME</code> is the default and the right choice for native game code, where a blocking load is a mistake worth seeing. <code>WARN_INSIDE_FRAME_SCRIPT</code> is the same <code>WARN</code> for a C# script&#x27;s <code>AssetRef.LoadBlocking</code>: its text names the C# call and the asynchronous one to use instead, since a script&#x27;s author never sees the C++ API. <code>EXPECTED</code> is for a tool whose contract is to finish inside the call (the editor&#x27;s prefab commands inside <code>editor.batch</code> and in undo and redo replays): the load still blocks the frame, it is only not reported. Outside a frame none of them logs anything.
 
 ### `component_release_reason` {#symbol-component-release-reason}
 

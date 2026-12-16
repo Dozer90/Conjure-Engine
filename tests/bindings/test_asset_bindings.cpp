@@ -14,6 +14,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 // asset_* (docs/design/15_bindings.md 10, 3.7, B9): identity and state without loading, residency held by the
 // subsystem's script_residency, type checks, path lookups and the type id of registered names.
@@ -222,6 +223,28 @@ TEST_SUITE("bindings/asset_bindings") {
         CHECK(api.asset_load_blocking(&unknown, 0) == to_status(bindings_error::NOT_FOUND));
         CHECK(api.asset_load_blocking(nullptr, 0) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("regression - #268 a script's asset_load_blocking inside a frame names AssetRef.LoadBlocking, once per "
+              "frame") {
+        log_capture logs = {};
+        asset_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const conjure_uuid id = uuid_of(fixture.blob);
+        fixture.base.assets.begin_frame(1);
+        CHECK(api.asset_load_blocking(&id, 0) == 0);
+        CHECK(api.asset_load_blocking(&id, 0) == 0);
+        fixture.base.assets.end_frame();
+        fixture.base.assets.begin_frame(2);
+        CHECK(api.asset_load_blocking(&id, 0) == 0);
+        fixture.base.assets.end_frame();
+        const std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+        REQUIRE(warnings.size() == 2);
+        for (const std::string &warning : warnings) {
+            CHECK(warning.find("AssetRef.LoadBlocking()") != std::string::npos);
+            CHECK(warning.find("AssetRef.Load()") != std::string::npos);
+            CHECK(warning.find("load_batch") == std::string::npos);
+        }
     }
 
     TEST_CASE("asset - ref_bind returns a stable slot") {

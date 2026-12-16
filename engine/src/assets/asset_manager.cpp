@@ -825,14 +825,24 @@ struct asset_manager::state {
             return core::error(core::error_code::INVALID_ARGUMENT, "cannot load the null asset id");
         }
         slots.data(*slot).loadCancelled = false;   // asked for again: a cancelled job's result counts
-        if (inFrame && warning == blocking_load_warning::WARN_INSIDE_FRAME && !blockingWarnedThisFrame) {
+        if (inFrame && warning != blocking_load_warning::EXPECTED && !blockingWarnedThisFrame) {
             blockingWarnedThisFrame = true;
-            CONJURE_LOG_WARN(
-              LOG_ASSETS,
-              "load_blocking({}) inside frame {} is a hitch; prefer load() or load_batch()",
-              id,
-              frameIndex
-            );
+            if (warning == blocking_load_warning::WARN_INSIDE_FRAME_SCRIPT) {
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "AssetRef.LoadBlocking() of {} inside frame {} is a hitch; prefer AssetRef.Load() and check "
+                  "IsLoaded on a later frame",
+                  id,
+                  frameIndex
+                );
+            } else {
+                CONJURE_LOG_WARN(
+                  LOG_ASSETS,
+                  "load_blocking({}) inside frame {} is a hitch; prefer load() or load_batch()",
+                  id,
+                  frameIndex
+                );
+            }
         }
 
         blocking_context context = {};

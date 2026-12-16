@@ -243,7 +243,8 @@ int32_t conjure::bindings::entries::asset_load_blocking(const conjure_uuid *id, 
     if (scripting_bindings_subsystem::active_residency() == nullptr) {
         return unavailable(ID, "script residency");
     }
-    core::result<assets::asset_handle> loaded = manager()->load_blocking(resolved.id);
+    core::result<assets::asset_handle> loaded =
+      manager()->load_blocking(resolved.id, assets::blocking_load_warning::WARN_INSIDE_FRAME_SCRIPT);
     if (!loaded.has_value()) {
         return fail_entry(ID, loaded.get_error());
     }

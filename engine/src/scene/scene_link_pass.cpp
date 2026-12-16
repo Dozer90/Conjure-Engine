@@ -323,6 +323,8 @@ void scene::link_instantiated(
 // Repair
 
 void scene::apply_hierarchy_changes() {
+    // A mark whose event never came (a refused or a net-zero write) ends here, so it cannot hide a later raw edit.
+    mReportedEdits.clear();
     if (mRepairQueue.empty()) {
         return;
     }

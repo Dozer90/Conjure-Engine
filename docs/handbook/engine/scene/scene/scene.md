@@ -65,6 +65,7 @@ class CONJURE_API scene
 <tr><td>private</td><td><code class="signature">mRawEdits</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRepairQueue</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="scene-repair-entry.html">repair_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRepairSpare</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="scene-repair-entry.html">repair_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Reported<wbr>Edits</code></td><td><code class="signature">std::vector&lt;<a href="../../ecs/entity/entity.html">ecs::entity</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRootHoles</code></td><td><code class="signature"><span class="k">mutable</span> <a href="../../core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRoots</code></td><td><code class="signature"><span class="k">mutable</span> std::<wbr>vector&lt;<wbr><a href="root-entry.html">root_<wbr>entry</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRootSlots</code></td><td><code class="signature"><span class="k">mutable</span> <a href="../../core/containers/flat-hash-map/flat-hash-map.html">core::<wbr>flat_<wbr>hash_<wbr>map</a>&lt;<wbr>u64,<wbr> <a href="../../core/types.html#symbol-usize">usize</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -186,6 +187,13 @@ class CONJURE_API scene
     std::span&lt;<span class="k">const</span> <a href="../../ecs/entity/entity.html">ecs::entity</a>&gt; entities);</code></pre></div>
 
 <p>Announces the entities a command buffer reserved for one archive copy (<code>command_buffer::instantiate_entities</code>; entities[0] is the copy&#x27;s root), which the caller adopts once the buffer has been flushed (<code>prefab::adopt_deferred</code>). Every copy of one archive arrives with the archive&#x27;s own guids, so until then the guid observer neither indexes them nor warns about the collision. An empty span, a <code>null</code> root or a root already announced changes nothing.</p>
+
+#### `expect_reported_parent_edit` {#function-expect-reported-parent-edit}
+
+<div class="function-declaration" id="function-expect-reported-parent-edit-1"><pre><code><span class="k">void</span> expect_reported_parent_edit(
+    <a href="../../ecs/entity/entity.html">ecs::entity</a> target);</code></pre></div>
+
+<p>Marks the next parent <code>ADDED</code> or <code>REMOVED</code> event on <code>target</code> as reported by its caller (a script&#x27;s Parent component write, which the bindings report in the script&#x27;s own words): it is repaired as usual and left out of <code>apply_hierarchy_changes</code>&#x27; <code>WARN</code>. A mark no event consumes is dropped by the next repair pass.</p>
 
 #### `find_by_layer` {#function-find-by-layer}
 

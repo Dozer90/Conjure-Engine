@@ -4,13 +4,16 @@
 #include "bindings_test_support.h"
 
 #include "conjure/bindings/bindings_error.h"
+#include "conjure/bindings/call_counters.h"
 #include "conjure/bindings/marshal.h"
+#include "conjure/bindings/native_api_entries.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/string_id.h"
 #include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_runtime.h"
 
@@ -30,6 +33,30 @@ using namespace bindings_test;
 namespace {
 
     constexpr std::string_view AUTHORED_SCENE_PATH = "scenes/named.scene.json";
+
+    // The script-facing WARN of a Parent component write, and the scene's own raw-edit WARN.
+    constexpr std::string_view SCRIPT_PARENT_WARN = "use Transform.SetParent(parent, keepWorld, index)";
+    constexpr std::string_view SCENE_PARENT_WARN = "use set_parent";
+
+    /// <summary>
+    /// The Parent component's type id, as a script passes it to the component_* entries.
+    /// </summary>
+    [[nodiscard]] uint32_t parent_type_id(bare_fixture &fixture) {
+        return static_cast<uint32_t>(fixture.active().ids().parent.value);
+    }
+
+    /// <summary>
+    /// The number of WARNs captured so far whose text holds 'text'.
+    /// </summary>
+    [[nodiscard]] usize warnings_with(const log_capture &logs, std::string_view text) {
+        usize count = 0;
+        for (const std::string &message : logs.messages(core::log_level::WARN)) {
+            if (message.find(text) != std::string::npos) {
+                ++count;
+            }
+        }
+        return count;
+    }
 
     /// <summary>
     /// One archive entity of a scene file: a name, a guid and, for a child, the archive index of its parent.
@@ -488,5 +515,167 @@ TEST_SUITE("bindings/entity_bindings") {
         CHECK(api.entity_create_many(-1, 0, roots.data()) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.entity_create_many(2, 0, nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.entity_create_many(2, 999, roots.data()) == to_status(bindings_error::ENTITY_NOT_ALIVE));
+    }
+
+    TEST_CASE("regression - #268 a script's Parent writes are repaired with one C#-worded WARN per frame") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity child = fixture.create("child");
+        const uint32_t parentType = parent_type_id(fixture);
+        log_capture logs = {};
+
+        const scene::parent link{root, 0};
+        CHECK(api.component_add(child.to_u64(), parentType, &link) == 1);
+        CHECK(active.pending_repair_count() == 1);
+        fixture.step();
+        CHECK(active.tree().parent_of(child) == root);
+        CHECK(active.tree().depth_of(child) == 1);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 1);
+        CHECK(warnings_with(logs, SCENE_PARENT_WARN) == 0);
+
+        // A set and a remove in one frame add one WARN, still in the script's words; the remove is repaired.
+        const scene::parent moved{root, 3};
+        CHECK(api.component_set(child.to_u64(), parentType, &moved) == 1);
+        CHECK(api.component_remove(child.to_u64(), parentType) == 1);
+        fixture.step();
+        CHECK(active.tree().parent_of(child).is_null());
+        CHECK(active.tree().children_of(root).empty());
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 2);
+        CHECK(warnings_with(logs, SCENE_PARENT_WARN) == 0);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #268 a native raw Parent edit beside a script's keeps the C++ WARN for itself") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity scripted = fixture.create("scripted");
+        const ecs::entity native = fixture.create("native");
+        log_capture logs = {};
+
+        const scene::parent link{root, 0};
+        CHECK(api.component_add(scripted.to_u64(), parent_type_id(fixture), &link) == 1);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(native, scene::parent{root, 1}));
+        fixture.step();
+        CHECK(active.tree().children_of(root).size() == 2);
+        CHECK(logs.count(core::log_level::WARN) == 2);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 1);
+        CHECK(logs.contains(core::log_level::WARN, "1 raw parent edit(s)"));
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #268 a script's Parent add inside a query scope is reported once it flushes") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity child = fixture.create("child");
+        const uint32_t parentType = parent_type_id(fixture);
+        log_capture logs = {};
+
+        const scene::parent link{root, 0};
+        SUBCASE("on a live entity") {
+            fixture.inside_scope([&](conjure_query_scope &) {
+                CHECK(api.component_add(child.to_u64(), parentType, &link) == 1);
+                CHECK_FALSE(fixture.world.has<scene::parent>(child));
+            });
+            CHECK(fixture.world.has<scene::parent>(child));
+            fixture.step();
+            CHECK(active.tree().parent_of(child) == root);
+        }
+        SUBCASE("on an entity created in the same scope") {
+            uint64_t made = 0;
+            fixture.inside_scope([&](conjure_query_scope &) {
+                const utf8_argument unnamed = utf8("");
+                made = api.entity_create(unnamed.data, unnamed.length);
+                REQUIRE(made != 0);
+                CHECK(api.component_add(made, parentType, &link) == 1);
+            });
+            REQUIRE(fixture.world.is_alive(marshal::to_entity(made)));
+            CHECK(fixture.world.has<scene::parent>(marshal::to_entity(made)));
+            fixture.step();
+            CHECK(active.tree().parent_of(marshal::to_entity(made)) == root);
+        }
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 1);
+        CHECK(warnings_with(logs, SCENE_PARENT_WARN) == 0);
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #268 a refused script Parent write is neither reported nor hides a native edit") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        scene::scene &active = fixture.active();
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity held = fixture.create("held", root);
+        const ecs::entity bare = fixture.create("bare");
+        const ecs::entity gone = fixture.create("gone");
+        CONJURE_REQUIRE_OK(active.destroy_now(gone));
+        const uint32_t parentType = parent_type_id(fixture);
+        log_capture logs = {};
+
+        // A dead entity, an entity that already has a parent and a remove with nothing to remove all write nothing.
+        const scene::parent link{root, 1};
+        CHECK(api.component_add(gone.to_u64(), parentType, &link) == 0);
+        CHECK(api.component_add(held.to_u64(), parentType, &link) == 0);
+        CHECK(api.component_remove(bare.to_u64(), parentType) == 0);
+        fixture.step();
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        // The repair pass dropped the dead entity's mark: a later native edit keeps the C++ WARN.
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(bare, scene::parent{root, 1}));
+        fixture.step();
+        CHECK(active.tree().parent_of(bare) == root);
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 0);
+        CHECK(logs.contains(core::log_level::WARN, "1 raw parent edit(s)"));
+        CONJURE_CHECK_OK(active.validate());
+    }
+
+    TEST_CASE("regression - #268 the component write hooks survive a second wrap and forward other components") {
+        bare_fixture fixture = {};
+        conjure_native_api &api = fixture.api();
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity child = fixture.create("child");
+        const uint32_t parentType = parent_type_id(fixture);
+        // Two more wraps: the exact call counts below show each write is counted once and forwarded once (a hook
+        // wrapped behind itself would count twice, or recurse in Distribution).
+        wrap_with_counters(api);
+        wrap_with_counters(api);
+#if !CONJURE_DISTRIBUTION
+        CHECK(is_counting_installed(api, native_function_id::component_add));
+        CHECK(is_counting_installed(api, native_function_id::component_remove));
+        CHECK(is_counting_installed(api, native_function_id::component_set));
+#endif
+        reset_call_counters();
+        log_capture logs = {};
+
+        // Another component goes through untouched.
+        const uint32_t poseType = static_cast<uint32_t>(fixture.registry.id_of<scene::local_transform>().value);
+        scene::local_transform pose = {};
+        REQUIRE(api.component_get(child.to_u64(), poseType, &pose) == 1);
+        CHECK(api.component_set(child.to_u64(), poseType, &pose) == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+
+        const scene::parent link{root, 0};
+        CHECK(api.component_add(child.to_u64(), parentType, &link) == 1);
+        CHECK(api.component_set(child.to_u64(), parentType, &link) == 1);
+        CHECK(api.component_remove(child.to_u64(), parentType) == 1);
+        CHECK(api.component_remove(child.to_u64(), parentType) == 0);
+#if !CONJURE_DISTRIBUTION
+        CHECK(call_count(native_function_id::component_add) == 1);
+        CHECK(call_count(native_function_id::component_set) == 2);
+        CHECK(call_count(native_function_id::component_remove) == 2);
+#endif
+        fixture.step();
+        CHECK(fixture.active().tree().parent_of(child).is_null());
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        CHECK(warnings_with(logs, SCRIPT_PARENT_WARN) == 1);
+        CONJURE_CHECK_OK(fixture.active().validate());
     }
 }

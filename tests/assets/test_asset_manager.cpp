@@ -418,4 +418,34 @@ TEST_SUITE("assets/asset_manager") {
         CHECK(batch.progress() == 1.0f);
         CHECK(batch.loaded_count() == 2);
     }
+
+    TEST_CASE("regression - #268 a script caller's blocking load inside a frame is reported in C# words, once per "
+              "frame, and a native caller keeps the C++ text") {
+        pipeline_fixture fixture = {};
+        fixture.manager->swap_source(source_with({{test_id(1), "one"}, {test_id(2), "two"}, {test_id(3), "three"}}));
+        conjure::testing::log_capture logs = {};
+        CONJURE_REQUIRE_OK(fixture.manager->load_blocking(test_id(1), blocking_load_warning::WARN_INSIDE_FRAME_SCRIPT));
+        CHECK(logs.count(core::log_level::WARN) == 0);   // outside a frame: no hitch to report
+
+        fixture.manager->begin_frame(1);
+        CONJURE_REQUIRE_OK(fixture.manager->load_blocking(test_id(2), blocking_load_warning::WARN_INSIDE_FRAME_SCRIPT));
+        CONJURE_REQUIRE_OK(fixture.manager->load_blocking(test_id(1), blocking_load_warning::WARN_INSIDE_FRAME_SCRIPT));
+        CONJURE_REQUIRE_OK(fixture.manager->load_blocking(test_id(1)));
+        fixture.manager->end_frame();
+        std::vector<std::string> warnings = logs.messages(core::log_level::WARN);
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings[0].find("AssetRef.LoadBlocking()") != std::string::npos);
+        CHECK(warnings[0].find("AssetRef.Load()") != std::string::npos);
+        CHECK(warnings[0].find("load_blocking(") == std::string::npos);
+        CHECK(warnings[0].find("load_batch") == std::string::npos);
+
+        fixture.manager->begin_frame(2);
+        CONJURE_REQUIRE_OK(fixture.manager->load_blocking(test_id(3)));
+        fixture.manager->end_frame();
+        warnings = logs.messages(core::log_level::WARN);
+        REQUIRE(warnings.size() == 2);
+        CHECK(warnings[1].find("load_blocking(") != std::string::npos);
+        CHECK(warnings[1].find("load_batch()") != std::string::npos);
+        CHECK(warnings[1].find("AssetRef") == std::string::npos);
+    }
 }

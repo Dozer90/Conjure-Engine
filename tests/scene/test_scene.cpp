@@ -466,6 +466,54 @@ TEST_SUITE("scene/scene") {
         CONJURE_CHECK_APPROX(translation_of(fixture.world_matrix(grand)), math::vec3(1.0f, 0.0f, 0.0f));
     }
 
+    TEST_CASE("regression - #268 a raw parent edit its caller reported is repaired without the raw-edit WARN") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        const ecs::entity root = fixture.create("root");
+        const ecs::entity reported = fixture.create("reported");
+        const ecs::entity raw = fixture.create("raw");
+        const ecs::entity leaving = fixture.create("leaving", root);
+        testing::log_capture logs = {};
+
+        SUBCASE("a marked add is repaired silently") {
+            target.expect_reported_parent_edit(reported);
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(reported, scene::parent{root, 0}));
+            CHECK(target.pending_repair_count() == 1);
+            fixture.step();
+            CHECK(target.tree().parent_of(reported) == root);
+            CHECK(target.tree().depth_of(reported) == 1);
+            CHECK(logs.count(core::log_level::WARN) == 0);
+        }
+        SUBCASE("an unmarked edit in the same frame is still counted alone") {
+            target.expect_reported_parent_edit(reported);
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(reported, scene::parent{root, 0}));
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(raw, scene::parent{root, 1}));
+            fixture.step();
+            CHECK(target.tree().children_of(root).size() == 3);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, "1 raw parent edit(s)"));
+        }
+        SUBCASE("a mark no event consumed ends with the next repair pass") {
+            target.expect_reported_parent_edit(raw);
+            fixture.step();
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(raw, scene::parent{root, 0}));
+            fixture.step();
+            CHECK(target.tree().parent_of(raw) == root);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        SUBCASE("a reported detach of an entity destroyed raw takes no other edit off the WARN") {
+            CONJURE_REQUIRE_OK(fixture.world.add<scene::parent>(raw, scene::parent{root, 0}));
+            target.expect_reported_parent_edit(leaving);
+            CONJURE_REQUIRE_OK(fixture.world.remove<scene::parent>(leaving));
+            CONJURE_REQUIRE_OK(fixture.world.destroy_entity(leaving));
+            fixture.step();
+            CHECK(target.tree().parent_of(raw) == root);
+            CHECK(logs.count(core::log_level::WARN) == 1);
+            CHECK(logs.contains(core::log_level::WARN, "1 raw parent edit(s)"));
+        }
+        CONJURE_CHECK_OK(target.validate());
+    }
+
     TEST_CASE("scene - raw add parent cycle is repaired with a WARN") {
         scene_fixture fixture = {};
         scene::scene &target = fixture.active();

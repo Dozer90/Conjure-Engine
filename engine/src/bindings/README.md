@@ -79,8 +79,16 @@ bindings::wrap_with_counters(api);     // counting thunks outside Distribution; 
 ```
 
 `wrap_with_counters` is idempotent in every configuration: a slot already holding its thunk is skipped and
-the `query_end` hook it installs is peeled off and re-installed over whatever it covered, so wrapping an
-initialised table twice (a second startup, a fixture, a tool) never chains the hook behind itself.
+the hooks it installs (`query_end`, and `component_add`, `component_remove` and `component_set`) are peeled off and
+re-installed over whatever they covered, so wrapping an initialised table twice (a second startup, a fixture, a
+tool) never chains a hook behind itself.
+
+The component hooks answer a script that writes the `Parent` component itself (`AddComponent`, `RemoveComponent`,
+`SetComponent` of `Parent`) instead of calling `Transform.SetParent`. An add or a remove is marked on the active
+scene before it is forwarded (`scene::expect_reported_parent_edit`), so the scene still repairs the hierarchy but
+leaves the edit out of its C++-worded "use set_parent" WARN; the hook logs one WARN per frame in C# words instead,
+naming `Transform.SetParent`. A set fires no scene observer and is only reported. Every other component write is
+forwarded untouched.
 
 The core slots are still null when the subsystem's `startup` (step 16) wraps the table: `script_runtime::initialise`
 fills them at step 17. `startup` therefore binds `script_runtime::on_core_entries_filled` to `wrap_with_counters`,
@@ -202,7 +210,8 @@ Outside Distribution every slot (core entries included, wrapped through `script_
 inside `initialise`, before the game assembly loads) is a `counting_thunk<Id, Ret(Args...)>::invoke` that
 increments `call_counters()[Id]` and forwards to the real function or the stub.
 `Diagnostics.CallCount(NativeFunction.X)` reads the same span from C#; `reset_call_counters()` clears it between
-test cases. In Distribution `wrap_with_counters` installs only the `query_end` interposer the fixups need.
+test cases. In Distribution `wrap_with_counters` installs only the interposers: `query_end` for the fixups and the
+three component write hooks.
 
 ## Coverage: `tests/binding_exclusions.json` and the scene gate
 

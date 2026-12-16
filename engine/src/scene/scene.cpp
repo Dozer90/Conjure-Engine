@@ -217,6 +217,7 @@ void scene::clear() {
     mMaxDepthInUse = 0;
     mExpectedRepairs = 0;
     mRawEdits = 0;
+    mReportedEdits.clear();
     bump_structure();
 }
 

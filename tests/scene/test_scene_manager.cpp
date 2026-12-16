@@ -256,6 +256,28 @@ TEST_SUITE("scene/scene_manager") {
         fixture.base.step();
     }
 
+    TEST_CASE("regression - #268 a scene load requested inside a frame applies at a later frame begin without a "
+              "hitch WARN") {
+        manager_fixture fixture = {};
+        scene::scene_manager &manager = fixture.manager();
+        testing::log_capture logs = {};
+        // C# Scene.Load reaches request_load; the load runs on the asynchronous pipeline, never load_blocking.
+        fixture.base.assets.begin_frame(1);
+        const scene::load_request_id request = manager.request_load(fixture.sceneA, scene::load_mode::ADDITIVE);
+        CHECK(request.is_valid());
+        fixture.base.assets.end_frame();
+        fixture.base.assets.begin_frame(2);
+        fixture.base.assets.flush();
+        manager.apply_pending_loads();
+        CHECK(manager.pending_count() == 0);
+        CHECK(manager.loaded_scenes().size() == 1);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        // The frame does report a blocking load, so the silence above is the request path's.
+        CONJURE_REQUIRE_OK(fixture.base.assets.load_blocking(fixture.blob));
+        CHECK(logs.count(core::log_level::WARN) == 1);
+        fixture.base.assets.end_frame();
+    }
+
     TEST_CASE("scene_manager - failed asset drops request and fires on_load_failed") {
         manager_fixture fixture = {};
         scene::scene_manager &manager = fixture.manager();

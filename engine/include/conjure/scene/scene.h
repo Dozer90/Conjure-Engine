@@ -135,6 +135,7 @@ namespace conjure::scene {
                 u32 rootIndex = APPEND_CHILD;              // root position when the entity becomes a root
                 bool hasIntent = false;                    // intendedParent is meaningful
                 bool adoption = false;                     // an ADDED-observer adoption, not a raw parent edit
+                bool reported = false;                     // a raw edit its caller already reported
             };
 
             /// <summary>
@@ -177,6 +178,7 @@ namespace conjure::scene {
             u8 mMaxDepthInUse = 0;
             u32 mExpectedRepairs = 0;                      // deferred_set_parent calls whose observers stay silent
             u32 mRawEdits = 0;                             // raw parent edits seen since the last repair pass
+            std::vector<ecs::entity> mReportedEdits = {};  // expect_reported_parent_edit marks, until the repair pass
             bool mInOperation = false;
             // Archive copies a command buffer creates for a later adoption (expect_adoption), keyed by the
             // packed root: the copy's entities, root first. mAdoptionMembers maps every one of them to its root.
@@ -368,6 +370,13 @@ namespace conjure::scene {
               reparent_mode mode = reparent_mode::KEEP_WORLD,
               u32 index = APPEND_CHILD
             );
+
+            /// <summary>
+            /// Marks the next parent ADDED or REMOVED event on 'target' as reported by its caller (a script's Parent
+            /// component write, which the bindings report in the script's own words): it is repaired as usual and left
+            /// out of apply_hierarchy_changes' WARN. A mark no event consumes is dropped by the next repair pass.
+            /// </summary>
+            void expect_reported_parent_edit(ecs::entity target);
 
             /// <summary>
             /// Moves the entity among its siblings (or among the roots); an index past the end is

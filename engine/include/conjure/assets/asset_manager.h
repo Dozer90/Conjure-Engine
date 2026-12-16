@@ -66,14 +66,17 @@ namespace conjure::assets {
 
     /// <summary>
     /// Whether asset_manager::load_blocking logs its once-per-frame hitch WARN when it is called inside a frame
-    /// (R23). WARN_INSIDE_FRAME is the default and the right choice for game code, where a blocking load is a
-    /// mistake worth seeing. EXPECTED is for a tool whose contract is to finish inside the call (the editor's
-    /// prefab commands inside editor.batch and in undo and redo replays, code sweep F736): the load still blocks
-    /// the frame, it is only not reported. Outside a frame neither logs anything.
+    /// (R23), and in whose words. WARN_INSIDE_FRAME is the default and the right choice for native game code, where
+    /// a blocking load is a mistake worth seeing. WARN_INSIDE_FRAME_SCRIPT is the same WARN for a C# script's
+    /// AssetRef.LoadBlocking: its text names the C# call and the asynchronous one to use instead, since a script's
+    /// author never sees the C++ API. EXPECTED is for a tool whose contract is to finish inside the call (the
+    /// editor's prefab commands inside editor.batch and in undo and redo replays, code sweep F736): the load still
+    /// blocks the frame, it is only not reported. Outside a frame none of them logs anything.
     /// </summary>
     enum class blocking_load_warning : u8 {
         WARN_INSIDE_FRAME = 0,
-        EXPECTED
+        EXPECTED,
+        WARN_INSIDE_FRAME_SCRIPT
     };
 
     /// <summary>
@@ -263,8 +266,9 @@ namespace conjure::assets {
             /// Main thread. Runs the whole pipeline inline, dependencies first, and returns the
             /// LOADED handle or the failure (the slot is then FAILED). Waits for an in-flight job
             /// up to blockingTimeoutSeconds (TIMEOUT; the slot then stays with the async pipeline, which
-            /// finishes it on a later update()). Inside a frame it logs one WARN per frame (R23) unless 'warning'
-            /// is blocking_load_warning::EXPECTED; an EXPECTED call does not use up the frame's WARN.
+            /// finishes it on a later update()). Inside a frame it logs one WARN per frame (R23), worded for a
+            /// native or a script caller as 'warning' says, unless 'warning' is blocking_load_warning::EXPECTED; an
+            /// EXPECTED call does not use up the frame's WARN.
             /// </summary>
             [[nodiscard]] core::result<asset_handle> load_blocking(
               const asset_id &id,

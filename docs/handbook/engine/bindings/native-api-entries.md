@@ -266,7 +266,7 @@ CONJURE_BINDINGS_FOR_EACH_ENTRY(CONJURE_BINDINGS_DECLARE_ENTRY)
 <div class="function-declaration" id="function-wrap-with-counters-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> wrap_with_counters(
     <a href="../scripting/native-api/conjure-native-api.html">conjure_native_api</a> &amp;api) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Replaces every non-null slot (core-owned ones included) with its <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a></code> and remembers the original as the thunk&#x27;s target, then installs the scope-end hook over <code>query_end</code> that applies the scene fixups of the locked entries. A slot already pointing at its thunk is left alone and the hook is re-installed over whatever it already covered, so a second call never double-counts and never chains the hook behind itself. In Distribution only the hook is installed.</p>
+<p>Replaces every non-null slot (core-owned ones included) with its <code><a href="call-counters/counting-thunk-id-ret-args.html">counting_thunk</a></code> and remembers the original as the thunk&#x27;s target, then installs the hooks: over <code>query_end</code> the scope-end hook that applies the scene fixups of the locked entries, and over <code>component_add</code>, <code>component_remove</code> and <code>component_set</code> the hooks that report a script&#x27;s Parent component write in the script&#x27;s own words. A slot already pointing at its thunk is left alone and each hook is re-installed over whatever it already covered, so a second call never double-counts and never chains a hook behind itself. In Distribution only the hooks are installed.</p>
 
 <!-- doc-content:notes:start -->
 

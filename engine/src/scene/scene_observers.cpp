@@ -5,6 +5,7 @@
 #include "conjure/core/log.h"
 
 #include <algorithm>
+#include <vector>
 
 // The scene's ECS observers (docs/design/13_scene.md 3.6 - 3.8). They run synchronously inside structural
 // calls on the owner thread and only enqueue into the deferred buffer or push into scene-side queues. While
@@ -17,6 +18,22 @@
 // adopt at once (adopt_if_loose). A local_transform alone adopts nothing: entity_spawn's bare entities stay raw.
 
 namespace conjure::scene {
+
+namespace {
+
+    /// <summary>
+    /// Takes one expect_reported_parent_edit mark for 'target' out of 'marks'; true when there was one.
+    /// </summary>
+    [[nodiscard]] bool scene_observers_take_mark(std::vector<ecs::entity> &marks, ecs::entity target) noexcept {
+        const auto found = std::find(marks.begin(), marks.end(), target);
+        if (found == marks.end()) {
+            return false;
+        }
+        *found = marks.back();
+        marks.pop_back();
+        return true;
+    }
+}
 
 void scene::register_observers() {
     mObservers[0] = mWorld->observe_destroyed([this](ecs::world &, ecs::entity target, ecs::command_buffer &deferred) {
@@ -83,11 +100,11 @@ void scene::on_entity_destroyed(ecs::entity target, ecs::command_buffer &deferre
     }
     // A raw world.destroy_entity: the parent REMOVED observer has just queued a repair for an entity
     // that will not exist; take it back so the raw-edit WARN stays honest, and forget a destroyed root.
-    // An adoption entry counted no raw edit.
+    // An adoption entry and a reported edit counted no raw edit.
     if (!mRepairQueue.empty() && mRepairQueue.back().entity == target) {
-        const bool adoption = mRepairQueue.back().adoption;
+        const bool counted = !mRepairQueue.back().adoption && !mRepairQueue.back().reported;
         mRepairQueue.pop_back();
-        if (!adoption && mRawEdits > 0) {
+        if (counted && mRawEdits > 0) {
             --mRawEdits;
         }
     }
@@ -102,9 +119,13 @@ void scene::on_parent_added(ecs::entity target) {
         --mExpectedRepairs;
         return;
     }
-    ++mRawEdits;
+    const bool reported = scene_observers_take_mark(mReportedEdits, target);
+    if (!reported) {
+        ++mRawEdits;
+    }
     // A root that gains an unusable parent stays a root of the scene it belonged to.
     queue_repair(target, root_owner(target).value_or(scene_id{}));
+    mRepairQueue.back().reported = reported;
 }
 
 void scene::on_parent_removed(ecs::entity target) {
@@ -123,8 +144,12 @@ void scene::on_parent_removed(ecs::entity target) {
         --mExpectedRepairs;
         return;
     }
-    ++mRawEdits;
+    const bool reported = scene_observers_take_mark(mReportedEdits, target);
+    if (!reported) {
+        ++mRawEdits;
+    }
     queue_repair(target, owner);
+    mRepairQueue.back().reported = reported;
 }
 
 void scene::on_guid_added(ecs::entity target) {
@@ -188,6 +213,10 @@ void scene::on_local_transform_added(ecs::entity target, ecs::command_buffer &de
     if (!mask.test(mIds.transformDirty)) {
         deferred.add_raw(target, mIds.transformDirty);
     }
+}
+
+void scene::expect_reported_parent_edit(ecs::entity target) {
+    mReportedEdits.push_back(target);
 }
 
 void scene::queue_repair(ecs::entity target, scene_id owner) {

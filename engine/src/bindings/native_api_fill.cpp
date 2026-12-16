@@ -8,6 +8,7 @@
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
 #include "conjure/engine/engine_context.h"
+#include "conjure/engine/engine_time.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/scene/prefab.h"
 
@@ -17,6 +18,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -37,6 +39,11 @@ namespace {
     std::vector<detail::scene_fixup> sApplyingScratch = {};     // empty outside apply_pending_fixups
     bool sApplyingFixups = false;
     void (*sQueryEndTarget)(uint32_t) = nullptr;
+    decltype(conjure_native_api::component_add) sComponentAddTarget = nullptr;
+    decltype(conjure_native_api::component_remove) sComponentRemoveTarget = nullptr;
+    decltype(conjure_native_api::component_set) sComponentSetTarget = nullptr;
+    u64 sParentWriteFrame = 0;
+    bool sParentWriteReported = false;
 
     /// <summary>
     /// Installed over the query_end slot by wrap_with_counters: once the scope closed and the runtime flushed
@@ -48,6 +55,90 @@ namespace {
             sQueryEndTarget(scopeId);
         }
         static_cast<void>(detail::apply_pending_fixups());
+    }
+
+    /// <summary>
+    /// The active scene when 'typeId' is its Parent component and the call is on the main thread with a world;
+    /// nullptr for every other component write, which the component interposers only forward.
+    /// </summary>
+    [[nodiscard]] scene::scene *parent_write_scene(uint32_t typeId) noexcept {
+        if (sActiveContext.world == nullptr || !core::jobs::is_main_thread()) {
+            return nullptr;
+        }
+        scene::scene *active = detail::active_scene();
+        if (active == nullptr || typeId != static_cast<uint32_t>(active->ids().parent.value)) {
+            return nullptr;
+        }
+        return active;
+    }
+
+    /// <summary>
+    /// The script-facing WARN for a Parent component write, once per frame: a script parents through
+    /// Transform.SetParent, which keeps the children lists, the depth tags and the world pose right at once.
+    /// </summary>
+    void report_parent_write(uint64_t entity) {
+        const u64 frame = sActiveContext.time != nullptr ? sActiveContext.time->frameIndex : 0;
+        if (sParentWriteReported && sParentWriteFrame == frame) {
+            return;
+        }
+        sParentWriteReported = true;
+        sParentWriteFrame = frame;
+        CONJURE_LOG_WARN(
+          LOG_BINDINGS,
+          "a script wrote the Parent component of entity {}; use Transform.SetParent(parent, keepWorld, index) to "
+          "parent entities (reported once per frame)",
+          marshal::to_entity(entity)
+        );
+    }
+
+    /// <summary>
+    /// Installed over component_add by wrap_with_counters. A Parent add is marked as reported before it is
+    /// forwarded (an unlocked world fires the scene's ADDED observer inside the call; a locked one at the flush), so
+    /// the scene repairs it without its own C++-worded WARN and the script gets report_parent_write instead.
+    /// </summary>
+    int32_t component_add_interposer(uint64_t entity, uint32_t typeId, const void *data) {
+        scene::scene *active = parent_write_scene(typeId);
+        if (active != nullptr) {
+            const ecs::entity target = marshal::to_entity(entity);
+            if (!sActiveContext.world->has_raw(target, active->ids().parent)) {
+                active->expect_reported_parent_edit(target);
+            }
+        }
+        const int32_t written = sComponentAddTarget != nullptr ? sComponentAddTarget(entity, typeId, data) : 0;
+        if (active != nullptr && written > 0) {
+            report_parent_write(entity);
+        }
+        return written;
+    }
+
+    /// <summary>
+    /// Installed over component_remove by wrap_with_counters: the REMOVED twin of component_add_interposer.
+    /// </summary>
+    int32_t component_remove_interposer(uint64_t entity, uint32_t typeId) {
+        scene::scene *active = parent_write_scene(typeId);
+        if (active != nullptr) {
+            const ecs::entity target = marshal::to_entity(entity);
+            if (sActiveContext.world->has_raw(target, active->ids().parent)) {
+                active->expect_reported_parent_edit(target);
+            }
+        }
+        const int32_t removed = sComponentRemoveTarget != nullptr ? sComponentRemoveTarget(entity, typeId) : 0;
+        if (active != nullptr && removed > 0) {
+            report_parent_write(entity);
+        }
+        return removed;
+    }
+
+    /// <summary>
+    /// Installed over component_set by wrap_with_counters. A set fires no scene observer, so there is nothing to
+    /// mark; the script still gets report_parent_write.
+    /// </summary>
+    int32_t component_set_interposer(uint64_t entity, uint32_t typeId, const void *data) {
+        const int32_t written = sComponentSetTarget != nullptr ? sComponentSetTarget(entity, typeId, data) : 0;
+        if (written > 0 && parent_write_scene(typeId) != nullptr) {
+            report_parent_write(entity);
+        }
+        return written;
     }
 
     struct fill_report {
@@ -210,6 +301,7 @@ bool conjure::bindings::group_compiled(std::string_view group) noexcept {
 
 core::result<void> conjure::bindings::fill_native_table(conjure_native_api &api, const binding_context &context) {
     sActiveContext = context;
+    sParentWriteReported = false;
     fill_report report = {};
     if (context.scripting != nullptr) {
         // The scene is the one source of truth for entity names while the entity group is real: the core
@@ -270,11 +362,20 @@ core::result<void> conjure::bindings::fill_native_table(conjure_native_api &api,
 }
 
 void conjure::bindings::wrap_with_counters(conjure_native_api &api) noexcept {
-    // The interposer is peeled off query_end first so the generic pass wraps the slot it covers (the raw entry
-    // or its thunk) and never the interposer itself: wrapping the interposer would make the thunk and the
-    // interposer forward to each other and the first query_end call recurse without end.
+    // The interposers are peeled off first so the generic pass wraps the slots they cover (the raw entry or its
+    // thunk) and never an interposer itself: wrapping one would make the thunk and the interposer forward to each
+    // other and the first call recurse without end.
     if (api.query_end == &query_end_interposer) {
         api.query_end = sQueryEndTarget;
+    }
+    if (api.component_add == &component_add_interposer) {
+        api.component_add = sComponentAddTarget;
+    }
+    if (api.component_remove == &component_remove_interposer) {
+        api.component_remove = sComponentRemoveTarget;
+    }
+    if (api.component_set == &component_set_interposer) {
+        api.component_set = sComponentSetTarget;
     }
 #if !CONJURE_DISTRIBUTION
 #define CONJURE_BINDINGS_WRAP(group, name, ret, args) wrap_slot<native_function_id::group##_##name>(api.group##_##name);
@@ -285,6 +386,19 @@ void conjure::bindings::wrap_with_counters(conjure_native_api &api) noexcept {
     if (api.query_end != nullptr) {
         sQueryEndTarget = api.query_end;
         api.query_end = &query_end_interposer;
+    }
+    // The component write hooks (every configuration): a script's Parent write is reported in its own words.
+    if (api.component_add != nullptr) {
+        sComponentAddTarget = api.component_add;
+        api.component_add = &component_add_interposer;
+    }
+    if (api.component_remove != nullptr) {
+        sComponentRemoveTarget = api.component_remove;
+        api.component_remove = &component_remove_interposer;
+    }
+    if (api.component_set != nullptr) {
+        sComponentSetTarget = api.component_set;
+        api.component_set = &component_set_interposer;
     }
 }
 
@@ -336,6 +450,18 @@ bool conjure::bindings::is_implementation_installed(const conjure_native_api &ap
 bool conjure::bindings::is_counting_installed(const conjure_native_api &api, native_function_id id) noexcept {
     if (id == native_function_id::query_end && api.query_end == &query_end_interposer) {
         return sQueryEndTarget == &counting_thunk<native_function_id::query_end, void(uint32_t)>::invoke;
+    }
+    using add_function = std::remove_pointer_t<decltype(conjure_native_api::component_add)>;
+    using remove_function = std::remove_pointer_t<decltype(conjure_native_api::component_remove)>;
+    using set_function = std::remove_pointer_t<decltype(conjure_native_api::component_set)>;
+    if (id == native_function_id::component_add && api.component_add == &component_add_interposer) {
+        return sComponentAddTarget == &counting_thunk<native_function_id::component_add, add_function>::invoke;
+    }
+    if (id == native_function_id::component_remove && api.component_remove == &component_remove_interposer) {
+        return sComponentRemoveTarget == &counting_thunk<native_function_id::component_remove, remove_function>::invoke;
+    }
+    if (id == native_function_id::component_set && api.component_set == &component_set_interposer) {
+        return sComponentSetTarget == &counting_thunk<native_function_id::component_set, set_function>::invoke;
     }
     switch (id) {
 #define CONJURE_BINDINGS_CASE(group, name, ret, args)                                                     \

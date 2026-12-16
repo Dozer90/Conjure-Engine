@@ -284,10 +284,12 @@ namespace conjure::bindings {
 
     /// <summary>
     /// Replaces every non-null slot (core-owned ones included) with its counting_thunk and remembers the
-    /// original as the thunk's target (B6), then installs the scope-end hook over query_end that applies the
-    /// scene fixups of the locked entries (3.3). A slot already pointing at its thunk is left alone and the
-    /// hook is re-installed over whatever it already covered, so a second call never double-counts and
-    /// never chains the hook behind itself. In Distribution only the hook is installed.
+    /// original as the thunk's target (B6), then installs the hooks: over query_end the scope-end hook that
+    /// applies the scene fixups of the locked entries (3.3), and over component_add, component_remove and
+    /// component_set the hooks that report a script's Parent component write in the script's own words. A slot
+    /// already pointing at its thunk is left alone and each hook is re-installed over whatever it already
+    /// covered, so a second call never double-counts and never chains a hook behind itself. In Distribution only
+    /// the hooks are installed.
     /// </summary>
     CONJURE_API void wrap_with_counters(conjure_native_api &api) noexcept;
 
