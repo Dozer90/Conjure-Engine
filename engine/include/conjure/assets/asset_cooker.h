@@ -34,9 +34,11 @@ namespace conjure::assets {
 
     /// <summary>
     /// Called with a stable closure (nothing left to import, in uuid order); returns more roots, or none. The cook
-    /// adds the new ones and computes the closure again until the callback returns nothing new. Main thread.
+    /// adds the new ones and computes the closure again until the callback returns nothing new. An error fails the
+    /// cook with that error and writes nothing (an export refusing content it cannot ship). Main thread.
     /// </summary>
-    using cook_extend_roots = std::function<std::vector<asset_id>(std::span<const asset_id> closure)>;
+    using cook_extend_roots =
+      std::function<core::result<std::vector<asset_id>>(std::span<const asset_id> closure)>;
 
     struct cook_settings {
         std::string outputDirectory = {};      // where content.cpak and manifest.json go
@@ -111,7 +113,7 @@ namespace conjure::assets {
             /// for more roots until it names nothing new, drops EXCLUDE_FROM_PACK types, verifies every
             /// blob, runs each member's export inspector and writes the pack. IMPORT_FAILED with every
             /// failure listed in the report when any member cannot be cooked or an inspector refuses one;
-            /// nothing is written then.
+            /// extendRoots' own error when it returns one. Nothing is written then.
             /// </summary>
             [[nodiscard]] core::result<cook_report> cook(const cook_settings &settings);
 

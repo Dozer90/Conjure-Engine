@@ -331,10 +331,12 @@ void ui_subsystem::shutdown(engine_context &context) {
     }
     mDocuments.clear();
     mRegistry = {};
+    mDefaultFontHold = {};
     context.ui = nullptr;
     mRuntime.reset();
     mFonts.reset();
     mDefaultFontPath.clear();
+    mDefaultFontId = {};
     mImages.reset();
     mRenderer = nullptr;
     mContext = nullptr;
@@ -397,6 +399,7 @@ core::result<void> ui_subsystem::start_game(const ui_project_settings &settings)
         );
     }
     use_default_font(settings.defaultFont);
+    hold_default_font();
     install_router();
 
     for (const ui::registry_instance &entry : entries->instances) {
@@ -452,6 +455,7 @@ void ui_subsystem::stop_game() {
     }
     mDocuments.clear();
     mRegistry = {};
+    mDefaultFontHold = {};
     mGameStarted = false;
     // Each Play is a new game: its instances lay out before their first picture. The clearing list still goes out.
     mHadSurface = false;
@@ -490,19 +494,56 @@ void ui_subsystem::install_router() noexcept {
 }
 
 void ui_subsystem::use_default_font(const std::string &path) {
-    if (mFonts == nullptr || path == mDefaultFontPath) {
+    if (mFonts == nullptr) {
+        return;
+    }
+    // The same path resolves again while it names no known asset: the font may have been created since.
+    const bool samePath = path == mDefaultFontPath;
+    if (samePath && (path.empty() || !mDefaultFontId.is_null())) {
         return;
     }
     mDefaultFontPath = path;
     assets::asset_id defaultFont = {};
     if (!path.empty()) {
         defaultFont = mServices->assetManager->find(path).value_or(assets::asset_id{});
-        if (defaultFont.is_null()) {
+        if (defaultFont.is_null() && !samePath) {
             CONJURE_LOG_ERROR(LOG_ENGINE, "ui: ui.default_font '{}' is not a known asset; it draws as tofu", path);
         }
     }
+    if (samePath && defaultFont.is_null()) {
+        return;
+    }
+    mDefaultFontId = defaultFont;
     mFonts->set_default_font(defaultFont);
     mRuntime->invalidate_content();
+}
+
+void ui_subsystem::hold_default_font() {
+    mDefaultFontHold = {};
+    if (mDefaultFontId.is_null()) {
+        // Empty, or already reported by use_default_font.
+        return;
+    }
+    core::result<assets::asset_handle> loaded =
+      mServices->assetManager->load_blocking(mDefaultFontId, assets::blocking_load_warning::EXPECTED);
+    if (!loaded.has_value()) {
+        CONJURE_LOG_ERROR(
+          LOG_ENGINE,
+          "ui: ui.default_font '{}' did not load ({}); text with no font of its own draws as tofu",
+          mDefaultFontPath,
+          loaded.get_error().to_string()
+        );
+        return;
+    }
+    if (loaded.value().get<text::font_family>() == nullptr) {
+        CONJURE_LOG_ERROR(
+          LOG_ENGINE,
+          "ui: ui.default_font '{}' is not a font document; text with no font of its own draws as tofu",
+          mDefaultFontPath
+        );
+        return;
+    }
+    mDefaultFontHold = std::move(loaded).value();
 }
 
 void ui_subsystem::refresh_surface() noexcept {

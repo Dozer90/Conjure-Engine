@@ -6,10 +6,13 @@
 #include "conjure/testing/test_environment.h"
 #include "engine_test_support.h"
 
+#include "engine/executable_path.h"
 #include "engine/subsystems/ui_subsystem.h"
 
+#include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/assets/asset_ref.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/error.h"
 #include "conjure/core/log.h"
 #include "conjure/core/math.h"
@@ -64,11 +67,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -76,8 +81,8 @@
 // instances during initialise(), the subsystem routes the game's pointer through the HUD (presses on a button are
 // consumed, moves and keys never are), the GAME list goes onto the game's picture (a host's target, the headless
 // runtime's off-screen target) and clears it once the UI paints nothing, a hidden surface still gets a layout, a
-// steady frame allocates nothing, the UI leaves the world_hash alone, and with scripting the event queue hands managed
-// RELEASED records for a gone instance.
+// steady frame allocates nothing, the UI leaves the world_hash alone, with scripting the event queue hands managed
+// RELEASED records for a gone instance, and ui.default_font is resident before the first instance (12.8).
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -299,6 +304,41 @@ namespace {
         }
     };
 #endif
+
+    // A screen holding one label with no font of its own, started by the registry as "Hud".
+    constexpr std::string_view UI_SUBSYSTEM_LABEL = R"({"format": "conjure.ui", "version": 1, "kind": "SCREEN",
+      "nextNodeId": 3, "nextMemberId": 1, "contract": {"name": "LabelHud", "properties": [], "events": []},
+      "root": {"id": 1, "type": "panel", "name": "Root", "colour": [0, 0, 0, 0], "children": [
+        {"id": 2, "type": "label", "name": "Score", "text": "Score 120", "size": 24}]},
+      "bindings": [], "routes": []})";
+
+    constexpr std::string_view UI_SUBSYSTEM_LABEL_REGISTRY = R"({"format": "conjure.ui_registry", "version": 1,
+      "instances": [{"name": "Hud", "asset": "assets://ui/label.ui.json", "create": "STARTUP"}]})";
+
+    constexpr std::string_view UI_SUBSYSTEM_INTER = "engine://fonts/inter/inter.font.json";
+
+    /// <summary>
+    /// A runtime of the label screen whose project.json names 'defaultFont' as ui.default_font.
+    /// </summary>
+    [[nodiscard]] application_desc ui_subsystem_label_project(
+      const temp_directory &directory,
+      std::string_view defaultFont
+    ) {
+        ui_subsystem_write(directory.path() / "assets" / "ui" / "label.ui.json", UI_SUBSYSTEM_LABEL);
+        const std::string settings = std::format(
+          R"("ui": {{"registry": "{}", "default_font": "{}"}})",
+          UI_SUBSYSTEM_REGISTRY_PATH,
+          defaultFont
+        );
+        return ui_subsystem_project(directory, engine_test::inline_config(), settings, UI_SUBSYSTEM_LABEL_REGISTRY);
+    }
+
+    [[nodiscard]] usize ui_subsystem_errors_naming(const log_capture &logs, std::string_view text) {
+        const std::vector<std::string> errors = logs.messages(core::log_level::ERR);
+        return static_cast<usize>(std::ranges::count_if(errors, [text](const std::string &error) {
+            return error.find(text) != std::string::npos;
+        }));
+    }
 }
 
 TEST_SUITE("engine/ui_subsystem") {
@@ -817,4 +857,113 @@ TEST_SUITE("engine/ui_subsystem") {
         app.shutdown();
     }
 #endif
+
+    TEST_CASE("ui_subsystem - a set ui.default_font is loaded and resident before the first instance") {
+        log_capture logs = {};
+        temp_directory directory("engine_ui_subsystem_default_font");
+        application app(ui_subsystem_label_project(directory, UI_SUBSYSTEM_INTER));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const std::optional<assets::asset_id> inter = assets.find(UI_SUBSYSTEM_INTER);
+        REQUIRE(inter.has_value());
+        // initialise() created the HUD: the family was there before it, with no frame run yet.
+        REQUIRE(ui_subsystem_hud(app).is_valid());
+        CHECK(assets.state_of(*inter) == assets::asset_state::LOADED);
+        ui_subsystem_show_hud(app);
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        CHECK(assets.state_of(*inter) == assets::asset_state::LOADED);
+        app.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("ui_subsystem - with no ui.default_font no family loads and a label with no font logs one ERROR") {
+        log_capture logs = {};
+        logs.allow_errors();
+        temp_directory directory("engine_ui_subsystem_no_default");
+        application app(ui_subsystem_label_project(directory, ""));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const std::optional<assets::asset_id> inter = assets.find(UI_SUBSYSTEM_INTER);
+        REQUIRE(inter.has_value());
+        ui_subsystem_show_hud(app);
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        CHECK(assets.state_of(*inter) == assets::asset_state::UNLOADED);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(ui_subsystem_errors_naming(logs, "ui.default_font") == 1);
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - a ui.default_font that does not load logs one ERROR naming the key and the runtime adds "
+              "none") {
+        log_capture logs = {};
+        logs.allow_errors();
+        temp_directory directory("engine_ui_subsystem_broken_default");
+        ui_subsystem_write(directory.path() / "assets" / "fonts" / "broken.font.json", R"({"format": "conjure.font"})");
+        application app(ui_subsystem_label_project(directory, "assets://fonts/broken.font.json"));
+        CONJURE_REQUIRE_OK(app.initialise());
+        REQUIRE(ui_subsystem_hud(app).is_valid());
+        ui_subsystem_show_hud(app);
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        // The import's ERROR and the subsystem's own; the runtime is handed the tofu family, so it reports nothing.
+        CHECK(logs.count(core::log_level::ERR) == 2);
+        CHECK(ui_subsystem_errors_naming(logs, "import of assets://fonts/broken.font.json failed") == 1);
+        CHECK(ui_subsystem_errors_naming(logs, "ui.default_font 'assets://fonts/broken.font.json' did not load") == 1);
+        CHECK(ui_subsystem_errors_naming(logs, "finds no default font") == 0);
+        app.shutdown();
+    }
+
+    TEST_CASE("ui_subsystem - a ui.default_font the editor learns of after startup is used and held at Play") {
+        log_capture logs = {};
+        logs.allow_errors();
+        temp_directory directory("engine_ui_subsystem_late_default");
+        constexpr std::string_view LATE_FONT = "assets://fonts/late.font.json";
+        ui_subsystem_write(directory.path() / "assets" / "ui" / "label.ui.json", UI_SUBSYSTEM_LABEL);
+        const std::string settings = std::format(
+          R"("ui": {{"registry": "{}", "default_font": "{}"}})",
+          UI_SUBSYSTEM_REGISTRY_PATH,
+          LATE_FONT
+        );
+        engine_config config = engine_test::inline_config();
+        config.editor = true;
+        application app(ui_subsystem_project(directory, config, settings, UI_SUBSYSTEM_LABEL_REGISTRY));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK(ui_subsystem_errors_naming(logs, "ui.default_font 'assets://fonts/late.font.json'") == 1);
+
+        // The game maker then adds the font, and the editor imports it.
+        ui_subsystem_write(
+          directory.path() / "assets" / "fonts" / "late.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "late.ttf"}, "render": {"mode": "DYNAMIC"}})"
+        );
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          directory.path() / "assets" / "fonts" / "late.ttf",
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        CONJURE_REQUIRE_OK(database.scan());
+        CONJURE_REQUIRE_OK(database.import_stale(CONJURE_REQUIRE_NOT_NULL(app.context().jobs)));
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(app.context().assets);
+        const std::optional<assets::asset_id> late = assets.find(LATE_FONT);
+        REQUIRE(late.has_value());
+
+        CONJURE_REQUIRE_OK(app.start_game_ui(ui_subsystem_settings(app)));
+        REQUIRE(ui_subsystem_hud(app).is_valid());
+        CHECK(assets.state_of(*late) == assets::asset_state::LOADED);
+        ui_subsystem_show_hud(app);
+        for (u32 frame = 0; frame < 3; ++frame) {
+            CONJURE_REQUIRE_OK(app.step_frame());
+        }
+        CHECK(ui_subsystem_errors_naming(logs, "finds no default font") == 0);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        app.stop_game_ui();
+        app.shutdown();
+    }
 }

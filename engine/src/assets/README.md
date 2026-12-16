@@ -115,7 +115,8 @@ cook imported as roots. A candidate whose import fails fails the cook when the f
 A candidate that cannot cook (`NO_IMPORTER`, ...) is not imported, stays a root and fails as before. Once the closure is
 stable (nothing left to import), `cook_settings::extendRoots` receives it and may return more roots (the export adds the
 fonts that text uses); the new ones start the closure and import again, until the callback names nothing new. An unknown
-id it returns fails the cook like an unknown root. Before the pack is written, each member whose type has an
+id it returns fails the cook like an unknown root, and an error it returns fails the cook with that error (one
+`cook_report::failures` entry, nothing written). Before the pack is written, each member whose type has an
 `exportInspector` is inspected on the main thread: its notices go into `cook_report::notices` (sorted, each once), the
 runtime-loaded components it needs into `cook_report::runtimeComponents` (sorted by id, each once, with the first member
 in uuid order that needed it), and a refusal into `cook_report::failures`, which writes nothing. The inspector reads the

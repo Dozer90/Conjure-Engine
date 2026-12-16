@@ -731,6 +731,25 @@ TEST_SUITE("assets/asset_cooker") {
         CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
     }
 
+    TEST_CASE("asset_cooker - extendRoots returning an error fails the cook with it and writes nothing") {
+        referenced_fixture fixture = {};
+        fixture.scan();
+        cook_settings settings = fixture.settings_for({fixture.top});
+        u32 calls = 0;
+        settings.extendRoots = [&calls](std::span<const asset_id>) -> core::result<std::vector<asset_id>> {
+            ++calls;
+            return core::error(core::error_code::INVALID_ARGUMENT, "the content names no font");
+        };
+        const core::result<cook_report> cooked = fixture.cooker.cook(settings);
+        CONJURE_CHECK_ERROR(cooked, core::error_code::INVALID_ARGUMENT);
+        CHECK(cooked.get_error().message() == "the content names no font");
+        CHECK(calls == 1);
+        REQUIRE(fixture.cooker.last_report().failures.size() == 1);
+        CHECK(fixture.cooker.last_report().failures[0].message == cooked.get_error().to_string());
+        CHECK(fixture.cooker.last_report().failures[0].message.ends_with(": the content names no font"));
+        CHECK_FALSE(fixture.pipeline.fileSystem->exists("export"));
+    }
+
     TEST_CASE("asset_cooker - export inspectors' notices are sorted and unique, components name their first member") {
         referenced_fixture fixture(cooker_inspect, cooker_inspect);
         const std::string first = fixture.write_engine("fonts/a.cwr", "font a needs freetype");

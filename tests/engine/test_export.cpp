@@ -8,6 +8,7 @@
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_types.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/json/value.h"
@@ -27,6 +28,9 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/native_api_hash.h"
+#include "conjure/ui/handles.h"
+#include "conjure/ui/ui_runtime.h"
+#include "engine/executable_path.h"
 #include "engine/export_commands.h"
 
 #include <algorithm>
@@ -35,6 +39,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -3647,5 +3652,276 @@ TEST_SUITE("engine/export") {
         settings.outputDirectory = directory.path() / "out2";
         CONJURE_CHECK_ERROR(again.run(settings), core::error_code::INVALID_STATE);
         cooked.shutdown();
+    }
+}
+
+// The game's UI in an export (docs/design/19_ui_system.md 12.8, 18.5): a test-local project with one screen holding
+// one label, a registry that starts it and project.json's ui section. The registry is always cooked; the default
+// family only when a label with no font of its own uses it; a label with no font and no default refuses the export.
+
+namespace {
+
+    constexpr std::string_view EXPORT_UI_INTER = "engine://fonts/inter/inter.font.json";
+    constexpr std::string_view EXPORT_UI_TITLE = "assets://fonts/title.font.json";
+    constexpr std::string_view EXPORT_UI_DOCUMENT = "assets://ui/hud.ui.json";
+
+    /// <summary>
+    /// Writes the project into "project" of 'directory': the screen whose label names 'labelFont' ("" for none), with
+    /// a second label with no font when 'secondLabel' is set, its registry, a project DYNAMIC family (title.font.json,
+    /// a copy of the engine font's regular face) and the ui section naming 'registry' and 'defaultFont'.
+    /// </summary>
+    [[nodiscard]] project export_ui_project(
+      const temp_directory &directory,
+      std::string_view labelFont,
+      std::string_view defaultFont,
+      std::string_view registry = "assets://ui/game.uiregistry.json",
+      bool secondLabel = false
+    ) {
+        const std::string font = labelFont.empty() ? std::string() : std::format(R"(, "font": "{}")", labelFont);
+        const std::string second =
+          secondLabel ? R"(, {"id": 3, "type": "label", "name": "Lives", "text": "Lives 3", "size": 24})" : "";
+        const std::string document = std::format(
+          R"({{"format": "conjure.ui", "version": 1, "kind": "SCREEN", "nextNodeId": 4, "nextMemberId": 1,
+          "contract": {{"name": "ScoreHud", "properties": [], "events": []}},
+          "root": {{"id": 1, "type": "panel", "name": "Root", "colour": [0, 0, 0, 0], "children": [
+            {{"id": 2, "type": "label", "name": "Score", "text": "Score 120", "size": 24{}}}{}]}},
+          "bindings": [], "routes": []}})",
+          font,
+          second
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/ui/hud.ui.json", document));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/ui/game.uiregistry.json",
+          R"({"format": "conjure.ui_registry", "version": 1,
+          "instances": [{"name": "Hud", "asset": "assets://ui/hud.ui.json", "create": "STARTUP"}]})"
+        ));
+        CONJURE_REQUIRE_OK(directory.write_text(
+          "project/assets/fonts/title.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"},
+          "render": {"mode": "DYNAMIC"}})"
+        ));
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          directory.path() / "project" / "assets" / "fonts" / "title.ttf",
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+        const std::string settings =
+          std::format(R"("ui": {{"registry": "{}", "default_font": "{}"}})", registry, defaultFont);
+        return engine_test::write_project(directory.path() / "project", "ui_export", {}, settings);
+    }
+
+    /// <summary>
+    /// Exports 'loaded' from an editor into 'outputDir' (no module, no managed code, no runtime copy); 'interId'
+    /// receives the engine font's uuid as the editor's database names it.
+    /// </summary>
+    [[nodiscard]] core::result<export_report> export_ui_run(
+      const project &loaded,
+      const std::filesystem::path &outputDir,
+      std::string &interId
+    ) {
+        application_desc desc = project_desc(loaded, 0);
+        desc.config.editor = true;
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        const std::optional<assets::asset_id> inter = database.find_by_path(EXPORT_UI_INTER);
+        REQUIRE(inter.has_value());
+        interId = inter->to_string();
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+        return ran;
+    }
+
+    [[nodiscard]] std::string export_ui_manifest(const std::filesystem::path &outputDir) {
+        std::ifstream stream(outputDir / "cooked" / "manifest.json", std::ios::binary);
+        REQUIRE(stream.is_open());
+        return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    }
+
+    /// <summary>
+    /// Shows the registered HUD of an exported folder booted headless and runs one frame.
+    /// </summary>
+    void export_ui_draw(application &cooked) {
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(cooked.context().ui);
+        const ui::instance_handle hud = runtime.find_registered(ui::GAME_CONTEXT, "Hud");
+        REQUIRE(hud.is_valid());
+        CONJURE_REQUIRE_OK(runtime.show_screen(hud));
+        CONJURE_REQUIRE_OK(cooked.step_frame());
+    }
+}
+
+TEST_SUITE("engine/export") {
+
+    TEST_CASE("export_pipeline - a label with no font cooks the default family and the game holds it resident") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_default");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, "", EXPORT_UI_INTER);
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId));
+
+        const std::string manifest = export_ui_manifest(outputDir);
+        CHECK(manifest.find(interId) != std::string::npos);
+        CHECK(manifest.find(EXPORT_UI_DOCUMENT) != std::string::npos);
+        CHECK(manifest.find(EXPORT_UI_TITLE) == std::string::npos);
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK(exported.value().description().ui.defaultFont == EXPORT_UI_INTER);
+
+        // The family is resident once the game has started, before its first frame, and stays so.
+        application cooked(project_desc(std::move(exported).value(), 0));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(cooked.context().assets);
+        const std::optional<assets::asset_id> inter = assets.find(EXPORT_UI_INTER);
+        REQUIRE(inter.has_value());
+        CHECK(assets.state_of(*inter) == assets::asset_state::LOADED);
+        export_ui_draw(cooked);
+        CHECK(assets.state_of(*inter) == assets::asset_state::LOADED);
+        cooked.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - labels that name a project family cook no engine asset and leave the default empty") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_project_font");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, EXPORT_UI_TITLE, EXPORT_UI_INTER);
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId));
+
+        const std::string manifest = export_ui_manifest(outputDir);
+        CHECK(manifest.find(interId) == std::string::npos);
+        CHECK(manifest.find("engine://") == std::string::npos);
+        CHECK(manifest.find(EXPORT_UI_TITLE) != std::string::npos);
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK(exported.value().description().ui.defaultFont.empty());
+        CHECK(exported.value().description().ui.registry == loaded.description().ui.registry);
+
+        // The game finds its family in its pack alone: the engine font is not in it, and the label's text draws
+        // with no tofu ERROR.
+        application cooked(project_desc(std::move(exported).value(), 0));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        export_ui_draw(cooked);
+        assets::asset_manager &assets = CONJURE_REQUIRE_NOT_NULL(cooked.context().assets);
+        CHECK_FALSE(assets.find(EXPORT_UI_INTER).has_value());
+        const std::optional<assets::asset_id> title = assets.find(EXPORT_UI_TITLE);
+        REQUIRE(title.has_value());
+        CHECK(assets.state_of(*title) == assets::asset_state::LOADED);
+        cooked.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - a label with no font and no ui.default_font refuses the export with UI_NO_FONT") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_no_font");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, "", "", "assets://ui/game.uiregistry.json", true);
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("cook_assets") != std::string::npos);
+        CHECK(message.find("UI_NO_FONT") != std::string::npos);
+        CHECK(
+          message.find(std::format("node 2 of '{}', node 3 of '{}'", EXPORT_UI_DOCUMENT, EXPORT_UI_DOCUMENT))
+          != std::string::npos
+        );
+        CHECK(message.find("project.json ui.default_font") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "manifest.json"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - a UI document whose import fails refuses the export with that failure, not "
+              "UI_NO_FONT") {
+        log_capture logs = {};
+        // The cook logs the document's import failure.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_broken_document");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, "", "");
+        application_desc desc = project_desc(loaded, 0);
+        desc.config.editor = true;
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
+        const std::optional<assets::asset_id> document = database.find_by_path(EXPORT_UI_DOCUMENT);
+        REQUIRE(document.has_value());
+        REQUIRE(database.find(*document)->status == assets::asset_record_status::OK);
+
+        // The document breaks after its last good import, which holds a label with no font.
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/ui/hud.ui.json", R"({"format": "conjure.ui", )"));
+        CONJURE_REQUIRE_OK(database.scan());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = false;
+        const core::result<export_report> ran = pipeline.run(settings);
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("cook_assets") != std::string::npos);
+        CHECK(message.find("UI_NO_FONT") == std::string::npos);
+        CHECK(database.find(*document)->status == assets::asset_record_status::IMPORT_FAILED);
+        CHECK(logs.contains(core::log_level::ERR, std::format("{}: ", EXPORT_UI_DOCUMENT)));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - a ui.registry or ui.default_font that names no asset refuses the export naming the "
+              "key") {
+        log_capture logs = {};
+        // The editor's UI subsystem reports an unknown default font once at startup.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_missing");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        std::string interId = {};
+        std::string key = {};
+        project loaded = {};
+        SUBCASE("ui.registry") {
+            key = "ui.registry 'assets://ui/absent.uiregistry.json'";
+            loaded = export_ui_project(directory, "", EXPORT_UI_INTER, "assets://ui/absent.uiregistry.json");
+        }
+        SUBCASE("ui.default_font") {
+            key = "ui.default_font 'assets://fonts/absent.font.json'";
+            loaded = export_ui_project(directory, "", "assets://fonts/absent.font.json");
+        }
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        CHECK(ran.get_error().message().find(key) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
+    }
+
+    TEST_CASE("export_pipeline - an export with the engine content and no UI ships no engine asset") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_none");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(directory.path() / "project", "no_ui");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "gold:10"));
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().assetCount >= 1);
+        const std::string manifest = export_ui_manifest(outputDir);
+        CHECK(manifest.find("assets://data/notes.bytes") != std::string::npos);
+        CHECK(manifest.find("engine://") == std::string::npos);
+        CHECK(manifest.find(interId) == std::string::npos);
     }
 }

@@ -228,9 +228,14 @@ core::result<cook_report> asset_cooker::cook(const cook_settings &settings) {
                 finalClosure = std::move(closure).value();
                 break;
             }
-            const std::vector<asset_id> extra = settings.extendRoots(std::span<const asset_id>(closure.value()));
+            core::result<std::vector<asset_id>> extra =
+              settings.extendRoots(std::span<const asset_id>(closure.value()));
+            if (!extra.has_value()) {
+                report.failures.push_back(cook_failure{asset_id(), {}, extra.get_error().to_string()});
+                return std::move(extra).get_error();
+            }
             const usize rootCount = roots.size();
-            for (const asset_id &id : extra) {
+            for (const asset_id &id : extra.value()) {
                 const auto knownEnd = roots.begin() + static_cast<std::ptrdiff_t>(rootCount);
                 if (!std::binary_search(roots.begin(), knownEnd, id)) {
                     roots.push_back(id);

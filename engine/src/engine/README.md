@@ -127,7 +127,9 @@ pointer moves are mapped from window coordinates into the surface's pixels (the 
 PICTURE mode, the game picture's size over the window's size in WINDOW mode). `post_startup` installs the image-metrics provider (the
 renderer's loaded texture assets), the font provider (loaded font families, `ui.default_font` for the null id, the
 tofu fallback while a family loads), the UI event queue as the script runtime's event source, and in a runtime creates
-the registry's STARTUP instances before the startup scene; the editor creates them at Play
+the registry's STARTUP instances before the startup scene, after loading the `ui.default_font` family, which it holds
+resident while they exist (a family that does not load is one ERROR, and its text draws the tofu family); the editor
+creates them at Play
 (`application::start_game_ui`, given the ui settings of the project it edits, which may have gained `ui.registry` or
 a new `ui.default_font` since startup) and destroys them at Stop (`stop_game_ui`). `engine.ui_publish` and `engine.ui_update`
 run in SYNC before `engine.render_sync` and `engine.audio_sync`, also paused; `engine.ui_extract` (EXTRACT, with a
@@ -138,7 +140,7 @@ picture, then none is extracted. The event queue maps each `ui::event_delivery` 
 (RELEASED for a gone instance's subscription, else PENDING; `call_id` 0) and only counts the statuses managed writes
 back. `tests/engine/test_ui_subsystem.cpp` covers startup and its failures, routing and pointer scaling, the hidden
 surface, the editor's picture and Play settings, the headless target on the software adapter, steady-frame
-allocations, an unchanged `world_hash` and the event queue.
+allocations, an unchanged `world_hash`, the event queue and the default font's startup load.
 
 A startup scene whose source no longer imports (`asset_record_status::IMPORT_FAILED`, the cache keeps the old
 blob) is `STARTUP_SCENE_FAILED` for the runtime; the editor loads the cached copy. When the startup scene does not
@@ -225,6 +227,16 @@ the running program's folder), keeps everything and the report warns. A file tha
 exported game on Windows) is `EXPORT_FAILED` naming it. `export_report::steps` lists the steps that did work and
 `skippedSteps` the rest (code sweep F080 (e)), and step 6 points `scripting.assembly` at `managed/` once step 3
 published the game's assembly (F080 (d)).
+
+The game's UI (`docs/design/19_ui_system.md` 12.8, 18.5): step 2 always includes the registry `ui.registry` names
+(`cook_settings::alwaysInclude`, never a root, so a project with no startup scene still cooks every asset) and runs the
+font-use analysis as the cook's `extendRoots`. A label of a cooked UI document that names no font uses
+`ui.default_font`, so that family, the engine font included, is cooked for the default only when such a label exists
+(a label that names it cooks it as a dependency); with the key empty the export fails with `UI_NO_FONT`, naming each
+document and node and the fix, and writes no pack. A document whose last import failed is left out of the analysis:
+the cook fails it with its import error. A `ui.registry` or `ui.default_font` that names no asset fails step 2 naming
+the key. Step 6 writes `ui.default_font` only when the pack holds that family, since the game loads it from its pack at
+startup.
 
 Step 5 also ships the licence notices (06 D15, code sweep F200): `THIRD_PARTY_NOTICES.txt`
 (`export_pipeline::NOTICES_FILE_NAME`), which every build writes next to `conjure_runtime` with Conjure's own

@@ -173,6 +173,8 @@ namespace conjure::engine {
             renderer_subsystem *mRenderer = nullptr;        // the application's renderer subsystem, or nullptr
             assets::asset_subscription mSubscription = {};
             std::string mDefaultFontPath = {};              // the ui.default_font mFonts resolved
+            assets::asset_id mDefaultFontId = {};           // what it resolved to; null when empty or not known
+            assets::asset_handle mDefaultFontHold = {};     // that family, resident while the game's instances exist
             assets::asset_handle mRegistry = {};            // held while the game's instances exist
             std::vector<assets::asset_handle> mDocuments = {};
             math::rect mSurfaceRect = {};                   // the rectangle the GAME context lays out in this frame
@@ -204,10 +206,12 @@ namespace conjure::engine {
 
             /// <summary>
             /// Creates the GAME context's STARTUP instances from the registry named by 'settings' (19 17.3), routes
-            /// events to them and draws text that names no family with the settings' default font. Succeeds and
-            /// creates nothing without a registry or when they exist already. Fails with NOT_FOUND, the registry
-            /// load's error or INVALID_STATE for an asset that is not a UI registry, creating nothing; a document that
-            /// fails to load is logged and creates no instance. Main thread only.
+            /// events to them and draws text that names no family with the settings' default font, which is loaded
+            /// and held resident before the first instance exists (19 12.8); one that does not load is logged once
+            /// and that text draws the tofu family. Succeeds and creates nothing without a registry or when they
+            /// exist already. Fails with NOT_FOUND, the registry load's error or INVALID_STATE for an asset that is not
+            /// a UI registry, creating nothing; a document that fails to load is logged and creates no instance. Main
+            /// thread only.
             /// </summary>
             [[nodiscard]] core::result<void> start_game(const ui_project_settings &settings);
 
@@ -242,6 +246,7 @@ namespace conjure::engine {
         private:
             void install_router() noexcept;
             void use_default_font(const std::string &path);
+            void hold_default_font();
             void refresh_surface() noexcept;
             [[nodiscard]] platform::event to_surface_event(const platform::event &event) const noexcept;
             void handle_asset_event(const assets::asset_event &event);

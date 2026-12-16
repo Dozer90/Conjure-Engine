@@ -33,10 +33,10 @@ kind: header
 ### `cook_extend_roots` {#symbol-cook-extend-roots}
 
 ```cpp
-using cook_extend_roots = std::function<std::vector<asset_id>(std::span<const asset_id> closure)>;
+using cook_extend_roots = std::function<core::result<std::vector<asset_id>>(std::span<const asset_id> closure)>;
 ```
 
-Called with a stable closure (nothing left to import, in uuid order); returns more roots, or none. The cook adds the new ones and computes the closure again until the callback returns nothing new. Main thread.
+Called with a stable closure (nothing left to import, in uuid order); returns more roots, or none. The cook adds the new ones and computes the closure again until the callback returns nothing new. An error fails the cook with that error and writes nothing (an export refusing content it cannot ship). Main thread.
 
 <!-- doc-content:notes:start -->
 
