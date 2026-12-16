@@ -6,6 +6,7 @@
 #include "engine/frame_pacer.h"
 #include "engine/main_thread_queue.h"
 #include "engine/module_consumers/ecs_module_consumer.h"
+#include "engine/runtime_components.h"
 #include "engine/subsystems/assets_subsystem.h"
 #include "engine/subsystems/ecs_subsystem.h"
 #include "engine/subsystems/modules_subsystem.h"
@@ -35,6 +36,7 @@
 #include "conjure/engine/project.h"
 
 #include "conjure/core/assert.h"
+#include "conjure/core/dynamic_library.h"
 #include "conjure/core/jobs/main_thread.h"
 #include "conjure/core/log.h"
 #include "conjure/core/runtime_loading.h"
@@ -46,6 +48,7 @@
 #include "conjure/ecs/system_phase.h"
 #include "conjure/modules/module_manager.h"
 #include "conjure/modules/module_registry.h"
+#include "conjure/text/register.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,6 +108,77 @@ namespace {
         if (mGated) {
             core::runtime_loading::close_startup_window();
         }
+    }
+
+    // A runtime component loaded in the process, one per row of detail::RUNTIME_COMPONENT_TABLE. What it installs is
+    // process-wide (text::install_freetype_component replaces the one glyph rasteriser), so the first application
+    // that needs it loads it, the others hold it too, and the last to stop removes it and unloads the library: one
+    // application's shutdown never takes code another still runs. Main thread, as startup and shutdown are.
+    struct held_runtime_component {
+        core::dynamic_library library = {};
+        u32 holders = 0;
+    };
+    std::array<held_runtime_component, detail::RUNTIME_COMPONENT_TABLE.size()> sHeldComponents = {};
+
+    [[nodiscard]] usize runtime_component_row_of(core::runtime_component component) noexcept {
+        for (usize row = 0; row < detail::RUNTIME_COMPONENT_TABLE.size(); ++row) {
+            if (detail::RUNTIME_COMPONENT_TABLE[row].component == component) {
+                return row;
+            }
+        }
+        return detail::RUNTIME_COMPONENT_TABLE.size();
+    }
+
+    /// <summary>
+    /// The path with '/' separators as UTF-8, for the log and error messages.
+    /// </summary>
+    [[nodiscard]] std::string runtime_component_path_text(const std::filesystem::path &path) {
+        const std::u8string text = path.generic_u8string();
+        return std::string(text.begin(), text.end());
+    }
+
+    /// <summary>
+    /// Loads conjure_freetype from 'file' and installs it as the process's glyph rasteriser, which checks its
+    /// identity (FONT_RASTERISER_MISMATCH names both). The runtime-loading gate is asked first.
+    /// </summary>
+    [[nodiscard]] core::result<core::dynamic_library> load_freetype_component(const std::filesystem::path &file) {
+        CONJURE_TRY(core::runtime_loading::admit(core::runtime_component::FREETYPE, file));
+        CONJURE_TRY_ASSIGN(core::dynamic_library library, core::dynamic_library::load(file));
+        CONJURE_TRY(text::install_freetype_component(library));
+        return library;
+    }
+
+    [[nodiscard]] core::result<core::dynamic_library> load_runtime_component(
+      core::runtime_component component,
+      const std::filesystem::path &file
+    ) {
+        if (component == core::runtime_component::FREETYPE) {
+            return load_freetype_component(file);
+        }
+        return core::make_error(
+          core::error_code::INVALID_ARGUMENT,
+          std::format("the engine loads no runtime component '{}' itself", core::runtime_component_name(component))
+        );
+    }
+
+    /// <summary>
+    /// Lets go of one hold of 'component'; the last removes what load_runtime_component() installed, then unloads the
+    /// library.
+    /// </summary>
+    void release_runtime_component(core::runtime_component component) noexcept {
+        const usize row = runtime_component_row_of(component);
+        if (row == sHeldComponents.size() || sHeldComponents[row].holders == 0) {
+            return;
+        }
+        held_runtime_component &held = sHeldComponents[row];
+        --held.holders;
+        if (held.holders > 0) {
+            return;
+        }
+        if (component == core::runtime_component::FREETYPE) {
+            text::uninstall_glyph_rasteriser();
+        }
+        held.library = {};
     }
 
     /// <summary>
@@ -619,6 +693,68 @@ core::result<void> application::start_core() {
     }
     CONJURE_TRY(services.mounts.mount("engine", services.engineFileSystem));
 
+    // Runtime components (docs/design/19_ui_system.md 12.1.15), before step 8 registers any asset type: a cooked game
+    // loads exactly the ones its project.json lists, from the listed file below the exported folder (where the
+    // runtime-loading gate admits it, beside the runtime in a shipped game), and stops when one does not load. Any
+    // other run loads every row from the executable's directory; a missing or refused one is one ERROR, and work
+    // that needs it fails on its own.
+    for (usize index = 0; index < detail::RUNTIME_COMPONENT_TABLE.size(); ++index) {
+        const detail::runtime_component_row &row = detail::RUNTIME_COMPONENT_TABLE[index];
+        std::filesystem::path file = {};
+        if (services.cooked) {
+            const std::optional<std::vector<core::runtime_component_listing>> &listed =
+              loaded->description().runtimeComponents;
+            const auto listsRow = [&row](const core::runtime_component_listing &entry) {
+                return entry.component == row.component;
+            };
+            if (!listed.has_value()) {
+                continue;
+            }
+            const auto entry = std::find_if(listed->begin(), listed->end(), listsRow);
+            if (entry == listed->end()) {
+                continue;
+            }
+            file = loaded->root_directory() / entry->file;
+        } else {
+            file = services.engineDirectory / core::dynamic_library::decorate_name(row.library);
+        }
+        held_runtime_component &held = sHeldComponents[index];
+        if (held.holders > 0) {
+            ++held.holders;
+            mRuntimeComponents.push_back(row.component);
+            CONJURE_LOG_INFO(
+              LOG_ENGINE,
+              "runtime component '{}' is loaded already, from '{}'",
+              core::runtime_component_name(row.component),
+              runtime_component_path_text(held.library.path())
+            );
+            continue;
+        }
+        core::result<core::dynamic_library> library = load_runtime_component(row.component, file);
+        if (!library.has_value()) {
+            const std::string message = std::format(
+              "runtime component '{}' did not load from '{}': {}",
+              core::runtime_component_name(row.component),
+              runtime_component_path_text(file),
+              library.get_error().to_string()
+            );
+            if (services.cooked) {
+                return core::make_error(engine_error::RUNTIME_COMPONENT_FAILED, message);
+            }
+            CONJURE_LOG_ERROR(LOG_ENGINE, "{}; what needs it fails on its own", message);
+            continue;
+        }
+        CONJURE_LOG_INFO(
+          LOG_ENGINE,
+          "runtime component '{}' loaded from '{}'",
+          core::runtime_component_name(row.component),
+          runtime_component_path_text(file)
+        );
+        held.library = std::move(library).value();
+        held.holders = 1;
+        mRuntimeComponents.push_back(row.component);
+    }
+
     mContext.frameMemory = services.frameMemory.get();
     mContext.jobs = &services.jobs;
     mContext.filesystem = &services.mounts;
@@ -627,6 +763,12 @@ core::result<void> application::start_core() {
 }
 
 void application::stop_core() {
+    // The subsystems have stopped, so the UI's glyph pool, which keeps the rasteriser it picked up, is gone: the
+    // rasteriser goes next, then its library, last loaded first.
+    while (!mRuntimeComponents.empty()) {
+        release_runtime_component(mRuntimeComponents.back());
+        mRuntimeComponents.pop_back();
+    }
     mContext.checks = nullptr;
     mContext.filesystem = nullptr;
     mContext.jobs = nullptr;

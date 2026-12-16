@@ -32,6 +32,7 @@
 #include "conjure/ui/ui_runtime.h"
 #include "engine/executable_path.h"
 #include "engine/export_commands.h"
+#include "text/freetype/freetype_component.h"
 
 #include <algorithm>
 #include <array>
@@ -351,7 +352,7 @@ namespace {
     }
 
     // The stand-in files of a prebuilt SDK, as conjure_managed_sdk_export publishes them; their content is their name.
-    constexpr std::array<std::string_view, 8> PREBUILT_FILES = {
+    constexpr std::array<std::string_view, 9> PREBUILT_FILES = {
         "Conjure.Bootstrap.dll",
         "Conjure.Bootstrap.deps.json",
         "Conjure.Bootstrap.pdb",
@@ -360,6 +361,7 @@ namespace {
         "Conjure.Managed.deps.json",
         "Conjure.Managed.PDB",
         "Conjure.Managed.xml",
+        "Conjure.Ui.dll",
     };
 
     /// <summary>
@@ -2937,6 +2939,10 @@ TEST_SUITE("engine/export") {
             missingFile = "Conjure.Bootstrap.runtimeconfig.json";
             expected = "has no Conjure.Bootstrap.runtimeconfig.json";
         }
+        SUBCASE("no Conjure.Ui.dll") {
+            missingFile = "Conjure.Ui.dll";
+            expected = "has no Conjure.Ui.dll";
+        }
         SUBCASE("a self-contained export") {
             scripting.exportMode = script_export_mode::SELF_CONTAINED;
             expected = "cannot make a self-contained export";
@@ -3658,6 +3664,11 @@ TEST_SUITE("engine/export") {
 // The game's UI in an export (docs/design/19_ui_system.md 12.8, 18.5): a test-local project with one screen holding
 // one label, a registry that starts it and project.json's ui section. The registry is always cooked; the default
 // family only when a label with no font of its own uses it; a label with no font and no default refuses the export.
+// A DYNAMIC family needs the conjure_freetype runtime component (12.1.15): step 5 ships the build's own library from
+// a stand-in distribution folder with its notices, step 6 lists it, and the exported folder loads it at startup; the
+// cooked fonts' licences land in CONTENT_NOTICES.txt (12.1.10), and the report's notes say why each piece ships. A
+// listed component of another build stops the cooked game's start, and a later export that no longer needs the
+// component or the notices removes them from the folder.
 
 namespace {
 
@@ -3712,17 +3723,43 @@ namespace {
         return engine_test::write_project(directory.path() / "project", "ui_export", {}, settings);
     }
 
+    // The notices files of the stand-in distribution folder export_ui_distribution() writes.
+    constexpr std::string_view EXPORT_UI_BASE_NOTICES = "Engine notices\n";
+    constexpr std::string_view EXPORT_UI_FREETYPE_NOTICES = "FreeType notices\n";
+
     /// <summary>
-    /// Exports 'loaded' from an editor into 'outputDir' (no module, no managed code, no runtime copy); 'interId'
-    /// receives the engine font's uuid as the editor's database names it.
+    /// Writes the stand-in distribution folder "dist" of 'directory' (write_distribution) with the build's own
+    /// conjure_freetype library, THIRD_PARTY_NOTICES.txt and THIRD_PARTY_NOTICES.freetype.txt, and returns the folder.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path export_ui_distribution(const temp_directory &directory) {
+        write_distribution(directory);
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        std::error_code copyError = {};
+        std::filesystem::copy_file(executable_directory() / library, directory.path() / "dist" / library, copyError);
+        REQUIRE_FALSE(copyError);
+        CONJURE_REQUIRE_OK(
+          directory.write_text(std::format("dist/{}", export_pipeline::NOTICES_FILE_NAME), EXPORT_UI_BASE_NOTICES)
+        );
+        CONJURE_REQUIRE_OK(directory.write_text("dist/THIRD_PARTY_NOTICES.freetype.txt", EXPORT_UI_FREETYPE_NOTICES));
+        return directory.path() / "dist";
+    }
+
+    /// <summary>
+    /// Exports 'loaded' from an editor into 'outputDir' (no module, no managed code); 'interId' receives the engine
+    /// font's uuid as the editor's database names it. Step 5 copies from 'distribution' when it is not empty, and
+    /// copies no runtime otherwise; the editor logs at INFO then, so a case reads the report's notes in the log.
     /// </summary>
     [[nodiscard]] core::result<export_report> export_ui_run(
       const project &loaded,
       const std::filesystem::path &outputDir,
-      std::string &interId
+      std::string &interId,
+      const std::filesystem::path &distribution = {}
     ) {
         application_desc desc = project_desc(loaded, 0);
         desc.config.editor = true;
+        if (!distribution.empty()) {
+            desc.config.logLevel = core::log_level::INFO;
+        }
         application app(std::move(desc));
         CONJURE_REQUIRE_OK(app.initialise());
         assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(app.context().assetDatabase);
@@ -3734,10 +3771,29 @@ namespace {
         settings.outputDirectory = outputDir;
         settings.buildNativeModule = false;
         settings.publishManaged = false;
-        settings.copyRuntime = false;
+        settings.copyRuntime = !distribution.empty();
+        settings.distributionDirectory = distribution;
+        settings.copyShaders = false;
         core::result<export_report> ran = pipeline.run(settings);
         app.shutdown();
         return ran;
+    }
+
+    /// <summary>
+    /// The freetype entry of the exported project.json's runtime_components, or none.
+    /// </summary>
+    [[nodiscard]] std::optional<core::runtime_component_listing> export_ui_freetype_listing(const project &exported) {
+        const std::optional<std::vector<core::runtime_component_listing>> &listed =
+          exported.description().runtimeComponents;
+        if (!listed.has_value()) {
+            return std::nullopt;
+        }
+        for (const core::runtime_component_listing &entry : *listed) {
+            if (entry.component == core::runtime_component::FREETYPE) {
+                return entry;
+            }
+        }
+        return std::nullopt;
     }
 
     [[nodiscard]] std::string export_ui_manifest(const std::filesystem::path &outputDir) {
@@ -3756,6 +3812,19 @@ namespace {
         CONJURE_REQUIRE_OK(runtime.show_screen(hud));
         CONJURE_REQUIRE_OK(cooked.step_frame());
     }
+
+    /// <summary>
+    /// The interface hash of the conjure_freetype library at 'file', as the engine's refusal writes it ("hash
+    /// 0123456789abcdef"). The library is unloaded again before this returns.
+    /// </summary>
+    [[nodiscard]] std::string export_ui_component_hash(const std::filesystem::path &file) {
+        core::result<core::dynamic_library> loaded = core::dynamic_library::load(file);
+        CONJURE_REQUIRE_OK(loaded);
+        const conjure_freetype_identity_function identity =
+          loaded.value().symbol_as<conjure_freetype_identity_function>(CONJURE_FREETYPE_IDENTITY_SYMBOL);
+        REQUIRE(identity != nullptr);
+        return std::format("hash {:016x}", identity().interface_hash);
+    }
 }
 
 TEST_SUITE("engine/export") {
@@ -3766,7 +3835,12 @@ TEST_SUITE("engine/export") {
         const std::filesystem::path outputDir = directory.path() / "out";
         const project loaded = export_ui_project(directory, "", EXPORT_UI_INTER);
         std::string interId = {};
-        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId));
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
+        CONJURE_REQUIRE_OK(ran);
+        const std::vector<std::string> &warnings = ran.value().warnings;
+        CHECK(std::ranges::any_of(warnings, [](const std::string &warning) {
+            return warning.find("runtime component 'freetype', which step 5 did not copy") != std::string::npos;
+        }));
 
         const std::string manifest = export_ui_manifest(outputDir);
         CHECK(manifest.find(interId) != std::string::npos);
@@ -3775,6 +3849,10 @@ TEST_SUITE("engine/export") {
         core::result<project> exported = project::load(outputDir);
         CONJURE_REQUIRE_OK(exported);
         CHECK(exported.value().description().ui.defaultFont == EXPORT_UI_INTER);
+        // No runtime was copied, so the DYNAMIC family's component is neither shipped nor listed, and the report says
+        // the game lacks it.
+        CHECK_FALSE(export_ui_freetype_listing(exported.value()).has_value());
+        CHECK_FALSE(std::filesystem::exists(outputDir / core::dynamic_library::decorate_name("conjure_freetype")));
 
         // The family is resident once the game has started, before its first frame, and stays so.
         application cooked(project_desc(std::move(exported).value(), 0));
@@ -3825,6 +3903,20 @@ TEST_SUITE("engine/export") {
         temp_directory directory("engine_export_ui_no_font");
         const std::filesystem::path outputDir = directory.path() / "out";
         const project loaded = export_ui_project(directory, "", "", "assets://ui/game.uiregistry.json", true);
+        std::string nodes = {};
+        SUBCASE("nodes are named by their names") {
+            nodes = std::format("node 'Score' of '{}', node 'Lives' of '{}'", EXPORT_UI_DOCUMENT, EXPORT_UI_DOCUMENT);
+        }
+        SUBCASE("a node with no name is named by its id") {
+            const std::filesystem::path documentFile = directory.path() / "project" / "assets" / "ui" / "hud.ui.json";
+            std::string document = file_text(documentFile);
+            constexpr std::string_view LIVES_NAME = R"("name": "Lives", )";
+            const usize at = document.find(LIVES_NAME);
+            REQUIRE(at != std::string::npos);
+            document.erase(at, LIVES_NAME.size());
+            CONJURE_REQUIRE_OK(directory.write_text("project/assets/ui/hud.ui.json", document));
+            nodes = std::format("node 'Score' of '{}', node 3 of '{}'", EXPORT_UI_DOCUMENT, EXPORT_UI_DOCUMENT);
+        }
         std::string interId = {};
         const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId);
 
@@ -3834,10 +3926,7 @@ TEST_SUITE("engine/export") {
         CAPTURE(message);
         CHECK(message.find("cook_assets") != std::string::npos);
         CHECK(message.find("UI_NO_FONT") != std::string::npos);
-        CHECK(
-          message.find(std::format("node 2 of '{}', node 3 of '{}'", EXPORT_UI_DOCUMENT, EXPORT_UI_DOCUMENT))
-          != std::string::npos
-        );
+        CHECK(message.find(nodes) != std::string::npos);
         CHECK(message.find("project.json ui.default_font") != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "content.cpak"));
         CHECK_FALSE(std::filesystem::exists(outputDir / "cooked" / "manifest.json"));
@@ -3923,5 +4012,179 @@ TEST_SUITE("engine/export") {
         CHECK(manifest.find("assets://data/notes.bytes") != std::string::npos);
         CHECK(manifest.find("engine://") == std::string::npos);
         CHECK(manifest.find(interId) == std::string::npos);
+        // Nothing optional ships, so the report notes nothing and no content notices are written.
+        CHECK(ran.value().notes.empty());
+        CHECK_FALSE(std::filesystem::exists(outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME));
+    }
+
+    TEST_CASE("export_pipeline - a DYNAMIC default family ships conjure_freetype with its notices, lists it and boots "
+              "with it") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_freetype");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, "", EXPORT_UI_INTER);
+        const std::filesystem::path distribution = export_ui_distribution(directory);
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId, distribution);
+        CONJURE_REQUIRE_OK(ran);
+        const export_report &report = ran.value();
+
+        // Step 5 copies the component's library and appends its notices to the engine's after a blank line.
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        CHECK(std::ranges::find(report.copiedFiles, library) != report.copiedFiles.end());
+        REQUIRE(std::filesystem::is_regular_file(outputDir / library));
+        CHECK(
+          file_text(outputDir / export_pipeline::NOTICES_FILE_NAME)
+          == std::format("{}\n{}", EXPORT_UI_BASE_NOTICES, EXPORT_UI_FREETYPE_NOTICES)
+        );
+
+        // Step 6 lists it with the identity of the copied file.
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        const std::optional<core::runtime_component_listing> listing = export_ui_freetype_listing(exported.value());
+        REQUIRE(listing.has_value());
+        CHECK(listing->file == std::filesystem::path(library));
+        const core::result<std::string> identity = core::runtime_loading::file_identity(outputDir / library);
+        CONJURE_REQUIRE_OK(identity);
+        CHECK(listing->identity == identity.value());
+
+        // The cooked family's licence travels in CONTENT_NOTICES.txt.
+        const std::filesystem::path contentNotices = outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME;
+        REQUIRE(std::filesystem::is_regular_file(contentNotices));
+        const std::string_view contentName = export_pipeline::CONTENT_NOTICES_FILE_NAME;
+        CHECK(std::ranges::find(report.copiedFiles, contentName) != report.copiedFiles.end());
+        const std::string contentText = file_text(contentNotices);
+        CAPTURE(contentText);
+        CHECK(contentText.find("Inter") != std::string::npos);
+        CHECK(contentText.find("Copyright (c) 2016 The Inter Project Authors") != std::string::npos);
+        CHECK(contentText.find("SIL OPEN FONT LICENSE") != std::string::npos);
+
+        // Two notes, each logged once: why the default family is in the pack and why FreeType ships, both naming the
+        // node by its name.
+        REQUIRE(report.notes.size() == 2);
+        const std::string node = std::format("node 'Score' of '{}'", EXPORT_UI_DOCUMENT);
+        CHECK(report.notes[0].find(EXPORT_UI_INTER) != std::string::npos);
+        CHECK(report.notes[0].find(node) != std::string::npos);
+        CHECK(report.notes[0].find("project.json ui.default_font") != std::string::npos);
+        CHECK(report.notes[1].find(library) != std::string::npos);
+        CHECK(report.notes[1].find("'freetype'") != std::string::npos);
+        CHECK(report.notes[1].find(std::format("default font of {}", node)) != std::string::npos);
+        for (const std::string &note : report.notes) {
+            CAPTURE(note);
+            CHECK(logs.contains(core::log_level::INFO, std::format("export: {}", note)));
+        }
+
+        // The exported folder loads the listed file at startup and draws its DYNAMIC text with it.
+        application_desc cookedDesc = project_desc(std::move(exported).value(), 0);
+        cookedDesc.config.logLevel = core::log_level::INFO;
+        application cooked(std::move(cookedDesc));
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        const std::string loadedLine =
+          std::format("runtime component 'freetype' loaded from '{}'", (outputDir / library).generic_string());
+        CHECK(logs.contains(core::log_level::INFO, loadedLine));
+        export_ui_draw(cooked);
+        cooked.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("export_pipeline - a cooked game whose listed conjure_freetype is of another build does not start, "
+              "naming the file and both identities") {
+        log_capture logs = {};
+        // The refused start is logged.
+        logs.allow_errors();
+        temp_directory directory("engine_export_ui_freetype_altered");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, "", EXPORT_UI_INTER);
+        const std::filesystem::path distribution = export_ui_distribution(directory);
+        std::string interId = {};
+        CONJURE_REQUIRE_OK(export_ui_run(loaded, outputDir, interId, distribution));
+
+        // The listed file becomes a build of the component with another interface hash. The listing keeps the
+        // exported identity: this build does not enforce runtime loading, so the engine's identity check refuses it.
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          CONJURE_TEST_FREETYPE_ALTERED_COMPONENT,
+          outputDir / library,
+          std::filesystem::copy_options::overwrite_existing,
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+        const std::string expected = export_ui_component_hash(executable_directory() / library);
+        const std::string found = export_ui_component_hash(outputDir / library);
+        REQUIRE(expected != found);
+
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        REQUIRE(export_ui_freetype_listing(exported.value()).has_value());
+        application cooked(project_desc(std::move(exported).value(), 0));
+        const core::result<void> started = cooked.initialise();
+        CONJURE_CHECK_ERROR(started, engine_error::RUNTIME_COMPONENT_FAILED);
+        REQUIRE_FALSE(started.has_value());
+        const std::string &message = started.get_error().message();
+        CAPTURE(message);
+        const std::string fileLine =
+          std::format("runtime component 'freetype' did not load from '{}'", (outputDir / library).generic_string());
+        CHECK(message.find(fileLine) != std::string::npos);
+        CHECK(message.find("FONT_RASTERISER_MISMATCH") != std::string::npos);
+        CHECK(message.find(found) != std::string::npos);
+        CHECK(message.find(expected) != std::string::npos);
+    }
+
+    TEST_CASE("export_pipeline - a later export into the folder removes the component and the content notices it no "
+              "longer ships") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_freetype_stale");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const std::filesystem::path distribution = export_ui_distribution(directory);
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        const std::filesystem::path contentNotices = outputDir / export_pipeline::CONTENT_NOTICES_FILE_NAME;
+        std::string interId = {};
+        const project dynamic = export_ui_project(directory, "", EXPORT_UI_INTER);
+        CONJURE_REQUIRE_OK(export_ui_run(dynamic, outputDir, interId, distribution));
+        REQUIRE(std::filesystem::is_regular_file(outputDir / library));
+        REQUIRE(std::filesystem::is_regular_file(contentNotices));
+
+        // The same folder now receives a game with no UI: nothing optional ships, and step 2 cleared what the first
+        // export left.
+        const project plain = engine_test::write_project(directory.path() / "plain", "no_ui");
+        CONJURE_REQUIRE_OK(directory.write_text("plain/assets/data/notes.bytes", "gold:10"));
+        const core::result<export_report> ran = export_ui_run(plain, outputDir, interId, distribution);
+        CONJURE_REQUIRE_OK(ran);
+        CHECK(ran.value().notes.empty());
+        CHECK_FALSE(std::filesystem::exists(outputDir / library));
+        CHECK_FALSE(std::filesystem::exists(contentNotices));
+        CHECK(file_text(outputDir / export_pipeline::NOTICES_FILE_NAME) == EXPORT_UI_BASE_NOTICES);
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        CHECK_FALSE(export_ui_freetype_listing(exported.value()).has_value());
+    }
+
+    TEST_CASE("export_pipeline - a runtime component whose library or notices the distribution lacks fails step 5") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_ui_freetype_missing");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const project loaded = export_ui_project(directory, "", EXPORT_UI_INTER);
+        const std::filesystem::path distribution = export_ui_distribution(directory);
+        std::string missing = {};
+        SUBCASE("the library") {
+            missing = core::dynamic_library::decorate_name("conjure_freetype");
+        }
+        SUBCASE("the notices") {
+            missing = "THIRD_PARTY_NOTICES.freetype.txt";
+        }
+        std::error_code error = {};
+        REQUIRE(std::filesystem::remove(distribution / missing, error));
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded, outputDir, interId, distribution);
+
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        const std::string &message = ran.get_error().message();
+        CAPTURE(message);
+        CHECK(message.find("copy_runtime") != std::string::npos);
+        CHECK(message.find("'freetype'") != std::string::npos);
+        CHECK(message.find(std::format("'{}'", missing)) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
     }
 }

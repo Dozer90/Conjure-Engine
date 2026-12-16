@@ -33,6 +33,18 @@ reusable (state `CREATED`). `shutdown()` is idempotent and follows 06 3.5: `jobs
 `device.wait_idle()`, `scene_manager::unload_all()`, `asset_manager::collect()`, layers, adapters in reverse,
 core.
 
+Runtime components (`docs/design/19_ui_system.md` 12.1.15) load at the end of `start_core()`, after the mounts and
+before step 8 registers any asset type. `runtime_components.h` holds the table the engine loads itself (one row:
+`freetype`, library `conjure_freetype`), which export step 5 reads too. A cooked game loads exactly the rows its
+`project.json` lists, from the listed file below the exported folder, after `core::runtime_loading::admit`; one that
+does not load stops startup naming the component and the file. Any other run loads every row from the executable's
+directory and logs one ERROR for a missing or refused one, then goes on. FreeType installs through
+`text::install_freetype_component`, which checks the library's identity. The rasteriser is process-wide, so the
+component is held per process: the first application that needs it loads it, later ones count themselves in, and
+the last to stop calls `text::uninstall_glyph_rasteriser()` and then unloads the library. That runs in `stop_core()`,
+after the subsystems (and with them the UI's glyph pool) have stopped. A cooked application started while another
+holds the component uses that one and does not load its own listed file.
+
 The asset database is built over the project file system with the `assets_root` directory as its `assets`
 mount when that root lies inside the project; an absolute or parent-relative root is built over the dedicated
 native file system `start_core()` mounts as `assets://` (so the vfs and the database agree), and the import
@@ -236,7 +248,19 @@ font-use analysis as the cook's `extendRoots`. A label of a cooked UI document t
 document and node and the fix, and writes no pack. A document whose last import failed is left out of the analysis:
 the cook fails it with its import error. A `ui.registry` or `ui.default_font` that names no asset fails step 2 naming
 the key. Step 6 writes `ui.default_font` only when the pack holds that family, since the game loads it from its pack at
-startup.
+startup. `UI_NO_FONT` and the report's notes name a node by its name (`ui::text_node::name`), or by its id when it has
+none.
+
+Step 2 writes `CONTENT_NOTICES.txt` (`export_pipeline::CONTENT_NOTICES_FILE_NAME`, 19 12.1.10) when the cook's export
+inspectors gave notices (`cook_report::notices`: a cooked font's family, licence, copyright and licence text). It holds
+a numbered list of the headings, then each notice in full. Step 5 copies the library of each runtime component the
+cook needs (`cook_report::runtimeComponents`, e.g. `freetype` for a DYNAMIC family) and appends that component's
+`THIRD_PARTY_NOTICES.<id>.txt` to the game's `THIRD_PARTY_NOTICES.txt` after a blank line. A missing library or
+fragment fails the export as `EXPORT_FAILED`, naming `copy_runtime`, the component and the file. Step 6 lists each
+copied component in `runtime_components` with its file identity. An export that copies no runtime ships and lists no
+component, and warns that the game lacks it. `export_report::notes` say why an optional piece ships: the default family
+and the first node that uses it, and each component and the asset that needs it. Each note is logged once at INFO with
+the `export: ` prefix.
 
 Step 5 also ships the licence notices (06 D15, code sweep F200): `THIRD_PARTY_NOTICES.txt`
 (`export_pipeline::NOTICES_FILE_NAME`), which every build writes next to `conjure_runtime` with Conjure's own

@@ -17,6 +17,7 @@
 #include "conjure/core/error.h"
 #include "conjure/core/image.h"
 #include "conjure/core/result.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
 #include "conjure/modules/module_service.h"
 
@@ -98,6 +99,9 @@ namespace conjure::engine {
             std::vector<std::unique_ptr<engine_subsystem>> mSubsystems = {};       // startup order
             std::vector<std::unique_ptr<engine_subsystem>> mUserSubsystems = {};   // added before initialise()
             std::unique_ptr<engine_services> mServices{};                           // owns every module object
+            // The runtime components startup step 5 holds for this application, in table order; it lets them go
+            // after the subsystems stop.
+            std::vector<core::runtime_component> mRuntimeComponents = {};
             std::unique_ptr<frame_loop> mFrameLoop{};
             std::unique_ptr<frame_pacer> mPacer{};
             std::unique_ptr<core::clock> mOwnedClock = nullptr;

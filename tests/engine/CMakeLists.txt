@@ -141,6 +141,14 @@ target_compile_definitions(conjure_engine_tests PRIVATE
     CONJURE_EXPORT_TOOL_STUB_PATH="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_export_tool_stub>>"
 )
 
+# The case of a cooked game whose listed conjure_freetype is of another build replaces the exported library with the
+# copy of the component that tests/text builds with another interface hash (conjure_freetype_altered, which exists
+# wherever the engine does: the engine links conjure_text).
+add_dependencies(conjure_engine_tests conjure_freetype_altered)
+target_compile_definitions(conjure_engine_tests PRIVATE
+    CONJURE_TEST_FREETYPE_ALTERED_COMPONENT="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_freetype_altered>>"
+)
+
 # The [dotnet][slow] export cases of test_export.cpp run export step 3 with the real dotnet over copies of the engine's
 # managed projects. The first (follow-up FU-PDB) exports the game template and checks the managed assemblies with
 # tools/check_distribution_paths.py, outside git and, with git, in a repository with a commit and a GitHub remote,

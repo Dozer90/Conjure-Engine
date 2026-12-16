@@ -2,6 +2,7 @@
 
 #include "engine/executable_path.h"
 #include "engine/export_commands.h"
+#include "engine/runtime_components.h"
 
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_error.h"
@@ -82,11 +83,13 @@ namespace {
     constexpr i64 MANAGED_SDK_MANIFEST_SCHEMA = 1;
     constexpr std::string_view MANAGED_SDK_KIND = "conjure_managed_sdk_export";
     constexpr std::string_view MANAGED_SDK_HOST_MODE = "framework_dependent";
-    // What the .NET host needs in a managed directory (the anchors of scripting::validate_managed_directory).
-    constexpr std::array<std::string_view, 3> MANAGED_SDK_FILES = {
+    // What the .NET host needs in a managed directory (the anchors of scripting::validate_managed_directory), and
+    // Conjure.Ui.dll, which Conjure.Managed references.
+    constexpr std::array<std::string_view, 4> MANAGED_SDK_FILES = {
         "Conjure.Bootstrap.dll",
         "Conjure.Bootstrap.runtimeconfig.json",
         "Conjure.Managed.dll",
+        "Conjure.Ui.dll",
     };
     constexpr std::string_view DEBUG_SYMBOLS_EXTENSION = ".pdb";
     // How long step 3 waits for `dotnet --version` (find_dotnet_sdk) at most; a smaller process timeout wins.
@@ -438,12 +441,13 @@ namespace {
 
     /// <summary>
     /// What an export writes directly in 'output' and step 2 removes there, in the folder's listing order (code
-    /// sweep F461): the folders EXPORT_OWNED_FOLDERS and the files step 5 copies (the runtime executable, the shared
-    /// library, nethost.dll, the licence notices and the redistributable Visual C++ runtime DLLs). project.json is not
-    /// listed: it marks the folder as an earlier export until step 6 replaces it, so that an export that stops after
-    /// step 2 still leaves a folder the next one clears. A name of the list that is of the other kind (a file named
-    /// cooked, a folder named after the runtime) is not the export's and is left out, and so is everything else. A
-    /// folder that cannot be listed is EXPORT_FAILED naming step 2; one that does not exist owns nothing.
+    /// sweep F461): the folders EXPORT_OWNED_FOLDERS, the content notices and the files step 5 copies (the runtime
+    /// executable, the shared library, nethost.dll, the licence notices, the redistributable Visual C++ runtime DLLs
+    /// and the runtime components' libraries). project.json is not listed: it marks the folder as an earlier export
+    /// until step 6 replaces it, so that an export that stops after step 2 still leaves a folder the next one clears.
+    /// A name of the list that is of the other kind (a file named cooked, a folder named after the runtime) is not
+    /// the export's and is left out, and so is everything else. A folder that cannot be listed is EXPORT_FAILED
+    /// naming step 2; one that does not exist owns nothing.
     /// </summary>
     [[nodiscard]] core::result<std::vector<std::filesystem::path>> export_owned_entries(
       const std::filesystem::path &output
@@ -461,12 +465,16 @@ namespace {
             );
         }
         // Names compare as the file system spells them (path::operator==, no conversion of the native characters).
-        const std::array<std::filesystem::path, 4> ownedFiles = {
+        std::vector<std::filesystem::path> ownedFiles = {
             std::filesystem::path(export_pipeline::runtime_executable_name()),
             std::filesystem::path(core::dynamic_library::decorate_name("conjure_shared")),
             std::filesystem::path(NETHOST_FILE_NAME),
             std::filesystem::path(export_pipeline::NOTICES_FILE_NAME),
+            std::filesystem::path(export_pipeline::CONTENT_NOTICES_FILE_NAME),
         };
+        for (const detail::runtime_component_row &row : detail::RUNTIME_COMPONENT_TABLE) {
+            ownedFiles.emplace_back(core::dynamic_library::decorate_name(row.library));
+        }
         const auto ownedFile = [&ownedFiles](const std::filesystem::path &name) {
             return std::find(ownedFiles.begin(), ownedFiles.end(), name) != ownedFiles.end()
               || msvc_library_kind_of(name) == msvc_library_kind::REDISTRIBUTABLE;
@@ -888,12 +896,14 @@ namespace {
     /// relative to 'output') with its file_identity(); the C# runtime when step 3 published managed code, as the
     /// hostfxr of a self-contained layout in managed/ with its identity or else as the installed runtime ("system");
     /// the system's Vulkan loader when the project renders with the AUTO or VULKAN backend; the window-system
-    /// libraries; and the audio backends when the project plays audio. A binary whose identity cannot be read is
-    /// EXPORT_FAILED naming step 6.
+    /// libraries; and the audio backends when the project plays audio. Each engine component step 5 copied
+    /// ('shippedComponents', files relative to 'output') is listed with its file_identity() too. A binary whose
+    /// identity cannot be read is EXPORT_FAILED naming step 6.
     /// </summary>
     [[nodiscard]] core::result<std::vector<core::runtime_component_listing>> exported_runtime_components(
       const std::filesystem::path &output,
       const std::vector<std::filesystem::path> &moduleBinaries,
+      std::span<const core::runtime_component_listing> shippedComponents,
       bool managedPublished,
       const project_description &description
     ) {
@@ -905,6 +915,13 @@ namespace {
                 return export_error(export_pipeline::STEP_NAMES[5], identity.get_error());
             }
             listed.push_back({core::runtime_component::GAME_MODULE, binary, identity.value()});
+        }
+        for (const core::runtime_component_listing &shipped : shippedComponents) {
+            const core::result<std::string> identity = core::runtime_loading::file_identity(output / shipped.file);
+            if (!identity.has_value()) {
+                return export_error(export_pipeline::STEP_NAMES[5], identity.get_error());
+            }
+            listed.push_back({shipped.component, shipped.file, identity.value()});
         }
         if (managedPublished) {
             const std::filesystem::path hostfxr =
@@ -1075,6 +1092,170 @@ namespace {
     }
 
     /// <summary>
+    /// Adds 'note' to the report and logs it once at INFO, so the editor's Console and a headless log show it.
+    /// </summary>
+    void export_note(export_report &report, std::string note) {
+        CONJURE_LOG_INFO(LOG_ENGINE, "export: {}", note);
+        report.notes.push_back(std::move(note));
+    }
+
+    /// <summary>
+    /// The text of export_pipeline::CONTENT_NOTICES_FILE_NAME for the cook's notices (assets::cook_report::notices:
+    /// a heading line, then the notice's text), numbered in the cook's order: a list of the headings, then each
+    /// notice under its heading framed by rules, as THIRD_PARTY_NOTICES.txt lays out its entries.
+    /// </summary>
+    [[nodiscard]] std::string content_notices_text(std::span<const std::string> notices) {
+        constexpr std::string_view RULE =
+          "================================================================================";
+        std::string text = "Content notices\n"
+                           "===============\n"
+                           "\n"
+                           "The cooked content of this game (cooked/content.cpak) holds the assets listed below.\n"
+                           "Their licences ask that these notices travel with every copy of the game; the export\n"
+                           "wrote them from the licences the assets declare.\n"
+                           "\n";
+        const auto headingOf = [](std::string_view notice) {
+            return notice.substr(0, notice.find('\n'));
+        };
+        for (usize index = 0; index < notices.size(); ++index) {
+            text += std::format("{:>4}. {}\n", index + 1, headingOf(notices[index]));
+        }
+        for (usize index = 0; index < notices.size(); ++index) {
+            const std::string_view notice = notices[index];
+            text += std::format("\n{}\n{}. {}\n{}\n", RULE, index + 1, headingOf(notice), RULE);
+            const usize body = notice.find('\n');
+            if (body != std::string_view::npos) {
+                text += notice.substr(body + 1);
+                text += '\n';
+            }
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// Appends a runtime component's notices to the game's THIRD_PARTY_NOTICES.txt text: a blank line, in the line
+    /// end 'notices' already uses ("\r\n" or "\n"), then 'fragment' byte for byte; an empty 'notices' (a
+    /// distribution directory without the base file) takes the fragment alone.
+    /// </summary>
+    void append_notices_fragment(std::string &notices, std::string_view fragment) {
+        if (!notices.empty()) {
+            const std::string_view lineEnd = notices.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+            if (notices.back() != '\n') {
+                notices += lineEnd;
+            }
+            notices += lineEnd;
+        }
+        notices += fragment;
+    }
+
+    /// <summary>
+    /// The contents of 'name' in 'directory' as text, byte for byte.
+    /// </summary>
+    [[nodiscard]] core::result<std::string> read_distribution_file(
+      const std::filesystem::path &directory,
+      std::string_view name
+    ) {
+        core::vfs::native_file_system files(directory, true);
+        CONJURE_TRY_ASSIGN(const std::vector<std::byte> bytes, files.read_file(name));
+        std::string text(bytes.size(), '\0');
+        std::transform(bytes.begin(), bytes.end(), text.begin(), [](std::byte value) {
+            return static_cast<char>(value);
+        });
+        return text;
+    }
+
+    /// <summary>
+    /// Step 5's runtime components (docs/design/19_ui_system.md 12.1.15): copies from 'source' into 'output' the
+    /// library of each component the cook needs ('needed', in id order) and appends its THIRD_PARTY_NOTICES.<id>.txt to
+    /// 'notices' (append_notices_fragment). Returns the copied libraries as listings whose file is relative to
+    /// 'output' (step 6 reads their identity), and adds a note per component naming the first cooked asset that needs
+    /// it, and the text node it is the default font of when 'defaultUser' says so. A component the engine does not
+    /// load, or whose library or notices file 'source' lacks, is EXPORT_FAILED naming copy_runtime, the component and
+    /// the file; the files copied before it stay.
+    /// </summary>
+    [[nodiscard]] core::result<std::vector<core::runtime_component_listing>> copy_runtime_components(
+      const std::filesystem::path &source,
+      const std::filesystem::path &output,
+      std::span<const assets::cook_runtime_component> needed,
+      std::string_view defaultFont,
+      std::string_view defaultUser,
+      std::string &notices,
+      export_report &report
+    ) {
+        const std::string_view step = export_pipeline::STEP_NAMES[4];
+        std::vector<core::runtime_component_listing> shipped = {};
+        for (const assets::cook_runtime_component &component : needed) {
+            const auto named = [&component](const detail::runtime_component_row &row) {
+                return core::runtime_component_name(row.component) == component.component;
+            };
+            const auto row =
+              std::find_if(detail::RUNTIME_COMPONENT_TABLE.begin(), detail::RUNTIME_COMPONENT_TABLE.end(), named);
+            if (row == detail::RUNTIME_COMPONENT_TABLE.end()) {
+                return export_error(
+                  step,
+                  std::format(
+                    "'{}' needs the runtime component '{}', which this engine does not ship",
+                    component.assetPath,
+                    component.component
+                  )
+                );
+            }
+            const std::string library = core::dynamic_library::decorate_name(row->library);
+            const std::string fragment =
+              std::format("THIRD_PARTY_NOTICES.{}.txt", core::runtime_component_name(row->component));
+            std::error_code probe = {};
+            for (const std::string &file : {library, fragment}) {
+                if (!std::filesystem::is_regular_file(source / file, probe)) {
+                    return export_error(
+                      step,
+                      std::format(
+                        "the runtime component '{}' needs '{}' from the distribution directory '{}', which does not "
+                        "hold it; '{}' needs the component, and the game ships it only with its library and its "
+                        "licence notices",
+                        component.component,
+                        file,
+                        display_utf8(source),
+                        component.assetPath
+                      )
+                    );
+                }
+            }
+            const core::result<std::string> fragmentText = read_distribution_file(source, fragment);
+            if (!fragmentText.has_value()) {
+                return export_error(step, fragmentText.get_error());
+            }
+            CONJURE_TRY(copy_into(step, source / library, output / library, report.copiedFiles, output));
+            append_notices_fragment(notices, fragmentText.value());
+            shipped.push_back({row->component, std::filesystem::path(library), {}});
+
+            const u64 bytes = std::filesystem::file_size(output / library, probe);
+            std::string note = std::format(
+              "{} ({} bytes) ships because '{}' needs the runtime component '{}'",
+              library,
+              probe ? u64{0} : bytes,
+              component.assetPath,
+              component.component
+            );
+            if (!defaultUser.empty() && component.assetPath == defaultFont) {
+                note += std::format(": it is the default font of {} (project.json ui.default_font)", defaultUser);
+            }
+            export_note(report, std::move(note));
+        }
+        return shipped;
+    }
+
+    /// <summary>
+    /// What a text node is called in an export's messages: "node 'Score' of 'assets://ui/hud.ui.json'", or its id
+    /// when it has no name.
+    /// </summary>
+    [[nodiscard]] std::string export_node_text(const ui::text_node &node, std::string_view documentPath) {
+        if (node.name.empty()) {
+            return std::format("node {} of '{}'", node.nodeId, documentPath);
+        }
+        return std::format("node '{}' of '{}'", node.name, documentPath);
+    }
+
+    /// <summary>
     /// The font-use analysis of step 2 (docs/design/19_ui_system.md 12.8), run as the cook's extendRoots over each
     /// stable closure. A text node of a cooked UI document that names no family uses project.json ui.default_font,
     /// so that family joins the cook only when such a node exists; with no default, such a node refuses the export
@@ -1087,6 +1268,7 @@ namespace {
             const assets::asset_cache *mCache = nullptr;
             assets::asset_id mDefaultFont = {};             // null when ui.default_font is empty
             std::optional<core::error> mRefusal = {};       // what failed the cook, as the export reports it
+            std::string mDefaultUser = {};                  // the last closure's first node using the default
             bool mDefaultCooked = false;                    // the last (final) closure holds the default family
 
         public:
@@ -1104,7 +1286,7 @@ namespace {
               std::span<const assets::asset_id> closure
             ) {
                 constexpr assets::asset_type_id DOCUMENT_TYPE = assets::make_asset_type_id(ui::UI_DOCUMENT_TYPE_NAME);
-                bool usesDefault = false;
+                std::string firstUser = {};
                 std::string noFont = {};
                 for (const assets::asset_id &id : closure) {
                     const std::optional<assets::asset_record> record = mDatabase->find(id);
@@ -1133,10 +1315,12 @@ namespace {
                             continue;
                         }
                         if (!mDefaultFont.is_null()) {
-                            usesDefault = true;
+                            if (firstUser.empty()) {
+                                firstUser = export_node_text(node, path);
+                            }
                             continue;
                         }
-                        noFont += std::format("{}node {} of '{}'", noFont.empty() ? "" : ", ", node.nodeId, path);
+                        noFont += std::format("{}{}", noFont.empty() ? "" : ", ", export_node_text(node, path));
                     }
                 }
                 if (!noFont.empty()) {
@@ -1148,7 +1332,8 @@ namespace {
                 }
                 mDefaultCooked =
                   !mDefaultFont.is_null() && std::binary_search(closure.begin(), closure.end(), mDefaultFont);
-                if (usesDefault) {
+                mDefaultUser = firstUser;
+                if (!firstUser.empty()) {
                     return std::vector<assets::asset_id>{mDefaultFont};
                 }
                 return std::vector<assets::asset_id>{};
@@ -1166,6 +1351,14 @@ namespace {
             /// </summary>
             [[nodiscard]] bool default_cooked() const noexcept {
                 return mDefaultCooked;
+            }
+
+            /// <summary>
+            /// The first text node, in uuid order of its document, that uses the default family ("node 'Score' of
+            /// 'assets://ui/hud.ui.json'"); empty when none does.
+            /// </summary>
+            [[nodiscard]] const std::string &default_user() const noexcept {
+                return mDefaultUser;
             }
 
         private:
@@ -1346,8 +1539,11 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         finish(0, report.nativeModuleBuilt);
     }
 
-    // Step 2 sets it; step 6 names the default family only when the pack holds it (19 12.8).
+    // Step 2 sets them: step 5 ships the runtime components the cook needs, and step 6 names the default family
+    // only when the pack holds it (19 12.8).
     bool defaultFontCooked = false;
+    std::string defaultFontUser = {};
+    std::vector<assets::cook_runtime_component> neededComponents = {};
 
     // 2. Cook, into an output cleared of what an earlier export left there (code sweep F461), unless the export reads
     // from a folder in it: an export into the distribution directory or the editor's own folder keeps their runtime.
@@ -1448,6 +1644,35 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
             report.warnings.push_back(warning);
         }
         report.copiedFiles.push_back(std::string(COOKED_DIRECTORY) + "/content.cpak");
+        neededComponents = cooked.value().runtimeComponents;
+        if (defaultFontCooked && !fontUse.default_user().empty()) {
+            defaultFontUser = fontUse.default_user();
+            const core::result<assets::cooked_blob_header> family = database.cache()->read_header(defaultFont);
+            export_note(
+              report,
+              std::format(
+                "'{}' ({} bytes cooked) is in the pack because {} has no font and project.json ui.default_font names "
+                "it",
+                uiSettings.defaultFont,
+                family.has_value() ? family.value().payloadSize : u64{0},
+                defaultFontUser
+              )
+            );
+        }
+        // The licences of the cooked content travel with it (19 12.1.10): OFL 1.1 asks for the copyright notice and
+        // the licence with each copy of a font.
+        const std::vector<std::string> &notices = cooked.value().notices;
+        if (!notices.empty()) {
+            const std::string text = content_notices_text(notices);
+            const core::result<void> written = destination.write_file(
+              CONTENT_NOTICES_FILE_NAME,
+              std::as_bytes(std::span<const char>(text))
+            );
+            if (!written.has_value()) {
+                return export_error(STEP_NAMES[1], written.get_error());
+            }
+            report.copiedFiles.emplace_back(CONTENT_NOTICES_FILE_NAME);
+        }
         finish(1, true);
     }
 
@@ -1522,6 +1747,17 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
 
     // 5. Runtime.
     announce(4);
+    std::vector<core::runtime_component_listing> shippedComponents = {};
+    if (!settings.copyRuntime || settings.distributionDirectory.empty()) {
+        for (const assets::cook_runtime_component &component : neededComponents) {
+            report.warnings.push_back(std::format(
+              "'{}' needs the runtime component '{}', which step 5 did not copy; the exported project.json does not "
+              "list it, so the game runs without it",
+              component.assetPath,
+              component.component
+            ));
+        }
+    }
     if (settings.copyRuntime) {
         if (settings.distributionDirectory.empty()) {
             report.warnings.emplace_back(
@@ -1558,11 +1794,44 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
                   "the exported game starts only where the Microsoft Visual C++ Redistributable is installed"
                 );
             }
-            // The licence notices of the engine and of what is linked into it travel with the binaries (06 D15).
+            // The licence notices of the engine and of what is linked into it travel with the binaries (06 D15); a
+            // runtime component the game needs ships with its own (19 12.1.15).
             const std::string noticesName(NOTICES_FILE_NAME);
-            if (std::filesystem::is_regular_file(source / noticesName, fsError)) {
+            const bool baseNotices = std::filesystem::is_regular_file(source / noticesName, fsError);
+            std::string notices = {};
+            if (baseNotices && !neededComponents.empty()) {
+                const core::result<std::string> base = read_distribution_file(source, noticesName);
+                if (!base.has_value()) {
+                    return export_error(step, base.get_error());
+                }
+                notices = base.value();
+            }
+            CONJURE_TRY_ASSIGN(
+              shippedComponents,
+              copy_runtime_components(
+                source,
+                output,
+                neededComponents,
+                loaded->description().ui.defaultFont,
+                defaultFontUser,
+                notices,
+                report
+              )
+            );
+            if (!shippedComponents.empty()) {
+                core::vfs::native_file_system destination(output, false);
+                const core::result<void> written = destination.write_file(
+                  noticesName,
+                  std::as_bytes(std::span<const char>(notices))
+                );
+                if (!written.has_value()) {
+                    return export_error(step, written.get_error());
+                }
+                copied.push_back(noticesName);
+            } else if (baseNotices) {
                 CONJURE_TRY(copy_into(step, source / noticesName, output / noticesName, copied, output));
-            } else {
+            }
+            if (!baseNotices) {
                 report.warnings.push_back(
                   std::format(
                     "the distribution directory holds no {}; the exported game carries the engine and the "
@@ -1628,7 +1897,13 @@ core::result<export_report> export_pipeline::run(const export_settings &settings
         }
         CONJURE_TRY_ASSIGN(
           shipped.description().runtimeComponents,
-          exported_runtime_components(output, moduleBinaries, report.managedPublished, loaded->description())
+          exported_runtime_components(
+            output,
+            moduleBinaries,
+            shippedComponents,
+            report.managedPublished,
+            loaded->description()
+          )
         );
         core::json::document document = shipped.to_json();
         document.set("cooked", true);

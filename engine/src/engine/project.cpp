@@ -5,6 +5,8 @@
 #include "conjure/engine/log_category.h"
 
 #include "conjure/text/font_document.h"
+#include "conjure/text/glyph_pool.h"
+#include "conjure/ui/register.h"
 
 #include "conjure/core/json/value.h"
 #include "conjure/core/log.h"
@@ -38,17 +40,6 @@ namespace {
         "cooked", "modules", "window", "time", "physics", "rendering", "audio", "assets", "scripting", "ui", "layers",
         "runtime_components",
     };
-
-    /// <summary>
-    /// The file suffix the UI registry's importer reads (docs/design/19_ui_system.md 6.2).
-    /// </summary>
-    constexpr std::string_view UI_REGISTRY_SUFFIX = ".uiregistry.json";
-
-    /// <summary>
-    /// The largest ui.text.dynamic_pool_pages: a glyph's page is a u16 with 0xFFFF meaning none, and the pool may grow
-    /// to four times its budget (docs/design/19_ui_system.md 12.1.7), so four times the budget must stay below 0xFFFF.
-    /// </summary>
-    constexpr u32 UI_MAX_DYNAMIC_POOL_PAGES = static_cast<u32>(std::numeric_limits<u16>::max()) / 4u;
 
     [[nodiscard]] core::error invalid(std::string_view pointer, std::string_view reason) {
         return core::make_error(engine_error::PROJECT_INVALID, std::format("project.json {}: {}", pointer, reason));
@@ -660,7 +651,7 @@ namespace {
             return core::result<void>::success();
         }
         CONJURE_TRY(read_ui_document_path(
-          section, "registry", "ui/registry", UI_REGISTRY_SUFFIX, "UI registry", settings.registry
+          section, "registry", "ui/registry", ui::UI_REGISTRY_EXTENSION, "UI registry", settings.registry
         ));
         CONJURE_TRY(read_ui_document_path(
           section, "default_font", "ui/default_font", text::FONT_DOCUMENT_EXTENSION, "font document",
@@ -677,9 +668,9 @@ namespace {
         CONJURE_TRY(
           read_u32(textSection, "dynamic_pool_pages", budgets.dynamicPoolPages, "ui/text/dynamic_pool_pages")
         );
-        if (budgets.dynamicPoolPages == 0 || budgets.dynamicPoolPages > UI_MAX_DYNAMIC_POOL_PAGES) {
+        if (budgets.dynamicPoolPages == 0 || budgets.dynamicPoolPages > text::GLYPH_POOL_MAX_PAGES) {
             return invalid(
-              "ui/text/dynamic_pool_pages", std::format("expected 1 to {} pages", UI_MAX_DYNAMIC_POOL_PAGES)
+              "ui/text/dynamic_pool_pages", std::format("expected 1 to {} pages", text::GLYPH_POOL_MAX_PAGES)
             );
         }
         CONJURE_TRY(

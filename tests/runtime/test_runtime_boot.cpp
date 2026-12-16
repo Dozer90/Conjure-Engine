@@ -6,19 +6,28 @@
 #include "conjure/testing/temp_directory.h"
 #include "conjure/testing/test_environment.h"
 
+#include "conjure/core/dynamic_library.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/types.h"
+#include "conjure/engine/application.h"
+#include "conjure/engine/application_desc.h"
 #include "conjure/engine/command_line.h"
+#include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_version.h"
 #include "conjure/engine/exit_code.h"
 #include "conjure/engine/export.h"
+#include "conjure/engine/project.h"
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 // The boot cases of 08_testing.md 5.2 (runtime row): an exported folder boots headless for 60 frames with exit
@@ -31,12 +40,63 @@
 // that case exists only in a build that can run it (the scripting module and the managed SDK), so a build
 // without them has no entry that could only report itself as skipped.
 // One case holds a Windows Distribution build to the Visual C++ runtime DLLs it ships (06 3.6 step 5), and one
-// holds every build to the licence notices it writes next to the runtime and an export ships (06 D15).
+// holds every build to the licence notices it writes next to the runtime and an export ships (06 D15). The runtime
+// components (19 12.1.15): a run from sources loads every one beside the runtime and reports a missing one, a game
+// with a DYNAMIC font ships conjure_freetype with its notices and its own runtime loads it, and a cooked game whose
+// listed component does not load stops, naming the file.
 
 using namespace conjure;
 using namespace conjure::engine;
 using namespace conjure::testing;
 using namespace runtime_test;
+
+namespace {
+
+    /// <summary>
+    /// Writes the tiny project with a DYNAMIC font family (assets://fonts/title.font.json over the engine font's
+    /// regular face) and exports it into 'outputDir' with the family cooked and the build's runtime copied.
+    /// </summary>
+    void export_dynamic_font_project(const std::filesystem::path &projectDir, const std::filesystem::path &outputDir) {
+        write_tiny_project(projectDir);
+        write_file(
+          projectDir / "assets" / "fonts" / "title.font.json",
+          R"({"format": "conjure.font", "version": 1, "faces": {"regular": "title.ttf"}, )"
+          R"("render": {"mode": "DYNAMIC"}})"
+        );
+        std::error_code copyError = {};
+        std::filesystem::copy_file(
+          runtime_bin_dir() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf",
+          projectDir / "assets" / "fonts" / "title.ttf",
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+
+        core::result<project> loaded = project::load(projectDir);
+        CONJURE_REQUIRE_OK(loaded);
+        application_desc desc = {};
+        desc.config = engine_config::headless_defaults();
+        desc.config.jobs.workerCount = 0;
+        desc.config.logLevel = core::log_level::WARN;
+        desc.config.modules.enginePlugins = false;
+        desc.config.projectPath = loaded.value().root_directory();
+        loaded.value().apply_to(desc.config);
+        desc.project = std::move(loaded).value();
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = true;
+        settings.copyShaders = false;
+        settings.distributionDirectory = runtime_bin_dir();
+        settings.alwaysInclude = {"assets://data/notes.bytes", "assets://fonts/title.font.json"};
+        const core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+        CONJURE_REQUIRE_OK(ran);
+    }
+}
 
 TEST_SUITE("runtime/runtime_boot") {
 
@@ -209,6 +269,118 @@ TEST_SUITE("runtime/runtime_boot") {
         export_tiny_project(projectDir, plainDir, false);
         CHECK(std::filesystem::is_regular_file(plainDir / "project.json"));
         CHECK_FALSE(std::filesystem::exists(plainDir / export_pipeline::NOTICES_FILE_NAME));
+    }
+
+    TEST_CASE("conjure_runtime - a run from sources loads the runtime components beside it, and a missing one is "
+      "an ERROR the run goes on after") {
+        log_capture logs = {};
+        temp_directory directory("runtime_components_from_sources");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        write_tiny_project(projectDir);
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+
+        // The build's runtime has the component beside it.
+        const core::process_result built =
+          run_runtime({"--project", path_argument(projectDir), "--headless", "--frames", "1"});
+        const std::string builtOutput = all_output(built);
+        INFO(builtOutput);
+        CHECK(built.exitCode == static_cast<i32>(exit_code::OK));
+        CHECK(contains(builtOutput, "runtime component 'freetype' loaded from '"));
+
+        // A copy of the runtime made by an export of a game without DYNAMIC text has not, and runs all the same.
+        export_tiny_project(projectDir, outputDir, true);
+        const std::filesystem::path copiedRuntime = outputDir / runtime_executable().filename();
+        REQUIRE(std::filesystem::is_regular_file(copiedRuntime));
+        REQUIRE_FALSE(std::filesystem::exists(outputDir / library));
+        const core::process_result copied =
+          run_runtime({"--project", path_argument(projectDir), "--headless", "--frames", "1"}, copiedRuntime);
+        const std::string copiedOutput = all_output(copied);
+        INFO(copiedOutput);
+        CHECK(copied.exitCode == static_cast<i32>(exit_code::OK));
+        CHECK(contains(copiedOutput, "[ERROR]"));
+        const std::string missingLine =
+          std::format("runtime component 'freetype' did not load from '{}'", (outputDir / library).generic_string());
+        CHECK(contains(copiedOutput, missingLine));
+        CHECK(contains(copiedOutput, "shutting down after 1 frame(s)"));
+    }
+
+    TEST_CASE("conjure_runtime - a game with a DYNAMIC family ships FreeType and its credit, and its own runtime loads "
+      "it") {
+        log_capture logs = {};
+        temp_directory directory("runtime_components_freetype");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        export_dynamic_font_project(projectDir, outputDir);
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        REQUIRE(std::filesystem::is_regular_file(outputDir / library));
+
+        // The game's notices are the build's, a blank line in the same line ends, then the component's fragment
+        // with FreeType's credit.
+        const std::string base = read_text_file(runtime_bin_dir() / export_pipeline::NOTICES_FILE_NAME);
+        const std::string fragment = read_text_file(runtime_bin_dir() / "THIRD_PARTY_NOTICES.freetype.txt");
+        REQUIRE_FALSE(base.empty());
+        REQUIRE_FALSE(fragment.empty());
+        const std::string_view lineEnd = base.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+        const std::string shipped = read_text_file(outputDir / export_pipeline::NOTICES_FILE_NAME);
+        CHECK(shipped == std::format("{}{}{}", base, lineEnd, fragment));
+        CHECK(contains(shipped, "Optional component: conjure_freetype"));
+        CHECK(contains(shipped, "The FreeType Project"));
+
+        const core::process_result result =
+          run_runtime({"--headless", "--frames", "5"}, outputDir / runtime_executable().filename());
+        const std::string output = all_output(result);
+        INFO(output);
+        CHECK(result.exitCode == static_cast<i32>(exit_code::OK));
+        const std::string loadedLine =
+          std::format("runtime component 'freetype' loaded from '{}'", (outputDir / library).generic_string());
+        CHECK(contains(output, loadedLine));
+        CHECK(contains(output, "shutting down after 5 frame(s)"));
+    }
+
+    TEST_CASE("conjure_runtime - a cooked game loads only the components it lists, and stops naming the file of one "
+      "that does not load") {
+        log_capture logs = {};
+        temp_directory directory("runtime_components_cooked");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        write_tiny_project(projectDir);
+        export_tiny_project(projectDir, outputDir, false);
+
+        // The game lists no component, so the one beside the build's runtime is not loaded.
+        const core::process_result unlisted =
+          run_runtime({"--project", path_argument(outputDir), "--headless", "--frames", "1"});
+        const std::string unlistedOutput = all_output(unlisted);
+        INFO(unlistedOutput);
+        CHECK(unlisted.exitCode == static_cast<i32>(exit_code::OK));
+        CHECK(contains(unlistedOutput, "shutting down after 1 frame(s)"));
+        CHECK_FALSE(contains(unlistedOutput, "runtime component 'freetype'"));
+
+        // A listed component whose file is not in the folder stops the start.
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        std::optional<std::vector<core::runtime_component_listing>> &listed =
+          exported.value().description().runtimeComponents;
+        if (!listed.has_value()) {
+            listed.emplace();
+        }
+        listed->push_back({
+          core::runtime_component::FREETYPE,
+          std::filesystem::path(library),
+          "fnv1a64:0000000000000000",
+        });
+        CONJURE_REQUIRE_OK(exported.value().save());
+        const core::process_result missing =
+          run_runtime({"--project", path_argument(outputDir), "--headless", "--frames", "1"});
+        const std::string missingOutput = all_output(missing);
+        INFO(missingOutput);
+        CHECK(missing.exitCode == static_cast<i32>(exit_code::INIT_FAILURE));
+        const std::string missingLine =
+          std::format("runtime component 'freetype' did not load from '{}'", (outputDir / library).generic_string());
+        CHECK(contains(missingOutput, missingLine));
+        CHECK(contains(missingOutput, "RUNTIME_COMPONENT_FAILED"));
+        CHECK_FALSE(contains(missingOutput, "shutting down after 1 frame(s)"));
     }
 
     TEST_CASE("conjure_runtime - a development project boots directly and quits after --frames") {

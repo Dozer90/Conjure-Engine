@@ -5,9 +5,10 @@ docs/ARCHITECTURE.md 8 and 11, docs/design/06_engine_loop.md 4.2).
 A Distribution build ships without the editor: the root CMakeLists.txt forces CONJURE_BUILD_EDITOR off,
 Dear ImGui is not fetched, and conjure_runtime links conjure_shared and nothing else from the engine.
 This tool proves it on the built binaries. It lists the symbols of the Distribution conjure_runtime (its
-own symbol table and its imports) and of the conjure_shared library next to it (its exports and symbol
-table) with `dumpbin /SYMBOLS /IMPORTS /EXPORTS` (MSVC) or `llvm-nm` / `nm` (ELF, Mach-O), and fails when
-any symbol belongs to the editor or to Dear ImGui:
+own symbol table and its imports), of the conjure_shared library next to it (its exports and symbol
+table) and of the runtime components built beside it (conjure_freetype, which a game that draws DYNAMIC text
+ships, docs/design/19_ui_system.md 12.1.15) with `dumpbin /SYMBOLS /IMPORTS /EXPORTS` (MSVC) or `llvm-nm` /
+`nm` (ELF, Mach-O), and fails when any symbol belongs to the editor or to Dear ImGui:
 
   conjure::editor     MSVC `...@editor@conjure@@...` and the back-referenced `...@editor@<digit>@...` of a
                       parameter or return type (`?set_editor@application@engine@conjure@@QEAAXPEAVeditor_layer@
@@ -22,12 +23,13 @@ those bridge symbols, whose parameter types name the forward-declared `ImDrawDat
 `renderer::set_imgui_draw_data(ImDrawData *)` in every configuration; R9).
 
 Modes:
-    --build-dir <dir> [--config <name>]   checks bin/conjure_runtime[.exe] and the conjure_shared library of a
-                                          configured and built Distribution build directory. The directory's
-                                          CMakeCache.txt must say CMAKE_BUILD_TYPE=Distribution (single-config
-                                          generators) or --config must be Distribution (multi-config generators,
-                                          where the binaries live in bin/<config>/); any other configuration
-                                          exits 77 ("skipped", CTest's SKIP_RETURN_CODE) unless --any-config.
+    --build-dir <dir> [--config <name>]   checks bin/conjure_runtime[.exe], the conjure_shared library and the
+                                          runtime component libraries of a configured and built Distribution
+                                          build directory. The directory's CMakeCache.txt must say
+                                          CMAKE_BUILD_TYPE=Distribution (single-config generators) or --config
+                                          must be Distribution (multi-config generators, where the binaries live
+                                          in bin/<config>/); any other configuration exits 77 ("skipped",
+                                          CTest's SKIP_RETURN_CODE) unless --any-config.
                                           A --config that disagrees with a single-config directory's
                                           CMAKE_BUILD_TYPE is a usage error.
     --binary <file> [...]                 checks the named binaries, whatever build produced them
@@ -36,8 +38,8 @@ Modes:
 
 Options: --tool <dumpbin|llvm-nm|nm, a path or a program name looked up on PATH> (default: searched on PATH;
 dumpbin on Windows),
---no-shared (skip the conjure_shared library next to the runtime), --max-findings <n> (printed per binary,
-default 20), --any-config.
+--no-shared (skip the conjure_shared library and the runtime components next to the runtime), --max-findings <n>
+(printed per binary, default 20), --any-config.
 
 Exit code 0 when every binary is clean, 1 when an editor or ImGui symbol was found, 2 on usage errors
 (missing directory or binary, missing tool, tool failure, disagreeing --config), 77 when the build directory is not a
@@ -80,6 +82,11 @@ PROGRAM = "check_distribution_symbols"
 DISTRIBUTION_CONFIG = "Distribution"
 RUNTIME_NAMES = ("conjure_runtime.exe", "conjure_runtime")
 SHARED_LIBRARY_NAMES = ("conjure_shared.dll", "libconjure_shared.so", "libconjure_shared.dylib")
+# The runtime components an export copies beside the runtime (engine/src/engine/runtime_components.h), each with its
+# file name on Windows, Linux and macOS.
+COMPONENT_LIBRARY_NAMES = (
+    ("conjure_freetype", ("conjure_freetype.dll", "libconjure_freetype.so", "libconjure_freetype.dylib")),
+)
 DEFAULT_MAX_FINDINGS = 20
 
 # (description, pattern). Patterns run over every line of the tool output; a line matching any of them is
@@ -193,6 +200,19 @@ def find_binaries(bin_dir: pathlib.Path, with_shared: bool) -> tuple[pathlib.Pat
     if with_shared:
         shared = next((bin_dir / name for name in SHARED_LIBRARY_NAMES if (bin_dir / name).is_file()), None)
     return runtime, shared
+
+
+def find_component_libraries(bin_dir: pathlib.Path) -> tuple[list[pathlib.Path], list[str]]:
+    """The runtime component libraries in <bin_dir>, and the names of the components it lacks."""
+    found: list[pathlib.Path] = []
+    missing: list[str] = []
+    for component, names in COMPONENT_LIBRARY_NAMES:
+        library = next((bin_dir / name for name in names if (bin_dir / name).is_file()), None)
+        if library is None:
+            missing.append(component)
+        else:
+            found.append(library)
+    return found, missing
 
 
 def find_tool(
@@ -317,12 +337,14 @@ def resolve_distribution_binaries(
   any_config: bool,
   with_shared: bool,
   program: str,
+  with_components: bool = False,
 ) -> tuple[int, list[pathlib.Path]]:
     """The binaries a check of a Distribution build directory reads: bin/conjure_runtime and, with <with_shared>,
-    the conjure_shared library next to it (in bin/<config>/ under a multi-config generator). Returns EXIT_CLEAN and
+    the conjure_shared library next to it (in bin/<config>/ under a multi-config generator), and with
+    <with_components> too the runtime component libraries (COMPONENT_LIBRARY_NAMES). Returns EXIT_CLEAN and
     the binaries, or after a message prefixed with <program> EXIT_USAGE (disagreeing or missing --config, missing
-    binary) or EXIT_SKIPPED (not a Distribution build, unless <any_config>) and no binaries. Shared with
-    tools/check_distribution_paths.py."""
+    binary or component library) or EXIT_SKIPPED (not a Distribution build, unless <any_config>) and no binaries.
+    Shared with tools/check_distribution_paths.py."""
     configuration, multi_config = build_configuration(cache, config_argument)
     if configuration is None:
         print(
@@ -354,6 +376,13 @@ def resolve_distribution_binaries(
             print(f"{program}: no conjure_shared library in {bin_dir} (pass --no-shared to skip it)", file=sys.stderr)
             return EXIT_USAGE, []
         binaries.append(shared)
+        if with_components:
+            components, missing = find_component_libraries(bin_dir)
+            if missing:
+                print(f"{program}: no {', '.join(missing)} library in {bin_dir} (pass --no-shared to skip it)",
+                      file=sys.stderr)
+                return EXIT_USAGE, []
+            binaries.extend(components)
     return EXIT_CLEAN, binaries
 
 
@@ -369,7 +398,8 @@ def run_build_dir(
     cache = read_build_cache(build_dir, PROGRAM)
     if cache is None:
         return EXIT_USAGE
-    code, binaries = resolve_distribution_binaries(build_dir, cache, config_argument, any_config, with_shared, PROGRAM)
+    code, binaries = resolve_distribution_binaries(build_dir, cache, config_argument, any_config, with_shared, PROGRAM,
+                                                   with_components=True)
     if code != EXIT_CLEAN:
         return code
     return check_binaries(binaries, tool_argument, max_findings)
@@ -603,6 +633,13 @@ def run_self_test() -> int:
             missing_shared = resolve_distribution_binaries(build_dir, cache or {}, None, False, True, PROGRAM)
             (build_dir / "bin" / "libconjure_shared.so").write_bytes(b"\x00")
             found = resolve_distribution_binaries(build_dir, cache or {}, None, False, True, PROGRAM)
+            missing_component = resolve_distribution_binaries(build_dir, cache or {}, None, False, True, PROGRAM,
+                                                              with_components=True)
+            (build_dir / "bin" / "libconjure_freetype.so").write_bytes(b"\x00")
+            with_component = resolve_distribution_binaries(build_dir, cache or {}, None, False, True, PROGRAM,
+                                                           with_components=True)
+            runtime_only = resolve_distribution_binaries(build_dir, cache or {}, None, False, False, PROGRAM,
+                                                         with_components=True)
             skipped = resolve_distribution_binaries(build_dir, {"CMAKE_BUILD_TYPE": "Debug"}, None, False, True,
                                                     PROGRAM)
             no_cache = read_build_cache(build_dir / "bin", PROGRAM)
@@ -612,6 +649,14 @@ def run_self_test() -> int:
         expect("the shared lookup reports a missing shared library as a usage error, named by the caller",
                missing_shared == (EXIT_USAGE, [])
                and f"{PROGRAM}: no conjure_shared library in" in messages.getvalue(), messages.getvalue())
+        expect("the symbol check's lookup reports a missing runtime component library as a usage error",
+               missing_component == (EXIT_USAGE, [])
+               and f"{PROGRAM}: no conjure_freetype library in" in messages.getvalue(), messages.getvalue())
+        expect("the symbol check's lookup adds the runtime component libraries after the shared library",
+               with_component == (EXIT_CLEAN, [bin_dir / "conjure_runtime", bin_dir / "libconjure_shared.so",
+                                               bin_dir / "libconjure_freetype.so"]), str(with_component))
+        expect("--no-shared leaves the runtime component libraries out too",
+               runtime_only == (EXIT_CLEAN, [bin_dir / "conjure_runtime"]), str(runtime_only))
         expect("the shared lookup skips a build directory that is not Distribution", skipped == (EXIT_SKIPPED, []),
                str(skipped))
         expect("the shared cache reader refuses a directory without CMakeCache.txt",
@@ -636,7 +681,8 @@ def main(argv: list[str]) -> int:
                         help="dumpbin, llvm-nm or nm: a path or a program name looked up on PATH "
                              "(default: searched on PATH)")
     parser.add_argument("--no-shared", action="store_true",
-                        help="check the runtime executable only, not the conjure_shared library next to it")
+                        help="check the runtime executable only, not the conjure_shared library and the runtime "
+                             "components next to it")
     parser.add_argument("--any-config", action="store_true",
                         help="check a build directory even when it is not a Distribution build")
     parser.add_argument("--max-findings", type=int, default=DEFAULT_MAX_FINDINGS,

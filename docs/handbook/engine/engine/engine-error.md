@@ -49,6 +49,8 @@ enum class engine_error : u16 {
     EXPORT_FAILED,                  // a step of export_pipeline::run failed; the message names it
     NOT_AVAILABLE,                  // what the call reads does not exist in this run (no off-screen target for
                                     // application::read_back_offscreen)
+    RUNTIME_COMPONENT_FAILED,       // a runtime component a cooked game lists did not load; the message names
+                                    // the component and its file
     COUNT
 };
 ```

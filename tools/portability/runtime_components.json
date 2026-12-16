@@ -53,10 +53,12 @@
     {
       "name": "conjure_freetype",
       "component": "freetype",
-      "loads": "FreeType, shipped only with games that draw DYNAMIC text (doc 19 D64); its loading site arrives with U1",
+      "loads": "FreeType, shipped only with games that draw DYNAMIC text (doc 19 D64): the application loads it at startup, before any asset type is registered",
       "identity": "the file identity the export recorded, then conjure_freetype_identity (interface version, interface hash, FreeType version)",
-      "export": "listed when the cook needs it (a DYNAMIC font family)",
-      "sites": []
+      "export": "listed when the cook needs it (a DYNAMIC font family), with its file identity",
+      "sites": [
+        {"file": "engine/src/engine/application.cpp", "call": "dynamic_library::load", "gate": "admit"}
+      ]
     },
     {
       "name": "Graphics API loader",

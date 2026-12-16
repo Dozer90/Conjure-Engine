@@ -44,6 +44,7 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 #include "engine/executable_path.h"
+#include "text/glyph_rasteriser.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "conjure/assets/asset_ref.h"
@@ -86,7 +87,7 @@
 // runtime's camera draws into the off-screen target, lit and as the ambient-occlusion debug view. The [gpu] cases
 // name D3D12 explicitly and need the probe of engine_test_support.cpp: they skip (77) where D3D12 is not compiled.
 // Also the module requests a frame applies at its sync point (code sweep A14-1) and the runtime-loading startup
-// window the runtime host's application opens and closes (#222).
+// window the runtime host's application opens and closes (#222), and a runtime component's load and removal.
 
 namespace {
 
@@ -695,6 +696,42 @@ TEST_SUITE("engine/application") {
         app.set_game_ui_surface(surface);
         app.shutdown();
         CHECK(app.current_game_ui_surface() == game_ui_surface{});
+    }
+
+    TEST_CASE("application - a runtime component is installed while an application runs and removed when it stops") {
+        // A run from sources loads conjure_freetype from beside the executable at startup. The rasteriser it installs
+        // is process-wide, so the application's stop removes it (the glyph pool is gone by then) before the library
+        // unloads, and the next application loads the component again.
+        log_capture logs = {};
+        engine_config config = engine_test::inline_config();
+        config.logLevel = core::log_level::INFO;
+        const auto loads = [&logs] {
+            usize count = 0;
+            for (const std::string &message : logs.messages()) {
+                if (message.find("runtime component 'freetype' loaded from '") != std::string::npos) {
+                    ++count;
+                }
+            }
+            return count;
+        };
+
+        {
+            application first(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(first.initialise());
+            CHECK(loads() == 1);
+            REQUIRE(text::detail::installed_glyph_rasteriser() != nullptr);
+            first.shutdown();
+            CHECK(text::detail::installed_glyph_rasteriser() == nullptr);
+        }
+        {
+            application second(engine_test::make_desc(config));
+            CONJURE_REQUIRE_OK(second.initialise());
+            CHECK(loads() == 2);
+            CHECK_FALSE(logs.contains(core::log_level::INFO, "is loaded already"));
+            CHECK(text::detail::installed_glyph_rasteriser() != nullptr);
+            second.shutdown();
+            CHECK(text::detail::installed_glyph_rasteriser() == nullptr);
+        }
     }
 
     TEST_CASE("application - starting and stopping the game UI without a registry creates nothing and draws nothing") {

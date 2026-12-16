@@ -55,6 +55,8 @@ std::string_view conjure::engine::engine_error_name(engine_error code) noexcept 
             return "EXPORT_FAILED";
         case engine_error::NOT_AVAILABLE:
             return "NOT_AVAILABLE";
+        case engine_error::RUNTIME_COMPONENT_FAILED:
+            return "RUNTIME_COMPONENT_FAILED";
         case engine_error::COUNT:
             break;
     }

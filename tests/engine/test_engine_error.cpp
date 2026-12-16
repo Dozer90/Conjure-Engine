@@ -24,15 +24,22 @@ TEST_SUITE("engine/engine_error") {
         CHECK(engine_error_name(engine_error::EXPORT_FAILED) == "EXPORT_FAILED");
     }
 
-    TEST_CASE("engine_error - NOT_AVAILABLE is the last code and round-trips through an error") {
+    TEST_CASE("engine_error - NOT_AVAILABLE round-trips through an error") {
         // W5-GOLDEN-NIGHTLY-B part 6: application::read_back_offscreen without an off-screen target.
-        CHECK(static_cast<u16>(engine_error::NOT_AVAILABLE) + 1 == static_cast<u16>(engine_error::COUNT));
         CHECK(engine_error_name(engine_error::NOT_AVAILABLE) == "NOT_AVAILABLE");
         const core::error error = core::make_error(engine_error::NOT_AVAILABLE, "no off-screen target");
         CHECK(error.is(engine_error::NOT_AVAILABLE));
         CHECK_FALSE(error.is(core::error_code::NOT_FOUND));
         CHECK(error.category_name() == "engine");
         CHECK(error.code_name() == "NOT_AVAILABLE");
+    }
+
+    TEST_CASE("engine_error - RUNTIME_COMPONENT_FAILED is the last code and has its name") {
+        // A cooked game whose listed runtime component does not load stops with it (19_ui_system.md 12.1.15).
+        CHECK(static_cast<u16>(engine_error::RUNTIME_COMPONENT_FAILED) + 1 == static_cast<u16>(engine_error::COUNT));
+        CHECK(engine_error_name(engine_error::RUNTIME_COMPONENT_FAILED) == "RUNTIME_COMPONENT_FAILED");
+        const core::error error = core::make_error(engine_error::RUNTIME_COMPONENT_FAILED, "conjure_freetype.dll");
+        CHECK(error.code_name() == "RUNTIME_COMPONENT_FAILED");
     }
 
     TEST_CASE("engine_error - make_error builds an error of the engine category with the message") {

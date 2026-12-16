@@ -76,6 +76,7 @@ set(CONJURE_ENGINE_SOURCES
     main_thread_queue.cpp
     main_thread_queue.h
     project.cpp
+    runtime_components.h
     scripting_request.cpp
     scripting_request.h
     ui_event_router.cpp

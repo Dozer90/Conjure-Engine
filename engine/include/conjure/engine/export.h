@@ -21,9 +21,10 @@
 //
 //   1  build the native game module in Distribution (when <project>/module.json declares a binary)
 //   2  remove what an earlier export left in <dir>, then assets::asset_cooker::cook -> <dir>/cooked/content.cpak +
-//      manifest.json. Only a <dir> whose project.json says "cooked": true (step 6 writes it) is an earlier export,
-//      and only what an export writes there goes: cooked/, managed/, modules/, shaders/ and the files step 5 copies
-//      (a link is removed as a link and what it points at stays; a link named like one of those folders is not the
+//      manifest.json, and CONTENT_NOTICES.txt when a cooked asset's licence asks for a notice. Only a <dir> whose
+//      project.json says "cooked": true (step 6 writes it) is an earlier export, and only what an export writes there
+//      goes: cooked/, managed/, modules/, shaders/, CONTENT_NOTICES.txt and the files step 5 copies (a link is
+//      removed as a link and what it points at stays; a link named like one of those folders is not the
 //      export's); project.json stays until step 6 replaces it, and any other file stays. A <dir> without such a
 //      project.json, and one that is or holds a folder the export reads from (the distribution directory, the
 //      prebuilt SDK, the project, the running program's folder), loses nothing: the report warns when it holds any
@@ -43,12 +44,16 @@
 //   4  modules::module_manager::export_layout(<dir>, DISTRIBUTION)
 //   5  copy the Distribution conjure_runtime, conjure_shared and shaders/ into <dir>, with THIRD_PARTY_NOTICES.txt
 //      (the licence notices the build wrote next to the runtime) and what an MSVC build placed there: nethost.dll
-//      and the Visual C++ runtime DLLs (every vcruntime140*.dll and msvcp140*.dll but those of the debug runtime)
+//      and the Visual C++ runtime DLLs (every vcruntime140*.dll and msvcp140*.dll but those of the debug runtime);
+//      then the library of each runtime component the cook needs (conjure_freetype for a DYNAMIC font,
+//      docs/design/19_ui_system.md 12.1.15), whose notices THIRD_PARTY_NOTICES.txt gains: the base file's bytes,
+//      then for each component in id order a blank line and the bytes of THIRD_PARTY_NOTICES.<id>.txt
 //   6  write <dir>/project.json with "cooked": true, cooked_root "cooked" and rendering.gpu_validation "off" (a
 //      Distribution build never enables GPU validation, code sweep F458; --gpu-validation still sets it for a run);
 //      when step 3 published managed code, scripting.assembly names the game assembly in <dir>/managed: the file
 //      name the project's scripting.assembly ends in (a report warning says when that file is not there), or, when
 //      it names none, <stem>.dll of scriptsProject once step 3 published that file (otherwise none, and a warning);
+//      runtime_components lists what the game may load, the copied components with their file identity included;
 //      every other key of the project's "rendering" section, rendering.defaults included, ships as the project has
 //      it, and defaults the runtime would refuse (renderer::render_settings_from_json) refuse the export before
 //      step 1 (EXPORT_FAILED naming this step), so nothing is written
@@ -69,7 +74,13 @@
 // into it, and their licences ask that the notices travel with the binaries. THIRD_PARTY_NOTICES.txt holds them
 // for the build that produced the distribution directory; step 5 copies it whenever it copies the runtime. A
 // distribution directory without the file is exported all the same, with a warning in the report. The file
-// covers the engine only: what a game adds (native modules, NuGet packages, assets) is the game's to list.
+// covers the engine only: what a game adds (native modules, NuGet packages, assets) is the game's to list, except
+// the fonts it cooks, whose licences CONTENT_NOTICES.txt lists (19 12.1.10). A runtime component the game needs
+// ships with its notices or not at all: a component library or notices fragment missing from the distribution
+// directory fails the export.
+//
+// export_report::notes says why an optional piece ships (the default font family, a runtime component); each note
+// is also logged once at INFO with the "export: " prefix, so the editor's Console and a headless log show it.
 
 namespace conjure::engine {
 
@@ -130,7 +141,8 @@ namespace conjure::engine {
         // this export writes replace those of the same name.
         std::filesystem::path outputDirectory = {};
         // Holds conjure_runtime, conjure_shared, THIRD_PARTY_NOTICES.txt and shaders/ (and, from an MSVC build,
-        // nethost.dll and the release Visual C++ runtime DLLs).
+        // nethost.dll and the release Visual C++ runtime DLLs), and each runtime component's library with its
+        // THIRD_PARTY_NOTICES.<id>.txt.
         std::filesystem::path distributionDirectory = {};
         std::vector<std::string> alwaysInclude = {};            // asset paths ("assets://...") cooked with the closure
         bool buildNativeModule = true;                          // step 1 (skipped without a native game module)
@@ -185,6 +197,9 @@ namespace conjure::engine {
         std::vector<std::string> skippedSteps = {};
         std::vector<std::string> copiedFiles = {};              // paths relative to the output directory
         std::vector<std::string> warnings = {};
+        // Why an optional piece ships: a default font family a text node uses, a runtime component a cooked asset
+        // needs. Each is logged at INFO as it is added.
+        std::vector<std::string> notes = {};
         f64 elapsedSeconds = 0.0;
     };
 
@@ -208,6 +223,13 @@ namespace conjure::engine {
             /// links (docs/design/06_engine_loop.md D15).
             /// </summary>
             static constexpr std::string_view NOTICES_FILE_NAME = "THIRD_PARTY_NOTICES.txt";
+
+            /// <summary>
+            /// The file step 2 writes into the output when a cooked asset's licence asks for a notice: one entry per
+            /// notice the cook's export inspectors gave (a font's family, licence, copyright and licence text), in
+            /// the cook's sorted order (docs/design/19_ui_system.md 12.1.10).
+            /// </summary>
+            static constexpr std::string_view CONTENT_NOTICES_FILE_NAME = "CONTENT_NOTICES.txt";
 
             /// <summary>
             /// The file that marks a folder as the prebuilt SDK of export_settings::prebuiltManagedDirectory. The build
@@ -271,7 +293,10 @@ namespace conjure::engine {
             /// distribution directory without Visual C++ runtime DLLs is not an error: a pipeline built with MSVC
             /// against the DLL runtime reports it as a warning. Debug runtime DLLs in it are not copied and are
             /// named in a warning. Neither is a directory without NOTICES_FILE_NAME an error: the report warns
-            /// that the game carries no licence notices.
+            /// that the game carries no licence notices. EXPORT_FAILED naming copy_runtime, the component and the file
+            /// when the distribution directory lacks the library of a runtime component the cook needs or its
+            /// THIRD_PARTY_NOTICES.<id>.txt; the files copied before it stay. With copyRuntime false or no distribution
+            /// directory such a component is not copied or listed, and the report warns that the game lacks it.
             /// </summary>
             [[nodiscard]] core::result<export_report> run(
               const export_settings &settings,

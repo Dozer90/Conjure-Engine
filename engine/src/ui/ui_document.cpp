@@ -4,7 +4,9 @@
 #include "model/document.h"
 #include "model/program.h"
 
+#include <algorithm>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace conjure::ui {
@@ -81,8 +83,13 @@ namespace conjure::ui {
             std::vector<text_node> out = {};
             out.reserve(program.textNodes.size());
             for (const detail::program_text_node &node : program.textNodes) {
+                const auto same = [&node](const detail::program_node &candidate) {
+                    return candidate.id == node.nodeId;
+                };
+                const auto named = std::find_if(program.nodes.begin(), program.nodes.end(), same);
                 out.push_back(text_node{
                   .nodeId = node.nodeId,
+                  .name = named != program.nodes.end() ? named->name : std::string(),
                   .source = static_cast<text_family_source>(node.source),
                   .family = node.family,
                 });

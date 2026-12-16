@@ -61,8 +61,12 @@ TEST_CASE("ui_document - a loaded document has its contract, member layouts and 
 
     const std::span<const text_node> textNodes = document.text_nodes();
     REQUIRE(textNodes.size() == 2);
-    CHECK(textNodes[0] == text_node{.nodeId = 2, .source = text_family_source::NONE, .family = {}});
-    CHECK(textNodes[1] == text_node{.nodeId = 5, .source = text_family_source::LITERAL, .family = FONT_ID});
+    CHECK(
+      textNodes[0] == text_node{.nodeId = 2, .name = "HealthLabel", .source = text_family_source::NONE, .family = {}}
+    );
+    CHECK(
+      textNodes[1] == text_node{.nodeId = 5, .name = "Hint", .source = text_family_source::LITERAL, .family = FONT_ID}
+    );
 }
 
 TEST_CASE("ui_document - the cooked document depends on every asset it names, sorted and once") {
@@ -148,5 +152,8 @@ TEST_CASE("ui_document - read_text_nodes reads a cooked document's text nodes wi
     REQUIRE(nodes.has_value());
     const ui_document document = fixture.hud();
     CHECK(nodes.value() == std::vector<text_node>(document.text_nodes().begin(), document.text_nodes().end()));
+    REQUIRE(nodes.value().size() == 2);
+    CHECK(nodes.value()[0].name == "HealthLabel");
+    CHECK(nodes.value()[1].name == "Hint");
     CONJURE_CHECK_ERROR(read_text_nodes(bytes_of("{}")), ui_error::DOCUMENT_INVALID);
 }

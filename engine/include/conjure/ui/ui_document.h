@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -56,6 +57,7 @@ namespace conjure::ui {
     /// </summary>
     struct text_node {
         u32 nodeId = 0;
+        std::string name = {};              // the node's name; empty when it has none
         text_family_source source = text_family_source::NONE;
         assets::asset_id family = {};       // LITERAL: the font document; null otherwise
 

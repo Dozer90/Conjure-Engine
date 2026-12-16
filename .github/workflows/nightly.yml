@@ -430,7 +430,7 @@ jobs:
       # (engine/src/engine/export_pipeline.cpp), and step 3 publishes Conjure.Bootstrap from this checkout and builds
       # the project's scripts/Game.csproj into managed/ (follow-up FU-PDB). The project is copied below RUNNER_TEMP,
       # outside the checkout's git repository: source control gives it no source root, so the export's source roots file
-      # has to map its paths. The step checks that the notices, vcruntime140.dll and the three assemblies arrived, then
+      # has to map its paths. The step checks that the notices, vcruntime140.dll and the four assemblies arrived, then
       # runs that runtime headless with scripting for 300 frames (08_testing.md 7.3 nightly table), requires the log
       # line the project's ExportProbe script writes when it is created, and checks the runtime's exported symbols.
       # Nobody on the runner answered for the copied project, so the export needs --trust-project or it exits with 2
@@ -448,7 +448,7 @@ jobs:
             --trust-project --export build/export_out --distribution build/${{ matrix.dist-preset }}/bin
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $shipped = @('THIRD_PARTY_NOTICES.txt', 'vcruntime140.dll', 'managed/Conjure.Bootstrap.dll',
-            'managed/Conjure.Managed.dll', 'managed/Game.dll')
+            'managed/Conjure.Managed.dll', 'managed/Conjure.Ui.dll', 'managed/Game.dll')
           foreach ($file in $shipped) {
             if (-not (Test-Path -LiteralPath "build/export_out/$file" -PathType Leaf)) {
               Write-Output "::error::the export has no $file"
@@ -614,7 +614,7 @@ jobs:
           build/${{ matrix.dev-preset }}/bin/conjure_editor --headless --project "$project" \
             --trust-project --export build/export_out --distribution build/${{ matrix.dist-preset }}/bin
           for file in THIRD_PARTY_NOTICES.txt managed/Conjure.Bootstrap.dll managed/Conjure.Managed.dll \
-              managed/Game.dll; do
+              managed/Conjure.Ui.dll managed/Game.dll; do
             if [ ! -f "build/export_out/$file" ]; then
               echo "::error::the export has no $file"
               exit 1
