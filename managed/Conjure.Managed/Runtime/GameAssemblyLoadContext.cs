@@ -6,9 +6,10 @@ using System.Runtime.Loader;
 namespace Conjure.Runtime;
 
 /// <summary>
-/// The collectible load context of one game assembly. Conjure.Managed resolves to the SDK already loaded in the default
-/// context so ScriptBehaviour keeps one identity; the game's own dependencies load from bytes so dotnet build can
-/// overwrite the files while the editor runs; everything else falls through to the default context.
+/// The collectible load context of one game assembly. Conjure.Managed and Conjure.Ui resolve to the SDK already loaded
+/// in the default context so ScriptBehaviour, Color and the UI types keep one identity; the game's own dependencies
+/// load from bytes so dotnet build can overwrite the files while the editor runs; everything else falls through to the
+/// default context.
 /// </summary>
 public sealed class GameAssemblyLoadContext : AssemblyLoadContext
 {
@@ -44,6 +45,10 @@ public sealed class GameAssemblyLoadContext : AssemblyLoadContext
         if (assemblyName.Name == "Conjure.Managed")
         {
             return typeof(ScriptBehaviour).Assembly;
+        }
+        if (assemblyName.Name == "Conjure.Ui")
+        {
+            return typeof(Color).Assembly;
         }
         string? path = _resolver.ResolveAssemblyToPath(assemblyName);
         if (path == null)

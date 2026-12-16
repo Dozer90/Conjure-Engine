@@ -1729,6 +1729,7 @@
       "namespace": "Conjure",
       "name": "Color",
       "kind": "struct",
+      "assembly": "Conjure.Ui",
       "declaration": [
         "public struct Color : ",
         {
@@ -9724,6 +9725,7 @@
       "namespace": "Conjure.Interop",
       "name": "BindingStatus",
       "kind": "enum",
+      "assembly": "Conjure.Ui",
       "declaration": [
         "public enum BindingStatus : ushort"
       ],
@@ -9739,7 +9741,10 @@
           "declaration": [
             "None = 0"
           ],
-          "value": "0"
+          "value": "0",
+          "doc": {
+            "summary": "Success."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.NotSupported",
@@ -9749,7 +9754,10 @@
           "declaration": [
             "NotSupported = 1"
           ],
-          "value": "1"
+          "value": "1",
+          "doc": {
+            "summary": "Subsystem compiled out, disabled or null backend."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.EntityNotAlive",
@@ -9769,7 +9777,10 @@
           "declaration": [
             "ComponentMissing = 3"
           ],
-          "value": "3"
+          "value": "3",
+          "doc": {
+            "summary": "Entity lacks the component the entry operates on."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.InvalidArgument",
@@ -9779,7 +9790,10 @@
           "declaration": [
             "InvalidArgument = 4"
           ],
-          "value": "4"
+          "value": "4",
+          "doc": {
+            "summary": "Null pointer with a length, bad capacity or enum value."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.NotFound",
@@ -9789,7 +9803,10 @@
           "declaration": [
             "NotFound = 5"
           ],
-          "value": "5"
+          "value": "5",
+          "doc": {
+            "summary": "No path, name, layer, module or guid matches."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.BufferTooSmall",
@@ -9799,7 +9816,10 @@
           "declaration": [
             "BufferTooSmall = 6"
           ],
-          "value": "6"
+          "value": "6",
+          "doc": {
+            "summary": "Record-array entries that cannot report a count."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.WrongThread",
@@ -9819,7 +9839,10 @@
           "declaration": [
             "NotInPhase = 8"
           ],
-          "value": "8"
+          "value": "8",
+          "doc": {
+            "summary": "Reserved, never returned: bindings check the thread only."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.StructureLocked",
@@ -9829,7 +9852,10 @@
           "declaration": [
             "StructureLocked = 9"
           ],
-          "value": "9"
+          "value": "9",
+          "doc": {
+            "summary": "Structural request inside a query scope that cannot be deferred."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.AssetNotLoaded",
@@ -9869,7 +9895,10 @@
           "declaration": [
             "PrefabInvalid = 13"
           ],
-          "value": "13"
+          "value": "13",
+          "doc": {
+            "summary": "Asset loaded but the payload is not an entity archive."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.TableIncomplete",
@@ -9879,7 +9908,10 @@
           "declaration": [
             "TableIncomplete = 14"
           ],
-          "value": "14"
+          "value": "14",
+          "doc": {
+            "summary": "Startup: an owned slot could not be filled (tests only)."
+          }
         },
         {
           "id": "F:Conjure.Interop.BindingStatus.Internal",
@@ -9889,7 +9921,49 @@
           "declaration": [
             "Internal = 15"
           ],
-          "value": "15"
+          "value": "15",
+          "doc": {
+            "summary": "Any other engine error; the message says which."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.BindingStatus.ReadOnly",
+          "kind": "enum_member",
+          "name": "ReadOnly",
+          "access": "public",
+          "declaration": [
+            "ReadOnly = 16"
+          ],
+          "value": "16",
+          "doc": {
+            "summary": "A game script writes a UI member that is not its to write."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.BindingStatus.InstanceNotAlive",
+          "kind": "enum_member",
+          "name": "InstanceNotAlive",
+          "access": "public",
+          "declaration": [
+            "InstanceNotAlive = 17"
+          ],
+          "value": "17",
+          "doc": {
+            "summary": "The UI instance handle names no live instance."
+          }
+        },
+        {
+          "id": "F:Conjure.Interop.BindingStatus.ContractMismatch",
+          "kind": "enum_member",
+          "name": "ContractMismatch",
+          "access": "public",
+          "declaration": [
+            "ContractMismatch = 18"
+          ],
+          "value": "18",
+          "doc": {
+            "summary": "A UI facade's contract hash differs from its document's."
+          }
         }
       ]
     },
@@ -9898,6 +9972,7 @@
       "namespace": "Conjure.Interop",
       "name": "ConjureNativeException",
       "kind": "class",
+      "assembly": "Conjure.Ui",
       "declaration": [
         "public class ConjureNativeException : ",
         {
@@ -17689,6 +17764,109 @@
           ],
           "doc": {
             "summary": "True while the game UI holds the gamepads this frame, for instance while a menu that takes the stick is open."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UiContractMismatchException",
+      "namespace": "Conjure",
+      "name": "UiContractMismatchException",
+      "kind": "class",
+      "declaration": [
+        "public sealed class UiContractMismatchException : ",
+        {
+          "ref": "T:Conjure.Interop.ConjureNativeException",
+          "text": "ConjureNativeException"
+        }
+      ],
+      "base": "T:Conjure.Interop.ConjureNativeException",
+      "interfaces": [
+        "T:System.Runtime.Serialization.ISerializable"
+      ],
+      "doc": {
+        "summary": "A generated UI facade does not match the screen it was used on (BindingStatus.ContractMismatch): the screen's\nmembers changed since the facade was generated. The message names the asset and the members that differ;\nregenerating the facades fixes it."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.UiContractMismatchException.#ctor(System.String)",
+          "kind": "constructor",
+          "name": "UiContractMismatchException",
+          "access": "public",
+          "declaration": [
+            "public UiContractMismatchException(\n    string message)"
+          ],
+          "doc": {
+            "summary": "Creates the exception with the engine's message, which names the asset and the members that differ."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UiInstanceNotAliveException",
+      "namespace": "Conjure",
+      "name": "UiInstanceNotAliveException",
+      "kind": "class",
+      "declaration": [
+        "public sealed class UiInstanceNotAliveException : ",
+        {
+          "ref": "T:Conjure.Interop.ConjureNativeException",
+          "text": "ConjureNativeException"
+        }
+      ],
+      "base": "T:Conjure.Interop.ConjureNativeException",
+      "interfaces": [
+        "T:System.Runtime.Serialization.ISerializable"
+      ],
+      "doc": {
+        "summary": "The UI instance a call names no longer exists (BindingStatus.InstanceNotAlive)."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.UiInstanceNotAliveException.#ctor(System.String)",
+          "kind": "constructor",
+          "name": "UiInstanceNotAliveException",
+          "access": "public",
+          "declaration": [
+            "public UiInstanceNotAliveException(\n    string message)"
+          ],
+          "doc": {
+            "summary": "Creates the exception with the engine's message, which says which call found the instance gone."
+          }
+        }
+      ]
+    },
+    {
+      "id": "T:Conjure.UiReadOnlyException",
+      "namespace": "Conjure",
+      "name": "UiReadOnlyException",
+      "kind": "class",
+      "assembly": "Conjure.Ui",
+      "declaration": [
+        "public sealed class UiReadOnlyException : ",
+        {
+          "ref": "T:Conjure.Interop.ConjureNativeException",
+          "text": "ConjureNativeException"
+        }
+      ],
+      "base": "T:Conjure.Interop.ConjureNativeException",
+      "interfaces": [
+        "T:System.Runtime.Serialization.ISerializable"
+      ],
+      "doc": {
+        "summary": "A write to a UI member the writer may not change (BindingStatus.ReadOnly), such as game code setting a value the\nscreen itself produces. The message names the member."
+      },
+      "members": [
+        {
+          "id": "M:Conjure.UiReadOnlyException.#ctor(System.String)",
+          "kind": "constructor",
+          "name": "UiReadOnlyException",
+          "access": "public",
+          "declaration": [
+            "public UiReadOnlyException(\n    string message)"
+          ],
+          "doc": {
+            "summary": "Creates the exception with the engine's message, which names the member."
           }
         }
       ]

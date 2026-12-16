@@ -7,6 +7,7 @@
 
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/process.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/scripting/dotnet_script_host.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/script_host.h"
@@ -83,6 +84,13 @@ TEST_SUITE("scripting/dotnet_publish") {
             }
         }
         CHECK(hasHostfxr);
+        // Conjure.Managed references Conjure.Ui (19_ui_system.md 9.6): the publish lays it out and the deps file the
+        // self-contained runtime starts from lists it, so the handshake below finds it.
+        CHECK(std::filesystem::is_regular_file(layout / "Conjure.Ui.dll", probe));
+        const core::result<std::string> deps =
+          core::vfs::native_file_system(layout, true).read_text_file("Conjure.Bootstrap.deps.json");
+        CONJURE_REQUIRE_OK(deps);
+        CHECK(deps.value().find("\"Conjure.Ui.dll\"") != std::string::npos);
 
         // In an isolated process this starts the self-contained runtime; in a shared process the host
         // attaches to the runtime already running (D1) with a warning.

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The restricted SDK (docs/design/19_ui_system.md 9.6): the types both game code and UI code use, and the UI
+       exceptions. It references only the .NET libraries; Conjure.Managed references it and keeps forwarders for the
+       types that moved here, so a game assembly built against the SDK before the move still binds. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>Conjure</RootNamespace>
+    <AssemblyName>Conjure.Ui</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DebugType>portable</DebugType>
+    <!-- Conjure.Ui.xml lies beside the dll in the SDK folders, as Conjure.Managed.xml does. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Conjure.Managed" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Color.cs" />
+    <Compile Include="UiNativeApi.g.cs" />
+    <Compile Include="UiStatusMapping.cs" />
+    <Compile Include="Exceptions/UiReadOnlyException.cs" />
+    <Compile Include="Interop/BindingStatus.g.cs" />
+    <Compile Include="Interop/ConjureNativeException.cs" />
+    <Compile Include="Interop/UiNative.cs" />
+  </ItemGroup>
+</Project>

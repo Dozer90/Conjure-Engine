@@ -104,15 +104,25 @@ public static unsafe class NativeCheck
 }
 
 /// <summary>
-/// BindingStatus to exception type.
+/// BindingStatus to exception type. The statuses a UI script can meet map to Conjure.Ui's exceptions, so game code
+/// and UI code catch one type for one status.
 /// </summary>
 public static class BindingStatusMap
 {
     public static Exception Create(BindingStatus status, string message)
     {
         string text = message.Length == 0 ? BindingStatusNames.Of(status) : message;
+        Exception? ui = UiStatusMapping.Create(status, text);
+        if (ui != null)
+        {
+            return ui;
+        }
         switch (status)
         {
+            case BindingStatus.InstanceNotAlive:
+                return new UiInstanceNotAliveException(text);
+            case BindingStatus.ContractMismatch:
+                return new UiContractMismatchException(text);
             case BindingStatus.EntityNotAlive:
                 return new EntityNotAliveException(text);
             case BindingStatus.AssetNotLoaded:

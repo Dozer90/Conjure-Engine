@@ -10,6 +10,9 @@ Feeds small native_api.h texts to parse_records() and asserts that every conjure
 normalised lines (padding members included, default member initialisers and comments left out), that a member,
 enumerator, alignment or managed-callback change changes the layout hash while a cosmetic one does not (sweep F445),
 and that a record the generator cannot read (a nested definition, a union, a missing ';') fails the run.
+Builds the UI SDK's mirror (ui_mirrored_entries) from small tables and asserts the order and table indices, that a
+ui group split by another entry or a table without a mirrored entry fails the run, and that the mirror's layout
+hash changes with an entry's index or signature.
 Runs as the CTest entry `native_api.generator_tool`; no third-party test framework is needed.
 """
 
@@ -308,6 +311,84 @@ def real_header_records(generator) -> None:
     assert generator.parse_version(header_text) >= 2, generator.parse_version(header_text)
 
 
+def ui_table(ui: str, after: str = "") -> str:
+    return table(
+        "CONJURE_NATIVE_FN(log, write, void, (uint8_t level, const char *text, int32_t length))\n",
+        "CONJURE_NATIVE_FN(diagnostics, last_error, int32_t, (int32_t *code, char *buffer, int32_t size))\n"
+        "CONJURE_NATIVE_FN(time, set_scale, void, (float scale))\n" + ui + after)
+
+
+def ui_mirror_without_group(generator) -> None:
+    entries, _ = generator.parse_entries(ui_table(""))
+    mirrored = generator.ui_mirrored_entries(entries)
+    assert [(item.c_name, item.index) for item in mirrored] == [("log_write", 0), ("diagnostics_last_error", 1)], \
+        [(item.c_name, item.index) for item in mirrored]
+
+
+def ui_mirror_appends_the_contiguous_group(generator) -> None:
+    entries, _ = generator.parse_entries(ui_table(
+        "CONJURE_NATIVE_FN(ui, is_alive, int32_t, (uint64_t instance))\n"
+        "CONJURE_NATIVE_FN(ui, show_screen, int32_t, (uint64_t instance))\n"))
+    mirrored = generator.ui_mirrored_entries(entries)
+    assert [(item.c_name, item.index) for item in mirrored] == [
+        ("log_write", 0), ("diagnostics_last_error", 1), ("ui_is_alive", 3), ("ui_show_screen", 4)
+    ], [(item.c_name, item.index) for item in mirrored]
+    text = generator.generate_ui_cs(mirrored, generator.ui_layout_hash(mirrored))
+    assert "TableIndices => new ushort[] { 0, 1, 3, 4 };" in text, text
+    assert "delegate* unmanaged<ulong, int> UiShowScreen;" in text, text
+
+
+def ui_mirror_refuses_a_gap_or_a_missing_entry(generator) -> None:
+    gap, _ = generator.parse_entries(ui_table(
+        "CONJURE_NATIVE_FN(ui, is_alive, int32_t, (uint64_t instance))\n"
+        "CONJURE_NATIVE_FN(time, get_scale, float, (void))\n"
+        "CONJURE_NATIVE_FN(ui, show_screen, int32_t, (uint64_t instance))\n"))
+    try:
+        generator.ui_mirrored_entries(gap)
+    except SystemExit as stop:
+        assert "not one contiguous run" in str(stop), stop
+    else:
+        raise AssertionError("a ui group split by another entry was accepted")
+    no_log, _ = generator.parse_entries(table(
+        "CONJURE_NATIVE_FN(core, ping, void, (void))\n",
+        "CONJURE_NATIVE_FN(diagnostics, last_error, int32_t, (int32_t *code, char *buffer, int32_t size))\n"))
+    try:
+        generator.ui_mirrored_entries(no_log)
+    except SystemExit as stop:
+        assert "log_write" in str(stop), stop
+    else:
+        raise AssertionError("a table without log_write was accepted")
+
+
+def ui_layout_hash_covers_index_and_signature(generator) -> None:
+    def hash_of(text: str) -> int:
+        entries, _ = generator.parse_entries(text)
+        return generator.ui_layout_hash(generator.ui_mirrored_entries(entries))
+
+    group = "CONJURE_NATIVE_FN(ui, is_alive, int32_t, (uint64_t instance))\n"
+    base = hash_of(ui_table(group))
+    moved = hash_of(ui_table("CONJURE_NATIVE_FN(time, get_scale, float, (void))\n" + group))
+    retyped = hash_of(ui_table("CONJURE_NATIVE_FN(ui, is_alive, int32_t, (uint32_t instance))\n"))
+    spaced = hash_of(ui_table("CONJURE_NATIVE_FN(ui, is_alive, int32_t, ( uint64_t  instance ))\n"))
+    assert len({base, moved, retyped}) == 3, (base, moved, retyped)
+    assert spaced == base, (spaced, base)
+
+
+def status_comment_is_its_summary(generator) -> None:
+    statuses = generator.parse_statuses(
+        "CONJURE_BINDINGS_STATUS(NONE)  /* success */ \\\n"
+        "// CONJURE_BINDINGS_STATUS(COMMENTED_OUT) /* never read */\n"
+        "CONJURE_BINDINGS_STATUS(NOT_FOUND) /*  no path   or name matches */ \\\n"
+        "CONJURE_BINDINGS_STATUS(INTERNAL)\n")
+    assert statuses == [("NONE", "success"), ("NOT_FOUND", "no path or name matches"), ("INTERNAL", "")], statuses
+    text = generator.generate_status_cs(statuses)
+    assert "    /// <summary>\n    /// Success.\n    /// </summary>\n    None = 0,\n" in text, text
+    expected = ("    None = 0,\n\n    /// <summary>\n    /// No path or name matches.\n    /// </summary>\n"
+                "    NotFound = 1,\n")
+    assert expected in text, text
+    assert "    NotFound = 1,\n    Internal = 2,\n" in text, text
+
+
 def main() -> int:
     generator = load_generator()
     cases = [
@@ -338,6 +419,16 @@ def main() -> int:
         ),
         ("generate_native_api - a record the generator cannot read fails the run", unreadable_record_fails),
         ("generate_native_api - every conjure_* definition of the real header is hashed", real_header_records),
+        ("generate_native_api - the UI mirror holds log_write and diagnostics_last_error with no ui group",
+         ui_mirror_without_group),
+        ("generate_native_api - the UI mirror appends the contiguous ui group with its table indices",
+         ui_mirror_appends_the_contiguous_group),
+        ("generate_native_api - a ui group split by another entry or a missing mirrored entry fails the run",
+         ui_mirror_refuses_a_gap_or_a_missing_entry),
+        ("generate_native_api - the UI layout hash changes with an entry's index or signature, not its spacing",
+         ui_layout_hash_covers_index_and_signature),
+        ("generate_native_api - a status's block comment becomes its summary, and a status without one has none",
+         status_comment_is_its_summary),
     ]
     failures: list[str] = []
     for title, case in cases:

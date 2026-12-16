@@ -17,10 +17,11 @@ using namespace conjure::scripting;
 
 namespace {
 
-    constexpr std::array<std::string_view, 3> ANCHOR_FILES = {
+    constexpr std::array<std::string_view, 4> ANCHOR_FILES = {
         "Conjure.Bootstrap.dll",
         "Conjure.Bootstrap.runtimeconfig.json",
         "Conjure.Managed.dll",
+        "Conjure.Ui.dll",
     };
 }
 

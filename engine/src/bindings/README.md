@@ -19,7 +19,7 @@ group. Design: `docs/design/15_bindings.md`; ARCHITECTURE 4.6 and 6;
 | `bindings.h` | umbrella include |
 | `log_category.h` | `LOG_BINDINGS` |
 | `bindings_error.inl` | `CONJURE_BINDINGS_FOR_EACH_STATUS(X)`: the status list, read by `tools/generate_native_api.py --status` |
-| `bindings_error.h` | `bindings_error` (16 codes), `BINDINGS_ERROR_COUNT`, `LAST_ERROR_CAPACITY`, `bindings_error_name`, `to_status` / `from_status`, `fail`, `map_error`, `last_error_code` / `last_error_message` / `clear_last_error` |
+| `bindings_error.h` | `bindings_error` (19 codes), `BINDINGS_ERROR_COUNT`, `LAST_ERROR_CAPACITY`, `bindings_error_name`, `to_status` / `from_status`, `fail`, `map_error`, `last_error_code` / `last_error_message` / `clear_last_error` |
 | `marshal.h` | the layout checks of the ABI records, `to_entity` / `from_entity`, `to_uuid` / `from_uuid`, the `vec2/3/4`, `quat`, `mat4` and `transform` conversions, `read_utf8`, `write_utf8`, `write_entities`, `rgba_to_color`, `structural_guard` |
 | `call_counters.h` | `native_function_id` (one enumerator per `.inl` line), `NATIVE_FUNCTION_COUNT`, `native_entry_descriptor`, `native_entry_descriptors()`, `function_name`, `find_function`, `is_bindings_owned`, `call_counters()`, `call_count`, `reset_call_counters`, `counting_thunk<Id, Ret(Args...)>` |
 | `native_api_entries.h` | `CONJURE_BINDINGS_FOR_EACH_ENTRY`, `CONJURE_BINDINGS_OWNS_GROUP`, `CONJURE_BINDINGS_GROUP_COMPILED`, `entries::*` (one function per owned entry), `stubs::stub_thunk`, `binding_context`, `group_available` / `group_compiled`, `fill_native_table`, `wrap_with_counters`, `is_scope_hook_installed`, `active_context`, `is_stub_installed` / `is_implementation_installed` / `is_counting_installed`, `detail::fail_entry` |
@@ -30,9 +30,13 @@ Private files: `entry_support.h` (the main-thread guard, entity and component re
 per-frame failure log and the fixups), `entries_*.cpp` (one file per group), `marshal.cpp`,
 `bindings_error.cpp`, `call_counters.cpp`, `bindings_subsystem.cpp`, `log_category.cpp`.
 
+`managed/Conjure.Ui`, the assembly UI scripts may reference, holds `Interop/ConjureNativeException.cs`, the
+generated `Interop/BindingStatus.g.cs`, `Color` and `UiReadOnlyException`; `Conjure.Managed` forwards the moved
+types (`Interop/TypeForwards.cs`) and hands it the entries of `UiNativeApi.g.cs` at the handshake.
+
 The managed side (`managed/Conjure.Managed`): `Interop/NativeCheck.cs` (`ThrowIfFailed`, `ReadLastError`,
-`BindingStatusMap`), `Interop/ConjureNativeException.cs`, `Interop/Utf8Marshal.cs`,
-`Interop/AssetRefBinder.cs`, the generated `Interop/BindingStatus.g.cs`, the facades `Transform`,
+`BindingStatusMap`), `Interop/BindingExceptions.cs`, `Interop/Utf8Marshal.cs`, `Interop/AssetRefBinder.cs`,
+the generated `Interop/BindingStatusNames.g.cs`, the facades `Transform`,
 `Rigidbody`, `CharacterController`, `Physics`, `LayerMask`, `RaycastHit`, `AudioSource`, `Audio`, `Prefab`,
 `Scene`, `Input` (the `Input.Bindings.cs` half), `Entity` (the `Entity.Hierarchy.cs` half),
 `AssetRef<T>`, `AssetId`, `AssetState`, the `IAssetType` tags, `Diagnostics` and `Modules.Registry`, and the
@@ -94,7 +98,8 @@ failure. Every failure goes through `fail()`, which formats `"<entry>: <detail>"
 512-byte last-error buffer without allocating; `diagnostics_last_error` hands it to managed code, where
 `NativeCheck.ThrowIfFailed` maps the code to an exception (`EntityNotAliveException`,
 `AssetNotLoadedException`, `NotSupportedException`, `InvalidOperationException`, `ArgumentException`,
-`KeyNotFoundException`, else `ConjureNativeException`). Predicates (`IsAlive`, `IsPlaying`, `IsSleeping`,
+`KeyNotFoundException`, the UI exceptions for `READ_ONLY`, `INSTANCE_NOT_ALIVE` and `CONTRACT_MISMATCH`, else
+`ConjureNativeException`). Predicates (`IsAlive`, `IsPlaying`, `IsSleeping`,
 `GetChildren`, `FindBy*`) never throw on dead entities (B11). A hierarchy request refused for its arguments
 (`SELF_PARENT`, `HIERARCHY_CYCLE`, `HIERARCHY_TOO_DEEP`, `INVALID_SIBLING_INDEX`) maps to `INVALID_ARGUMENT`.
 Getters have no side effects: `entity_get_guid` reports `COMPONENT_MISSING` for an entity without a

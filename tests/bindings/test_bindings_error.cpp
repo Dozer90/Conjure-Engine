@@ -31,7 +31,18 @@ TEST_SUITE("bindings/bindings_error") {
         CHECK(from_status(42) == bindings_error::NONE);
         CHECK(from_status(-2) == bindings_error::ENTITY_NOT_ALIVE);
         CHECK(from_status(-1000) == bindings_error::INTERNAL);
-        CHECK(BINDINGS_ERROR_COUNT == 16);
+        CHECK(BINDINGS_ERROR_COUNT == 19);
+    }
+
+    TEST_CASE("bindings_error - the UI statuses follow INTERNAL with the codes managed maps to UI exceptions") {
+        // Append-only: the C# BindingStatus mirrors these values and NativeCheck maps each one to its exception.
+        CHECK(to_status(bindings_error::READ_ONLY) == -16);
+        CHECK(to_status(bindings_error::INSTANCE_NOT_ALIVE) == -17);
+        CHECK(to_status(bindings_error::CONTRACT_MISMATCH) == -18);
+        CHECK(bindings_error_name(bindings_error::READ_ONLY) == "READ_ONLY");
+        CHECK(bindings_error_name(bindings_error::INSTANCE_NOT_ALIVE) == "INSTANCE_NOT_ALIVE");
+        CHECK(bindings_error_name(bindings_error::CONTRACT_MISMATCH) == "CONTRACT_MISMATCH");
+        CHECK(from_status(-18) == bindings_error::CONTRACT_MISMATCH);
     }
 
     TEST_CASE("bindings_error - from_status of INT32_MIN is INTERNAL") {

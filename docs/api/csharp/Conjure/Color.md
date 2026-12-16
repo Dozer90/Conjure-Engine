@@ -10,7 +10,7 @@ kind: csharp-type
 |---|---|
 | Type | Struct |
 | Namespace | [`Conjure`](index.md) |
-| Assembly | `Conjure.Managed` |
+| Assembly | `Conjure.Ui` |
 | Implements | [`IEquatable<T>`](https://learn.microsoft.com/dotnet/api/system.iequatable-1) |
 
 <p>An RGBA colour with float channels (the COLOR field kind).</p>

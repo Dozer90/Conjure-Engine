@@ -7,7 +7,8 @@ namespace Conjure.ApiModel;
 
 /// <summary>
 /// Writes the model as JSON (schema_version 1), two-space indented with LF line ends, keys in a fixed order and
-/// empty values left out, so the committed file only changes where the SDK does.
+/// empty values left out, so the committed file only changes where the SDK does. A type from another assembly than
+/// the model's names its own, so a page can tell a game maker which assembly to reference.
 /// </summary>
 internal static class ModelWriter
 {
@@ -38,7 +39,7 @@ internal static class ModelWriter
             writer.WriteStartArray("types");
             foreach (TypeModel type in types)
             {
-                WriteType(writer, type);
+                WriteType(writer, type, assemblyName);
             }
             writer.WriteEndArray();
             writer.WriteEndObject();
@@ -47,13 +48,14 @@ internal static class ModelWriter
         return stream.ToArray();
     }
 
-    private static void WriteType(Utf8JsonWriter writer, TypeModel type)
+    private static void WriteType(Utf8JsonWriter writer, TypeModel type, string modelAssembly)
     {
         writer.WriteStartObject();
         writer.WriteString("id", type.Id);
         writer.WriteString("namespace", type.Namespace);
         writer.WriteString("name", type.Name);
         writer.WriteString("kind", type.Kind);
+        WriteOptional(writer, "assembly", type.Assembly == modelAssembly ? null : type.Assembly);
         WriteOptional(writer, "declaring_type", type.DeclaringType);
         WriteSignature(writer, "declaration", type.Declaration);
         WriteOptional(writer, "base", type.BaseType);

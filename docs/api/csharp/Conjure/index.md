@@ -9,7 +9,7 @@ kind: csharp-namespace
 
 |---|---|
 | Namespace | `Conjure` |
-| Assembly | `Conjure.Managed` |
+| Assembly | `Conjure.Managed`, `Conjure.Ui` |
 
 <!-- doc-content:purpose:start -->
 The core of scripting: entities and the scripts on them, the scene, input, time, physics, audio, cameras, rendering settings, assets, prefabs, modules and diagnostics.
@@ -43,6 +43,9 @@ The core of scripting: entities and the scripts on them, the scene, input, time,
 | [`Time`](Time.md) | Frame timing, read from the shared frame block. |
 | [`TooltipAttribute`](TooltipAttribute.md) | A tooltip for a field. |
 | [`UI`](UI.md) | The game's user interface. |
+| [`UiContractMismatchException`](UiContractMismatchException.md) | A generated <code><a href="UI.html">UI</a></code> facade does not match the screen it was used on (<code><a href="../Conjure.Interop/BindingStatus.html#member-contractmismatch">BindingStatus.ContractMismatch</a></code>): the screen's members changed since the facade was generated. |
+| [`UiInstanceNotAliveException`](UiInstanceNotAliveException.md) | The <code><a href="UI.html">UI</a></code> instance a call names no longer exists (<code><a href="../Conjure.Interop/BindingStatus.html#member-instancenotalive">BindingStatus.InstanceNotAlive</a></code>). |
+| [`UiReadOnlyException`](UiReadOnlyException.md) | A write to a <code><a href="UI.html">UI</a></code> member the writer may not change (<code><a href="../Conjure.Interop/BindingStatus.html#member-readonly">BindingStatus.ReadOnly</a></code>), such as game code setting a value the screen itself produces. |
 
 ## Structs
 

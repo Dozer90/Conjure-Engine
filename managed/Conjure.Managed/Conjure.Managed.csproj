@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The managed SDK (docs/design/03_scripting.md 4.1): lives in the default load context, owns every
-       [UnmanagedCallersOnly] entry point and the ScriptBehaviour base class. -->
+       [UnmanagedCallersOnly] entry point and the ScriptBehaviour base class. It references Conjure.Ui, the
+       restricted SDK of the shared types (docs/design/19_ui_system.md 9.6), which ships beside it. -->
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <RootNamespace>Conjure</RootNamespace>
@@ -36,7 +37,6 @@
     <Compile Include="Api/Attributes.cs" />
     <Compile Include="Api/Audio.cs" />
     <Compile Include="Api/Collision.cs" />
-    <Compile Include="Api/Color.cs" />
     <Compile Include="Api/Component.cs" />
     <Compile Include="Api/Entity.cs" />
     <Compile Include="Api/GamepadButton.cs" />
@@ -56,8 +56,8 @@
     <Compile Include="Api/Dod/ComponentType.cs" />
     <Compile Include="Api/Dod/QueryExclude.cs" />
     <Compile Include="Interop/AssetRefBinder.cs" />
-    <Compile Include="Interop/BindingStatus.g.cs" />
-    <Compile Include="Interop/ConjureNativeException.cs" />
+    <Compile Include="Interop/BindingExceptions.cs" />
+    <Compile Include="Interop/BindingStatusNames.g.cs" />
     <Compile Include="Interop/NativeCheck.cs" />
     <Compile Include="Interop/Utf8Marshal.cs" />
     <Compile Include="Api/AssetId.cs" />
@@ -87,5 +87,11 @@
     <Compile Include="Api/RenderSettings.cs" />
     <Compile Include="Api/Rendering.cs" />
     <Compile Include="Api/UI/UI.cs" />
+    <Compile Include="Api/UI/UiContractMismatchException.cs" />
+    <Compile Include="Api/UI/UiInstanceNotAliveException.cs" />
+    <Compile Include="Interop/TypeForwards.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Conjure.Ui/Conjure.Ui.csproj" />
   </ItemGroup>
 </Project>

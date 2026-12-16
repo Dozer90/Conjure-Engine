@@ -152,6 +152,17 @@ class RenderTests(Fixture):
         self.assertIn("## Nested Types", camera)
         self.assertIn("| [`Camera.Settings`](Camera.Settings.md) | What a camera starts with. |", camera)
 
+    def test_a_type_from_another_assembly_names_it(self):
+        data = json.loads(json.dumps(MODEL))
+        data["types"][2]["assembly"] = "Conjure.Ui"
+        self.write_model(data)
+        planned = docs_csharp.plan(self.root, {})
+        self.assertIn("| Assembly | `Conjure.Ui` |", planned[self.page("Conjure/IShape.md")])
+        self.assertIn("| Assembly | `Conjure.Managed` |", planned[self.page("Conjure/Camera.md")])
+        # A namespace names every assembly its types come from; one held by a single assembly names that one.
+        self.assertIn("| Assembly | `Conjure.Managed`, `Conjure.Ui` |", planned[self.page("Conjure/index.md")])
+        self.assertIn("| Assembly | `Conjure.Managed` |", planned[self.page("Conjure.Dod/index.md")])
+
     def test_nested_enum_and_interface_pages(self):
         planned = docs_csharp.plan(self.root, {})
         settings = planned[self.page("Conjure/Camera.Settings.md")]

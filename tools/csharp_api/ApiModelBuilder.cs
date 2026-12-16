@@ -29,6 +29,7 @@ internal sealed class TypeModel
     public required string Namespace { get; init; }
     public required string Name { get; init; }
     public required string Kind { get; init; }
+    public required string Assembly { get; init; }
     public string? DeclaringType { get; init; }
     public required Signature Declaration { get; init; }
     public string? BaseType { get; init; }
@@ -41,7 +42,7 @@ internal sealed class TypeModel
 
 /// <summary>
 /// Chooses the documented types and reads each one: every public type of the given namespaces, the named extra
-/// types, and every public type of the same assembly that their declarations use (so a signature never names a
+/// types, and every public type of the read assemblies that their declarations use (so a signature never names a
 /// type the reference leaves out). Members are the public, protected and protected internal ones a type declares;
 /// accessors, compiler-generated members and static constructors are not listed, and a delegate's members are its
 /// declaration.
@@ -51,16 +52,17 @@ internal sealed class ApiModelBuilder
     private const BindingFlags Declared = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic
         | BindingFlags.Instance | BindingFlags.Static;
 
-    private readonly Assembly _assembly;
+    private readonly IReadOnlyList<Assembly> _assemblies;
     private readonly XmlDocumentation _documentation;
     private readonly SignatureWriter _writer = new SignatureWriter();
     private readonly Dictionary<string, Type> _exported;
 
-    public ApiModelBuilder(Assembly assembly, XmlDocumentation documentation)
+    public ApiModelBuilder(IReadOnlyList<Assembly> assemblies, XmlDocumentation documentation)
     {
-        _assembly = assembly;
+        _assemblies = assemblies;
         _documentation = documentation;
-        _exported = assembly.GetExportedTypes().ToDictionary(type => DocumentationIds.Of(type), StringComparer.Ordinal);
+        _exported = assemblies.SelectMany(assembly => assembly.GetExportedTypes())
+            .ToDictionary(type => DocumentationIds.Of(type), StringComparer.Ordinal);
     }
 
     public List<TypeModel> Build(IReadOnlyCollection<string> namespaces, IReadOnlyCollection<string> extraTypes)
@@ -75,8 +77,9 @@ internal sealed class ApiModelBuilder
         }
         foreach (string name in extraTypes)
         {
-            Type type = _assembly.GetType(name, false)
-                ?? throw new ArgumentException("The assembly has no type " + name);
+            Type type = _assemblies.Select(assembly => assembly.GetType(name, false))
+                .FirstOrDefault(found => found != null)
+                ?? throw new ArgumentException("No read assembly has the type " + name);
             if (!_exported.ContainsKey(DocumentationIds.Of(type)))
             {
                 throw new ArgumentException("Not a public type: " + name);
@@ -143,6 +146,7 @@ internal sealed class ApiModelBuilder
             Namespace = type.Namespace ?? string.Empty,
             Name = DisplayName(type),
             Kind = kind,
+            Assembly = type.Assembly.GetName().Name ?? string.Empty,
             DeclaringType = type.IsNested ? DocumentationIds.Of(type.DeclaringType!) : null,
             Declaration = _writer.TypeDeclaration(type),
             BaseType = showsBase ? DocumentationIds.Of(Definition(baseType!)) : null,

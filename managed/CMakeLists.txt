@@ -43,7 +43,6 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Attributes.cs
     Conjure.Managed/Api/Audio.cs
     Conjure.Managed/Api/Collision.cs
-    Conjure.Managed/Api/Color.cs
     Conjure.Managed/Api/Component.cs
     Conjure.Managed/Api/Entity.cs
     Conjure.Managed/Api/GamepadButton.cs
@@ -63,8 +62,8 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/Dod/ComponentType.cs
     Conjure.Managed/Api/Dod/QueryExclude.cs
     Conjure.Managed/Interop/AssetRefBinder.cs
-    Conjure.Managed/Interop/BindingStatus.g.cs
-    Conjure.Managed/Interop/ConjureNativeException.cs
+    Conjure.Managed/Interop/BindingExceptions.cs
+    Conjure.Managed/Interop/BindingStatusNames.g.cs
     Conjure.Managed/Interop/NativeCheck.cs
     Conjure.Managed/Interop/Utf8Marshal.cs
     Conjure.Managed/Api/AssetId.cs
@@ -94,6 +93,21 @@ set(CONJURE_MANAGED_SDK_SOURCES
     Conjure.Managed/Api/RenderSettings.cs
     Conjure.Managed/Api/Rendering.cs
     Conjure.Managed/Api/UI/UI.cs
+    Conjure.Managed/Api/UI/UiContractMismatchException.cs
+    Conjure.Managed/Api/UI/UiInstanceNotAliveException.cs
+    Conjure.Managed/Interop/TypeForwards.cs
+)
+
+# The restricted SDK (docs/design/19_ui_system.md 9.6), which Conjure.Managed references: the bootstrap's build lays it
+# out beside Conjure.Managed.dll with Conjure.Ui.xml.
+set(CONJURE_MANAGED_UI_SOURCES
+    Conjure.Ui/Color.cs
+    Conjure.Ui/UiNativeApi.g.cs
+    Conjure.Ui/UiStatusMapping.cs
+    Conjure.Ui/Exceptions/UiReadOnlyException.cs
+    Conjure.Ui/Interop/BindingStatus.g.cs
+    Conjure.Ui/Interop/ConjureNativeException.cs
+    Conjure.Ui/Interop/UiNative.cs
 )
 
 # The SDK: building the bootstrap builds Conjure.Managed through its project reference and lays both
@@ -107,6 +121,7 @@ conjure_add_managed_project(
         Conjure.Bootstrap/Program.cs
         Conjure.Bootstrap/runtimeconfig.template.json
         ${CONJURE_MANAGED_SDK_SOURCES}
+        ${CONJURE_MANAGED_UI_SOURCES}
     SKIP_SOURCES_CHECK
 )
 # The bootstrap's SOURCES cover the referenced SDK too, so its project is checked on its own here (the
@@ -122,6 +137,16 @@ add_test(NAME conjure_managed_sources_match.managed
         -P "${CONJURE_MANAGED_CMAKE_FILE}"
 )
 set_tests_properties(conjure_managed_sources_match.managed PROPERTIES LABELS "managed" TIMEOUT 60)
+set(CONJURE_MANAGED_UI_SOURCES_ABSOLUTE ${CONJURE_MANAGED_UI_SOURCES})
+list(TRANSFORM CONJURE_MANAGED_UI_SOURCES_ABSOLUTE PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+string(REPLACE ";" "\\;" CONJURE_MANAGED_UI_SOURCES_ESCAPED "${CONJURE_MANAGED_UI_SOURCES_ABSOLUTE}")
+add_test(NAME conjure_managed_sources_match.ui
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCONJURE_MANAGED_CHECK_PROJECT=${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Ui/Conjure.Ui.csproj"
+        "-DCONJURE_MANAGED_CHECK_SOURCES=${CONJURE_MANAGED_UI_SOURCES_ESCAPED}"
+        -P "${CONJURE_MANAGED_CMAKE_FILE}"
+)
+set_tests_properties(conjure_managed_sources_match.ui PROPERTIES LABELS "managed" TIMEOUT 60)
 add_test(NAME conjure_managed_sources_match.bootstrap
     COMMAND "${CMAKE_COMMAND}"
         "-DCONJURE_MANAGED_CHECK_PROJECT=${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Bootstrap/Conjure.Bootstrap.csproj"
@@ -129,21 +154,32 @@ add_test(NAME conjure_managed_sources_match.bootstrap
         -P "${CONJURE_MANAGED_CMAKE_FILE}"
 )
 set_tests_properties(conjure_managed_sources_match.bootstrap PROPERTIES LABELS "managed" TIMEOUT 60)
-# The SDK's XML documentation ships beside Conjure.Managed.dll (game projects reference both); hashing a
-# missing file fails the entry.
+# The SDK's XML documentation ships beside Conjure.Managed.dll and Conjure.Ui.dll (game projects reference all of
+# them); hashing a missing file fails the entry.
 add_test(NAME conjure_managed_xml_docs.sdk
     COMMAND "${CMAKE_COMMAND}" -E sha256sum "${CONJURE_MANAGED_OUTPUT_ROOT}/Conjure.Managed.xml"
 )
 set_tests_properties(conjure_managed_xml_docs.sdk PROPERTIES LABELS "managed" TIMEOUT 60)
+add_test(NAME conjure_managed_xml_docs.ui
+    COMMAND "${CMAKE_COMMAND}" -E sha256sum "${CONJURE_MANAGED_OUTPUT_ROOT}/Conjure.Ui.xml"
+)
+set_tests_properties(conjure_managed_xml_docs.ui PROPERTIES LABELS "managed" TIMEOUT 60)
 # The C# API reference's model, docs/generated/csharp_api.json, matches the SDK this tree built: the entry builds the
-# model tool (tools/csharp_api) into its own directory and compares the model it writes with the committed one. A
-# public API or /// comment change fails it until `python tools/docs.py csharp` and `regenerate` are run. Without
-# Python there is no entry.
+# model tool (tools/csharp_api) into its own directory and compares the model it writes from Conjure.Managed.dll and
+# Conjure.Ui.dll with the committed one. A public API or /// comment change fails it until `python tools/docs.py
+# csharp` and `regenerate` are run. docs.csharp_model_tool is the model script's own self-test. Without Python there
+# is no entry.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME docs.csharp_model_tool
+        COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/tools/tests/test_csharp_api_model.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(docs.csharp_model_tool PROPERTIES LABELS "docs;tools" TIMEOUT 120)
     add_test(NAME docs.csharp_model_up_to_date
         COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/tools/csharp_api_model.py" --check
             --assembly "${CONJURE_MANAGED_OUTPUT_ROOT}/Conjure.Managed.dll"
+            --assembly "${CONJURE_MANAGED_OUTPUT_ROOT}/Conjure.Ui.dll"
             --dotnet "${CONJURE_DOTNET_EXECUTABLE}"
             --build-dir "${CMAKE_CURRENT_BINARY_DIR}/csharp_api"
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
@@ -213,8 +249,9 @@ set(managedSdkExportStamp "${CMAKE_CURRENT_BINARY_DIR}/conjure_managed_sdk_expor
 set(managedSdkExportProjects
     "${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Bootstrap/Conjure.Bootstrap.csproj"
     "${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Managed/Conjure.Managed.csproj"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Conjure.Ui/Conjure.Ui.csproj"
 )
-set(managedSdkExportSources ${CONJURE_MANAGED_SDK_SOURCES} Conjure.Bootstrap/Program.cs
+set(managedSdkExportSources ${CONJURE_MANAGED_SDK_SOURCES} ${CONJURE_MANAGED_UI_SOURCES} Conjure.Bootstrap/Program.cs
     Conjure.Bootstrap/runtimeconfig.template.json)
 list(TRANSFORM managedSdkExportSources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(
@@ -262,7 +299,7 @@ if(CONJURE_BUILD_TESTS)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         set(managedSdkExportBinaries "")
-        foreach(assembly IN ITEMS Conjure.Bootstrap Conjure.Managed)
+        foreach(assembly IN ITEMS Conjure.Bootstrap Conjure.Managed Conjure.Ui)
             foreach(extension IN ITEMS dll pdb)
                 list(APPEND managedSdkExportBinaries
                     --binary "${CONJURE_MANAGED_SDK_EXPORT_OUTPUT}/${assembly}.${extension}")
@@ -307,6 +344,7 @@ set(CONJURE_TEST_SCRIPT_SOURCES
     Conjure.TestScripts/Spawner.cs
     Conjure.TestScripts/Throwers.cs
     Conjure.TestScripts/TimeScaleProbe.cs
+    Conjure.TestScripts/UiAssemblyProbes.cs
 )
 
 if(CONJURE_BUILD_TESTS)

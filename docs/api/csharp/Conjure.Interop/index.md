@@ -9,7 +9,7 @@ kind: csharp-namespace
 
 |---|---|
 | Namespace | `Conjure.Interop` |
-| Assembly | `Conjure.Managed` |
+| Assembly | `Conjure.Managed`, `Conjure.Ui` |
 
 <!-- doc-content:purpose:start -->
 The few types of the scripting host that the rest of the API hands to scripts: asset ids, the script phases, the table of engine entries and the exceptions an engine call throws.

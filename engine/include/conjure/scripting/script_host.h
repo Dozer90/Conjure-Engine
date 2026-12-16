@@ -121,8 +121,9 @@ namespace conjure::scripting {
     [[nodiscard]] CONJURE_API core::result<host_mode> detect_host_mode(const std::filesystem::path &managedDirectory);
 
     /// <summary>
-    /// The anchor files a managed directory must hold (D2): Conjure.Bootstrap.dll, its runtime config and
-    /// Conjure.Managed.dll. MANAGED_SDK_MISSING naming the first absent file.
+    /// The anchor files a managed directory must hold (D2): Conjure.Bootstrap.dll, its runtime config,
+    /// Conjure.Managed.dll and Conjure.Ui.dll, which Conjure.Managed references. MANAGED_SDK_MISSING naming the first
+    /// absent file.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> validate_managed_directory(
       const std::filesystem::path &managedDirectory

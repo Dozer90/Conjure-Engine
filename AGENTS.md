@@ -168,7 +168,7 @@ Configure Windows trees only through `tools/build.py`: a tree configured from a 
       in headers, no Windows-macro enumerator names, no third-party includes in public headers,
       test naming, tests mirror headers). A change under `managed/` also passes
       `dotnet format --verify-no-changes managed/<project>/<project>.csproj` for `Conjure.Managed`,
-      `Conjure.Bootstrap` and `Conjure.TestScripts` (a blocking CI step).
+      `Conjure.Bootstrap`, `Conjure.TestScripts` and `Conjure.Ui` (a blocking CI step).
 - [ ] Public headers compile on their own (`conjure_header_check`, part of the default build) and
       are documented with `<summary>` blocks; module README updated.
 - [ ] No third-party header leaks into public headers (glm excepted).

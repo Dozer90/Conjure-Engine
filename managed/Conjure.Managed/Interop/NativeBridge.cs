@@ -100,6 +100,13 @@ public static unsafe class NativeBridge
                 Api = null;
                 return HandshakeRecordMismatch;
             }
+            if (!InstallUiTable(native))
+            {
+                Api = native;
+                Log(LogLevel.Error, "Conjure.Ui.dll was built for another native table than Conjure.Managed.dll");
+                Api = null;
+                return HandshakeRecordMismatch;
+            }
 
             Api = native;
             MainThreadId = Environment.CurrentManagedThreadId;
@@ -229,6 +236,37 @@ public static unsafe class NativeBridge
             return "";
         }
         return Encoding.UTF8.GetString(utf8, length);
+    }
+
+    /// <summary>
+    /// Copies the entries Conjure.Ui may call into its table (allocated once, kept for the process) and hands it the
+    /// table. False when the loaded Conjure.Ui.dll was generated from another native table than this assembly: the
+    /// layout hash this assembly was compiled with differs from the one the loaded Conjure.Ui.dll carries.
+    /// </summary>
+    private static bool InstallUiTable(NativeApi* native)
+    {
+        if (UiNative.LayoutHash != UiNativeApi.ExpectedLayoutHash)
+        {
+            return false;
+        }
+        // Both values come from the loaded Conjure.Ui.dll; the check bounds the writes below, it detects no other table.
+        ReadOnlySpan<ushort> indices = UiNativeApi.TableIndices;
+        if (indices.Length * sizeof(void*) != sizeof(UiNativeApi))
+        {
+            return false;
+        }
+        UiNativeApi* table = UiNative.Api;
+        if (table == null)
+        {
+            table = (UiNativeApi*)NativeMemory.AllocZeroed((nuint)sizeof(UiNativeApi));
+        }
+        void** slots = (void**)table;
+        for (int index = 0; index < indices.Length; ++index)
+        {
+            slots[index] = native->Pointer((NativeFunction)indices[index]);
+        }
+        UiNative.Api = table;
+        return true;
     }
 
     private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs arguments)

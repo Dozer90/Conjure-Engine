@@ -117,7 +117,7 @@ enum class script_host_status : u8 {
 <div class="function-declaration" id="function-validate-managed-directory-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; validate_managed_directory(
     <span class="k">const</span> std::filesystem::path &amp;managedDirectory);</code></pre></div>
 
-<p>The anchor files a managed directory must hold: <code>Conjure.Bootstrap.dll</code>, its runtime config and <code>Conjure.Managed.dll</code>. <code>MANAGED_SDK_MISSING</code> naming the first absent file.</p>
+<p>The anchor files a managed directory must hold: <code>Conjure.Bootstrap.dll</code>, its runtime config, <code>Conjure.Managed.dll</code> and <code>Conjure.Ui.dll</code>, which <code>Conjure.Managed</code> references. <code>MANAGED_SDK_MISSING</code> naming the first absent file.</p>
 
 <!-- doc-content:notes:start -->
 

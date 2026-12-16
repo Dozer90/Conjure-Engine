@@ -679,7 +679,7 @@ def render_type(model: Model, entry: dict, existing: str) -> str:
     namespace = entry["namespace"]
     rows = [("Type", type_label(entry)),
             ("Namespace", f"[`{namespace}`]({href(page, model.namespace_page(namespace))})"),
-            ("Assembly", f"`{model.assembly}`")]
+            ("Assembly", f"`{entry.get('assembly', model.assembly)}`")]
     if entry.get("declaring_type"):
         rows.append(("Declared in", type_link(model, context, entry["declaring_type"])))
     chain = inheritance_chain(model, entry)
@@ -745,10 +745,13 @@ def render_namespace(model: Model, namespace: str, existing: str) -> str:
     context = Context(model, page)
     purpose = existing_region(existing, "purpose") or NAMESPACE_PURPOSES.get(
         namespace, f"The types of the `{namespace}` namespace.")
+    entries = [entry for entry in model.types.values() if entry["namespace"] == namespace]
+    # A namespace can span assemblies (a type from another one carries its own "assembly"): the row names each.
+    assemblies = sorted({entry.get("assembly", model.assembly) for entry in entries} or {model.assembly})
     lines = ["---", "kind: csharp-namespace", "---", "", trail(model, page, None, None), "", "# " + namespace,
              "<!-- doc-template:csharp-namespace -->", "", "|---|---|", f"| Namespace | `{namespace}` |",
-             f"| Assembly | `{model.assembly}` |", "", content_region("purpose", purpose), ""]
-    entries = [entry for entry in model.types.values() if entry["namespace"] == namespace]
+             f"| Assembly | {', '.join(f'`{name}`' for name in assemblies)} |", "", content_region("purpose", purpose),
+             ""]
     for kind, heading, label in KIND_SECTIONS:
         group = sorted((entry for entry in entries if entry["kind"] == kind), key=lambda e: casefold_key(e["name"]))
         if not group:

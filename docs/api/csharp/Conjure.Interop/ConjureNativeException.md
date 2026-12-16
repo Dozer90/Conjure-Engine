@@ -10,7 +10,7 @@ kind: csharp-type
 |---|---|
 | Type | Class |
 | Namespace | [`Conjure.Interop`](index.md) |
-| Assembly | `Conjure.Managed` |
+| Assembly | `Conjure.Ui` |
 | Inheritance | [`Exception`](https://learn.microsoft.com/dotnet/api/system.exception) → `ConjureNativeException` |
 | Implements | [`ISerializable`](https://learn.microsoft.com/dotnet/api/system.runtime.serialization.iserializable) |
 
@@ -48,4 +48,4 @@ public class ConjureNativeException : Exception
 
 ## Derived Types
 
-<details><summary>Types that use this as a base</summary><ul><li><code><a href="AssetNotLoadedException.html">AssetNotLoadedException</a></code></li><li><code><a href="EntityNotAliveException.html">EntityNotAliveException</a></code></li></ul></details>
+<details><summary>Types that use this as a base</summary><ul><li><code><a href="AssetNotLoadedException.html">AssetNotLoadedException</a></code></li><li><code><a href="EntityNotAliveException.html">EntityNotAliveException</a></code></li><li><code><a href="../Conjure/UiContractMismatchException.html">UiContractMismatchException</a></code></li><li><code><a href="../Conjure/UiInstanceNotAliveException.html">UiInstanceNotAliveException</a></code></li><li><code><a href="../Conjure/UiReadOnlyException.html">UiReadOnlyException</a></code></li></ul></details>

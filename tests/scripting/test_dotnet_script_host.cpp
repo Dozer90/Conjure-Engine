@@ -295,4 +295,62 @@ TEST_SUITE("scripting/dotnet_script_host") {
         CHECK(fixture.runtime.entry(id)->is_live());
         CHECK(fixture.field_i64(id, "Created") == 1);
     }
+
+    TEST_CASE(
+      "dotnet_script_host - Conjure.Ui has one identity beside Conjure.Managed [dotnet]" * doctest::timeout(60)
+    ) {
+        // 19_ui_system.md 9.6: Color and the UI exceptions live in Conjure.Ui, which the default context loads once
+        // from the SDK folder; the game context resolves to that copy, and Conjure.Managed forwards the moved types,
+        // so a game assembly that names them in Conjure.Managed binds to the same types.
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture("v1", true);
+        std::error_code probe = {};
+        CHECK(std::filesystem::is_regular_file(managed_directory() / "Conjure.Ui.dll", probe));
+        CHECK_FALSE(std::filesystem::exists(test_scripts_assembly("v1").parent_path() / "Conjure.Ui.dll", probe));
+        const script_entry_id id = fixture.add_script(fixture.create_entity(), "Conjure.TestScripts.UiAssemblyProbe");
+        REQUIRE(fixture.runtime.entry(id)->is_live());
+        const core::json::document fields = fixture.fields_of(id);
+        CHECK(fields.root()["UiCopies"].as_i64(-1) == 1);
+        CHECK(fields.root()["InDefaultContext"].as_bool(false));
+        CHECK(fields.root()["BesideManaged"].as_bool(false));
+        CHECK(
+          fields.root()["Forwarded"].as_string() ==
+          "Conjure.Color,Conjure.Interop.BindingStatus,Conjure.Interop.ConjureNativeException"
+        );
+        CHECK(fields.root()["ColorThroughManaged"].as_bool(false));
+        CHECK(fields.root()["StatusThroughManaged"].as_bool(false));
+        CHECK(fields.root()["ExceptionThroughManaged"].as_bool(false));
+        CHECK(fields.root()["MutableStatics"].as_string() == "Conjure.Interop.UiNative.Api");
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("dotnet_script_host - the UI statuses map to the UI exceptions [dotnet]" * doctest::timeout(60)) {
+        // READ_ONLY is a Conjure.Ui exception, so UI code and game code catch one type; the two statuses only game
+        // code meets map to Conjure.Managed's. Every one keeps its status, and with no message the status name.
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        dotnet_fixture fixture("v1", true);
+        const script_entry_id id = fixture.add_script(fixture.create_entity(), "Conjure.TestScripts.UiStatusProbe");
+        REQUIRE(fixture.runtime.entry(id)->is_live());
+        CHECK(fixture.field_string(id, "ReadOnly") == "Conjure.UiReadOnlyException|Conjure.Ui|True|ui_set_i32: Health");
+        CHECK(
+          fixture.field_string(id, "InstanceNotAlive") ==
+          "Conjure.UiInstanceNotAliveException|Conjure.Managed|True|ui_get_i32: gone"
+        );
+        CHECK(
+          fixture.field_string(id, "ContractMismatch") ==
+          "Conjure.UiContractMismatchException|Conjure.Managed|True|ui_matches: Hud"
+        );
+        CHECK(fixture.field_string(id, "ReadOnlyUnnamed") == "Conjure.UiReadOnlyException|Conjure.Ui|True|READ_ONLY");
+        CHECK(
+          fixture.field_string(id, "InstanceNotAliveUnnamed") ==
+          "Conjure.UiInstanceNotAliveException|Conjure.Managed|True|INSTANCE_NOT_ALIVE"
+        );
+        CHECK(
+          fixture.field_string(id, "ContractMismatchUnnamed") ==
+          "Conjure.UiContractMismatchException|Conjure.Managed|True|CONTRACT_MISMATCH"
+        );
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
 }

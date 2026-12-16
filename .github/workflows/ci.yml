@@ -448,7 +448,7 @@ jobs:
           cmake --build --preset windows-msvc-debug --parallel --target conjure_header_check || exit /b 1
 
       # The C# layout gate (08_testing.md D17, code sweep F784): the formatter reads the rules from .editorconfig
-      # and a difference in any of the three managed projects fails the job. C++ has no formatter step:
+      # and a difference in any of the four managed projects fails the job. C++ has no formatter step:
       # tools/check_style.py above is its only style gate, because .clang-format cannot express
       # docs/CODE_STYLE.cpp (the two-space continuation indent) and stays an optional local aid.
       #
@@ -457,7 +457,7 @@ jobs:
       # (10.0.x, the newest release). The step prints global.json and the SDK version in use.
       #
       # The step is the last of the job and runs after a failed step too, so a C# difference cannot hide the
-      # header check or the other way round; the loop lets all three projects report before the step fails.
+      # header check or the other way round; the loop lets all four projects report before the step fails.
       - name: dotnet format
         if: ${{ !cancelled() }}
         shell: powershell
@@ -466,7 +466,7 @@ jobs:
           dotnet --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $status = 0
-          foreach ($project in 'Conjure.Managed', 'Conjure.Bootstrap', 'Conjure.TestScripts') {
+          foreach ($project in 'Conjure.Managed', 'Conjure.Bootstrap', 'Conjure.TestScripts', 'Conjure.Ui') {
             dotnet format --verify-no-changes "managed/$project/$project.csproj"
             if ($LASTEXITCODE -ne 0) { $status = 1 }
           }

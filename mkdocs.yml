@@ -158,6 +158,9 @@ nav:
               - "Transform": api/csharp/Conjure/Transform.md
               - "TransformData": api/csharp/Conjure/TransformData.md
               - "UI": api/csharp/Conjure/UI.md
+              - "UiContractMismatchException": api/csharp/Conjure/UiContractMismatchException.md
+              - "UiInstanceNotAliveException": api/csharp/Conjure/UiInstanceNotAliveException.md
+              - "UiReadOnlyException": api/csharp/Conjure/UiReadOnlyException.md
           - "Conjure.Components":
               - api/csharp/Conjure.Components/index.md
               - "AgxLook": api/csharp/Conjure.Components/AgxLook.md

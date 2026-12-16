@@ -11,9 +11,15 @@ instead of being dropped) and writes:
                                                          order), the NativeFunction enum and the entry names
   docs/generated/native_api_manifest.json                { hash, version, coreEntryCount, entries[...],
                                                          records[...] }
-  managed/Conjure.Managed/Interop/BindingStatus.g.cs     enum BindingStatus from the CONJURE_BINDINGS_STATUS
+  managed/Conjure.Ui/UiNativeApi.g.cs                    struct UiNativeApi: the entries the restricted UI SDK
+                                                         reaches (log_write, diagnostics_last_error and the ui
+                                                         group), their table indices and their own layout hash
+                                                         (19_ui_system.md 9.6)
+  managed/Conjure.Ui/Interop/BindingStatus.g.cs          enum BindingStatus from the CONJURE_BINDINGS_STATUS
                                                          lines of conjure/bindings/bindings_error.inl
                                                          (15_bindings.md 3.6; skipped when that file is absent)
+  managed/Conjure.Managed/Interop/BindingStatusNames.g.cs
+                                                         the enumerator names of the same lines
 
 The hash header also carries CONJURE_NATIVE_API_FOR_EACH_ENTRY_TYPED(X) (X(group, name, return, (arguments))
 per entry) and CONJURE_NATIVE_API_FOR_EACH_BINDINGS_ENTRY(X) (the same for the entries after the bindings
@@ -36,8 +42,12 @@ entry conjure_scripting_api_generated_up_to_date runs. The hand-written C# mirro
 (Interop/Records.cs) and of the managed table (Interop/ManagedApi.cs) are not read: the hash catches a stale
 build of them, not a mirror that was never updated.
 
+UiNativeApi's hash is FNV-1a 64 over "<table index> <hashed entry line>" per mirrored entry: Conjure.Managed compiles
+the constant in and compares it at the handshake with the one the loaded Conjure.Ui.dll carries, so a Conjure.Ui.dll
+from another build of the table is refused instead of calling the wrong entries.
+
 Usage:
-    python tools/generate_native_api.py            # regenerate the four outputs
+    python tools/generate_native_api.py            # regenerate the outputs
     python tools/generate_native_api.py --check    # exit 1 when any output differs from what would be generated
 """
 
@@ -57,7 +67,13 @@ DEFAULT_OUT_HASH = ROOT / "engine" / "include" / "conjure" / "scripting" / "nati
 DEFAULT_OUT_CS = ROOT / "managed" / "Conjure.Managed" / "Generated" / "NativeApi.g.cs"
 DEFAULT_OUT_MANIFEST = ROOT / "docs" / "generated" / "native_api_manifest.json"
 DEFAULT_STATUS_INL = ROOT / "engine" / "include" / "conjure" / "bindings" / "bindings_error.inl"
-DEFAULT_OUT_STATUS = ROOT / "managed" / "Conjure.Managed" / "Interop" / "BindingStatus.g.cs"
+DEFAULT_OUT_STATUS = ROOT / "managed" / "Conjure.Ui" / "Interop" / "BindingStatus.g.cs"
+DEFAULT_OUT_STATUS_NAMES = ROOT / "managed" / "Conjure.Managed" / "Interop" / "BindingStatusNames.g.cs"
+DEFAULT_OUT_UI_CS = ROOT / "managed" / "Conjure.Ui" / "UiNativeApi.g.cs"
+
+# The entries the restricted UI SDK reaches besides the ui group, in UiNativeApi's field order.
+UI_MIRRORED_ENTRIES = ("log_write", "diagnostics_last_error")
+UI_GROUP = "ui"
 
 BINDINGS_MARKER = "// --- bindings (R26) ---"
 
@@ -76,7 +92,8 @@ INVOCATION_PATTERN = re.compile(r"\bCONJURE_NATIVE_FN\s*\(")
 COMMENT_PATTERN = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 CONST_QUALIFIER_PATTERN = re.compile(r"\bconst\b")
 VERSION_PATTERN = re.compile(r"#define\s+CONJURE_NATIVE_API_VERSION\s+(\d+)")
-STATUS_PATTERN = re.compile(r"CONJURE_BINDINGS_STATUS\(\s*([A-Z][A-Z0-9_]*)\s*\)")
+# A status and the block comment after it on its line, which becomes its summary in BindingStatus.g.cs.
+STATUS_PATTERN = re.compile(r"CONJURE_BINDINGS_STATUS\(\s*([A-Z][A-Z0-9_]*)\s*\)[ \t]*(?:/\*(.*?)\*/)?")
 # Every struct, union or enum definition of native_api.h: the keyword and the text up to its opening brace.
 DEFINITION_PATTERN = re.compile(r"\b(struct|union|enum)\b([^;{}]*)\{")
 # The name in a definition head, after an optional 'class' and alignas(...); group 4 is the rest (": uint8_t").
@@ -582,18 +599,75 @@ def generate_cs(entries: list[entry], core_count: int, hash_value: int, version:
     return "\n".join(lines)
 
 
-def parse_statuses(inl_text: str) -> list[str]:
-    """The CONJURE_BINDINGS_STATUS names in order; the first must be NONE and the names must be unique."""
+def ui_mirrored_entries(entries: list[entry]) -> list[entry]:
+    """UI_MIRRORED_ENTRIES, then the ui group in table order; the group must be one contiguous run."""
+    by_name = {item.c_name: item for item in entries}
+    missing = [name for name in UI_MIRRORED_ENTRIES if name not in by_name]
+    if missing:
+        raise SystemExit(f"native_api.inl has no {', '.join(missing)} entry for UiNativeApi")
+    group = [item for item in entries if item.group == UI_GROUP]
+    if group and group[-1].index - group[0].index + 1 != len(group):
+        raise SystemExit(f"native_api.inl: the {UI_GROUP} group is not one contiguous run of entries")
+    return [by_name[name] for name in UI_MIRRORED_ENTRIES] + group
+
+
+def ui_layout_hash(mirrored: list[entry]) -> int:
+    value = FNV1A64_OFFSET_BASIS
+    for item in mirrored:
+        value = fnv1a64(f"{item.index} {item.hashed_line}".encode("utf-8"), value)
+    return value
+
+
+def generate_ui_cs(mirrored: list[entry], hash_value: int) -> str:
+    lines: list[str] = []
+    lines.append("// <auto-generated>")
+    lines.append("// Generated by tools/generate_native_api.py from engine/include/conjure/scripting/native_api.inl.")
+    lines.append("// Do not edit; regenerate instead. The CTest entry conjure_scripting_api_generated_up_to_date diffs it.")
+    lines.append("// </auto-generated>")
+    lines.append("#nullable enable")
+    lines.append("using System;")
+    lines.append("using System.Runtime.InteropServices;")
+    lines.append("")
+    lines.append("namespace Conjure.Interop;")
+    lines.append("")
+    lines.append("/// <summary>")
+    lines.append("/// The native entries the UI SDK may call, as unmanaged function pointers in the order of TableIndices.")
+    lines.append("/// Conjure.Managed copies them from conjure_native_api during the handshake.")
+    lines.append("/// </summary>")
+    lines.append("[StructLayout(LayoutKind.Sequential)]")
+    lines.append("internal unsafe struct UiNativeApi")
+    lines.append("{")
+    lines.append(f"    public const ulong ExpectedLayoutHash = 0x{hash_value:016X}UL;")
+    lines.append("")
+    for item in mirrored:
+        parameter_types = [cs_type(kind) for kind, _ in item.parameters()]
+        generic = ", ".join(parameter_types + [cs_type(item.returns)])
+        lines.append(f"    public delegate* unmanaged<{generic}> {pascal(item.c_name)};")
+    lines.append("")
+    lines.append("    /// <summary>")
+    lines.append("    /// The index in conjure_native_api of each entry above, in field order.")
+    lines.append("    /// </summary>")
+    indices = ", ".join(str(item.index) for item in mirrored)
+    lines.append(f"    public static ReadOnlySpan<ushort> TableIndices => new ushort[] {{ {indices} }};")
+    lines.append("}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def parse_statuses(inl_text: str) -> list[tuple[str, str]]:
+    """The CONJURE_BINDINGS_STATUS names in order, each with the text of the block comment after it ("" for none);
+    the first must be NONE and the names must be unique."""
     code = re.sub(r"//[^\n]*", "", inl_text)
-    names = STATUS_PATTERN.findall(code)
+    statuses = [(name, " ".join(comment.split())) for name, comment in STATUS_PATTERN.findall(code)]
+    names = [name for name, _ in statuses]
     if not names or names[0] != "NONE":
         raise SystemExit("bindings_error.inl must start with CONJURE_BINDINGS_STATUS(NONE)")
     if len(set(names)) != len(names):
         raise SystemExit("bindings_error.inl lists a status twice")
-    return names
+    return statuses
 
 
-def generate_status_cs(statuses: list[str]) -> str:
+def generate_status_cs(statuses: list[tuple[str, str]]) -> str:
     lines: list[str] = []
     lines.append("// <auto-generated>")
     lines.append("// Generated by tools/generate_native_api.py --status from engine/include/conjure/bindings/bindings_error.inl.")
@@ -609,9 +683,28 @@ def generate_status_cs(statuses: list[str]) -> str:
     lines.append("/// </summary>")
     lines.append("public enum BindingStatus : ushort")
     lines.append("{")
-    for index, name in enumerate(statuses):
+    for index, (name, comment) in enumerate(statuses):
+        if comment:
+            if index > 0:
+                lines.append("")
+            lines.append("    /// <summary>")
+            lines.append(f"    /// {comment[0].upper() + comment[1:]}.")
+            lines.append("    /// </summary>")
         lines.append(f"    {pascal(name.lower())} = {index},")
     lines.append("}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def generate_status_names_cs(statuses: list[str]) -> str:
+    lines: list[str] = []
+    lines.append("// <auto-generated>")
+    lines.append("// Generated by tools/generate_native_api.py --status from engine/include/conjure/bindings/bindings_error.inl.")
+    lines.append("// Do not edit; regenerate instead. The CTest entry conjure_scripting_api_generated_up_to_date diffs it.")
+    lines.append("// </auto-generated>")
+    lines.append("#nullable enable")
+    lines.append("")
+    lines.append("namespace Conjure.Interop;")
     lines.append("")
     lines.append("/// <summary>")
     lines.append("/// The enumerator names, indexed by BindingStatus; used in exception messages.")
@@ -682,6 +775,10 @@ def main(argv: list[str]) -> int:
         "--status", default=str(DEFAULT_STATUS_INL), help="bindings_error.inl to read (skipped when absent)"
     )
     parser.add_argument("--out-status", default=str(DEFAULT_OUT_STATUS), help="generated BindingStatus.g.cs")
+    parser.add_argument(
+        "--out-status-names", default=str(DEFAULT_OUT_STATUS_NAMES), help="generated BindingStatusNames.g.cs"
+    )
+    parser.add_argument("--out-ui-cs", default=str(DEFAULT_OUT_UI_CS), help="generated UiNativeApi.g.cs")
     parser.add_argument("--check", action="store_true", help="compare the outputs instead of writing them")
     args = parser.parse_args(argv)
 
@@ -697,10 +794,13 @@ def main(argv: list[str]) -> int:
         pathlib.Path(args.out_cs): generate_cs(entries, core_count, hash_value, version),
         pathlib.Path(args.out_manifest): generate_manifest(entries, records, core_count, hash_value, version),
     }
+    mirrored = ui_mirrored_entries(entries)
+    outputs[pathlib.Path(args.out_ui_cs)] = generate_ui_cs(mirrored, ui_layout_hash(mirrored))
     status_path = pathlib.Path(args.status)
     if status_path.exists():
         statuses = parse_statuses(status_path.read_text(encoding="utf-8"))
         outputs[pathlib.Path(args.out_status)] = generate_status_cs(statuses)
+        outputs[pathlib.Path(args.out_status_names)] = generate_status_names_cs([name for name, _ in statuses])
 
     if args.check:
         stale = []

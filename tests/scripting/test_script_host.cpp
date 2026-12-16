@@ -30,6 +30,7 @@ namespace {
     void write_anchor_files(const temp_directory &directory, std::string_view config) {
         CONJURE_REQUIRE_OK(directory.write_text("Conjure.Bootstrap.dll", "not a real assembly"));
         CONJURE_REQUIRE_OK(directory.write_text("Conjure.Managed.dll", "not a real assembly"));
+        CONJURE_REQUIRE_OK(directory.write_text("Conjure.Ui.dll", "not a real assembly"));
         CONJURE_REQUIRE_OK(directory.write_text("Conjure.Bootstrap.runtimeconfig.json", config));
     }
 }
@@ -143,6 +144,17 @@ TEST_SUITE("scripting/script_host") {
 
         write_anchor_files(directory, FRAMEWORK_CONFIG);
         CONJURE_CHECK_OK(validate_managed_directory(directory.path()));
+    }
+
+    TEST_CASE("validate_managed_directory - a folder without Conjure.Ui.dll is refused before the runtime starts") {
+        // Conjure.Managed references Conjure.Ui: without it the host would start and fail later, inside the handshake.
+        temp_directory directory = {};
+        write_anchor_files(directory, FRAMEWORK_CONFIG);
+        std::error_code removed = {};
+        REQUIRE(std::filesystem::remove(directory.path() / "Conjure.Ui.dll", removed));
+        const core::result<void> noUi = validate_managed_directory(directory.path());
+        CONJURE_CHECK_ERROR(noUi, scripting_error::MANAGED_SDK_MISSING);
+        CHECK(noUi.get_error().message().find("'Conjure.Ui.dll' is missing") != std::string::npos);
     }
 
     TEST_CASE("dotnet_script_host - a wrong managed directory fails without touching the runtime") {

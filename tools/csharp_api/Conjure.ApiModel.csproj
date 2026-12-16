@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Writes the model of the C# SDK that the documentation renders as the C# API reference
-       (tools/csharp_api_model.py runs it, tools/docs_csharp.py renders its output). It reads a built
-       Conjure.Managed.dll by reflection, without running any of its code, and the Conjure.Managed.xml beside it.
+       (tools/csharp_api_model.py runs it, tools/docs_csharp.py renders its output). It reads the built SDK
+       assemblies (Conjure.Managed.dll, Conjure.Ui.dll) by reflection, without running any of their code, and the
+       .xml beside each.
        It references no package, so a build needs no download. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

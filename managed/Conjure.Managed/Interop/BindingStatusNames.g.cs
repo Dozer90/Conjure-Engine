@@ -7,30 +7,6 @@
 namespace Conjure.Interop;
 
 /// <summary>
-/// Why an engine call failed: a failing call returns the negative of its code. New codes are only added at the
-/// end, so a code keeps its meaning across versions.
-/// </summary>
-public enum BindingStatus : ushort
-{
-    None = 0,
-    NotSupported = 1,
-    EntityNotAlive = 2,
-    ComponentMissing = 3,
-    InvalidArgument = 4,
-    NotFound = 5,
-    BufferTooSmall = 6,
-    WrongThread = 7,
-    NotInPhase = 8,
-    StructureLocked = 9,
-    AssetNotLoaded = 10,
-    AssetTypeMismatch = 11,
-    SceneNotFound = 12,
-    PrefabInvalid = 13,
-    TableIncomplete = 14,
-    Internal = 15,
-}
-
-/// <summary>
 /// The enumerator names, indexed by BindingStatus; used in exception messages.
 /// </summary>
 public static class BindingStatusNames
@@ -53,6 +29,9 @@ public static class BindingStatusNames
         "PREFAB_INVALID",
         "TABLE_INCOMPLETE",
         "INTERNAL",
+        "READ_ONLY",
+        "INSTANCE_NOT_ALIVE",
+        "CONTRACT_MISMATCH",
     };
 
     public static string Of(BindingStatus status)

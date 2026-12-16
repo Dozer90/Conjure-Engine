@@ -367,20 +367,48 @@ TEST_SUITE("scripting/managed_build") {
         // The scripted project the nightly and the editor's FU-PDB case export holds scripts/Game.csproj as the
         // editor's script.create writes it, which is managed/Conjure.Templates/Game/Game.csproj byte for byte. It was
         // a third hand-kept copy and had drifted from the template; the feature_test sample's project is the same
-        // kind of copy (code sweep F447 changed all three together).
+        // kind of copy (code sweep F447 changed all three together), as is every test project's.
         // read_file, not read_text_file, which would drop a byte order mark.
         core::vfs::native_file_system sources(scripting_test::source_root(), true);
         const core::result<std::vector<std::byte>> game =
           sources.read_file("managed/Conjure.Templates/Game/Game.csproj");
         CONJURE_REQUIRE_OK(game);
         REQUIRE_FALSE(game.value().empty());
-        for (const std::string_view copy :
-             {"tests/assets/projects/scripted/scripts/Game.csproj", "samples/feature_test/scripts/Game.csproj"}) {
+        std::vector<std::string> copies = {"samples/feature_test/scripts/Game.csproj"};
+        std::error_code listing = {};
+        for (const std::filesystem::directory_entry &project :
+             std::filesystem::directory_iterator(scripting_test::source_root() / "tests/assets/projects", listing)) {
+            if (std::filesystem::is_regular_file(project.path() / "scripts" / "Game.csproj", listing)) {
+                const std::string name = project.path().filename().generic_string();
+                copies.push_back(std::format("tests/assets/projects/{}/scripts/Game.csproj", name));
+            }
+        }
+        REQUIRE_FALSE(listing);
+        CHECK(std::ranges::find(copies, "tests/assets/projects/scripted/scripts/Game.csproj") != copies.end());
+        for (const std::string &copy : copies) {
             CAPTURE(copy);
             const core::result<std::vector<std::byte>> bytes = sources.read_file(copy);
             CONJURE_REQUIRE_OK(bytes);
             CHECK(bytes.value() == game.value());
         }
+    }
+
+    TEST_CASE("managed projects - the game template and the test scripts reference Conjure.Ui from the SDK folder") {
+        // 19_ui_system.md 9.6: Color and the UI exceptions live in Conjure.Ui.dll beside Conjure.Managed.dll, so a game
+        // project needs both references (a script using Color fails with CS0012 otherwise), and the template's check
+        // names a folder missing either instead of leaving an unrelated reference error. The template's copies are
+        // its byte copies (the case above).
+        core::vfs::native_file_system sources(scripting_test::source_root(), true);
+        const core::result<std::string> game = sources.read_text_file("managed/Conjure.Templates/Game/Game.csproj");
+        CONJURE_REQUIRE_OK(game);
+        CHECK(game.value().find("<HintPath>$(ConjureManagedDir)/Conjure.Managed.dll</HintPath>") != std::string::npos);
+        CHECK(game.value().find("<HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>") != std::string::npos);
+        CHECK(game.value().find("!Exists('$(ConjureManagedDir)/Conjure.Managed.dll')") != std::string::npos);
+        CHECK(game.value().find("!Exists('$(ConjureManagedDir)/Conjure.Ui.dll')") != std::string::npos);
+        const core::result<std::string> scripts =
+          sources.read_text_file("managed/Conjure.TestScripts/Conjure.TestScripts.csproj");
+        CONJURE_REQUIRE_OK(scripts);
+        CHECK(scripts.value().find("<HintPath>$(ConjureManagedDir)/Conjure.Ui.dll</HintPath>") != std::string::npos);
     }
 
     TEST_CASE("regression - code sweep F447 the game template and its copies enable dynamic loading") {

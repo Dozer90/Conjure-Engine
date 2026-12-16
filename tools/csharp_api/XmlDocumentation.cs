@@ -29,7 +29,7 @@ internal sealed class DocComment
     public bool InheritDoc { get; init; }
 }
 
-/// <summary>Conjure.Managed.xml: the compiler's copy of every /// comment, by documentation id.</summary>
+/// <summary>The compiler's copy of every /// comment of the read assemblies' .xml files, by documentation id.</summary>
 internal sealed class XmlDocumentation
 {
     private readonly Dictionary<string, XElement> _members;
@@ -39,21 +39,24 @@ internal sealed class XmlDocumentation
         _members = members;
     }
 
-    public static XmlDocumentation Load(string path)
+    public static XmlDocumentation Load(IEnumerable<string> paths)
     {
-        XDocument document = XDocument.Load(path, LoadOptions.PreserveWhitespace);
         var members = new Dictionary<string, XElement>(StringComparer.Ordinal);
-        XElement? list = document.Root?.Element("members");
-        if (list == null)
+        foreach (string path in paths)
         {
-            throw new InvalidDataException(path + " has no <members> element");
-        }
-        foreach (XElement member in list.Elements("member"))
-        {
-            string? name = member.Attribute("name")?.Value;
-            if (name != null)
+            XDocument document = XDocument.Load(path, LoadOptions.PreserveWhitespace);
+            XElement? list = document.Root?.Element("members");
+            if (list == null)
             {
-                members[name] = member;
+                throw new InvalidDataException(path + " has no <members> element");
+            }
+            foreach (XElement member in list.Elements("member"))
+            {
+                string? name = member.Attribute("name")?.Value;
+                if (name != null)
+                {
+                    members[name] = member;
+                }
             }
         }
         return new XmlDocumentation(members);

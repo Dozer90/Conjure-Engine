@@ -285,8 +285,9 @@ through `precondition::DOTNET_RUNTIME` when no .NET 8+ runtime is installed. The
 `dotnet` themselves (the self-contained publish, the test-scripts build) live in
 `conjure_scripting_slow_tests` (`tests/scripting/slow/`, labels `scripting;dotnet;slow`, 900 s timeout),
 which the default test presets exclude. `conjure_scripting_api_generated_up_to_date` checks that
-`native_api_hash.h`, `managed/Conjure.Managed/Generated/NativeApi.g.cs` and
-`docs/generated/native_api_manifest.json` match `native_api.inl`; after editing the table run
+`native_api_hash.h`, `managed/Conjure.Managed/Generated/NativeApi.g.cs`, `managed/Conjure.Ui/UiNativeApi.g.cs`
+(the entries `Conjure.Ui` may call, with their own layout hash), the two status files and
+`docs/generated/native_api_manifest.json` match `native_api.inl` and `bindings_error.inl`; after editing either run
 `python tools/generate_native_api.py`. The `conjure_managed_sources_match.*` entries check that every
 C# project's explicit compile items and the CMake source lists agree.
 The A10-1 case of `test_script_host.cpp` (`is_runtime_available` with a managed directory) proves the

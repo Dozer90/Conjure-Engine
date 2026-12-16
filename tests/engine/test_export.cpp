@@ -529,8 +529,8 @@ namespace {
     /// Lays out in 'directory' what the engine side of a [dotnet] export builds and returns the bootstrap project:
     /// global.json, so that the SDK the repository pins builds it; an empty git repository, which gives no source
     /// root as a folder outside git gives none, so the case behaves the same whether the build tree lies in a
-    /// checkout or not; and copies of managed/Directory.Build.props, Conjure.Bootstrap and Conjure.Managed below
-    /// engine/managed.
+    /// checkout or not; and copies of managed/Directory.Build.props, Conjure.Bootstrap, Conjure.Managed and
+    /// Conjure.Ui (which Conjure.Managed references) below engine/managed.
     /// </summary>
     [[nodiscard]] std::filesystem::path stage_engine_managed(const temp_directory &directory) {
         CONJURE_REQUIRE_OK(directory.write_text(".git/HEAD", "ref: refs/heads/main\n"));
@@ -545,6 +545,7 @@ namespace {
         copy_from_source("managed/Directory.Build.props", engineManaged / "Directory.Build.props");
         copy_from_source("managed/Conjure.Bootstrap", engineManaged / "Conjure.Bootstrap");
         copy_from_source("managed/Conjure.Managed", engineManaged / "Conjure.Managed");
+        copy_from_source("managed/Conjure.Ui", engineManaged / "Conjure.Ui");
         return engineManaged / "Conjure.Bootstrap" / "Conjure.Bootstrap.csproj";
     }
 
