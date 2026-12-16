@@ -94,6 +94,7 @@ the right, y up to the rectangle's top edge).
 | `pages` | `DEFAULT_GLYPH_POOL_PAGES` (16) | 1 to `GLYPH_POOL_MAX_PAGES` (16383) |
 | `rasterisePerFrame` | `DEFAULT_RASTERISE_PER_FRAME` (256) | at least 1 |
 | `requestCapacity` | 4096 | at least 1 |
+| `installedRasteriser` | `true`: the pool picks up the process's installed rasteriser | none; `false` for a pool whose owner does not hold the rasteriser's library |
 
 | `glyph_pool_stats` | Counts |
 |---|---|
@@ -110,8 +111,8 @@ the right, y up to the rectangle's top edge).
 A frame has three steps, in this order, and a glyph asked for in a frame is drawn in that frame.
 
 1. **`begin_frame()`**, on the main thread. It clears the dirty list and the requests (a request made after the
-   frame's last `rasterise()` is dropped and asked again next frame), picks up the installed rasteriser, and destroys
-   the faces of font payloads that only the pool still holds.
+   frame's last `rasterise()` is dropped and asked again next frame), picks up the installed rasteriser (unless the
+   desc's `installedRasteriser` is false), and destroys the faces of font payloads that only the pool still holds.
 2. **`lookup(family, key)`** for every glyph the frame draws. A cached glyph answers at once and marks its page drawn
    this frame. A glyph that is not cached is queued and answers `REQUESTED` with a request number; a second lookup of
    it in the frame gets the same number. The UI's paint looks up every label of the frame before it rasterises, and
@@ -128,7 +129,7 @@ subsystem uploads exactly those pages to the renderer.
 > `key.family` must be `family.identity()` (asserted), and the pool keeps the family's payload alive while it holds a
 > face or a request of it. Look glyphs up with the family you laid the run out with.
 
-`lookup()` answers `REQUESTED` with `NO_GLYPH_REQUEST`, queuing nothing, when no rasteriser is installed (DYNAMIC text
+`lookup()` answers `REQUESTED` with `NO_GLYPH_REQUEST`, queuing nothing, when the pool has no rasteriser (DYNAMIC text
 then draws nothing) or when the frame already holds `requestCapacity` distinct requests (the glyph is asked again
 next frame). `result(NO_GLYPH_REQUEST)` is `REQUESTED`.
 
@@ -193,7 +194,11 @@ has a new identity, so the next frame draws it as a cold pool would.
 ## The rasteriser the pool uses
 
 The pool draws through the process's installed rasteriser, which the engine installs at startup from the
-`conjure_freetype` component ([The FreeType rasteriser](freetype-rasteriser.md)). `begin_frame()` picks up a change:
+`conjure_freetype` component ([The FreeType rasteriser](freetype-rasteriser.md)), when its application holds
+`conjure_freetype`. The library unloads when the last application holding it stops, so the UI subsystem of an
+application that does not hold it sets `installedRasteriser` to false: its pool never picks up the rasteriser, never
+calls into a library another application may unload, and its DYNAMIC text draws nothing. `begin_frame()` picks up a
+change:
 a newly installed rasteriser drops the old one's contexts and faces, and glyphs the old one refused are asked again.
 
 > [!WARNING]

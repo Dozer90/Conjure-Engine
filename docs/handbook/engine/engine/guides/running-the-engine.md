@@ -335,6 +335,10 @@ needs one (C++ guide: [Export and diagnostics](export-and-diagnostics.md#runtime
 > lets go of it after its subsystems, and with them the UI's glyph pool, have stopped: it uninstalls the rasteriser
 > (`text::uninstall_glyph_rasteriser()`), then unloads the library. So one application's `shutdown()` never unloads
 > code another still runs. Like the rest of startup and shutdown, this is main-thread only.
+>
+> The rasteriser is process-wide, but only a holder's glyph pool uses it. An application that does not hold the
+> component, such as a cooked game whose `project.json` lists none or a run whose own load failed, draws `DYNAMIC`
+> text as nothing, even while another application in the process holds it.
 
 ### The game UI subsystem
 

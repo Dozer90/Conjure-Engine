@@ -62,7 +62,7 @@ core::result<f32> text_width(layout_cache &cache, const font_family &family, std
 | Type | Fields |
 |---|---|
 | `text_style` | `family` (a `font_family`, the tofu family by default) and `sizePx` (the em in pixels, 16 by default) |
-| `layout_request` | `text` (UTF-8, as the UI store holds it), `style`, and `maxWidthPx` (0: no limit) |
+| `layout_request` | `text` (UTF-8, as the UI store holds it), `style`, and `maxWidthPx` (0: no limit, not no room) |
 | `positioned_glyph` | `glyph` (the glyph id), `penX` (pixels from the run's origin, kerning applied) and `cluster` (the byte offset of the character it came from) |
 | `text_metrics` | `size` (`x` to the end of the last advance, `y` one line high), `baseline` (from the top), `lineCount` (1 in this build) and `truncated` |
 | `laid_out_text` | `glyphs`, a span the cache owns, and `metrics` |
@@ -113,6 +113,8 @@ font units as integers and scaled once per glyph by `sizePx / units_per_em()`, s
 - `cluster` is the byte offset of the glyph's character in `text`, so a caret or a selection maps back to the string.
 - With `maxWidthPx` above 0, the first glyph whose advance would end past it stops the run, and
   `metrics.truncated` is true. This build neither wraps nor adds an ellipsis.
+- `maxWidthPx` 0 means no limit, not no room. A caller whose box is 0 pixels wide or less lays nothing out rather
+  than asking for 0, as a UI label that is not `FIT` does.
 - `metrics.size.x` ends at the last glyph's advance, `size.y` is `metrics_at(sizePx).lineHeight`, `baseline` is the
   ascender, and an empty run is one empty line.
 

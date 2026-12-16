@@ -147,7 +147,10 @@ FreeType 2.15.0), and this engine expects interface 1 (hash <16 digits>, FreeTyp
 ```
 
 A refusal leaves the installed rasteriser as it was. A component that passes replaces any rasteriser installed before;
-the glyph pools pick it up at their next `begin_frame()`.
+the glyph pools of the applications that hold the component pick it up at their next `begin_frame()`. Only a holder's
+pool takes the rasteriser: the UI subsystem of an application that does not hold `conjure_freetype` sets
+`glyph_pool_desc::installedRasteriser` to false, so its pool never uses a library it cannot keep loaded ([The glyph
+pool](glyph-pool.md#the-rasteriser-the-pool-uses)).
 
 ## How the engine loads it
 

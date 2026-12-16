@@ -67,7 +67,8 @@ as boxes ([Text with no font](fonts.md#text-with-no-font)). [Fonts](fonts.md) ex
 own.
 
 A label draws its text on one line. If its width is not `FIT` ([Size](#size)) and the text is wider, the text is cut
-after the last character that fits.
+after the last character that fits. A label with no width, such as a `FIXED` width of 0 or a stretched axis whose
+`insets` meet or cross ([Stretched](#stretched)), draws no text.
 
 ### Button
 
