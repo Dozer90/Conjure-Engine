@@ -3,26 +3,34 @@
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/truetype_builder.h"
 #include "fake_glyph_rasteriser.h"
+#include "freetype_test_support.h"
 #include "text_test_support.h"
 
 #include "conjure/text/glyph_pool.h"
+#include "conjure/text/opentype_font.h"
 #include "conjure/text/text_layout.h"
 
+#include "conjure/core/hash.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
+#include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // glyph_pool.h (docs/design/19_ui_system.md 12.1.7, 12.1.8, 21.1): the DYNAMIC pool with the fake rasteriser. A glyph
 // requested in a frame is drawn in that frame; glyphs drawn this frame are never evicted and a pool full of them draws
 // the tofu box; the per-frame budget falls back to the nearest cached size; the pages and statistics do not depend on
 // the worker count; a reloaded font's old payload outlives its last rasterisation and is released at the next frame;
-// a warm frame allocates nothing.
+// a warm frame allocates nothing. With the real conjure_freetype component installed, the engine font's glyphs match
+// the committed hashes of tests/text/data/dynamic_glyph_hashes.json and a warm frame still allocates nothing.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -90,6 +98,38 @@ namespace {
         return keys;
     }
 
+    // What the installed rasteriser allocates: the first frame of a new pool over 'keys', and one context with one
+    // face of 'program' made outside any frame.
+    struct cold_counts {
+        u64 frame = 0;
+        u64 worker = 0;
+    };
+
+    [[nodiscard]] cold_counts cold_counts_of(
+      const font_family &family,
+      std::span<const glyph_key> keys,
+      std::span<const std::byte> program,
+      core::jobs::job_system &jobs
+    ) {
+        cold_counts counts = {};
+        {
+            glyph_pool pool = {};
+            conjure::testing::allocation_scope scope = {};
+            static_cast<void>(run_frame(pool, family, keys, &jobs));
+            counts.frame = scope.allocation_count();
+            REQUIRE(pool.stats().glyphsCached == keys.size());
+        }
+        const std::shared_ptr<detail::glyph_rasteriser> rasteriser = detail::installed_glyph_rasteriser();
+        REQUIRE(rasteriser != nullptr);
+        conjure::testing::allocation_scope scope = {};
+        core::result<std::unique_ptr<detail::glyph_rasteriser_context>> context = rasteriser->create_context();
+        CONJURE_REQUIRE_OK(context);
+        core::result<std::unique_ptr<detail::glyph_face>> face = context.value()->create_face(program);
+        CONJURE_REQUIRE_OK(face);
+        counts.worker = scope.allocation_count();
+        return counts;
+    }
+
     // Everything a run of frames shows: the answers, the statistics and a copy of every page after each frame.
     struct pool_trace {
         std::vector<std::vector<glyph_lookup>> answers = {};
@@ -121,6 +161,38 @@ namespace {
         }
         jobs.stop();
         return trace;
+    }
+
+    // The engine font's glyphs the committed hashes cover: name, character, size in pixels and subpixel phase.
+    struct hashed_glyph {
+        std::string_view name;
+        char32_t character = 0;
+        f32 sizePx = 0.0f;
+        u8 phase = 0;
+    };
+
+    constexpr hashed_glyph HASHED_GLYPHS[] = {
+      {"A@12", U'A', 12.0f, 0}, {"A@12/2", U'A', 12.0f, 2}, {"g@12", U'g', 12.0f, 0}, {"g@12/1", U'g', 12.0f, 1},
+      {"W@16", U'W', 16.0f, 0}, {"j@16/3", U'j', 16.0f, 3}, {"Q@24", U'Q', 24.0f, 0}, {"@@24", U'@', 24.0f, 0},
+      {"a@48", U'a', 48.0f, 0}, {"&@48", U'&', 48.0f, 0}, {"0@72", U'0', 72.0f, 0}, {"y@13.25", U'y', 13.25f, 0},
+    };
+
+    // FNV-1a over a placed glyph's size, bearing and coverage.
+    [[nodiscard]] u64 glyph_hash(const glyph_pool &pool, const glyph_placement &placement) {
+        u64 hash = core::hash::FNV1A64_OFFSET_BASIS;
+        const auto mix = [&hash](u32 value) {
+            for (u32 shift = 0; shift < 32; shift += 8) {
+                hash = core::hash::fnv1a64_step(hash, static_cast<u8>(value >> shift));
+            }
+        };
+        mix(placement.width);
+        mix(placement.height);
+        mix(static_cast<u32>(static_cast<i32>(placement.bearingX)));
+        mix(static_cast<u32>(static_cast<i32>(placement.bearingY)));
+        for (const u8 value : pixels_at(pool, placement)) {
+            hash = core::hash::fnv1a64_step(hash, value);
+        }
+        return hash;
     }
 
     [[nodiscard]] bool same_answers(const std::vector<glyph_lookup> &left, const std::vector<glyph_lookup> &right) {
@@ -646,5 +718,92 @@ TEST_SUITE("text/glyph_pool") {
         CHECK(answers[0].status == glyph_lookup_status::CACHED);
         CHECK(answers[1].status == glyph_lookup_status::REQUESTED);
         CHECK(pool.page_count() == 1);
+    }
+
+    TEST_CASE("glyph_pool - the engine font rasterised by conjure_freetype matches the committed glyph hashes") {
+        const scoped_freetype_component component = {};
+        text_import_fixture fixture = {};
+        const std::vector<std::byte> inter = engine_font_regular();
+        core::result<opentype_font> parsed = opentype_font::parse(std::vector<std::byte>(inter));
+        CONJURE_REQUIRE_OK(parsed);
+        const font_family family = fixture.family_of(inter);
+        glyph_pool pool = {};
+
+        std::vector<glyph_key> keys = {};
+        for (const hashed_glyph &glyph : HASHED_GLYPHS) {
+            keys.push_back(key_of(family, parsed.value().glyph_for(glyph.character), glyph.sizePx, glyph.phase));
+        }
+        const std::vector<glyph_lookup> answers = run_frame(pool, family, keys);
+
+        core::vfs::native_file_system data(CONJURE_TEST_TEXT_DATA_DIRECTORY, true);
+        core::result<std::vector<std::byte>> committed = data.read_file("dynamic_glyph_hashes.json");
+        CONJURE_REQUIRE_OK(committed);
+        const std::string text(reinterpret_cast<const char *>(committed.value().data()), committed.value().size());
+        core::result<core::json::document> document = core::json::document::parse(text);
+        CONJURE_REQUIRE_OK(document);
+        const core::json::value hashes = document.value().root()["glyphs"];
+        REQUIRE(hashes.is_object());
+        CHECK(hashes.size() == std::size(HASHED_GLYPHS));
+
+        for (usize index = 0; index < std::size(HASHED_GLYPHS); ++index) {
+            const hashed_glyph &glyph = HASHED_GLYPHS[index];
+            CAPTURE(glyph.name);
+            REQUIRE(answers[index].status == glyph_lookup_status::CACHED);
+            const std::string computed = std::format("fnv1a64:{:016x}", glyph_hash(pool, answers[index].placement));
+            const std::string expected =
+              hashes.contains(glyph.name) ? std::string(hashes[glyph.name].as_string()) : std::string();
+            CHECK_MESSAGE(computed == expected, "\"" << glyph.name << "\": \"" << computed << "\"");
+        }
+    }
+
+    TEST_CASE("glyph_pool - with conjure_freetype a warm frame allocates nothing, and a cold one counts FreeType's "
+              "memory") {
+        text_import_fixture fixture = {};
+        const std::vector<std::byte> inter = engine_font_regular();
+        const font_family family = fixture.family_of(inter);
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 2;
+        REQUIRE(jobs.start(desc).has_value());
+        const std::vector<glyph_key> keys = keys_of(family, 40, 60, 18.0f);
+
+        // The same cold frame and one worker's context and face, first with the fake rasteriser (after a frame that
+        // warms the job system), then with the component: what the component's counts exceed the fake's by is
+        // FreeType's memory, which the engine counts through core::memory.
+        cold_counts fake = {};
+        {
+            const scoped_fake_rasteriser installed = {};
+            static_cast<void>(cold_counts_of(family, keys, inter, jobs));
+            fake = cold_counts_of(family, keys, inter, jobs);
+        }
+        const scoped_freetype_component component = {};
+        const cold_counts freetype = cold_counts_of(family, keys, inter, jobs);
+        CAPTURE(fake.frame);
+        CAPTURE(fake.worker);
+        CAPTURE(freetype.frame);
+        CAPTURE(freetype.worker);
+        // FreeType's library and face for one worker, beyond the fake's context and face.
+        REQUIRE(freetype.worker > fake.worker + 10);
+        const u64 freetypeShare = freetype.worker - fake.worker;
+        // The cold frame creates at least one worker's context and face.
+        CHECK(freetype.frame >= fake.frame + freetypeShare);
+
+        glyph_pool pool = {};
+        static_cast<void>(run_frame(pool, family, keys, &jobs));
+        REQUIRE(pool.stats().glyphsCached == 60);
+
+        std::vector<glyph_lookup> answers(keys.size());
+        conjure::testing::allocation_scope scope = {};
+        pool.begin_frame();
+        for (usize key = 0; key < keys.size(); ++key) {
+            answers[key] = pool.lookup(family, keys[key]);
+        }
+        pool.rasterise(&jobs);
+        const u64 allocations = scope.allocation_count();
+        CHECK(allocations == 0);
+        for (const glyph_lookup &answer : answers) {
+            CHECK(answer.status == glyph_lookup_status::CACHED);
+        }
+        jobs.stop();
     }
 }

@@ -15,8 +15,9 @@ is checked to be UTF-8; the asset registration (`conjure.text.font` cooked only 
 as its pinned fallback and an export inspector naming `freetype` and the licence notice); and single-line layout with
 kerning and `measure()` through a fixed-capacity cache (12.2, 12.4); and the DYNAMIC glyph pool (12.1.7, 12.1.8): R8
 pages filled on demand through the internal rasteriser interface, rasterised across the job system and packed in
-request order, with page eviction, the per-frame budget and the face lifetime rule across a font reload. The FreeType
-component behind that interface, the other render modes, fallback chains and line breaking follow (27).
+request order, with page eviction, the per-frame budget and the face lifetime rule across a font reload; and the
+`conjure_freetype` component behind that interface (12.1.6, 12.1.15). The other render modes, fallback chains and
+line breaking follow (27).
 
 ## Public headers (`conjure/text/`)
 
@@ -36,7 +37,24 @@ Private files: `opentype_font.cpp`, `font_check.cpp`, `font_document.cpp`, `log_
 document importer and the family loader), `font_file_importer.cpp` (the `.ttf` importer and the `name` table reader),
 `font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool); `glyph_rasteriser.h` with
 `glyph_rasteriser.cpp` (`detail::glyph_rasteriser`, its per-thread contexts and faces, the process's installation
-point, and the component's install and uninstall).
+point, and the component's install and uninstall, with the adapter from the component's C table: the identity
+check, the services that route the component's memory to `core::memory` and its log to `LOG_TEXT`).
+
+## The `conjure_freetype` component (`freetype/`)
+
+A shared library of its own, built in every tree that builds the module and placed next to its executables;
+`conjure_text` depends on it without linking it. It links FreeType 2.15.0 (`third_party/CMakeLists.txt`: a fixed
+module list, configured by `freetype/config/`) and no engine library, and exports two C functions and none of
+FreeType's (hidden at link time on Linux and macOS, `freetype/CMakeLists.txt`):
+`conjure_freetype_identity` (interface version, the build's hash of `freetype_component.h`, FreeType's version) and
+`conjure_freetype_create` (the function table, given the services and the identity the caller expects). Only the C
+types of `freetype_component.h` cross the boundary: the engine lends allocate, free and log; faces are opaque handles;
+glyph images are written into the caller's buffers. `component.cpp` holds the entry points, `ft_rasteriser.cpp` the
+FreeType calls (one `FT_Library` per context, light hinting, the subpixel phase as a load transform). FreeType's
+headers are included only here (`test_freetype_includes.cpp` holds the rule), the component's link closure holds no
+engine library and `conjure_shared`'s holds no FreeType (`conjure_forbid_dependency`, held to its names in
+`tests/text/CMakeLists.txt`). Its notice is a component notice: `THIRD_PARTY_NOTICES.freetype.txt`, never part of the
+base file (`cmake/ConjureNotices.cmake`).
 
 ## Threading model
 
@@ -67,7 +85,11 @@ loader; `text_test_support.h` registers the types over a memory file system) and
 installed `<bin>/engine`: a committed meta for every file, and the engine font imported through a read-only mount);
 the other fonts are built by hand (`conjure/testing/truetype_builder.h`), so no case needs a downloaded font. The
 pool's cases install the fake rasteriser of `tests/text/support/` (the static library `conjure_text_test_fakes`:
-deterministic box glyphs, with counts of its contexts and faces). The kit's cases for its baked characters and the
+deterministic box glyphs, with counts of its contexts and faces); the component's cases
+(`test_freetype_component.cpp`) load the build's `conjure_freetype` by its absolute path, with a second copy whose
+interface hash differs (the 10,000 mutated fonts are `[slow]`, labelled `slow` by the tag side file of
+`tests/text/CMakeLists.txt`), and the pool's real-FreeType cases compare the engine font's glyphs with
+`tests/text/data/dynamic_glyph_hashes.json`. The kit's cases for its baked characters and the
 bundled fonts stay in `tests/editor/kit/text/`.
 
 ```

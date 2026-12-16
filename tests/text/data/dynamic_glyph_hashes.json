@@ -1,0 +1,17 @@
+{
+  "font": "fonts/inter/Inter-Regular.ttf",
+  "glyphs": {
+    "A@12": "fnv1a64:cb41c405ad40171a",
+    "A@12/2": "fnv1a64:d52b4fab99293849",
+    "g@12": "fnv1a64:8566df3719ce3d62",
+    "g@12/1": "fnv1a64:af74e51dfc82ba5d",
+    "W@16": "fnv1a64:632ba3f1bf8c78ee",
+    "j@16/3": "fnv1a64:bb1270ca6699cc20",
+    "Q@24": "fnv1a64:c83794cb8889348a",
+    "@@24": "fnv1a64:c78b57a0e3cd12d2",
+    "a@48": "fnv1a64:02b4973ce8722aca",
+    "&@48": "fnv1a64:6588317c2bcaaed9",
+    "0@72": "fnv1a64:5925dae01e20248d",
+    "y@13.25": "fnv1a64:c5b3ec9d54978d6d"
+  }
+}

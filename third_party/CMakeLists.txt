@@ -742,6 +742,87 @@ add_library(conjure::thirdparty::engine_content ALIAS conjure_thirdparty_engine_
 add_dependencies(conjure_thirdparty_engine_content conjure_thirdparty_engine_content_files)
 
 #------------------------------------------------------------------------------
+# FreeType - the conjure_freetype runtime component only
+#------------------------------------------------------------------------------
+# FreeType rasterises DYNAMIC text (docs/design/19_ui_system.md 12.1.6, 12.1.15). Only the shared library
+# conjure_freetype (engine/src/text/freetype) links it, so conjure_shared holds none of it. The archive is pinned by
+# its SHA-256 (2,716,928 bytes), and the configure checks its version against FreeType's headers. Its own
+# CMakeLists.txt never runs (SOURCE_SUBDIR names no folder): the static target below and the options of
+# engine/src/text/freetype/config decide what is built, so nothing is looked for on the machine. FreeType is taken
+# under the FreeType License (FTL). The notice also carries the texts (licenses/) of two compiled files under other
+# licences: src/base/fthash.c (MIT) and src/autofit/ft-hb-ft.c (HarfBuzz's Old MIT), which the auto-hinter includes
+# even though HarfBuzz is off and its code compiles to nothing.
+set(freetypeVersion "2.15.0")
+conjure_third_party_notice(freetype
+    NAME "FreeType" VERSION ${freetypeVersion} LICENSE_ID "FTL" SCOPE RUNTIME COMPONENT freetype
+    URL "https://freetype.org"
+    NOTE "In the conjure_freetype library, which rasterises dynamic text and ships only with a game that draws it. \
+This software is based in part of the work of the FreeType Team. Portions of this software are copyright © 2026 The \
+FreeType Project (https://freetype.org). All rights reserved. FreeType is used under the FreeType License (FTL), one \
+of its two licences. src/base/fthash.c is under the MIT licence of its own text, and src/autofit/ft-hb-ft.c under \
+HarfBuzz's Old MIT licence."
+    FETCH freetype LICENSE_FILES docs/FTL.TXT "${CMAKE_CURRENT_SOURCE_DIR}/licenses/freetype_fthash.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/licenses/freetype_harfbuzz.txt"
+)
+FetchContent_Declare(freetype
+    URL      https://download.savannah.gnu.org/releases/freetype/freetype-${freetypeVersion}.tar.xz
+    URL_HASH SHA256=93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+    SOURCE_SUBDIR cmake_not_used     # the static target below compiles a fixed module list
+    SYSTEM
+)
+FetchContent_MakeAvailable(freetype)
+
+file(STRINGS "${freetype_SOURCE_DIR}/include/freetype/freetype.h" freetypeVersionLines
+    REGEX "^#define FREETYPE_(MAJOR|MINOR|PATCH) +[0-9]+")
+set(freetypeHeaderVersion "")
+foreach(part IN ITEMS MAJOR MINOR PATCH)
+    string(REGEX MATCH "FREETYPE_${part} +([0-9]+)" ignored "${freetypeVersionLines}")
+    list(APPEND freetypeHeaderVersion "${CMAKE_MATCH_1}")
+endforeach()
+list(JOIN freetypeHeaderVersion "." freetypeHeaderVersion)
+if(NOT freetypeHeaderVersion STREQUAL freetypeVersion)
+    message(FATAL_ERROR "third_party: FreeType's headers in '${freetype_SOURCE_DIR}' are version "
+                        "'${freetypeHeaderVersion}', not the pinned ${freetypeVersion}")
+endif()
+# Read by engine/src/text/freetype/CMakeLists.txt for the component's identity.
+set(CONJURE_FREETYPE_VERSION "${freetypeVersion}" CACHE INTERNAL "FreeType version pinned by third_party")
+
+add_library(conjure_thirdparty_freetype STATIC
+    "${freetype_SOURCE_DIR}/src/base/ftbase.c"
+    "${freetype_SOURCE_DIR}/src/base/ftbitmap.c"
+    "${freetype_SOURCE_DIR}/src/base/ftdebug.c"
+    "${freetype_SOURCE_DIR}/src/base/ftinit.c"
+    "${freetype_SOURCE_DIR}/src/base/ftmm.c"
+    "${freetype_SOURCE_DIR}/src/base/ftsystem.c"
+    "${freetype_SOURCE_DIR}/src/autofit/autofit.c"
+    "${freetype_SOURCE_DIR}/src/cff/cff.c"
+    "${freetype_SOURCE_DIR}/src/psaux/psaux.c"
+    "${freetype_SOURCE_DIR}/src/pshinter/pshinter.c"
+    "${freetype_SOURCE_DIR}/src/psnames/psnames.c"
+    "${freetype_SOURCE_DIR}/src/sdf/sdf.c"
+    "${freetype_SOURCE_DIR}/src/sfnt/sfnt.c"
+    "${freetype_SOURCE_DIR}/src/smooth/smooth.c"
+    "${freetype_SOURCE_DIR}/src/truetype/truetype.c"
+)
+add_library(conjure::thirdparty::freetype ALIAS conjure_thirdparty_freetype)
+target_include_directories(conjure_thirdparty_freetype SYSTEM PUBLIC
+    "${freetype_SOURCE_DIR}/include"
+    "${PROJECT_SOURCE_DIR}/engine/src/text/freetype/config"
+)
+target_compile_definitions(conjure_thirdparty_freetype
+    PUBLIC
+        "FT_CONFIG_OPTIONS_H=<conjure_ftoption.h>"
+        "FT_CONFIG_MODULES_H=<conjure_ftmodule.inc>"
+    PRIVATE
+        FT2_BUILD_LIBRARY
+)
+# Linked into the component's shared library: none of FreeType's symbols is exported from it.
+set_target_properties(conjure_thirdparty_freetype PROPERTIES
+    C_VISIBILITY_PRESET hidden
+    FOLDER "ThirdParty"
+)
+
+#------------------------------------------------------------------------------
 # .NET hosting (nethost / hostfxr) - scripting only
 #------------------------------------------------------------------------------
 if(CONJURE_WITH_SCRIPTING)

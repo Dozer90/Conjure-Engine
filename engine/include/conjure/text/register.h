@@ -74,10 +74,10 @@ namespace conjure::text {
     /// Installs the conjure_freetype component as the process's glyph rasteriser: reads its entry points, checks its
     /// identity and replaces any rasteriser installed before. A library whose interface version, interface hash or
     /// FreeType version differs from the engine's, or that lacks the component's entry points, is refused with
-    /// FONT_RASTERISER_MISMATCH, the message naming both identities; an unloaded library is INVALID_ARGUMENT. A
-    /// refusal leaves the installed rasteriser as it was. The library must stay loaded until
-    /// uninstall_glyph_rasteriser(). Main thread, between frames; called by the engine's startup when it loads the
-    /// component.
+    /// FONT_RASTERISER_MISMATCH, the message naming both identities; an unloaded library is INVALID_ARGUMENT, and a
+    /// matching component that cannot start its rasteriser is OUT_OF_MEMORY. A refusal leaves the installed
+    /// rasteriser as it was. The library must stay loaded until uninstall_glyph_rasteriser(). Main thread, between
+    /// frames; called by the engine's startup when it loads the component.
     /// </summary>
     [[nodiscard]] CONJURE_API core::result<void> install_freetype_component(const core::dynamic_library &library);
 

@@ -168,11 +168,14 @@ THIRD_PARTY_INCLUDE_ROOTS = (
     "nethost", "hostfxr", "coreclr", "vulkan/", "d3d12", "dxgi", "windows.h", "Windows.h",
     # libjxl's C API and the Highway headers its usage requirements put on the include path (third_party/jxl.cmake).
     "jxl/", "hwy/",
+    # FreeType, included only by the conjure_freetype component (engine/src/text/freetype).
+    "ft2build", "freetype/",
 )
 # Third-party single-file headers that are included without a directory prefix; everything else
 # without a '/' in angle brackets is a standard library or operating-system header.
 THIRD_PARTY_FLAT_HEADER_PREFIXES = (
     "yyjson", "stb_", "nvrhi", "imgui", "ImGuizmo", "miniaudio", "cgltf", "nethost", "hostfxr", "coreclr",
+    "ft2build",
 )
 # Operating-system header directories: angle-bracket includes under these are system headers, not
 # third-party ones, even though they carry a directory prefix.

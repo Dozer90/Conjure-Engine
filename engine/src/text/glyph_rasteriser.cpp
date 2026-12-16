@@ -1,19 +1,29 @@
 #include "glyph_rasteriser.h"
 
+#include "freetype_component_hash.h"
+#include "text/freetype/freetype_component.h"
+
 #include "conjure/text/font_document.h"
+#include "conjure/text/log_category.h"
 #include "conjure/text/register.h"
 
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/error.h"
+#include "conjure/core/log.h"
+#include "conjure/core/memory/tracked_allocation.h"
 
 #include <array>
+#include <format>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
 
-// The process's rasteriser installation point (glyph_rasteriser.h) and the component's install and uninstall
-// (register.h).
+// The process's rasteriser installation point (glyph_rasteriser.h), the component's install and uninstall
+// (register.h), and the adapter from the component's C table to detail::glyph_rasteriser (docs/design/19_ui_system.md
+// 12.1.15). The adapter lends the component the engine's tracked allocation, so every byte FreeType allocates is
+// counted by core::memory, and turns the component's FreeType error codes into errors the glyph pool caches as
+// refusals.
 
 namespace conjure::text {
 
@@ -21,8 +31,254 @@ namespace conjure::text {
 
         // The two C entry points the conjure_freetype component exports (docs/design/19_ui_system.md 12.1.15).
         constexpr std::array<const char *, 2> GLYPH_RASTERISER_COMPONENT_ENTRY_POINTS = {
-          "conjure_freetype_identity",
-          "conjure_freetype_create"
+          CONJURE_FREETYPE_IDENTITY_SYMBOL,
+          CONJURE_FREETYPE_CREATE_SYMBOL
+        };
+
+        // The identity of the component this build of the engine was built with.
+        [[nodiscard]] conjure_freetype_identity_record engine_component_identity() noexcept {
+            conjure_freetype_identity_record identity = {};
+            identity.interface_version = CONJURE_FREETYPE_INTERFACE_VERSION;
+            identity.interface_hash = CONJURE_FREETYPE_INTERFACE_HASH;
+            identity.freetype_major = CONJURE_FREETYPE_VERSION_MAJOR;
+            identity.freetype_minor = CONJURE_FREETYPE_VERSION_MINOR;
+            identity.freetype_patch = CONJURE_FREETYPE_VERSION_PATCH;
+            return identity;
+        }
+
+        [[nodiscard]] std::string describe_identity(const conjure_freetype_identity_record &identity) {
+            return std::format(
+              "interface {} (hash {:016x}, FreeType {}.{}.{})",
+              identity.interface_version,
+              identity.interface_hash,
+              identity.freetype_major,
+              identity.freetype_minor,
+              identity.freetype_patch
+            );
+        }
+
+        [[nodiscard]] bool same_identity(
+          const conjure_freetype_identity_record &left,
+          const conjure_freetype_identity_record &right
+        ) noexcept {
+            return left.interface_version == right.interface_version && left.interface_hash == right.interface_hash &&
+              left.freetype_major == right.freetype_major && left.freetype_minor == right.freetype_minor &&
+              left.freetype_patch == right.freetype_patch;
+        }
+
+        /*-------------------------------------------------------------------*/
+        // The services the engine lends the component
+
+        void *component_allocate(void *, std::size_t size, std::size_t alignment) noexcept {
+            return core::memory::tracked_allocate(size, alignment);
+        }
+
+        void component_free(void *, void *pointer) noexcept {
+            core::memory::tracked_free(pointer, 0);
+        }
+
+        void component_log(void *, std::uint32_t level, const char *message) noexcept {
+            const std::string_view text = message != nullptr ? std::string_view(message) : std::string_view();
+            if (level == CONJURE_FREETYPE_LOG_ERROR) {
+                CONJURE_LOG_ERROR(LOG_TEXT, "{}", text);
+            } else if (level == CONJURE_FREETYPE_LOG_WARNING) {
+                CONJURE_LOG_WARN(LOG_TEXT, "{}", text);
+            } else {
+                CONJURE_LOG_INFO(LOG_TEXT, "{}", text);
+            }
+        }
+
+        // Static storage: the component keeps a copy, and the functions hold no state.
+        constexpr conjure_freetype_services COMPONENT_SERVICES = {
+          nullptr,
+          component_allocate,
+          component_free,
+          component_log
+        };
+
+        /*-------------------------------------------------------------------*/
+        // The adapter
+
+        [[nodiscard]] conjure_freetype_glyph_request component_request(const detail::glyph_raster_request &request) {
+            conjure_freetype_glyph_request converted = {};
+            converted.glyph = request.glyph;
+            converted.size_px = request.sizePx;
+            converted.offset_x = request.offsetX;
+            converted.hinting = request.hinting == font_hinting::NONE ? CONJURE_FREETYPE_HINTING_NONE
+                                                                      : CONJURE_FREETYPE_HINTING_LIGHT;
+            return converted;
+        }
+
+        [[nodiscard]] core::error glyph_refusal(const detail::glyph_raster_request &request, std::int32_t code) {
+            return core::make_error(
+              font_error::FONT_FACE_INVALID,
+              "FreeType cannot rasterise glyph {} at {} px (FreeType error 0x{:02x})",
+              request.glyph,
+              request.sizePx,
+              code
+            );
+        }
+
+        class component_face final : public detail::glyph_face {
+            public:
+                component_face(const conjure_freetype_api &api, conjure_freetype_face *face) noexcept
+                  : mApi(api), mFace(face) {}
+
+                ~component_face() override {
+                    mApi.destroy_face(mFace);
+                }
+
+                component_face(const component_face &) = delete;
+                component_face &operator=(const component_face &) = delete;
+                component_face(component_face &&) = delete;
+                component_face &operator=(component_face &&) = delete;
+
+            public:
+                [[nodiscard]] core::result<detail::glyph_image_info> measure(
+                  const detail::glyph_raster_request &request
+                ) override {
+                    const conjure_freetype_glyph_request converted = component_request(request);
+                    conjure_freetype_glyph_image image = {};
+                    const std::int32_t code = mApi.measure_glyph(mFace, &converted, &image);
+                    if (code != 0) {
+                        return glyph_refusal(request, code);
+                    }
+                    // The pool's image fields are 16 bits; a glyph beyond them fits no page and no text.
+                    if (image.width > 0xFFFFu || image.height > 0xFFFFu || image.bearing_x < -0x8000 ||
+                        image.bearing_x > 0x7FFF || image.bearing_y < -0x8000 || image.bearing_y > 0x7FFF) {
+                        return core::make_error(
+                          font_error::FONT_FACE_INVALID,
+                          "glyph {} at {} px has a {}x{} image at ({}, {}), outside what a glyph image holds",
+                          request.glyph,
+                          request.sizePx,
+                          image.width,
+                          image.height,
+                          image.bearing_x,
+                          image.bearing_y
+                        );
+                    }
+                    detail::glyph_image_info info = {};
+                    info.width = static_cast<u16>(image.width);
+                    info.height = static_cast<u16>(image.height);
+                    info.bearingX = static_cast<i16>(image.bearing_x);
+                    info.bearingY = static_cast<i16>(image.bearing_y);
+                    return info;
+                }
+
+                [[nodiscard]] core::result<void> render(
+                  const detail::glyph_raster_request &request,
+                  std::span<u8> pixels
+                ) override {
+                    const conjure_freetype_glyph_request converted = component_request(request);
+                    conjure_freetype_glyph_image image = {};
+                    const std::int32_t measured = mApi.measure_glyph(mFace, &converted, &image);
+                    if (measured != 0) {
+                        return glyph_refusal(request, measured);
+                    }
+                    if (static_cast<usize>(image.width) * image.height != pixels.size()) {
+                        return core::make_error(
+                          core::error_code::INVALID_ARGUMENT,
+                          "glyph {} at {} px needs {}x{} pixels, and the buffer holds {} bytes",
+                          request.glyph,
+                          request.sizePx,
+                          image.width,
+                          image.height,
+                          pixels.size()
+                        );
+                    }
+                    if (pixels.empty()) {
+                        return {};
+                    }
+                    const std::int32_t code =
+                      mApi.render_glyph(mFace, &converted, pixels.data(), image.width, pixels.size());
+                    if (code != 0) {
+                        return glyph_refusal(request, code);
+                    }
+                    return {};
+                }
+
+            private:
+                const conjure_freetype_api &mApi;
+                conjure_freetype_face *mFace = nullptr;
+        };
+
+        class component_rasteriser;
+
+        class component_context final : public detail::glyph_rasteriser_context {
+            public:
+                component_context(
+                  std::shared_ptr<const component_rasteriser> owner,
+                  const conjure_freetype_api &api,
+                  conjure_freetype_context *context
+                ) noexcept
+                  : mOwner(std::move(owner)), mApi(api), mContext(context) {}
+
+                ~component_context() override {
+                    mApi.destroy_context(mContext);
+                }
+
+                component_context(const component_context &) = delete;
+                component_context &operator=(const component_context &) = delete;
+                component_context(component_context &&) = delete;
+                component_context &operator=(component_context &&) = delete;
+
+            public:
+                [[nodiscard]] core::result<std::unique_ptr<detail::glyph_face>> create_face(
+                  std::span<const std::byte> program
+                ) override {
+                    conjure_freetype_face *face = nullptr;
+                    const std::int32_t code = mApi.create_face(mContext, program.data(), program.size(), &face);
+                    if (code != 0) {
+                        return core::make_error(
+                          font_error::FONT_FACE_INVALID,
+                          "FreeType cannot read the font program of {} bytes (FreeType error 0x{:02x})",
+                          program.size(),
+                          code
+                        );
+                    }
+                    return std::unique_ptr<detail::glyph_face>(std::make_unique<component_face>(mApi, face));
+                }
+
+            private:
+                // Keeps the component's instance alive while a context of it exists.
+                std::shared_ptr<const component_rasteriser> mOwner = {};
+                const conjure_freetype_api &mApi;
+                conjure_freetype_context *mContext = nullptr;
+        };
+
+        class component_rasteriser final : public detail::glyph_rasteriser,
+                                           public std::enable_shared_from_this<component_rasteriser> {
+            public:
+                explicit component_rasteriser(const conjure_freetype_api &api) noexcept : mApi(api) {}
+
+                ~component_rasteriser() override {
+                    mApi.destroy_instance(mApi.instance);
+                }
+
+                component_rasteriser(const component_rasteriser &) = delete;
+                component_rasteriser &operator=(const component_rasteriser &) = delete;
+                component_rasteriser(component_rasteriser &&) = delete;
+                component_rasteriser &operator=(component_rasteriser &&) = delete;
+
+            public:
+                [[nodiscard]] core::result<std::unique_ptr<detail::glyph_rasteriser_context>>
+                create_context() override {
+                    conjure_freetype_context *context = nullptr;
+                    const std::int32_t code = mApi.create_context(mApi.instance, &context);
+                    if (code != 0) {
+                        return core::make_error(
+                          core::error_code::BACKEND_FAILURE,
+                          "conjure_freetype cannot create a rasteriser context (FreeType error 0x{:02x})",
+                          code
+                        );
+                    }
+                    return std::unique_ptr<detail::glyph_rasteriser_context>(
+                      std::make_unique<component_context>(shared_from_this(), mApi, context)
+                    );
+                }
+
+            private:
+                const conjure_freetype_api &mApi;
         };
 
         struct glyph_rasteriser_installation {
@@ -89,12 +345,33 @@ namespace conjure::text {
             }
         }
 
-        // The identity check and the adapter over the component's C table are built with the component itself.
-        return core::make_error(
-          font_error::FONT_RASTERISER_MISMATCH,
-          "{}: this build has no adapter for the conjure_freetype interface",
-          fileName
-        );
+        const conjure_freetype_identity_function identityOf =
+          library.symbol_as<conjure_freetype_identity_function>(CONJURE_FREETYPE_IDENTITY_SYMBOL);
+        const conjure_freetype_create_function create =
+          library.symbol_as<conjure_freetype_create_function>(CONJURE_FREETYPE_CREATE_SYMBOL);
+        const conjure_freetype_identity_record expected = engine_component_identity();
+        const conjure_freetype_identity_record found = identityOf();
+        if (!same_identity(found, expected)) {
+            return core::make_error(
+              font_error::FONT_RASTERISER_MISMATCH,
+              "{} is a conjure_freetype component of another build: it is {}, and this engine expects {}",
+              fileName,
+              describe_identity(found),
+              describe_identity(expected)
+            );
+        }
+
+        // The identities matched, so a component that does not start is out of memory.
+        const conjure_freetype_api *api = create(&COMPONENT_SERVICES, &expected);
+        if (api == nullptr) {
+            return core::make_error(
+              core::error_code::OUT_OF_MEMORY,
+              "{} could not start (its reason is logged above)",
+              fileName
+            );
+        }
+        detail::install_glyph_rasteriser(std::make_shared<component_rasteriser>(*api));
+        return {};
     }
 
     void uninstall_glyph_rasteriser() noexcept {

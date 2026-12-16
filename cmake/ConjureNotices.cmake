@@ -11,10 +11,18 @@
 #   <build>/notices/THIRD_PARTY_NOTICES.txt    the runtime notices: Conjure's own NOTICE and LICENSE, then the
 #                                              licence text of everything this tree links into conjure_shared and
 #                                              conjure_runtime or places next to them.
+#   <build>/notices/THIRD_PARTY_NOTICES.<component>.txt
+#                                              the notices of one optional runtime component (a library such as
+#                                              conjure_freetype that an export copies only into a game that needs
+#                                              it, docs/design/19_ui_system.md 12.1.15): a heading naming the
+#                                              component and its library file, then its entries in the format of
+#                                              the runtime notices, numbered from 1. They are never part of
+#                                              THIRD_PARTY_NOTICES.txt; the export appends the fragment of each
+#                                              component it ships after a blank line.
 #
-# conjure_ship_third_party_notices(<target>) copies the runtime notices next to an executable as a declared build
-# output (runtime/CMakeLists.txt does for conjure_runtime), and export step 5 copies the file from there into a
-# game whenever it copies the runtime (engine/src/engine/export_pipeline.cpp).
+# conjure_ship_third_party_notices(<target>) copies the runtime notices and every component's fragment next to an
+# executable as declared build outputs (runtime/CMakeLists.txt does for conjure_runtime), and export step 5 copies
+# the files from there into a game whenever it copies the runtime (engine/src/engine/export_pipeline.cpp).
 #
 # conjure_check_third_party_pins(<file>...) keeps the pins the notices name verifiable (code sweep F772): it fails the
 # configure when a FetchContent_Declare() in one of the files fetches anything but an archive checked by SHA-256, or
@@ -46,6 +54,9 @@
 #       [HOST_VERSION <version>]        with HOST_PROVIDED: the version found on this machine
 #       [HOST_FILES <file>...]          with HOST_PROVIDED: absolute paths of the licence files of that
 #                                       installation; those that exist are written into the runtime notices
+#       [COMPONENT <component>]         with SCOPE RUNTIME only: the software ships in the optional runtime
+#                                       component conjure_<component>, so its entry goes to that component's
+#                                       fragment instead of the runtime notices
 #   )
 #
 # Scopes: RUNTIME is linked into conjure_shared or conjure_runtime, or shipped as a file next to them. EDITOR is
@@ -68,7 +79,7 @@ function(conjure_third_party_notice id)
     if(POLICY CMP0174)
         cmake_policy(SET CMP0174 NEW)
     endif()
-    set(oneValueArgs NAME LICENSE_ID SCOPE VERSION URL NOTE FETCH USED HOST_VERSION)
+    set(oneValueArgs NAME LICENSE_ID SCOPE VERSION URL NOTE FETCH USED HOST_VERSION COMPONENT)
     set(multiValueArgs LICENSE_FILES HOST_FILES)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "HOST_PROVIDED" "${oneValueArgs}" "${multiValueArgs}")
 
@@ -85,6 +96,18 @@ function(conjure_third_party_notice id)
     endforeach()
     if(NOT ARG_SCOPE MATCHES "^(RUNTIME|EDITOR|BUILD)$")
         message(FATAL_ERROR "conjure_third_party_notice(${id}): SCOPE is RUNTIME, EDITOR or BUILD, not '${ARG_SCOPE}'")
+    endif()
+    if(DEFINED ARG_COMPONENT)
+        if(NOT ARG_SCOPE STREQUAL "RUNTIME")
+            message(FATAL_ERROR
+                "conjure_third_party_notice(${id}): COMPONENT names a runtime component, so it needs SCOPE RUNTIME, "
+                "not '${ARG_SCOPE}'")
+        endif()
+        if(NOT ARG_COMPONENT MATCHES "^[a-z][a-z0-9_]*$")
+            message(FATAL_ERROR
+                "conjure_third_party_notice(${id}): the COMPONENT '${ARG_COMPONENT}' is lower-case letters, digits "
+                "and '_'")
+        endif()
     endif()
     # The texts become one line of the runtime notices and a JSON string of the manifest each.
     foreach(text IN ITEMS NAME LICENSE_ID VERSION URL NOTE HOST_VERSION)
@@ -117,7 +140,8 @@ function(conjure_third_party_notice id)
         message(FATAL_ERROR "conjure_third_party_notice(${id}): registered twice")
     endif()
     set_property(GLOBAL APPEND PROPERTY CONJURE_NOTICE_IDS "${id}")
-    set(fields NAME LICENSE_ID SCOPE VERSION URL NOTE FETCH USED HOST_PROVIDED HOST_VERSION LICENSE_FILES HOST_FILES)
+    set(fields NAME LICENSE_ID SCOPE VERSION URL NOTE FETCH USED HOST_PROVIDED HOST_VERSION LICENSE_FILES HOST_FILES
+        COMPONENT)
     foreach(field IN LISTS fields)
         set_property(GLOBAL PROPERTY "CONJURE_NOTICE_${id}_${field}" "${ARG_${field}}")
     endforeach()
@@ -475,10 +499,12 @@ function(conjure_write_third_party_notices)
     string(APPEND body "${ownNoticeText}\n\n${ownLicenceText}\n")
     set(manifestEntries "")
     set(shippedCount 1)
+    # Per component: the count, the list of contents and the body of its fragment.
+    set(components "")
 
     foreach(key IN LISTS keys)
         string(REGEX REPLACE "^.*\\|" "" id "${key}")
-        foreach(field IN ITEMS NAME LICENSE_ID SCOPE VERSION URL NOTE HOST_PROVIDED HOST_VERSION)
+        foreach(field IN ITEMS NAME LICENSE_ID SCOPE VERSION URL NOTE HOST_PROVIDED HOST_VERSION COMPONENT)
             get_property(${field} GLOBAL PROPERTY "CONJURE_NOTICE_${id}_${field}")
         endforeach()
         _conjure_notice_resolve("${id}" used files hostFiles)
@@ -511,6 +537,9 @@ function(conjure_write_third_party_notices)
             string(APPEND entry ",\n      \"${member}\": \"${value}\"")
         endforeach()
         string(APPEND entry ",\n      \"scope\": \"${scopeName}\",\n      ${jsonFlags}")
+        if(COMPONENT)
+            string(APPEND entry ",\n      \"component\": \"${COMPONENT}\"")
+        endif()
         foreach(group IN ITEMS files hostFiles)
             set(jsonFiles "")
             foreach(file IN LISTS ${group})
@@ -534,29 +563,44 @@ function(conjure_write_third_party_notices)
             continue()
         endif()
 
-        # The entry of the runtime notices.
-        math(EXPR shippedCount "${shippedCount} + 1")
+        # The entry of the runtime notices, or of its component's fragment, numbered within the file it is in.
+        if(COMPONENT)
+            if(NOT COMPONENT IN_LIST components)
+                list(APPEND components "${COMPONENT}")
+                set(componentCount_${COMPONENT} 0)
+                set(componentContents_${COMPONENT} "")
+                set(componentBody_${COMPONENT} "")
+            endif()
+            math(EXPR componentCount_${COMPONENT} "${componentCount_${COMPONENT}} + 1")
+            set(entryNumber ${componentCount_${COMPONENT}})
+        else()
+            math(EXPR shippedCount "${shippedCount} + 1")
+            set(entryNumber ${shippedCount})
+        endif()
+        set(entryContents "")
+        set(entryBody "")
         set(title "${NAME}")
         if(VERSION)
             string(APPEND title " ${VERSION}")
         elseif(HOST_VERSION)
             string(APPEND title " ${HOST_VERSION}")
         endif()
-        if(shippedCount LESS 10)
-            string(APPEND contents " ")
+        if(entryNumber LESS 10)
+            string(APPEND entryContents " ")
         endif()
-        string(APPEND contents "  ${shippedCount}. ${title} (${LICENSE_ID})\n")
-        string(APPEND body "\n${rule}\n${shippedCount}. ${title}\n   Licence: ${LICENSE_ID}\n")
+        string(APPEND entryContents "  ${entryNumber}. ${title} (${LICENSE_ID})\n")
+        string(APPEND entryBody "\n${rule}\n${entryNumber}. ${title}\n   Licence: ${LICENSE_ID}\n")
         if(URL)
-            string(APPEND body "   Source:  ${URL}\n")
+            string(APPEND entryBody "   Source:  ${URL}\n")
         endif()
-        string(APPEND body "${rule}\n")
+        string(APPEND entryBody "${rule}\n")
         if(NOTE)
             _conjure_notice_wrap(wrappedNote "${NOTE}" 100)
-            string(APPEND body "\n${wrappedNote}\n")
+            string(APPEND entryBody "\n${wrappedNote}\n")
         endif()
         if(hostFiles)
-            string(APPEND body "\nThe text below comes from the installation on the machine that built these files.\n")
+            string(APPEND entryBody
+                "\nThe text below comes from the installation on the machine that built these files.\n")
         endif()
         set(texts ${files} ${hostFiles})
         list(LENGTH texts textCount)
@@ -565,12 +609,19 @@ function(conjure_write_third_party_notices)
             string(REGEX REPLACE "^[^|]*\\|" "" path "${file}")
             _conjure_notice_read_text(text "${path}")
             if(textCount GREATER 1)
-                string(APPEND body "\n[${label}]\n")
+                string(APPEND entryBody "\n[${label}]\n")
             endif()
-            string(APPEND body "\n${text}\n")
+            string(APPEND entryBody "\n${text}\n")
         endforeach()
         if(textCount EQUAL 0 AND URL)
-            string(APPEND body "\nThe terms are published at ${URL} and are not reproduced here.\n")
+            string(APPEND entryBody "\nThe terms are published at ${URL} and are not reproduced here.\n")
+        endif()
+        if(COMPONENT)
+            string(APPEND componentContents_${COMPONENT} "${entryContents}")
+            string(APPEND componentBody_${COMPONENT} "${entryBody}")
+        else()
+            string(APPEND contents "${entryContents}")
+            string(APPEND body "${entryBody}")
         endif()
     endforeach()
 
@@ -612,13 +663,35 @@ function(conjure_write_third_party_notices)
         "listed below. Each entry names the software, where it comes from and its licence, followed by the\n"
         "licence text as its authors publish it. The build of the engine that produced these files wrote this\n"
         "list, so it names what that build linked. Software the game adds on its own (game modules, assets,\n"
-        "NuGet packages) is not part of it.\n\n")
+        "NuGet packages) is not part of it. Entries under an \"Optional component\" heading at the end name engine\n"
+        "libraries that the export placed in this folder because the game needs them.\n\n")
     # The two names are spelled here and nowhere else in the build. This file is included once (include_guard), so
     # a variable set at its top would exist only in the directory that included it first. Export step 5 looks for
     # the first name (export_pipeline::NOTICES_FILE_NAME), tools/third_party_notices.py for the second.
     set(noticesFile "${PROJECT_BINARY_DIR}/notices/THIRD_PARTY_NOTICES.txt")
     set(manifestFile "${PROJECT_BINARY_DIR}/notices/third_party_notices.json")
     _conjure_notice_write_if_changed("${noticesFile}" "${header}${contents}\n${body}")
+
+    # One fragment per component that has a shipped entry, and none left from an earlier configure. The export
+    # appends a fragment after the base file and a blank line, so a fragment opens with its rule-framed heading.
+    set(fragmentFiles "")
+    list(SORT components)
+    foreach(component IN LISTS components)
+        set(libraryFile "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_${component}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+        set(fragment "${rule}\nOptional component: conjure_${component} (${libraryFile})\n${rule}\n\n")
+        string(APPEND fragment
+            "The software below is part of ${libraryFile}, which the export placed in this folder because the\n"
+            "game needs it.\n\n${componentContents_${component}}${componentBody_${component}}")
+        set(fragmentFile "${PROJECT_BINARY_DIR}/notices/THIRD_PARTY_NOTICES.${component}.txt")
+        _conjure_notice_write_if_changed("${fragmentFile}" "${fragment}")
+        list(APPEND fragmentFiles "${fragmentFile}")
+    endforeach()
+    file(GLOB writtenFragments "${PROJECT_BINARY_DIR}/notices/THIRD_PARTY_NOTICES.*.txt")
+    foreach(written IN LISTS writtenFragments)
+        if(NOT written IN_LIST fragmentFiles)
+            file(REMOVE "${written}" "${written}.in")
+        endif()
+    endforeach()
 
     list(JOIN manifestEntries ",\n" manifestEntries)
     _conjure_notice_json_string(sourceDirectory "${PROJECT_SOURCE_DIR}")
@@ -627,6 +700,7 @@ function(conjure_write_third_party_notices)
     _conjure_notice_write_if_changed("${manifestFile}" "${manifest}")
 
     set_property(GLOBAL PROPERTY CONJURE_NOTICES_FILE "${noticesFile}")
+    set_property(GLOBAL PROPERTY CONJURE_NOTICES_COMPONENT_FILES "${fragmentFiles}")
     set_property(GLOBAL PROPERTY CONJURE_NOTICES_MANIFEST "${manifestFile}")
     list(LENGTH ids registeredCount)
     math(EXPR thirdPartyCount "${shippedCount} - 1")
@@ -634,8 +708,10 @@ function(conjure_write_third_party_notices)
                    "entries are in ${noticesFile}")
 endfunction()
 
-# Places the runtime notices next to <target>'s executable as a declared output of the build: the file is there
-# when the target is built, returns when it was deleted, and follows a configure that changed its content.
+# Places the runtime notices and every component's fragment next to <target>'s executable as declared outputs of the
+# build: a file is there when the target is built, returns when it was deleted, and follows a configure that changed
+# its content. A fragment whose registration is removed leaves <build>/notices/, but its copy next to the target stays
+# until that folder is cleaned (an export copies only the fragments of the components the game needs).
 function(conjure_ship_third_party_notices target)
     get_property(noticesFile GLOBAL PROPERTY CONJURE_NOTICES_FILE)
     if(NOT noticesFile)
@@ -651,16 +727,21 @@ function(conjure_ship_third_party_notices target)
     if(CONJURE_IS_MULTI_CONFIG)
         string(APPEND outputDirectory "/$<CONFIG>")
     endif()
-    cmake_path(GET noticesFile FILENAME fileName)
-    set(shippedFile "${outputDirectory}/${fileName}")
-    add_custom_command(
-        OUTPUT "${shippedFile}"
-        COMMAND "${CMAKE_COMMAND}" -E copy "${noticesFile}" "${shippedFile}"
-        DEPENDS "${noticesFile}"
-        COMMENT "notices: writing ${fileName} next to ${target}"
-        VERBATIM
-    )
-    add_custom_target(${target}_notices DEPENDS "${shippedFile}")
+    get_property(componentFiles GLOBAL PROPERTY CONJURE_NOTICES_COMPONENT_FILES)
+    set(shippedFiles "")
+    foreach(file IN ITEMS "${noticesFile}" ${componentFiles})
+        cmake_path(GET file FILENAME fileName)
+        set(shippedFile "${outputDirectory}/${fileName}")
+        add_custom_command(
+            OUTPUT "${shippedFile}"
+            COMMAND "${CMAKE_COMMAND}" -E copy "${file}" "${shippedFile}"
+            DEPENDS "${file}"
+            COMMENT "notices: writing ${fileName} next to ${target}"
+            VERBATIM
+        )
+        list(APPEND shippedFiles "${shippedFile}")
+    endforeach()
+    add_custom_target(${target}_notices DEPENDS ${shippedFiles})
     set_target_properties(${target}_notices PROPERTIES FOLDER "Engine")
     add_dependencies(${target} ${target}_notices)
 endfunction()
@@ -701,6 +782,9 @@ endfunction()
 #       (cmake/ConjureNoticesProbe.cmake)
 #   notices.ship_places_and_restores_the_file         conjure_ship_third_party_notices() through a real build of
 #       the probe: the file appears, returns after it was deleted and follows a changed configure
+#   notices.configure_component_tree, notices.ship_component_fragment_follows_its_registration
+#                          a COMPONENT notice is left out of the runtime notices and written to its component's
+#       fragment, which is shipped beside them, rewritten when the registration changes and removed with it
 #   notices.up_to_date     the tracked THIRD_PARTY_NOTICES.md against the licence files this tree fetched (a
 #       section of software the tree does not fetch is compared by the notice it was written for, not its text)
 #   notices.tool           the self-test of tools/third_party_notices.py
@@ -780,6 +864,11 @@ function(conjure_add_third_party_notices_tests)
         "conjure_write_third_party_notices\\(\\).*has.*not.*run")
     _conjure_notice_add_probe(declaration_without_notice_fails_configure declaration_without_notice
         "declares.*the.*dependency.*probe_absent.*and.*no.*conjure_third_party_notice\\(\\).*names.*it")
+    _conjure_notice_add_probe(configure_component_tree component_tree "notices probe: component_tree passed")
+    _conjure_notice_add_probe(component_with_editor_scope_fails_configure component_editor
+        "COMPONENT.*names.*a.*runtime.*component,.*so.*it.*needs.*SCOPE.*RUNTIME,.*not.*'EDITOR'")
+    _conjure_notice_add_probe(component_with_build_scope_fails_configure component_build
+        "COMPONENT.*names.*a.*runtime.*component,.*so.*it.*needs.*SCOPE.*RUNTIME,.*not.*'BUILD'")
 
     # The "ship" case is configured and built by the probe itself, in script mode.
     _conjure_notice_probe_root(shipRoot ship)
@@ -790,6 +879,16 @@ function(conjure_add_third_party_notices_tests)
     )
     set_tests_properties(notices.ship_places_and_restores_the_file PROPERTIES
         LABELS "build" TIMEOUT 300 PASS_REGULAR_EXPRESSION "notices probe: ship passed"
+    )
+    _conjure_notice_probe_root(shipComponentRoot ship_component)
+    add_test(NAME notices.ship_component_fragment_follows_its_registration
+        COMMAND "${CMAKE_COMMAND}" "-DPROBE_SOURCE=${shipComponentRoot}/source"
+            "-DPROBE_BINARY=${shipComponentRoot}/build" "-DPROBE_GENERATOR=${CMAKE_GENERATOR}"
+            "-DPROBE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}" -DPROBE_SCRIPT_CASE=ship_component
+            -P "${PROJECT_SOURCE_DIR}/cmake/ConjureNoticesProbe.cmake"
+    )
+    set_tests_properties(notices.ship_component_fragment_follows_its_registration PROPERTIES
+        LABELS "build" TIMEOUT 300 PASS_REGULAR_EXPRESSION "notices probe: ship_component passed"
     )
 
     find_package(Python3 COMPONENTS Interpreter QUIET)

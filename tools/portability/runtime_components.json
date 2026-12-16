@@ -133,7 +133,8 @@
       "libjxl": {"loads_code": false},
       "libjxl_highway": {"loads_code": false},
       "libjxl_brotli": {"loads_code": false},
-      "libjxl_skcms": {"loads_code": false}
+      "libjxl_skcms": {"loads_code": false},
+      "freetype": {"loads_code": false, "note": "rasteriser inside the conjure_freetype component; no HarfBuzz, no module loading"}
     }
   }
 }

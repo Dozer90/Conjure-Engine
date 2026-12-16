@@ -167,6 +167,18 @@ def quoted_jpeg_xl_headers(checker, root: pathlib.Path) -> None:
     assert [line.split(":")[1] for line in quoted] == ["1", "2"], result.findings
 
 
+def freetype_headers_are_third_party(checker, root: pathlib.Path) -> None:
+    write(root, "engine/src/foo/bar.cpp",
+          "#include \"bar.h\"\n\n#include <ft2build.h>\n#include <freetype/freetype.h>\n\n#include <cstddef>\n")
+    result = run(checker, root, "engine/src/foo/bar.cpp")
+    assert not result.of_rule("include-order"), result.findings
+    write(root, "engine/src/foo/baz.cpp",
+          "#include \"ft2build.h\"\n#include \"freetype/ftmodapi.h\"\n\n#include <cstddef>\n")
+    result = run(checker, root, "engine/src/foo/baz.cpp")
+    quoted = [line for line in result.of_rule("include-order") if "must use angle brackets" in line]
+    assert [line.split(":")[1] for line in quoted] == ["1", "2"], result.findings
+
+
 #------------------------------------------------------------------------------
 # third-party-include-in-test and doctest-include
 #------------------------------------------------------------------------------
@@ -994,6 +1006,8 @@ CASES = [
      raw_string_lines_are_no_directives),
     ("regression - code sweep F546 a third-party include in a test is reported", regression_third_party_in_tests),
     ("include-order - a quoted libjxl or Highway header must use angle brackets", quoted_jpeg_xl_headers),
+    ("include-order - FreeType's ft2build.h and freetype/ headers are third-party and use angle brackets",
+     freetype_headers_are_third_party),
     ("third-party-include - an include in the text of a raw string literal is not one, nor for doctest-include",
      raw_string_text_is_not_an_include),
     ("include-order - an include or a conditional in the text of a raw string literal takes no part",

@@ -7,16 +7,18 @@
 #   conjure_check_third_party_pins() and stand-ins of NVRHI's CMakeLists.txt for conjure_check_nvrhi_header_pins() of
 #   third_party/nvrhi_checks.cmake), registers notices and either checks the two files
 #   conjure_write_third_party_notices() produced and the declarations the pin checks accept ("runtime_tree",
-#   "editor_tree", "ship") or stops on the FATAL_ERROR the case is about (every other case; its CTest entry passes on
-#   the text of that error).
+#   "editor_tree", "ship"), checks the fragment of a component notice ("component_tree", "ship_component") or stops
+#   on the FATAL_ERROR the case is about (every other case; its CTest entry passes on the text of that error).
 #
 #   Script mode (cmake -DPROBE_SOURCE=... -DPROBE_BINARY=... -DPROBE_GENERATOR=... -P this file): the "ship" case
 #   end to end. It configures the probe, builds the target the notices are shipped next to, and checks that the
 #   file is there, that it returns after it was deleted and that it follows a configure that changed its content.
-#   Under a multi-config generator it builds Debug and looks in the per-configuration folder.
+#   With -DPROBE_SCRIPT_CASE=ship_component it does the same for a component's fragment, and checks that the
+#   fragment leaves the notices folder when its registration does. Under a multi-config generator it builds Debug
+#   and looks in the per-configuration folder.
 
 #------------------------------------------------------------------------------
-# Script mode: configure and build the "ship" case
+# Script mode: configure and build the "ship" and "ship_component" cases
 #------------------------------------------------------------------------------
 if(CMAKE_SCRIPT_MODE_FILE)
     foreach(required IN ITEMS PROBE_SOURCE PROBE_BINARY PROBE_GENERATOR)
@@ -24,6 +26,9 @@ if(CMAKE_SCRIPT_MODE_FILE)
             message(FATAL_ERROR "notices probe: ${required} is not set")
         endif()
     endforeach()
+    if(NOT DEFINED PROBE_SCRIPT_CASE)
+        set(PROBE_SCRIPT_CASE ship)
+    endif()
     set(shippedDirectory "${PROBE_BINARY}/bin")
     set(buildArguments --build "${PROBE_BINARY}" --target probe_runtime)
     if(PROBE_GENERATOR MATCHES "Multi-Config|Visual Studio|Xcode")
@@ -42,9 +47,45 @@ if(CMAKE_SCRIPT_MODE_FILE)
     endfunction()
 
     set(configureArguments -S "${PROBE_SOURCE}" -B "${PROBE_BINARY}" -G "${PROBE_GENERATOR}"
-        "-DCONJURE_NOTICES_PROBE=${CMAKE_SCRIPT_MODE_FILE}" -DPROBE_CASE=ship)
+        "-DCONJURE_NOTICES_PROBE=${CMAKE_SCRIPT_MODE_FILE}" "-DPROBE_CASE=${PROBE_SCRIPT_CASE}")
     if(PROBE_MAKE_PROGRAM)
         list(APPEND configureArguments "-DCMAKE_MAKE_PROGRAM=${PROBE_MAKE_PROGRAM}")
+    endif()
+
+    if(PROBE_SCRIPT_CASE STREQUAL "ship_component")
+        set(writtenFragment "${PROBE_BINARY}/notices/THIRD_PARTY_NOTICES.probe.txt")
+        set(shippedFragment "${shippedDirectory}/THIRD_PARTY_NOTICES.probe.txt")
+        file(REMOVE_RECURSE "${PROBE_BINARY}")
+        probe_run("the configure" ${configureArguments} "-DPROBE_COMPONENT_TEXT=FIRST COMPONENT NOTE")
+        probe_run("the build" ${buildArguments})
+        if(NOT EXISTS "${shippedFragment}")
+            message(FATAL_ERROR "notices probe: building the target did not place ${shippedFragment}")
+        endif()
+        file(READ "${shippedFragment}" shipped)
+        file(READ "${writtenFragment}" written)
+        if(NOT shipped STREQUAL written OR NOT shipped MATCHES "FIRST COMPONENT NOTE")
+            message(FATAL_ERROR "notices probe: ${shippedFragment} is not the fragment the configure wrote")
+        endif()
+
+        # A registration that changes rewrites the fragment, and the next build ships the new one.
+        probe_run("the second configure" ${configureArguments} "-DPROBE_COMPONENT_TEXT=SECOND COMPONENT NOTE")
+        file(READ "${writtenFragment}" written)
+        if(NOT written MATCHES "SECOND COMPONENT NOTE" OR written MATCHES "FIRST COMPONENT NOTE")
+            message(FATAL_ERROR "notices probe: ${writtenFragment} was not rewritten when its registration changed")
+        endif()
+        probe_run("the build after the fragment changed" ${buildArguments})
+        file(READ "${shippedFragment}" shipped)
+        if(NOT shipped STREQUAL written)
+            message(FATAL_ERROR "notices probe: ${shippedFragment} did not follow the changed fragment")
+        endif()
+
+        # A component whose notice is no longer registered leaves no fragment behind.
+        probe_run("the configure without the component" ${configureArguments} "-DPROBE_COMPONENT_TEXT=")
+        if(EXISTS "${writtenFragment}")
+            message(FATAL_ERROR "notices probe: ${writtenFragment} outlived its registration")
+        endif()
+        message(STATUS "notices probe: ship_component passed")
+        return()
     endif()
 
     # Every run starts from nothing: a build tree of an earlier run already holds the file this run waits for.
@@ -283,6 +324,72 @@ elseif(PROBE_CASE STREQUAL "declaration_without_notice")
 elseif(PROBE_CASE STREQUAL "ship_before_write")
     add_custom_target(probe_runtime)
     conjure_ship_third_party_notices(probe_runtime)
+elseif(PROBE_CASE MATCHES "^component_(editor|build)$")
+    string(REGEX REPLACE "^component_" "" refusedScope "${PROBE_CASE}")
+    string(TOUPPER "${refusedScope}" refusedScope)
+    conjure_third_party_notice(alpha NAME "Alpha" LICENSE_ID "MIT" SCOPE ${refusedScope} NOTE "One."
+        COMPONENT probe)
+elseif(PROBE_CASE MATCHES "^(component_tree|ship_component)$")
+    # A tree of one base entry and the component entries of 12.1.15: absent from the runtime notices, present and
+    # numbered from 1 in the fragment of their component.
+    conjure_third_party_notice(alpha NAME "Alpha" VERSION v1.0 LICENSE_ID "MIT" SCOPE RUNTIME
+        FETCH probe_dependency LICENSE_FILES LICENSE)
+    conjure_third_party_notice(absent NAME "Absent" VERSION ${probeAbsentCommit} LICENSE_ID "MIT" SCOPE RUNTIME
+        FETCH probe_absent LICENSE_FILES LICENSE)
+    if(NOT DEFINED PROBE_COMPONENT_TEXT)
+        set(PROBE_COMPONENT_TEXT "COMPONENT NOTE")
+    endif()
+    if(PROBE_COMPONENT_TEXT)
+        conjure_third_party_notice(zeta NAME "Zeta" LICENSE_ID "Zlib" SCOPE RUNTIME COMPONENT probe
+            NOTE "${PROBE_COMPONENT_TEXT}" LICENSE_FILES "${fixtures}/licenses/zeta.txt")
+        conjure_third_party_notice(beta NAME "Beta" LICENSE_ID "MIT" SCOPE RUNTIME COMPONENT probe
+            NOTE "BETA COMPONENT NOTE")
+    endif()
+    conjure_write_third_party_notices()
+    if(PROBE_CASE STREQUAL "ship_component")
+        add_custom_target(probe_runtime)
+        set_target_properties(probe_runtime PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+        conjure_ship_third_party_notices(probe_runtime)
+        message(STATUS "notices probe: ${PROBE_CASE} configured")
+        return()
+    endif()
+
+    file(READ "${PROJECT_BINARY_DIR}/notices/THIRD_PARTY_NOTICES.txt" notices)
+    set(fragmentFile "${PROJECT_BINARY_DIR}/notices/THIRD_PARTY_NOTICES.probe.txt")
+    if(NOT EXISTS "${fragmentFile}")
+        message(FATAL_ERROR "notices probe: the component's fragment ${fragmentFile} was not written")
+    endif()
+    file(READ "${fragmentFile}" fragment)
+    file(READ "${PROJECT_BINARY_DIR}/notices/third_party_notices.json" manifest)
+    if(notices MATCHES "Zeta|Beta|COMPONENT NOTE")
+        message(FATAL_ERROR "notices probe: a component's entry is in the runtime notices:\n${notices}")
+    endif()
+    if(NOT notices MATCHES "\"Optional component\" heading at the end")
+        message(FATAL_ERROR "notices probe: the runtime notices' header does not name the component heading")
+    endif()
+    if(NOT notices MATCHES "  2[.] Alpha v1[.]0 [(]MIT[)]")
+        message(FATAL_ERROR "notices probe: Alpha is not the second entry of the runtime notices:\n${notices}")
+    endif()
+    set(libraryFile "${CMAKE_SHARED_LIBRARY_PREFIX}conjure_probe${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    string(REPLACE "." "[.]" libraryPattern "${libraryFile}")
+    set(rule "================================================================================")
+    if(NOT fragment MATCHES "^${rule}\nOptional component: conjure_probe [(]${libraryPattern}[)]\n${rule}\n")
+        message(FATAL_ERROR "notices probe: the fragment does not open with its heading:\n${fragment}")
+    endif()
+    # Numbered within the fragment, in the order of the names: Beta, then Zeta.
+    if(NOT fragment MATCHES "   1[.] Beta [(]MIT[)]\n   2[.] Zeta [(]Zlib[)]\n.*\n1[.] Beta\n.*\n2[.] Zeta\n"
+       OR NOT fragment MATCHES "ZETA LICENCE TEXT" OR NOT fragment MATCHES "BETA COMPONENT NOTE")
+        message(FATAL_ERROR "notices probe: the fragment's entries are not numbered from 1:\n${fragment}")
+    endif()
+    if(fragment MATCHES "Alpha|Conjure Engine")
+        message(FATAL_ERROR "notices probe: the fragment holds an entry that is not the component's")
+    endif()
+    if(NOT manifest MATCHES "\"id\": \"zeta\"[^}]*\"component\": \"probe\""
+       OR manifest MATCHES "\"id\": \"alpha\"[^}]*\"component\"")
+        message(FATAL_ERROR "notices probe: the manifest does not name the component of exactly its entries")
+    endif()
+    message(STATUS "notices probe: component_tree passed")
+    return()
 endif()
 if(NOT PROBE_CASE MATCHES "^(runtime_tree|editor_tree|ship)$")
     conjure_write_third_party_notices()
