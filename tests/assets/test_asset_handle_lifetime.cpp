@@ -155,8 +155,10 @@ TEST_SUITE("assets/asset_handle_lifetime") {
         {
             conjure::testing::expect_assert guard = {};
             manager.reset();
-            CHECK(guard.count() == 1);
+            CHECK(guard.count() == conjure::testing::expected_asserts(1));
+#if CONJURE_ASSERTS_ENABLED
             CHECK(guard.last_message().find("live asset_handle") != std::string::npos);
+#endif
         }
         CHECK(logs.contains(core::log_level::ERR, "live asset_handle"));
 

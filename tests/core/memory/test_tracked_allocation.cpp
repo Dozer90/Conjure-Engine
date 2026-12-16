@@ -157,7 +157,7 @@ TEST_SUITE("core/tracked_allocation") {
         CHECK(tracked_allocate(64, 3) == nullptr);
         CHECK(tracked_allocate(64, 48) == nullptr);
 
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         // The assert messages are formatted through the test executable's tracked operator new, so
         // only the live count (not the cumulative counters) is untouched by the rejected requests.
         CHECK(snapshot().live_count() == before.live_count());
@@ -268,7 +268,7 @@ TEST_SUITE("core/tracked_allocation") {
 
         CHECK(tracked_reallocate(block, 16, 64, 24) == nullptr);
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(snapshot().live_count() == before.live_count());   // see the alignment case above
         CHECK(check_pattern(block, 16, 5));
         tracked_free(block, 16);

@@ -56,8 +56,10 @@ TEST_SUITE("bindings/transform_bindings") {
         CHECK(fixture.world.get<scene::local_transform>(player)->position == math::vec3(1.0f, 2.0f, 3.0f));
         CHECK(api.transform_get_local(player.to_u64(), nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
         CHECK(api.transform_set_local(player.to_u64(), nullptr) == to_status(bindings_error::INVALID_ARGUMENT));
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::transform_set_local) == 2);
         CHECK(call_count(native_function_id::transform_get_local) == 3);
+#endif
     }
 
     TEST_CASE("transform - set_local stamps change detection") {
@@ -234,6 +236,8 @@ TEST_SUITE("bindings/transform_bindings") {
             static_cast<void>(api.transform_get_local(player.to_u64(), &local));
         }
         CHECK(scope.allocation_count() == 0);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::transform_set_local) == 10001);
+#endif
     }
 }

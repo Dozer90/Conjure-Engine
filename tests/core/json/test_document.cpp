@@ -275,9 +275,9 @@ TEST_SUITE("core/document") {
 
         testing::expect_assert asserts = {};
         source.set("x", 1);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         source.push_back(1);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         source.clear();
         CHECK_FALSE(source.root().is_valid());
 
@@ -403,12 +403,12 @@ TEST_SUITE("core/document") {
         document array = document::array();
         array.push_back(1);
         array.set("a", 1);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(array.to_string() == "[1]");
 
         document scalar = parse_or_fail("5");
         scalar.set_null("a");
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(scalar.to_string() == "5");
     }
 
@@ -465,7 +465,7 @@ TEST_SUITE("core/document") {
         testing::expect_assert asserts = {};
         document object = document::object();
         object.push_back(1);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(object.to_string() == "{}");
     }
 
@@ -502,21 +502,21 @@ TEST_SUITE("core/document") {
         document doc = document::object();
 
         doc.set("nan", std::numeric_limits<f64>::quiet_NaN());
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         doc.set("inf", std::numeric_limits<f64>::infinity());
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(doc.root()["nan"].is_null());
         CHECK(doc.root()["inf"].is_null());
         CHECK(doc.to_string() == R"({"nan":null,"inf":null})");
 
         document array = document::array();
         array.push_back(-std::numeric_limits<f64>::infinity());
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(array.to_string() == "[null]");
 
         document pointed = {};
         CHECK(pointed.set_pointer("/x", std::numeric_limits<f64>::quiet_NaN()));
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
         CHECK(pointed.to_string() == R"({"x":null})");
     }
 
@@ -598,7 +598,7 @@ TEST_SUITE("core/document") {
 
         testing::expect_assert asserts = {};
         CHECK_FALSE(doc.set_pointer("/invalid", value()));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
 
         CHECK(doc.set_pointer("", 42));
         CHECK(doc.to_string() == "42");
@@ -651,7 +651,7 @@ TEST_SUITE("core/document") {
 
         testing::expect_assert asserts = {};
         CHECK_FALSE(target.merge_patch(value()));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(target.to_string() == R"({"settings":{"volume":5,"muted":false}})");
     }
 

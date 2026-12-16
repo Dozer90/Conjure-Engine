@@ -131,7 +131,7 @@ TEST_SUITE("core/delegate") {
             testing::expect_assert asserts = {};
             counter *missing = nullptr;
             const delegate<void(int)> empty = delegate<void(int)>::bind<&counter::add>(missing);
-            CHECK(asserts.count() == 1);
+            CHECK(asserts.count() == testing::expected_asserts(1));
             CHECK_FALSE(empty.is_bound());
         }
     }
@@ -266,10 +266,10 @@ TEST_SUITE("core/delegate") {
         const delegate<void(int)> unboundVoid = {};
 
         CHECK(unboundInt(5) == 0);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
 
         unboundVoid(5);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
     }
 
     TEST_CASE("delegate - delegates returning non default constructible types still work when bound") {

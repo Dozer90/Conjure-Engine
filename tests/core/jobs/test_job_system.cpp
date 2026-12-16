@@ -335,7 +335,7 @@ TEST_SUITE("core/job_system") {
         const job_handle handle = fixture->schedule(std::function<void()>());
 
         CHECK_FALSE(handle.is_valid());
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(fixture->stats().scheduled == 0);
     }
 
@@ -381,7 +381,7 @@ TEST_SUITE("core/job_system") {
         fixture->wait(handle);
 
         CHECK(ran.load() == 2);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(fixture->stats().scheduled == 2);
     }
 
@@ -1372,7 +1372,7 @@ TEST_SUITE("core/job_system") {
         REQUIRE(testing::spin_until([&done] { return done.load(); }));
         CHECK(testing::spin_until([&handle] { return handle.is_complete(); }));
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(stillRunning.load());
         CHECK(system.is_running());
     }

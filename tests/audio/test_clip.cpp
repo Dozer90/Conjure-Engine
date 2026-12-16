@@ -39,7 +39,7 @@ TEST_SUITE("audio/clip") {
         format.channels = 2;
         testing::expect_assert guard = {};
         const pcm_buffer buffer(format, std::vector<f32>(7, 0.0f));
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == testing::expected_asserts(1));
         CHECK(buffer.frame_count() == 3);
         CHECK(buffer.samples().size() == 6);
     }
@@ -49,7 +49,7 @@ TEST_SUITE("audio/clip") {
         format.channels = 0;
         testing::expect_assert guard = {};
         const pcm_buffer buffer(format, std::vector<f32>(10, 0.0f));
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == testing::expected_asserts(1));
         CHECK(buffer.format().channels == 1);
         CHECK(buffer.frame_count() == 10);
     }

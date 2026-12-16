@@ -123,7 +123,7 @@ TEST_SUITE("core/math_utils") {
     TEST_CASE("math_utils - clamp with low above high asserts") {
         testing::expect_assert asserts = {};
         const f32 result = clamp(0.5f, 1.0f, 0.0f);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(result == 1.0f);
     }
 
@@ -192,11 +192,11 @@ TEST_SUITE("core/math_utils") {
     TEST_CASE("math_utils - align_up asserts instead of wrapping to 0 when the rounded value does not fit") {
         testing::expect_assert asserts = {};
         CHECK(align_up(u32{0xFFFFFFF1u}, 16) == 0xFFFFFFF1u);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(align_up(u8{250}, 16) == 250);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(align_up(std::numeric_limits<u64>::max(), 2) == std::numeric_limits<u64>::max());
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
     }
 
     TEST_CASE("math_utils - integer helpers accept every unsigned width but not bool") {
@@ -213,9 +213,9 @@ TEST_SUITE("core/math_utils") {
     TEST_CASE("math_utils - align_up and align_down with a non power-of-two alignment assert and pass through") {
         testing::expect_assert asserts = {};
         CHECK(align_up(u32{13}, 12) == 13);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(align_down(u32{13}, 0) == 13);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
     }
 
     TEST_CASE("math_utils - align_down rounds to the previous multiple") {
@@ -240,7 +240,7 @@ TEST_SUITE("core/math_utils") {
 
         testing::expect_assert asserts = {};
         CHECK_FALSE(is_aligned(u32{12}, 3));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
     }
 
     TEST_CASE("math_utils - next_power_of_two") {
@@ -278,7 +278,7 @@ TEST_SUITE("core/math_utils") {
 
         testing::expect_assert asserts = {};
         CHECK(log2_floor(u32{0}) == 0);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
     }
 
     TEST_CASE("math_utils - divide_round_up") {
@@ -291,6 +291,6 @@ TEST_SUITE("core/math_utils") {
 
         testing::expect_assert asserts = {};
         CHECK(divide_round_up(u32{5}, 0) == 0);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
     }
 }

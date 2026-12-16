@@ -483,7 +483,7 @@ TEST_SUITE("platform/window") {
 
         testing::expect_assert assertGuard = {};
         const result<std::unique_ptr<window>> second = create_window(null_desc());
-        CHECK(assertGuard.count() == 1);
+        CHECK(assertGuard.count() == testing::expected_asserts(1));
         CONJURE_CHECK_ERROR(second, platform_error::INVALID_DESC);
         CHECK(live_window_count() == 1);
     }

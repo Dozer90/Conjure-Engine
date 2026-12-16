@@ -101,7 +101,9 @@ TEST_SUITE("bindings/diagnostics_bindings") {
           == to_status(bindings_error::INVALID_ARGUMENT)
         );
         CHECK(api.diagnostics_draw_text(&a, nullptr, 3, 0, 0.0f) == to_status(bindings_error::INVALID_ARGUMENT));
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::diagnostics_draw_line) == 3);
+#endif
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 

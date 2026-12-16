@@ -365,7 +365,7 @@ TEST_SUITE("core/ray") {
         const mat4 projection = perspective(HALF_PI, 1.0f, 0.5f, 100.0f);
         testing::expect_assert asserts = {};
         const ray value = ray::from_viewport(vec2(10.0f, 10.0f), uvec2(0u, 100u), glm::inverse(projection));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK_NEARLY(value.direction, FORWARD, math_test::LOOSE_EPSILON);
         CHECK_NEARLY(value.origin, vec3(0.0f, 0.0f, -0.5f), math_test::LOOSE_EPSILON);
     }
@@ -373,7 +373,7 @@ TEST_SUITE("core/ray") {
     TEST_CASE("ray - from_viewport with a singular matrix asserts and returns the default ray") {
         testing::expect_assert asserts = {};
         const ray value = ray::from_viewport(vec2(1.0f, 1.0f), uvec2(10u, 10u), mat4(0.0f));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(value == ray{});
     }
 

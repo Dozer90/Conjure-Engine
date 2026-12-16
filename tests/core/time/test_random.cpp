@@ -245,10 +245,10 @@ TEST_SUITE("core/random") {
         random::random_engine generator(2);
 
         CHECK(random::uniform(generator, 10, 1) == 10);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
 
         CHECK(random::uniform(generator, 1.0f, 0.0f) == 1.0f);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
     }
 
     TEST_CASE("random - uniform floating point values lie in the half-open range") {

@@ -283,7 +283,7 @@ TEST_SUITE("core/flat_hash_map") {
         SUBCASE("erasing the end iterator asserts and returns end") {
             testing::expect_assert asserts = {};
             CHECK(map.erase(map.cend()) == map.end());
-            CHECK(asserts.count() == 1);
+            CHECK(asserts.count() == testing::expected_asserts(1));
             CHECK(map.size() == 99);
         }
     }

@@ -238,7 +238,7 @@ TEST_SUITE("core/job_handle") {
         fixture->wait(fence);
 
         CHECK(ran.load() == 2);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(fixture->stats().scheduled == 2);
     }
 }

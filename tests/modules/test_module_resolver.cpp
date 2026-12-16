@@ -306,7 +306,7 @@ TEST_SUITE("modules/module_resolver") {
         resolution_input input = {};
         conjure::testing::expect_assert guard = {};
         const resolution_result empty = resolve_load_order(input);
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == conjure::testing::expected_asserts(1));
         CHECK(empty.order.empty());
         CHECK(empty.failures.empty());
     }

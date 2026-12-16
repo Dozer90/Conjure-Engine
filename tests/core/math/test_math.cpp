@@ -107,21 +107,21 @@ TEST_SUITE("core/math") {
     TEST_CASE("math - projection helpers assert on invalid parameters") {
         testing::expect_assert asserts = {};
         [[maybe_unused]] const mat4 badFov = perspective(0.0f, ASPECT, NEAR_DISTANCE, FAR_DISTANCE);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         [[maybe_unused]] const mat4 badAspect = perspective(FOV_Y, -1.0f, NEAR_DISTANCE, FAR_DISTANCE);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         [[maybe_unused]] const mat4 badNear = perspective(FOV_Y, ASPECT, 0.0f, FAR_DISTANCE);
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         [[maybe_unused]] const mat4 badFar = perspective(FOV_Y, ASPECT, 10.0f, 5.0f);
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
         [[maybe_unused]] const mat4 badInfinite = infinite_perspective(PI, ASPECT, NEAR_DISTANCE);
-        CHECK(asserts.count() == 5);
+        CHECK(asserts.count() == testing::expected_asserts(5));
         [[maybe_unused]] const mat4 badInfiniteNear = infinite_perspective(FOV_Y, ASPECT, -1.0f);
-        CHECK(asserts.count() == 6);
+        CHECK(asserts.count() == testing::expected_asserts(6));
         [[maybe_unused]] const mat4 badOrtho = orthographic(1.0f, 1.0f, -1.0f, 1.0f, 0.0f, 1.0f);
-        CHECK(asserts.count() == 7);
+        CHECK(asserts.count() == testing::expected_asserts(7));
         [[maybe_unused]] const mat4 badOrthoDepth = orthographic(-1.0f, 1.0f, -1.0f, 1.0f, 2.0f, 2.0f);
-        CHECK(asserts.count() == 8);
+        CHECK(asserts.count() == testing::expected_asserts(8));
     }
 
     TEST_CASE("math - look_at matches glm::lookAt and inverts the camera transform") {

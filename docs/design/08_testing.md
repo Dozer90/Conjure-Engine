@@ -488,9 +488,13 @@ namespace conjure::testing {
             [[nodiscard]] uint32_t count() const noexcept;
             [[nodiscard]] std::span<const asserted_failure> failures() const noexcept;
     };
+
+    // n where asserts are compiled in, 0 in Distribution: a count of CONJURE_ASSERT or CONJURE_VERIFY asserts
+    // compares with it (CONJURE_FATAL_ASSERT stays in Distribution).
+    [[nodiscard]] constexpr uint32_t expected_asserts(uint32_t n) noexcept;
 }
 
-// Expands to nothing in Distribution, where asserts are compiled out, so the test still compiles.
+// In Distribution, where asserts are compiled out, the statement is compiled but never run and nothing is checked.
 #define CONJURE_CHECK_ASSERTS(statement) \
     do { conjure::testing::expect_assert guard = {}; statement; CHECK(guard.count() == 1); } while (false)
 ```

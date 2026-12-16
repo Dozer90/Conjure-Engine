@@ -113,6 +113,16 @@ namespace conjure::testing {
             void unlink_global_scope() noexcept;
     };
 
+    /// <summary>
+    /// How many failures an expect_assert scope records for count violated CONJURE_ASSERT or CONJURE_VERIFY asserts:
+    /// count where asserts are compiled in, 0 in Distribution, which compiles them out (CONJURE_ASSERTS_ENABLED;
+    /// CONJURE_FATAL_ASSERT stays). An assert-count check compares with it, so the case still runs, and checks the
+    /// code's early return, in every configuration.
+    /// </summary>
+    [[nodiscard]] constexpr u32 expected_asserts(u32 count) noexcept {
+        return CONJURE_ASSERTS_ENABLED ? count : 0;
+    }
+
     namespace detail {
         /// <summary>
         /// The handler test_main installs: records inside an active expect_assert scope, otherwise

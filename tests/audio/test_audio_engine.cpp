@@ -539,7 +539,9 @@ TEST_SUITE("audio/audio_engine") {
         engine.release(voice.value());
         CHECK_FALSE(engine.is_valid(voice.value()));
         engine.release(voice.value());   // idempotent on a stale id
+#if !CONJURE_DISTRIBUTION
         CHECK(logs.contains(core::log_level::TRACE, "invalid voice"));
+#endif
     }
 
     TEST_CASE("audio_engine - release on a playing voice stops it and erases it at the acknowledgement") {
@@ -877,9 +879,13 @@ TEST_SUITE("audio/audio_engine") {
         engine.stop(voice.value(), 0.0f);
         engine.release(voice.value());
         testing::step_frames(engine, 3);
+#if !CONJURE_DISTRIBUTION
         const usize tracesBefore = logs.count(core::log_level::TRACE);
+#endif
         engine.apply_source(voice.value(), source, MASTER_GROUP);
+#if !CONJURE_DISTRIBUTION
         CHECK(logs.count(core::log_level::TRACE) > tracesBefore);
+#endif
     }
 
     TEST_CASE("audio_engine - Doppler changes the step when enabled") {
@@ -1024,7 +1030,9 @@ TEST_SUITE("audio/audio_engine") {
         garbage.key.index = 100000;
         garbage.key.generation = 5;
         CHECK_FALSE(engine.is_valid(garbage));
+#if !CONJURE_DISTRIBUTION
         CHECK(logs.count(core::log_level::TRACE) >= 10);
+#endif
         testing::step_frames(engine, 1);
     }
 
@@ -1363,7 +1371,9 @@ TEST_SUITE("audio/audio_engine") {
         CONJURE_CHECK_ERROR(engine.play(streamed_clip(0.1), params), audio_error::INVALID_GROUP);
         CHECK(engine.stats().streamingVoices == 0);
         CHECK(engine.active_voice_count() == 0);
+#if !CONJURE_DISTRIBUTION
         CHECK(logs.contains(core::log_level::TRACE, "invalid or stale group"));
+#endif
 
         params.group = MASTER_GROUP;
         CONJURE_REQUIRE_OK(engine.play(testing::make_sine_pcm(440.0, 1.0), params));

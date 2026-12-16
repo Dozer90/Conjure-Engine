@@ -458,7 +458,7 @@ TEST_SUITE("platform/input") {
         accumulator.inject(make_gamepad_connection(4, true));
         accumulator.inject(make_gamepad_button(7, gamepad_button::A, button_action::PRESS));
         accumulator.inject(make_gamepad_axis(255, gamepad_axis::LEFT_X, 1.0f));
-        CHECK(guard.count() == 3);
+        CHECK(guard.count() == testing::expected_asserts(3));
         accumulator.end_frame();
         CHECK(accumulator.stats().ignoredTransitions == 3);
         CHECK(accumulator.snapshot() == [] {

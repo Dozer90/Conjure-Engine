@@ -184,7 +184,7 @@ TEST_SUITE("core/main_thread") {
 
         post_to_main_thread(std::function<void()>());
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(main_thread_queue_size() == 0);
         CHECK(drain_main_thread_queue() == 0);
     }
@@ -204,7 +204,7 @@ TEST_SUITE("core/main_thread") {
             });
         }
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(drained.load() == 0);
         CHECK(ran.load() == 0);
         CHECK(main_thread_queue_size() == 1);
@@ -232,7 +232,7 @@ TEST_SUITE("core/main_thread") {
             });
         }
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(drained.load() == 0);
         CHECK(ran.load() == 0);
         CHECK(main_thread_id() == std::thread::id());

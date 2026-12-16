@@ -163,7 +163,7 @@ TEST_SUITE("core/image") {
 
         testing::expect_assert asserts = {};
         const image tooWide(image::MAX_DIMENSION + 1, 1);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(tooWide.is_empty());
         CHECK(tooWide.width() == 0);
     }
@@ -173,14 +173,14 @@ TEST_SUITE("core/image") {
         // ask the vector for it and throw.
         testing::expect_assert asserts = {};
         const image huge(65536, 65536);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(huge.is_empty());
         CHECK(huge.width() == 0);
         CHECK(huge.height() == 0);
 
         // One past the cap: 32768 x 16384 x 4 is exactly 2 GiB, one byte more than MAX_PIXEL_BYTES.
         const image justOver(32768, 16384);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(justOver.is_empty());
     }
 
@@ -221,19 +221,19 @@ TEST_SUITE("core/image") {
         image picture(2, 2);
 
         CHECK(picture.pixel(2, 0) == rgba8{});
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(picture.pixel(0, 2) == rgba8{});
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
 
         picture.set_pixel(5, 5, rgba8{1, 2, 3, 4});
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         for (const std::byte value : picture.pixels()) {
             CHECK(value == std::byte{0});
         }
 
         const image empty = {};
         CHECK(empty.pixel(0, 0) == rgba8{});
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
     }
 
     TEST_CASE("image - fill sets every pixel") {

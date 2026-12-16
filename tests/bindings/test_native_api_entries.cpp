@@ -119,7 +119,9 @@ TEST_SUITE("bindings/native_api_entries") {
             }
             CHECK(is_implementation_installed(api, descriptor.id));
             CHECK_FALSE(is_stub_installed(api, descriptor.id));
+#if !CONJURE_DISTRIBUTION
             CHECK(is_counting_installed(api, descriptor.id));
+#endif
         }
         CHECK(active_context().world == &fixture.world);
         CHECK(active_context().scenes == &fixture.scenes);
@@ -140,7 +142,9 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(is_stub_installed(api, native_function_id::physics_raycast));
         CHECK(is_stub_installed(api, native_function_id::audio_play));
         CHECK(api.audio_play(1) == to_status(bindings_error::NOT_SUPPORTED));
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::audio_play) == 1);       // the stub is counted too
+#endif
         CHECK(group_available("transform", fixture.context));
         CHECK_FALSE(group_available("physics", fixture.context));
         CHECK_FALSE(group_available("nonsense", fixture.context));
@@ -278,7 +282,9 @@ TEST_SUITE("bindings/native_api_entries") {
         CHECK(
           bindings::detail::fail_entry(native_function_id::transform_get_local, bindings_error::ENTITY_NOT_ALIVE) == -2
         );
+#if !CONJURE_DISTRIBUTION
         CHECK(bindings::detail::failure_logged_this_frame(native_function_id::transform_get_local));
+#endif
         CHECK(last_error_message() == "transform_get_local");
 #if !CONJURE_DISTRIBUTION
         CHECK(logs.count(core::log_level::DEBUG) == 1);

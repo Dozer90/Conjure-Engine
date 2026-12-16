@@ -213,10 +213,14 @@ TEST_SUITE("engine/engine_test_support") {
         u32 calls = 0;
         core::result<u32> frames = 0u;
         // Never initialised: the first step_frame() asserts and reports NOT_INITIALISED.
-        CONJURE_CHECK_ASSERTS(frames = engine_test::step_until(app, [&calls] {
-            ++calls;
-            return false;
-        }));
+        {
+            expect_assert guard = {};
+            frames = engine_test::step_until(app, [&calls] {
+                ++calls;
+                return false;
+            });
+            CHECK(guard.count() == expected_asserts(1));
+        }
         CONJURE_CHECK_ERROR(frames, engine_error::NOT_INITIALISED);
         CHECK(calls == 1);
     }

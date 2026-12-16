@@ -399,6 +399,10 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "MasterGainPercent") == 100);
         CHECK(fixture.field_i64(probe, "CursorMode") == static_cast<i64>(conjure_cursor_mode::HIDDEN));
         CHECK(fixture.field_i64(probe, "ModuleCount") > 0);
+        // Distribution keeps no counters: Diagnostics.CallCount throws NotSupportedException and the probe stores -1.
+#if CONJURE_DISTRIBUTION
+        CHECK(fixture.field_i64(probe, "SetLocalCallsSeen") == -1);
+#else
         CHECK(fixture.field_i64(probe, "SetLocalCallsSeen") >= 2);
         CHECK(call_count(native_function_id::transform_set_local) >= 2);
         CHECK(call_count(native_function_id::entity_create_many) >= 1);
@@ -409,6 +413,7 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(call_count(native_function_id::diagnostics_check) >= 1);
         CHECK(call_count(native_function_id::diagnostics_call_count) >= 1);
         CHECK(call_count(native_function_id::modules_count) >= 1);
+#endif
         CHECK(fixture.app().context().checks->all_passed());
         CHECK(fixture.app().context().checks->record_count() >= 1);
         CHECK(logs.count(core::log_level::ERR) == 0);
@@ -1231,7 +1236,11 @@ TEST_SUITE("bindings/bindings_managed") {
         static_cast<void>(fixture.attach(speaker, BIND_PROBE));
         const scripting::script_entry_id probe = fixture.attach(speaker, AUDIO_FIELDS_PROBE);
         CHECK(fixture.field_string(probe, "Errors").empty());
+#if CONJURE_DISTRIBUTION
+        CHECK(fixture.field_i64(probe, "BindCalls") == -1);   // no counters to read
+#else
         CHECK(fixture.field_i64(probe, "BindCalls") == 0);
+#endif
         const audio::audio_source *source = world.get<audio::audio_source>(speaker);
         REQUIRE(source != nullptr);
         CHECK(source->volume == 0.25f);
@@ -1250,7 +1259,11 @@ TEST_SUITE("bindings/bindings_managed") {
         const scripting::script_entry_id fallback = fixture.attach(unbound, AUDIO_FIELDS_PROBE);
         CHECK(fixture.field_string(fallback, "Errors").empty());
         // Volume binds through SetComponent; Pitch and Loop then read a bound slot and skip the bind.
+#if CONJURE_DISTRIBUTION
+        CHECK(fixture.field_i64(fallback, "BindCalls") == -1);   // no counters to read
+#else
         CHECK(fixture.field_i64(fallback, "BindCalls") == 1);
+#endif
         const audio::audio_source *rebound = world.get<audio::audio_source>(unbound);
         REQUIRE(rebound != nullptr);
         CHECK(rebound->volume == 0.25f);
@@ -1461,7 +1474,9 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_i64(probe, "ClearedByNull") == 1);
         CHECK(fixture.field_string(probe, "DeadSetter") == "EntityNotAliveException");
         CHECK(fixture.field_string(probe, "DeadGetter").empty());           // a getter never throws for it
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::entity_set_name) >= 5);
+#endif
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
@@ -1503,8 +1518,10 @@ TEST_SUITE("bindings/bindings_managed") {
             CHECK(fixture.field_string(probe, "DeadGetter").empty());
             CHECK(fixture.field_i64(probe, "DeadIdNull") == 1);
         }
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::entity_get_tag_text) >= 8);
         CHECK(call_count(native_function_id::entity_set_tag) >= 7);
+#endif
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
@@ -1543,7 +1560,9 @@ TEST_SUITE("bindings/bindings_managed") {
             const audio::audio_source *source = std::as_const(world).get<audio::audio_source>(spawned);
             REQUIRE(source != nullptr);
             CHECK(source->volume == doctest::Approx(0.5f));
+#if !CONJURE_DISTRIBUTION
             CHECK(call_count(native_function_id::audio_play) == 1);                    // the doomed Play was dropped
+#endif
         }
         SUBCASE("a Destroy recorded in the scope drops the writes kept for the entity") {
             CHECK(fixture.field_string(probe, "DoomedWrites") == "none");

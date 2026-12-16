@@ -360,7 +360,7 @@ TEST_SUITE("modules/module_manager_static") {
 
         conjure::testing::expect_assert guard = {};
         fixture.host.manager.unload_all();
-        CHECK(guard.count() == 2);
+        CHECK(guard.count() == conjure::testing::expected_asserts(2));
         CHECK_FALSE(fixture.host.manager.any_loaded());
         CHECK(fixture.host.manager.registry().load_order().empty());
         CHECK(fixture.state(fixture.betaId) == module_state::FAULTED);
@@ -397,7 +397,7 @@ TEST_SUITE("modules/module_manager_static") {
 
         conjure::testing::expect_assert guard = {};
         const result<void> faulted = fixture.host.manager.unload(fixture.alphaId, unload_policy::REMOVE_INSTANCES);
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == conjure::testing::expected_asserts(1));
         CONJURE_CHECK_ERROR(faulted, module_error::FAULTED);
         CHECK(fixture.state(fixture.alphaId) == module_state::FAULTED);
         CHECK(fixture.host.manager.registry().is_valid(fixture.alphaId));

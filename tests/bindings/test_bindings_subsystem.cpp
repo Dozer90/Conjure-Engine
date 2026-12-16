@@ -143,7 +143,9 @@ TEST_SUITE("bindings/bindings_subsystem") {
         CHECK(api.transform_get_local(player.value().to_u64(), &local) == 0);
         local.position.y = 3.0f;
         CHECK(api.transform_set_local(player.value().to_u64(), &local) == 0);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::transform_set_local) == 1);
+#endif
         CHECK(api.modules_count() > 0);
         CONJURE_REQUIRE_OK(app->step_frame());
         app->shutdown();
@@ -428,7 +430,9 @@ TEST_SUITE("bindings/bindings_subsystem") {
         conjure_native_api &api = app->context().scripting->native_api();
         conjure_transform local = {};
         CHECK(api.transform_get_local(999, &local) == to_status(bindings_error::ENTITY_NOT_ALIVE));
+#if !CONJURE_DISTRIBUTION
         CHECK(bindings::detail::failure_logged_this_frame(native_function_id::transform_get_local));
+#endif
         CHECK(last_error_code() == bindings_error::ENTITY_NOT_ALIVE);
         CONJURE_REQUIRE_OK(app->step_frame());
         CHECK_FALSE(bindings::detail::failure_logged_this_frame(native_function_id::transform_get_local));

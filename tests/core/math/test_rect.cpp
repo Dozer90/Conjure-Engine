@@ -199,14 +199,14 @@ TEST_SUITE("core/rect") {
         testing::expect_assert asserts = {};
         const urect overflowing = make_urect(0xFFFFFFFEu, 0, 4, 1);
         const u32 wrapped = overflowing.right();
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(wrapped == 2);   // the arithmetic still wraps; the assert is the diagnostic
         CHECK(overflowing.bottom() == 1);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
 
         const urect tall = make_urect(0, 0xFFFFFFFFu, 1, 1);
         CHECK(tall.bottom() == 0);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
     }
 
     TEST_CASE("rect - urect containment and intersection") {

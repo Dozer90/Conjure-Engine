@@ -133,7 +133,7 @@ TEST_SUITE("core/small_vector") {
 
         testing::expect_assert asserts = {};
         vector.pop_back();
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(vector.empty());
     }
 
@@ -241,13 +241,13 @@ TEST_SUITE("core/small_vector") {
         testing::expect_assert asserts = {};
 
         CHECK(vector.emplace(vector.end() + 1, 9) == vector.end());
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(vector.insert(vector.begin() + 5, 4) == vector.end());
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(vector.insert(vector.end() + 2, more.begin(), more.end()) == vector.end());
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(vector.insert(vector.end() + 1, {5, 6}) == vector.end());
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
 
         CHECK(values_of(vector) == std::vector<int>{1, 2, 3});
         CHECK(vector.is_inline());
@@ -256,7 +256,7 @@ TEST_SUITE("core/small_vector") {
         CHECK(*vector.emplace(vector.end(), 4) == 4);
         CHECK(*vector.insert(vector.end(), more.begin(), more.end()) == 7);
         CHECK(values_of(vector) == std::vector<int>{1, 2, 3, 4, 7, 8});
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
     }
 
     TEST_CASE("small_vector - erase single elements and ranges, returning the following iterator") {

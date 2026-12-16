@@ -652,7 +652,9 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         const gpu_mesh_id mesh = fixture.cache->enqueue_mesh(test_asset_id(1), mesh_asset::unit_cube());
         static_cast<void>(fixture.cache->resolve_mesh(mesh));
         static_cast<void>(fixture.cache->resolve_mesh(mesh));
+#if !CONJURE_DISTRIBUTION
         CHECK(logs.count(core::log_level::DEBUG) == 1);
+#endif
         CHECK(logs.count(core::log_level::WARN) == 0);
         static_cast<void>(fixture.flush());
         fixture.cache->release_mesh(mesh);
@@ -851,7 +853,9 @@ TEST_SUITE("renderer/gpu_resource_cache") {
         CHECK(logs.contains(core::log_level::ERR, test_asset_id(1).to_string()));
         CHECK_FALSE(fixture.cache->is_mesh_ready(mesh));
         CHECK(&fixture.cache->resolve_mesh(mesh) == &fixture.cache->fallback_mesh());
+#if !CONJURE_DISTRIBUTION
         CHECK(logs.contains(core::log_level::DEBUG, "upload pending or failed"));
+#endif
 
         // A good upload of the same asset replaces the failure.
         static_cast<void>(fixture.cache->enqueue_mesh(test_asset_id(1), mesh_asset::unit_cube()));

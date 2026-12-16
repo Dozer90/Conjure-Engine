@@ -106,9 +106,13 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(thunk::invoke(42, &value) == 77);
         CHECK(sLastEntity == 42);
         CHECK(sLastTransform.position.y == 3.0f);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::transform_set_local) == 1);
+#endif
         CHECK(thunk::invoke(43, &value) == 77);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::transform_set_local) == 2);
+#endif
         CHECK(call_count(native_function_id::transform_get_local) == 0);
         thunk::sTarget = nullptr;
         reset_call_counters();
@@ -128,13 +132,17 @@ TEST_SUITE("bindings/call_counters") {
         CHECK(draw::invoke(&a, &b, 0xAABBCCDDu, 0.5f) == 1);
         CHECK(sLastRgba == 0xAABBCCDDu);
         CHECK(sLastSeconds == 3.5f);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::diagnostics_draw_line) == 1);
+#endif
         draw::sTarget = nullptr;
 
         using parent = counting_thunk<native_function_id::entity_get_parent, uint64_t(uint64_t)>;
         parent::sTarget = &fake_get_parent;
         CHECK(parent::invoke(9) == 10);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::entity_get_parent) == 1);
+#endif
         parent::sTarget = nullptr;
         reset_call_counters();
     }
@@ -144,7 +152,9 @@ TEST_SUITE("bindings/call_counters") {
         conjure_native_api api = scripting::make_native_api(nullptr);
         api.transform_set_local = &fake_set_local;
         wrap_with_counters(api);
+#if !CONJURE_DISTRIBUTION
         CHECK(is_counting_installed(api, native_function_id::transform_set_local));
+#endif
         CHECK_FALSE(is_counting_installed(api, native_function_id::transform_get_local));   // null stays null
         CHECK(api.transform_get_local == nullptr);
         const auto wrapped = api.transform_set_local;
@@ -153,7 +163,9 @@ TEST_SUITE("bindings/call_counters") {
         conjure_transform value = {};
         CHECK(api.transform_set_local(5, &value) == 77);
         CHECK(api.transform_set_local(6, &value) == 77);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::transform_set_local) == 2);   // no double count after rewrap
+#endif
         CHECK(sLastEntity == 6);
         reset_call_counters();
     }
@@ -191,7 +203,9 @@ TEST_SUITE("bindings/call_counters") {
     TEST_CASE("call_counters - reset zeroes every counter") {
         detail::counter_storage()[static_cast<usize>(native_function_id::audio_play)] = 9;
         detail::counter_storage()[static_cast<usize>(native_function_id::log_write)] = 3;
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::audio_play) == 9);
+#endif
         reset_call_counters();
         for (const u32 count : call_counters()) {
             CHECK(count == 0);

@@ -236,7 +236,7 @@ TEST_SUITE("core/writer") {
         out.value(-std::numeric_limits<f64>::infinity());
         out.end_array();
 
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(out.finish() == "[null,null,null]");
     }
 
@@ -336,10 +336,10 @@ TEST_SUITE("core/writer") {
         writer out = {};
 
         out.key("root");
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         out.begin_array();
         out.key("inArray");
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         out.value(1);
         out.end_array();
 
@@ -352,11 +352,11 @@ TEST_SUITE("core/writer") {
 
         out.begin_object();
         out.value(1);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         out.begin_array();
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         out.write_raw_json("3");
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         out.key("ok");
         out.value(2);
         out.end_object();
@@ -371,7 +371,7 @@ TEST_SUITE("core/writer") {
         out.begin_object();
         out.key("first");
         out.key("second");
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         out.value(1);
         out.end_object();
 
@@ -383,21 +383,21 @@ TEST_SUITE("core/writer") {
         writer out = {};
 
         out.end_object();
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         out.end_array();
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
 
         out.begin_object();
         out.end_array();
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         out.end_object();
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
 
         CHECK(out.finish() == "{}");
 
         out.begin_array();
         out.end_object();
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
         out.end_array();
         CHECK(out.finish() == "[]");
     }
@@ -410,7 +410,7 @@ TEST_SUITE("core/writer") {
         out.key("dangling");
         out.end_object();
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(out.finish() == R"({"dangling":null})");
     }
 
@@ -420,11 +420,11 @@ TEST_SUITE("core/writer") {
 
         out.value(1);
         out.value(2);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         out.begin_object();
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         out.write_raw_json("3");
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
 
         CHECK(out.finish() == "1");
     }
@@ -434,7 +434,7 @@ TEST_SUITE("core/writer") {
         writer out = {};
 
         CHECK(out.finish() == "");
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
 
         out.begin_object();
         out.key("a");
@@ -442,14 +442,14 @@ TEST_SUITE("core/writer") {
         CHECK_FALSE(out.is_complete());
         CHECK(out.depth() == 2);
         CHECK(out.finish() == R"({"a":[)");
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
 
         CHECK(out.depth() == 0);
         CHECK_FALSE(out.is_complete());
         out.value(true);
         CHECK(out.is_complete());
         CHECK(out.finish() == "true");
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
     }
 
     TEST_CASE("writer - reset discards partial output") {

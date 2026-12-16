@@ -128,8 +128,10 @@ TEST_SUITE("modules/module_requests") {
             });
             requester.join();
         }
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == conjure::testing::expected_asserts(1));
+#if CONJURE_ASSERTS_ENABLED
         CHECK(guard.last_message().find("main thread") != std::string::npos);
+#endif
         CHECK(fixture.host.manager.pending_count() == 0);
 
         fixture.host.manager.apply_pending();

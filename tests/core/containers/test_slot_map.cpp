@@ -242,7 +242,7 @@ TEST_SUITE("core/slot_map") {
 
         testing::expect_assert asserts = {};
         CHECK(map.key_at(4) == slot_key::null());
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
     }
 
     TEST_CASE("slot_map - iteration visits live elements in storage order with structured bindings") {
@@ -388,7 +388,7 @@ TEST_SUITE("core/slot_map") {
         SUBCASE("erasing the end iterator asserts and changes nothing") {
             testing::expect_assert asserts = {};
             const auto result = map.erase(map.cend());
-            CHECK(asserts.count() == 1);
+            CHECK(asserts.count() == testing::expected_asserts(1));
             CHECK(result == map.end());
             CHECK(map.size() == 10);
         }
@@ -398,7 +398,7 @@ TEST_SUITE("core/slot_map") {
             static_cast<void>(other.insert(1));
             testing::expect_assert asserts = {};
             const auto result = map.erase(other.begin());
-            CHECK(asserts.count() == 1);
+            CHECK(asserts.count() == testing::expected_asserts(1));
             CHECK(result == map.end());
             CHECK(map.size() == 10);
             CHECK(other.size() == 1);
@@ -498,7 +498,7 @@ TEST_SUITE("core/slot_map") {
 
         testing::expect_assert asserts = {};
         const narrow_key overflow = map.insert(256);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(overflow == narrow_key{});
         CHECK(map.size() == 256);
 
@@ -507,7 +507,7 @@ TEST_SUITE("core/slot_map") {
         const narrow_key reused = map.insert(300);
         CHECK(reused.index == 3);
         CHECK(reused.generation == 2);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
     }
 
     TEST_CASE("slot_map - non-trivial elements are constructed and destroyed exactly once") {

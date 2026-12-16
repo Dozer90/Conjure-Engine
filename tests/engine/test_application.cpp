@@ -430,7 +430,11 @@ TEST_SUITE("engine/application") {
     TEST_CASE("application - step_frame before initialise asserts and reports NOT_INITIALISED") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         core::result<void> stepped = core::result<void>::success();
-        CONJURE_CHECK_ASSERTS(stepped = app.step_frame());
+        {
+            testing::expect_assert guard = {};
+            stepped = app.step_frame();
+            CHECK(guard.count() == testing::expected_asserts(1));
+        }
         CONJURE_CHECK_ERROR(stepped, engine_error::NOT_INITIALISED);
     }
 

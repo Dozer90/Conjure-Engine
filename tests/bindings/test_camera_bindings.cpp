@@ -148,7 +148,9 @@ TEST_SUITE("bindings/camera_bindings") {
 
         CONJURE_REQUIRE_OK(fixture.base.active().set_enabled(main, false));
         CHECK(api.camera_main() == side.to_u64());
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::camera_main) == 5);
+#endif
     }
 
     TEST_CASE("camera - the centre ray of a perspective camera is its forward axis from the near plane") {

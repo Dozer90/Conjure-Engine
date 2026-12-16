@@ -361,7 +361,9 @@ TEST_SUITE("bindings/render_bindings") {
         CHECK(result.image.shadows == expected.shadows);
         CHECK(result.image.ssao == expected.ssao);
         CHECK(result.image.antiAliasing == expected.antiAliasing);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::render_resolve_settings) == 1);
+#endif
         CHECK(last_error_code() == bindings_error::NONE);
     }
 
@@ -791,7 +793,9 @@ TEST_SUITE("bindings/render_bindings") {
         clear_last_error();
         const anti_aliasing_reading reading = read_anti_aliasing(fixture.api());
         check_reading(reading, 1, 0, 0.75f);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::rendering_get_anti_aliasing) == 1);
+#endif
         CHECK(last_error_code() == bindings_error::NONE);
     }
 
@@ -799,7 +803,9 @@ TEST_SUITE("bindings/render_bindings") {
         bare_fixture fixture = {};
         clear_last_error();
         CHECK(fixture.api().rendering_supported_msaa_sample_counts() == 1u);
+#if !CONJURE_DISTRIBUTION
         CHECK(call_count(native_function_id::rendering_supported_msaa_sample_counts) == 1);
+#endif
         CHECK(last_error_code() == bindings_error::NONE);
     }
 

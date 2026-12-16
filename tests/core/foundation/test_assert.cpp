@@ -19,9 +19,11 @@ namespace {
         return assert_action::CONTINUE;
     }
 
+#if CONJURE_ASSERTS_ENABLED
     bool both_positive(int first, int second) {
         return first > 0 && second > 0;
     }
+#endif
 }
 
 TEST_SUITE("core/assert") {
@@ -37,6 +39,9 @@ TEST_SUITE("core/assert") {
         CHECK(asserts.count() == 0);
     }
 
+    // The cases up to CONJURE_VERIFY test the assert machinery itself (the handler, its message and its arguments),
+    // which Distribution compiles out: there is nothing of it to run.
+#if CONJURE_ASSERTS_ENABLED
     TEST_CASE("assert - failing assertions reach the handler with the formatted message") {
         testing::expect_assert asserts = {};
 
@@ -96,6 +101,7 @@ TEST_SUITE("core/assert") {
         CHECK_FALSE(std::string_view(sLastInfo.function).empty());
         CHECK(sLastInfo.message == "detail 7");
     }
+#endif
 
     TEST_CASE("assert - CONJURE_VERIFY evaluates its expression exactly once") {
         testing::expect_assert asserts = {};
@@ -105,7 +111,7 @@ TEST_SUITE("core/assert") {
         CONJURE_VERIFY(++evaluations == 0, "second verify fails");
 
         CHECK(evaluations == 2);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
     }
 
     TEST_CASE("assert - CONJURE_FATAL_ASSERT reaches the handler") {

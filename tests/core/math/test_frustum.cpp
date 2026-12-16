@@ -247,7 +247,7 @@ TEST_SUITE("core/frustum") {
         const mat4 projection = infinite_perspective(FOV_Y, ASPECT, NEAR_DISTANCE);
         testing::expect_assert asserts = {};
         const std::array<vec3, 8> corners = frustum::corners(glm::inverse(projection));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
 
         // The near corners are finite and correct; the far corners have no finite position.
         CHECK_NEARLY(corners[0], vec3(-NEAR_DISTANCE, -NEAR_DISTANCE, -NEAR_DISTANCE), math_test::LOOSE_EPSILON);

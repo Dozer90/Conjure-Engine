@@ -424,7 +424,7 @@ TEST_SUITE("core/frame_allocator") {
 
         CHECK(frame.allocate(16, 3) == nullptr);
         CHECK(frame.allocate(16, 0) == nullptr);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(frame.used_bytes() == 0);
         CHECK(frame.overflow_count() == 0);
     }

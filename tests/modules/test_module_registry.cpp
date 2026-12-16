@@ -144,7 +144,7 @@ TEST_SUITE("modules/module_registry") {
         CHECK(registry.load_count(stale) == 0);
         CHECK(registry.dependents(stale).empty());
         CHECK(registry.dependencies(module_id{}).empty());
-        CHECK(guard.count() == 9);
+        CHECK(guard.count() == conjure::testing::expected_asserts(9));
     }
 
     TEST_CASE("module_registry - the const and mutable views of the manager are the same object") {

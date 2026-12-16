@@ -48,10 +48,18 @@ TEST_SUITE("ui/value") {
     TEST_CASE("value_view - a read of the wrong kind asserts and returns zero") {
         const value_view number = value_view::of_int(4);
         f32 read = 1.0f;
-        CONJURE_CHECK_ASSERTS(read = number.as_float());
+        {
+            conjure::testing::expect_assert guard = {};
+            read = number.as_float();
+            CHECK(guard.count() == conjure::testing::expected_asserts(1));
+        }
         CHECK(read == 0.0f);
         std::string_view text = "unchanged";
-        CONJURE_CHECK_ASSERTS(text = number.as_string());
+        {
+            conjure::testing::expect_assert guard = {};
+            text = number.as_string();
+            CHECK(guard.count() == conjure::testing::expected_asserts(1));
+        }
         CHECK(text.empty());
     }
 

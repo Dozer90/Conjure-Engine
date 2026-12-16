@@ -97,20 +97,20 @@ TEST_SUITE("core/bit_vector") {
         bit_vector bits(10);
 
         CHECK_FALSE(bits.test(10));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
 
         bits.set(10);
         bits.reset(64);
         bits.flip(1000);
         bits.set(10, true);
-        CHECK(asserts.count() == 5);
+        CHECK(asserts.count() == testing::expected_asserts(5));
         CHECK(bits.none());
         CHECK(bits.size() == 10);
         CHECK(bits.words()[0] == 0);
 
         const bit_vector empty = {};
         CHECK_FALSE(empty.test(0));
-        CHECK(asserts.count() == 6);
+        CHECK(asserts.count() == testing::expected_asserts(6));
     }
 
     TEST_CASE("bit_vector - resize grows with the requested value and shrinks dropping bits") {
@@ -347,16 +347,16 @@ TEST_SUITE("core/bit_vector") {
 
         // NPOS + 1 would wrap to 0 and silently restart the iteration from the first set bit.
         ++iterator;
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(iterator == bits.set_bits().end());
         iterator++;
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(iterator == bits.set_bits().end());
 
         bit_vector::set_bit_iterator detached = {};
         CHECK(detached == bits.set_bits().end());
         ++detached;
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(detached == bits.set_bits().end());
     }
 
@@ -428,12 +428,12 @@ TEST_SUITE("core/bit_vector") {
         fewBits |= manyBits;
         fewBits ^= manyBits;
         fewBits.remove(manyBits);
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
         CHECK(fewBits.size() == 10);
 
         CHECK(fewBits.is_subset_of(manyBits));
         CHECK_FALSE(fewBits.intersects(manyBits));
-        CHECK(asserts.count() == 6);
+        CHECK(asserts.count() == testing::expected_asserts(6));
     }
 
     TEST_CASE("bit_vector - equality compares size and every bit") {

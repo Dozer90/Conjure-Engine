@@ -203,7 +203,7 @@ TEST_SUITE("modules/module_reload") {
 
         conjure::testing::expect_assert guard = {};
         const result<void> faulted = fixture.host.manager.reload(fixture.alphaId, reload_scope::FULL);
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == conjure::testing::expected_asserts(1));
         CONJURE_CHECK_ERROR(faulted, module_error::FAULTED);
         const module_registry &registry = fixture.host.manager.registry();
         CHECK(registry.state(fixture.betaId) == module_state::FAULTED);

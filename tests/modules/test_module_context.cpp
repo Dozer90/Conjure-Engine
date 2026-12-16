@@ -95,7 +95,7 @@ TEST_SUITE("modules/module_context") {
 
         conjure::testing::expect_assert guard = {};
         module_registrar &scratch = fixture.context->registrar();
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == conjure::testing::expected_asserts(1));
         CHECK(&scratch != &bound);
         scratch.register_managed_assembly("managed/Lost.dll");
         CHECK(set.managedAssemblies.empty());

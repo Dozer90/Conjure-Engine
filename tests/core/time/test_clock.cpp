@@ -52,7 +52,7 @@ TEST_SUITE("core/clock") {
 
         manual.advance(-1.0);
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(manual.now_seconds() == 4.0);
     }
 
@@ -64,7 +64,7 @@ TEST_SUITE("core/clock") {
 
         manual.advance(std::numeric_limits<f64>::quiet_NaN());
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(manual.now_seconds() == 4.0);
 
         manual.advance(1.0);

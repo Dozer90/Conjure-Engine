@@ -138,7 +138,7 @@ TEST_SUITE("core/stable_vector") {
 
         testing::expect_assert asserts = {};
         vector.pop_back();
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(vector.empty());
     }
 
@@ -225,11 +225,11 @@ TEST_SUITE("core/stable_vector") {
         CHECK(a.begin() != b.begin());
         testing::expect_assert asserts = {};
         static_cast<void>(a.begin() <=> b.begin());
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         static_cast<void>(a.begin() < b.begin());
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         static_cast<void>(a.end() - b.begin());
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
     }
 
     TEST_CASE("stable_vector - copy and move") {

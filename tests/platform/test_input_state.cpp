@@ -233,7 +233,7 @@ TEST_SUITE("platform/input_state") {
 
         testing::expect_assert guard = {};
         const gamepad_state &clamped = state.gamepad(MAX_GAMEPADS);
-        CHECK(guard.count() == 1);
+        CHECK(guard.count() == testing::expected_asserts(1));
         CHECK(&clamped == &state.gamepads[MAX_GAMEPADS - 1]);
     }
 

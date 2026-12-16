@@ -154,7 +154,7 @@ TEST_SUITE("core/dedicated_thread") {
 
         dedicated_thread thread("empty", std::function<void(std::stop_token)>());
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK_FALSE(thread.joinable());
         CHECK(thread.name() == "empty");
         thread.request_stop();

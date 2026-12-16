@@ -56,7 +56,7 @@ TEST_SUITE("core/arena") {
     TEST_CASE("arena - a zero block size asserts and falls back to the default") {
         testing::expect_assert asserts = {};
         arena scratch(0);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(scratch.block_bytes() == DEFAULT_ARENA_BLOCK_BYTES);
         CHECK(scratch.allocate(1) != nullptr);
     }
@@ -261,7 +261,7 @@ TEST_SUITE("core/arena") {
 
         CHECK(scratch.allocate(16, 3) == nullptr);
         CHECK(scratch.allocate(16, 0) == nullptr);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(scratch.block_count() == 0);
         CHECK(scratch.bytes_allocated() == 0);
     }

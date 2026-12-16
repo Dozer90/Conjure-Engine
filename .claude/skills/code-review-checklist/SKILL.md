@@ -17,6 +17,14 @@ touching. Every item must hold. Fix, do not waive.
 - [ ] No test is skipped or disabled. A case that cannot run exits 77 through a precondition and CI's
       `tools/ctest_check_skips.py` fails the leg unless the skip's label or name tag is allowed there; a disabled
       test always fails it.
+- [ ] A test also runs in Distribution (the nightly's unit suite; no pull-request leg builds it), where
+      `CONJURE_ASSERT` and `CONJURE_VERIFY`'s assert, TRACE/DEBUG logging, the bindings call counters and their
+      per-frame failure-log bit are compiled out (`CONJURE_FATAL_ASSERT` stays). Under `tests/`, a count of those
+      asserts compares with `testing::expected_asserts(n)`, a check of their message or of the handler sits under
+      `#if CONJURE_ASSERTS_ENABLED`, a new case that checks what an asserting call returns makes the call in an
+      `expect_assert` scope rather than inside `CONJURE_CHECK_ASSERTS` (whose statement Distribution never runs), and
+      a TRACE/DEBUG expectation, a `call_count` check or a `failure_logged_this_frame` check sits under
+      `#if !CONJURE_DISTRIBUTION`.
 - [ ] The change is read as GCC and Clang compile it, which a Windows host does not do: `cmake/ConjureWarnings.cmake`
       gives them `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wold-style-cast -Wcast-align -Wunused
       -Woverloaded-virtual -Wconversion -Wsign-conversion -Wnull-dereference -Wdouble-promotion -Wformat=2

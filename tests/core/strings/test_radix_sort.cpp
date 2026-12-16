@@ -227,22 +227,22 @@ TEST_SUITE("core/radix_sort") {
         std::vector<u32> scratchValues(3, 0);
 
         radix_sort_u64(keys, values, smallScratchKeys, scratchValues);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(keys == std::vector<u64>{3, 1, 2});
         CHECK(values == std::vector<u32>{0, 1, 2});
 
         radix_sort_u64(keys, values, scratchKeys, smallScratchValues);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(keys == std::vector<u64>{3, 1, 2});
 
         radix_sort_u64(keys, smallScratchKeys);
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(keys == std::vector<u64>{3, 1, 2});
 
         std::vector<u32> keys32 = {3, 1, 2};
         std::vector<u32> smallScratch32(1, 0);
         radix_sort_u32(keys32, smallScratch32);
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
         CHECK(keys32 == std::vector<u32>{3, 1, 2});
     }
 
@@ -254,7 +254,7 @@ TEST_SUITE("core/radix_sort") {
         std::vector<u32> scratchValues(3, 0);
 
         radix_sort_u64(keys, values, scratchKeys, scratchValues);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(keys == std::vector<u64>{3, 1, 2});
         CHECK(values == std::vector<u32>{0, 1});
     }
@@ -268,16 +268,16 @@ TEST_SUITE("core/radix_sort") {
 
         // The same buffer passed as both input and scratch.
         radix_sort_u64(keys, keys);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(keys == std::vector<u64>{3, 1, 2, 5, 4});
 
         radix_sort_u64(keys, values, keys, scratchValues);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(keys == std::vector<u64>{3, 1, 2, 5, 4});
         CHECK(values == std::vector<u32>{0, 1, 2, 3, 4});
 
         radix_sort_u64(keys, values, scratchKeys, values);
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(keys == std::vector<u64>{3, 1, 2, 5, 4});
         CHECK(values == std::vector<u32>{0, 1, 2, 3, 4});
 
@@ -286,12 +286,12 @@ TEST_SUITE("core/radix_sort") {
         const std::span<u64> front(buffer.data(), 4);
         const std::span<u64> back(buffer.data() + 2, 4);
         radix_sort_u64(front, back);
-        CHECK(asserts.count() == 4);
+        CHECK(asserts.count() == testing::expected_asserts(4));
         CHECK(buffer == std::vector<u64>{9, 8, 7, 6, 5, 4});
 
         std::vector<u32> keys32 = {3, 1, 2};
         radix_sort_u32(keys32, keys32);
-        CHECK(asserts.count() == 5);
+        CHECK(asserts.count() == testing::expected_asserts(5));
         CHECK(keys32 == std::vector<u32>{3, 1, 2});
 
         // Adjacent, non-overlapping halves of one buffer are fine.
@@ -299,7 +299,7 @@ TEST_SUITE("core/radix_sort") {
         const std::span<u64> data(halves.data(), 3);
         const std::span<u64> scratch(halves.data() + 3, 3);
         radix_sort_u64(data, scratch);
-        CHECK(asserts.count() == 5);
+        CHECK(asserts.count() == testing::expected_asserts(5));
         CHECK(halves[0] == 1);
         CHECK(halves[1] == 2);
         CHECK(halves[2] == 3);
@@ -339,7 +339,7 @@ TEST_SUITE("core/radix_sort") {
             radix_sort_u32(keys, values, sharedKeys, sharedValues);
         }
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(keys == originalKeys);
         CHECK(values == originalValues);
     }

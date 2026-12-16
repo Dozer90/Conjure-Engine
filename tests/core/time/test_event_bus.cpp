@@ -135,7 +135,7 @@ TEST_SUITE("core/event_bus") {
 
         const event_subscription token = bus.subscribe<asset_reloaded>(std::function<void(const asset_reloaded &)>());
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK_FALSE(token.is_active());
         CHECK(bus.subscriber_count<asset_reloaded>() == 0);
     }

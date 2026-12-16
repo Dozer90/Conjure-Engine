@@ -127,12 +127,20 @@ TEST_SUITE("renderer/model_asset") {
         model_node orphan = {};
         orphan.parent = 3;
         u32 index = 0;
-        CONJURE_CHECK_ASSERTS(index = model.add_node(orphan));
+        {
+            expect_assert guard = {};
+            index = model.add_node(orphan);
+            CHECK(guard.count() == expected_asserts(1));
+        }
         CHECK(index == INVALID_INDEX);
         CHECK(model.nodes().empty());
         model_node self = {};
         self.parent = 0;
-        CONJURE_CHECK_ASSERTS(index = model.add_node(self));
+        {
+            expect_assert guard = {};
+            index = model.add_node(self);
+            CHECK(guard.count() == expected_asserts(1));
+        }
         CHECK(index == INVALID_INDEX);
     }
 

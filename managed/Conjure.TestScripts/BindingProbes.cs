@@ -26,6 +26,22 @@ internal static class ProbeSupport
     public static readonly Entity Dead = new Entity((7UL << 32) | 123456UL);
 
     /// <summary>
+    /// Diagnostics.CallCount, or null in a Distribution build, which keeps no counters: CallCount throws
+    /// NotSupportedException there, as it documents.
+    /// </summary>
+    public static int? CallCountOrNull(NativeFunction function)
+    {
+        try
+        {
+            return Diagnostics.CallCount(function);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Runs 'action' and returns the exception type name, or "none".
     /// </summary>
     public static string Catch(Action action)
@@ -141,7 +157,7 @@ public sealed class BindingFacadeProbe : ScriptBehaviour
             ModuleCount = Modules.Registry.Count;
 
             Diagnostics.Check("bindings.facade_probe", true, "every facade answered");
-            SetLocalCallsSeen = Diagnostics.CallCount(NativeFunction.TransformSetLocal);
+            SetLocalCallsSeen = ProbeSupport.CallCountOrNull(NativeFunction.TransformSetLocal) ?? -1;
         }
         catch (Exception exception)
         {
@@ -865,12 +881,14 @@ public sealed class BindingAudioFieldsProbe : ScriptBehaviour
         Ran = 1;
         try
         {
-            int before = Diagnostics.CallCount(NativeFunction.AssetRefBind);
+            // The writes happen in every build; only the bind count needs the counters, which Distribution lacks.
+            int? before = ProbeSupport.CallCountOrNull(NativeFunction.AssetRefBind);
             AudioSource source = Entity.AudioSource;
             source.Volume = 0.25f;
             source.Pitch = 1.5f;
             source.Loop = true;
-            BindCalls = Diagnostics.CallCount(NativeFunction.AssetRefBind) - before;
+            int? after = ProbeSupport.CallCountOrNull(NativeFunction.AssetRefBind);
+            BindCalls = before.HasValue && after.HasValue ? after.Value - before.Value : -1;
         }
         catch (Exception exception)
         {

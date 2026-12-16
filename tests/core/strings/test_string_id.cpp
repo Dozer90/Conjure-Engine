@@ -272,9 +272,11 @@ TEST_SUITE("core/string_id") {
         CHECK(asserts.count() == 0);
 
         detail::register_string_id_name(COLLISION_HASH_A, "string_id.test.beta");
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
+#if CONJURE_ASSERTS_ENABLED
         CHECK(asserts.last_message().find("string_id.test.alpha") != std::string::npos);
         CHECK(asserts.last_message().find("string_id.test.beta") != std::string::npos);
+#endif
 
         REQUIRE(logs.count(log_level::ERR) == 1);
         CHECK(logs.contains("collision"));
@@ -297,12 +299,12 @@ TEST_SUITE("core/string_id") {
         CHECK(asserts.count() == 0);
 
         const string_id constructed = string_id(std::string_view(name));
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(constructed.hash() == hash::fnv1a64(name));
         CHECK(constructed.view() == "string_id.test.collide_other");
 
         const string_id interned = string_id::intern(name);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(interned == constructed);
         CHECK(interned.view() == "string_id.test.collide_other");
         CHECK(logs.count(log_level::ERR) == 2);
@@ -324,13 +326,18 @@ TEST_SUITE("core/string_id") {
         log::remove_sink(sink);
         set_assert_handler(previous);
 
+        // The assert handler only runs where asserts are compiled in; the log sink runs in every configuration.
+#if CONJURE_ASSERTS_ENABLED
         CHECK(sReentrantHandlerCalls.load() == 1);
         CHECK(sReentrantHandlerResolved.load());
+#endif
         CHECK(sink->mWrites.load() >= 1);
         CHECK(sink->mResolved.load());
         CHECK(string_id::from_hash(COLLISION_HASH_C).view() == "string_id.test.reentrant.first");
+#if CONJURE_ASSERTS_ENABLED
         CHECK(string_id::from_hash(hash::fnv1a64("string_id.test.reentrant.from_handler")).view() ==
           "string_id.test.reentrant.from_handler");
+#endif
     }
 
     TEST_CASE("string_id - unknown hashes resolve to an empty, null-terminated name") {

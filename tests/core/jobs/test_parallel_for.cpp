@@ -307,7 +307,7 @@ TEST_SUITE("core/parallel_for") {
         fixture->parallel_for(10, 2, std::function<void(usize, usize)>());
         fixture->parallel_for(10, std::function<void(usize)>());
 
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(fixture->stats().scheduled == 0);
     }
 

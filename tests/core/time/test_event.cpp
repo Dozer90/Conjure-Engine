@@ -246,7 +246,7 @@ TEST_SUITE("core/event") {
 
         const event_subscription token = onValue.subscribe(std::function<void(int)>());
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK_FALSE(token.is_active());
         CHECK(onValue.subscriber_count() == 0);
         onValue.emit(1);

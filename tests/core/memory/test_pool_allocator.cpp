@@ -94,7 +94,7 @@ TEST_SUITE("core/pool_allocator") {
     TEST_CASE("pool_allocator - an invalid alignment or an empty slab asserts and falls back") {
         testing::expect_assert asserts = {};
         pool_allocator pool(10, 12, 0);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(pool.alignment() == DEFAULT_ALIGNMENT);
         CHECK(pool.blocks_per_slab() == 1);
         // 10 bytes rounded to the fallback alignment and to a pointer: 16 whether max_align_t is 8 or 16.
@@ -233,21 +233,21 @@ TEST_SUITE("core/pool_allocator") {
 
         int local = 0;
         pool.deallocate(&local);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(pool.live_count() == 1);
 
         // Inside a block but not at its start.
         pool.deallocate(static_cast<byte *>(block) + 8);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(pool.live_count() == 1);
 
         // Just past the end of the slab.
         pool.deallocate(static_cast<byte *>(block) + 4 * 32);
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(pool.live_count() == 1);
 
         pool.deallocate(block);
-        CHECK(asserts.count() == 3);
+        CHECK(asserts.count() == testing::expected_asserts(3));
         CHECK(pool.live_count() == 0);
     }
 
@@ -262,7 +262,7 @@ TEST_SUITE("core/pool_allocator") {
         pool.deallocate(block);
         pool.deallocate(block);
 
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(pool.live_count() == 0);
 
         void *first = pool.allocate();
@@ -290,7 +290,7 @@ TEST_SUITE("core/pool_allocator") {
         pool.deallocate(second);
         CHECK(pool.live_count() == 2);
         pool.deallocate(second);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(pool.live_count() == 2);
 
         // The ignored free left the free list intact: the block comes back exactly once, and the
@@ -303,7 +303,7 @@ TEST_SUITE("core/pool_allocator") {
         CHECK(pool.live_count() == 4);
         pool.deallocate(fifth);
         pool.deallocate(fifth);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(pool.live_count() == 3);
 
         // The live neighbours were never touched by the ignored frees.
@@ -360,7 +360,7 @@ TEST_SUITE("core/pool_allocator") {
         for (void *block : blocks) {
             pool.deallocate(block);
         }
-        CHECK(asserts.count() == 64);
+        CHECK(asserts.count() == testing::expected_asserts(64));
         CHECK(pool.live_count() == 0);
     }
 
@@ -375,9 +375,9 @@ TEST_SUITE("core/pool_allocator") {
         CHECK(pool.live_count() == 1);
 
         CHECK(pool.allocate_as<big_payload>() == nullptr);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(pool.allocate_as<over_aligned>() == nullptr);
-        CHECK(asserts.count() == 2);
+        CHECK(asserts.count() == testing::expected_asserts(2));
         CHECK(pool.live_count() == 1);
 
         pool.deallocate(number);
@@ -412,7 +412,7 @@ TEST_SUITE("core/pool_allocator") {
         testing::expect_assert asserts = {};
         pool_allocator pool(16, 16, 2);
         CHECK(pool.construct<big_payload>() == nullptr);
-        CHECK(asserts.count() == 1);
+        CHECK(asserts.count() == testing::expected_asserts(1));
         CHECK(pool.live_count() == 0);
     }
 
