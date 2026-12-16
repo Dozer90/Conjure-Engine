@@ -147,6 +147,12 @@ target_compile_definitions(conjure_engine_tests PRIVATE
     CONJURE_ENGINE_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CMAKE_CURRENT_SOURCE_DIR}/data>"
 )
 
+# The repository root, for the cases that read engine sources (the game template of test_dotnet_sdk.cpp) in every
+# build, and for the [dotnet] cases below.
+target_compile_definitions(conjure_engine_tests PRIVATE
+    CONJURE_ENGINE_TEST_SOURCE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}>"
+)
+
 # The case of a cooked game whose listed conjure_freetype is of another build replaces the exported library with the
 # copy of the component that tests/text builds with another interface hash (conjure_freetype_altered, which exists
 # wherever the engine does: the engine links conjure_text).
@@ -190,7 +196,6 @@ if(TARGET conjure::scripting AND TARGET conjure_managed_sdk)
         CONJURE_ENGINE_TEST_DOTNET="$<PATH:CMAKE_PATH,NORMALIZE,${engineTestDotnet}>"
         CONJURE_ENGINE_TEST_PYTHON="${engineTestPython}"
         CONJURE_ENGINE_TEST_GIT="${engineTestGit}"
-        CONJURE_ENGINE_TEST_SOURCE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}>"
         CONJURE_ENGINE_TEST_BINARY_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_BINARY_DIR}>"
     )
 else()
