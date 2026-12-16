@@ -66,6 +66,7 @@ class CONJURE_API null_script_host final : public script_host
 <tr><td>private</td><td><code class="signature">m<wbr>Sample<wbr>Memory<wbr>Result</code></td><td><code class="signature"><a href="../../core/types.html#symbol-i32">i32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mSlots</code></td><td><code class="signature">std::vector&lt;<a href="null-script-host-slot-state.html">slot_state</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature"><a href="../script-host.html#symbol-script-host-status">script_host_status</a></code></td><td><code class="signature">script_<wbr>host_<wbr>status::<wbr>UNINITIALISED</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUiEventHook</code></td><td><code class="signature"><a href="../null-script-host.html#symbol-null-script-host-ui-event-hook">ui_event_hook</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Unload<wbr>Result</code></td><td><code class="signature"><a href="../../core/types.html#symbol-i32">i32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
@@ -236,6 +237,11 @@ class CONJURE_API null_script_host final : public script_host
 
 <p>The value <code>sample_memory</code> returns (0 = success and <code>out</code> filled; a negative scripting status models a failed sample and leaves <code>out</code> untouched).</p>
 
+#### `set_ui_event_hook` {#function-set-ui-event-hook}
+
+<div class="function-declaration" id="function-set-ui-event-hook-1"><pre><code><span class="k">void</span> set_ui_event_hook(
+    <a href="../null-script-host.html#symbol-null-script-host-ui-event-hook">ui_event_hook</a> hook);</code></pre></div>
+
 #### `set_unload_result` {#function-set-unload-result}
 
 <div class="function-declaration" id="function-set-unload-result-1"><pre><code><span class="k">void</span> set_unload_result(
@@ -323,6 +329,14 @@ class CONJURE_API null_script_host final : public script_host
     <span class="k">const</span> <a href="../native-api/conjure-collision-record.html">conjure_collision_record</a> *records,
     <a href="../../core/types.html#symbol-i32">i32</a> count);</code></pre></div>
 
+#### `dispatch_ui_events` {#function-dispatch-ui-events}
+
+<div class="function-declaration" id="function-dispatch-ui-events-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-i32">i32</a> dispatch_ui_events(
+    <a href="../native-api/conjure-ui-event-record.html">conjure_ui_event_record</a> *records,
+    <a href="../../core/types.html#symbol-i32">i32</a> count,
+    <span class="k">const</span> <a href="../../core/types.html#symbol-u8">u8</a> *payload,
+    <a href="../../core/types.html#symbol-i32">i32</a> payloadSize);</code></pre></div>
+
 #### `free_slot` {#function-free-slot}
 
 <div class="function-declaration" id="function-free-slot-1"><pre><code><span class="k">void</span> free_slot(
@@ -396,6 +410,14 @@ class CONJURE_API null_script_host final : public script_host
 <div class="function-declaration" id="function-trampoline-dispatch-collisions-1"><pre><code><span class="k">static</span> <a href="../../core/types.html#symbol-i32">i32</a> trampoline_dispatch_collisions(
     <span class="k">const</span> <a href="../native-api/conjure-collision-record.html">conjure_collision_record</a> *records,
     <a href="../../core/types.html#symbol-i32">i32</a> count);</code></pre></div>
+
+#### `trampoline_dispatch_ui_events` {#function-trampoline-dispatch-ui-events}
+
+<div class="function-declaration" id="function-trampoline-dispatch-ui-events-1"><pre><code><span class="k">static</span> <a href="../../core/types.html#symbol-i32">i32</a> trampoline_dispatch_ui_events(
+    <a href="../native-api/conjure-ui-event-record.html">conjure_ui_event_record</a> *records,
+    <a href="../../core/types.html#symbol-i32">i32</a> count,
+    <span class="k">const</span> <a href="../../core/types.html#symbol-u8">u8</a> *payload,
+    <a href="../../core/types.html#symbol-i32">i32</a> payloadSize);</code></pre></div>
 
 #### `trampoline_load_game_assembly` {#function-trampoline-load-game-assembly}
 

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scripting/null_script_host.h` |
 | C++ guides | [Hosting, the native API and hot reload](guides/hosting-and-hot-reload.md), [Scripting](guides/index.md) |
 
-<p>The C++ fake of the managed side. It implements <code><a href="native-api/conjure-managed-api.html">conjure_managed_api</a></code> with recording functions: slots come from a LIFO free list, <code>apply_fields</code> stores the blob per slot and <code>collect_fields</code> echoes it, <code>run_phase</code>, <code>dispatch_collisions</code> and <code>set_active</code> are logged, <code>sample_memory</code> reports the figures <code>set_managed_memory</code> gave it, <code>load_game_assembly</code> registers fake classes (<code>add_fake_class</code> and an optional &lt;assembly&gt;.<code>classes.json</code> fixture) through the native table so the registry, blob and reload paths all run without .NET. Every scripting, scene, engine and editor test uses it; one <code>null</code> host is active (initialised) at a time.</p>
+<p>The C++ fake of the managed side. It implements <code><a href="native-api/conjure-managed-api.html">conjure_managed_api</a></code> with recording functions: slots come from a LIFO free list, <code>apply_fields</code> stores the blob per slot and <code>collect_fields</code> echoes it, <code>run_phase</code>, <code>dispatch_collisions</code>, <code>set_active</code> and <code>dispatch_ui_events</code> are logged (the last answers each delivery through a hook standing in for the managed handlers), <code>sample_memory</code> reports the figures <code>set_managed_memory</code> gave it, <code>load_game_assembly</code> registers fake classes (<code>add_fake_class</code> and an optional &lt;assembly&gt;.<code>classes.json</code> fixture) through the native table so the registry, blob and reload paths all run without .NET. Every scripting, scene, engine and editor test uses it; one <code>null</code> host is active (initialised) at a time.</p>
 
 ## Structs
 
@@ -23,6 +23,7 @@ kind: header
 | [`null_host_recorder::create_record`](null-script-host/null-host-recorder-create-record.md) |  |
 | [`null_host_recorder::destroy_record`](null-script-host/null-host-recorder-destroy-record.md) |  |
 | [`null_host_recorder::phase_record`](null-script-host/null-host-recorder-phase-record.md) |  |
+| [`null_host_recorder::ui_event_record`](null-script-host/null-host-recorder-ui-event-record.md) | One record of a <code>dispatch_ui_events</code> call as native filled it (status <code>PENDING</code> or <code>RELEASED</code>), with a copy of its payload bytes; <code>answered</code> is the status the host wrote back. |
 | [`null_script_host::slot_state`](null-script-host/null-script-host-slot-state.md) |  |
 
 ## Classes
@@ -73,6 +74,14 @@ using phase_hook = std::function<void(script_phase phase, f32 deltaTime)>;
 ```
 
 Runs inside <code>run_phase</code> after the counters were bumped: what the phase callbacks would do.
+
+### `null_script_host::ui_event_hook` {#symbol-null-script-host-ui-event-hook}
+
+```cpp
+using ui_event_hook = std::function< conjure_ui_event_status(const conjure_ui_event_record &record, std::span<const u8> payload)>;
+```
+
+Runs inside <code>dispatch_ui_events</code> for every <code>PENDING</code> record, with the record&#x27;s payload bytes: what the managed UiDispatcher would do (run the subscription&#x27;s handler), returning the status it writes. Without a hook every <code>PENDING</code> record is <code>DELIVERED</code>. A <code>RELEASED</code> record calls no hook and stays <code>RELEASED</code>.
 
 <!-- doc-content:notes:start -->
 

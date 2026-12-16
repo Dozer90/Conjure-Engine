@@ -97,11 +97,12 @@ if(CONJURE_WITH_RENDERER AND TARGET conjure::renderer)
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::renderer conjure::rhi)
 endif()
 if(CONJURE_WITH_SCRIPTING AND TARGET conjure::scripting)
-    list(APPEND CONJURE_BENCHMARK_SOURCES bench_scripts_update_phase.cpp)
+    list(APPEND CONJURE_BENCHMARK_SOURCES bench_scripts_update_phase.cpp bench_ui_dispatch.cpp)
     list(APPEND CONJURE_BENCHMARK_SCENARIOS
         scripting.update_10k
         scripting.update_10k_dod
         scripting.native_call_100k
+        scripting.ui_dispatch_1k_events
         engine.full_frame_10k_scripts
     )
     list(APPEND CONJURE_BENCHMARK_DEPS conjure::scripting)

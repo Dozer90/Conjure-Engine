@@ -127,6 +127,49 @@ namespace conjure::scripting {
     };
 
     /// <summary>
+    /// One frame's game UI deliveries (docs/design/19_ui_system.md 8.5): one record per occurrence and live managed
+    /// subscription, in delivery order, and the payload blob every record's payload_offset points into.
+    /// </summary>
+    struct ui_event_batch {
+        std::span<conjure_ui_event_record> records = {};
+        std::span<const u8> payload = {};
+    };
+
+    /// <summary>
+    /// Where scripting.ui_dispatch takes the game UI's events from: the engine installs the UI runtime's queue
+    /// (script_runtime::set_ui_event_source), so this module needs no UI code, as for the collision source. Every call
+    /// runs on the main thread, in UPDATE.
+    /// </summary>
+    class CONJURE_API ui_event_source {
+        public:
+            ui_event_source();
+            virtual ~ui_event_source();
+
+            ui_event_source(const ui_event_source &) = delete;
+            ui_event_source &operator=(const ui_event_source &) = delete;
+            ui_event_source(ui_event_source &&) = delete;
+            ui_event_source &operator=(ui_event_source &&) = delete;
+
+        public:
+            /// <summary>
+            /// The deliveries of the occurrences queued since the last call, fanned out to the subscriptions live now:
+            /// each record's status is PENDING, or RELEASED for a subscription whose instance is gone, and its payload
+            /// range lies inside 'payload'. The source keeps both spans valid and unchanged until ui_events_dispatched
+            /// returns. An empty batch makes no managed call and no ui_events_dispatched call.
+            /// </summary>
+            [[nodiscard]] virtual ui_event_batch take_ui_events() = 0;
+
+            /// <summary>
+            /// Called once after every take_ui_events that returned records, with those records: 'result' is what
+            /// dispatch_ui_events returned (the handlers that returned), and each status is what managed wrote. When
+            /// no managed call was made (the runtime is not ready), 'result' is negative and every status is as the
+            /// source wrote it; when the managed call failed, 'result' is negative and a record managed did not reach
+            /// keeps the status the source wrote.
+            /// </summary>
+            virtual void ui_events_dispatched(std::span<const conjure_ui_event_record> records, i32 result) = 0;
+    };
+
+    /// <summary>
     /// Snapshot of the runtime's size for diagnostics and tests.
     /// </summary>
     struct script_runtime_stats {
@@ -255,6 +298,8 @@ namespace conjure::scripting {
             std::unordered_map<ecs::entity, std::string> mEntityNames = {};
             entity_name_source *mNameSource = nullptr;      // non-owning; set_entity_name_source
             std::function<std::span<const collision_event>()> mCollisionSource = {};
+            ui_event_source *mUiEventSource = nullptr;      // non-owning; set_ui_event_source
+            std::function<f32()> mTimeScaleSource = {};     // set_time_scale_source
             conjure_managed_memory mManagedMemoryBaseline = {};   // the previous sample_managed_memory counters
             bool mHasManagedMemoryBaseline = false;
 
@@ -311,6 +356,23 @@ namespace conjure::scripting {
             /// The source scripting.collision_dispatch reads (the engine binds physics_world::contact_events).
             /// </summary>
             void set_collision_source(std::function<std::span<const collision_event>()> source);
+
+            /// <summary>
+            /// The source scripting.ui_dispatch reads (non-owning; nullptr, the default, uninstalls it): the engine
+            /// installs the game UI's event queue. The caller keeps it alive while it is installed, and does not
+            /// install or uninstall a source from inside that source's own dispatch.
+            /// </summary>
+            void set_ui_event_source(ui_event_source *source) noexcept;
+
+            /// <summary>
+            /// The scale the next frame runs at (the engine binds the application's pending time scale): it is copied
+            /// into the frame block's pending_time_scale at the start of flush_pending, run_phase,
+            /// dispatch_collision_events and dispatch_ui_events (the OnDisable and OnDestroy that destroy_all and a
+            /// reload run read the field as written last), so a script created by the editor's Play reads the scale
+            /// its session starts at even when a Stop and a Play share one frame. An empty function (the default)
+            /// leaves the field as it was written last.
+            /// </summary>
+            void set_time_scale_source(std::function<f32()> source);
 
             /// <summary>
             /// The component ids that make an entity inactive (the engine passes scene.disabled and scene.inactive,
@@ -415,6 +477,16 @@ namespace conjure::scripting {
             /// call. The record buffer is kept between calls, so a warm dispatch allocates nothing.
             /// </summary>
             void dispatch_collision_events(std::span<const collision_event> events);
+
+            /// <summary>
+            /// Runs as scripting.ui_dispatch, in UPDATE before scripting.update (docs/design/19_ui_system.md 4.3):
+            /// takes the installed source's batch and, when it holds records, makes one dispatch_ui_events call inside
+            /// the UPDATE phase (the recorded activity changes take effect first, the handlers' open query scopes are
+            /// force-closed and the deferred commands flushed afterwards) and reports the statuses back
+            /// (ui_event_source::ui_events_dispatched). A runtime that is not ready makes no managed call and reports
+            /// NOT_INITIALISED. No source, or an empty batch, does nothing. Allocates nothing.
+            /// </summary>
+            void dispatch_ui_events();
 
             /// <summary>
             /// Destroys every live instance (when asked, OnDisable for an active one, then OnDestroy) and clears the
@@ -909,6 +981,7 @@ namespace conjure::scripting {
             void adopt_world_sets(bool queueCreates);
             void enter_phase(script_phase phase) noexcept;
             void leave_phase() noexcept;
+            void refresh_pending_time_scale();
             void process_pending_destroys();
             void process_pending_creates();
             void destroy_slots(std::span<const i32> slots, bool callOnDestroy);

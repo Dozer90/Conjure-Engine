@@ -28,6 +28,7 @@ public unsafe struct ManagedApi
     public delegate* unmanaged<int> Shutdown;
     public delegate* unmanaged<ManagedMemory*, int> SampleMemory;
     public delegate* unmanaged<int*, int, int, int> SetActive;
+    public delegate* unmanaged<UiEventRecord*, int, byte*, int, int> DispatchUiEvents;
 }
 
 /// <summary>
@@ -212,6 +213,27 @@ internal static unsafe class ManagedEntryPoints
         }
     }
 
+    [UnmanagedCallersOnly]
+    public static int DispatchUiEvents(UiEventRecord* records, int count, byte* payload, int payloadSize)
+    {
+        try
+        {
+            if (records == null || count <= 0)
+            {
+                return 0;
+            }
+            ReadOnlySpan<byte> bytes = payload == null || payloadSize <= 0
+                ? ReadOnlySpan<byte>.Empty
+                : new ReadOnlySpan<byte>(payload, payloadSize);
+            return ScriptRuntime.DispatchUiEvents(records, count, bytes);
+        }
+        catch (Exception exception)
+        {
+            NativeBridge.Log(LogLevel.Error, "DispatchUiEvents failed: " + exception);
+            return StatusFailure;
+        }
+    }
+
     /// <summary>
     /// Fills the table native reads.
     /// </summary>
@@ -232,5 +254,6 @@ internal static unsafe class ManagedEntryPoints
         api->Shutdown = &Shutdown;
         api->SampleMemory = &SampleMemory;
         api->SetActive = &SetActive;
+        api->DispatchUiEvents = &DispatchUiEvents;
     }
 }

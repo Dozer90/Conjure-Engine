@@ -416,6 +416,41 @@ public static unsafe class ScriptRuntime
         return changed;
     }
 
+    // The event dispatch of docs/design/19_ui_system.md 8.5.
+    /// <summary>
+    /// Runs the handlers of one frame's game UI events (dispatch_ui_events) and writes each record's status. No
+    /// subscription table exists yet, so a PENDING record finds no subscription (TargetGone) and a RELEASED record has
+    /// nothing to free. Returns the number of handlers that returned.
+    /// </summary>
+    public static int DispatchUiEvents(UiEventRecord* records, int count, ReadOnlySpan<byte> payload)
+    {
+        // The managed calls that run callbacks: what a closed (or force-closed) scope left for its reserved
+        // entities is made first.
+        ReservedWrites.EnterManagedCall();
+        try
+        {
+            return DispatchUiEventsCore(records, count, payload);
+        }
+        finally
+        {
+            ReservedWrites.LeaveManagedCall();
+        }
+    }
+
+    private static int DispatchUiEventsCore(UiEventRecord* records, int count, ReadOnlySpan<byte> payload)
+    {
+        _ = payload;
+        for (int index = 0; index < count; ++index)
+        {
+            UiEventRecord* record = records + index;
+            if (record->Status == (byte)UiEventStatus.Pending)
+            {
+                record->Status = (byte)UiEventStatus.TargetGone;
+            }
+        }
+        return 0;
+    }
+
     /// <summary>
     /// Destroys every instance (OnDisable first for an active one, then OnDestroy), unloads every load context,
     /// clears the tables and forgets the native table: the host that provided it may be freed right after this

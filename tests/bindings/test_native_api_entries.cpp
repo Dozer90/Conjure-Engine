@@ -27,7 +27,7 @@
 // native_api_entries.h (docs/design/15_bindings.md 3.1, B2, B3, 3.6): the table is complete after every
 // fill, stubs answer NOT_SUPPORTED naming the entry, the fourteen groups are exactly the documented ones, core
 // slots are untouched, foreign slots are overridden or kept, the committed manifest matches the table, and the
-// version 5 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing) and the time group's
+// version 6 table holds the wave 3 entries (GAP-CSHARP, GAP-RENDER-SETTINGS, anti-aliasing) and the time group's
 // entry (19_ui_system.md 4.6) in their place with their signatures.
 
 using namespace conjure;
@@ -289,8 +289,9 @@ TEST_SUITE("bindings/native_api_entries") {
         clear_last_error();
     }
 
-    TEST_CASE("native_api_entries - version 5 holds 138 entries and appends the time group last") {
-        CHECK(CONJURE_NATIVE_API_VERSION == 5);
+    TEST_CASE("native_api_entries - version 6 holds 138 entries and appends the time group last") {
+        // Version 6 added a managed entry and a frame block field, no native entry.
+        CHECK(CONJURE_NATIVE_API_VERSION == 6);
         CHECK(NATIVE_FUNCTION_COUNT == 138);
         CHECK(CONJURE_NATIVE_API_CORE_ENTRY_COUNT == 21);
         CHECK(scripting::compute_native_api_hash() == CONJURE_NATIVE_API_HASH);

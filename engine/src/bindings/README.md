@@ -152,8 +152,9 @@ The time group (`entries_time.cpp`, native API version 5, `docs/design/19_ui_sys
 `engine_context::app`. `time_set_scale` never writes `engine_time`: it calls `application::request_time_scale`,
 whose scale the frame loop applies at frame step 1 of the next frame, and leaves the configured scale alone so the
 editor's Play and Stop can restore it (`application::restore_configured_time_scale`). A negative or non-finite scale
-is refused with `INVALID_ARGUMENT`. `Time.TimeScale`'s setter remembers its value for the frame it was set in, so
-the getter reads its own write before the frame block shows it.
+is refused with `INVALID_ARGUMENT`. An accepted scale is also written at once into the frame block's
+`pending_time_scale` (native API version 6), which `Time.TimeScale` reads, so a script reads its own write in the
+frame that made it.
 
 ## Structural routing (R5)
 

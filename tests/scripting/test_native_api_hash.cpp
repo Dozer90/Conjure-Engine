@@ -115,12 +115,17 @@ TEST_SUITE("scripting/native_api_hash") {
             const usize frame = index_of(lines, "struct alignas(64) conjure_frame_block {");
             const usize frameEnd = index_of(lines, "};", frame);
             REQUIRE(frameEnd < lines.size());
-            REQUIRE(frameEnd >= 5);
-            CHECK(lines[frameEnd - 5] == "uint8_t window_state;");
-            CHECK(lines[frameEnd - 4] == "uint8_t ui_capture;");
-            CHECK(lines[frameEnd - 3] == "uint8_t reserved[2];");
-            CHECK(lines[frameEnd - 2] == "float unscaled_delta_time;");
-            CHECK(lines[frameEnd - 1] == "uint8_t padding[44];");
+            REQUIRE(frameEnd >= 6);
+            CHECK(lines[frameEnd - 6] == "uint8_t window_state;");
+            CHECK(lines[frameEnd - 5] == "uint8_t ui_capture;");
+            CHECK(lines[frameEnd - 4] == "uint8_t reserved[2];");
+            CHECK(lines[frameEnd - 3] == "float unscaled_delta_time;");
+            CHECK(lines[frameEnd - 2] == "float pending_time_scale;");
+            CHECK(lines[frameEnd - 1] == "uint8_t padding[40];");
+            const usize uiEvent = index_of(lines, "struct conjure_ui_event_record {");
+            const usize uiEventEnd = index_of(lines, "};", uiEvent);
+            REQUIRE(uiEventEnd < lines.size());
+            CHECK(lines[uiEventEnd - 1] == "uint8_t reserved[9];");
         }
         SUBCASE("an enumeration lists its enumerators in order") {
             const usize forceMode = index_of(lines, "enum class conjure_force_mode : uint8_t {");

@@ -62,6 +62,7 @@ class CONJURE_API null_host_recorder
 <tr><td>private</td><td><code class="signature">mPhases</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="null-host-recorder-phase-record.html">phase_<wbr>record</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Sample<wbr>Memory<wbr>Count</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u64">u64</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Shutdown<wbr>Count</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mUiEvents</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="null-host-recorder-ui-event-record.html">ui_<wbr>event_<wbr>record</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mUnloadCount</code></td><td><code class="signature"><a href="../../core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
@@ -197,6 +198,11 @@ class CONJURE_API null_host_recorder
 
 <div class="function-declaration" id="function-record-shutdown-1"><pre><code><span class="k">void</span> record_shutdown();</code></pre></div>
 
+#### `record_ui_event` {#function-record-ui-event}
+
+<div class="function-declaration" id="function-record-ui-event-1"><pre><code><span class="k">void</span> record_ui_event(
+    <a href="null-host-recorder-ui-event-record.html">ui_event_record</a> record);</code></pre></div>
+
 #### `record_unload` {#function-record-unload}
 
 <div class="function-declaration" id="function-record-unload-1"><pre><code><span class="k">void</span> record_unload();</code></pre></div>
@@ -217,6 +223,12 @@ class CONJURE_API null_host_recorder
 #### `shutdown_count` {#function-shutdown-count}
 
 <div class="function-declaration" id="function-shutdown-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> shutdown_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+#### `ui_events` {#function-ui-events}
+
+<div class="function-declaration" id="function-ui-events-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">const</span> std::vector&lt;<a href="null-host-recorder-ui-event-record.html">ui_event_record</a>&gt; &amp;ui_events() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Every record of every <code>dispatch_ui_events</code> call, in call order.</p>
 
 #### `unload_count` {#function-unload-count}
 

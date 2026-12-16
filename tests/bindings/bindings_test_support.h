@@ -328,6 +328,12 @@ namespace bindings_test {
     class managed_app {
         public:
             managed_app();
+
+            /// <summary>
+            /// As the default, with the project's time scale (engine_config::time.timeScale) set to
+            /// 'configuredTimeScale'.
+            /// </summary>
+            explicit managed_app(conjure::f32 configuredTimeScale);
             ~managed_app();
 
             managed_app(const managed_app &) = delete;

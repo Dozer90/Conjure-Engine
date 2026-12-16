@@ -1,5 +1,6 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/fake_ui_router.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/test_environment.h"
 #include "bindings_test_support.h"
@@ -7,7 +8,6 @@
 #include "conjure/core/types.h"
 #include "conjure/engine/application.h"
 #include "conjure/engine/ui_event_router.h"
-#include "conjure/platform/event.h"
 
 #include <string_view>
 
@@ -28,24 +28,6 @@ namespace {
 
     // Frames of a fixed length, so every delta the probe reads is known: 1/60 s each, one fixed step at scale 1.
     constexpr f64 TIME_MANAGED_FRAME_SECONDS = 1.0 / 60.0;
-
-    /// <summary>
-    /// A router that consumes nothing and settles the flags it is given.
-    /// </summary>
-    class time_managed_router final : public engine::ui_event_router {
-        public:
-            engine::ui_capture_flags flags = engine::ui_capture_flags::NONE;
-
-        public:
-            [[nodiscard]] bool route_event(const platform::event &event) override {
-                static_cast<void>(event);
-                return false;
-            }
-
-            [[nodiscard]] engine::ui_capture_flags settle_capture_flags() override {
-                return flags;
-            }
-    };
 
     /// <summary>
     /// Runs 'frames' frames of TIME_MANAGED_FRAME_SECONDS.
@@ -135,21 +117,80 @@ TEST_SUITE("bindings/time_managed") {
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 
+    TEST_CASE("regression - ES4 Time.TimeScale in OnCreate reads the scale a same-frame Stop and Play restored "
+              "[dotnet]" *
+              doctest::timeout(120)) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+
+        SUBCASE("a Stop and a Play between two frames create the new session's scripts at the configured scale") {
+            managed_app fixture = {};
+            const scripting::script_entry_id probe =
+              fixture.attach(fixture.create("half_speed"), TIME_SCALE_PROBE, 0, R"({"HalfSpeedOnly": true})");
+            // The first session starts at a quarter, so the first instance's OnCreate reads neither scale below.
+            CONJURE_REQUIRE_OK(fixture.app().request_time_scale(0.25f));
+            time_managed_first_update(fixture, probe);
+            REQUIRE(fixture.field_i64(probe, "ScaleOnCreate") == 250);
+            REQUIRE(fixture.field_i64(probe, "ReadOwnWrite") == 500);
+            time_managed_step(fixture, 1);
+            REQUIRE(fixture.app().time().timeScale == 0.5f);
+
+            // What the editor's Stop and Play do, in its order, with no frame between them.
+            fixture.runtime().set_mode(scripting::script_mode::EDIT);
+            fixture.app().restore_configured_time_scale();
+            fixture.app().restore_configured_time_scale();
+            fixture.runtime().set_mode(scripting::script_mode::PLAY);
+            CHECK(fixture.field_i64(probe, "ScaleOnCreate") == 1000);
+            CHECK(fixture.app().time().timeScale == 0.5f);
+            time_managed_step(fixture, 1);
+            CHECK(fixture.app().time().timeScale == 1.0f);
+        }
+
+        SUBCASE("a project configured at half speed reads it in OnCreate and OnUpdate") {
+            managed_app fixture(0.5f);
+            const scripting::script_entry_id probe = fixture.attach(fixture.create("configured"), TIME_SCALE_PROBE, 0);
+            time_managed_first_update(fixture, probe);
+            CHECK(fixture.field_i64(probe, "ScaleOnCreate") == 500);
+            CHECK(fixture.field_i64(probe, "ScaleBefore") == 500);
+        }
+
+        SUBCASE("a re-initialised application creates its scripts at the configured scale, not the last request") {
+            managed_app fixture(0.5f);
+            const scripting::script_entry_id first = fixture.attach(fixture.create("first"), TIME_SCALE_PROBE, 0);
+            time_managed_first_update(fixture, first);
+            CONJURE_REQUIRE_OK(fixture.app().request_time_scale(0.25f));
+            time_managed_step(fixture, 1);
+            REQUIRE(fixture.app().time().timeScale == 0.25f);
+            // Left pending when the session ends.
+            CONJURE_REQUIRE_OK(fixture.app().request_time_scale(0.25f));
+            fixture.app().shutdown();
+
+            CONJURE_REQUIRE_OK(fixture.app().initialise());
+            REQUIRE(fixture.app().context().scripting != nullptr);
+            REQUIRE(fixture.runtime().is_assembly_loaded());
+            const scripting::script_entry_id second = fixture.attach(fixture.create("second"), TIME_SCALE_PROBE, 1);
+            CHECK(fixture.field_i64(second, "ScaleOnCreate") == 500);
+            CHECK(fixture.app().time().timeScale == 0.5f);
+        }
+
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
     TEST_CASE("UI - CapturesPointer, CapturesKeyboard and CapturesGamepad read the frame's capture flags [dotnet]" *
               doctest::timeout(120)) {
         CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
         log_capture logs = {};
         // Declared before the application, so it outlives it even when a REQUIRE ends the case early.
-        time_managed_router router = {};
+        fake_ui_router router = {};
         managed_app fixture = {};
         const scripting::script_entry_id probe = fixture.attach(fixture.create("captures"), TIME_SCALE_PROBE, 2);
         CHECK(fixture.field_string(probe, "Captures") == "0,0,0");
 
-        router.flags = engine::ui_capture_flags::POINTER | engine::ui_capture_flags::KEYBOARD;
+        router.mFlags = engine::ui_capture_flags::POINTER | engine::ui_capture_flags::KEYBOARD;
         fixture.app().set_ui_event_router(&router);
         time_managed_step(fixture, 1);
         CHECK(fixture.field_string(probe, "Captures") == "1,1,0");
-        router.flags = engine::ui_capture_flags::GAMEPAD;
+        router.mFlags = engine::ui_capture_flags::GAMEPAD;
         time_managed_step(fixture, 1);
         CHECK(fixture.field_string(probe, "Captures") == "0,0,1");
         fixture.app().set_ui_event_router(nullptr);

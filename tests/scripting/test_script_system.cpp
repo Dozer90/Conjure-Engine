@@ -43,17 +43,18 @@ namespace {
 
 TEST_SUITE("scripting/script_system") {
 
-    TEST_CASE("register_script_systems - registers the six exclusive systems in their phases") {
+    TEST_CASE("register_script_systems - registers the seven exclusive systems in their phases") {
         scripting_fixture fixture = {};
         ecs::scheduler scheduler(fixture.world, nullptr);
         CONJURE_REQUIRE_OK(register_script_systems(scheduler, fixture.runtime));
         CONJURE_REQUIRE_OK(scheduler.finalise());
-        CHECK(scheduler.system_count() == 6);
+        CHECK(scheduler.system_count() == 7);
 
-        const std::array<std::pair<std::string_view, ecs::system_phase>, 6> expected = {{
+        const std::array<std::pair<std::string_view, ecs::system_phase>, 7> expected = {{
           {SYSTEM_FRAME_BEGIN, ecs::system_phase::FRAME_BEGIN},
           {SYSTEM_COLLISION_DISPATCH, ecs::system_phase::FIXED_UPDATE},
           {SYSTEM_FIXED_UPDATE, ecs::system_phase::FIXED_UPDATE},
+          {SYSTEM_UI_DISPATCH, ecs::system_phase::UPDATE},
           {SYSTEM_UPDATE, ecs::system_phase::UPDATE},
           {SYSTEM_LATE_UPDATE, ecs::system_phase::LATE_UPDATE},
           {SYSTEM_FRAME_END, ecs::system_phase::FRAME_END},
@@ -64,6 +65,8 @@ TEST_SUITE("scripting/script_system") {
             REQUIRE(desc != nullptr);
             CHECK(desc->phase == phase);
             CHECK(has_flag(desc->flags, ecs::system_flags::EXCLUSIVE));
+            // None runs while the editor is PAUSED: the UI's events stay queued until play resumes.
+            CHECK_FALSE(has_flag(desc->flags, ecs::system_flags::RUNS_WHILE_PAUSED));
         }
 
         // Collision dispatch runs in its own stage before fixed_update.
@@ -73,9 +76,16 @@ TEST_SUITE("scripting/script_system") {
         CHECK(scheduler.system(fixedStages[0].systems[0])->name == core::string_id(SYSTEM_COLLISION_DISPATCH));
         CHECK(scheduler.system(fixedStages[1].systems[0])->name == core::string_id(SYSTEM_FIXED_UPDATE));
 
+        // The UI dispatch runs in its own stage before update (19_ui_system.md 4.3).
+        const std::span<const ecs::stage_info> updateStages = scheduler.stages(ecs::system_phase::UPDATE);
+        REQUIRE(updateStages.size() == 2);
+        CHECK(updateStages[0].exclusive);
+        CHECK(scheduler.system(updateStages[0].systems[0])->name == core::string_id(SYSTEM_UI_DISPATCH));
+        CHECK(scheduler.system(updateStages[1].systems[0])->name == core::string_id(SYSTEM_UPDATE));
+
         // Once per scheduler: a second call is refused by its first system and adds nothing.
         CONJURE_CHECK_ERROR(register_script_systems(scheduler, fixture.runtime), ecs::ecs_error::NAME_CONFLICT);
-        CHECK(scheduler.system_count() == 6);
+        CHECK(scheduler.system_count() == 7);
     }
 
     TEST_CASE("script systems - running the phases drives the runtime in frame order") {
@@ -205,6 +215,57 @@ TEST_SUITE("scripting/script_system") {
         CHECK(calls[1] == "run_phase");
         REQUIRE(fixture.null_host().recorder().collisions().size() == 1);
         CHECK(fixture.null_host().recorder().collisions()[0].other == b.to_u64());
+    }
+
+    TEST_CASE("script systems - ui_dispatch delivers the bound source's events before update, once per frame") {
+        scripting_fixture fixture = {};
+        fixture.load_fake_classes({make_class("Game.Ticker", {script_callback::UPDATE})});
+        fixture.runtime.set_mode(script_mode::PLAY);
+        static_cast<void>(fixture.runtime.add_script(fixture.create_entity(), hash_of("Game.Ticker"), {}));
+        fixture.runtime.flush_pending();
+
+        struct one_event_source final : ui_event_source {
+            std::array<conjure_ui_event_record, 1> records = {};
+            u32 takes = 0;
+            u32 reports = 0;
+
+            [[nodiscard]] ui_event_batch take_ui_events() override {
+                ++takes;
+                records[0] = {};
+                records[0].subscription = 1;
+                return ui_event_batch{records, {}};
+            }
+
+            void ui_events_dispatched(std::span<const conjure_ui_event_record>, i32) override {
+                ++reports;
+            }
+        };
+        one_event_source source = {};
+        fixture.runtime.set_ui_event_source(&source);
+
+        ecs::scheduler scheduler(fixture.world, nullptr);
+        CONJURE_REQUIRE_OK(register_script_systems(scheduler, fixture.runtime));
+        CONJURE_REQUIRE_OK(scheduler.finalise());
+        fixture.null_host().reset_recorder();
+        ecs::frame_info frame = {};
+        frame.deltaTime = 0.25f;
+        scheduler.run_phase(ecs::system_phase::FIXED_UPDATE, frame);   // a fixed step never dispatches UI events
+        CHECK(source.takes == 0);
+        scheduler.run_phase(ecs::system_phase::UPDATE, frame);
+        CHECK(source.takes == 1);
+        CHECK(source.reports == 1);
+        const std::vector<std::string> &calls = fixture.null_host().recorder().calls();
+        REQUIRE(calls.size() == 3);
+        CHECK(calls[0] == "run_phase");                    // FIXED_UPDATE
+        CHECK(calls[1] == "dispatch_ui_events");
+        CHECK(calls[2] == "run_phase");                    // UPDATE
+        REQUIRE(fixture.null_host().recorder().phases().size() == 2);
+        CHECK(fixture.null_host().recorder().phases()[1].phase == script_phase::UPDATE);
+
+        fixture.runtime.set_ui_event_source(nullptr);
+        scheduler.run_phase(ecs::system_phase::UPDATE, frame);
+        CHECK(source.takes == 1);
+        CHECK(fixture.null_host().recorder().count("dispatch_ui_events") == 1);
     }
 
     TEST_CASE("script systems - frame_begin ticks the hot reload controller with the frame time") {

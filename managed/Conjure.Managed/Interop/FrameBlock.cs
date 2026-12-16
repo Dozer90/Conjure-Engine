@@ -50,7 +50,8 @@ public unsafe struct InputBlock
 /// Mirror of conjure_frame_block (512 bytes): written by the engine before FRAME_BEGIN, read by Time, Input and
 /// Screen. The screen fields are the game screen in pixels (0 x 0 while minimised or without a window), the
 /// framebuffer / logical ratio, the OS UI scale of the window's monitor and the WindowState bits. UiCapture holds the
-/// UiCaptures* bits of what the game UI holds this frame; UnscaledDeltaTime is the frame delta before the time scale.
+/// UiCaptures* bits of what the game UI holds this frame; UnscaledDeltaTime is the frame delta before the time scale;
+/// PendingTimeScale is the scale the next frame runs at (the frame's own TimeScale until a request moves it).
 /// Native pins the layout with static_asserts; Initialize checks the size and the offsets below. Native's two
 /// reserved bytes after UiCapture have no field here: sequential layout aligns UnscaledDeltaTime to 464 by itself.
 /// </summary>
@@ -66,6 +67,7 @@ public struct FrameBlock
     public const int ExpectedWindowStateOffset = 460;
     public const int ExpectedUiCaptureOffset = 461;
     public const int ExpectedUnscaledDeltaTimeOffset = 464;
+    public const int ExpectedPendingTimeScaleOffset = 468;
 
     /// <summary>
     /// WindowState bit: the window has the input focus (FRAME_WINDOW_FOCUSED).
@@ -115,4 +117,5 @@ public struct FrameBlock
     public byte WindowState;
     public byte UiCapture;
     public float UnscaledDeltaTime;
+    public float PendingTimeScale;
 }

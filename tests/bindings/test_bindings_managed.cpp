@@ -26,6 +26,7 @@
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
+#include "conjure/scripting/native_api.h"
 #include "conjure/scripting/script_class_registry.h"
 #include "conjure/scripting/script_component.h"
 #include "conjure/scripting/script_runtime.h"
@@ -44,6 +45,7 @@
     #include "engine/subsystems/renderer_components.h"
 #endif
 
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstddef>
@@ -341,6 +343,19 @@ namespace {
         add("FrameBlock", "WindowState", offsetof(conjure_frame_block, window_state));
         add("FrameBlock", "UiCapture", offsetof(conjure_frame_block, ui_capture));
         add("FrameBlock", "UnscaledDeltaTime", offsetof(conjure_frame_block, unscaled_delta_time));
+        add("FrameBlock", "PendingTimeScale", offsetof(conjure_frame_block, pending_time_scale));
+        add("UiEventRecord", "Instance", offsetof(conjure_ui_event_record, instance));
+        add("UiEventRecord", "Context", offsetof(conjure_ui_event_record, context));
+        add("UiEventRecord", "Member", offsetof(conjure_ui_event_record, member));
+        add("UiEventRecord", "Subscription", offsetof(conjure_ui_event_record, subscription));
+        add("UiEventRecord", "SubscriptionGeneration", offsetof(conjure_ui_event_record, subscription_generation));
+        add("UiEventRecord", "PayloadOffset", offsetof(conjure_ui_event_record, payload_offset));
+        add("UiEventRecord", "PayloadSize", offsetof(conjure_ui_event_record, payload_size));
+        add("UiEventRecord", "CallId", offsetof(conjure_ui_event_record, call_id));
+        add("UiEventRecord", "Player", offsetof(conjure_ui_event_record, player));
+        add("UiEventRecord", "Method", offsetof(conjure_ui_event_record, method));
+        add("UiEventRecord", "Status", offsetof(conjure_ui_event_record, status));
+        add("UiEventRecord", "Reserved", offsetof(conjure_ui_event_record, reserved));
         add("SpawnComponent", "TypeId", offsetof(conjure_spawn_component, type_id));
         add("SpawnComponent", "Stride", offsetof(conjure_spawn_component, stride));
         add("SpawnComponent", "Data", offsetof(conjure_spawn_component, data));
@@ -431,6 +446,66 @@ TEST_SUITE("bindings/bindings_managed") {
         CHECK(fixture.field_string(probe, "MissingComponent") == "ConjureNativeException");
         CHECK(fixture.field_string(probe, "LastErrorMessage").find("transform_get_local") != std::string::npos);
         CHECK(fixture.field_i64(probe, "LastErrorStatus") == -static_cast<i64>(bindings_error::ENTITY_NOT_ALIVE));
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE(
+      "bindings_managed - scripting.ui_dispatch reaches the CLR, which answers every UI event record [dotnet]" *
+      doctest::timeout(120)
+    ) {
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        // Stands in for the UI runtime's queue for one frame: two deliveries of one occurrence sharing its payload,
+        // and a release. No managed subscription exists, so neither delivery finds its subscription.
+        struct three_record_source final : scripting::ui_event_source {
+            std::array<conjure_ui_event_record, 3> records = {};
+            std::array<u8, 4> payload = {1, 2, 3, 4};
+            u32 takes = 0;
+            u32 reports = 0;
+            std::vector<u8> statuses = {};
+            i32 result = -1;
+
+            [[nodiscard]] scripting::ui_event_batch take_ui_events() override {
+                ++takes;
+                if (takes > 1) {
+                    return {};
+                }
+                records[0].subscription = 1;
+                records[0].payload_offset = 1;
+                records[0].payload_size = 2;
+                records[1] = records[0];
+                records[1].subscription = 2;
+                records[2].subscription = 3;
+                records[2].status = static_cast<u8>(conjure_ui_event_status::RELEASED);
+                return scripting::ui_event_batch{records, payload};
+            }
+
+            void ui_events_dispatched(std::span<const conjure_ui_event_record> dispatched, i32 returned) override {
+                ++reports;
+                statuses.clear();
+                for (const conjure_ui_event_record &record : dispatched) {
+                    statuses.push_back(record.status);
+                }
+                result = returned;
+            }
+        };
+        // Declared before the application, so it outlives it even when a REQUIRE ends the case early.
+        three_record_source source = {};
+        managed_fixture fixture = {};
+        fixture.runtime().set_ui_event_source(&source);
+        CONJURE_REQUIRE_OK(fixture.app().step_frame());
+        fixture.runtime().set_ui_event_source(nullptr);
+        CHECK(source.takes == 1);
+        REQUIRE(source.reports == 1);
+        CHECK(source.result == 0);                      // no handler ran
+        CHECK(
+          source.statuses
+          == std::vector<u8>{
+            static_cast<u8>(conjure_ui_event_status::TARGET_GONE),
+            static_cast<u8>(conjure_ui_event_status::TARGET_GONE),
+            static_cast<u8>(conjure_ui_event_status::RELEASED),
+          }
+        );
         CHECK(logs.count(core::log_level::ERR) == 0);
     }
 

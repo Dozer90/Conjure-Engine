@@ -16,8 +16,8 @@ namespace Conjure.Interop;
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeApi
 {
-    public const uint ExpectedVersion = 5;
-    public const ulong ExpectedLayoutHash = 0x9EC2A6E3F13D96A6UL;
+    public const uint ExpectedVersion = 6;
+    public const ulong ExpectedLayoutHash = 0x05462222AF534FB3UL;
     public const int EntryCount = 138;
     public const int CoreEntryCount = 21;
 

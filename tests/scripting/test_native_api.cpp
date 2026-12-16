@@ -29,7 +29,7 @@ TEST_SUITE("scripting/native_api") {
         CHECK(offsetof(conjure_native_api, frame) == 16);
         CHECK(offsetof(conjure_native_api, log_write) == 24);
         CHECK(sizeof(conjure_native_api) == 24 + NATIVE_API_ENTRY_COUNT * sizeof(void *));
-        CHECK(sizeof(conjure_managed_api) == 16 + 12 * sizeof(void *));
+        CHECK(sizeof(conjure_managed_api) == 16 + 13 * sizeof(void *));
     }
 
     TEST_CASE("native_entry_descriptors - entry count matches the table and the manifest") {
@@ -273,8 +273,39 @@ TEST_SUITE("scripting/native_api") {
         CHECK(offsetof(conjure_frame_block, reserved) == 462);
         CHECK(sizeof(conjure_frame_block::reserved) == 2);
         CHECK(offsetof(conjure_frame_block, unscaled_delta_time) == 464);
-        CHECK(offsetof(conjure_frame_block, padding) == 468);
-        CHECK(sizeof(conjure_frame_block::padding) == 44);
+        // Version 6 places the pending time scale after it, in the tail padding again.
+        CHECK(offsetof(conjure_frame_block, pending_time_scale) == 468);
+        CHECK(offsetof(conjure_frame_block, padding) == 472);
+        CHECK(sizeof(conjure_frame_block::padding) == 40);
+    }
+
+    TEST_CASE("conjure_ui_event_record - is 48 bytes with the documented offsets and values") {
+        CHECK(sizeof(conjure_ui_event_record) == 48);
+        CHECK(alignof(conjure_ui_event_record) == 8);
+        CHECK(offsetof(conjure_ui_event_record, instance) == 0);
+        CHECK(offsetof(conjure_ui_event_record, context) == 8);
+        CHECK(offsetof(conjure_ui_event_record, member) == 12);
+        CHECK(offsetof(conjure_ui_event_record, subscription) == 16);
+        CHECK(offsetof(conjure_ui_event_record, subscription_generation) == 20);
+        CHECK(offsetof(conjure_ui_event_record, payload_offset) == 24);
+        CHECK(offsetof(conjure_ui_event_record, payload_size) == 28);
+        CHECK(offsetof(conjure_ui_event_record, call_id) == 32);
+        CHECK(offsetof(conjure_ui_event_record, player) == 36);
+        CHECK(offsetof(conjure_ui_event_record, method) == 37);
+        CHECK(offsetof(conjure_ui_event_record, status) == 38);
+        CHECK(offsetof(conjure_ui_event_record, reserved) == 39);
+        CHECK(sizeof(conjure_ui_event_record::reserved) == 9);
+        CHECK(static_cast<u8>(conjure_ui_event_status::PENDING) == 0);
+        CHECK(static_cast<u8>(conjure_ui_event_status::DELIVERED) == 1);
+        CHECK(static_cast<u8>(conjure_ui_event_status::FAULTED) == 2);
+        CHECK(static_cast<u8>(conjure_ui_event_status::DISABLED) == 3);
+        CHECK(static_cast<u8>(conjure_ui_event_status::TARGET_GONE) == 4);
+        CHECK(static_cast<u8>(conjure_ui_event_status::RELEASED) == 5);
+        CHECK(static_cast<u8>(conjure_ui_change_method::DIRECT) == 0);
+        CHECK(static_cast<u8>(conjure_ui_change_method::SCRIPT) == 1);
+        CHECK(static_cast<u8>(conjure_ui_change_method::INDIRECT) == 2);
+        CHECK(static_cast<u8>(conjure_ui_change_method::TOOL) == 3);
+        CHECK(static_cast<u8>(conjure_ui_change_method::RESET) == 4);
     }
 
     TEST_CASE("conjure_frame_block - the UI capture bits are distinct single bits") {

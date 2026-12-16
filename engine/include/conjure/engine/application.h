@@ -271,6 +271,14 @@ namespace conjure::engine {
             /// </summary>
             void restore_configured_time_scale() noexcept;
 
+            /// <summary>
+            /// The scale the next frame runs at: a request no frame has applied yet, else the current scale
+            /// (engine_time::timeScale). A script reads it so a scale set in the frame it runs in shows at once.
+            /// </summary>
+            [[nodiscard]] f32 pending_time_scale() const noexcept {
+                return mTimeScalePending ? mPendingTimeScale : mTime.timeScale;
+            }
+
             void set_simulation_mode(simulation_mode mode) noexcept;
 
             /// <summary>

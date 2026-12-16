@@ -167,6 +167,40 @@ public struct CollisionRecord
 }
 
 /// <summary>
+/// conjure_ui_event_record (48 bytes): one delivery of a game UI event to one subscription. Status holds a
+/// UiEventStatus.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct UiEventRecord
+{
+    public ulong Instance;
+    public uint Context;
+    public uint Member;
+    public uint Subscription;
+    public uint SubscriptionGeneration;
+    public uint PayloadOffset;
+    public uint PayloadSize;
+    public uint CallId;
+    public byte Player;
+    public byte Method;
+    public byte Status;
+    public fixed byte Reserved[9];
+}
+
+/// <summary>
+/// conjure_ui_event_status: PENDING and RELEASED are written by native, the other values by the dispatcher.
+/// </summary>
+internal enum UiEventStatus : byte
+{
+    Pending,
+    Delivered,
+    Faulted,
+    Disabled,
+    TargetGone,
+    Released,
+}
+
+/// <summary>
 /// conjure_script_class_desc (24 bytes).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -374,6 +408,12 @@ internal static class RecordSizes
         if (sizeof(UuidData) != 16) { mismatch = "UuidData"; return false; }
         if (sizeof(CreateRequest) != 40) { mismatch = "CreateRequest"; return false; }
         if (sizeof(CollisionRecord) != 48) { mismatch = "CollisionRecord"; return false; }
+        if (sizeof(UiEventRecord) != 48) { mismatch = "UiEventRecord"; return false; }
+        if ((int)Marshal.OffsetOf<UiEventRecord>(nameof(UiEventRecord.Status)) != 38)
+        {
+            mismatch = "UiEventRecord.Status";
+            return false;
+        }
         if (sizeof(ScriptClassDesc) != 24) { mismatch = "ScriptClassDesc"; return false; }
         if (sizeof(ScriptFieldDesc) != 56) { mismatch = "ScriptFieldDesc"; return false; }
         if (sizeof(ManagedComponentDesc) != 56) { mismatch = "ManagedComponentDesc"; return false; }
@@ -428,6 +468,12 @@ internal static class RecordSizes
             != FrameBlock.ExpectedUnscaledDeltaTimeOffset)
         {
             mismatch = "FrameBlock.UnscaledDeltaTime";
+            return false;
+        }
+        if ((int)Marshal.OffsetOf<FrameBlock>(nameof(FrameBlock.PendingTimeScale))
+            != FrameBlock.ExpectedPendingTimeScaleOffset)
+        {
+            mismatch = "FrameBlock.PendingTimeScale";
             return false;
         }
         return true;

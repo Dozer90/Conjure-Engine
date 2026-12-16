@@ -1498,6 +1498,7 @@ nav:
                   - "conjure_spawn_component": handbook/engine/scripting/native-api/conjure-spawn-component.md
                   - "conjure_spawn_desc": handbook/engine/scripting/native-api/conjure-spawn-desc.md
                   - "conjure_transform": handbook/engine/scripting/native-api/conjure-transform.md
+                  - "conjure_ui_event_record": handbook/engine/scripting/native-api/conjure-ui-event-record.md
                   - "conjure_uuid": handbook/engine/scripting/native-api/conjure-uuid.md
                   - "conjure_vec2": handbook/engine/scripting/native-api/conjure-vec2.md
                   - "conjure_vec3": handbook/engine/scripting/native-api/conjure-vec3.md
@@ -1513,6 +1514,7 @@ nav:
                   - "null_host_recorder::create_record": handbook/engine/scripting/null-script-host/null-host-recorder-create-record.md
                   - "null_host_recorder::destroy_record": handbook/engine/scripting/null-script-host/null-host-recorder-destroy-record.md
                   - "null_host_recorder::phase_record": handbook/engine/scripting/null-script-host/null-host-recorder-phase-record.md
+                  - "null_host_recorder::ui_event_record": handbook/engine/scripting/null-script-host/null-host-recorder-ui-event-record.md
                   - "null_script_host": handbook/engine/scripting/null-script-host/null-script-host.md
                   - "null_script_host::slot_state": handbook/engine/scripting/null-script-host/null-script-host-slot-state.md
               - "script_class_registry.h":
@@ -1552,6 +1554,8 @@ nav:
                   - "script_runtime::query_scope_state": handbook/engine/scripting/script-runtime/script-runtime-query-scope-state.md
                   - "script_runtime_config": handbook/engine/scripting/script-runtime/script-runtime-config.md
                   - "script_runtime_stats": handbook/engine/scripting/script-runtime/script-runtime-stats.md
+                  - "ui_event_batch": handbook/engine/scripting/script-runtime/ui-event-batch.md
+                  - "ui_event_source": handbook/engine/scripting/script-runtime/ui-event-source.md
               - "script_system.h": handbook/engine/scripting/script-system.md
               - "scripting.h": handbook/engine/scripting/scripting.md
               - "scripting_error.h": handbook/engine/scripting/scripting-error.md

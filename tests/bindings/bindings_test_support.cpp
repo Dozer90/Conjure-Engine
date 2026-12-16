@@ -211,8 +211,12 @@ std::filesystem::path bindings_test::manifest_path() {
 /*===========================================================================*/
 // managed_app
 
-bindings_test::managed_app::managed_app() {
+bindings_test::managed_app::managed_app() :
+    managed_app(headless_config().time.timeScale) {}
+
+bindings_test::managed_app::managed_app(f32 configuredTimeScale) {
     engine::engine_config config = headless_config();
+    config.time.timeScale = configuredTimeScale;
     config.scripting.useNullHost = false;
     config.scripting.managedDirectory = managed_directory();
     config.scripting.gameAssembly = test_scripts_assembly();

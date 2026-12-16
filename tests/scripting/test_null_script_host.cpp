@@ -10,7 +10,9 @@
 #include "conjure/scripting/scripting_error.h"
 
 #include <array>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -337,6 +339,81 @@ TEST_SUITE("scripting/null_script_host") {
         CHECK(fixture.host.recorder().calls().empty());
     }
 
+    TEST_CASE("null_script_host - dispatch_ui_events answers each delivery through the hook and records it") {
+        bare_host fixture = {};
+        const std::array<u8, 6> payload = {10, 11, 12, 13, 14, 15};
+        std::array<conjure_ui_event_record, 4> records = {};
+        records[0].instance = 7;
+        records[0].member = 2;
+        records[0].subscription = 1;
+        records[0].subscription_generation = 3;
+        records[0].payload_offset = 2;
+        records[0].payload_size = 3;
+        records[0].method = static_cast<u8>(conjure_ui_change_method::DIRECT);
+        records[1] = records[0];
+        records[1].subscription = 2;                       // the same occurrence's second subscription: one payload
+        records[2].instance = 8;
+        records[2].subscription = 4;
+        records[2].status = static_cast<u8>(conjure_ui_event_status::RELEASED);
+        records[3].instance = 7;
+        records[3].subscription = 5;
+        records[3].payload_offset = 6;                     // an empty payload at the very end of the blob
+        records[3].call_id = 9;
+        records[3].player = 1;
+
+        SUBCASE("without a hook every pending delivery is DELIVERED and a release stays RELEASED") {
+            CHECK(fixture.managed().dispatch_ui_events(records.data(), 4, payload.data(), 6) == 3);
+            CHECK(records[0].status == static_cast<u8>(conjure_ui_event_status::DELIVERED));
+            CHECK(records[1].status == static_cast<u8>(conjure_ui_event_status::DELIVERED));
+            CHECK(records[2].status == static_cast<u8>(conjure_ui_event_status::RELEASED));
+            CHECK(records[3].status == static_cast<u8>(conjure_ui_event_status::DELIVERED));
+        }
+        SUBCASE("the hook sees each pending record with its payload bytes and writes its status") {
+            std::vector<std::pair<u32, std::vector<u8>>> seen = {};
+            fixture.host.set_ui_event_hook([&seen](const conjure_ui_event_record &record, std::span<const u8> bytes) {
+                seen.emplace_back(record.subscription, std::vector<u8>(bytes.begin(), bytes.end()));
+                return record.subscription == 2 ? conjure_ui_event_status::FAULTED : conjure_ui_event_status::DELIVERED;
+            });
+            CHECK(fixture.managed().dispatch_ui_events(records.data(), 4, payload.data(), 6) == 2);
+            REQUIRE(seen.size() == 3);                     // the RELEASED record runs no handler
+            CHECK(seen[0] == std::pair<u32, std::vector<u8>>(1, {12, 13, 14}));
+            CHECK(seen[1] == std::pair<u32, std::vector<u8>>(2, {12, 13, 14}));
+            CHECK(seen[2].first == 5);
+            CHECK(seen[2].second.empty());
+            CHECK(records[1].status == static_cast<u8>(conjure_ui_event_status::FAULTED));
+
+            const std::vector<null_host_recorder::ui_event_record> &recorded = fixture.host.recorder().ui_events();
+            REQUIRE(recorded.size() == 4);
+            CHECK(recorded[0].instance == 7);
+            CHECK(recorded[0].member == 2);
+            CHECK(recorded[0].subscriptionGeneration == 3);
+            CHECK(recorded[0].method == static_cast<u8>(conjure_ui_change_method::DIRECT));
+            CHECK(recorded[0].status == static_cast<u8>(conjure_ui_event_status::PENDING));
+            CHECK(recorded[0].answered == static_cast<u8>(conjure_ui_event_status::DELIVERED));
+            CHECK(recorded[0].payload == std::vector<u8>{12, 13, 14});
+            CHECK(recorded[1].answered == static_cast<u8>(conjure_ui_event_status::FAULTED));
+            CHECK(recorded[2].status == static_cast<u8>(conjure_ui_event_status::RELEASED));
+            CHECK(recorded[2].answered == static_cast<u8>(conjure_ui_event_status::RELEASED));
+            CHECK(recorded[3].callId == 9);
+            CHECK(recorded[3].player == 1);
+            CHECK(fixture.host.recorder().count("dispatch_ui_events") == 1);
+        }
+        SUBCASE("no records, and a payload range outside the blob, deliver without reading past it") {
+            CHECK(fixture.managed().dispatch_ui_events(nullptr, 0, nullptr, 0) == 0);
+            CHECK(fixture.managed().dispatch_ui_events(records.data(), 0, payload.data(), 6) == 0);
+            std::vector<usize> sizes = {};
+            fixture.host.set_ui_event_hook([&sizes](const conjure_ui_event_record &, std::span<const u8> bytes) {
+                sizes.push_back(bytes.size());
+                return conjure_ui_event_status::TARGET_GONE;
+            });
+            records[0].payload_offset = 5;                 // 5 + 3 > 6
+            CHECK(fixture.managed().dispatch_ui_events(records.data(), 1, payload.data(), 6) == 0);
+            CHECK(sizes == std::vector<usize>{0});
+            CHECK(records[0].status == static_cast<u8>(conjure_ui_event_status::TARGET_GONE));
+            CHECK(fixture.host.recorder().count("dispatch_ui_events") == 3);
+        }
+    }
+
     TEST_CASE("null_host_recorder - each list stops at MAX_RECORDS and counts the rest") {
         null_host_recorder recorder = {};
         CHECK(recorder.is_enabled());
@@ -396,6 +473,7 @@ TEST_SUITE("scripting/null_script_host") {
         CHECK(copy.collect_garbage() == status_of(scripting_error::NOT_INITIALISED));
         CHECK(copy.shutdown() == status_of(scripting_error::NOT_INITIALISED));
         CHECK(copy.load_game_assembly(nullptr, 0) == status_of(scripting_error::NOT_INITIALISED));
+        CHECK(copy.dispatch_ui_events(nullptr, 0, nullptr, 0) == status_of(scripting_error::NOT_INITIALISED));
     }
 
     TEST_CASE("null_script_host - fake classes can be replaced, removed and cleared") {

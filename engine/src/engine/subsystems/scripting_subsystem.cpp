@@ -118,6 +118,12 @@ core::result<void> scripting_subsystem::startup(engine_context &context) {
         );
     }
     mServices->scripting->set_activity_tags(activityTags);
+    // A Stop and a Play in one frame restore the configured scale before the new session's OnCreate runs: the
+    // runtime reads the application's request, not the scale this frame started at.
+    if (context.app != nullptr) {
+        const application *app = context.app;
+        mServices->scripting->set_time_scale_source([app]() { return app->pending_time_scale(); });
+    }
 
 #if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
     if (mServices->physics != nullptr) {
@@ -264,6 +270,7 @@ void scripting_subsystem::shutdown(engine_context &context) {
     mUnloadSubscription = {};
     mServices->scriptReload.reset();
     if (mServices->scripting != nullptr) {
+        mServices->scripting->set_time_scale_source({});
         mServices->scripting->shutdown();
     }
     // The modules subsystem shuts down first and has usually destroyed the consumer by now.
@@ -293,6 +300,9 @@ void scripting_subsystem::write_frame_block(
     block.delta_time = time.deltaTime;
     block.fixed_delta_time = time.fixedDeltaTime;
     block.time_scale = time.timeScale;
+    // Frame step 1 applied every request made before this frame, so the next frame runs at this scale until a new
+    // request (time_set_scale, the editor's Play and Stop) moves it.
+    block.pending_time_scale = time.timeScale;
     block.unscaled_delta_time = time.unscaledDeltaTime;
     block.frame_index = time.frameIndex;
     block.fixed_step_index = static_cast<uint32_t>(time.fixedStepIndex);

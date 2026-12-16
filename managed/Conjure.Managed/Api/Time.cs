@@ -10,14 +10,6 @@ public static unsafe class Time
 {
     private static FrameBlock* Frame => NativeBridge.Frame;
 
-    // The scale TimeScale's setter asked for, the frame it asked in and the native handshake it asked under: until the
-    // frame block moves on to the next frame, which already runs at it, the getter answers this value so a script
-    // reads its own write. The handshake generation keeps a later application in the same process, whose frame index
-    // starts again, from reading an earlier application's request.
-    private static float _requestedScale = 1.0f;
-    private static ulong _requestedInFrame = ulong.MaxValue;
-    private static int _requestedGeneration = -1;
-
     /// <summary>
     /// Seconds since the engine started, scaled by TimeScale. The frame's time: it does not advance between the
     /// fixed steps of one frame.
@@ -43,16 +35,9 @@ public static unsafe class Time
     /// </summary>
     public static float TimeScale
     {
-        get
-        {
-            if (Frame == null)
-            {
-                return 1.0f;
-            }
-            bool requestedThisFrame = Frame->FrameIndex == _requestedInFrame
-                && _requestedGeneration == NativeBridge.Generation;
-            return requestedThisFrame ? _requestedScale : Frame->TimeScale;
-        }
+        // Native keeps the scale the next frame runs at in the frame block: the set below, and the editor's Play and
+        // Stop, move it at once.
+        get => Frame == null ? 1.0f : Frame->PendingTimeScale;
         set
         {
             NativeApi* api = NativeBridge.RequireApi();
@@ -64,13 +49,6 @@ public static unsafe class Time
                 throw new ArgumentOutOfRangeException(nameof(value), NativeCheck.ReadLastError(out _));
             }
             NativeCheck.ThrowIfFailed(status, NativeFunction.TimeSetScale);
-            FrameBlock* frame = Frame;
-            if (frame != null)
-            {
-                _requestedScale = value;
-                _requestedInFrame = frame->FrameIndex;
-                _requestedGeneration = NativeBridge.Generation;
-            }
         }
     }
 

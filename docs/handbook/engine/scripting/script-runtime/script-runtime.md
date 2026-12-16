@@ -94,6 +94,8 @@ class CONJURE_API script_runtime
 <tr><td>private</td><td><code class="signature">m<wbr>Script<wbr>Component<wbr>Id</code></td><td><code class="signature"><a href="../../ecs/component/component-id.html">ecs::component_id</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStatus</code></td><td><code class="signature"><a href="../script-host.html#symbol-script-host-status">script_host_status</a></code></td><td><code class="signature">script_<wbr>host_<wbr>status::<wbr>UNINITIALISED</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mStore</code></td><td><code class="signature"><a href="../script-component/script-store.html">script_store</a></code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Time<wbr>Scale<wbr>Source</code></td><td><code class="signature">std::function&lt;<a href="../../core/types.html#symbol-f32">f32</a>()&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">m<wbr>Ui<wbr>Event<wbr>Source</code></td><td><code class="signature"><a href="ui-event-source.html">ui_event_source</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Mirror<wbr>Names</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Warned<wbr>Missing<wbr>Classes</code></td><td><code class="signature">std::vector&lt;<a href="../../core/types.html#symbol-u64">u64</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWorld</code></td><td><code class="signature"><a href="../../ecs/world/world.html">ecs::world</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
@@ -256,6 +258,12 @@ class CONJURE_API script_runtime
     std::span&lt;<span class="k">const</span> <a href="collision-event.html">collision_event</a>&gt; events);</code></pre></div>
 
 <p>Runs as the <code>FIXED_UPDATE</code> phase: the recorded activity changes take effect first (<code>set_activity_tags</code>), then one <code><a href="../native-api/conjure-collision-record.html">conjure_collision_record</a></code> is built per participating live, active entry whose class overrides the callback of the event&#x27;s kind (<code>COLLISION_STAY</code> included) and they go out in one <code>dispatch_collisions</code> call. The record buffer is kept between calls, so a warm dispatch allocates nothing.</p>
+
+#### `dispatch_ui_events` {#function-dispatch-ui-events}
+
+<div class="function-declaration" id="function-dispatch-ui-events-1"><pre><code><span class="k">void</span> dispatch_ui_events();</code></pre></div>
+
+<p>Runs as <code>scripting.ui_dispatch</code>, in <code>UPDATE</code> before <code>scripting.update</code>: takes the installed source&#x27;s batch and, when it holds records, makes one <code>dispatch_ui_events</code> call inside the <code>UPDATE</code> phase (the recorded activity changes take effect first, the handlers&#x27; open query scopes are force-closed and the deferred commands flushed afterwards) and reports the statuses back (<code>ui_event_source::ui_events_dispatched</code>). A runtime that is not ready makes no managed call and reports <code>NOT_INITIALISED</code>. No source, or an empty batch, does nothing. Allocates nothing.</p>
 
 #### `end_query_scope` {#function-end-query-scope}
 
@@ -577,6 +585,20 @@ class CONJURE_API script_runtime
 
 <p><code>EDIT</code> -&gt; <code>PLAY</code> creates every instance of the attached world&#x27;s entities (and flushes), the instances of an inactive entity with <code>CREATE_FLAG_INACTIVE</code>; <code>PLAY</code> -&gt; <code>EDIT</code> destroys them (OnDisable for an active one, then OnDestroy) and clears their <code>CREATED</code>, <code>STARTED</code>, <code>FAULTED</code> and <code>INACTIVE</code> flags, so the next <code>PLAY</code> runs OnCreate and OnStart again (the created and started flags are for hot reload only). Both forget the recorded activity changes.</p>
 
+#### `set_time_scale_source` {#function-set-time-scale-source}
+
+<div class="function-declaration" id="function-set-time-scale-source-1"><pre><code><span class="k">void</span> set_time_scale_source(
+    std::function&lt;<a href="../../core/types.html#symbol-f32">f32</a>()&gt; source);</code></pre></div>
+
+<p>The scale the next frame runs at (the engine binds the application&#x27;s pending time scale): it is copied into the frame block&#x27;s <code>pending_time_scale</code> at the start of <code>flush_pending</code>, <code>run_phase</code>, <code>dispatch_collision_events</code> and <code>dispatch_ui_events</code> (the OnDisable and OnDestroy that <code>destroy_all</code> and a reload run read the field as written last), so a script created by the editor&#x27;s Play reads the scale its session starts at even when a Stop and a Play share one frame. An empty function (the default) leaves the field as it was written last.</p>
+
+#### `set_ui_event_source` {#function-set-ui-event-source}
+
+<div class="function-declaration" id="function-set-ui-event-source-1"><pre><code><span class="k">void</span> set_ui_event_source(
+    <a href="ui-event-source.html">ui_event_source</a> *source) <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The source <code>scripting.ui_dispatch</code> reads (non-owning; <code>nullptr</code>, the default, uninstalls it): the engine installs the game UI&#x27;s event queue. The caller keeps it alive while it is installed, and does not install or uninstall a source from inside that source&#x27;s own dispatch.</p>
+
 #### `shutdown` {#function-shutdown}
 
 <div class="function-declaration" id="function-shutdown-1"><pre><code><span class="k">void</span> shutdown();</code></pre></div>
@@ -718,6 +740,10 @@ class CONJURE_API script_runtime
 
 <div class="function-declaration" id="function-refresh-live-fields-1"><pre><code><span class="k">void</span> refresh_live_fields(
     <a href="../script-component/script-entry.html">script_entry</a> &amp;entryValue);</code></pre></div>
+
+#### `refresh_pending_time_scale` {#function-refresh-pending-time-scale}
+
+<div class="function-declaration" id="function-refresh-pending-time-scale-1"><pre><code><span class="k">void</span> refresh_pending_time_scale();</code></pre></div>
 
 #### `register_activity_observers` {#function-register-activity-observers}
 

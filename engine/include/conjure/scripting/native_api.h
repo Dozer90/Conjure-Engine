@@ -42,7 +42,10 @@
 // slot down.
 // Version 5 (docs/design/19_ui_system.md 4.6, 4.2): time_set_scale, in a time group appended last, and the frame
 // block's ui_capture byte and unscaled_delta_time, placed in its tail padding (the block stays 512 bytes).
-#define CONJURE_NATIVE_API_VERSION 5
+// Version 6 (docs/design/19_ui_system.md 8.5): the game UI's events reach managed code through dispatch_ui_events, the
+// managed table's 13th function, one conjure_ui_event_record per delivery; the frame block's pending_time_scale, in its
+// tail padding (the block stays 512 bytes), is the scale the next frame runs at.
+#define CONJURE_NATIVE_API_VERSION 6
 
 // The X-macro table. It is expanded once per translation unit (the struct below); the descriptor table
 // of native_entry_descriptors() comes from CONJURE_NATIVE_API_FOR_EACH_ENTRY in the generated
@@ -134,7 +137,9 @@ struct conjure_input_block {
 /// monitor, and window_state, a set of the FRAME_WINDOW_* bits of conjure::scripting. ui_capture is the set of
 /// FRAME_UI_CAPTURES_* bits the game UI holds this frame (engine::application::ui_capture); unscaled_delta_time is
 /// the frame delta before the time scale (engine_time::unscaledDeltaTime), which moves while the time scale is 0.
-/// reserved is written as 0.
+/// pending_time_scale is the scale the next frame runs at: time_scale when the frame starts, then the scale a request
+/// made since (time_set_scale, the editor's Play and Stop) asked for, so a script reads its own write and a script
+/// created after a Play or Stop in the same frame reads the scale its session starts at. reserved is written as 0.
 /// </summary>
 struct alignas(64) conjure_frame_block {
     double time_seconds;
@@ -156,7 +161,8 @@ struct alignas(64) conjure_frame_block {
     uint8_t ui_capture;
     uint8_t reserved[2];        // aligns unscaled_delta_time to 464 explicitly, so the layout hash lists it
     float unscaled_delta_time;
-    uint8_t padding[44];        // explicit tail padding: 468 content bytes rounded to the 64-byte alignment
+    float pending_time_scale;
+    uint8_t padding[40];        // explicit tail padding: 472 content bytes rounded to the 64-byte alignment
 };
 
 /*===========================================================================*/
@@ -182,6 +188,33 @@ struct conjure_collision_record {
     conjure_vec3 normal;
     float impulse;
     uint8_t kind;
+};
+
+/// <summary>
+/// One delivery of a game UI event to one managed subscription (docs/design/19_ui_system.md 8.5), filled by native
+/// for conjure_managed_api::dispatch_ui_events. instance is the UI instance handle, context the UI context, member the
+/// event's member index in the instance's contract, subscription and subscription_generation the managed slot and
+/// generation the subscription was made with (ui_subscribe's arguments; managed owns the slot table). The event's
+/// payload is the payload_size bytes at payload_offset of the call's payload blob, which every delivery of one
+/// occurrence shares (0 and 0 for an event without a payload). call_id is 0 unless the event completes a call; player
+/// is the player index; method is the conjure_ui_change_method the event came about by. status is a
+/// conjure_ui_event_status: native writes PENDING for a delivery, which managed replaces with what happened, and
+/// RELEASED for a subscription whose target instance is gone, which managed frees without calling its handler. reserved
+/// is written as 0.
+/// </summary>
+struct conjure_ui_event_record {
+    uint64_t instance;
+    uint32_t context;
+    uint32_t member;
+    uint32_t subscription;
+    uint32_t subscription_generation;
+    uint32_t payload_offset;
+    uint32_t payload_size;
+    uint32_t call_id;
+    uint8_t player;
+    uint8_t method;
+    uint8_t status;
+    uint8_t reserved[9];        // explicit tail padding: 39 content bytes rounded to the 8-byte alignment
 };
 
 struct conjure_script_class_desc {
@@ -425,6 +458,35 @@ enum class conjure_asset_load_priority : uint8_t {
     HIGH
 };
 
+/// <summary>
+/// conjure_ui_event_record::status. PENDING (written by native) is a delivery managed has not handled; managed writes
+/// DELIVERED (the handler returned), FAULTED (it threw), DISABLED (the subscription is off: its handler threw for the
+/// third time in a row, in this delivery or an earlier one, and runs no more) or TARGET_GONE (the subscription was
+/// disposed, or the slot's generation differs, so no handler ran). RELEASED (written by native) asks managed to free
+/// the subscription of an instance that is gone; it stays RELEASED. The values are ABI; a new one is appended.
+/// </summary>
+enum class conjure_ui_event_status : uint8_t {
+    PENDING,
+    DELIVERED,
+    FAULTED,
+    DISABLED,
+    TARGET_GONE,
+    RELEASED
+};
+
+/// <summary>
+/// conjure_ui_event_record::method: how the event came about (docs/design/19_ui_system.md 7.3). DIRECT is a player's
+/// input, SCRIPT a Game script's write or call, INDIRECT the UI itself reacting to a change elsewhere, TOOL the editor
+/// or the protocol, RESET a profile reset to a document default. The values are ABI and equal ui::change_method's.
+/// </summary>
+enum class conjure_ui_change_method : uint8_t {
+    DIRECT,
+    SCRIPT,
+    INDIRECT,
+    TOOL,
+    RESET
+};
+
 /*===========================================================================*/
 /*===========================================================================*/
 // The two tables
@@ -449,7 +511,11 @@ struct conjure_native_api {
 /// a conjure_managed_memory and returns 0 (a negative status when it cannot). set_active(slots, count, active)
 /// tells the instances in 'slots' that their entity became active (1) or inactive (0) and returns how many of
 /// them changed state (running OnDisable or OnEnable); a free slot is skipped. script_runtime calls it at the
-/// points where an activity change takes effect (script_runtime::set_activity_tags).
+/// points where an activity change takes effect (script_runtime::set_activity_tags). dispatch_ui_events(records,
+/// count, payload, payloadSize) runs the handlers of one frame's game UI events in record order, writes each record's
+/// status and returns how many handlers returned (DELIVERED), a negative status when it cannot run; 'payload' is the
+/// blob every record's payload_offset points into (null when payloadSize is 0). script_runtime::dispatch_ui_events
+/// calls it once per frame, from scripting.ui_dispatch.
 /// </summary>
 struct conjure_managed_api {
     uint32_t size = 0;
@@ -467,6 +533,12 @@ struct conjure_managed_api {
     int32_t (*shutdown)(void) = nullptr;
     int32_t (*sample_memory)(conjure_managed_memory *out) = nullptr;
     int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active) = nullptr;
+    int32_t (*dispatch_ui_events)(
+      conjure_ui_event_record *records,
+      int32_t count,
+      const uint8_t *payload,
+      int32_t payloadSize
+    ) = nullptr;
 };
 
 /*===========================================================================*/
@@ -495,8 +567,18 @@ static_assert(offsetof(conjure_frame_block, ui_scale) == 456);
 static_assert(offsetof(conjure_frame_block, window_state) == 460);
 static_assert(offsetof(conjure_frame_block, ui_capture) == 461);
 static_assert(offsetof(conjure_frame_block, unscaled_delta_time) == 464);
+static_assert(offsetof(conjure_frame_block, pending_time_scale) == 468);
 static_assert(sizeof(conjure_create_request) == 40);
 static_assert(sizeof(conjure_collision_record) == 48);
+static_assert(sizeof(conjure_ui_event_record) == 48);
+static_assert(alignof(conjure_ui_event_record) == 8);
+static_assert(offsetof(conjure_ui_event_record, call_id) == 32);
+static_assert(offsetof(conjure_ui_event_record, player) == 36);
+static_assert(offsetof(conjure_ui_event_record, status) == 38);
+static_assert(sizeof(conjure_ui_event_status) == 1);
+static_assert(static_cast<uint8_t>(conjure_ui_event_status::RELEASED) == 5, "UI event statuses are ABI");
+static_assert(sizeof(conjure_ui_change_method) == 1);
+static_assert(static_cast<uint8_t>(conjure_ui_change_method::RESET) == 4, "UI change methods are ABI");
 static_assert(sizeof(conjure_script_class_desc) == 24);
 static_assert(sizeof(conjure_script_field_desc) == 56);
 static_assert(sizeof(conjure_managed_component_desc) == 56);
@@ -525,7 +607,7 @@ static_assert(static_cast<uint32_t>(conjure_query_flags::INCLUDE_TRIGGERS) == 1,
 static_assert(static_cast<uint32_t>(conjure_query_flags::EXCLUDE_STATIC) == 2, "query flag bits are ABI");
 static_assert(sizeof(conjure_spawn_flags) == 4);
 static_assert(static_cast<uint32_t>(conjure_spawn_flags::SCENE_ENTITIES) == 1, "spawn flag bits are ABI");
-static_assert(sizeof(conjure_managed_api) == 16 + 12 * sizeof(void *), "the managed table holds 12 functions");
+static_assert(sizeof(conjure_managed_api) == 16 + 13 * sizeof(void *), "the managed table holds 13 functions");
 static_assert(offsetof(conjure_native_api, frame) == 16);
 static_assert(offsetof(conjure_native_api, log_write) == 24, "the function table starts right after the header");
 static_assert(

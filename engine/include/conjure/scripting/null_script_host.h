@@ -12,13 +12,15 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 // The C++ fake of the managed side (docs/design/03_scripting.md D13, 7). It implements conjure_managed_api
 // with recording functions: slots come from a LIFO free list, apply_fields stores the blob per slot and
-// collect_fields echoes it, run_phase, dispatch_collisions and set_active are logged, sample_memory reports
+// collect_fields echoes it, run_phase, dispatch_collisions, set_active and dispatch_ui_events are logged (the last
+// answers each delivery through a hook standing in for the managed handlers), sample_memory reports
 // the figures set_managed_memory gave it, load_game_assembly registers fake classes (add_fake_class and an
 // optional <assembly>.classes.json fixture) through the native table so the registry, blob and reload paths
 // all run without .NET. Every scripting, scene, engine and editor test uses it; one null host is active
@@ -71,6 +73,24 @@ namespace conjure::scripting {
             };
 
             /// <summary>
+            /// One record of a dispatch_ui_events call as native filled it (status PENDING or RELEASED), with a copy
+            /// of its payload bytes; 'answered' is the status the host wrote back.
+            /// </summary>
+            struct ui_event_record {
+                u64 instance = 0;
+                u32 context = 0;
+                u32 member = 0;
+                u32 subscription = 0;
+                u32 subscriptionGeneration = 0;
+                u32 callId = 0;
+                u8 player = 0;
+                u8 method = 0;
+                u8 status = 0;
+                u8 answered = 0;
+                std::vector<u8> payload = {};
+            };
+
+            /// <summary>
             /// One slot of a set_active call: the state asked for and whether the slot was live and changed.
             /// </summary>
             struct activity_record {
@@ -87,6 +107,7 @@ namespace conjure::scripting {
             std::vector<collision_record> mCollisions = {};
             std::vector<apply_record> mApplies = {};
             std::vector<activity_record> mActivities = {};
+            std::vector<ui_event_record> mUiEvents = {};
             std::vector<std::string> mLoadedAssemblies = {};
             u32 mUnloadCount = 0;
             u32 mCollectGarbageCount = 0;
@@ -136,6 +157,13 @@ namespace conjure::scripting {
             /// </summary>
             [[nodiscard]] const std::vector<activity_record> &activities() const noexcept {
                 return mActivities;
+            }
+
+            /// <summary>
+            /// Every record of every dispatch_ui_events call, in call order.
+            /// </summary>
+            [[nodiscard]] const std::vector<ui_event_record> &ui_events() const noexcept {
+                return mUiEvents;
             }
 
             /// <summary>
@@ -210,6 +238,7 @@ namespace conjure::scripting {
             void record_collision(const collision_record &record);
             void record_apply(const apply_record &record);
             void record_activity(const activity_record &record);
+            void record_ui_event(ui_event_record record);
             void record_load(std::string path);
             void record_unload();
             void record_collect_garbage();
@@ -255,6 +284,14 @@ namespace conjure::scripting {
             /// </summary>
             using activity_hook = std::function<void(i32 slot, bool active)>;
 
+            /// <summary>
+            /// Runs inside dispatch_ui_events for every PENDING record, with the record's payload bytes: what the
+            /// managed UiDispatcher would do (run the subscription's handler), returning the status it writes. Without
+            /// a hook every PENDING record is DELIVERED. A RELEASED record calls no hook and stays RELEASED.
+            /// </summary>
+            using ui_event_hook = std::function<
+              conjure_ui_event_status(const conjure_ui_event_record &record, std::span<const u8> payload)>;
+
         private:
             struct slot_state {
                 bool live = false;
@@ -286,6 +323,7 @@ namespace conjure::scripting {
             phase_hook mPhaseHook = {};
             collision_hook mCollisionHook = {};
             activity_hook mActivityHook = {};
+            ui_event_hook mUiEventHook = {};
 
         public:
             null_script_host();
@@ -368,6 +406,7 @@ namespace conjure::scripting {
             void set_phase_hook(phase_hook hook);
             void set_collision_hook(collision_hook hook);
             void set_activity_hook(activity_hook hook);
+            void set_ui_event_hook(ui_event_hook hook);
 
             /// <summary>
             /// True when the slot is live and either took part in a FIXED_UPDATE or UPDATE run_phase (the
@@ -463,6 +502,12 @@ namespace conjure::scripting {
             [[nodiscard]] i32 shutdown_managed();
             [[nodiscard]] i32 sample_memory(conjure_managed_memory *out);
             [[nodiscard]] i32 set_active(const i32 *slots, i32 count, i32 active);
+            [[nodiscard]] i32 dispatch_ui_events(
+              conjure_ui_event_record *records,
+              i32 count,
+              const u8 *payload,
+              i32 payloadSize
+            );
 
             void register_classes_with_native(const std::vector<script_class_info> &classes);
             [[nodiscard]] i32 allocate_slot();
@@ -480,5 +525,11 @@ namespace conjure::scripting {
             static i32 trampoline_shutdown();
             static i32 trampoline_sample_memory(conjure_managed_memory *out);
             static i32 trampoline_set_active(const i32 *slots, i32 count, i32 active);
+            static i32 trampoline_dispatch_ui_events(
+              conjure_ui_event_record *records,
+              i32 count,
+              const u8 *payload,
+              i32 payloadSize
+            );
     };
 }

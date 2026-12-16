@@ -22,11 +22,11 @@ kind: header
 | [`conjure_chunk_view`](native-api/conjure-chunk-view.md) | Columns of one chunk inside a DOD query scope, valid until <code>query_end</code>. |
 | [`conjure_collision_record`](native-api/conjure-collision-record.md) |  |
 | [`conjure_create_request`](native-api/conjure-create-request.md) | One instance to create; filled by native, <code>out_slot</code> written by managed. |
-| [`conjure_frame_block`](native-api/conjure-frame-block.md) | Written once per frame by the engine before <code>FRAME_BEGIN</code> and read directly by Time, Input and Screen in C#. The screen fields are <code>engine::game_screen_of(window)</code> (conjure/engine/game_screen.h): the framebuffer in pixels (0 x 0 while minimised or without a window), the framebuffer / logical ratio, the OS UI scale of the window&#x27;s monitor, and <code>window_state</code>, a set of the <code>FRAME_WINDOW_</code>* bits of <code>conjure::scripting</code>. <code>ui_capture</code> is the set of <code>FRAME_UI_CAPTURES_</code>* bits the game UI holds this frame (<code>engine::application::ui_capture</code>); <code>unscaled_delta_time</code> is the frame delta before the time scale (<code>engine_time::unscaledDeltaTime</code>), which moves while the time scale is 0. reserved is written as 0. |
+| [`conjure_frame_block`](native-api/conjure-frame-block.md) | Written once per frame by the engine before <code>FRAME_BEGIN</code> and read directly by Time, Input and Screen in C#. The screen fields are <code>engine::game_screen_of(window)</code> (conjure/engine/game_screen.h): the framebuffer in pixels (0 x 0 while minimised or without a window), the framebuffer / logical ratio, the OS UI scale of the window&#x27;s monitor, and <code>window_state</code>, a set of the <code>FRAME_WINDOW_</code>* bits of <code>conjure::scripting</code>. <code>ui_capture</code> is the set of <code>FRAME_UI_CAPTURES_</code>* bits the game UI holds this frame (<code>engine::application::ui_capture</code>); <code>unscaled_delta_time</code> is the frame delta before the time scale (<code>engine_time::unscaledDeltaTime</code>), which moves while the time scale is 0. <code>pending_time_scale</code> is the scale the next frame runs at: <code>time_scale</code> when the frame starts, then the scale a request made since (<code>time_set_scale</code>, the editor&#x27;s Play and Stop) asked for, so a script reads its own write and a script created after a Play or Stop in the same frame reads the scale its session starts at. reserved is written as 0. |
 | [`conjure_frame_stats_block`](native-api/conjure-frame-stats-block.md) | The last committed <code><a href="../engine/frame-stats/frame-sample.html">engine::frame_sample</a></code>. The <code>managed_</code>* fields are its managed-heap figures (the main thread&#x27;s allocations, the heap size and the collections of that frame), 0 in a frame without a ready script host. |
 | [`conjure_gamepad_state`](native-api/conjure-gamepad-state.md) |  |
 | [`conjure_input_block`](native-api/conjure-input-block.md) |  |
-| [`conjure_managed_api`](native-api/conjure-managed-api.md) | Functions managed provides to native, filled by <code>Conjure.Interop.NativeBridge.Initialize</code>. <code>sample_memory</code> fills a <code><a href="native-api/conjure-managed-memory.html">conjure_managed_memory</a></code> and returns 0 (a negative status when it cannot). <code>set_active(slots, count, active)</code> tells the instances in <code>slots</code> that their entity became active (1) or inactive (0) and returns how many of them changed state (running OnDisable or OnEnable); a free slot is skipped. <code><a href="script-runtime/script-runtime.html">script_runtime</a></code> calls it at the points where an activity change takes effect (<code>script_runtime::set_activity_tags</code>). |
+| [`conjure_managed_api`](native-api/conjure-managed-api.md) | Functions managed provides to native, filled by <code>Conjure.Interop.NativeBridge.Initialize</code>. <code>sample_memory</code> fills a <code><a href="native-api/conjure-managed-memory.html">conjure_managed_memory</a></code> and returns 0 (a negative status when it cannot). <code>set_active(slots, count, active)</code> tells the instances in <code>slots</code> that their entity became active (1) or inactive (0) and returns how many of them changed state (running OnDisable or OnEnable); a free slot is skipped. <code><a href="script-runtime/script-runtime.html">script_runtime</a></code> calls it at the points where an activity change takes effect (<code>script_runtime::set_activity_tags</code>). <code>dispatch_ui_events(records, count, payload, payloadSize)</code> runs the handlers of one frame&#x27;s game UI events in record order, writes each record&#x27;s status and returns how many handlers returned (<code>DELIVERED</code>), a negative status when it cannot run; <code>payload</code> is the blob every record&#x27;s <code>payload_offset</code> points into (<code>null</code> when <code>payloadSize</code> is 0). <code>script_runtime::dispatch_ui_events</code> calls it once per frame, from <code>scripting.ui_dispatch</code>. |
 | [`conjure_managed_component_desc`](native-api/conjure-managed-component-desc.md) | An [EcsComponent] struct: <code>schema_json</code> lists {&quot;fields&quot;:[{&quot;name&quot;,&quot;type&quot;,&quot;offset&quot;}]} with <code>core::reflect</code> type names. |
 | [`conjure_managed_memory`](native-api/conjure-managed-memory.md) | What <code>conjure_managed_api::sample_memory</code> reports: <code>thread_allocated_bytes</code> is <code>GC.GetAllocatedBytesForCurrentThread()</code> on the calling (main) thread, <code>heap_bytes</code> <code>GC.GetTotalMemory(false)</code>, and the collections <code>GC.CollectionCount(0)</code> and <code>GC.CollectionCount(2)</code>. Everything but <code>heap_bytes</code> is cumulative over the life of the managed runtime. |
 | [`conjure_mat4`](native-api/conjure-mat4.md) | Column-major 4x4 matrix. |
@@ -42,6 +42,7 @@ kind: header
 | [`conjure_spawn_component`](native-api/conjure-spawn-component.md) | One component of an <code>entity_spawn</code> request: <code><a href="../core/reflect/type-id/reflect-type-id.html">type_id</a></code> is the id <code>component_lookup_type</code> or <code>component_register_managed</code> returned, stride the bytes between two entities&#x27; values (0: <code>data</code> is one value for every entity) and data the values (<code>nullptr</code>: the registered default value). A stride below the component size and a value of a component that is not blittable are refused; a tag ignores data and stride. |
 | [`conjure_spawn_desc`](native-api/conjure-spawn-desc.md) | An <code>entity_spawn</code> request: <code>count</code> entities (1..65536) holding the <code>component_count</code> components (0..8) each. parent (0: scene roots) needs <code>SCENE_ENTITIES</code>: a non-zero parent without it is refused with <code>INVALID_ARGUMENT</code>, and a parent that is not alive with <code>ENTITY_NOT_ALIVE</code>. flags is a set of <code><a href="native-api.html#symbol-conjure-spawn-flags">conjure_spawn_flags</a></code>; an unknown bit is refused. |
 | [`conjure_transform`](native-api/conjure-transform.md) |  |
+| [`conjure_ui_event_record`](native-api/conjure-ui-event-record.md) | One delivery of a game UI event to one managed subscription, filled by native for <code>conjure_managed_api::dispatch_ui_events</code>. instance is the UI instance handle, context the UI context, member the event&#x27;s member index in the instance&#x27;s contract, subscription and <code>subscription_generation</code> the managed slot and generation the subscription was made with (<code>ui_subscribe</code>&#x27;s arguments; managed owns the slot table). The event&#x27;s payload is the <code>payload_size</code> bytes at <code>payload_offset</code> of the call&#x27;s payload blob, which every delivery of one occurrence shares (0 and 0 for an event without a payload). <code>call_id</code> is 0 unless the event completes a call; player is the player index; method is the <code><a href="native-api.html#symbol-conjure-ui-change-method">conjure_ui_change_method</a></code> the event came about by. status is a <code><a href="native-api.html#symbol-conjure-ui-event-status">conjure_ui_event_status</a></code>: native writes <code>PENDING</code> for a delivery, which managed replaces with what happened, and <code>RELEASED</code> for a subscription whose target instance is gone, which managed frees without calling its handler. reserved is written as 0. |
 | [`conjure_uuid`](native-api/conjure-uuid.md) |  |
 | [`conjure_vec2`](native-api/conjure-vec2.md) |  |
 | [`conjure_vec3`](native-api/conjure-vec3.md) |  |
@@ -139,6 +140,35 @@ enum class conjure_spawn_flags : uint32_t {
 ```
 
 <code>conjure_spawn_desc::flags</code>, as bits: <code>NONE</code> (0) makes bare entities, as <code>entity_create</code> does; <code>SCENE_ENTITIES</code> (1) makes scene entities under <code>conjure_spawn_desc::parent</code>, as <code>entity_create_many</code> does. The values are ABI, pinned by the <code>static_asserts</code> of the layout pins below; a new bit is appended with an explicit value of its own.
+
+### `conjure_ui_change_method` {#symbol-conjure-ui-change-method}
+
+```cpp
+enum class conjure_ui_change_method : uint8_t {
+    DIRECT,
+    SCRIPT,
+    INDIRECT,
+    TOOL,
+    RESET
+};
+```
+
+<code>conjure_ui_event_record::method</code>: how the event came about. <code>DIRECT</code> is a player&#x27;s input, <code>SCRIPT</code> a Game script&#x27;s write or call, <code>INDIRECT</code> the UI itself reacting to a change elsewhere, <code>TOOL</code> the editor or the protocol, <code>RESET</code> a profile reset to a document default. The values are ABI and equal <code><a href="../ui/value.html#symbol-change-method">ui::change_method</a></code>&#x27;s.
+
+### `conjure_ui_event_status` {#symbol-conjure-ui-event-status}
+
+```cpp
+enum class conjure_ui_event_status : uint8_t {
+    PENDING,
+    DELIVERED,
+    FAULTED,
+    DISABLED,
+    TARGET_GONE,
+    RELEASED
+};
+```
+
+<code>conjure_ui_event_record::status</code>. <code>PENDING</code> (written by native) is a delivery managed has not handled; managed writes <code>DELIVERED</code> (the handler returned), <code>FAULTED</code> (it threw), <code>DISABLED</code> (the subscription is off: its handler threw for the third time in a row, in this delivery or an earlier one, and runs no more) or <code>TARGET_GONE</code> (the subscription was disposed, or the slot&#x27;s generation differs, so no handler ran). <code>RELEASED</code> (written by native) asks managed to free the subscription of an instance that is gone; it stays <code>RELEASED</code>. The values are ABI; a new one is appended.
 
 ### `script_callback` {#symbol-script-callback}
 

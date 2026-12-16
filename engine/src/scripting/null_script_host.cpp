@@ -106,6 +106,13 @@ void null_host_recorder::record_activity(const activity_record &record) {
     mActivities.push_back(record);
 }
 
+void null_host_recorder::record_ui_event(ui_event_record record) {
+    if (!admits(mUiEvents.size())) {
+        return;
+    }
+    mUiEvents.push_back(std::move(record));
+}
+
 void null_host_recorder::record_load(std::string path) {
     if (!admits(mLoadedAssemblies.size())) {
         return;
@@ -184,6 +191,7 @@ core::result<void> null_script_host::initialise(const script_host_config &config
     mManagedApi.shutdown = &trampoline_shutdown;
     mManagedApi.sample_memory = &trampoline_sample_memory;
     mManagedApi.set_active = &trampoline_set_active;
+    mManagedApi.dispatch_ui_events = &trampoline_dispatch_ui_events;
     mStatus = script_host_status::READY;
     mRecorder.record_call("initialise");
     return core::result<void>::success();
@@ -288,6 +296,10 @@ void null_script_host::set_collision_hook(collision_hook hook) {
 
 void null_script_host::set_activity_hook(activity_hook hook) {
     mActivityHook = std::move(hook);
+}
+
+void null_script_host::set_ui_event_hook(ui_event_hook hook) {
+    mUiEventHook = std::move(hook);
 }
 
 bool null_script_host::is_slot_started(i32 slot) const noexcept {
@@ -649,6 +661,53 @@ i32 null_script_host::set_active(const i32 *slots, i32 count, i32 active) {
     return changed;
 }
 
+i32 null_script_host::dispatch_ui_events(
+  conjure_ui_event_record *records,
+  i32 count,
+  const u8 *payload,
+  i32 payloadSize
+) {
+    mRecorder.record_call("dispatch_ui_events");
+    if (records == nullptr || count <= 0) {
+        return 0;
+    }
+    const usize payloadBytes = payload != nullptr && payloadSize > 0 ? static_cast<usize>(payloadSize) : 0;
+    i32 delivered = 0;
+    for (i32 index = 0; index < count; ++index) {
+        conjure_ui_event_record &record = records[index];
+        std::span<const u8> bytes = {};
+        if (static_cast<u64>(record.payload_offset) + record.payload_size <= payloadBytes) {
+            bytes = std::span<const u8>(payload + record.payload_offset, record.payload_size);
+        }
+        const u8 given = record.status;
+        if (given == static_cast<u8>(conjure_ui_event_status::PENDING)) {
+            const conjure_ui_event_status answer =
+              mUiEventHook ? mUiEventHook(record, bytes) : conjure_ui_event_status::DELIVERED;
+            record.status = static_cast<u8>(answer);
+            if (answer == conjure_ui_event_status::DELIVERED) {
+                ++delivered;
+            }
+        }
+        if (mRecorder.is_enabled()) {
+            // The record copies the payload: built only when the recorder keeps records.
+            null_host_recorder::ui_event_record recorded = {};
+            recorded.instance = record.instance;
+            recorded.context = record.context;
+            recorded.member = record.member;
+            recorded.subscription = record.subscription;
+            recorded.subscriptionGeneration = record.subscription_generation;
+            recorded.callId = record.call_id;
+            recorded.player = record.player;
+            recorded.method = record.method;
+            recorded.status = given;
+            recorded.answered = record.status;
+            recorded.payload.assign(bytes.begin(), bytes.end());
+            mRecorder.record_ui_event(std::move(recorded));
+        }
+    }
+    return delivered;
+}
+
 i32 null_script_host::shutdown_managed() {
     mRecorder.record_call("shutdown");
     mRecorder.record_shutdown();
@@ -796,4 +855,16 @@ i32 null_script_host::trampoline_set_active(const i32 *slots, i32 count, i32 act
         return status_of(scripting_error::NOT_INITIALISED);
     }
     return sActiveHost->set_active(slots, count, active);
+}
+
+i32 null_script_host::trampoline_dispatch_ui_events(
+  conjure_ui_event_record *records,
+  i32 count,
+  const u8 *payload,
+  i32 payloadSize
+) {
+    if (sActiveHost == nullptr) {
+        return status_of(scripting_error::NOT_INITIALISED);
+    }
+    return sActiveHost->dispatch_ui_events(records, count, payload, payloadSize);
 }

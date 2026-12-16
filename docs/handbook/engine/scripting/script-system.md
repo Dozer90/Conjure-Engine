@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/scripting/script_system.h` |
 | C++ guides | [Scripting](guides/index.md), [Scripts, components and the runtime](guides/scripts-and-components.md) |
 
-<p>The six <code>EXCLUSIVE</code> scripting systems. All managed execution happens inside them on the main thread, so scripts may mutate the world directly except inside a DOD query scope. Each phase runner that calls into scripts writes <code>delta_time</code> and <code>fixed_step_index</code> into the frame block first, so inside <code>FIXED_UPDATE</code> they are the running step&#x27;s.</p>
+<p>The seven <code>EXCLUSIVE</code> scripting systems. All managed execution happens inside them on the main thread, so scripts may mutate the world directly except inside a DOD query scope. Each phase runner that calls into scripts writes <code>delta_time</code> and <code>fixed_step_index</code> into the frame block first, so inside <code>FIXED_UPDATE</code> they are the running step&#x27;s.</p>
 
 ## Forward Declarations
 
@@ -30,6 +30,7 @@ class hot_reload_controller;
 | <a id="variable-SYSTEM_FRAME_BEGIN"></a><code>SYSTEM_FRAME_BEGIN</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"scripting.frame_begin"</span></code> |  |
 | <a id="variable-SYSTEM_FRAME_END"></a><code>SYSTEM_FRAME_END</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"scripting.frame_end"</span></code> |  |
 | <a id="variable-SYSTEM_LATE_UPDATE"></a><code>SYSTEM_LATE_UPDATE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"scripting.late_update"</span></code> |  |
+| <a id="variable-SYSTEM_UI_DISPATCH"></a><code>SYSTEM_UI_DISPATCH</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"scripting.ui_dispatch"</span></code> |  |
 | <a id="variable-SYSTEM_UPDATE"></a><code>SYSTEM_UPDATE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"scripting.update"</span></code> |  |
 
 ## Functions
@@ -43,7 +44,7 @@ class hot_reload_controller;
     <a href="script-runtime/script-runtime.html">script_runtime</a> &amp;runtime,
     <a href="hot-reload/hot-reload-controller.html">hot_reload_controller</a> *reload = nullptr);</code></pre></div>
 
-<p>Registers <code>scripting.frame_begin</code> (<code>FRAME_BEGIN</code>: reload tick, flush), <code>scripting.collision_dispatch</code> and <code>scripting.fixed_update</code> (<code>FIXED_UPDATE</code>, dispatch before update), <code>scripting.update</code> (<code>UPDATE</code>), <code>scripting.late_update</code> (<code>LATE_UPDATE</code>) and <code>scripting.frame_end</code> (<code>FRAME_END</code>: flush). <code>reload</code> may be <code>null</code>; when set, <code>frame_begin</code> ticks it with the frame time. The runtime and controller must outlive the scheduler. Call once per scheduler: a second call returns <code>NAME_CONFLICT</code> from its first system and adds nothing.</p>
+<p>Registers <code>scripting.frame_begin</code> (<code>FRAME_BEGIN</code>: reload tick, flush), <code>scripting.collision_dispatch</code> and <code>scripting.fixed_update</code> (<code>FIXED_UPDATE</code>, dispatch before update), <code>scripting.ui_dispatch</code> and <code>scripting.update</code> (<code>UPDATE</code>, the game UI&#x27;s events before update), <code>scripting.late_update</code> (<code>LATE_UPDATE</code>) and <code>scripting.frame_end</code> (<code>FRAME_END</code>: flush). None runs while the engine is <code>PAUSED</code>, so the UI&#x27;s events stay queued in the source until play resumes. <code>reload</code> may be <code>null</code>; when set, <code>frame_begin</code> ticks it with the frame time. The runtime and controller must outlive the scheduler. Call once per scheduler: a second call returns <code>NAME_CONFLICT</code> from its first system and adds nothing.</p>
 
 <!-- doc-content:notes:start -->
 

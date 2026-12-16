@@ -40,7 +40,8 @@ struct alignas(64) conjure_frame_block
 <tr><td>public</td><td><code class="signature">frame_index</code></td><td><code class="signature">uint64_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">in_play_mode</code></td><td><code class="signature">uint8_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">input</code></td><td><code class="signature"><a href="conjure-input-block.html">conjure_input_block</a></code></td><td>—</td><td></td></tr>
-<tr><td>public</td><td><code class="signature">padding</code></td><td><code class="signature">uint8_t[<span class="na">44</span>]</code></td><td>—</td><td></td></tr>
+<tr><td>public</td><td><code class="signature">padding</code></td><td><code class="signature">uint8_t[<span class="na">40</span>]</code></td><td>—</td><td></td></tr>
+<tr><td>public</td><td><code class="signature">pending_<wbr>time_<wbr>scale</code></td><td><code class="signature"><span class="k">float</span></code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">reserved</code></td><td><code class="signature">uint8_t[<span class="na">2</span>]</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">screen_<wbr>height</code></td><td><code class="signature">uint32_t</code></td><td>—</td><td></td></tr>
 <tr><td>public</td><td><code class="signature">screen_width</code></td><td><code class="signature">uint32_t</code></td><td>—</td><td></td></tr>

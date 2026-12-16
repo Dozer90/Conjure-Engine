@@ -10,10 +10,10 @@
 // CONJURE_NATIVE_API_FOR_EACH_RECORD_LINE(X) invokes X("<line>") per record line in header order:
 // compute_native_api_hash() folds them after the entries.
 
-#define CONJURE_NATIVE_API_HASH 0x9EC2A6E3F13D96A6ull
+#define CONJURE_NATIVE_API_HASH 0x05462222AF534FB3ull
 #define CONJURE_NATIVE_API_ENTRY_COUNT 138
 #define CONJURE_NATIVE_API_CORE_ENTRY_COUNT 21
-#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 269
+#define CONJURE_NATIVE_API_RECORD_LINE_COUNT 300
 
 // clang-format off
 #define CONJURE_NATIVE_API_FOR_EACH_ENTRY(X) \
@@ -552,7 +552,8 @@
     X("uint8_t ui_capture;") \
     X("uint8_t reserved[2];") \
     X("float unscaled_delta_time;") \
-    X("uint8_t padding[44];") \
+    X("float pending_time_scale;") \
+    X("uint8_t padding[40];") \
     X("};") \
     X("struct conjure_create_request {") \
     X("uint64_t entity;") \
@@ -569,6 +570,20 @@
     X("conjure_vec3 normal;") \
     X("float impulse;") \
     X("uint8_t kind;") \
+    X("};") \
+    X("struct conjure_ui_event_record {") \
+    X("uint64_t instance;") \
+    X("uint32_t context;") \
+    X("uint32_t member;") \
+    X("uint32_t subscription;") \
+    X("uint32_t subscription_generation;") \
+    X("uint32_t payload_offset;") \
+    X("uint32_t payload_size;") \
+    X("uint32_t call_id;") \
+    X("uint8_t player;") \
+    X("uint8_t method;") \
+    X("uint8_t status;") \
+    X("uint8_t reserved[9];") \
     X("};") \
     X("struct conjure_script_class_desc {") \
     X("uint64_t hash;") \
@@ -723,6 +738,21 @@
     X("NORMAL,") \
     X("HIGH,") \
     X("};") \
+    X("enum class conjure_ui_event_status : uint8_t {") \
+    X("PENDING,") \
+    X("DELIVERED,") \
+    X("FAULTED,") \
+    X("DISABLED,") \
+    X("TARGET_GONE,") \
+    X("RELEASED,") \
+    X("};") \
+    X("enum class conjure_ui_change_method : uint8_t {") \
+    X("DIRECT,") \
+    X("SCRIPT,") \
+    X("INDIRECT,") \
+    X("TOOL,") \
+    X("RESET,") \
+    X("};") \
     X("struct conjure_native_api {") \
     X("uint32_t size;") \
     X("uint32_t version;") \
@@ -745,6 +775,8 @@
     X("int32_t (*shutdown)(void);") \
     X("int32_t (*sample_memory)(conjure_managed_memory *out);") \
     X("int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active);") \
+    X("int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count, const uint8_t *payload, " \
+      "int32_t payloadSize);") \
     X("};") \
     /* end of records */
 // clang-format on

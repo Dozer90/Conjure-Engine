@@ -186,6 +186,12 @@ class CONJURE_API application
 
 <p>The directory holding <code>Conjure.Managed.dll</code> and the bootstrap, always absolute: the configuration&#x27;s <code>scripting.managedDirectory</code> when set (a relative one is taken against the current directory), otherwise <code><a href="#function-engine-directory-1">engine_directory</a>()</code> / &quot;managed&quot;. The script host starts from it, and a tool that builds game scripts hands it to MSBuild as ConjureManagedDir (the editor&#x27;s <code>script.compile</code>), so both always mean the same SDK.</p>
 
+#### `pending_time_scale` {#function-pending-time-scale}
+
+<div class="function-declaration" id="function-pending-time-scale-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-f32">f32</a> pending_time_scale() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>The scale the next frame runs at: a request no frame has applied yet, else the current scale (<code>engine_time::timeScale</code>). A script reads it so a scale set in the frame it runs in shows at once.</p>
+
 #### `post_to_main_thread` {#function-post-to-main-thread}
 
 <div class="function-declaration" id="function-post-to-main-thread-1"><pre><code><span class="k">void</span> post_to_main_thread(

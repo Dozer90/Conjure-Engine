@@ -11,8 +11,8 @@ namespace Conjure.TestScripts;
 /// Update 1 pauses the game (TimeScale = 0) and reads its own write; it also tries the refused scales. Updates 2 and
 /// 3 run paused: no fixed step, a zero delta and a moving unscaled delta. Update 3 resumes (TimeScale = 1) and update 4
 /// runs at it again. With HalfSpeedOnly set, update 1 only sets TimeScale to 0.5 and nothing resets it; with
-/// HalfSpeedOnCreate set, OnCreate does that instead (the editor's play.start case). Every update records the UI
-/// capture flags, and update 1 its frame index.
+/// HalfSpeedOnCreate set, OnCreate does that instead (the editor's play.start case). OnCreate records the scale it
+/// reads, every update records the UI capture flags, and update 1 its frame index.
 /// </summary>
 public sealed class TimeScaleProbe : ScriptBehaviour
 {
@@ -20,6 +20,7 @@ public sealed class TimeScaleProbe : ScriptBehaviour
     public bool HalfSpeedOnly;
     public bool HalfSpeedOnCreate;
     public int Updates;
+    public int ScaleOnCreate = -1;
     public long FirstUpdateFrame = -1;
     public int ScaleBefore = -1;
     public int ReadOwnWrite = -1;
@@ -37,6 +38,7 @@ public sealed class TimeScaleProbe : ScriptBehaviour
 
     protected override void OnCreate()
     {
+        ScaleOnCreate = ProbeSupport.Thousandths(Time.TimeScale);
         if (!HalfSpeedOnCreate)
         {
             return;

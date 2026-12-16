@@ -591,6 +591,50 @@ TEST_SUITE("engine/application") {
         app.shutdown();
     }
 
+    TEST_CASE("application - pending_time_scale reads the configured scale, a pending request, then the applied one") {
+        engine_config config = engine_test::inline_config();
+        config.time.timeScale = 0.5f;
+        application app(engine_test::make_desc(config));
+        CHECK(app.pending_time_scale() == 0.5f);
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK(app.pending_time_scale() == 0.5f);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.pending_time_scale() == 0.5f);
+
+        // A request reads at once; the running scale changes only with the next frame.
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.25f));
+        CHECK(app.pending_time_scale() == 0.25f);
+        CHECK(app.time().timeScale == 0.5f);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale == 0.25f);
+        CHECK(app.pending_time_scale() == 0.25f);
+
+        // set_time_scale drops a pending request and reads at once.
+        CONJURE_REQUIRE_OK(app.request_time_scale(3.0f));
+        app.set_time_scale(1.5f);
+        CHECK(app.pending_time_scale() == 1.5f);
+        app.shutdown();
+    }
+
+    TEST_CASE("application - a re-initialised application does not read the last session's time scale request") {
+        engine_config config = engine_test::inline_config();
+        config.time.timeScale = 0.5f;
+        application app(engine_test::make_desc(config));
+        CONJURE_REQUIRE_OK(app.initialise());
+        CONJURE_REQUIRE_OK(app.request_time_scale(0.25f));
+        CONJURE_REQUIRE_OK(app.step_frame());
+        REQUIRE(app.time().timeScale == 0.25f);
+        CONJURE_REQUIRE_OK(app.request_time_scale(3.0f)); // still pending when the session ends
+        app.shutdown();
+
+        CONJURE_REQUIRE_OK(app.initialise());
+        CHECK(app.pending_time_scale() == 0.5f);
+        CONJURE_REQUIRE_OK(app.step_frame());
+        CHECK(app.time().timeScale == 0.5f);
+        CHECK(app.pending_time_scale() == 0.5f);
+        app.shutdown();
+    }
+
     TEST_CASE("application - at a requested time scale of 0 no fixed step runs while the unscaled delta moves") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());

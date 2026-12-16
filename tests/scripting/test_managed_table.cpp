@@ -17,7 +17,8 @@
 
 // The managed table of version 3 (wave 3 GAP-CSHARP 2.7, 2.6): validate_managed_api requires sample_memory and
 // set_active, the null host implements both (the memory figures a test sets, the activity a slot has), and
-// script_runtime::sample_managed_memory turns the cumulative counters into per-frame figures.
+// script_runtime::sample_managed_memory turns the cumulative counters into per-frame figures. Version 6 adds the 13th
+// function, dispatch_ui_events (19_ui_system.md 8.5), which the null host answers through its UI event hook.
 
 using namespace conjure;
 using namespace conjure::scripting;
@@ -49,13 +50,15 @@ namespace {
 
 TEST_SUITE("scripting/managed_table") {
 
-    TEST_CASE("managed table - validate_managed_api requires sample_memory and set_active") {
+    TEST_CASE("managed table - validate_managed_api requires sample_memory, set_active and dispatch_ui_events") {
         scripting_fixture fixture = {};
         const conjure_managed_api &complete = fixture.runtime.host().managed_api();
         CONJURE_CHECK_OK(validate_managed_api(complete));
         CHECK(complete.sample_memory != nullptr);
         CHECK(complete.set_active != nullptr);
-        CHECK(sizeof(conjure_managed_api) == 16 + 12 * sizeof(void *));
+        CHECK(complete.dispatch_ui_events != nullptr);
+        CHECK(sizeof(conjure_managed_api) == 16 + 13 * sizeof(void *));
+        CHECK(offsetof(conjure_managed_api, dispatch_ui_events) == 16 + 12 * sizeof(void *));
 
         SUBCASE("without sample_memory") {
             conjure_managed_api partial = complete;
@@ -66,6 +69,21 @@ TEST_SUITE("scripting/managed_table") {
             conjure_managed_api partial = complete;
             partial.set_active = nullptr;
             CONJURE_CHECK_ERROR(validate_managed_api(partial), scripting_error::ABI_MISMATCH);
+        }
+        SUBCASE("without dispatch_ui_events") {
+            conjure_managed_api partial = complete;
+            partial.dispatch_ui_events = nullptr;
+            CONJURE_CHECK_ERROR(validate_managed_api(partial), scripting_error::ABI_MISMATCH);
+        }
+        SUBCASE("a version 5 table") {
+            conjure_managed_api older = complete;
+            older.version = 5;
+            CONJURE_CHECK_ERROR(validate_managed_api(older), scripting_error::ABI_MISMATCH);
+        }
+        SUBCASE("a table of the version 5 size") {
+            conjure_managed_api smaller = complete;
+            smaller.size = static_cast<uint32_t>(16 + 12 * sizeof(void *));
+            CONJURE_CHECK_ERROR(validate_managed_api(smaller), scripting_error::ABI_MISMATCH);
         }
         SUBCASE("a version 2 table") {
             conjure_managed_api older = complete;

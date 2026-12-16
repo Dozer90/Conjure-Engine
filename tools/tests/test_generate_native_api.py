@@ -290,9 +290,14 @@ def real_header_records(generator) -> None:
     by_name = {item.name: item for item in records}
     managed = by_name["conjure_managed_api"].members
     assert managed[3] == "int32_t (*load_game_assembly)(const char *utf8Path, int32_t length);", managed
-    assert managed[-3] == "int32_t (*shutdown)(void);", managed
-    assert managed[-2] == "int32_t (*sample_memory)(conjure_managed_memory *out);", managed
-    assert managed[-1] == "int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active);", managed
+    assert managed[-4] == "int32_t (*shutdown)(void);", managed
+    assert managed[-3] == "int32_t (*sample_memory)(conjure_managed_memory *out);", managed
+    assert managed[-2] == "int32_t (*set_active)(const int32_t *slots, int32_t count, int32_t active);", managed
+    # Version 6 appended the UI event delivery; a multi-line declaration is one normalised line.
+    assert managed[-1] == (
+        "int32_t (*dispatch_ui_events)(conjure_ui_event_record *records, int32_t count, const uint8_t *payload, "
+        "int32_t payloadSize);"
+    ), managed
     assert by_name["conjure_query_flags"].members == [
         "NONE = 0,", "INCLUDE_TRIGGERS = 1 << 0,", "EXCLUDE_STATIC = 1 << 1,"
     ], by_name["conjure_query_flags"].members

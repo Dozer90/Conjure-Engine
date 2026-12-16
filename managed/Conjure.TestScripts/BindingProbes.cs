@@ -614,7 +614,9 @@ public sealed class BindingRecordSizeProbe : ScriptBehaviour
         Add<FrameBlock>("FrameBlock", "TimeSeconds", "UnscaledTimeSeconds", "DeltaTime", "FixedDeltaTime",
             "TimeScale", "FrameIndex", "FixedStepIndex", "CurrentPhase", "InPlayMode", "Input", "ScreenWidth",
             "ScreenHeight", "ContentScaleX", "ContentScaleY", "UiScale", "WindowState", "UiCapture",
-            "UnscaledDeltaTime");
+            "UnscaledDeltaTime", "PendingTimeScale");
+        Add<UiEventRecord>("UiEventRecord", "Instance", "Context", "Member", "Subscription", "SubscriptionGeneration",
+            "PayloadOffset", "PayloadSize", "CallId", "Player", "Method", "Status", "Reserved");
         Add<SpawnComponent>("SpawnComponent", "TypeId", "Stride", "Data");
         Add<SpawnDesc>("SpawnDesc", "Components", "ComponentCount", "Count", "Parent", "Flags", "Pad");
         Add<ManagedMemory>("ManagedMemory",

@@ -84,6 +84,10 @@ entity_name_source::entity_name_source() {}
 
 entity_name_source::~entity_name_source() {}
 
+ui_event_source::ui_event_source() {}
+
+ui_event_source::~ui_event_source() {}
+
 script_runtime::script_runtime(std::unique_ptr<script_host> host) :
     mHost(std::move(host)),
     mFrameBlock(std::make_unique<conjure_frame_block>()),
@@ -94,6 +98,7 @@ script_runtime::script_runtime(std::unique_ptr<script_host> host) :
     *mFrameBlock = {};
     mNativeApi = make_native_api(mFrameBlock.get());
     mFrameBlock->time_scale = 1.0f;
+    mFrameBlock->pending_time_scale = 1.0f;
     mFrameBlock->current_phase = static_cast<uint8_t>(script_phase::COUNT);
     mBlobBuffer.resize(INITIAL_BLOB_BUFFER_BYTES);
     // Reserved once: a scope open or close must not grow either list in steady state (08_testing.md 7.1).
@@ -283,6 +288,15 @@ void script_runtime::set_collision_source(std::function<std::span<const collisio
     mCollisionSource = std::move(source);
 }
 
+void script_runtime::set_ui_event_source(ui_event_source *source) noexcept {
+    mUiEventSource = source;
+}
+
+void script_runtime::set_time_scale_source(std::function<f32()> source) {
+    mTimeScaleSource = std::move(source);
+    refresh_pending_time_scale();
+}
+
 void script_runtime::set_activity_tags(std::span<const ecs::component_id> tags) {
     unregister_activity_observers();
     mActivityTags.clear();
@@ -355,6 +369,7 @@ void script_runtime::run_phase(script_phase phase, f32 deltaTime) {
         return;
     }
     enter_phase(phase);
+    refresh_pending_time_scale();
     // A change made since the last processing point (a native system, the editor) takes effect before the phase:
     // an instance disabled meanwhile gets no callback of it, one enabled meanwhile gets OnEnable and joins it.
     process_activity_changes();
@@ -382,6 +397,7 @@ void script_runtime::flush_pending() {
         return;
     }
     mInFlush = true;
+    refresh_pending_time_scale();
     u32 iterations = 0;
     while (!mPendingDestroySlots.empty() || !mPendingEntityDestroys.empty() || !mPendingCreates.empty()
            || !mActivityChanges.empty()) {
@@ -422,6 +438,7 @@ void script_runtime::dispatch_collision_events(std::span<const collision_event> 
     if (enteredPhase) {
         enter_phase(script_phase::FIXED_UPDATE);
     }
+    refresh_pending_time_scale();
     // A native system may have disabled an entity since the last phase: its OnDisable runs first and no record is
     // built for it (the INACTIVE flag below).
     process_activity_changes();
@@ -474,6 +491,54 @@ void script_runtime::dispatch_collision_events(std::span<const collision_event> 
     if (enteredPhase) {
         leave_phase();
     }
+}
+
+void script_runtime::dispatch_ui_events() {
+    // Read once: the source stays installed for the whole dispatch (set_ui_event_source).
+    ui_event_source *const source = mUiEventSource;
+    if (source == nullptr) {
+        return;
+    }
+    const ui_event_batch batch = source->take_ui_events();
+    if (batch.records.empty()) {
+        return;
+    }
+    // The source's contract: every payload range lies inside the blob, or managed would read past it.
+    for (const conjure_ui_event_record &record : batch.records) {
+        CONJURE_ASSERT(
+          static_cast<u64>(record.payload_offset) + record.payload_size <= batch.payload.size(),
+          "a UI event record's payload lies outside the batch's payload"
+        );
+    }
+    if (!is_ready()) {
+        source->ui_events_dispatched(batch.records, status_of(scripting_error::NOT_INITIALISED));
+        return;
+    }
+
+    // The handlers run inside the UPDATE phase (19_ui_system.md 4.3): a query scope they open is legal and closed at
+    // the end of the dispatch, as at a phase end; scripting.update follows and flushes what they queued.
+    const bool enteredPhase = mCurrentPhase == script_phase::COUNT;
+    if (enteredPhase) {
+        enter_phase(script_phase::UPDATE);
+    }
+    refresh_pending_time_scale();
+    // A native system may have disabled an entity since the last phase: its OnDisable runs before any handler.
+    process_activity_changes();
+    const i32 result = mHost->managed_api().dispatch_ui_events(
+      batch.records.data(),
+      static_cast<i32>(batch.records.size()),
+      batch.payload.empty() ? nullptr : batch.payload.data(),
+      static_cast<i32>(batch.payload.size())
+    );
+    if (result < 0) {
+        CONJURE_LOG_WARN(LOG_SCRIPTING, "dispatch_ui_events returned {}", result);
+    }
+    force_close_query_scopes();
+    flush_deferred_commands();
+    if (enteredPhase) {
+        leave_phase();
+    }
+    source->ui_events_dispatched(batch.records, result);
 }
 
 void script_runtime::destroy_all(bool callOnDestroy) {
@@ -1503,6 +1568,12 @@ void script_runtime::enter_phase(script_phase phase) noexcept {
 void script_runtime::leave_phase() noexcept {
     mCurrentPhase = script_phase::COUNT;
     mFrameBlock->current_phase = static_cast<uint8_t>(script_phase::COUNT);
+}
+
+void script_runtime::refresh_pending_time_scale() {
+    if (mTimeScaleSource) {
+        mFrameBlock->pending_time_scale = mTimeScaleSource();
+    }
 }
 
 void script_runtime::process_pending_destroys() {

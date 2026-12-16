@@ -26,6 +26,7 @@ kind: header
 | [`script_runtime::query_scope_state`](script-runtime/script-runtime-query-scope-state.md) |  |
 | [`script_runtime_config`](script-runtime/script-runtime-config.md) |  |
 | [`script_runtime_stats`](script-runtime/script-runtime-stats.md) | Snapshot of the runtime&#x27;s size for diagnostics and tests. |
+| [`ui_event_batch`](script-runtime/ui-event-batch.md) | One frame&#x27;s game UI deliveries: one record per occurrence and live managed subscription, in delivery order, and the payload blob every record&#x27;s <code>payload_offset</code> points into. |
 
 ## Classes
 
@@ -33,6 +34,7 @@ kind: header
 |---|---|
 | [`entity_name_source`](script-runtime/entity-name-source.md) | Where the entity names of the core <code>entity_</code>* entries live when the engine keeps them elsewhere: the bindings install one over the active scene&#x27;s name component, so the scene is the one source of truth and this module needs no scene code. <code>script_runtime::set_entity_name_source</code> installs it; while <code>keeps_names_of</code> answers <code>true</code> for the runtime&#x27;s world, the runtime&#x27;s own name table is neither read nor written. Every call runs on the main thread. |
 | [`script_runtime`](script-runtime/script-runtime.md) |  |
+| [`ui_event_source`](script-runtime/ui-event-source.md) | Where <code>scripting.ui_dispatch</code> takes the game UI&#x27;s events from: the engine installs the UI runtime&#x27;s queue (<code>script_runtime::set_ui_event_source</code>), so this module needs no UI code, as for the collision source. Every call runs on the main thread, in <code>UPDATE</code>. |
 
 ## Enumerations
 

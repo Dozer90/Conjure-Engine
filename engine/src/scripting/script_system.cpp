@@ -70,7 +70,18 @@ core::result<void> conjure::scripting::register_script_systems(
     };
     CONJURE_TRY(scheduler.add_system(std::move(fixedUpdate)));
 
+    // One batched call per frame, never inside FIXED_UPDATE, where a frame with no fixed step would hold the events
+    // back and a frame with several would have to pick one (19_ui_system.md 4.3).
+    ecs::system_desc uiDispatch = exclusive_system(SYSTEM_UI_DISPATCH, ecs::system_phase::UPDATE);
+    uiDispatch.before.push_back(core::string_id(SYSTEM_UPDATE));
+    uiDispatch.run = [target](ecs::system_context &context) {
+        sync_step_fields(*target, context.frame(), context.delta_time());
+        target->dispatch_ui_events();
+    };
+    CONJURE_TRY(scheduler.add_system(std::move(uiDispatch)));
+
     ecs::system_desc update = exclusive_system(SYSTEM_UPDATE, ecs::system_phase::UPDATE);
+    update.after.push_back(core::string_id(SYSTEM_UI_DISPATCH));
     update.run = [target](ecs::system_context &context) {
         sync_step_fields(*target, context.frame(), context.delta_time());
         target->run_phase(script_phase::UPDATE, context.delta_time());

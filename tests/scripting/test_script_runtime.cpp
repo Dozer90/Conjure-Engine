@@ -1223,6 +1223,168 @@ TEST_SUITE("scripting/script_runtime") {
         CHECK(fixture.runtime.native_api().transform_get_local == nullptr);
     }
 
+    TEST_CASE("script_runtime - dispatch_ui_events makes one managed call in UPDATE and reports the statuses back") {
+        // Stands in for the UI runtime's queue: two deliveries of one occurrence sharing its payload, and a release.
+        struct recording_source final : ui_event_source {
+            std::array<conjure_ui_event_record, 3> records = {};
+            std::array<u8, 4> payload = {1, 2, 3, 4};
+            usize count = 3;
+            u32 takes = 0;
+            std::vector<std::vector<u8>> reportedStatuses = {};
+            std::vector<i32> results = {};
+
+            [[nodiscard]] ui_event_batch take_ui_events() override {
+                ++takes;
+                records = {};
+                records[0].subscription = 1;
+                records[0].payload_offset = 1;
+                records[0].payload_size = 2;
+                records[1] = records[0];
+                records[1].subscription = 2;
+                records[2].subscription = 3;
+                records[2].status = static_cast<u8>(conjure_ui_event_status::RELEASED);
+                return ui_event_batch{std::span<conjure_ui_event_record>(records.data(), count), payload};
+            }
+
+            void ui_events_dispatched(std::span<const conjure_ui_event_record> dispatched, i32 result) override {
+                std::vector<u8> statuses = {};
+                for (const conjure_ui_event_record &record : dispatched) {
+                    statuses.push_back(record.status);
+                }
+                reportedStatuses.push_back(std::move(statuses));
+                results.push_back(result);
+            }
+        };
+
+        loaded_fixture fixture = {};
+        fixture.runtime.set_mode(script_mode::PLAY);
+        recording_source source = {};
+        fixture.runtime.set_ui_event_source(&source);
+        std::vector<u8> phaseInHandler = {};
+        std::vector<std::vector<u8>> payloads = {};
+        fixture.null_host().set_ui_event_hook(
+          [&fixture, &phaseInHandler, &payloads](const conjure_ui_event_record &record, std::span<const u8> bytes) {
+              phaseInHandler.push_back(fixture.runtime.frame_block().current_phase);
+              payloads.emplace_back(bytes.begin(), bytes.end());
+              return record.subscription == 2 ? conjure_ui_event_status::FAULTED : conjure_ui_event_status::DELIVERED;
+          }
+        );
+        fixture.null_host().reset_recorder();
+
+        fixture.runtime.dispatch_ui_events();
+        CHECK(source.takes == 1);
+        CHECK(fixture.null_host().recorder().count("dispatch_ui_events") == 1);
+        REQUIRE(source.results.size() == 1);
+        CHECK(source.results[0] == 1);                     // one handler returned
+        REQUIRE(source.reportedStatuses.size() == 1);
+        CHECK(
+          source.reportedStatuses[0]
+          == std::vector<u8>{
+            static_cast<u8>(conjure_ui_event_status::DELIVERED),
+            static_cast<u8>(conjure_ui_event_status::FAULTED),
+            static_cast<u8>(conjure_ui_event_status::RELEASED),
+          }
+        );
+        CHECK(phaseInHandler == std::vector<u8>(2, static_cast<u8>(script_phase::UPDATE)));
+        CHECK(payloads == std::vector<std::vector<u8>>(2, std::vector<u8>{2, 3}));
+        CHECK(fixture.runtime.frame_block().current_phase == static_cast<u8>(script_phase::COUNT));
+
+        SUBCASE("an empty batch makes no managed call and no report") {
+            source.count = 0;
+            fixture.runtime.dispatch_ui_events();
+            CHECK(source.takes == 2);
+            CHECK(fixture.null_host().recorder().count("dispatch_ui_events") == 1);
+            CHECK(source.results.size() == 1);
+        }
+        SUBCASE("a runtime that is not ready reports NOT_INITIALISED and leaves the statuses as given") {
+            fixture.runtime.shutdown();
+            fixture.runtime.dispatch_ui_events();
+            REQUIRE(source.results.size() == 2);
+            CHECK(source.results[1] == status_of(scripting_error::NOT_INITIALISED));
+            CHECK(source.reportedStatuses[1][0] == static_cast<u8>(conjure_ui_event_status::PENDING));
+            CHECK(source.reportedStatuses[1][2] == static_cast<u8>(conjure_ui_event_status::RELEASED));
+        }
+        SUBCASE("an entity disabled since the last phase runs OnDisable before any handler") {
+            const ecs::entity scripted = fixture.create_entity();
+            const script_entry_id entry = fixture.runtime.add_script(scripted, hash_of(PLAYER), {});
+            fixture.runtime.flush_pending();
+            const i32 slot = fixture.slot_of(entry);
+            REQUIRE(slot != INVALID_SLOT);
+            const std::array<ecs::component_id, 1> tags = {fixture.registry.id_of<test_velocity>()};
+            fixture.runtime.set_activity_tags(tags);
+            fixture.runtime.flush_pending();
+            CONJURE_REQUIRE_OK(fixture.world.add<test_velocity>(scripted, test_velocity{}));
+            REQUIRE(fixture.runtime.stats().pendingActivityChanges == 1);
+            fixture.null_host().reset_recorder();
+            fixture.runtime.dispatch_ui_events();
+            const std::vector<std::string> expected = {"set_active", "dispatch_ui_events"};
+            CHECK(fixture.null_host().recorder().calls() == expected);
+            CHECK_FALSE(fixture.null_host().is_slot_active(slot));
+            CHECK(fixture.runtime.stats().pendingActivityChanges == 0);
+            fixture.runtime.set_activity_tags({});
+        }
+        SUBCASE("a query scope a handler leaves open is force-closed with one WARN") {
+            log_capture logs = {};
+            CONJURE_REQUIRE_OK(fixture.world.add<test_position>(fixture.create_entity()));
+            const std::array<u32, 1> position = {fixture.registry.id_of<test_position>().value};
+            u32 opened = 0;
+            fixture.null_host().set_ui_event_hook(
+              [&fixture, &opened, &position](const conjure_ui_event_record &record, std::span<const u8>) {
+                  conjure_query_scope scope = {};
+                  if (record.subscription == 1 && fixture.runtime.begin_query_scope(position, scope).has_value()) {
+                      ++opened;     // deliberately left open: the dispatch force-closes it like a phase end would
+                  }
+                  return conjure_ui_event_status::DELIVERED;
+              }
+            );
+            fixture.runtime.dispatch_ui_events();
+            CHECK(opened == 1);
+            CHECK(fixture.runtime.open_query_scope_count() == 0);
+            CHECK_FALSE(fixture.world.is_locked());
+            CHECK(logs.count(core::log_level::WARN) == 1);
+        }
+        SUBCASE("without a source nothing is taken or called") {
+            fixture.runtime.set_ui_event_source(nullptr);
+            fixture.runtime.dispatch_ui_events();
+            CHECK(source.takes == 1);
+            CHECK(fixture.null_host().recorder().count("dispatch_ui_events") == 1);
+        }
+    }
+
+    TEST_CASE("script_runtime - the time scale source refreshes the frame block's pending scale before scripts run") {
+        loaded_fixture fixture = {};
+        CHECK(fixture.runtime.frame_block().pending_time_scale == 1.0f);
+        f32 pending = 0.5f;
+        fixture.runtime.set_time_scale_source([&pending]() {
+            return pending;
+        });
+        CHECK(fixture.runtime.frame_block().pending_time_scale == 0.5f);     // read at once
+
+        // A Play that follows a request in the same frame: the scripts it creates read the new pending scale.
+        std::vector<f32> seenOnCreate = {};
+        fixture.null_host().set_create_hook([&fixture, &seenOnCreate](const conjure_create_request &, i32) {
+            seenOnCreate.push_back(fixture.runtime.frame_block().pending_time_scale);
+        });
+        static_cast<void>(fixture.runtime.add_script(fixture.create_entity(), hash_of(PLAYER), {}));
+        pending = 2.0f;
+        fixture.runtime.set_mode(script_mode::PLAY);
+        CHECK(seenOnCreate == std::vector<f32>{2.0f});
+
+        std::vector<f32> seenInPhase = {};
+        fixture.null_host().set_phase_hook([&fixture, &seenInPhase](script_phase, f32) {
+            seenInPhase.push_back(fixture.runtime.frame_block().pending_time_scale);
+        });
+        pending = 0.25f;
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(seenInPhase == std::vector<f32>{0.25f});
+
+        // Without a source the field keeps what was written last.
+        fixture.runtime.set_time_scale_source({});
+        pending = 3.0f;
+        fixture.runtime.run_phase(script_phase::UPDATE, 0.1f);
+        CHECK(seenInPhase == std::vector<f32>{0.25f, 0.25f});
+    }
+
     TEST_CASE("script_runtime - flush handles creates requested during a flush and bounds the loop") {
         log_capture logs = {};
         loaded_fixture fixture = {};

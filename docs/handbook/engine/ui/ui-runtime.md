@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`event_delivery`](ui-runtime/event-delivery.md) | One delivery of one queued occurrence to one live subscription, in delivery order, or one release of a subscription whose instance is gone (8.6). The engine copies these into the scripting layer&#x27;s <code>conjure_ui_event_record</code> array (status <code>PENDING</code>, or RELEASED for a release); payloads share one blob. |
+| [`event_delivery`](ui-runtime/event-delivery.md) | One delivery of one queued occurrence to one live subscription, in delivery order, or one release of a subscription whose instance is gone (8.6). The engine copies these into the scripting layer&#x27;s <code><a href="../scripting/native-api/conjure-ui-event-record.html">conjure_ui_event_record</a></code> array (status <code>PENDING</code>, or <code>RELEASED</code> for a release); payloads share one blob. |
 | [`runtime_counters`](ui-runtime/runtime-counters.md) | Work counters since the runtime was created (&#x27;s push tests and the inspector): an idle frame moves none of them. |
 | [`runtime_desc`](ui-runtime/runtime-desc.md) | What a runtime starts with. |
 | [`subscription_desc`](ui-runtime/subscription-desc.md) | A C# subscription to one event of one instance: native keeps the managed slot and generation, never a delegate. |
