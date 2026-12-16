@@ -1,0 +1,103 @@
+{
+  "format": "conjure.ui",
+  "version": 1,
+  "kind": "SCREEN",
+  "nextNodeId": 8,
+  "nextMemberId": 5,
+  "contract": {
+    "name": "ScoreHud",
+    "properties": [
+      {"id": 1, "name": "Score", "kind": "INT", "direction": "in", "default": 0},
+      {"id": 2, "name": "MaxScore", "kind": "INT", "direction": "in", "default": 200},
+      {"id": 3, "name": "Paused", "kind": "BOOL", "direction": "in", "default": false}
+    ],
+    "events": [
+      {"id": 4, "name": "PauseRequested", "payload": []}
+    ]
+  },
+  "root": {
+    "id": 1,
+    "type": "panel",
+    "name": "Root",
+    "colour": [0.02, 0.025, 0.035, 1],
+    "children": [
+      {
+        "id": 2,
+        "type": "panel",
+        "name": "Backdrop",
+        "colour": [1, 1, 1, 0.08],
+        "layout": {
+          "x": {"anchor": [0, 1], "insets": [24, 24]},
+          "y": {"anchor": 0, "position": 24, "size": {"mode": "FIXED", "value": 136}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 3,
+        "type": "image",
+        "name": "Icon",
+        "colour": [0.95, 0.75, 0.2, 1],
+        "layout": {
+          "x": {"anchor": 0, "position": 48, "size": {"mode": "FIXED", "value": 48}},
+          "y": {"anchor": 0, "position": 44, "size": {"mode": "FIXED", "value": 48}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 4,
+        "type": "label",
+        "name": "ScoreLabel",
+        "text": "Score",
+        "size": 40,
+        "colour": [1, 1, 1, 0.85],
+        "layout": {
+          "x": {"anchor": 0, "position": 120, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 44},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 5,
+        "type": "image",
+        "name": "ScoreBar",
+        "colour": [0.3, 0.8, 0.4, 1],
+        "layout": {
+          "x": {"anchor": [0, 1], "insets": [48, 0]},
+          "y": {"anchor": 0, "position": 116, "size": {"mode": "FIXED", "value": 20}},
+          "pivot": [0, 0]
+        }
+      },
+      {
+        "id": 6,
+        "type": "label",
+        "name": "PauseLabel",
+        "text": "Playing",
+        "size": 32,
+        "layout": {
+          "x": {"anchor": 1, "position": -136, "size": {"mode": "FIT"}},
+          "y": {"anchor": 0, "position": 52},
+          "pivot": [1, 0]
+        }
+      },
+      {
+        "id": 7,
+        "type": "button",
+        "name": "PauseButton",
+        "colour": [0.85, 0.3, 0.3, 1],
+        "layout": {
+          "x": {"anchor": 1, "position": -48, "size": {"mode": "FIXED", "value": 64}},
+          "y": {"anchor": 0, "position": 40, "size": {"mode": "FIXED", "value": 64}},
+          "pivot": [1, 0]
+        }
+      }
+    ]
+  },
+  "bindings": [
+    {"node": 4, "prop": "text", "source": "Score", "convert": [{"fmt": "Score {0, number}"}]},
+    {"node": 5, "prop": "layout.x.anchor.end", "source": "Score", "convert": [{"ratio": "MaxScore"}]},
+    {"node": 6, "prop": "text", "source": "Paused", "convert": [{"select": {"true": "Paused", "false": "Playing"}}]}
+  ],
+  "routes": [
+    {"node": 7, "on": "clicked", "do": [{"do": "emit", "event": "PauseRequested"}]}
+  ]
+}

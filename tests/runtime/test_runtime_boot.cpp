@@ -4,6 +4,7 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_assets.h"
 #include "conjure/testing/test_environment.h"
 
 #include "conjure/core/dynamic_library.h"
@@ -43,7 +44,8 @@
 // holds every build to the licence notices it writes next to the runtime and an export ships (06 D15). The runtime
 // components (19 12.1.15): a run from sources loads every one beside the runtime and reports a missing one, a game
 // with a DYNAMIC font ships conjure_freetype with its notices and its own runtime loads it, and a cooked game whose
-// listed component does not load stops, naming the file.
+// listed component does not load stops, naming the file. The game UI fixture tests/assets/projects/ui_hud, exported,
+// boots headless with its HUD and loads FreeType for its DYNAMIC default font.
 
 using namespace conjure;
 using namespace conjure::engine;
@@ -92,6 +94,41 @@ namespace {
         settings.copyShaders = false;
         settings.distributionDirectory = runtime_bin_dir();
         settings.alwaysInclude = {"assets://data/notes.bytes", "assets://fonts/title.font.json"};
+        const core::result<export_report> ran = pipeline.run(settings);
+        app.shutdown();
+        CONJURE_REQUIRE_OK(ran);
+    }
+
+    /// <summary>
+    /// Copies the game UI fixture tests/assets/projects/ui_hud into 'projectDir' and exports it into 'outputDir' with
+    /// the build's runtime and components copied (no managed code: the boot runs no script).
+    /// </summary>
+    void export_ui_hud_project(const std::filesystem::path &projectDir, const std::filesystem::path &outputDir) {
+        std::error_code copyError = {};
+        std::filesystem::copy(
+          repo_asset("projects/ui_hud"), projectDir, std::filesystem::copy_options::recursive, copyError
+        );
+        REQUIRE_FALSE(copyError);
+        core::result<project> loaded = project::load(projectDir);
+        CONJURE_REQUIRE_OK(loaded);
+        application_desc desc = {};
+        desc.config = engine_config::headless_defaults();
+        desc.config.jobs.workerCount = 0;
+        desc.config.logLevel = core::log_level::WARN;
+        desc.config.modules.enginePlugins = false;
+        desc.config.projectPath = loaded.value().root_directory();
+        loaded.value().apply_to(desc.config);
+        desc.project = std::move(loaded).value();
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = {};
+        settings.outputDirectory = outputDir;
+        settings.buildNativeModule = false;
+        settings.publishManaged = false;
+        settings.copyRuntime = true;
+        settings.copyShaders = false;
+        settings.distributionDirectory = runtime_bin_dir();
         const core::result<export_report> ran = pipeline.run(settings);
         app.shutdown();
         CONJURE_REQUIRE_OK(ran);
@@ -336,6 +373,30 @@ TEST_SUITE("runtime/runtime_boot") {
           std::format("runtime component 'freetype' loaded from '{}'", (outputDir / library).generic_string());
         CHECK(contains(output, loadedLine));
         CHECK(contains(output, "shutting down after 5 frame(s)"));
+    }
+
+    TEST_CASE("conjure_runtime - the exported game UI fixture boots headless and loads FreeType for its HUD") {
+        log_capture logs = {};
+        temp_directory directory("runtime_ui_hud");
+        const std::filesystem::path outputDir = directory.path() / "out";
+        export_ui_hud_project(directory.path() / "project", outputDir);
+        const std::string library = core::dynamic_library::decorate_name("conjure_freetype");
+        REQUIRE(std::filesystem::is_regular_file(outputDir / library));
+
+        const core::process_result result =
+          run_runtime({"--headless", "--frames", "60"}, outputDir / runtime_executable().filename());
+        const std::string output = all_output(result);
+        INFO(output);
+        CHECK(result.exitCode == static_cast<i32>(exit_code::OK));
+        const std::string loadedLine =
+          std::format("runtime component 'freetype' loaded from '{}'", (outputDir / library).generic_string());
+        CHECK(contains(output, loadedLine));
+        CHECK(contains(output, "startup scene 'assets://scenes/main.scene.json' loaded"));
+        CHECK(contains(output, "shutting down after 60 frame(s)"));
+        CHECK_FALSE(contains(output, "[ERROR]"));
+        // The HUD's document, registry and default font loaded from the pack: no UI diagnostic, no tofu.
+        CHECK_FALSE(contains(output, "UI_"));
+        CHECK_FALSE(contains(output, "tofu"));
     }
 
     TEST_CASE("conjure_runtime - a cooked game loads only the components it lists, and stops naming the file of one "

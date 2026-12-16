@@ -2,6 +2,8 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_assets.h"
+#include "conjure/testing/test_environment.h"
 #include "editor_test_support.h"
 
 #include "ui/draw_test_support.h"
@@ -21,16 +23,25 @@
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     #include "renderer_test_support.h"
 
+    #include "conjure/assets/asset_cache.h"
+    #include "conjure/assets/asset_database.h"
     #include "conjure/assets/asset_manager.h"
+    #include "conjure/assets/asset_pack.h"
     #include "conjure/assets/asset_source.h"
+    #include "conjure/assets/asset_types.h"
+    #include "conjure/core/image.h"
     #include "conjure/core/log.h"
     #include "conjure/core/result.h"
+    #include "conjure/core/vfs/native_file_system.h"
     #include "conjure/ecs/component_registry.h"
     #include "conjure/ecs/entity.h"
     #include "conjure/ecs/world.h"
     #include "conjure/editor/protocol/protocol_message.h"
     #include "conjure/editor/screenshot_service.h"
     #include "conjure/engine/engine_context.h"
+    #include "conjure/engine/export.h"
+    #include "conjure/engine/project.h"
+    #include "conjure/engine/ui_event_router.h"
     #include "conjure/renderer/components.h"
     #include "conjure/renderer/render_scene.h"
     #include "conjure/renderer/render_target.h"
@@ -41,6 +52,11 @@
     #include "conjure/rhi/texture_format.h"
     #include "conjure/scene/components.h"
     #include "conjure/scene/register.h"
+    #include "conjure/text/register.h"
+    #include "conjure/ui/draw_data.h"
+    #include "conjure/ui/handles.h"
+    #include "conjure/ui/register.h"
+    #include "conjure/ui/ui_runtime.h"
     #include "editor/core/scene_view.h"
     #include "engine/engine_services.h"
     #include "engine/subsystems/renderer_components.h"
@@ -49,6 +65,7 @@
 
     #include <imgui.h>
 
+    #include <algorithm>
     #include <cmath>
     #include <filesystem>
     #include <format>
@@ -56,7 +73,9 @@
     #include <optional>
     #include <string>
     #include <string_view>
+    #include <system_error>
     #include <utility>
+    #include <vector>
 #endif
 
 // The parity suite's first row (docs/design/19_ui_system.md 21.8, D45, 13.8): every target a game's UI draws into is
@@ -70,8 +89,20 @@
 //     UI_TARGET_NOT_DISPLAY_REFERRED;
 //   - a view.screenshot: its target is RGBA8_UNORM and a UI list into it draws after its blit.
 //
-// Preview targets join in U4b. No UI producer exists before U1, so each case hands the renderer a hand-built list for
-// the target the configuration made.
+// Preview targets join in U4b. These cases hand the renderer a hand-built list for the target the configuration made.
+//
+// Rows 2, 3 and two paths of row 5 run on the game UI fixture tests/assets/projects/ui_hud:
+//
+//   - one project state painted by an application with a runtime configuration and by one with an editor
+//     configuration (the game UI started as Play starts it, on a Game panel surface of the window's size) gives
+//     byte-identical ui::draw_data;
+//   - the editor's export of the project packs every UI document, registry and font with the payload hash its cache
+//     holds for that asset;
+//   - [gpu], on WARP wherever the software adapter exists (it skips with 77 elsewhere): the HUD at 1280 x 720 drawn
+//     by a headless runtime into its RGBA8_UNORM off-screen target, the swapchain's stand-in, and by a headless editor
+//     in Play through view.screenshot's game camera, an editor scene_view target as the Game panel draws into, read
+//     back byte for byte the same. A headless editor draws no panels, so the screenshot service's game view stands in
+//     for the Game panel's picture.
 
 using namespace conjure;
 using namespace conjure::editor;
@@ -197,6 +228,117 @@ namespace {
             ui_parity_runtime(const ui_parity_runtime &) = delete;
             ui_parity_runtime &operator=(const ui_parity_runtime &) = delete;
     };
+
+    // The size the HUD is drawn at by the draw-data rows (the null window's) and by the pixel row.
+    constexpr u32 UI_PARITY_HUD_WIDTH = 640;
+    constexpr u32 UI_PARITY_HUD_HEIGHT = 360;
+    constexpr u32 UI_PARITY_PIXEL_WIDTH = 1280;
+    constexpr u32 UI_PARITY_PIXEL_HEIGHT = 720;
+
+    /// <summary>
+    /// Copies tests/assets/projects/ui_hud into 'directory'/ui_hud: the asset scan writes beside the sources.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path ui_parity_copy_hud(const temp_directory &directory) {
+        const std::filesystem::path target = directory.path() / "ui_hud";
+        std::error_code status = {};
+        std::filesystem::copy(repo_asset("projects/ui_hud"), target, std::filesystem::copy_options::recursive, status);
+        REQUIRE_MESSAGE(!status, "copying the ui_hud project failed: " << status.message());
+        return target;
+    }
+
+    /// <summary>
+    /// An application over the HUD project, headless with no script runtime and the renderer on the null device, or
+    /// on the software adapter with an off-screen target when 'pixels' is set; an editor configuration with 'editor'.
+    /// </summary>
+    [[nodiscard]] engine::application_desc ui_parity_hud_desc(
+      const std::filesystem::path &projectDirectory,
+      bool editor,
+      bool pixels
+    ) {
+        core::result<engine::project> loaded = engine::project::load(projectDirectory);
+        CONJURE_REQUIRE_OK(loaded);
+        engine::application_desc desc = {};
+        desc.config = engine::engine_config::headless_defaults();
+        desc.config.logLevel = core::log_level::WARN;
+        desc.config.modules.enginePlugins = false;
+        desc.config.projectPath = loaded.value().root_directory();
+        loaded.value().apply_to(desc.config);
+        desc.config.editor = editor;
+        desc.config.scripting.enabled = false;
+        desc.config.window.width = UI_PARITY_HUD_WIDTH;
+        desc.config.window.height = UI_PARITY_HUD_HEIGHT;
+        desc.config.rendering.enabled = true;
+        desc.config.rendering.backend = engine::rhi_backend_choice::NULL_DEVICE;
+        desc.config.rendering.gpuValidation = engine::gpu_validation_level::OFF;
+        desc.config.rendering.shaderDirectory = renderer_support::shader_directory();
+        if (pixels) {
+            desc.config.rendering.backend = CONJURE_PLATFORM_WINDOWS ? engine::rhi_backend_choice::D3D12
+                                                                     : engine::rhi_backend_choice::VULKAN;
+            desc.config.rendering.preferSoftwareAdapter = true;
+            desc.config.rendering.offscreenWidth = UI_PARITY_PIXEL_WIDTH;
+            desc.config.rendering.offscreenHeight = UI_PARITY_PIXEL_HEIGHT;
+        }
+        desc.project = std::move(loaded).value();
+        return desc;
+    }
+
+    /// <summary>
+    /// Shows the HUD registered as "Hud" and steps until a frame paints nothing new (at most eight frames), so every
+    /// glyph it uses is in the pool.
+    /// </summary>
+    void ui_parity_show_hud(engine::application &application) {
+        conjure::ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(application.context().ui);
+        const conjure::ui::instance_handle hud = runtime.find_registered(conjure::ui::GAME_CONTEXT, "Hud");
+        REQUIRE(hud.is_valid());
+        CONJURE_REQUIRE_OK(runtime.show_screen(hud));
+        CONJURE_REQUIRE_OK(application.step_frame());
+        for (u32 frame = 0; frame < 8; ++frame) {
+            const u64 paints = runtime.counters().paintsRun;
+            CONJURE_REQUIRE_OK(application.step_frame());
+            if (runtime.counters().paintsRun == paints) {
+                return;
+            }
+        }
+        FAIL("the HUD kept repainting for eight frames");
+    }
+
+    /// <summary>
+    /// The GAME context's draw data as bytes: viewport, vertices, indices, then each command and text effect field by
+    /// field (draw_command has padding, which is not part of the paint).
+    /// </summary>
+    [[nodiscard]] std::vector<std::byte> ui_parity_draw_bytes(engine::application &application) {
+        conjure::ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(application.context().ui);
+        const conjure::ui::draw_data &drawn = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(conjure::ui::GAME_CONTEXT));
+        std::vector<std::byte> bytes = {};
+        const auto append = [&bytes](const auto &value) {
+            const auto *first = reinterpret_cast<const std::byte *>(&value);
+            bytes.insert(bytes.end(), first, first + sizeof(value));
+        };
+        append(drawn.viewport);
+        for (const conjure::ui::draw_vertex &vertex : drawn.vertices) {
+            append(vertex);
+        }
+        for (const u32 index : drawn.indices) {
+            append(index);
+        }
+        for (const conjure::ui::draw_command &command : drawn.commands) {
+            append(command.clip);
+            append(command.texture);
+            append(command.glyphs.font);
+            append(command.glyphs.page);
+            append(command.glyphs.from);
+            append(command.firstIndex);
+            append(command.indexCount);
+            append(command.material);
+            append(command.effect);
+        }
+        for (const conjure::ui::text_effect &effect : drawn.effects) {
+            append(effect.softness);
+            append(effect.edgeGain);
+        }
+        REQUIRE_FALSE(drawn.commands.empty());
+        return bytes;
+    }
 }
 
 TEST_SUITE("editor/ui_parity") {
@@ -383,6 +525,154 @@ TEST_SUITE("editor/ui_parity") {
             application.shutdown();
         }
         CHECK(renderer_support::warning_count(logs, UI_PARITY_REFUSAL) == 0);
+    }
+
+    TEST_CASE("ui_parity - editor and runtime configurations paint identical draw data") {
+        log_capture logs = {};
+        temp_directory directory("editor_ui_parity_draw");
+        const std::filesystem::path project = ui_parity_copy_hud(directory);
+
+        std::vector<std::byte> runtimeBytes = {};
+        {
+            engine::application runtime(ui_parity_hud_desc(project, false, false));
+            CONJURE_REQUIRE_OK(runtime.initialise());
+            ui_parity_show_hud(runtime);
+            runtimeBytes = ui_parity_draw_bytes(runtime);
+            runtime.shutdown();
+        }
+
+        // The editor starts the game UI at Play from the project's settings and draws it on the Game panel's
+        // surface, here as large as the runtime's window.
+        engine::application editor(ui_parity_hud_desc(project, true, false));
+        CONJURE_REQUIRE_OK(editor.initialise());
+        const engine::project &opened = CONJURE_REQUIRE_NOT_NULL(editor.context().project);
+        CONJURE_REQUIRE_OK(editor.start_game_ui(opened.description().ui));
+        const math::vec2 size(static_cast<f32>(UI_PARITY_HUD_WIDTH), static_cast<f32>(UI_PARITY_HUD_HEIGHT));
+        editor.set_game_ui_surface(engine::make_game_ui_surface(math::rect{math::vec2(0.0f), size}, size));
+        ui_parity_show_hud(editor);
+        const std::vector<std::byte> editorBytes = ui_parity_draw_bytes(editor);
+        editor.stop_game_ui();
+        editor.shutdown();
+
+        CHECK(editorBytes.size() == runtimeBytes.size());
+        CHECK(editorBytes == runtimeBytes);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("ui_parity - editor cache and exported pack hold identical UI payloads") {
+        log_capture logs = {};
+        temp_directory directory("editor_ui_parity_pack");
+        const std::filesystem::path project = ui_parity_copy_hud(directory);
+        engine::application editor(ui_parity_hud_desc(project, true, false));
+        CONJURE_REQUIRE_OK(editor.initialise());
+        const std::filesystem::path outputDir = directory.path() / "out";
+        {
+            engine::export_pipeline pipeline(editor.context());
+            engine::export_settings settings = {};
+            settings.outputDirectory = outputDir;
+            settings.buildNativeModule = false;
+            settings.publishManaged = false;
+            settings.copyRuntime = false;
+            settings.copyShaders = false;
+            CONJURE_REQUIRE_OK(pipeline.run(settings));
+        }
+
+        core::vfs::native_file_system files(outputDir / "cooked", true);
+        assets::pack_reader pack = {};
+        CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
+        const assets::asset_database &database = CONJURE_REQUIRE_NOT_NULL(editor.context().assetDatabase);
+        const assets::asset_cache &cache = CONJURE_REQUIRE_NOT_NULL(database.cache());
+        const std::vector<assets::asset_type_id> uiTypes = {
+          assets::make_asset_type_id(conjure::ui::UI_DOCUMENT_TYPE_NAME),
+          assets::make_asset_type_id(conjure::ui::UI_REGISTRY_TYPE_NAME),
+          assets::make_asset_type_id(text::FONT_TYPE_NAME),
+        };
+        u32 compared = 0;
+        for (const assets::pack_toc_entry &entry : pack.toc()) {
+            if (std::ranges::find(uiTypes, entry.type) == uiTypes.end()) {
+                continue;
+            }
+            CAPTURE(pack.name_of(entry));
+            const core::result<assets::cooked_blob_header> cached = cache.read_header(entry.id);
+            CONJURE_REQUIRE_OK(cached);
+            CHECK(cached.value().payloadHash == entry.payloadHash);
+            ++compared;
+        }
+        // The HUD document, its registry and the default family.
+        CHECK(compared == 3);
+        editor.shutdown();
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+    TEST_CASE("ui_parity - three paths rasterise identical pixels: the runtime's off-screen target and the editor's "
+              "game view [gpu]") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        temp_directory directory("editor_ui_parity_pixels");
+        const std::filesystem::path project = ui_parity_copy_hud(directory);
+
+        core::image runtimePicture = {};
+        {
+            engine::application runtime(ui_parity_hud_desc(project, false, true));
+            CONJURE_REQUIRE_OK(runtime.initialise());
+            ui_parity_show_hud(runtime);
+            core::result<core::image> readBack = runtime.read_back_offscreen();
+            CONJURE_REQUIRE_OK(readBack);
+            runtimePicture = std::move(readBack).value();
+            runtime.shutdown();
+        }
+        REQUIRE(runtimePicture.width() == UI_PARITY_PIXEL_WIDTH);
+        REQUIRE(runtimePicture.height() == UI_PARITY_PIXEL_HEIGHT);
+        // The HUD drew: its yellow icon (48 reference pixels in and 44 down, 48 square, at two thirds) is not the
+        // root panel's colour at the centre.
+        CHECK_FALSE(runtimePicture.pixel(48, 45) == runtimePicture.pixel(640, 360));
+
+        // The same project opened in a headless editor on the software adapter, the HUD shown in Play.
+        editor_test::headless_editor_options options = editor_test::offscreen_options(
+          R"("ui": {"registry": "assets://ui/hud.uiregistry.json",)"
+          R"( "default_font": "engine://fonts/inter/inter.font.json"})"
+        );
+        options.scripting = false;
+        options.engineArguments = {"--software-adapter", "--gpu-validation", "off"};
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path uiFolder = editor.project_directory() / "assets" / "ui";
+        std::error_code copied = {};
+        std::filesystem::copy(project / "assets" / "ui", uiFolder, std::filesystem::copy_options::recursive, copied);
+        REQUIRE_FALSE(copied);
+        for (const std::string_view source : {"assets://ui/hud.ui.json", "assets://ui/hud.uiregistry.json"}) {
+            (void) editor.ok("asset.import", core::json::object({{"source", source}}));
+        }
+        (void) editor.ok("play.start");
+        conjure::ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(editor.context().engine_context().ui);
+        const conjure::ui::instance_handle hud = runtime.find_registered(conjure::ui::GAME_CONTEXT, "Hud");
+        REQUIRE(hud.is_valid());
+        CONJURE_REQUIRE_OK(runtime.show_screen(hud));
+        editor.pump(8);
+        const std::filesystem::path path = editor.project_directory() / "shots" / "hud.png";
+        (void) editor.ok(
+          "view.screenshot",
+          core::json::object({
+            {"path", path.generic_string()},
+            {"camera", "game"},
+            {"width", UI_PARITY_PIXEL_WIDTH},
+            {"height", UI_PARITY_PIXEL_HEIGHT},
+          })
+        );
+        (void) editor.ok("play.stop");
+        const core::result<core::image> written = core::image::load_file(path);
+        CONJURE_REQUIRE_OK(written);
+        const core::image &editorPicture = written.value();
+        REQUIRE(editorPicture.width() == UI_PARITY_PIXEL_WIDTH);
+        REQUIRE(editorPicture.height() == UI_PARITY_PIXEL_HEIGHT);
+
+        u32 differing = 0;
+        for (u32 y = 0; y < UI_PARITY_PIXEL_HEIGHT; ++y) {
+            for (u32 x = 0; x < UI_PARITY_PIXEL_WIDTH; ++x) {
+                if (!(runtimePicture.pixel(x, y) == editorPicture.pixel(x, y))) {
+                    ++differing;
+                }
+            }
+        }
+        CHECK(differing == 0);
     }
 }
 

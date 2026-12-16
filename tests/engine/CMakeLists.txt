@@ -141,6 +141,12 @@ target_compile_definitions(conjure_engine_tests PRIVATE
     CONJURE_EXPORT_TOOL_STUB_PATH="$<PATH:CMAKE_PATH,NORMALIZE,$<TARGET_FILE:conjure_export_tool_stub>>"
 )
 
+# The export test of the HUD fixture (19_ui_system.md 21.4) compares its picture with
+# data/ui_export/score_120.jxl.
+target_compile_definitions(conjure_engine_tests PRIVATE
+    CONJURE_ENGINE_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CMAKE_CURRENT_SOURCE_DIR}/data>"
+)
+
 # The case of a cooked game whose listed conjure_freetype is of another build replaces the exported library with the
 # copy of the component that tests/text builds with another interface hash (conjure_freetype_altered, which exists
 # wherever the engine does: the engine links conjure_text).

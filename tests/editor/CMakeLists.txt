@@ -3,9 +3,9 @@
 # catalogue fixtures under data/commands/, the batch command, the per-area command files, the protocol
 # robustness and golden cases, the loopback end-to-end session, the headless runner and the Grid Sweeper
 # command file. test_editor_test_support tests the paced wait of the shared fixtures (code sweep FT2), and
-# test_ui_parity the parity suite's first row (docs/design/19_ui_system.md 21.8).
+# test_ui_parity the parity suite's rows 1, 2, 3 and 5 (docs/design/19_ui_system.md 21.8).
 # Everything runs headless over the null platform, rhi and audio backends, except the [gpu]
-# screenshot case of test_scene_view, which draws on WARP and skips (exit 77) without
+# screenshot case of test_scene_view and parity row 5, which draw on WARP and skip (exit 77) without
 # precondition::SOFTWARE_GPU_ADAPTER; the UI cases build an ImGui frame without a renderer backend
 # (imgui_frame_scope). test_editor_process (label process) spawns the real conjure_editor executable and the
 # [slow] cases (label slow) take seconds each; both are excluded from the default test presets.

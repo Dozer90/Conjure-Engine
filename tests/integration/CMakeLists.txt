@@ -19,6 +19,8 @@
 #   test_script_lifecycle.cpp           [scripting] LifecycleProbe over the real CLR
 #   test_hot_reload.cpp                 [scripting] variant B reload: fields kept, removed class disabled
 #   test_ai_protocol_e2e.cpp            the Grid Sweeper command file through editor::headless_runner (R15)
+#   test_ui_acceptance.cpp              the game UI's acceptance criteria (19_ui_system.md 2.1) on
+#                                       tests/assets/projects/ui_hud; one [dotnet][slow] case builds its scripts
 #   test_engine_physics_interpolation.cpp, test_engine_project_boot.cpp, test_engine_render_failure.cpp
 #                                       the engine scenarios of 06_engine_loop.md 10
 #
@@ -78,6 +80,7 @@ if(TARGET conjure::test_support_engine)
         test_prefab_spawn_destroy.cpp
         test_scene_roundtrip.cpp
         test_scene_switch.cpp
+        test_ui_acceptance.cpp
     )
     list(APPEND integrationDeps conjure::engine conjure::modules conjure::platform)
     if(TARGET conjure::physics)
@@ -127,6 +130,23 @@ if(integrationHasEngine)
             CONJURE_INTEGRATION_TEST_SCRIPTS_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_MANAGED_TEST_SCRIPTS_DIR}>"
         )
     endif()
+    # test_ui_acceptance.cpp reads the interpreter's capability table (engine/src/ui/capability_table.h). Its
+    # [dotnet][slow] case builds the ui_hud fixture's scripts with the real dotnet against the managed SDK this tree
+    # builds, from the source root so that global.json chooses the SDK; it is compiled only where the build has the
+    # scripting module and the SDK, so no build registers an entry that could only skip.
+    target_include_directories(conjure_integration_tests PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
+    if(TARGET conjure::scripting AND TARGET conjure_managed_sdk)
+        # The managed build resolved dotnet (cmake/ConjureManaged.cmake, included by the root CMakeLists.txt).
+        add_dependencies(conjure_integration_tests conjure_managed_sdk)
+        target_compile_definitions(conjure_integration_tests PRIVATE
+            CONJURE_INTEGRATION_TEST_HAS_DOTNET=1
+            CONJURE_INTEGRATION_TEST_DOTNET="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_DOTNET_EXECUTABLE}>"
+            CONJURE_INTEGRATION_MANAGED_SDK_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${CONJURE_MANAGED_SDK_DIR}>"
+            CONJURE_INTEGRATION_SOURCE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}>"
+        )
+    else()
+        target_compile_definitions(conjure_integration_tests PRIVATE CONJURE_INTEGRATION_TEST_HAS_DOTNET=0)
+    endif()
     # The AI protocol scenario runs the editor owner's Grid Sweeper command file (08_testing.md 6.1).
     target_compile_definitions(conjure_integration_tests PRIVATE
         CONJURE_INTEGRATION_EDITOR_COMMAND_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/tests/editor/data/commands>"
@@ -144,12 +164,16 @@ endif()
 # A case whose name carries the [slow] tag takes longer than a second (CONVENTIONS.md 6): it gets the label slow, so
 # the default test presets (which exclude "slow") leave it out and the nightly presets run it. doctest's discovery
 # already registered every case; this side file, like tests/editor's, runs after the module's label file and adds
-# the label to the cases whose name carries the tag.
+# the label to the cases whose name carries the tag. A [dotnet][slow] case builds C# with the real dotnet and gets the
+# labels dotnet and slow and 660 s instead of the module's 600: its doctest timeout (600 s) and a minute more, so a
+# hung build fails the case naming it before CTest kills the process.
 set(integrationTagLabelsFile "${CMAKE_CURRENT_BINARY_DIR}/conjure_integration_tests_tag_labels.cmake")
 file(WRITE "${integrationTagLabelsFile}"
     "if(DEFINED conjure_integration_tests_TESTS)\n"
     "    foreach(entry IN LISTS conjure_integration_tests_TESTS)\n"
-    "        if(entry MATCHES \"\\\\[slow\\\\]\")\n"
+    "        if(entry MATCHES \"\\\\[dotnet\\\\]\\\\[slow\\\\]\")\n"
+    "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;integration;dotnet;slow\" TIMEOUT 660)\n"
+    "        elseif(entry MATCHES \"\\\\[slow\\\\]\")\n"
     "            set_tests_properties(\"\${entry}\" PROPERTIES LABELS \"unit;integration;slow\")\n"
     "        endif()\n"
     "    endforeach()\n"

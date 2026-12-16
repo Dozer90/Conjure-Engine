@@ -4,10 +4,13 @@
 #include "conjure/testing/folder_link.h"
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_assets.h"
+#include "conjure/testing/test_environment.h"
 #include "engine_test_support.h"
 
 #include "conjure/assets/asset_database.h"
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/asset_pack.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
@@ -28,19 +31,37 @@
 #include "conjure/scene/scene_manager.h"
 #include "conjure/scene/scene_serializer.h"
 #include "conjure/scripting/native_api_hash.h"
+#include "conjure/text/register.h"
 #include "conjure/ui/handles.h"
 #include "conjure/ui/ui_runtime.h"
 #include "engine/executable_path.h"
 #include "engine/export_commands.h"
 #include "text/freetype/freetype_component.h"
 
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/core/image.h"
+    #include "conjure/renderer/texture_asset.h"
+    #include "conjure/testing/golden_image.h"
+    #include "conjure/testing/raster_draw_list.h"
+    #include "conjure/testing/soft_raster.h"
+    #include "conjure/text/glyph_pool.h"
+    #include "conjure/ui/draw_data.h"
+    #include "engine/subsystems/renderer_subsystem.h"
+#endif
+#if CONJURE_ENGINE_TEST_HAS_DOTNET && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    #include "conjure/bindings/bindings_subsystem.h"
+#endif
+
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -559,7 +580,8 @@ namespace {
     /// <summary>
     /// Exports 'loaded' into 'outputDir' with the real dotnet and nothing but the managed step: the publish of
     /// 'bootstrapProject', then the build of 'scriptsProject', both compiling in 'artifactsDirectory' (empty: the
-    /// pipeline's default). The log level is INFO, so a log_capture sees the lines that name the directories.
+    /// pipeline's default). Step 5 copies from 'distribution' when it is not empty, and copies no runtime otherwise.
+    /// The log level is INFO, so a log_capture sees the lines that name the directories.
     /// </summary>
     [[nodiscard]] core::result<export_report> export_managed(
       const project &loaded,
@@ -567,7 +589,8 @@ namespace {
       const std::filesystem::path &bootstrapProject,
       const std::filesystem::path &scriptsProject,
       const std::filesystem::path &outputDir,
-      const std::filesystem::path &artifactsDirectory
+      const std::filesystem::path &artifactsDirectory,
+      const std::filesystem::path &distribution = {}
     ) {
         application_desc desc = scripted_desc(loaded, exportDebugSymbols);
         desc.config.logLevel = core::log_level::INFO;
@@ -577,7 +600,8 @@ namespace {
         export_settings settings = {};
         settings.outputDirectory = outputDir;
         settings.buildNativeModule = false;
-        settings.copyRuntime = false;
+        settings.copyRuntime = !distribution.empty();
+        settings.distributionDirectory = distribution;
         settings.dotnetExecutable = CONJURE_ENGINE_TEST_DOTNET;
         settings.bootstrapProject = bootstrapProject;
         settings.scriptsProject = scriptsProject;
@@ -4187,4 +4211,390 @@ TEST_SUITE("engine/export") {
         CHECK(message.find(std::format("'{}'", missing)) != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
     }
+}
+
+// The export test of docs/design/19_ui_system.md 21.4 on the HUD fixture tests/assets/projects/ui_hud: its label has
+// no font, so project.json's ui.default_font (Inter, DYNAMIC) is cooked into the pack and conjure_freetype ships with
+// FreeType's credit. The exported folder boots in process with the renderer on the null device; a cooked game's only
+// asset source is its pack, so the label's text can come only from the pack's font programs. It shows the registered
+// HUD, the renderer receives the glyph pool's pages, and the frontend's draw data, which a GAME UI list copies,
+// rasterised by soft_raster with those pages, match the reference picture of "Score 120"
+// (tests/engine/data/ui_export/score_120.jxl). The CLR-free case gives Score the default 120 in its copy of the
+// document; the [dotnet][slow] case builds the fixture's scripts, whose ScoreProbe writes Score = 120 in OnCreate
+// over the document's 0, and boots the export on the real CLR. The renderer's ui_pass draws the same draw data
+// (tests/renderer/test_ui_pass.cpp).
+
+namespace {
+
+    constexpr std::string_view EXPORT_HUD_DOCUMENT = "assets://ui/hud.ui.json";
+    constexpr std::string_view EXPORT_HUD_SCORE_DEFAULT =
+      R"("name": "Score", "kind": "INT", "direction": "in", "default": 0)";
+
+    /// <summary>
+    /// Copies the HUD fixture into "project" of 'directory'; with 'scoreDefault' the copy's document gives Score that
+    /// default instead of 0.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path export_hud_copy(
+      const temp_directory &directory,
+      std::optional<i32> scoreDefault
+    ) {
+        const std::filesystem::path projectDir = directory.path() / "project";
+        std::error_code copyError = {};
+        std::filesystem::copy(
+          repo_asset("projects/ui_hud"),
+          projectDir,
+          std::filesystem::copy_options::recursive,
+          copyError
+        );
+        REQUIRE_FALSE(copyError);
+        if (scoreDefault.has_value()) {
+            const std::filesystem::path document = projectDir / "assets" / "ui" / "hud.ui.json";
+            std::string text = file_text(document);
+            const usize at = text.find(EXPORT_HUD_SCORE_DEFAULT);
+            REQUIRE(at != std::string::npos);
+            text.replace(
+              at,
+              EXPORT_HUD_SCORE_DEFAULT.size(),
+              std::format(R"("name": "Score", "kind": "INT", "direction": "in", "default": {})", *scoreDefault)
+            );
+            std::ofstream stream(document, std::ios::binary | std::ios::trunc);
+            REQUIRE(stream.is_open());
+            stream << text;
+        }
+        return projectDir;
+    }
+
+    /// <summary>
+    /// The stand-in distribution folder of export_ui_distribution() with the build's own licence notices, so the
+    /// exported THIRD_PARTY_NOTICES.txt is the one a game ships.
+    /// </summary>
+    [[nodiscard]] std::filesystem::path export_hud_distribution(const temp_directory &directory) {
+        const std::filesystem::path distribution = export_ui_distribution(directory);
+        for (const std::string_view name : {"THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.freetype.txt"}) {
+            CAPTURE(name);
+            std::error_code copyError = {};
+            std::filesystem::copy_file(
+              executable_directory() / name,
+              distribution / name,
+              std::filesystem::copy_options::overwrite_existing,
+              copyError
+            );
+            REQUIRE_FALSE(copyError);
+        }
+        return distribution;
+    }
+
+    /// <summary>
+    /// The relative paths of every file below 'root' whose name ends in 'suffix'.
+    /// </summary>
+    [[nodiscard]] std::vector<std::string> export_hud_files_ending(
+      const std::filesystem::path &root,
+      std::string_view suffix
+    ) {
+        std::vector<std::string> found = {};
+        for (const std::filesystem::directory_entry &entry : std::filesystem::recursive_directory_iterator(root)) {
+            const std::string name = entry.path().filename().generic_string();
+            if (entry.is_regular_file() && name.ends_with(suffix)) {
+                found.push_back(std::filesystem::relative(entry.path(), root).generic_string());
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// What 21.4 asks of the exported folder and its pack: the engine family cooked with its font programs and no
+    /// font file of its own, no loose engine file, conjure_freetype with FreeType's credit, and the note that names
+    /// the label and ui.default_font.
+    /// </summary>
+    void export_hud_check_folder(const std::filesystem::path &outputDir, const export_report &report) {
+        core::vfs::native_file_system files(outputDir / "cooked", true);
+        assets::pack_reader pack = {};
+        CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
+        const assets::pack_toc_entry *inter = pack.find_by_name(EXPORT_UI_INTER);
+        REQUIRE(inter != nullptr);
+        const std::filesystem::path face = executable_directory() / "engine" / "fonts" / "inter" / "Inter-Regular.ttf";
+        std::error_code sizeError = {};
+        const u64 regularFace = static_cast<u64>(std::filesystem::file_size(face, sizeError));
+        REQUIRE_FALSE(sizeError);
+        CHECK(inter->blobSize > regularFace);
+        CHECK(pack.find_by_name(EXPORT_HUD_DOCUMENT) != nullptr);
+        for (const assets::pack_toc_entry &entry : pack.toc()) {
+            const std::string_view name = pack.name_of(entry);
+            CAPTURE(name);
+            CHECK_FALSE(name.ends_with(".ttf"));
+            CHECK(entry.type != assets::make_asset_type_id(text::FONT_FILE_TYPE_NAME));
+        }
+
+        CHECK_FALSE(std::filesystem::exists(outputDir / "engine"));
+        CHECK(export_hud_files_ending(outputDir, ".ttf").empty());
+        CHECK(std::filesystem::is_regular_file(outputDir / core::dynamic_library::decorate_name("conjure_freetype")));
+        const std::string notices = file_text(outputDir / export_pipeline::NOTICES_FILE_NAME);
+        CHECK(notices.find("The FreeType Project") != std::string::npos);
+
+        REQUIRE_FALSE(report.notes.empty());
+        const std::string node = std::format("node 'ScoreLabel' of '{}'", EXPORT_HUD_DOCUMENT);
+        CHECK(report.notes[0].find(EXPORT_UI_INTER) != std::string::npos);
+        CHECK(report.notes[0].find(node) != std::string::npos);
+        CHECK(report.notes[0].find("project.json ui.default_font") != std::string::npos);
+    }
+
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    // The size the exported game's HUD is drawn at, and soft_raster's id of the glyph pool's first page.
+    constexpr u32 EXPORT_HUD_WIDTH = 960;
+    constexpr u32 EXPORT_HUD_HEIGHT = 540;
+    constexpr u64 EXPORT_HUD_PAGE_BASE = 0x100;
+
+    /// <summary>
+    /// Shows the registered HUD of a booted export, steps until a frame paints nothing new (every glyph is in the
+    /// pool) and draws the GAME context's draw data with soft_raster.
+    /// </summary>
+    [[nodiscard]] core::image export_hud_picture(application &cooked) {
+        ui::ui_runtime &runtime = CONJURE_REQUIRE_NOT_NULL(cooked.context().ui);
+        const ui::instance_handle hud = runtime.find_registered(ui::GAME_CONTEXT, "Hud");
+        REQUIRE(hud.is_valid());
+        CONJURE_REQUIRE_OK(runtime.show_screen(hud));
+        CONJURE_REQUIRE_OK(cooked.step_frame());
+        bool settled = false;
+        for (u32 frame = 0; frame < 8 && !settled; ++frame) {
+            const u64 paints = runtime.counters().paintsRun;
+            CONJURE_REQUIRE_OK(cooked.step_frame());
+            settled = runtime.counters().paintsRun == paints;
+        }
+        REQUIRE(settled);
+
+        // A headless runtime on the null device has no picture for a GAME list (no swapchain without a real window,
+        // no off-screen target on that device), so the renderer gets no list to read back; its extraction still hands
+        // the renderer every glyph page the text draws from, and the list would be a copy of these draw data.
+        const renderer_subsystem &rendering = CONJURE_REQUIRE_NOT_NULL(renderer_subsystem::find(cooked.subsystems()));
+        const text::glyph_pool &pool = runtime.glyph_pool();
+        REQUIRE(pool.page_count() > 0);
+        for (u32 page = 0; page < pool.page_count(); ++page) {
+            CAPTURE(page);
+            CHECK(rendering.ui_glyph_page(static_cast<u16>(page)).is_valid());
+        }
+
+        const ui::draw_data &painted = CONJURE_REQUIRE_NOT_NULL(runtime.draw_data_of(ui::GAME_CONTEXT));
+        conjure::testing::raster_draw_list list = {};
+        for (const ui::draw_vertex &vertex : painted.vertices) {
+            list.vertices.push_back({vertex.position.x, vertex.position.y, vertex.uv.x, vertex.uv.y, vertex.colour});
+        }
+        list.indices = painted.indices;
+        u32 textCommands = 0;
+        for (const ui::draw_command &command : painted.commands) {
+            conjure::testing::raster_command converted = {
+              .clip = {command.clip.min.x, command.clip.min.y, command.clip.max.x, command.clip.max.y},
+              .firstIndex = command.firstIndex,
+              .indexCount = command.indexCount,
+            };
+            switch (command.material) {
+                case ui::draw_material::SOLID:
+                    converted.material = conjure::testing::raster_material::SOLID;
+                    break;
+                case ui::draw_material::COVERAGE_TEXT:
+                    converted.material = conjure::testing::raster_material::COVERAGE;
+                    converted.texture = EXPORT_HUD_PAGE_BASE + command.glyphs.page;
+                    CHECK(command.glyphs.from == ui::glyph_page_ref::source::DYNAMIC_POOL);
+                    ++textCommands;
+                    break;
+                case ui::draw_material::IMAGE:
+                case ui::draw_material::SDF_TEXT:
+                    FAIL_CHECK("the HUD draws no texture and its family is DYNAMIC");
+                    break;
+            }
+            list.commands.push_back(converted);
+        }
+        CHECK(textCommands > 0);
+
+        conjure::testing::soft_raster raster(EXPORT_HUD_WIDTH, EXPORT_HUD_HEIGHT);
+        for (u32 page = 0; page < pool.page_count(); ++page) {
+            raster.add_texture({
+              EXPORT_HUD_PAGE_BASE + page,
+              text::GLYPH_POOL_PAGE_SIZE,
+              text::GLYPH_POOL_PAGE_SIZE,
+              pool.page_pixels(static_cast<u16>(page)).data(),
+              conjure::testing::raster_texture_format::R8,
+            });
+        }
+        raster.clear({0, 0, 0, 255});
+        const conjure::testing::raster_stats drawn = raster.draw(list);
+        CHECK(drawn.unknownTextures == 0);
+        CHECK(drawn.outOfRangeTriangles == 0);
+        CHECK(drawn.rejectedCommands == 0);
+        return raster.to_image();
+    }
+
+    // The UI goldens' limits (docs/design/19_ui_system.md 21.4): a channel difference of 3, at most 64 pixels past
+    // it and none of them in an 8-connected cluster above 8 pixels, a mean error of at most 0.25.
+    constexpr u8 EXPORT_HUD_CHANNEL_TOLERANCE = 3;
+    constexpr u32 EXPORT_HUD_MAX_MISMATCHED = 64;
+    constexpr u32 EXPORT_HUD_MAX_CLUSTER = 8;
+
+    /// <summary>
+    /// The largest 8-connected cluster of pixels of 'actual' that differ from 'reference' by more than
+    /// EXPORT_HUD_CHANNEL_TOLERANCE in a channel; both images are the same size.
+    /// </summary>
+    [[nodiscard]] u32 export_hud_largest_cluster(const core::image &reference, const core::image &actual) {
+        const u32 width = actual.width();
+        const u32 height = actual.height();
+        const std::span<const std::byte> expected = reference.pixels();
+        const std::span<const std::byte> observed = actual.pixels();
+        std::vector<u8> mismatched(static_cast<usize>(width) * height, 0);
+        for (usize pixel = 0; pixel < mismatched.size(); ++pixel) {
+            for (usize channel = 0; channel < core::image::BYTES_PER_PIXEL; ++channel) {
+                const usize at = pixel * core::image::BYTES_PER_PIXEL + channel;
+                const i32 delta = static_cast<i32>(std::to_integer<u8>(expected[at]))
+                  - static_cast<i32>(std::to_integer<u8>(observed[at]));
+                if (delta > EXPORT_HUD_CHANNEL_TOLERANCE || -delta > EXPORT_HUD_CHANNEL_TOLERANCE) {
+                    mismatched[pixel] = 1;
+                }
+            }
+        }
+        u32 largest = 0;
+        std::vector<usize> pending = {};
+        for (usize start = 0; start < mismatched.size(); ++start) {
+            if (mismatched[start] == 0) {
+                continue;
+            }
+            u32 size = 0;
+            mismatched[start] = 0;
+            pending.push_back(start);
+            while (!pending.empty()) {
+                const usize cell = pending.back();
+                pending.pop_back();
+                ++size;
+                const i64 x = static_cast<i64>(cell % width);
+                const i64 y = static_cast<i64>(cell / width);
+                for (i64 ny = std::max<i64>(y - 1, 0); ny <= std::min<i64>(y + 1, i64{height} - 1); ++ny) {
+                    for (i64 nx = std::max<i64>(x - 1, 0); nx <= std::min<i64>(x + 1, i64{width} - 1); ++nx) {
+                        const usize next = static_cast<usize>(ny) * width + static_cast<usize>(nx);
+                        if (mismatched[next] != 0) {
+                            mismatched[next] = 0;
+                            pending.push_back(next);
+                        }
+                    }
+                }
+            }
+            largest = std::max(largest, size);
+        }
+        return largest;
+    }
+
+    /// <summary>
+    /// Boots the exported folder in process at the HUD's size with the renderer on the null device ('scripting'
+    /// configures the script runtime and the scripting bindings are added as the runtime adds them, so the script's
+    /// ui_* entries are filled; the default runs no script), draws the HUD and checks it against the reference
+    /// picture of "Score 120" under the UI goldens' limits: golden_image's three, then the cluster limit against the
+    /// reference it read.
+    /// </summary>
+    void export_hud_check_picture(
+      const std::filesystem::path &outputDir,
+      void (*scripting)(engine_config &config) = nullptr
+    ) {
+        core::result<project> exported = project::load(outputDir);
+        CONJURE_REQUIRE_OK(exported);
+        application_desc desc = project_desc(std::move(exported).value(), 0);
+        desc.config.window.width = EXPORT_HUD_WIDTH;
+        desc.config.window.height = EXPORT_HUD_HEIGHT;
+        engine_test::enable_null_rendering(desc.config);
+        if (scripting != nullptr) {
+            scripting(desc.config);
+        }
+        application cooked(std::move(desc));
+#if CONJURE_ENGINE_TEST_HAS_DOTNET
+        if (scripting != nullptr) {
+            cooked.add_subsystem(std::make_unique<bindings::scripting_bindings_subsystem>());
+        }
+#endif
+        CONJURE_REQUIRE_OK(cooked.initialise());
+        const core::image picture = export_hud_picture(cooked);
+        cooked.shutdown();
+
+        conjure::testing::golden_options options = {};
+        options.referenceRoot = std::filesystem::path(CONJURE_ENGINE_TEST_DATA_DIR);
+        options.backendName = "score_120";
+        options.channelTolerance = EXPORT_HUD_CHANNEL_TOLERANCE;
+        options.maxMismatchFraction =
+          static_cast<f32>(EXPORT_HUD_MAX_MISMATCHED) / static_cast<f32>(EXPORT_HUD_WIDTH * EXPORT_HUD_HEIGHT);
+        options.maxMeanAbsoluteError = 0.25f;
+        const conjure::testing::golden_result verdict =
+          conjure::testing::golden_image::compare("ui_export", picture, options);
+        CHECK_MESSAGE(verdict.passed, verdict.message);
+        if (!verdict.passed || verdict.mismatchPixelCount == 0) {
+            return;
+        }
+        // The reference is tagged sRGB, so the decoder hands its samples over untouched.
+        const core::result<renderer::texture_asset> reference =
+          renderer::texture_asset::load_from_file(verdict.referencePath, renderer::texture_colour_space::SRGB, false);
+        CONJURE_REQUIRE_OK(reference);
+        const renderer::texture_mip &top = reference.value().mips().front();
+        REQUIRE(top.width == picture.width());
+        REQUIRE(top.height == picture.height());
+        core::image expected(top.width, top.height);
+        REQUIRE(top.pixels.size() == expected.pixels().size());
+        std::copy(top.pixels.begin(), top.pixels.end(), expected.pixels().begin());
+        const u32 cluster = export_hud_largest_cluster(expected, picture);
+        CHECK_MESSAGE(
+          cluster <= EXPORT_HUD_MAX_CLUSTER,
+          std::format("{} differing pixels touch (limit {})", cluster, EXPORT_HUD_MAX_CLUSTER)
+        );
+    }
+#endif
+}
+
+TEST_SUITE("engine/export") {
+
+    TEST_CASE("export_pipeline - the HUD fixture exports a game that draws Score 120 from its pack") {
+        log_capture logs = {};
+        temp_directory directory("engine_export_hud");
+        const std::filesystem::path projectDir = export_hud_copy(directory, 120);
+        core::result<project> loaded = project::load(projectDir);
+        CONJURE_REQUIRE_OK(loaded);
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const std::filesystem::path distribution = export_hud_distribution(directory);
+        std::string interId = {};
+        const core::result<export_report> ran = export_ui_run(loaded.value(), outputDir, interId, distribution);
+        CONJURE_REQUIRE_OK(ran);
+        export_hud_check_folder(outputDir, ran.value());
+#if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+        export_hud_check_picture(outputDir);
+#endif
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+
+#if CONJURE_ENGINE_TEST_HAS_DOTNET && defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
+    TEST_CASE(
+      "export_pipeline - the HUD fixture's script writes Score = 120 and the exported game draws it [dotnet][slow]"
+      * doctest::timeout(DOTNET_SUBCASE_SECONDS)
+    ) {
+        // The export builds the fixture's scripts with the real dotnet over copies of the engine's managed projects
+        // (stage_engine_managed); the exported folder then boots on the real CLR from its own managed folder.
+        CONJURE_TEST_REQUIRE(precondition::DOTNET_RUNTIME);
+        log_capture logs = {};
+        temp_directory directory("engine_export_hud_dotnet");
+        const std::filesystem::path bootstrap = stage_engine_managed(directory);
+        const std::filesystem::path projectDir = export_hud_copy(directory, std::nullopt);
+        const std::filesystem::path scriptsProject = projectDir / "scripts" / "Game.csproj";
+        REQUIRE_MESSAGE(
+          std::filesystem::is_regular_file(scriptsProject),
+          "tests/assets/projects/ui_hud/scripts/Game.csproj is missing"
+        );
+        core::result<project> loaded = project::load(projectDir);
+        CONJURE_REQUIRE_OK(loaded);
+        const std::filesystem::path outputDir = directory.path() / "out";
+        const std::filesystem::path distribution = export_hud_distribution(directory);
+        const core::result<export_report> ran =
+          export_managed(loaded.value(), false, bootstrap, scriptsProject, outputDir, {}, distribution);
+        REQUIRE_MESSAGE(ran.has_value(), ran.get_error().to_string());
+        CHECK(ran.value().managedPublished);
+        REQUIRE(std::filesystem::is_regular_file(outputDir / "managed" / "Game.dll"));
+
+        export_hud_check_picture(outputDir, [](engine_config &config) {
+            config.scripting.enabled = true;
+            config.scripting.required = true;
+            config.scripting.useNullHost = false;
+            config.scripting.hotReload = false;
+        });
+        CHECK(logs.count(core::log_level::ERR) == 0);
+    }
+#endif
 }
