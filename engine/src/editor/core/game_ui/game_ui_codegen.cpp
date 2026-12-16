@@ -1,0 +1,982 @@
+#include "editor/core/game_ui/game_ui_codegen.h"
+
+#include "conjure/assets/asset_database.h"
+#include "conjure/core/error.h"
+#include "conjure/core/types.h"
+#include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
+#include "conjure/engine/project.h"
+#include "conjure/ui/contract.h"
+#include "conjure/ui/handles.h"
+#include "conjure/ui/ui_document.h"
+#include "conjure/ui/value.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+namespace conjure::editor::game_ui {
+
+    namespace {
+        constexpr std::string_view GAME_PROJECT_FILE_NAME = "Game.csproj";
+        constexpr std::string_view ASSETS_MOUNT_NAME = "assets";
+        constexpr std::string_view MANIFEST_FORMAT = "conjure.ui_contracts";
+        constexpr u32 MANIFEST_VERSION = 1;
+        constexpr std::string_view INSTANCES_RECEIVER = "instances";
+
+        // Names a project contract cannot take: the UI library's namespace, and the generated files and types it
+        // would clash with (a contract's facade is written to <Name>.g.cs in the project's root namespace).
+        constexpr std::array<std::string_view, 5> RESERVED_CONTRACT_NAMES = {
+            "UiLibrary",
+            "UiInstances",
+            "GlobalUsings",
+            "UiProfiles",
+            "GeneratedUiInstances"
+        };
+
+        // Names that cannot name the facade's file on Windows, whatever the extension.
+        constexpr std::array<std::string_view, 22> WINDOWS_DEVICE_NAMES = {
+            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+            "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
+        // The members every facade declares or inherits from System.ValueType: a contract member of one of these
+        // names would declare it twice (CS0102) or hide it (CS0108, an error under TreatWarningsAsErrors).
+        constexpr std::array<std::string_view, 9> FACADE_MEMBER_NAMES = {
+            "ContractHash", "Instance", "IsValid", "_instance", "Equals", "GetHashCode", "GetType", "ToString",
+            "MemberwiseClone"
+        };
+
+        // The members of UiInstances a registration's extension property would never be reached past: the instance
+        // member wins, and UI.Instances.<Name> names the method group instead.
+        constexpr std::array<std::string_view, 5> INSTANCES_MEMBER_NAMES = {
+            "Get", "Equals", "GetHashCode", "GetType", "ToString"
+        };
+
+        std::string ascii_lower(std::string_view text) {
+            std::string lower(text);
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](char character) {
+                return character >= 'A' && character <= 'Z' ? static_cast<char>(character - 'A' + 'a') : character;
+            });
+            return lower;
+        }
+
+        std::string trim(std::string_view text) {
+            const auto isSpace = [](char character) {
+                return character == ' ' || character == '\t' || character == '\r' || character == '\n';
+            };
+            while (!text.empty() && isSpace(text.front())) {
+                text.remove_prefix(1);
+            }
+            while (!text.empty() && isSpace(text.back())) {
+                text.remove_suffix(1);
+            }
+            return std::string(text);
+        }
+
+        bool ends_with(std::string_view text, std::string_view suffix) {
+            return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
+        }
+
+        bool is_namespace_name(std::string_view text) {
+            if (text.empty()) {
+                return false;
+            }
+            while (true) {
+                const usize dot = text.find('.');
+                if (!ui::is_registration_name(text.substr(0, dot))) {
+                    return false;
+                }
+                if (dot == std::string_view::npos) {
+                    return true;
+                }
+                text.remove_prefix(dot + 1);
+            }
+        }
+
+        // UTF-8 with '/' separators: generic_string() converts through the ANSI code page on Windows and throws for a
+        // name it cannot map.
+        std::string display_path(const std::filesystem::path &path) {
+            const std::u8string text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        }
+
+        // An asset path inside /// documentation text, which is XML.
+        std::string xml_escape(std::string_view text) {
+            std::string escaped = {};
+            for (const char character : text) {
+                switch (character) {
+                    case '&':
+                        escaped += "&amp;";
+                        break;
+                    case '<':
+                        escaped += "&lt;";
+                        break;
+                    case '>':
+                        escaped += "&gt;";
+                        break;
+                    default:
+                        escaped += character;
+                        break;
+                }
+            }
+            return escaped;
+        }
+
+        bool is_owned_name(std::string_view name) {
+            if (name.empty() || name.find_first_of("/\\:") != std::string_view::npos || name.front() == '.') {
+                return false;
+            }
+            return name == MANIFEST_FILE_NAME || ends_with(name, GENERATED_SOURCE_SUFFIX);
+        }
+
+        ui::ui_diagnostic make_diagnostic(
+          std::string_view code,
+          std::string_view file,
+          std::string pointer,
+          std::string message
+        ) {
+            ui::ui_diagnostic diagnostic = {};
+            diagnostic.code = std::string(code);
+            diagnostic.file = std::string(file);
+            diagnostic.pointer = std::move(pointer);
+            diagnostic.message = std::move(message);
+            return diagnostic;
+        }
+
+        core::error diagnostics_error(const std::vector<ui::ui_diagnostic> &diagnostics) {
+            std::string text = {};
+            for (const ui::ui_diagnostic &diagnostic : diagnostics) {
+                if (!text.empty()) {
+                    text += '\n';
+                }
+                // Line 0 is unknown: the generator's own checks have the pointer only.
+                const std::string place = diagnostic.line == 0 ? diagnostic.file
+                                                               : std::format("{}:{}", diagnostic.file, diagnostic.line);
+                text += std::format(
+                  "{}: {} at '{}': {}",
+                  place,
+                  diagnostic.code,
+                  diagnostic.pointer,
+                  diagnostic.message
+                );
+            }
+            return core::make_error(ui::ui_error::DOCUMENT_INVALID, "{}", text);
+        }
+
+        struct codegen_contract {
+            const ui_document_source *source = nullptr;
+            ui::contract contract = {};
+        };
+
+        /// <summary>
+        /// The C# type of a property and the UiInstance accessor suffix that reads and writes it ("Int32" for
+        /// GetInt32 and SetInt32). Only the kinds a document of this version of the engine can declare are generated;
+        /// the reader refuses the others.
+        /// </summary>
+        struct codegen_kind {
+            std::string_view type = {};
+            std::string_view accessor = {};
+        };
+
+        std::optional<codegen_kind> kind_of(ui::value_kind kind) {
+            switch (kind) {
+                case ui::value_kind::BOOL:
+                    return codegen_kind{"bool", "Boolean"};
+                case ui::value_kind::INT:
+                    return codegen_kind{"int", "Int32"};
+                case ui::value_kind::FLOAT:
+                    return codegen_kind{"float", "Single"};
+                case ui::value_kind::COLOUR:
+                    return codegen_kind{"global::Conjure.Color", "Color"};
+                case ui::value_kind::STRING:
+                    return codegen_kind{"string", "String"};
+                case ui::value_kind::ASSET:
+                    return codegen_kind{"global::Conjure.AssetId", "Asset"};
+                case ui::value_kind::ENUM:
+                case ui::value_kind::LOCALISED_TEXT:
+                case ui::value_kind::ID:
+                case ui::value_kind::DATETIME:
+                case ui::value_kind::ANCHOR:
+                case ui::value_kind::RECORD:
+                case ui::value_kind::LIST:
+                    break;
+            }
+            return std::nullopt;
+        }
+
+        std::string_view direction_summary(ui::member_direction direction) {
+            switch (direction) {
+                case ui::member_direction::INPUT:
+                    return "Written by Game code; the UI only reads it.";
+                case ui::member_direction::OUTPUT:
+                    return "Written by the UI; Game code only reads it.";
+                case ui::member_direction::SHARED:
+                    break;
+            }
+            return "Read and written by Game code and the UI.";
+        }
+
+        // The pointer of a contract member's name in its document ("/contract/properties/2/name"), or of its list
+        // when the text does not show it.
+        std::string member_pointer(std::string_view text, std::string_view list, std::string_view name) {
+            const core::result<core::json::document> json = core::json::document::parse(text);
+            if (json.has_value()) {
+                const core::json::value members = json.value().root()["contract"][list];
+                for (usize index = 0; index < members.size(); ++index) {
+                    const core::json::value member = members[index]["name"];
+                    if (member.is_string() && member.as_string() == name) {
+                        return std::format("/contract/{}/{}/name", list, index);
+                    }
+                }
+            }
+            return std::format("/contract/{}", list);
+        }
+
+        void check_member_names(
+          const codegen_contract &entry,
+          std::vector<ui::ui_diagnostic> &diagnostics
+        ) {
+            const ui::contract &contract = entry.contract;
+            const ui_document_source &source = *entry.source;
+            const auto report = [&](std::string_view list, std::string_view name, std::string message) {
+                diagnostics.push_back(make_diagnostic(
+                  "UI_MEMBER_RESERVED_NAME",
+                  source.assetPath,
+                  member_pointer(source.text, list, name),
+                  std::move(message)
+                ));
+            };
+            std::vector<std::string> argumentTypes = {};
+            for (const ui::contract_event &event : contract.events) {
+                std::string argumentType = event.name + "Args";
+                if (argumentType == contract.name) {
+                    report(
+                      "events",
+                      event.name,
+                      std::format(
+                        "the event '{}' generates the type {}, which is the contract's own name",
+                        event.name,
+                        argumentType
+                      )
+                    );
+                }
+                argumentTypes.push_back(std::move(argumentType));
+            }
+            const auto check = [&](std::string_view name, std::string_view list) {
+                if (std::find(FACADE_MEMBER_NAMES.begin(), FACADE_MEMBER_NAMES.end(), name) !=
+                    FACADE_MEMBER_NAMES.end()) {
+                    report(
+                      list,
+                      name,
+                      std::format("'{}' is a member every generated facade already has: rename the member", name)
+                    );
+                } else if (std::find(argumentTypes.begin(), argumentTypes.end(), name) != argumentTypes.end()) {
+                    report(
+                      list,
+                      name,
+                      std::format(
+                        "'{}' is the argument type of the event '{}': rename one of them",
+                        name,
+                        name.substr(0, name.size() - 4)
+                      )
+                    );
+                }
+            };
+            for (const ui::contract_property &property : contract.properties) {
+                check(property.name, "properties");
+                if (!kind_of(property.kind).has_value()) {
+                    // The reader refuses these kinds today; one it admits later must not vanish from the facade.
+                    diagnostics.push_back(make_diagnostic(
+                      "UI_SCHEMA",
+                      source.assetPath,
+                      member_pointer(source.text, "properties", property.name),
+                      std::format("the C# generator cannot write the kind of the property '{}' yet", property.name)
+                    ));
+                }
+            }
+            for (const ui::contract_event &event : contract.events) {
+                check(event.name, "events");
+            }
+        }
+
+        std::string hash_literal(u64 hash) {
+            return std::format("0x{:016X}", hash);
+        }
+
+        void append_property(std::string &out, const ui::contract_property &property, const codegen_kind &kind) {
+            out += std::format(
+              "    /// <summary>\n"
+              "    /// {}\n"
+              "    /// </summary>\n",
+              direction_summary(property.direction)
+            );
+            if (property.direction == ui::member_direction::OUTPUT) {
+                out += std::format(
+                  "    public {} {} => _instance.Get{}(ContractHash, {});\n\n",
+                  kind.type,
+                  property.name,
+                  kind.accessor,
+                  property.index
+                );
+                return;
+            }
+            out += std::format(
+              "    public {0} {1}\n"
+              "    {{\n"
+              "        get => _instance.Get{2}(ContractHash, {3});\n"
+              "        set => _instance.Set{2}(ContractHash, {3}, value);\n"
+              "    }}\n"
+              "\n",
+              kind.type,
+              property.name,
+              kind.accessor,
+              property.index
+            );
+        }
+
+        void append_event_arguments(std::string &out, const ui::contract_event &event) {
+            const std::string type = event.name + "Args";
+            out += std::format(
+              "\n"
+              "    /// <summary>\n"
+              "    /// What a {0} handler receives.\n"
+              "    /// </summary>\n"
+              "    public readonly struct {1} : global::Conjure.IUiEventArgs<{1}>\n"
+              "    {{\n"
+              "        /// <summary>\n"
+              "        /// The context, player and instance of the occurrence.\n"
+              "        /// </summary>\n"
+              "        public readonly global::Conjure.UiEventInfo Info;\n"
+              "\n"
+              "        private {1}(global::Conjure.UiEventInfo info) => Info = info;\n"
+              "\n"
+              "        static {1} global::Conjure.IUiEventArgs<{1}>.Read(\n"
+              "            global::Conjure.UiEventInfo info,\n"
+              "            global::System.ReadOnlySpan<byte> payload\n"
+              "        ) => new(info);\n"
+              "    }}\n",
+              event.name,
+              type
+            );
+        }
+
+        std::string facade_text(const codegen_contract &entry, std::string_view rootNamespace) {
+            const ui::contract &contract = entry.contract;
+            const std::string &name = contract.name;
+            std::string out = std::format(
+              "// <auto-generated/>\n"
+              "// Generated by conjure_editor from {0}. Do not edit; edit the asset and save.\n"
+              "#nullable enable\n"
+              "\n"
+              "namespace {1};\n"
+              "\n"
+              "/// <summary>\n"
+              "/// The {2} contract of {4}.\n"
+              "/// Writes are staged and published at the start of SYNC; reads see this frame's earlier writes.\n"
+              "/// </summary>\n"
+              "public readonly partial struct {2} : global::Conjure.IUiContract<{2}>\n"
+              "{{\n"
+              "    /// <summary>\n"
+              "    /// The contract's hash. Every call passes it, so a facade older than its document fails with\n"
+              "    /// CONTRACT_MISMATCH instead of reaching the wrong member.\n"
+              "    /// </summary>\n"
+              "    public const ulong ContractHash = {3}UL;\n"
+              "\n"
+              "    static ulong global::Conjure.IUiContract<{2}>.Hash => ContractHash;\n"
+              "\n"
+              "    static {2} global::Conjure.IUiContract<{2}>.Wrap(global::Conjure.UiInstance instance) =>\n"
+              "        new(instance);\n"
+              "\n"
+              "    private readonly global::Conjure.UiInstance _instance;\n"
+              "\n"
+              "    private {2}(global::Conjure.UiInstance instance) => _instance = instance;\n"
+              "\n"
+              "    /// <summary>\n"
+              "    /// The instance this facade reads and writes.\n"
+              "    /// </summary>\n"
+              "    public global::Conjure.UiInstance Instance => _instance;\n"
+              "\n"
+              "    /// <summary>\n"
+              "    /// True while the instance is alive and its contract is this one. One native call; never throws.\n"
+              "    /// </summary>\n"
+              "    public bool IsValid => _instance.Matches(ContractHash);\n"
+              "\n",
+              entry.source->assetPath,
+              rootNamespace,
+              name,
+              hash_literal(contract.hash),
+              xml_escape(entry.source->assetPath)
+            );
+            for (const ui::contract_property &property : contract.properties) {
+                // check_member_names refused every kind without a C# type, so none is skipped here.
+                const std::optional<codegen_kind> kind = kind_of(property.kind);
+                if (kind.has_value()) {
+                    append_property(out, property, *kind);
+                }
+            }
+            for (const ui::contract_event &event : contract.events) {
+                out += std::format(
+                  "    /// <summary>\n"
+                  "    /// Raised when the UI emits {0}.\n"
+                  "    /// </summary>\n"
+                  "    public global::Conjure.UiEvent<{0}Args> {0} => new(_instance, ContractHash, {1});\n"
+                  "\n",
+                  event.name,
+                  event.index
+                );
+            }
+            // The blank line after the last member goes; the argument types follow, each after a blank line.
+            out.pop_back();
+            for (const ui::contract_event &event : contract.events) {
+                append_event_arguments(out, event);
+            }
+            out += "}\n";
+            return out;
+        }
+
+        std::string instances_text(
+          const std::optional<ui_registry_source> &registry,
+          const ui::registry_document &document,
+          const std::map<std::string, const codegen_contract *> &byPath,
+          std::string_view rootNamespace
+        ) {
+            std::string out = "// <auto-generated/>\n";
+            if (registry.has_value()) {
+                out += std::format(
+                  "// Generated by conjure_editor from {}. Do not edit; edit the registry and save.\n",
+                  registry->assetPath
+                );
+            } else {
+                out += "// Generated by conjure_editor. The project names no UI registry. Do not edit.\n";
+            }
+            out += std::format(
+              "#nullable enable\n"
+              "\n"
+              "namespace {};\n"
+              "\n"
+              "/// <summary>\n"
+              "/// The instances of the project's UI registry, as UI.Instances.&lt;Name&gt;.\n"
+              "/// </summary>\n"
+              "public static class GeneratedUiInstances\n"
+              "{{\n",
+              rootNamespace
+            );
+            if (!document.instances.empty()) {
+                out += std::format("    extension(global::Conjure.UiInstances {})\n    {{\n", INSTANCES_RECEIVER);
+                bool first = true;
+                for (const ui::registry_entry &entry : document.instances) {
+                    const std::string &contract = byPath.at(entry.asset)->contract.name;
+                    out += std::format(
+                      "{0}"
+                      "        /// <summary>\n"
+                      "        /// The instance registered as {1} ({2}).\n"
+                      "        /// </summary>\n"
+                      "        public global::{3}.{4} {1} =>\n"
+                      "            {5}.Get<global::{3}.{4}>(\"{1}\"u8);\n",
+                      first ? "" : "\n",
+                      entry.name,
+                      xml_escape(entry.asset),
+                      rootNamespace,
+                      contract,
+                      INSTANCES_RECEIVER
+                    );
+                    first = false;
+                }
+                out += "    }\n";
+            }
+            out += "}\n";
+            return out;
+        }
+
+        std::string global_usings_text(std::string_view rootNamespace) {
+            return std::format(
+              "// <auto-generated/>\n"
+              "// Generated by conjure_editor. Do not edit.\n"
+              "\n"
+              "global using {};\n",
+              rootNamespace
+            );
+        }
+
+        std::string manifest_text(const std::vector<codegen_contract> &contracts) {
+            core::json::document manifest = core::json::document::object();
+            manifest.set("format", MANIFEST_FORMAT);
+            manifest.set("version", MANIFEST_VERSION);
+            core::json::document list = core::json::document::array();
+            for (const codegen_contract &entry : contracts) {
+                list.push_back(core::json::object({
+                  {"asset", entry.source->id.to_string()},
+                  {"contract", entry.contract.name},
+                  {"hash", hash_literal(entry.contract.hash)},
+                  {"file", entry.contract.name + std::string(GENERATED_SOURCE_SUFFIX)}
+                }));
+            }
+            manifest.set("contracts", list);
+            return manifest.to_string(true) + "\n";
+        }
+
+        core::error io_failure(const std::filesystem::path &file, std::string_view what, std::string_view reason) {
+            return core::make_error(
+              core::error_code::IO_FAILURE,
+              "cannot {} '{}': {}",
+              what,
+              display_path(file),
+              reason
+            );
+        }
+
+        core::result<std::optional<std::string>> read_state(const std::filesystem::path &file) {
+            std::error_code error = {};
+            const std::filesystem::file_status status = std::filesystem::symlink_status(file, error);
+            if (status.type() == std::filesystem::file_type::not_found) {
+                return std::optional<std::string>();
+            }
+            if (error) {
+                // A file that may exist (access denied, say) is not "no file": undo would remove it.
+                return io_failure(file, "read", error.message());
+            }
+            if (status.type() != std::filesystem::file_type::regular) {
+                return io_failure(file, "read", "not a regular file");
+            }
+            std::ifstream input(file, std::ios::binary);
+            if (!input.is_open()) {
+                return io_failure(file, "read", "the file cannot be opened");
+            }
+            std::stringstream buffer = {};
+            buffer << input.rdbuf();
+            return std::optional<std::string>(buffer.str());
+        }
+
+        core::result<void> put_state(const std::filesystem::path &file, const std::optional<std::string> &text) {
+            if (text.has_value()) {
+                const core::result<void> written =
+                  core::vfs::write_native_file_atomic(file, std::as_bytes(std::span(*text)));
+                if (!written.has_value()) {
+                    return io_failure(file, "write", written.get_error().message());
+                }
+                return core::result<void>::success();
+            }
+            std::error_code error = {};
+            std::filesystem::remove(file, error);
+            if (error) {
+                return io_failure(file, "remove", error.message());
+            }
+            return core::result<void>::success();
+        }
+
+        /// <summary>
+        /// Puts one file in its state; returns its earlier state, or nullopt when it already was in it.
+        /// </summary>
+        core::result<std::optional<generated_file_state>> change_state(
+          const std::filesystem::path &folder,
+          const generated_file_state &state
+        ) {
+            if (!is_owned_name(state.name)) {
+                return core::make_error(
+                  core::error_code::INVALID_ARGUMENT,
+                  "'{}' is not a file the UI code generator writes",
+                  state.name
+                );
+            }
+            const std::filesystem::path file = folder / std::filesystem::path(state.name);
+            CONJURE_TRY_ASSIGN(std::optional<std::string> current, read_state(file));
+            if (current == state.text) {
+                return std::optional<generated_file_state>();
+            }
+            CONJURE_TRY(put_state(file, state.text));
+            return std::optional<generated_file_state>(generated_file_state{state.name, std::move(current)});
+        }
+
+        // Puts each file in its state, in order, and returns the earlier state of every file it changed. All or
+        // nothing: a name the generator does not own changes nothing, and when a change fails the files changed
+        // before it are put back, last first.
+        core::result<std::vector<generated_file_state>> change_states(
+          const std::filesystem::path &folder,
+          std::span<const generated_file_state> states
+        ) {
+            for (const generated_file_state &state : states) {
+                if (!is_owned_name(state.name)) {
+                    return core::make_error(
+                      core::error_code::INVALID_ARGUMENT,
+                      "'{}' is not a file the UI code generator writes",
+                      state.name
+                    );
+                }
+            }
+            std::vector<generated_file_state> earlier = {};
+            for (const generated_file_state &state : states) {
+                core::result<std::optional<generated_file_state>> changed = change_state(folder, state);
+                if (changed.has_value()) {
+                    if (changed.value().has_value()) {
+                        earlier.push_back(std::move(*changed.value()));
+                    }
+                    continue;
+                }
+                const core::error &failure = changed.get_error();
+                for (auto undo = earlier.rbegin(); undo != earlier.rend(); ++undo) {
+                    const core::result<std::optional<generated_file_state>> restored = change_state(folder, *undo);
+                    if (!restored.has_value()) {
+                        return core::make_error(
+                          failure.generic_code(),
+                          "{}; putting back the files changed before it failed too: {}",
+                          failure.message(),
+                          restored.get_error().message()
+                        );
+                    }
+                }
+                return core::make_error(
+                  failure.generic_code(),
+                  "{}; the files changed before it were put back",
+                  failure.message()
+                );
+            }
+            return earlier;
+        }
+    }
+
+    std::optional<std::string> reserved_contract_name_reason(std::string_view name) {
+        const std::string lower = ascii_lower(name);
+        for (const std::string_view reserved : RESERVED_CONTRACT_NAMES) {
+            if (lower != ascii_lower(reserved)) {
+                continue;
+            }
+            if (reserved == RESERVED_CONTRACT_NAMES[0]) {
+                return std::format("the name '{}' is taken by the namespace of the UI library's types", name);
+            }
+            return std::format("the name '{}' is taken by the generated {}", name, reserved);
+        }
+        for (const std::string_view device : WINDOWS_DEVICE_NAMES) {
+            if (lower == ascii_lower(device)) {
+                return std::format("the name '{}' is a Windows device name, which cannot name the facade's file", name);
+            }
+        }
+        return std::nullopt;
+    }
+
+    std::string read_root_namespace(std::string_view projectFileText) {
+        constexpr std::string_view OPEN = "<RootNamespace>";
+        constexpr std::string_view CLOSE = "</RootNamespace>";
+        const usize start = projectFileText.find(OPEN);
+        if (start != std::string_view::npos) {
+            const usize valueStart = start + OPEN.size();
+            const usize end = projectFileText.find(CLOSE, valueStart);
+            if (end != std::string_view::npos) {
+                std::string name = trim(projectFileText.substr(valueStart, end - valueStart));
+                if (!name.empty()) {
+                    return name;
+                }
+            }
+        }
+        return std::string(DEFAULT_ROOT_NAMESPACE);
+    }
+
+    core::result<std::vector<generated_file>> generate_game_ui(
+      const codegen_input &input,
+      std::vector<ui::ui_diagnostic> &diagnostics
+    ) {
+        diagnostics.clear();
+        if (!is_namespace_name(input.rootNamespace)) {
+            diagnostics.push_back(make_diagnostic(
+              "UI_ROOT_NAMESPACE_INVALID",
+              GAME_PROJECT_FILE_NAME,
+              "",
+              std::format(
+                "the RootNamespace '{}' is not a C# namespace the generated code can use",
+                input.rootNamespace
+              )
+            ));
+        }
+
+        std::vector<const ui_document_source *> sources = {};
+        for (const ui_document_source &source : input.documents) {
+            sources.push_back(&source);
+        }
+        std::sort(sources.begin(), sources.end(), [](const ui_document_source *left, const ui_document_source *right) {
+            return left->assetPath < right->assetPath;
+        });
+
+        std::vector<codegen_contract> contracts = {};
+        std::vector<std::string> failedPaths = {};
+        std::map<std::string, const ui_document_source *> nameOwners = {};
+        for (const ui_document_source *source : sources) {
+            std::vector<ui::ui_diagnostic> documentDiagnostics = {};
+            core::result<ui::contract> contract =
+              ui::parse_ui_contract(source->text, source->assetPath, documentDiagnostics);
+            if (!contract.has_value()) {
+                if (documentDiagnostics.empty()) {
+                    documentDiagnostics.push_back(make_diagnostic(
+                      "UI_SCHEMA",
+                      source->assetPath,
+                      "",
+                      std::string(contract.get_error().message())
+                    ));
+                }
+                std::move(documentDiagnostics.begin(), documentDiagnostics.end(), std::back_inserter(diagnostics));
+                failedPaths.push_back(source->assetPath);
+                continue;
+            }
+            const std::string &name = contract.value().name;
+            if (const std::optional<std::string> reason = reserved_contract_name_reason(name)) {
+                diagnostics.push_back(
+                  make_diagnostic(CONTRACT_NAME_TAKEN, source->assetPath, "/contract/name", *reason)
+                );
+            } else if (const auto owner = nameOwners.find(ascii_lower(name)); owner != nameOwners.end()) {
+                diagnostics.push_back(make_diagnostic(
+                  CONTRACT_NAME_TAKEN,
+                  source->assetPath,
+                  "/contract/name",
+                  std::format(
+                    "the contract name '{}' is taken by {}: each document of a project needs a contract name of its "
+                    "own (names that differ only in case are one name)",
+                    name,
+                    owner->second->assetPath
+                  )
+                ));
+            } else {
+                nameOwners.emplace(ascii_lower(name), source);
+            }
+            codegen_contract entry = {};
+            entry.source = source;
+            entry.contract = std::move(contract).value();
+            check_member_names(entry, diagnostics);
+            contracts.push_back(std::move(entry));
+        }
+
+        std::map<std::string, const codegen_contract *> byPath = {};
+        for (const codegen_contract &entry : contracts) {
+            byPath.emplace(entry.source->assetPath, &entry);
+        }
+
+        ui::registry_document registry = {};
+        if (input.registry.has_value()) {
+            std::vector<ui::ui_diagnostic> registryDiagnostics = {};
+            core::result<ui::registry_document> parsed =
+              ui::parse_registry_document(input.registry->text, registryDiagnostics, input.registry->assetPath);
+            if (parsed.has_value()) {
+                registry = std::move(parsed).value();
+            } else {
+                std::move(registryDiagnostics.begin(), registryDiagnostics.end(), std::back_inserter(diagnostics));
+            }
+            for (usize index = 0; index < registry.instances.size(); ++index) {
+                const ui::registry_entry &entry = registry.instances[index];
+                if (std::find(INSTANCES_MEMBER_NAMES.begin(), INSTANCES_MEMBER_NAMES.end(), entry.name) !=
+                    INSTANCES_MEMBER_NAMES.end()) {
+                    diagnostics.push_back(make_diagnostic(
+                      "UI_MEMBER_RESERVED_NAME",
+                      input.registry->assetPath,
+                      std::format("/instances/{}/name", index),
+                      std::format(
+                        "'{}' is a member of UiInstances, so UI.Instances.{} would never reach this registration: "
+                        "rename it",
+                        entry.name,
+                        entry.name
+                      )
+                    ));
+                }
+                const bool failed = std::find(failedPaths.begin(), failedPaths.end(), entry.asset) != failedPaths.end();
+                if (!byPath.contains(entry.asset) && !failed) {
+                    diagnostics.push_back(make_diagnostic(
+                      "UI_ASSET_NOT_FOUND",
+                      input.registry->assetPath,
+                      std::format("/instances/{}/asset", index),
+                      std::format(
+                        "the registration '{}' names {}, which is not a UI document of the project",
+                        entry.name,
+                        entry.asset
+                      )
+                    ));
+                }
+            }
+        }
+
+        if (!diagnostics.empty()) {
+            return diagnostics_error(diagnostics);
+        }
+
+        std::sort(contracts.begin(), contracts.end(), [](const codegen_contract &left, const codegen_contract &right) {
+            return left.contract.name < right.contract.name;
+        });
+        byPath.clear();
+        for (const codegen_contract &entry : contracts) {
+            byPath.emplace(entry.source->assetPath, &entry);
+        }
+
+        std::vector<generated_file> files = {};
+        for (const codegen_contract &entry : contracts) {
+            files.push_back(generated_file{
+              entry.contract.name + std::string(GENERATED_SOURCE_SUFFIX),
+              facade_text(entry, input.rootNamespace)
+            });
+        }
+        files.push_back(generated_file{
+          std::string(INSTANCES_FILE_NAME),
+          instances_text(input.registry, registry, byPath, input.rootNamespace)
+        });
+        files.push_back(generated_file{std::string(GLOBAL_USINGS_FILE_NAME), global_usings_text(input.rootNamespace)});
+        files.push_back(generated_file{std::string(MANIFEST_FILE_NAME), manifest_text(contracts)});
+        return files;
+    }
+
+    core::result<codegen_input> collect_project_sources(
+      const assets::asset_database &database,
+      const engine::project_description &project,
+      const std::filesystem::path &scriptsFolder,
+      std::vector<ui::ui_diagnostic> &diagnostics
+    ) {
+        diagnostics.clear();
+        codegen_input input = {};
+
+        const std::span<const assets::asset_mount> mounts = database.mounts();
+        for (const assets::asset_record &record : database.records()) {
+            if (record.is_sub_asset() || record.mountIndex >= mounts.size()) {
+                continue;
+            }
+            const bool document = mounts[record.mountIndex].name == ASSETS_MOUNT_NAME &&
+                                  ends_with(record.relativePath, ui::UI_DOCUMENT_EXTENSION);
+            if (!document) {
+                continue;
+            }
+            const std::optional<std::string> assetPath = database.asset_path_of(record.id);
+            const std::optional<std::string> filePath = database.file_path_of(record.id);
+            if (!assetPath.has_value() || !filePath.has_value()) {
+                continue;
+            }
+            CONJURE_TRY_ASSIGN(std::string text, database.vfs().read_text_file(*filePath));
+            input.documents.push_back(ui_document_source{*assetPath, record.id, std::move(text)});
+        }
+
+        const std::string &registryPath = project.ui.registry;
+        if (!registryPath.empty()) {
+            const std::optional<assets::asset_id> id = database.find_by_path(registryPath);
+            const std::optional<std::string> filePath = id.has_value() ? database.file_path_of(*id) : std::nullopt;
+            if (!filePath.has_value()) {
+                diagnostics.push_back(make_diagnostic(
+                  "UI_ASSET_NOT_FOUND",
+                  "project.json",
+                  "/ui/registry",
+                  std::format("ui.registry names {}, which the project does not hold", registryPath)
+                ));
+                return diagnostics_error(diagnostics);
+            }
+            CONJURE_TRY_ASSIGN(std::string text, database.vfs().read_text_file(*filePath));
+            input.registry = ui_registry_source{registryPath, std::move(text)};
+        }
+
+        CONJURE_TRY_ASSIGN(
+          const std::optional<std::string> projectFile,
+          read_state(scriptsFolder / std::filesystem::path(GAME_PROJECT_FILE_NAME))
+        );
+        if (projectFile.has_value()) {
+            input.rootNamespace = read_root_namespace(*projectFile);
+        }
+        return input;
+    }
+
+    core::result<std::vector<generated_file_state>> write_generated_files(
+      const std::filesystem::path &folder,
+      std::span<const generated_file> files
+    ) {
+        std::vector<std::string> stale = {};
+        const core::result<std::vector<core::vfs::native_entry>> entries = core::vfs::list_native_directory(folder);
+        if (!entries.has_value() && !entries.get_error().is(core::error_code::NOT_FOUND)) {
+            return io_failure(folder, "list", entries.get_error().message());
+        }
+        if (entries.has_value()) {
+            for (const core::vfs::native_entry &entry : entries.value()) {
+                const std::u8string utf8 = entry.path.filename().generic_u8string();
+                std::string name(utf8.begin(), utf8.end());
+                const bool named = std::any_of(files.begin(), files.end(), [&name](const generated_file &file) {
+                    return file.name == name;
+                });
+                if (entry.kind == core::vfs::native_entry_kind::REGULAR_FILE && is_owned_name(name) && !named) {
+                    stale.push_back(std::move(name));
+                }
+            }
+        }
+        std::sort(stale.begin(), stale.end());
+
+        // The removals go first: on a file system that ignores case, a facade renamed only in case ("Hud" from
+        // "HUD") is one file, which a removal after the write would delete.
+        std::vector<generated_file_state> target = {};
+        for (std::string &name : stale) {
+            target.push_back(generated_file_state{std::move(name), std::nullopt});
+        }
+        for (const generated_file &file : files) {
+            target.push_back(generated_file_state{file.name, file.text});
+        }
+        return change_states(folder, target);
+    }
+
+    core::result<std::vector<generated_file_state>> apply_generated_files(
+      const std::filesystem::path &folder,
+      std::span<const generated_file_state> states
+    ) {
+        std::vector<generated_file_state> reversed(states.rbegin(), states.rend());
+        CONJURE_TRY_ASSIGN(std::vector<generated_file_state> earlier, change_states(folder, reversed));
+        // The states it replaced, in the order of 'states'; a file already in its state replaces itself.
+        std::vector<generated_file_state> replaced(states.begin(), states.end());
+        for (generated_file_state &state : earlier) {
+            for (generated_file_state &slot : replaced) {
+                if (slot.name == state.name) {
+                    slot = std::move(state);
+                    break;
+                }
+            }
+        }
+        return replaced;
+    }
+
+    core::json::document generated_states_to_json(std::span<const generated_file_state> states) {
+        core::json::document json = core::json::document::array();
+        for (const generated_file_state &state : states) {
+            core::json::document item = core::json::document::object();
+            item.set("name", std::string_view(state.name));
+            if (state.text.has_value()) {
+                item.set("text", std::string_view(*state.text));
+            } else {
+                item.set_null("text");
+            }
+            json.push_back(item);
+        }
+        return json;
+    }
+
+    core::result<std::vector<generated_file_state>> generated_states_from_json(const core::json::value &json) {
+        if (!json.is_array()) {
+            return core::make_error(core::error_code::INVALID_ARGUMENT, "generated file states are a JSON array");
+        }
+        std::vector<generated_file_state> states = {};
+        for (const core::json::value item : json) {
+            const core::json::value name = item["name"];
+            const core::json::value text = item["text"];
+            if (!item.is_object() || !name.is_string() || !(text.is_string() || text.is_null())) {
+                return core::make_error(
+                  core::error_code::INVALID_ARGUMENT,
+                  "a generated file state is {{\"name\": string, \"text\": string or null}}"
+                );
+            }
+            if (!is_owned_name(name.as_string())) {
+                return core::make_error(
+                  core::error_code::INVALID_ARGUMENT,
+                  "'{}' is not a file the UI code generator writes",
+                  name.as_string()
+                );
+            }
+            generated_file_state state = {};
+            state.name = std::string(name.as_string());
+            if (text.is_string()) {
+                state.text = std::string(text.as_string());
+            }
+            states.push_back(std::move(state));
+        }
+        return states;
+    }
+}

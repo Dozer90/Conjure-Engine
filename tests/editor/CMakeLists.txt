@@ -71,6 +71,7 @@ set(CONJURE_EDITOR_TEST_SOURCES
     test_theme_library.cpp
     test_undo_stack.cpp
     test_user_settings.cpp
+    game_ui/test_game_ui_codegen.cpp
     protocol/test_access_token.cpp
     protocol/test_audit_log.cpp
     protocol/test_line_splitter.cpp
@@ -90,6 +91,7 @@ set(CONJURE_EDITOR_TEST_DEPS
     conjure::assets
     conjure::platform
     conjure::modules
+    conjure::ui
 )
 if(TARGET conjure::renderer)
     list(APPEND CONJURE_EDITOR_TEST_DEPS conjure::renderer conjure::rhi)
@@ -238,12 +240,19 @@ set(editorProtocolDocument "${PROJECT_SOURCE_DIR}/docs/generated/editor_protocol
 set(editorLanguageProbe "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/LanguageVersionProbe.cs")
 set(editorGameProjectTemplate "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Game/Game.csproj")
 set(editorScriptTemplates "${PROJECT_SOURCE_DIR}/managed/Conjure.Templates/Scripts")
+# The UI facade generator's committed output: the facades of the UI fixtures, which Conjure.TestScripts compiles.
+set(editorUiFixtures "${PROJECT_SOURCE_DIR}/tests/ui/data")
+set(editorUiFacades "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/Generated/UI")
+set(editorTestScriptsProject "${PROJECT_SOURCE_DIR}/managed/Conjure.TestScripts/Conjure.TestScripts.csproj")
 target_compile_definitions(conjure_editor_tests PRIVATE
     CONJURE_EDITOR_TEST_DATA_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorDataDirectory}>"
     CONJURE_EDITOR_PROTOCOL_DOCUMENT="$<PATH:CMAKE_PATH,NORMALIZE,${editorProtocolDocument}>"
     CONJURE_EDITOR_TEST_LANGUAGE_PROBE="$<PATH:CMAKE_PATH,NORMALIZE,${editorLanguageProbe}>"
     CONJURE_EDITOR_TEST_GAME_PROJECT_TEMPLATE="$<PATH:CMAKE_PATH,NORMALIZE,${editorGameProjectTemplate}>"
     CONJURE_EDITOR_TEST_SCRIPT_TEMPLATES_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorScriptTemplates}>"
+    CONJURE_EDITOR_TEST_UI_FIXTURES_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorUiFixtures}>"
+    CONJURE_EDITOR_TEST_UI_FACADES_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${editorUiFacades}>"
+    CONJURE_EDITOR_TEST_TEST_SCRIPTS_PROJECT="$<PATH:CMAKE_PATH,NORMALIZE,${editorTestScriptsProject}>"
     # The public headers, which the widget catalogue's test reads to hold the catalogue to the widgets' declarations.
     CONJURE_EDITOR_TEST_INCLUDE_DIR="$<PATH:CMAKE_PATH,NORMALIZE,${PROJECT_SOURCE_DIR}/engine/include>"
 )

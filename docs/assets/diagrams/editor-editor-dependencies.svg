@@ -8,7 +8,7 @@
 <circle cx="252" cy="110" r="8" fill="black"/>
 </mask>
 <mask id="node-bindings" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
-<circle cx="324" cy="262" r="8" fill="black"/>
+<circle cx="324" cy="186" r="8" fill="black"/>
 </mask>
 <mask id="node-core" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
 <circle cx="252" cy="186" r="8" fill="black"/>
@@ -25,21 +25,24 @@
 <circle cx="252" cy="414" r="8" fill="black"/>
 </mask>
 <mask id="node-physics" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
-<circle cx="324" cy="338" r="8" fill="black"/>
+<circle cx="324" cy="262" r="8" fill="black"/>
 </mask>
 <mask id="node-platform" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
 <circle cx="252" cy="490" r="8" fill="black"/>
 </mask>
 <mask id="node-renderer" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
-<circle cx="324" cy="414" r="8" fill="black"/>
+<circle cx="324" cy="338" r="8" fill="black"/>
 </mask>
 <mask id="node-rhi" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
-<circle cx="324" cy="490" r="8" fill="black"/>
+<circle cx="324" cy="414" r="8" fill="black"/>
 </mask>
 <mask id="node-scene" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
 <circle cx="252" cy="566" r="8" fill="black"/>
 </mask>
 <mask id="node-scripting" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
+<circle cx="324" cy="490" r="8" fill="black"/>
+</mask>
+<mask id="node-ui" maskUnits="userSpaceOnUse" x="0" y="0" width="576" height="722" style="mask-type:luminance"><rect width="576" height="722" fill="white"/>
 <circle cx="324" cy="566" r="8" fill="black"/>
 </mask>
 </defs>
@@ -50,13 +53,14 @@
 <path data-dependency="modules" data-consumer="editor" d="M252,414 L280,442" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
 <path data-dependency="platform" data-consumer="editor" d="M252,490 L280,518" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
 <path data-dependency="scene" data-consumer="editor" d="M252,566 L280,594" fill="none" stroke="#8c8c8c" stroke-width="2.5"/>
-<path data-dependency="bindings" data-consumer="editor" d="M324,262 L296,290" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
-<path data-dependency="physics" data-consumer="editor" d="M324,338 L296,366" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
-<path data-dependency="renderer" data-consumer="editor" d="M324,414 L296,442" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
-<path data-dependency="rhi" data-consumer="editor" d="M324,490 L296,518" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
-<path data-dependency="scripting" data-consumer="editor" d="M324,566 L296,594" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
+<path data-dependency="bindings" data-consumer="editor" d="M324,186 L296,214" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
+<path data-dependency="physics" data-consumer="editor" d="M324,262 L296,290" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
+<path data-dependency="renderer" data-consumer="editor" d="M324,338 L296,366" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
+<path data-dependency="rhi" data-consumer="editor" d="M324,414 L296,442" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
+<path data-dependency="scripting" data-consumer="editor" d="M324,490 L296,518" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
+<path data-dependency="ui" data-consumer="editor" d="M324,566 L296,594" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-dasharray="7 5"/>
 <path data-trunk="public" data-consumer="editor" d="M280,138 L280,604.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)"/>
-<path data-trunk="private" data-consumer="editor" d="M296,290 L296,604.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
+<path data-trunk="private" data-consumer="editor" d="M296,214 L296,604.5" fill="none" stroke="#8c8c8c" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 5"/>
 <text x="144" y="30" text-anchor="middle" fill="#c8c8c8" font-family="Futura Bk BT, sans-serif" font-size="19">Public</text>
 <text x="432" y="30" text-anchor="middle" fill="#c8c8c8" font-family="Futura Bk BT, sans-serif" font-size="19">Private</text>
 <a href="../../handbook/editor/editor.html" target="_top">
@@ -92,35 +96,40 @@
 <text x="144" y="552" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">scene</text>
 </a>
 <a href="../../handbook/engine/bindings.html" target="_top">
-<rect x="320" y="214" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-bindings)"/>
-<text x="432" y="248" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">bindings</text>
+<rect x="320" y="138" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-bindings)"/>
+<text x="432" y="172" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">bindings</text>
 </a>
 <a href="../../handbook/engine/physics.html" target="_top">
-<rect x="320" y="290" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-physics)"/>
-<text x="432" y="324" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">physics</text>
+<rect x="320" y="214" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-physics)"/>
+<text x="432" y="248" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">physics</text>
 </a>
 <a href="../../handbook/engine/renderer.html" target="_top">
-<rect x="320" y="366" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-renderer)"/>
-<text x="432" y="400" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">renderer</text>
+<rect x="320" y="290" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-renderer)"/>
+<text x="432" y="324" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">renderer</text>
 </a>
 <a href="../../handbook/engine/rhi.html" target="_top">
-<rect x="320" y="442" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-rhi)"/>
-<text x="432" y="476" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">rhi</text>
+<rect x="320" y="366" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-rhi)"/>
+<text x="432" y="400" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">rhi</text>
 </a>
 <a href="../../handbook/engine/scripting.html" target="_top">
-<rect x="320" y="518" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-scripting)"/>
-<text x="432" y="552" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">scripting</text>
+<rect x="320" y="442" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-scripting)"/>
+<text x="432" y="476" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">scripting</text>
+</a>
+<a href="../../handbook/engine/ui.html" target="_top">
+<rect x="320" y="518" width="224" height="56" rx="15" fill="#171717" stroke="#171717" stroke-width="3" mask="url(#node-ui)"/>
+<text x="432" y="552" text-anchor="middle" fill="#ffffff" font-family="Futura Bk BT, sans-serif" font-size="19">ui</text>
 </a>
 <circle data-port="assets" data-access="public" cx="252" cy="110" r="4" fill="#8c8c8c"/>
-<circle data-port="bindings" data-access="private" cx="324" cy="262" r="4" fill="#8c8c8c"/>
+<circle data-port="bindings" data-access="private" cx="324" cy="186" r="4" fill="#8c8c8c"/>
 <circle data-port="core" data-access="public" cx="252" cy="186" r="4" fill="#8c8c8c"/>
 <circle data-port="ecs" data-access="public" cx="252" cy="262" r="4" fill="#8c8c8c"/>
 <circle data-port="engine" data-access="public" cx="252" cy="338" r="4" fill="#8c8c8c"/>
 <circle data-port="modules" data-access="public" cx="252" cy="414" r="4" fill="#8c8c8c"/>
-<circle data-port="physics" data-access="private" cx="324" cy="338" r="4" fill="#8c8c8c"/>
+<circle data-port="physics" data-access="private" cx="324" cy="262" r="4" fill="#8c8c8c"/>
 <circle data-port="platform" data-access="public" cx="252" cy="490" r="4" fill="#8c8c8c"/>
-<circle data-port="renderer" data-access="private" cx="324" cy="414" r="4" fill="#8c8c8c"/>
-<circle data-port="rhi" data-access="private" cx="324" cy="490" r="4" fill="#8c8c8c"/>
+<circle data-port="renderer" data-access="private" cx="324" cy="338" r="4" fill="#8c8c8c"/>
+<circle data-port="rhi" data-access="private" cx="324" cy="414" r="4" fill="#8c8c8c"/>
 <circle data-port="scene" data-access="public" cx="252" cy="566" r="4" fill="#8c8c8c"/>
-<circle data-port="scripting" data-access="private" cx="324" cy="566" r="4" fill="#8c8c8c"/>
+<circle data-port="scripting" data-access="private" cx="324" cy="490" r="4" fill="#8c8c8c"/>
+<circle data-port="ui" data-access="private" cx="324" cy="566" r="4" fill="#8c8c8c"/>
 </svg>

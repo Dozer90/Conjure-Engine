@@ -166,6 +166,8 @@ set(CONJURE_EDITOR_CORE_SOURCES
     core/commands/commands_session.cpp
     core/commands/commands_theme.cpp
     core/commands/commands_view.cpp
+    core/game_ui/game_ui_codegen.cpp
+    core/game_ui/game_ui_codegen.h
     core/net/socket.h
     core/protocol/access_token.cpp
     core/protocol/audit_log.cpp
@@ -226,6 +228,7 @@ conjure_add_module(editor_core
         conjure::modules
         conjure::engine
     PRIVATE_DEPS
+        conjure::ui
         ${CONJURE_EDITOR_CORE_PRIVATE_DEPS}
     PRIVATE_DEFINES
         ${CONJURE_EDITOR_CORE_PRIVATE_DEFINES}
