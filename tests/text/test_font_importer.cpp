@@ -2,6 +2,7 @@
 #include "conjure/testing/truetype_builder.h"
 #include "text_test_support.h"
 
+#include "conjure/text/font_check.h"
 #include "conjure/text/font_document.h"
 #include "conjure/text/opentype_font.h"
 #include "conjure/text/register.h"
@@ -10,6 +11,8 @@
 #include "conjure/assets/asset_types.h"
 #include "conjure/core/json/document.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -57,6 +60,66 @@ namespace {
         );
         REQUIRE(facts.has_value());
         return std::string(facts.value().root()["family"].as_string());
+    }
+
+    // The copies each mutation loop tries, and the characters and glyphs it reads back from a copy that loads.
+    constexpr u32 MUTATED_COPIES = 10000;
+    constexpr std::array<char32_t, 8> MUTATION_CHARACTERS = {U' ', U'-', U'.', U'0', U'a', U'x', U'~', U'\u00E9'};
+    constexpr u16 MUTATION_GLYPHS_READ = 64;
+
+    // xorshift64: the same mutations on every platform and run.
+    [[nodiscard]] u64 next_random(u64 &state) noexcept {
+        state ^= state << 13u;
+        state ^= state >> 7u;
+        state ^= state << 17u;
+        return state;
+    }
+
+    /// <summary>
+    /// Overwrites 1 to 8 bytes of 'bytes' with random values, at positions below 'limit' (bytes.size() at most), and
+    /// cuts one copy in four short at a random length.
+    /// </summary>
+    void mutate(std::vector<std::byte> &bytes, usize limit, u64 &state) {
+        const u64 changes = 1 + next_random(state) % 8;
+        for (u64 change = 0; change < changes; ++change) {
+            const usize at = static_cast<usize>(next_random(state) % limit);
+            bytes[at] = static_cast<std::byte>(next_random(state));
+        }
+        if (next_random(state) % 4 == 0) {
+            bytes.resize(static_cast<usize>(next_random(state) % bytes.size()));
+        }
+    }
+
+    /// <summary>
+    /// The faces the source mutation loop starts from: one kerned through a legacy 'kern' table, one through GPOS
+    /// pair adjustment (formats 1 and 2, and an extension lookup).
+    /// </summary>
+    [[nodiscard]] std::vector<std::vector<std::byte>> mutation_faces() {
+        const u16 letterA = glyph_id(ligature_glyph::LETTER_A);
+        const u16 letterX = glyph_id(ligature_glyph::LETTER_X);
+        const u16 period = glyph_id(ligature_glyph::PERIOD);
+        conjure::testing::test_pair_classes classes = {};
+        classes.coverage = {letterA, letterX};
+        classes.xAdvances = {-20};
+        conjure::testing::test_gsub gpos = {};
+        gpos.lookups = {
+            conjure::testing::test_lookup{
+              .type = 2,
+              .subtables = {conjure::testing::pair_format1({{letterA, letterX, -40}, {letterX, period, -15}}),
+                conjure::testing::pair_format2(classes)}
+            },
+            conjure::testing::test_lookup{
+              .type = 2,
+              .subtables = {conjure::testing::pair_format1({{period, letterA, 12}})},
+              .viaExtension = true
+            },
+        };
+        gpos.featureLookups = {0, 1};
+        gpos.feature = "kern";
+        ligature_font_options positioned = {};
+        positioned.outlineGlyphs = true;
+        positioned.gpos = conjure::testing::build_gpos(gpos);
+        return {kerned_font(), make_ligature_font(positioned)};
     }
 }
 
@@ -338,5 +401,110 @@ TEST_SUITE("text/font_importer") {
         core::result<assets::import_output> bad = fixture.import(FONT_LICENCE_IMPORTER_ID, "fonts/LICENSE.txt");
         CONJURE_CHECK_ERROR(bad, font_error::FONT_LICENCE_INVALID);
         CHECK(contains(bad.get_error().message(), "LICENSE.txt"));
+    }
+
+    TEST_CASE("opentype_font - 10,000 mutated copies of a face parse and read back, or are refused, as the importer "
+              "and the font check read them [slow]") {
+        // A face is untrusted input: the importer parses it and the font check reads it. A mutated copy either loads,
+        // and every read stays inside it, or is refused; the sanitizer build sees any read past it.
+        const std::vector<std::vector<std::byte>> faces = mutation_faces();
+        const std::array<character_range, 1> printable = {{{0x20, 0x7E}}};
+        const std::array<u16, 4> kerned = {
+            glyph_id(ligature_glyph::LETTER_A), glyph_id(ligature_glyph::LETTER_X), glyph_id(ligature_glyph::PERIOD),
+            glyph_id(ligature_glyph::DIGIT_ZERO)
+        };
+        u64 state = 0x9E3779B97F4A7C15ull;
+        u64 checksum = 0;
+        u32 parsed = 0;
+        u32 refused = 0;
+        u32 checked = 0;
+        for (u32 copy = 0; copy < MUTATED_COPIES; ++copy) {
+            const std::vector<std::byte> &face = faces[copy % faces.size()];
+            std::vector<std::byte> mutated = face;
+            mutate(mutated, mutated.size(), state);
+            if (check_font_data(mutated, printable).has_value()) {
+                ++checked;
+            }
+            const core::result<face_metrics> metrics = read_face_metrics(mutated);
+            checksum += metrics.has_value() ? static_cast<u64>(metrics.value().unitsPerEm) : u64{0};
+            const core::result<opentype_font> font = opentype_font::parse(mutated);
+            if (!font.has_value()) {
+                ++refused;
+                continue;
+            }
+            ++parsed;
+            for (const char32_t character : MUTATION_CHARACTERS) {
+                checksum += static_cast<u64>(font.value().glyph_for(character));
+            }
+            std::vector<u16> glyphs = {};
+            for (u16 glyph = 0; glyph < MUTATION_GLYPHS_READ && glyph <= font.value().glyph_count(); ++glyph) {
+                glyphs.push_back(glyph);
+                checksum += static_cast<u64>(font.value().advance(glyph));
+            }
+            for (const u16 left : kerned) {
+                for (const u16 right : kerned) {
+                    checksum += static_cast<u64>(static_cast<u16>(font.value().kerning(left, right)));
+                }
+            }
+            checksum += static_cast<u64>(font.value().kerning_pairs(glyphs).size());
+            checksum += font.value().has_kerning() ? u64{1} : u64{0};
+        }
+        MESSAGE(
+          "parsed " << parsed << ", refused " << refused << " and passed the font check " << checked << " of "
+                    << MUTATED_COPIES << " mutated copies (checksum " << checksum << ")"
+        );
+        CHECK(parsed > 0);
+        CHECK(refused > 0);
+    }
+
+    TEST_CASE("font_family loader - 10,000 mutated copies of a cooked payload load and read back, or are refused "
+              "[slow]") {
+        // A cooked payload is untrusted input to a game: its tables are decoded and read at every frame's layout.
+        text_import_fixture fixture = {};
+        const std::vector<std::byte> face = kerned_font();
+        fixture.write("assets/fonts/face.ttf", face);
+        fixture.write("assets/fonts/test.font.json", font_document_text());
+        core::result<assets::import_output> imported = fixture.import(FONT_IMPORTER_ID, "fonts/test.font.json");
+        CONJURE_REQUIRE_OK(imported);
+        const std::vector<std::byte> payload = imported.value().assets[0].payload;
+        // The font program comes last: every other copy mutates only the head and tables before it.
+        REQUIRE(payload.size() > face.size());
+        const usize tablesEnd = payload.size() - face.size();
+        REQUIRE(std::equal(face.begin(), face.end(), payload.begin() + static_cast<std::ptrdiff_t>(tablesEnd)));
+
+        u64 state = 0xD1B54A32D192ED03ull;
+        u64 checksum = 0;
+        u32 loaded = 0;
+        u32 refused = 0;
+        for (u32 copy = 0; copy < MUTATED_COPIES; ++copy) {
+            std::vector<std::byte> mutated = payload;
+            mutate(mutated, copy % 2 == 0 ? tablesEnd : mutated.size(), state);
+            const core::result<font_family> family = fixture.load(mutated);
+            if (!family.has_value()) {
+                ++refused;
+                continue;
+            }
+            ++loaded;
+            for (const char32_t character : MUTATION_CHARACTERS) {
+                const u16 glyph = family.value().glyph_for(character);
+                checksum += static_cast<u64>(glyph);
+                for (const char32_t next : MUTATION_CHARACTERS) {
+                    const i16 kerning = family.value().kerning(glyph, family.value().glyph_for(next));
+                    checksum += static_cast<u64>(static_cast<u16>(kerning));
+                }
+            }
+            for (u16 glyph = 0; glyph < MUTATION_GLYPHS_READ; ++glyph) {
+                checksum += static_cast<u64>(family.value().advance(glyph));
+            }
+            checksum += family.value().metrics_at(16.0f).lineHeight > 0.0f ? u64{1} : u64{0};
+            checksum += static_cast<u64>(family.value().font_program().size());
+            checksum += static_cast<u64>(family.value().units_per_em());
+        }
+        MESSAGE(
+          "loaded " << loaded << " and refused " << refused << " of " << MUTATED_COPIES
+                    << " mutated copies (checksum " << checksum << ")"
+        );
+        CHECK(loaded > 0);
+        CHECK(refused > 0);
     }
 }
