@@ -14,7 +14,7 @@
     {"module": "rhi", "budget": null, "checked_by": null},
     {"module": "assets", "budget": null, "checked_by": null},
     {"module": "text", "budget": "U1: an opentype_font owns the font bytes its caller hands it plus one entry per sfnt table, and check_font_data allocates only a refusal's message; a layout cache holds a fixed number of runs (1,024 by default), each keeping the longest run it has held; the DYNAMIC glyph pool opens at most its page count (ui.text.dynamic_pool_pages, 16 by default) of 512 x 512 one-byte pages, 256 KiB each, on demand, and sizes its request tables (4,096 requests) when it is made; a warm frame of lookups and rasterising allocates nothing", "checked_by": "tests/text/test_glyph_pool.cpp 'glyph_pool - a warm frame allocates nothing'"},
-    {"module": "ui", "budget": "U0: nothing (the log category only)", "checked_by": "tests/ui/test_log_category.cpp"},
+    {"module": "ui", "budget": "U1: per instance, a 128-byte member slot and 4 bytes of pending and changed index lists per contract member, and per STRING member three string headers, three buffer indices and three buffers of the member's declared capacity (default 256 bytes, at most 64 KiB); per context, the instance table, the dirty-instance list and the registrations; a steady frame of staging and publishing allocates nothing", "checked_by": "tests/ui/test_store.cpp 'presentation_store - a steady frame of staging and publishing allocates nothing'"},
     {"module": "audio", "budget": null, "checked_by": null},
     {"module": "modules", "budget": null, "checked_by": null},
     {"module": "scene", "budget": null, "checked_by": null},

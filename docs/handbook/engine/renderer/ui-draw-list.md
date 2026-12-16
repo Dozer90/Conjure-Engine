@@ -19,7 +19,7 @@ kind: header
 |---|---|
 | [`ui_draw_command`](ui-draw-list/ui-draw-command.md) | One draw of a UI list: a range of its indices under one scissor, texture and material. |
 | [`ui_draw_list`](ui-draw-list/ui-draw-list.md) | The UI one context draws into one target in one frame. A list marked <code>gamePicture</code> is the game&#x27;s own UI on the picture the player sees: when no camera view renders into its target that frame, the renderer gives the target a UI-only view (cleared to opaque black, the UI drawn on it), so screen UI needs no camera. |
-| [`ui_vertex`](ui-draw-list/ui-vertex.md) | One UI vertex, laid out as <code>ui::draw_vertex</code> so extraction copies whole arrays (24 bytes). |
+| [`ui_vertex`](ui-draw-list/ui-vertex.md) | One UI vertex, laid out as <code><a href="../ui/draw-data/draw-vertex.html">ui::draw_vertex</a></code> so extraction copies whole arrays (24 bytes). |
 
 ## Enumerations
 
@@ -34,7 +34,7 @@ enum class ui_material : u8 {
 };
 ```
 
-How a UI command colours what it covers. The values follow <code>ui::draw_material</code>&#x27;s order, so extraction converts them as they are; later materials are appended when they are drawn.
+How a UI command colours what it covers. The values follow <code><a href="../ui/draw-data.html#symbol-draw-material">ui::draw_material</a></code>&#x27;s order, so extraction converts them as they are; later materials are appended when they are drawn.
 
 ## Constants
 

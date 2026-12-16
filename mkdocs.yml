@@ -1613,7 +1613,49 @@ nav:
               # BEGIN GENERATED HEADER NAV
               - "C++ guides":
                   - handbook/engine/ui/guides/index.md
+              - "context.h":
+                  - handbook/engine/ui/context.md
+                  - "context_desc": handbook/engine/ui/context/context-desc.md
+                  - "insets": handbook/engine/ui/context/insets.md
+                  - "ui_context": handbook/engine/ui/context/ui-context.md
+                  - "ui_context::registration": handbook/engine/ui/context/ui-context-registration.md
+              - "draw_data.h":
+                  - handbook/engine/ui/draw-data.md
+                  - "draw_command": handbook/engine/ui/draw-data/draw-command.md
+                  - "draw_data": handbook/engine/ui/draw-data/draw-data.md
+                  - "draw_vertex": handbook/engine/ui/draw-data/draw-vertex.md
+                  - "glyph_page_ref": handbook/engine/ui/draw-data/glyph-page-ref.md
+                  - "text_effect": handbook/engine/ui/draw-data/text-effect.md
+              - "handles.h":
+                  - handbook/engine/ui/handles.md
+                  - "element_handle": handbook/engine/ui/handles/element-handle.md
+                  - "instance_handle": handbook/engine/ui/handles/instance-handle.md
+                  - "renderer_target_ref": handbook/engine/ui/handles/renderer-target-ref.md
+                  - "subscription_handle": handbook/engine/ui/handles/subscription-handle.md
+              - "instance.h":
+                  - handbook/engine/ui/instance.md
+                  - "instance_desc": handbook/engine/ui/instance/instance-desc.md
+                  - "ui_instance": handbook/engine/ui/instance/ui-instance.md
               - "log_category.h": handbook/engine/ui/log-category.md
+              - "store.h":
+                  - handbook/engine/ui/store.md
+                  - "change_sink": handbook/engine/ui/store/change-sink.md
+                  - "member_layout": handbook/engine/ui/store/member-layout.md
+                  - "presentation_store": handbook/engine/ui/store/presentation-store.md
+                  - "presentation_store::member_slot": handbook/engine/ui/store/presentation-store-member-slot.md
+                  - "presentation_store::text_buffers": handbook/engine/ui/store/presentation-store-text-buffers.md
+                  - "presentation_store::value_cell": handbook/engine/ui/store/presentation-store-value-cell.md
+                  - "published_change": handbook/engine/ui/store/published-change.md
+                  - "write_conflict": handbook/engine/ui/store/write-conflict.md
+              - "ui_registry.h":
+                  - handbook/engine/ui/ui-registry.md
+                  - "registry_document": handbook/engine/ui/ui-registry/registry-document.md
+                  - "registry_entry": handbook/engine/ui/ui-registry/registry-entry.md
+                  - "ui_diagnostic": handbook/engine/ui/ui-registry/ui-diagnostic.md
+              - "value.h":
+                  - handbook/engine/ui/value.md
+                  - "change_cause": handbook/engine/ui/value/change-cause.md
+                  - "value_view": handbook/engine/ui/value/value-view.md
               # END GENERATED HEADER NAV
       - Editor:
           - handbook/editor.md

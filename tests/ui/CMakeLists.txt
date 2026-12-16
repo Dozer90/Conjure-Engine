@@ -6,7 +6,14 @@ endif()
 
 conjure_add_test_module(ui
     SOURCES
+        test_context.cpp
+        test_draw_data.cpp
+        test_handles.cpp
+        test_instance.cpp
         test_log_category.cpp
+        test_store.cpp
+        test_ui_registry.cpp
+        test_value.cpp
 )
 
 conjure_header_check(conjure_ui)
