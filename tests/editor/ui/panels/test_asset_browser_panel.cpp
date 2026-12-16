@@ -294,6 +294,35 @@ TEST_SUITE("editor/ui/panels/asset_browser_panel") {
         CHECK(record().text_of(headers[2]) == "Status");
     }
 
+    TEST_CASE("asset_browser_panel - lists the assets mount only, never the rows of another mount") {
+        editor_test::headless_editor editor = {};
+        (void) editor_test::write_tiny_png(editor.project_directory() / "assets" / "one.png");
+        (void) editor.ok("asset.import", core::json::object({{"source", "one.png"}}));
+        (void) editor.ok("scene.save");
+        (void) editor_test::write_tiny_png(editor.project_directory() / "packs" / "extra.png");
+
+        // A mount other than the project's assets, holding a file of its own, as the engine's content is.
+        assets::asset_database *database = editor.context().asset_database();
+        REQUIRE(database != nullptr);
+        CONJURE_REQUIRE_OK(database->add_mount("packs", "packs"));
+        CONJURE_REQUIRE_OK(database->scan());
+        bool otherRecord = false;
+        for (const assets::asset_record &entry : database->records()) {
+            otherRecord = otherRecord || database->asset_path_of(entry.id).value_or("").starts_with("packs://");
+        }
+        REQUIRE(otherRecord);
+
+        asset_browser_panel panel = {};
+        imgui_frame_scope scope(math::vec2(1280.0f, 800.0f));
+        editor_test::ui_kit uiKit;
+        frames(scope, panel, editor, 2);
+        CHECK(panel.rows_drawn() == 2);
+        for (const kit::record_item &row : items_of(kit::widget_kind::TABLE_ROW)) {
+            CHECK(record().text_of(row).starts_with("assets://"));
+            CHECK(record().text_of(row).find("packs://") == std::string_view::npos);
+        }
+    }
+
     TEST_CASE("asset_browser_panel - paths are drawn in the code font, the other columns in the UI font") {
         editor_test::headless_editor editor = {};
         testing::temp_directory directory = {};

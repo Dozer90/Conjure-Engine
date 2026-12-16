@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -209,8 +210,14 @@ namespace conjure::editor::ui {
     void asset_browser_panel::collect_rows(const assets::asset_database &database) {
         // The rows of this frame, in the vector of the last one (its strings' memory reused where it suffices).
         usize count = 0;
+        const std::span<const assets::asset_mount> mounts = database.mounts();
         for (const assets::asset_record &record : database.records()) {
             if (record.is_sub_asset()) {
+                continue;
+            }
+            // Only the project's own assets are listed: the engine's content (its read-only mount) is not the game
+            // maker's to reimport or delete.
+            if (record.mountIndex >= mounts.size() || mounts[record.mountIndex].name != "assets") {
                 continue;
             }
             const std::optional<std::string> assetPath = database.asset_path_of(record.id);
