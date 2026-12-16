@@ -13,8 +13,10 @@ which names the JSON pointer and line of every failure, and its canonical writer
 metrics with the font program and the licence record into a `font_family`, a `.ttf` keeps its facts, a licence text
 is checked to be UTF-8; the asset registration (`conjure.text.font` cooked only when referenced, with the tofu family
 as its pinned fallback and an export inspector naming `freetype` and the licence notice); and single-line layout with
-kerning and `measure()` through a fixed-capacity cache (12.2, 12.4). The glyph pool, the FreeType component, the
-other render modes, fallback chains and line breaking follow (27).
+kerning and `measure()` through a fixed-capacity cache (12.2, 12.4); and the DYNAMIC glyph pool (12.1.7, 12.1.8): R8
+pages filled on demand through the internal rasteriser interface, rasterised across the job system and packed in
+request order, with page eviction, the per-frame budget and the face lifetime rule across a font reload. The FreeType
+component behind that interface, the other render modes, fallback chains and line breaking follow (27).
 
 ## Public headers (`conjure/text/`)
 
@@ -25,21 +27,30 @@ other render modes, fallback chains and line breaking follow (27).
 | `opentype_font.h` | `opentype_font` (an sfnt font that owns its bytes: table directory, glyph count, `face_metrics`, advances, the character map stb_truetype selects, `kerning(left, right)`, `kerning_pairs(glyphs)`), `glyph_kerning`, `format4_glyph`, `format12_glyph`, `read_face_metrics`, `font_table`, `NO_GLYPH`, `MIN_UNITS_PER_EM`, `MAX_UNITS_PER_EM`, `MAX_KERNING_SUBTABLES` |
 | `font_document.h` | `font_document` and its parts (`font_faces`, `font_licence`, `font_render_settings`, `font_glyphs`, `font_atlas`), `parse_font_document`, `write_font_document`, `font_diagnostic`, `format_diagnostic`, the `font_error` category (`text.font`), `font_render_mode`, `font_hinting`, `font_glyph_set`, `glyph_set_ranges`, `font_licence_type`, `display_name` |
 | `text_layout.h` | `font_family` (the cooked payload of `conjure.text.font`, shared; `create_fallback()` is the tofu family; `identity()`, `metrics_at`, `glyph_for`, `advance`, `kerning`, `font_program`, `licence`), `font_ref`, `text_style`, `layout_request`, `positioned_glyph`, `text_metrics`, `laid_out_text`, `layout_cache` (`layout`, `measure`), the free `layout()`/`measure()` |
-| `register.h` | `register_asset_types`, the type names (`FONT_TYPE_NAME`, `FONT_FILE_TYPE_NAME`, `FONT_LICENCE_TYPE_NAME`), the importer ids, `FREETYPE_COMPONENT` |
+| `register.h` | `register_asset_types`, the type names (`FONT_TYPE_NAME`, `FONT_FILE_TYPE_NAME`, `FONT_LICENCE_TYPE_NAME`), the importer ids, `FREETYPE_COMPONENT`, `install_freetype_component`, `uninstall_glyph_rasteriser` |
+| `glyph_pool.h` | `glyph_pool` (`begin_frame`, `lookup`, `rasterise`, `result`, `page_pixels`, `dirty_pages`, `stats`), `glyph_key`, `glyph_placement`, `glyph_lookup`, `glyph_lookup_status`, `glyph_pool_desc`, `glyph_pool_stats`, `GLYPH_POOL_PAGE_SIZE`, `DEFAULT_GLYPH_POOL_PAGES`, `DEFAULT_RASTERISE_PER_FRAME`, `GLYPH_SUBPIXEL_PHASES`, `GLYPH_POOL_MAX_PAGES`, `NO_GLYPH_REQUEST` |
 | `font_check.h` | `check_font_data(data, characters)`, `character_range`: the check a file passes before a rasteriser reads it, computing the glyph of every named character as stb_truetype does |
 
 Private files: `opentype_font.cpp`, `font_check.cpp`, `font_document.cpp`, `log_category.cpp`; `font_family.cpp` and
 `font_family_data.h` (the family and its little-endian payload), `font_importers.h` with `font_importer.cpp` (the
 document importer and the family loader), `font_file_importer.cpp` (the `.ttf` importer and the `name` table reader),
-`font_licence.cpp`, `register.cpp`, `layout_cache.cpp`.
+`font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool); `glyph_rasteriser.h` with
+`glyph_rasteriser.cpp` (`detail::glyph_rasteriser`, its per-thread contexts and faces, the process's installation
+point, and the component's install and uninstall).
 
 ## Threading model
 
 Free functions and value types: no shared state, so any thread may call them on its own data. An `opentype_font` is
-movable, not copyable, and read-only after `parse()`, so its `kerning()` may be called from any thread. A
-`font_family` is a read-only shared payload: copies may be read from any thread, and a family's identity is a process
-counter, never an address. The importers and the loader's `load_cpu` run on asset workers; registration and a
-`layout_cache` are main-thread only.
+movable, not copyable, and read-only after `parse()`, so its `kerning()` and `kerning_pairs()` may be called from any
+thread. A `font_family` is a read-only shared payload: copies may be read from any thread, and a family's identity is a
+process counter, never an address. The importers and the loader's `load_cpu` run on asset workers; registration and a
+`layout_cache` are main-thread only. A `glyph_pool` is main-thread only except the jobs its `rasterise()` hands the job
+system: each thread rasterises through its own rasteriser context (indexed by `job_system::thread_index()` within that
+system, 0 for the calling thread), so `create_context()` runs on several threads at once; the main thread packs after
+the join, and faces are destroyed only on the main thread in `begin_frame()`, once nothing outside the pool holds their
+payload. The installed rasteriser is changed on the main thread between frames; a pool keeps the one it picked up,
+with its contexts and faces, until its next `begin_frame()` or its destruction, so shutdown ends the pool before the
+component's library unloads.
 
 ## Dependencies
 
@@ -51,7 +62,9 @@ editor kit (`conjure_editor_kit`) depend on it.
 
 `tests/text/` (`conjure_text_tests`), one file per public header plus `test_font_importer.cpp` (the importers and the
 loader; `text_test_support.h` registers the types over a memory file system); the fonts are built by hand
-(`conjure/testing/truetype_builder.h`), so no case needs a downloaded font. The kit's cases for its baked characters
+(`conjure/testing/truetype_builder.h`), so no case needs a downloaded font. The pool's cases install the fake
+rasteriser of `tests/text/support/` (the static library `conjure_text_test_fakes`: deterministic box glyphs, with
+counts of its contexts and faces). The kit's cases for its baked characters
 and the bundled fonts stay in `tests/editor/kit/text/`.
 
 ```

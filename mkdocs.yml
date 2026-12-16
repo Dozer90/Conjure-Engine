@@ -1579,6 +1579,14 @@ nav:
                   - "font_raster_sizes": handbook/engine/text/font-document/font-raster-sizes.md
                   - "font_render_settings": handbook/engine/text/font-document/font-render-settings.md
                   - "font_sdf_settings": handbook/engine/text/font-document/font-sdf-settings.md
+              - "glyph_pool.h":
+                  - handbook/engine/text/glyph-pool.md
+                  - "glyph_key": handbook/engine/text/glyph-pool/glyph-key.md
+                  - "glyph_lookup": handbook/engine/text/glyph-pool/glyph-lookup.md
+                  - "glyph_placement": handbook/engine/text/glyph-pool/glyph-placement.md
+                  - "glyph_pool": handbook/engine/text/glyph-pool/glyph-pool.md
+                  - "glyph_pool_desc": handbook/engine/text/glyph-pool/glyph-pool-desc.md
+                  - "glyph_pool_stats": handbook/engine/text/glyph-pool/glyph-pool-stats.md
               - "log_category.h": handbook/engine/text/log-category.md
               - "opentype_font.h":
                   - handbook/engine/text/opentype-font.md

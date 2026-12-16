@@ -21,6 +21,12 @@ kind: header
 class asset_type_registry;
 ```
 
+### `dynamic_library` {#symbol-dynamic-library}
+
+```cpp
+class dynamic_library;
+```
+
 ### `importer_registry` {#symbol-importer-registry}
 
 ```cpp
@@ -43,6 +49,13 @@ class importer_registry;
 
 ### Public
 
+#### `install_freetype_component` {#function-install-freetype-component}
+
+<div class="function-declaration" id="function-install-freetype-component-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; install_freetype_component(
+    <span class="k">const</span> <a href="../core/dynamic-library/dynamic-library.html">core::dynamic_library</a> &amp;library);</code></pre></div>
+
+<p>Installs the <code>conjure_freetype</code> component as the process&#x27;s glyph rasteriser: reads its entry points, checks its identity and replaces any rasteriser installed before. A library whose interface version, interface hash or FreeType version differs from the engine&#x27;s, or that lacks the component&#x27;s entry points, is refused with <code>FONT_RASTERISER_MISMATCH</code>, the message naming both identities; an unloaded library is <code>INVALID_ARGUMENT</code>. A refusal leaves the installed rasteriser as it was. The library must stay loaded until <code><a href="#function-uninstall-glyph-rasteriser-1">uninstall_glyph_rasteriser</a>()</code>. Main thread, between frames; called by the engine&#x27;s startup when it loads the component.</p>
+
 #### `register_asset_types` {#function-register-asset-types}
 
 <div class="function-declaration" id="function-register-asset-types-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/result/result.html">core::result</a>&lt;<span class="k">void</span>&gt; register_asset_types(
@@ -50,6 +63,12 @@ class importer_registry;
     <a href="../assets/asset-importer/importer-registry.html">assets::importer_registry</a> &amp;importers);</code></pre></div>
 
 <p>Registers the three types and their importers. Main thread, from the assets subsystem&#x27;s startup. Errors are those of the two registries (<code>TYPE_DUPLICATE</code>, <code>ALREADY_EXISTS</code>, ...).</p>
+
+#### `uninstall_glyph_rasteriser` {#function-uninstall-glyph-rasteriser}
+
+<div class="function-declaration" id="function-uninstall-glyph-rasteriser-1"><pre><code><span class="na">CONJURE_API</span> <span class="k">void</span> uninstall_glyph_rasteriser() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Removes the installed rasteriser; <code>DYNAMIC</code> text then draws nothing until one is installed again. A glyph pool keeps the rasteriser it picked up, with its contexts and faces, until its next <code>begin_frame()</code> or its destruction, so the engine&#x27;s shutdown destroys the UI&#x27;s pool, then calls this, then unloads the component&#x27;s library: no rasteriser code outlives its library. Main thread.</p>
 
 <!-- doc-content:notes:start -->
 

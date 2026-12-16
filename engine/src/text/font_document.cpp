@@ -38,6 +38,7 @@ namespace conjure::text {
             "FONT_FACE_MISSING",
             "FONT_FACE_INVALID",
             "FONT_LICENCE_INVALID",
+            "FONT_RASTERISER_MISMATCH",
         };
 
         constexpr std::array<std::string_view, 3> FONT_DOCUMENT_MODE_NAMES = {"DYNAMIC", "RASTER", "SDF"};

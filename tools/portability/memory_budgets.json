@@ -13,7 +13,7 @@
     {"module": "platform", "budget": null, "checked_by": null},
     {"module": "rhi", "budget": null, "checked_by": null},
     {"module": "assets", "budget": null, "checked_by": null},
-    {"module": "text", "budget": "U0: an opentype_font owns the font bytes its caller hands it plus one entry per sfnt table; check_font_data allocates only a refusal's message", "checked_by": "tests/text/test_font_check.cpp 'check_font_data - a font that passes is checked without allocating'"},
+    {"module": "text", "budget": "U1: an opentype_font owns the font bytes its caller hands it plus one entry per sfnt table, and check_font_data allocates only a refusal's message; a layout cache holds a fixed number of runs (1,024 by default), each keeping the longest run it has held; the DYNAMIC glyph pool opens at most its page count (ui.text.dynamic_pool_pages, 16 by default) of 512 x 512 one-byte pages, 256 KiB each, on demand, and sizes its request tables (4,096 requests) when it is made; a warm frame of lookups and rasterising allocates nothing", "checked_by": "tests/text/test_glyph_pool.cpp 'glyph_pool - a warm frame allocates nothing'"},
     {"module": "ui", "budget": "U0: nothing (the log category only)", "checked_by": "tests/ui/test_log_category.cpp"},
     {"module": "audio", "budget": null, "checked_by": null},
     {"module": "modules", "budget": null, "checked_by": null},

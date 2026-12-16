@@ -9,6 +9,8 @@
 // 12.1.15).
 //
 //   CONJURE_TRY(text::register_asset_types(types, importers));                      // engine start-up, main thread
+//   CONJURE_TRY(text::install_freetype_component(freetypeLibrary));                 // when the component is present
+//   text::uninstall_glyph_rasteriser();                                             // shutdown, before it unloads
 //
 // Font documents cook only when an export reaches them (COOK_WHEN_REFERENCED); the font files and licence texts they
 // name are their importer's sources, never cooked on their own (EXCLUDE_FROM_PACK). A licence text claims no file
@@ -24,11 +26,17 @@
 // text (nothing more for CC0-1.0), and last a blank line and licence.notice whenever it is not empty (the whole notice
 // of the commercial types). A family whose licence.notice is empty gives no notice when its type lists nothing or
 // only that notice (the commercial types).
-// Import failures join font_error (FONT_FACE_MISSING, FONT_FACE_INVALID, FONT_LICENCE_INVALID).
+// Import failures join font_error (FONT_FACE_MISSING, FONT_FACE_INVALID, FONT_LICENCE_INVALID), and so does a
+// refused component (FONT_RASTERISER_MISMATCH). The installed rasteriser is the one the DYNAMIC glyph pool uses
+// (glyph_pool.h); without one, DYNAMIC glyphs draw nothing.
 
 namespace conjure::assets {
     class asset_type_registry;
     class importer_registry;
+}
+
+namespace conjure::core {
+    class dynamic_library;
 }
 
 namespace conjure::text {
@@ -61,4 +69,23 @@ namespace conjure::text {
       assets::asset_type_registry &types,
       assets::importer_registry &importers
     );
+
+    /// <summary>
+    /// Installs the conjure_freetype component as the process's glyph rasteriser: reads its entry points, checks its
+    /// identity and replaces any rasteriser installed before. A library whose interface version, interface hash or
+    /// FreeType version differs from the engine's, or that lacks the component's entry points, is refused with
+    /// FONT_RASTERISER_MISMATCH, the message naming both identities; an unloaded library is INVALID_ARGUMENT. A
+    /// refusal leaves the installed rasteriser as it was. The library must stay loaded until
+    /// uninstall_glyph_rasteriser(). Main thread, between frames; called by the engine's startup when it loads the
+    /// component.
+    /// </summary>
+    [[nodiscard]] CONJURE_API core::result<void> install_freetype_component(const core::dynamic_library &library);
+
+    /// <summary>
+    /// Removes the installed rasteriser; DYNAMIC text then draws nothing until one is installed again. A glyph pool
+    /// keeps the rasteriser it picked up, with its contexts and faces, until its next begin_frame() or its
+    /// destruction, so the engine's shutdown destroys the UI's pool, then calls this, then unloads the component's
+    /// library: no rasteriser code outlives its library. Main thread.
+    /// </summary>
+    CONJURE_API void uninstall_glyph_rasteriser() noexcept;
 }

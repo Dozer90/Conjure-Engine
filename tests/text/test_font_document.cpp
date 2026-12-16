@@ -456,6 +456,7 @@ TEST_SUITE("text/font_document") {
         CHECK(font_error_name(font_error::FONT_FACE_MISSING) == "FONT_FACE_MISSING");
         CHECK(font_error_name(font_error::FONT_FACE_INVALID) == "FONT_FACE_INVALID");
         CHECK(font_error_name(font_error::FONT_LICENCE_INVALID) == "FONT_LICENCE_INVALID");
+        CHECK(font_error_name(font_error::FONT_RASTERISER_MISMATCH) == "FONT_RASTERISER_MISMATCH");
         CHECK(font_error_name(font_error::COUNT).empty());
         CHECK(core::make_error(font_error::FONT_PATH_INVALID).category_name() == "text.font");
 

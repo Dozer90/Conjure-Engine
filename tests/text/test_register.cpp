@@ -1,7 +1,9 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/truetype_builder.h"
+#include "fake_glyph_rasteriser.h"
 #include "text_test_support.h"
 
+#include "conjure/text/glyph_pool.h"
 #include "conjure/text/register.h"
 #include "conjure/text/text_layout.h"
 
@@ -10,9 +12,12 @@
 #include "conjure/assets/asset_type_registry.h"
 #include "conjure/assets/assets_error.h"
 #include "conjure/assets/cooked_blob.h"
+#include "conjure/core/dynamic_library.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/runtime_loading.h"
 #include "conjure/core/uuid.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,8 +25,8 @@
 
 // register.h (docs/design/19_ui_system.md 12.1.10, 12.1.14, 12.1.15): the three asset types with their flags, the
 // importers and the extensions they claim (none for a licence text), the font type's tofu fallback and export
-// inspector (the "freetype" component for DYNAMIC, one notice per family by its licence rule), and the types importing
-// in an asset database.
+// inspector (the "freetype" component for DYNAMIC, one notice per family by its licence rule), the types importing
+// in an asset database, and the rasteriser's install and uninstall.
 
 using namespace conjure;
 using namespace conjure::text;
@@ -119,6 +124,8 @@ TEST_SUITE("text/register") {
         CHECK(inspection.refusal.empty());
         REQUIRE(inspection.runtimeComponents.size() == 1);
         CHECK(inspection.runtimeComponents[0] == FREETYPE_COMPONENT);
+        // The export copies the component the inspector names by the runtime's own name for it.
+        CHECK(FREETYPE_COMPONENT == core::runtime_component_name(core::runtime_component::FREETYPE));
         REQUIRE(inspection.notices.size() == 1);
         CHECK(
           inspection.notices[0] ==
@@ -223,5 +230,61 @@ TEST_SUITE("text/register") {
             CHECK(database.status_of(*notes) == assets::asset_record_status::NO_IMPORTER);
         }
         jobs.stop();
+    }
+
+    TEST_CASE("register - uninstall_glyph_rasteriser removes the installed rasteriser and a glyph pool then queues "
+              "nothing") {
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_key key = {};
+        key.family = family.identity();
+        key.sizeQuarterPx = 64;
+        key.glyph = 5;
+
+        const std::shared_ptr<fake_glyph_rasteriser> fake = std::make_shared<fake_glyph_rasteriser>();
+        detail::install_glyph_rasteriser(fake);
+        CHECK(detail::installed_glyph_rasteriser() == fake);
+        uninstall_glyph_rasteriser();
+        CHECK(detail::installed_glyph_rasteriser() == nullptr);
+
+        glyph_pool pool = {};
+        pool.begin_frame();
+        const glyph_lookup found = pool.lookup(family, key);
+        CHECK(found.status == glyph_lookup_status::REQUESTED);
+        CHECK(found.request == NO_GLYPH_REQUEST);
+        pool.rasterise(nullptr);
+        CHECK(fake->counters().contextsCreated == 0);
+        CHECK(pool.stats().glyphsRasterised == 0);
+    }
+
+    TEST_CASE("register - install_freetype_component refuses an unloaded library and a library without the "
+              "component's entry points, keeping the installed rasteriser") {
+        const scoped_fake_rasteriser fake = {};
+        const std::shared_ptr<detail::glyph_rasteriser> installed = detail::installed_glyph_rasteriser();
+        REQUIRE(installed != nullptr);
+
+        const core::dynamic_library unloaded = {};
+        const core::result<void> refused = install_freetype_component(unloaded);
+        REQUIRE_FALSE(refused.has_value());
+        CONJURE_CHECK_ERROR(refused, core::error_code::INVALID_ARGUMENT);
+        CHECK(detail::installed_glyph_rasteriser() == installed);
+
+#if defined(_WIN32)
+        const char *systemLibrary = "kernel32.dll";
+#elif defined(__linux__)
+        const char *systemLibrary = "libc.so.6";
+#else
+        const char *systemLibrary = nullptr;
+#endif
+        if (systemLibrary == nullptr) {
+            return;
+        }
+        core::result<core::dynamic_library> library = core::dynamic_library::load(systemLibrary);
+        CONJURE_REQUIRE_OK(library);
+        const core::result<void> foreign = install_freetype_component(library.value());
+        CONJURE_CHECK_ERROR(foreign, font_error::FONT_RASTERISER_MISMATCH);
+        REQUIRE_FALSE(foreign.has_value());
+        CHECK(foreign.get_error().message().find("conjure_freetype_identity") != std::string::npos);
+        CHECK(detail::installed_glyph_rasteriser() == installed);
     }
 }

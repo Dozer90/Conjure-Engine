@@ -29,7 +29,8 @@
 namespace conjure::text {
 
     /// <summary>
-    /// Failures of a font document and of the font importer that reads it (doc 19 12.1.2, 12.1.14).
+    /// Failures of a font document, of the font importer that reads it and of the rasteriser's installation (doc 19
+    /// 12.1.2, 12.1.14, 12.1.15).
     /// </summary>
     enum class font_error : u16 {
         NONE = 0,
@@ -46,6 +47,7 @@ namespace conjure::text {
         FONT_FACE_MISSING,          // the importer cannot read a face file the document names
         FONT_FACE_INVALID,          // a face file is not a font a rasteriser can read (the font check refuses it)
         FONT_LICENCE_INVALID,       // the licence file the document names is not UTF-8 text
+        FONT_RASTERISER_MISMATCH,   // a rasteriser component of another build: its identity differs from the engine's
         COUNT
     };
 
