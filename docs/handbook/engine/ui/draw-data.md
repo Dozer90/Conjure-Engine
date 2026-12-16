@@ -66,7 +66,7 @@ Where the page lives.
 <div class="function-declaration" id="function-pack-display-colour-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="na">CONJURE_API</span> <a href="../core/types.html#symbol-u32">u32</a> pack_display_colour(
     <a href="../core/math/glm-types.html#symbol-vec4">math::vec4</a> linearColour) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Packs a linear <code>COLOUR</code> value, clamped to [0, 1], into a <code><a href="draw-data/draw-vertex.html">draw_vertex</a></code> colour: each channel encoded once to display-referred sRGB (alpha stays linear), rounded to 8 bits, red in the low <code><a href="../core/types.html#symbol-byte">byte</a></code> (13.1, 13.3).</p>
+<p>Packs a linear <code>COLOUR</code> value, clamped to [0, 1], into a <code><a href="draw-data/draw-vertex.html">draw_vertex</a></code> colour: each channel encoded once to display-referred sRGB (alpha stays linear), rounded to 8 bits, red in the low <code><a href="../core/types.html#symbol-byte">byte</a></code>.</p>
 
 <!-- doc-content:notes:start -->
 

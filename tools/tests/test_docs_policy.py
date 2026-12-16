@@ -192,6 +192,24 @@ class PublicationPolicyTests(unittest.TestCase):
         text = "The user's choice (the user's decision) wins."
         self.assertEqual(docs_policy.sanitize(text), text)
 
+    def test_doc_shorthand_with_deep_or_two_digit_sections_is_removed_whole(self):
+        for text, expected in (
+            ("How a family's glyph images are made (doc 19 12.1.3). This build renders DYNAMIC only.",
+             "How a family's glyph images are made. This build renders DYNAMIC only."),
+            ("Failures of a font document and of the importer (doc 19 12.1.2, 12.1.14, 12.1.15).",
+             "Failures of a font document and of the importer."),
+            ("The FreeType component (doc 19 D64) loads at startup.",
+             "The FreeType component loads at startup."),
+            ("One fixed order (doc 19 18.2): objects first.", "One fixed order: objects first."),
+        ):
+            with self.subTest(text=text):
+                cleaned = docs_policy.sanitize(text)
+                self.assertEqual(cleaned, expected)
+                self.assertEqual(docs_policy.broken_prose(cleaned), [])
+        for text in ("A value (12.5) and a ratio (10.5) stay.", "The font document (doc comment) stays."):
+            with self.subTest(text=text):
+                self.assertEqual(docs_policy.sanitize(text), text)
+
     def test_what_a_removed_citation_leaves_behind_is_reported(self):
         for text in ("a ticket for the module owner ().", "a command its body cannot take ( and the table).",
                      "the CPU IBL bake of ).", "no copy-control base class (decision of).",

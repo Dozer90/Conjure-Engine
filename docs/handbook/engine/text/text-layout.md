@@ -17,11 +17,11 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`font_licence_record`](text-layout/font-licence-record.md) | The licence record a cooked family carries (12.1.10): what the export inspector reads and the notices print. Its strings view the family&#x27;s payload: valid while the family, or a copy of it, is held. |
+| [`font_licence_record`](text-layout/font-licence-record.md) | The licence record a cooked family carries: what the export inspector reads and the notices print. Its strings view the family&#x27;s payload: valid while the family, or a copy of it, is held. |
 | [`laid_out_text`](text-layout/laid-out-text.md) | A run&#x27;s glyphs and box, owned by the cache: valid until the next <code>layout()</code> or <code>measure()</code> on that cache. |
 | [`layout_cache::entry`](text-layout/layout-cache-entry.md) |  |
 | [`layout_request`](text-layout/layout-request.md) | What <code>layout()</code> and <code>measure()</code> set: text in one style on one line, UTF-8 in char storage as the UI store holds it (validated). Text past <code>maxWidthPx</code> is cut at a glyph boundary and the result says so; this build neither wraps nor adds an ellipsis. <code>maxWidthPx</code> 0 means no limit, not no room: a caller whose box is 0 pixels wide or less lays nothing out rather than asking for 0. A <code>maxWidthPx</code> that is negative or not finite is refused. |
-| [`line_metrics`](text-layout/line-metrics.md) | Vertical metrics of a family at one pixel size (12.1.4): the ascender above the baseline, the descender below it (negative), and the distance from one baseline to the next. |
+| [`line_metrics`](text-layout/line-metrics.md) | Vertical metrics of a family at one pixel size: the ascender above the baseline, the descender below it (negative), and the distance from one baseline to the next. |
 | [`positioned_glyph`](text-layout/positioned-glyph.md) | A laid-out glyph: its id, its pen position on the line (pixels from the run&#x27;s origin, kerning applied) and the <code><a href="../core/types.html#symbol-byte">byte</a></code> offset of the character it came from. |
 | [`text_metrics`](text-layout/text-metrics.md) | A run&#x27;s box: its size (width to the last advance, height one line), its baseline from the top, and whether <code>maxWidthPx</code> cut it. |
 | [`text_style`](text-layout/text-style.md) | How a run is set: its family and size (12.2). add weight, style, tracking and features. |

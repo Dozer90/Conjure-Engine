@@ -48,7 +48,7 @@ PROVENANCE = re.compile(r"(?i)\b(?:code[- ]sweep(?:\s+F\d+)?|lead architect|area
                         r"|cross-area (?:decisions?|resolutions?)"
                         r"|AI[- ](?:authored|design decisions?|planning))\b")
 BARE_AUTHORITY = re.compile(r"(?i)\b(?:CONVENTIONS|ARCHITECTURE|DESIGN_DOC)\s+\d+(?:\.\d+)*")
-SHORTHAND = re.compile(r"(?<![\w.])(?:0\d|1\d)[a-z]?[ \t]+(?:\d+\.\d+|[" + DECISION_PREFIXES + r"]\d{1,2}\b)"
+SHORTHAND = re.compile(r"(?<![\w.])(?:0\d|1\d)[a-z]?[ \t]+(?:\d+(?:\.\d+)+|[" + DECISION_PREFIXES + r"]\d{1,2}\b)"
                        r"(?:[ \t]+steps?[ \t]+[\d, and-]+)?")
 SWEEP_ID = re.compile(r"(?i)\bcode[- ]sweep\s+(?-i:F\d{3,}|FT\d+)\b")
 # Rollout labels and the owner's sign-offs: the plan's phases and grafts, its memos, and the owner's decisions.
@@ -61,8 +61,9 @@ DESIGN_SECTION = re.compile(r"(?i)(?:\b[\w-]+[ \t]+)?\bdesign[ \t]+\d+(?:\.\d+)+
 APPROVAL = re.compile(r"(?i)\bthe owner can approve\b")
 # A design section is cited bare: "3.16.12" anywhere (three levels, a section of 3 or above), or "3.14" as an item of
 # a parenthesis, "(3.14, 3.15)", "(3.16.12: why)". Two-level numbers count only in parentheses that hold no plain
-# value (_section_items), so "(2.4, 1.2, 0.36)", "(4.5)", "(4.5:1)", and "section 4.2" stay.
-SECTION_NUMBER = r"[2-9]\.[1-9]\d?(?:\.[1-9]\d?)?"
+# value (_section_items), so "(2.4, 1.2, 0.36)", "(4.5)", "(4.5:1)", and "section 4.2" stay. A parenthesis item may
+# also start 10 to 19, as the sections of the longer design documents do ("(12.1.14, 12.1.15)").
+SECTION_NUMBER = r"(?:[2-9]|1\d)\.[1-9]\d?(?:\.[1-9]\d?)?"
 NESTED_SECTION = re.compile(r"(?<![\w.])[3-9]\.[1-9]\d?\.[1-9]\d?(?:'s\b)?(?![\w%]|\.\d)")
 SECTION_ITEM = re.compile(r"^\s*(?:(?:0\d|1\d)[a-z]?\s+)?(?:sections?\s+)?" + SECTION_NUMBER
                           + r"(?:\s+(?:and|to)\s+" + SECTION_NUMBER + r")*"
@@ -186,7 +187,7 @@ def _parenthesis(match: re.Match) -> str:
         cleaned = _without_section_items(cleaned)
     cleaned = _reference_fragments(cleaned)
     cleaned = re.sub(r"(?i)\b(?:code sweep|design record|cross-area decisions?|binding design)\b", "", cleaned)
-    meaningful = re.sub(r"(?i)\b(?:and|or|of|the|see|sections?|items?|decisions?|to|from|as|in|above|below|rule)\b",
+    meaningful = re.sub(r"(?i)\b(?:and|or|of|the|see|doc|sections?|items?|decisions?|to|from|as|in|above|below|rule)\b",
                         "", cleaned)
     meaningful = re.sub(r"[\d\W_]+", "", meaningful)
     if not meaningful:

@@ -27,7 +27,7 @@ kind: header
 enum class runtime_component : u8 {
     CSHARP_RUNTIME = 0,         // the .NET host (hostfxr) and through it the game's managed assemblies
     GAME_MODULE = 1,            // a native module the export lists (the game module and its native modules)
-    FREETYPE = 2,               // conjure_freetype (doc)
+    FREETYPE = 2,               // conjure_freetype
     GRAPHICS_API_LOADER = 3,    // the system's Vulkan loader
     WINDOW_SYSTEM = 4,          // the window-system libraries GLFW loads (X11, Wayland, xkbcommon, ...)
     AUDIO_BACKEND = 5,          // the operating-system audio libraries miniaudio loads (ALSA, PulseAudio, ...)

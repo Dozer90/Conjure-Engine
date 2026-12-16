@@ -24,7 +24,7 @@ kind: header
 | [`font_dynamic_settings`](font-document/font-dynamic-settings.md) | <code>render.dynamic</code>. It holds no setting in this build (its <code>prewarm</code> arrives in a later version); an empty block is kept as written. |
 | [`font_faces`](font-document/font-faces.md) | <code>faces</code>: the font files of the family, paths relative to the document. This build reads <code>regular</code> only. |
 | [`font_glyphs`](font-document/font-glyphs.md) | <code>glyphs</code>: the characters the family is expected to draw. This build reads <code>sets</code> only. |
-| [`font_licence`](font-document/font-licence.md) | <code>licence</code>: what the export lists for the family and whether it may ship it (doc .10). |
+| [`font_licence`](font-document/font-licence.md) | <code>licence</code>: what the export lists for the family and whether it may ship it. |
 | [`font_raster_settings`](font-document/font-raster-settings.md) | <code>render.raster</code>: read when the mode is <code>RASTER</code> (a later version); validated and kept otherwise. |
 | [`font_raster_sizes`](font-document/font-raster-sizes.md) | <code>render.raster.sizes</code>: &quot;<code>AUTO</code>&quot; (the sizes the project uses) or a list of positive pixel sizes at scale 1. |
 | [`font_render_settings`](font-document/font-render-settings.md) | <code>render</code>: the mode and its settings. |
@@ -55,7 +55,7 @@ enum class font_error : u16 {
 };
 ```
 
-Failures of a font document, of the font importer that reads it and of the rasteriser&#x27;s installation (doc .2, 12.1.14, 12.1.15).
+Failures of a font document, of the font importer that reads it and of the rasteriser&#x27;s installation.
 
 ### `font_glyph_set` {#symbol-font-glyph-set}
 
@@ -77,7 +77,7 @@ enum class font_glyph_set : u8 {
 };
 ```
 
-The named blocks of <code>glyphs.sets</code> (doc .2).
+The named blocks of <code>glyphs.sets</code>.
 
 ### `font_hinting` {#symbol-font-hinting}
 
@@ -107,7 +107,7 @@ enum class font_licence_type : u8 {
 };
 ```
 
-The licence types a document declares (doc .10), by their SPDX identifiers where one exists. The engine does not interpret licences; the type selects what the export lists and whether it may ship the font.
+The licence types a document declares, by their SPDX identifiers where one exists. The engine does not interpret licences; the type selects what the export lists and whether it may ship the font.
 
 ### `font_render_mode` {#symbol-font-render-mode}
 
@@ -119,7 +119,7 @@ enum class font_render_mode : u8 {
 };
 ```
 
-How a family&#x27;s glyph images are made (doc .3). This build renders <code>DYNAMIC</code> only; <code>RASTER</code> and <code>SDF</code> are refused with <code>FONT_MODE_NOT_SUPPORTED</code> until a later version of Conjure adds them.
+How a family&#x27;s glyph images are made. This build renders <code>DYNAMIC</code> only; <code>RASTER</code> and <code>SDF</code> are refused with <code>FONT_MODE_NOT_SUPPORTED</code> until a later version of Conjure adds them.
 
 ## Constants
 
@@ -130,7 +130,7 @@ How a family&#x27;s glyph images are made (doc .3). This build renders <code>DYN
 | <a id="variable-DEFAULT_ATLAS_PAGE_SIZE"></a><code>DEFAULT_ATLAS_PAGE_SIZE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1024</span></code> |  |
 | <a id="variable-DEFAULT_SDF_BAKE_EM_PX"></a><code>DEFAULT_SDF_BAKE_EM_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">48</span></code> |  |
 | <a id="variable-DEFAULT_SDF_SPREAD_PX"></a><code>DEFAULT_SDF_SPREAD_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">6</span></code> |  |
-| <a id="variable-DEFAULT_SUBPIXEL_BELOW_PX"></a><code>DEFAULT_SUBPIXEL_BELOW_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">24</span></code> | The defaults of the optional settings (doc .2). |
+| <a id="variable-DEFAULT_SUBPIXEL_BELOW_PX"></a><code>DEFAULT_SUBPIXEL_BELOW_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">24</span></code> | The defaults of the optional settings. |
 | <a id="variable-FONT_DOCUMENT_EXTENSION"></a><code>FONT_DOCUMENT_EXTENSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">".font.json"</span></code> | The file name ending of a font document. |
 | <a id="variable-FONT_DOCUMENT_FORMAT"></a><code>FONT_DOCUMENT_FORMAT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.font"</span></code> | The document&#x27;s &quot;format&quot; and the newest &quot;version&quot; this build reads. |
 | <a id="variable-FONT_DOCUMENT_VERSION"></a><code>FONT_DOCUMENT_VERSION</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">1</span></code> |  |
@@ -138,7 +138,7 @@ How a family&#x27;s glyph images are made (doc .3). This build renders <code>DYN
 | <a id="variable-MAX_ATLAS_PAGE_SIZE"></a><code>MAX_ATLAS_PAGE_SIZE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">4096</span></code> |  |
 | <a id="variable-MAX_SDF_BAKE_EM_PX"></a><code>MAX_SDF_BAKE_EM_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature">MAX_ATLAS_PAGE_SIZE</code> | The largest <code>SDF</code> bake em: a glyph baked at a larger em could not fit the largest atlas page. |
 | <a id="variable-MAX_SDF_SPREAD_PX"></a><code>MAX_SDF_SPREAD_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">32</span></code> |  |
-| <a id="variable-MAX_SUBPIXEL_BELOW_PX"></a><code>MAX_SUBPIXEL_BELOW_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">4096</span></code> | The ranges the schema allows for the numeric settings (doc .2; the spread is the range FreeType&#x27;s sdf module accepts). A larger subpixel threshold than <code>MAX_SUBPIXEL_BELOW_PX</code> is refused as a typo. |
+| <a id="variable-MAX_SUBPIXEL_BELOW_PX"></a><code>MAX_SUBPIXEL_BELOW_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">4096</span></code> | The ranges the schema allows for the numeric settings (doc; the spread is the range FreeType&#x27;s sdf module accepts). A larger subpixel threshold than <code>MAX_SUBPIXEL_BELOW_PX</code> is refused as a typo. |
 | <a id="variable-MIN_ATLAS_PAGE_SIZE"></a><code>MIN_ATLAS_PAGE_SIZE</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">256</span></code> |  |
 | <a id="variable-MIN_SDF_SPREAD_PX"></a><code>MIN_SDF_SPREAD_PX</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> <a href="../core/types.html#symbol-u32">u32</a></code> | <code class="signature"><span class="mi">2</span></code> |  |
 

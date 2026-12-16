@@ -43,7 +43,7 @@ class importer_registry;
 | <a id="variable-FONT_LICENCE_IMPORTER_ID"></a><code>FONT_LICENCE_IMPORTER_ID</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_<wbr>licence_<wbr>importer"</span></code> |  |
 | <a id="variable-FONT_LICENCE_TYPE_NAME"></a><code>FONT_LICENCE_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font_<wbr>licence"</span></code> |  |
 | <a id="variable-FONT_TYPE_NAME"></a><code>FONT_TYPE_NAME</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"conjure.text.font"</span></code> | The asset types the module registers: the font document&#x27;s cooked family, the font files and the licence texts a document names. |
-| <a id="variable-FREETYPE_COMPONENT"></a><code>FREETYPE_COMPONENT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"freetype"</span></code> | The runtime component a <code>DYNAMIC</code> font needs in an export (12.1.15). |
+| <a id="variable-FREETYPE_COMPONENT"></a><code>FREETYPE_COMPONENT</code> | <code class="signature"><span class="k">inline</span> <span class="k">constexpr</span> std::<wbr>string_<wbr>view</code> | <code class="signature"><span class="s">"freetype"</span></code> | The runtime component a <code>DYNAMIC</code> font needs in an export. |
 
 ## Functions
 

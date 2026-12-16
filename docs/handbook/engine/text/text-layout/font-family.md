@@ -106,7 +106,7 @@ class CONJURE_API font_family
 
 <div class="function-declaration" id="function-licence-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="font-licence-record.html">font_licence_record</a> licence() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The document&#x27;s licence record (12.1.10); <code>UNDECLARED</code> and empty for tofu.</p>
+<p>The document&#x27;s licence record; <code>UNDECLARED</code> and empty for tofu.</p>
 
 #### `metrics_at` {#function-metrics-at}
 
