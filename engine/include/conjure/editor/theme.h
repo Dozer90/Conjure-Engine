@@ -171,7 +171,7 @@ namespace conjure::editor {
 
     /// <summary>
     /// One colour role: its name in the file, its member of theme_colours and whether a file may leave it out (the
-    /// five roles of 04b 3.16.2, which take a value derived from the theme's own colours instead of the base's).
+    /// five roles that take a value derived from the theme's own colours instead of the base's).
     /// </summary>
     struct theme_colour_role {
         std::string_view name = {};
