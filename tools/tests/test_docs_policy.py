@@ -64,6 +64,38 @@ class PublicationPolicyTests(unittest.TestCase):
         text = "Registers components into the ECS (wave 4,\ndocs/design/06_engine_loop.md 3.4)."
         self.assertEqual(docs_policy.sanitize(text), "Registers components into the ECS.")
 
+    def test_wave_units_and_numbered_items_leave_the_contract_intact(self):
+        for text, expected in (
+            ("Uses a software adapter (W5-GOLDEN-NIGHTLY-B).", "Uses a software adapter."),
+            ("The callback (code sweep W3-CS-L4, after loading) runs once.", "The callback (after loading) runs once."),
+            ("The two menus (code sweep W5-EDITOR-MENUS-B and -C) open.", "The two menus open."),
+            ("The build (W5-LINUX-DEV-BUILD-2) passes.", "The build passes."),
+            ("The module registers the type (09 item 15a).", "The module registers the type."),
+            ("The limit (09 item 15(j)) holds.", "The limit holds."),
+            ("The limit (09 Item 15a) holds.", "The limit holds."),
+            ("The limit (09 item\n15a) holds.", "The limit holds."),
+            ("The rule (doc 09 item 15a: only one device) applies.", "The rule (only one device) applies."),
+            ("The rule (Doc 09 item 15a: only once) applies.", "The rule (only once) applies."),
+            ("The widget (`W5-EDITOR-MENUS-B`) is ready.", "The widget is ready."),
+            ("Drives the failure rules of 06 section 6 in headless tests.",
+             "Drives the failure rules in headless tests."),
+            ("A panel (04b section 3.16.2,\nW5-EDITOR-MENUS-C) opens.", "A panel opens."),
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(docs_policy.findings(text))
+                self.assertEqual(docs_policy.sanitize(text), expected)
+                self.assertEqual(docs_policy.findings(expected), [])
+                self.assertEqual(docs_policy.sanitize(expected), expected)
+
+    def test_wave_and_item_lookalikes_are_preserved(self):
+        for text in ("Use W5 or W5-12 for the key.", "The list shows 10 items and 12 rows.",
+                     "The log shows 10 items 2 seconds after loading.", "Evaluate `n = W5-X;` first.",
+                     "Compute `v = W5-AB-CD;`.", "Use <code>return W5-AB-CD;</code> here.",
+                     "Read section 6 and item 15a.", "Version 1.09 item 15a is available."):
+            with self.subTest(text=text):
+                self.assertEqual(docs_policy.findings(text), [])
+                self.assertEqual(docs_policy.sanitize(text), text)
+
     def test_normal_runtime_and_section_names_are_preserved(self):
         text = "Use a .NET 8 host and read section 4.2 for the state() contract."
         self.assertEqual(docs_policy.sanitize(text), text)

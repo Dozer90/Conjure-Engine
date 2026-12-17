@@ -40,7 +40,10 @@ def design_ids(records: pathlib.Path = DESIGN_RECORDS) -> list[str]:
 _IDS = design_ids()
 DECISION_ID = re.compile(r"(?<![\w:])(?:(?:" + ("|".join(_IDS) if _IDS else "[" + DECISION_PREFIXES + r"]\d{1,2}")
                          + r")(?:\.\d+)*|F\d{3,}|FT\d+)(?![\w])")
-WAVE = re.compile(r"(?i)\b(?:(?:later|lower|higher|per)[- ]waves?\b|waves?"
+# Unit names such as W3-CS-L4 have multiple suffixes. Keep subtractions like W5-X intact.
+WAVE_UNIT = r"W\d+[A-Z]?-[A-Z]{2,}(?:-[A-Z0-9]+)+"
+WAVE = re.compile(rf"(?i)\b(?:(?-i:{WAVE_UNIT})(?:[ \t]+and[ \t]+-(?-i:[A-Z]))?\b"
+                  r"|(?:later|lower|higher|per)[- ]waves?\b|waves?"
                   r"[- ]+\d+[a-z]?(?:\s*(?:to|and|[-–])\s*\d+[a-z]?)?)")
 PROVENANCE = re.compile(r"(?i)\b(?:code[- ]sweep(?:\s+F\d+)?|lead architect|area [A-H] judge"
                         r"|binding design|binding record|binding text|design[- ]records?|decision[- ]records?"
@@ -48,8 +51,13 @@ PROVENANCE = re.compile(r"(?i)\b(?:code[- ]sweep(?:\s+F\d+)?|lead architect|area
                         r"|cross-area (?:decisions?|resolutions?)"
                         r"|AI[- ](?:authored|design decisions?|planning))\b")
 BARE_AUTHORITY = re.compile(r"(?i)\b(?:CONVENTIONS|ARCHITECTURE|DESIGN_DOC)\s+\d+(?:\.\d+)*")
-SHORTHAND = re.compile(r"(?<![\w.])(?:0\d|1\d)[a-z]?[ \t]+(?:\d+(?:\.\d+)+|[" + DECISION_PREFIXES + r"]\d{1,2}\b)"
-                       r"(?:[ \t]+steps?[ \t]+[\d, and-]+)?")
+# Keep singular locators distinct from counts ("10 items 2 seconds later"). Consume the connector in
+# "the rules of 06 section 6" and both spellings of a lettered item, even across a line wrap.
+WORD_GAP = r"(?:[ \t]+|[ \t]*\r?\n[ \t]*)"
+SHORTHAND = re.compile(r"(?<![\w.])(?i:(?:of[ \t]+)?(?:doc[ \t]+)?)(?:0\d|1\d)[a-z]?"
+                       rf"(?:{WORD_GAP}(?i:item|section|step){WORD_GAP}\d+(?:\.\d+)*(?:\([a-z]\)|[a-z]?\b)"
+                       r"|[ \t]+(?:\d+(?:\.\d+)+|[" + DECISION_PREFIXES + r"]\d{1,2}\b)"
+                       r"(?:[ \t]+steps?[ \t]+[\d, and-]+)?)")
 SWEEP_ID = re.compile(r"(?i)\bcode[- ]sweep\s+(?-i:F\d{3,}|FT\d+)\b")
 # Rollout labels and the owner's sign-offs: the plan's phases and grafts, its memos, and the owner's decisions.
 ROLLOUT = re.compile(r"(?i)\b(?:phase[ \t]+\d+[a-z]?(?:[ \t]+(?:memo(?:,[ \t]*correction[ \t]+\d+)?"
@@ -69,7 +77,8 @@ SECTION_ITEM = re.compile(r"^\s*(?:(?:0\d|1\d)[a-z]?\s+)?(?:sections?\s+)?" + SE
                           + r"(?:\s+(?:and|to)\s+" + SECTION_NUMBER + r")*"
                           + r"(?:\s+steps?\s+\d+(?:\s*(?:,|and|to|-)\s*\d+)*)?(?='s\b|\s*:(?!\d)|\s*$)")
 PLAIN_VALUE = re.compile(r"^\s*[-+]?\d+(?:\.\d+)*[a-z%]*\s*$")
-PARENTHESIS = re.compile(r"\(([^()]*)\)")
+# In "(09 item 15(j))" the letter belongs to the locator inside the outer parentheses.
+PARENTHESIS = re.compile(r"\(((?:[^()]|(?<=\d)\([a-z]\))*)\)")
 # Code is never searched for bare section numbers: a version or a value in code is not a citation.
 INLINE_CODE = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)|<code\b[^>]*>.*?</code>", re.IGNORECASE)
 FENCE = re.compile(r"^[ \t]*(?:>[ \t]?)*[ \t]*(`{3,}|~{3,})")
@@ -101,23 +110,38 @@ def _cites_sections(line: str) -> bool:
                                                      for match in PARENTHESIS.finditer(prose))
 
 
+# Within a code expression the same spelling can be a subtraction. Preserve the expression while
+# still checking a label quoted on its own and any citations in the surrounding text.
+_SUBTRACTION = re.compile(rf"(?:=|\breturn\b)[ \t]*{WAVE_UNIT}\b")
+
+
 def findings(text: str) -> list[tuple[int, str]]:
     """Return source lines containing forbidden provenance, including code-span citations.
 
     Planning files, decision ids and the other labels are searched everywhere, code included; bare section numbers
     only in prose, where a version or a value is not written in code.
     """
+    text = html.unescape(text)
+    # A locator can wrap across lines. Report it against the line where it starts.
+    shorthand_lines = set()
+    offset = 0
+    number = 1
+    for match in SHORTHAND.finditer(text):
+        number += text.count("\n", offset, match.start())
+        offset = match.start()
+        shorthand_lines.add(number)
     result = []
     fence = ""
-    for index, line in enumerate(html.unescape(text).splitlines(), 1):
+    for index, line in enumerate(text.splitlines(), 1):
         opening = FENCE.match(line)
         if opening and (not fence or opening.group(1).startswith(fence)):
             fence = "" if fence else opening.group(1)
             in_code = True
         else:
             in_code = bool(fence)
-        if any(pattern.search(line) for pattern in (
-            PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, SHORTHAND, AUTHORING, ROLLOUT, APPROVAL,
+        checked = INLINE_CODE.sub(lambda span: _SUBTRACTION.sub("expression", span[0]), line) if "W" in line else line
+        if index in shorthand_lines or any(pattern.search(checked) for pattern in (
+            PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, AUTHORING, ROLLOUT, APPROVAL,
             DESIGN_SECTION
         )) or (not in_code and _cites_sections(line)):
             result.append((index, line.strip()))
@@ -255,8 +279,7 @@ def sanitize(text: str) -> str:
         return "" if PLANNING_FILE.search(label) or PROVENANCE.search(label) else label
 
     text = re.sub(r"\[([^\]\n]+)\]\(([^)\s]+)(?:\s+[^)]*)?\)", replace_link, text)
-    code_span = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
-    text = code_span.sub(lambda match: match.group(0) if findings(match.group(2)) else protect(match.group(0)), text)
+    text = INLINE_CODE.sub(lambda span: span[0] if findings(span[0]) else protect(span[0]), text)
     # Standalone references and directive tables are navigation to unpublished material.
     lines = []
     dropping_bullet = False
@@ -277,7 +300,7 @@ def sanitize(text: str) -> str:
     previous = None
     while previous != text:
         previous = text
-        text = re.sub(r"\(([^()]*)\)", _parenthesis, text)
+        text = PARENTHESIS.sub(_parenthesis, text)
     text = _reference_fragments(text, ids=False)
     text = re.sub(r"(?i)\b(?:and |or )?(?:code[- ]sweep|binding design|binding record|design records?)\b", "", text)
     text = re.sub(r"`\s*`", "", text)

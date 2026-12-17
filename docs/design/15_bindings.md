@@ -348,18 +348,24 @@ Amended 2026-12-10 (doc 19 binding): in U1 `Color` and `ConjureNativeException` 
 binds, and `Game.csproj` references `Conjure.Ui.dll` (19 9.6). As built (amended 2026-12-16), `BindingStatus` moves
 with `ConjureNativeException`, and `BindingStatusNames` stays in `Conjure.Managed`.
 
-### 2.6 `[NativeComponent]` mirrors beyond `LocalTransform` (`Api/Components/*.cs`)
+### 2.6 `[NativeComponent]` mirrors (`Api/Components/`)
 
 `[NativeComponent("<registered name>")] [StructLayout(LayoutKind.Sequential)] public struct X : IComponent`.
 `ComponentType<T>.Id` resolves through `component_lookup_type(nameHash, size, layoutHash)` (03 3.9) on first use
-and again after every native handshake (`NativeBridge.Generation`); id 0 is never cached. A mismatch yields id 0
-and `InvalidOperationException` on first use. Layout hash per B10. Field name
-mapping: C# `PascalCase` -> native `camelCase`; kinds: `float` F32, `int` I32, `uint` U32, `byte` U8, `ulong` U64,
+and again after every native handshake (`NativeBridge.Generation`). An unknown type or a layout mismatch gives
+id 0. The lookup retries on the next access, and `RequireId()` throws `InvalidOperationException` for id 0.
+
+The layout hash (B10) maps C# `PascalCase` to native `camelCase`. Field kinds include
+`float` F32, `int` I32, `uint` U32, `byte` U8, `short` I16, `ushort` U16, `ulong` U64,
 `NativeBool` (1 byte) BOOL, `Vector2/3/4`, `Quaternion` QUAT, `Matrix4x4` MAT4, `TransformData` TRANSFORM,
 `EntityHandle` ENTITY (8 bytes, 4-aligned; a script-facing `Entity` would shift the following fields), `StringId`
-STRING_ID, `AssetId` UUID, `AssetRef<T>` ASSET_REF (24 bytes: `AssetId Id; nint Slot`),
-`enum : byte/int` ENUM; the mirror primitives are `EntityHandle`, `NativeBool` and `StringId`. Tag components are
-empty structs used only with `Has/Add/RemoveComponent`.
+STRING_ID, `AssetId` UUID, `AssetRef<T>` ASSET_REF (24 bytes), enums ENUM (size of the underlying integer),
+and nested renderer records STRUCT. Empty tag structs have a one-byte placeholder in C# and zero bytes of
+component data in the ECS. The lookup passes size and layout hash 0 for a tag.
+
+The table lists the 27 component mirrors in `Conjure.Components`. Sizes are native bytes. Registered names
+omit the common `conjure.` prefix here. The engine's `renderer_subsystem` registers the renderer components
+even when rendering is disabled at run time. A build without the renderer leaves those five types unregistered.
 
 | Mirror | Native type (registering module) | Fields (declaration order) | Size |
 |---|---|---|---|
@@ -372,6 +378,7 @@ empty structs used only with `Has/Add/RemoveComponent`.
 | `Layer` | `scene.layer` | `byte Index` (`u8` natively, R55) | 1 |
 | `EntityGuid` | `scene.guid` | `AssetId Value` (two `ulong`) | 16 |
 | `Disabled`, `TransformDirty` | `scene.disabled`, `scene.transform_dirty` | tags | 0 |
+| `Inactive` | `scene.inactive` | Tag maintained by the scene on descendants of disabled entities. Scripts can exclude it from queries. | 0 |
 | `PrefabInstance` | `scene.prefab_instance` | `AssetRef<PrefabAsset> Prefab` (the instance root is the carrying entity; R55) | 24 |
 | `RigidBodyData` | `physics.rigid_body` (`14_physics.md` 2.3, R48) | `MotionType MotionType (byte); byte Layer; RigidBodyFlags Flags (ushort); float Mass; float LinearDamping; float AngularDamping; float GravityFactor; float MaxLinearVelocity; Vector3 LinearVelocity; Vector3 AngularVelocity; NativeBool IsSleeping; byte Pad0..2` | 52 |
 | `BoxColliderData` | `physics.box_collider` | `Vector3 HalfExtents; Vector3 Offset; Quaternion Rotation; NativeBool IsTrigger; byte Pad0..2` | 44 |
@@ -380,26 +387,53 @@ empty structs used only with `Has/Add/RemoveComponent`.
 | `ConvexColliderData` | `physics.convex_collider` | `AssetRef<CollisionMeshAsset> Mesh; Vector3 Offset; Quaternion Rotation; float ConvexRadius; NativeBool IsTrigger; byte Pad0..2; uint Pad3` | 64 |
 | `MeshColliderData` | `physics.mesh_collider` | `AssetRef<CollisionMeshAsset> Mesh; NativeBool IsTrigger; byte Pad0..2; uint Pad3` | 32 |
 | `PhysicsMaterialData` | `physics.physics_material` (registered under its struct name like every physics component, sweep F629) | `float Friction; float Restitution` | 8 |
-| `CharacterControllerData` | `physics.character_controller` | `float Radius; float Height; float MaxSlopeAngleDegrees; float StepHeight; float Mass; float MaxStrength; float Padding; byte Layer; CharacterFlags Flags (byte); byte Pad0..1; Vector3 Velocity; GroundState Ground (byte); byte Pad2..4; Vector3 GroundNormal; EntityHandle GroundEntity` (68 bytes natively: the 4-aligned entity handle needs no `Pad5`, `14_physics.md` as implemented) | 68 |
-| `AudioSourceData` | `audio.audio_source` (`12_audio.md` 2.6; registered by the engine's `audio_subsystem`, R7, R50) | `AssetRef<AudioClipAsset> Clip; float Volume; float Pitch; NativeBool Loop; NativeBool Spatial; NativeBool PlayOnStart; NativeBool OneShot; StringId Group; AttenuationModel Attenuation (byte); byte Pad0..2; float MinDistance; float MaxDistance; float Rolloff; AudioPlaybackRequest PlaybackRequest (byte); NativeBool IsPlaying; byte Pad3..8; SourceHandle Handle` (opaque 16 bytes: `ulong Voice; uint ClipVersion; byte Flags; byte Pad0..2`) | 88 |
+| `CharacterControllerData` | `physics.character_controller` | `float Radius; float Height; float MaxSlopeAngleRadians; float StepHeight; float Mass; float MaxStrength; float Padding; byte Layer; CharacterFlags Flags (byte); byte Pad0..1; Vector3 Velocity; GroundState Ground (byte); byte Pad2..4; Vector3 GroundNormal; EntityHandle GroundEntity` (68 bytes natively: the 4-aligned entity handle needs no `Pad5`, `14_physics.md` as implemented) | 68 |
+| `AudioSourceData` | `audio.audio_source` (`12_audio.md` 2.6; registered by the engine's `audio_subsystem`, R7, R50) | `AssetRef<AudioClipAsset> Clip; float Volume; float Pitch; NativeBool Loop; NativeBool Spatial; NativeBool PlayOnStart; NativeBool OneShot; StringId Group; AttenuationModel Attenuation (byte); byte Pad0..2; float MinDistance; float MaxDistance; float Rolloff; AudioPlaybackRequest PlaybackRequest (byte); NativeBool IsPlaying; byte Pad3..4; SourceHandle Handle` (opaque 16 bytes: `VoiceId Voice; uint ClipVersion; byte Flags; byte Pad0..2`) | 88 |
 | `AudioListenerData` | `audio.audio_listener` | `float Gain; NativeBool Active; byte Pad0..2` | 8 |
-| `ScriptComponentHandle` | `scripting.script_component` (hidden; `EDITOR_HIDDEN`) | `uint SetHandle`; not written yet: owed with a reflection description of `script_component` | 4 |
+| `Sprite` | `renderer.sprite` | `AssetRef<TextureAsset> Texture`, `Vector4 UvRect`, `Vector4 Colour`, `Vector2 Size`, `SpriteSpace Space` (byte), `short Layer`, `short Order` | 72 |
+| `CameraSettings` | `renderer.camera` | `CameraData CameraData`, `uint LayerMask`, `int Priority`, `NativeBool IsMain`, `NativeBool PostProcess` | 32 |
+| `Light` | `renderer.light` | `LightData LightData` | 68 |
+| `RenderSettingsData` | `renderer.render_settings` | `int Priority`, `NativeBool OverridePostProcess`, `NativeBool OverrideShadows`, `NativeBool OverrideSsao`, `NativeBool OverrideAntiAliasing`, `PostProcessSettings PostProcess`, `ShadowSettings Shadows`, `SsaoSettings Ssao`, `AntiAliasingSettings AntiAliasing` | 100 |
+| `PostProcessData` | `renderer.post_process` | `NativeBool OverridePostProcess`, `NativeBool OverrideSsao`, `byte Pad0`, `byte Pad1`, `PostProcessSettings PostProcess`, `SsaoSettings Ssao` | 56 |
 
-Native type names are abbreviated (`scene.parent` = registered name `conjure.scene.parent`). The owning design
-notes (`13_scene.md` 2.1, `14_physics.md` 2.3, `12_audio.md` 2.6) define the fields; the rows above restate them in
-order and must change in the same PR as the native struct (the hash test fails otherwise; R48, R50, R55).
-A new mirror also adds a `Check<<Name>Data>()` line to `BindingMirrorProbe` in
-`managed/Conjure.TestScripts/BindingProbes.cs`, so the `[dotnet]` case `bindings_managed - every mirror resolves to a
-non-zero id` (`tests/bindings/test_bindings_managed.cpp`) covers it, as the `add-component` skill says; the
-`feature_test` sample's `ComponentApi` lists the mirrors by hand as well.
+The proposed `ScriptComponentHandle` has no managed mirror. The native `script_component` uses a custom
+serialiser and has no reflection description.
+
+**Nested renderer records.** The component hash covers each top-level field's name, kind, offset, and size.
+Changing the order of two fields inside `CameraData` can therefore leave the `CameraSettings` hash unchanged.
+The `[dotnet]` test in `tests/bindings/test_bindings_managed.cpp` uses `NativeStructHashProbe` to compare each
+`[NativeStruct]` layout hash with its own registered native struct when the renderer is built.
+
+| Nested type | Registered name (without `conjure.`) | Bytes |
+|---|---|---|
+| `CameraData` | `renderer.camera_data` | 20 |
+| `LightData` | `renderer.light_data` | 68 |
+| `PostProcessSettings` | `renderer.post_process_settings` | 36 |
+| `ShadowSettings` | `renderer.shadow_settings` | 28 |
+| `SsaoSettings` | `renderer.ssao_settings` | 16 |
+| `Conjure.AntiAliasingSettings` | `renderer.anti_aliasing_settings` | 12 |
+
+`Api/Components/Renderer/RendererMirrors.cs` and `RenderSettingsMirrors.cs` follow
+`conjure/renderer/components.h` (see `02_renderer.md` 4.2). `Conjure.AntiAliasingSettings` lives in
+`Api/Rendering.cs`. Each override flag replaces a whole group. A camera's `PostProcessData` can override
+post-processing and SSAO. Shadows and anti-aliasing apply across views.
+
+**Keeping the mirrors in sync.** Update the component table and the mirror in the same change as the native
+struct (R48, R50, R55). The other field definitions are in `13_scene.md` 2.1, `14_physics.md` 2.3, and
+`12_audio.md` 2.6. For each new mirror, add `Check<T>()` to `BindingMirrorProbe` in
+`managed/Conjure.TestScripts/BindingProbes.cs` and a round trip to `samples/feature_test/scripts/ComponentApi.cs`.
+The managed bindings test checks each component lookup, including the unresolved renderer types in a build
+without the renderer.
+
 `ecs::entity` is `{u32, u32}` with 4-byte alignment (`09_cross_area_resolutions.md` 3, wave 2 integration), so an
 entity handle inside a mirror is 4-aligned and introduces no 8-byte padding: `Parent` is 12 bytes and
 `CharacterControllerData` 68, as the layout-hash test pins. Fields named `Pad<digits>` make the managed blittable
 layout (what `Span<T>`, `sizeof(T)` and the get/set copies use) match the C++ struct; `Marshal.OffsetOf` is never
-used (it widens bool to 4 bytes); padding fields are excluded from the layout hash on both sides (`type_info` has
-no padding fields; R61). `children` (a `small_vector`) is never mirrored, use
-`entity_get_children`. `SetComponent<T>` on a mirror with `AssetRef<T>` fields calls `asset_ref_bind` per field
-(offsets cached at class load) so the slot pointer is valid when the bytes land (the R25 bind pass for scripts).
+used (it widens bool to 4 bytes). Both layout hashes exclude padding (R61). `LightData.Pad0` reserves the
+unreflected `light::entityId` field. Leave it zero in scripts. Extraction sets it in the renderer's copy.
+Use `entity_get_children` for `children` (a `small_vector` with no mirror).
+Before `AddComponent<T>` or `SetComponent<T>` copies a mirror, `AssetRefBinder<T>` calls `asset_ref_bind` for each
+`AssetRef` field with a non-null id (R25). A null id or failed bind leaves the slot pointer null.
 
 ### 2.7 Call counters (`call_counters.h`)
 
@@ -697,7 +731,8 @@ Api/Transform.cs Rigidbody.cs CharacterController.cs Physics.cs LayerMask.cs Ray
 Api/AudioSource.cs Audio.cs Prefab.cs Scene.cs Input.Bindings.cs (partial) Entity.Hierarchy.cs (partial)
 Api/AssetRef.cs AssetId.cs AssetTypes.cs (IAssetType + tags) AssetState.cs
 Api/Diagnostics.cs (Check, Draw, Stats, CallCount) Modules.cs (Registry, ModuleInfo)
-Api/Components/Scene/*.cs Physics/*.cs Audio/*.cs   the mirrors of 2.6 (LocalTransform stays scripting's)
+Api/Components/Scene/*.cs Physics/*.cs Audio/*.cs Renderer/*.cs   the mirrors of 2.6 (LocalTransform stays scripting's)
+Api/Rendering.cs                 AntiAliasingSettings and Rendering
 Api/Components/NativeBool.cs StringId.cs
 ```
 
@@ -735,7 +770,7 @@ Shared, scripting-owned and consumed here: `Interop/NativeApi.g.cs` (whole table
 | Dead or null entity to any entity-taking entry | `-ENTITY_NOT_ALIVE`; predicates return 0; Debug log once per entry per frame |
 | Entity lacks the component (`rigid_body`, `audio_source`, `character_controller`, `local_transform`) | `-COMPONENT_MISSING` naming the component |
 | Body request the entity's kind of body cannot take (force or torque on a non-dynamic body, velocity on a static body, `physics_move_kinematic` on anything but a kinematic body without `KINEMATIC_MOVES_WITH_TRANSFORM`; `physics_error::WRONG_BODY_KIND`, 14 P18) | `-INVALID_ARGUMENT`, C# `ArgumentException`; nothing is queued and the `rigid_body` mirror is not written. A body still pending accepts the request and the push drops it, counted in `physics_stats::droppedCommands` |
-| Subsystem compiled out / disabled / backend cannot answer (e.g. `physics_*` with `CONJURE_WITH_PHYSICS=OFF`, `asset_path_of` on a cooked pack; the `null` window answers clipboard and cursor calls, R57) | stub returns `-NOT_SUPPORTED` naming the entry; C# `NotSupportedException`; counter still increments. A facade's `Exists` (`AudioSource`, `Rigidbody`, `CharacterController`) answers false when its component type does not resolve (not registered, or a drifted mirror), while `Entity.HasComponent<T>` keeps throwing and drift logs a native ERROR, so a drifted mirror stays loud (sweep F676) |
+| Subsystem compiled out / disabled / backend cannot answer (e.g. `physics_*` with `CONJURE_WITH_PHYSICS=OFF`, `asset_path_of` on a cooked pack; the `null` window answers clipboard and cursor calls, R57) | stub returns `-NOT_SUPPORTED` naming the entry; C# `NotSupportedException`; counter still increments. A facade's `Exists` (`AudioSource`, `Rigidbody`, `CharacterController`, `Camera`) answers false when its component type does not resolve (not registered, or a drifted mirror), while `Entity.HasComponent<T>` keeps throwing and drift logs a native ERROR, so a drifted mirror stays loud (sweep F676) |
 | Null pointer with non-zero length, negative capacity, enum out of range, `count < 0` | `-INVALID_ARGUMENT` |
 | Output buffer too small (strings, arrays) | writes what fits, returns the full needed length/count; never an error |
 | Structural request inside a query scope | deferred to `deferred_commands()` (B7); `-STRUCTURE_LOCKED` only for a request with no command form |
@@ -747,7 +782,7 @@ Shared, scripting-owned and consumed here: `Interop/NativeApi.g.cs` (whole table
 | Wrong thread | `-WRONG_THREAD` (+ `CONJURE_ASSERT` in Debug); a main-thread call outside a script phase is served (3.2), `NOT_IN_PHASE` is reserved |
 | `fill_native_table` leaves an owned slot null (only possible with a broken build of `entries_*.cpp`) | `TABLE_INCOMPLETE` error from `startup`; application startup unwinds (06 3.4) |
 | Plugin `native_binding_desc` names a bindings-owned slot | bindings overrides it at step 16 with a `WARN` naming the module (B3) |
-| Mirror layout drift | `component_lookup_type` returns 0 (03), `InvalidOperationException` on first use, logged once; `test_layout_hashes` fails in CI first |
+| Component mirror layout drift | `component_lookup_type` logs an error once and returns 0 for a size or top-level layout mismatch. `RequireId()` throws `InvalidOperationException`. The managed bindings tests check nested renderer records separately (2.6). |
 | Generated files stale | `conjure_scripting_api_generated_up_to_date` and `test_generated_manifest_matches` fail; the handshake would report `ABI_MISMATCH` at runtime |
 
 All asserts compile out in Distribution; every asserted path also returns a status. The module never throws or
@@ -900,7 +935,7 @@ One file per public header plus the topic files of `08_testing.md` 5.2 (`test_bi
 | `test_asset_bindings.cpp` | `ref_get_state_version_without_loading`, `load_holds_handle_release_drops_it`, `load_twice_is_noop`, `type_mismatch_rejected`, `find_and_path_of_roundtrip`, `load_blocking_warns_once_per_frame`, `ref_bind_returns_stable_slot`, `type_id_matches_make_asset_type_id`, `unload_event_releases_everything` |
 | `test_diagnostics_bindings.cpp` | `check_reports_into_registry_with_frame`, `last_error_code_and_message_protocol`, `draw_without_renderer_is_silent_success`, `draw_with_null_device_appends_expected_vertex_counts`, `frame_stats_block_matches_latest_sample`, `call_count_entry_matches_span` |
 | `test_modules_bindings.cpp` | `count_and_load_order`, `find_known_unknown`, `info_record_fields`, `name_protocol`, `manifest_only_static_modules_listed` (R18) |
-| `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, `mirror_hashes_match_native` (every row of 2.6 resolves to a non-zero id), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
+| `test_bindings_managed.cpp` `[dotnet]` | `facade_calls_increment_counters`, `exception_type_per_status`, `dead_entity_predicates_false_setters_throw`, `assetref_find_load_isloaded`, component lookups and nested layout hashes (2.6, including five unresolved component ids without the renderer), `setcomponent_with_assetref_binds_slot`, `modules_registry_lists_sample_plugin`, `input_inject_seen_next_frame` |
 | `tests/downloaded/test_feature_test_scene.cpp` (08 6.1; `[downloaded][scripting]`) | "feature_test_scene - 600 frames: every component type present, every binding called, every check passed": after 600 headless frames with the real CLR, every `native_function_id` not listed in `tests/binding_exclusions.json` has `call_count > 0`, and every listed one has `call_count == 0` (an excluded entry that is called fails: it is reachable, so its exclusion is removed; Distribution keeps no counters and skips this part); no ERROR logged; `checks().all_passed()` with at least 120 checks. It reads the file through the shared `testing::binding_exclusions` helper, so a broken rule fails it too |
 | `Conjure.Managed.Tests/Bindings/` | `BindingRecordSizesMatchDocumented`, `Utf8MarshalRoundTripAndRetry`, `NativeCheckMapsEveryStatus`, `LayoutHashMatchesNativeVectors`, `FieldNameMappingPascalToCamel`, `SpanCannotEscapeQueryScope` (CS8352 compile fixture), `AssetIdCanonicalString`, `NativeFunctionEnumMatchesManifest` |
 | `tests/benchmarks/bench_bindings.cpp` | `10k_transform_set_via_facade` (< 1.5 ms, two calls each), `10k_transform_set_via_span` (< 0.1 ms), `1k_raycasts` (< 1 ms), `counter_thunk_overhead` (< 2 ns/call against the unwrapped pointer) |
@@ -917,7 +952,7 @@ brackets, as each script's summary names them):
   restored), `EventSender` + `EventReceiver` (a game's own custom events through the sample's `EventBus`), `Churner`
   (`entity_create`, `entity_create_many`, `entity_spawn`), `LifecycleProbe` (`entity_create_many`, `script_add`,
   `script_get_slots`, `entity_set_enabled`, `entity_destroy` and the callback order);
-- components: `ComponentApi` (every mirror of 2.6 and the sample's own `ParticleMotion` through
+- components: `ComponentApi` (every component mirror of 2.6 and the sample's own `ParticleMotion` through
   Has/Add/Get/Set/Remove, `asset_ref_bind` via `AudioSourceData.Clip`), `DayCycle` (`component_get` /
   `component_set` on the sun's light), `SpriteFlipper` (the sprite's `UvRect` through `component_get` /
   `component_set`, `asset_ref_bind`);

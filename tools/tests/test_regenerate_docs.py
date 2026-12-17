@@ -255,6 +255,19 @@ namespace conjure::widgets {
         detail = planned[self.root / "docs/handbook/engine/widgets/widget.md"]
         self.assertIn("Every method is main-thread only except state().", html.unescape(re.sub(r"<[^>]*>", "", detail)))
 
+    def test_header_and_member_summaries_drop_unit_and_item_citations(self):
+        header = self.root / "engine/include/conjure/widgets/widget.h"
+        source = header.read_text(encoding="utf-8").replace(
+            "stable identity.", "stable identity (W5-GOLDEN-NIGHTLY-B)."
+        ).replace("widget is usable.", "widget is usable (09 item 15a).")
+        header.write_text(source, encoding="utf-8")
+        planned, _ = self.generator.plan(self.root)
+        for name, sentence in (("widget.md", "A widget with a stable identity."),
+                               ("widget/widget.md", "Reports whether this widget is usable.")):
+            page = planned[self.root / "docs/handbook/engine/widgets" / name]
+            self.assertIn(sentence, html.unescape(re.sub(r"<[^>]*>", "", page)))
+            self.assertEqual(self.generator.docs_policy.findings(page), [])
+
     def test_a_file_comment_that_says_namespace_is_still_the_header_purpose(self):
         header = self.root / "engine/include/conjure/widgets/widget.h"
         header.write_text('#pragma once\n// Widget aliases. They live directly in the conjure namespace so every\n'

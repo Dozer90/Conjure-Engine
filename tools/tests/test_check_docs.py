@@ -52,6 +52,16 @@ class CheckerTests(unittest.TestCase):
         problems = "\n".join(self.checker.collect_problems())
         self.assertIn("docs/index.md:3: internal planning metadata", problems)
 
+    def test_generated_reference_pages_reject_surviving_unit_and_item_citations(self):
+        header = "docs/handbook/engine/widgets/widget.md"
+        reference = "docs/api/csharp/widget.md"
+        self.write(header, "# Widget\n\n<p>Runs once (W5&#45;GOLDEN-NIGHTLY-B).</p>\n")
+        self.write(reference, "# Widget\n\nA widget (09 item 15a).\nAnother (09 item\n15a).\n")
+        problems = "\n".join(self.checker.collect_problems())
+        for path in (header, reference):
+            self.assertIn(f"{path}:3: internal planning metadata", problems)
+        self.assertIn(f"{reference}:4: internal planning metadata", problems)
+
     def test_markers_are_words_in_any_context(self):
         for marker in ("TODO", "FIXME", "XXX"):
             self.assertIn("contains " + marker, self.page_problems(f"# Page\n\n```\n{marker}\n```\n"))

@@ -171,7 +171,7 @@ class CONJURE_API application
     <a href="../../core/error/error.html">core::error</a> error,
     <a href="../../core/types.html#symbol-u32">u32</a> frameCount);</code></pre></div>
 
-<p>Makes the next <code>frameCount</code> <code>render_frame</code> results fail with <code>error</code> (the renderer still runs; its result is replaced). Drives the failure rules of 06 section 6 in headless tests the way <code>rhi::device::simulate_device_loss()</code> drives device loss. Ignored (asserted) when not <code>RUNNING</code>; no effect without a renderer.</p>
+<p>Makes the next <code>frameCount</code> <code>render_frame</code> results fail with <code>error</code> (the renderer still runs; its result is replaced). Drives the failure rules in headless tests the way <code>rhi::device::simulate_device_loss()</code> drives device loss. Ignored (asserted) when not <code>RUNNING</code>; no effect without a renderer.</p>
 
 #### `is_inside_frame` {#function-is-inside-frame}
 
