@@ -522,6 +522,7 @@ class layer {
         virtual void on_frame_begin(engine_context &context);   // After input snapshot, before FRAME_BEGIN.
         virtual void on_update(engine_context &context);        // After UPDATE, before LATE_UPDATE.
         virtual void on_imgui(engine_context &context);         // After SYNC, before EXTRACT; ImGui frame open.
+        virtual void on_imgui_end(engine_context &context);     // After every layer has drawn its widgets.
         virtual void on_frame_end(engine_context &context);     // After FRAME_END.
         [[nodiscard]] virtual bool on_event(engine_context &context, const platform::event &event);
         [[nodiscard]] virtual bool on_close_request(engine_context &context);   // True keeps the window open.
@@ -543,9 +544,16 @@ through `application::request_quit` (the editor after Save or Discard) or not at
 layers() const noexcept`, `void apply_pending(engine_context &)` (attaches pushes, detaches pops; called by the
 application at step 13). Pushes and pops during iteration are deferred to that call.
 
-Shipping layers: `game_layer` (engine; quits on window close), `imgui_layer` (engine, `CONJURE_WITH_RENDERER` and
-not Distribution; brackets `ImGui::NewFrame`/`ImGui::Render`, feeds events, hands draw data to the renderer),
-`editor_layer` (editor executable), `debug_overlay_layer` (engine, not Distribution; draws `frame_stats`).
+The engine provides `game_layer` (quits on window close), `imgui_layer` (editor builds only), and
+`debug_overlay_layer` (draws `frame_stats` outside Distribution). The editor executable provides `editor_layer`.
+
+`imgui_layer` feeds events to ImGui and calls `ImGui::NewFrame()` at frame begin. With a window it advertises
+`ImGuiBackendFlags_HasMouseCursors`. Once every layer has run `on_imgui`, its `on_imgui_end` calls
+`ImGui::Render()`, applies the requested cursor shape, and hands the draw data to the renderer when present.
+Only a changed shape reaches the window and increments `imgui_layer_stats::cursorUpdates`. The layer leaves
+the cursor alone when `ImGuiConfigFlags_NoMouseCursorChange` is set or the game has selected a mode other than
+`NORMAL`. A software cursor or `ImGuiMouseCursor_None` requests `cursor_shape::NONE`. Wait and Progress use the
+arrow because GLFW has no standard shapes for them.
 
 ### 2.9 Subsystems (`conjure/engine/engine_subsystem.h`)
 
@@ -735,8 +743,9 @@ step_frame():
                                                   (local_bounds from the mesh assets, with or without a renderer)
  10  if renderer:
        scene = renderer.begin_extract()           clears and returns the write render_scene (R8)
-       layers.on_imgui()                          editor panels, gizmos; imgui_layer ends with ImGui::Render()
-                                                  and renderer.set_imgui_draw_data(ImGui::GetDrawData()) (R9)
+     layers.on_imgui()                            editor panels and gizmos
+     layers.on_imgui_end()                        ImGui::Render(), cursor update, draw data to renderer if present (R9)
+     if renderer:
        run_phase(EXTRACT)                         engine.render_extract: culling + instances + lights + sprites
                                                   + debug draw into `scene` (R7)
        renderer.end_extract()                     swaps the pair; snapshot immutable from here
@@ -971,7 +980,7 @@ only the two exit codes gate the step.
 | `engine_subsystem.h` | `engine_subsystem` |
 | `layer.h` / `layer_stack.h` | `layer` / `layer_stack` |
 | `game_layer.h` | `game_layer` |
-| `imgui_layer.h` | `imgui_layer` (`CONJURE_WITH_RENDERER` and not Distribution) |
+| `imgui_layer.h` | `imgui_layer`, `imgui_layer_stats` (`CONJURE_BUILD_EDITOR`) |
 | `debug_overlay_layer.h` | `debug_overlay_layer` (not Distribution) |
 | `project.h` | `project`, `project_description`, `project_module_entry` |
 | `engine_error.h` / `exit_code.h` | `engine_error`, `make_error` / `exit_code` |
@@ -1294,7 +1303,7 @@ area E), `headless_defaults()` + `maxFrames` + `forcedFrameDeltaSeconds` (every 
 conjure_assets conjure_scene PRIVATE_DEPS conjure_rhi conjure_modules
 $<$<BOOL:${CONJURE_WITH_RENDERER}>:conjure_renderer> $<$<BOOL:${CONJURE_WITH_PHYSICS}>:conjure_physics>
 $<$<BOOL:${CONJURE_WITH_AUDIO}>:conjure_audio> $<$<BOOL:${CONJURE_WITH_SCRIPTING}>:conjure_scripting>)`.
-`imgui_layer.cpp` is listed only when `CONJURE_WITH_RENDERER` and not `CONJURE_DISTRIBUTION`.
+`imgui_layer.cpp` is listed only when `CONJURE_BUILD_EDITOR` is on and the ImGui target exists.
 
 Performance budget at 10,000 entities (8 threads, mid-range desktop): phase waits 10 x ~10 us; transform pass
 ~0.3 ms (both matrices); physics pull/push ~0.15 ms; extraction ~0.4 ms; parallel command-list recording ~1 ms

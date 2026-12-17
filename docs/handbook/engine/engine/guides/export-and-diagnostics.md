@@ -45,6 +45,16 @@ Types, fields, and state are described in the reference sections below.
 <!-- doc-content:body:start -->
 ## Exporting
 
+`export_pipeline` reads the project from the supplied `engine_context`. For `project.export`, the editor
+copies the context for the duration of the call and points it at the current editor project. The copy uses
+the project's current scripting export mode and debug symbol setting while retaining the host's scripting
+availability. This leaves the running application's configuration and services unchanged.
+
+The asset database and module manager still use the settings loaded when the project opened. If the
+assets directory or module settings have changed,
+[`project.export`](../../../editor/editor/guides/ai-protocol.md#deleting-scenes-and-exporting)
+returns `INVALID_ARGS` before starting the pipeline. Reopen the project to load the new assets or modules.
+
 `export_pipeline::run(settings, progress)` runs six steps and announces each through the optional
 `progress_fn(step, fraction)`; the first step that fails ends the export. The returned report lists, in step order,
 the steps that did work in `export_report::steps` and the ones that had nothing to do in
@@ -227,9 +237,10 @@ each cooked font family's licence, copyright and licence text, as its font docum
 
 `cook_assets` cooks the game's UI from the project's `ui` settings ([project.json](running-the-engine.md#projectjson)):
 
-- **The registry.** The registry `ui.registry` names is always cooked, as `alwaysInclude` is, and with it every
-  document it names and their dependencies. It is never a root, so a project with no startup scene still cooks every
-  asset.
+- **The registry.** The editor's next export picks up the registry set by `ui.create` or `project.set_settings`.
+  The cook includes the registry through `alwaysInclude`, along with the documents it lists and their dependencies.
+  An empty registry ships by itself. With no startup scene, `includeAll` still applies, and UI documents and fonts
+  still [ship only when reached](../../assets/guides/cooking-and-packs.md#cooked-only-when-reached).
 - **The default font.** A text node that names no font of its own draws with the family `ui.default_font` names.
   The font-use analysis runs as the cook's `extendRoots` (C++ guide:
   [Adding roots from the closure](../../assets/guides/cooking-and-packs.md#adding-roots-from-the-closure)): it reads

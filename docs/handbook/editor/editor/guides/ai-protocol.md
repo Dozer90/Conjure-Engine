@@ -217,6 +217,25 @@ stays.
   this session only). Both work headless too
   ([Fonts and code ligatures](fonts.md#code-ligatures)).
 
+### Project settings and undo
+
+`project.set_settings {settings, replace?, text?}` applies a JSON merge patch to the editor's current project.
+With `replace: true`, `settings` supplies the whole project. The editor validates the result, saves
+`project.json` atomically, and returns the updated project information.
+
+Undo sends a replacement. Before an edit, the editor reads the original bytes and parses them as a project.
+If the settings match the open project, the inverse carries those bytes in `text` so Undo preserves the file
+exactly. The editor omits `text` for an unreadable or invalid file, a conflicting edit on disk, or a file
+with the legacy `rendering.anti_aliasing` key. Undo then writes the previous settings in the standard
+`project::to_json()` format.
+The same rule applies when `ui.create` updates the registry and default font.
+
+A client supplying `text` must send a string with `replace: true`. The text must parse as a project without
+the legacy key. The editor compares the parsed time settings and the two `project::to_json()` documents.
+If they differ, it returns `INVALID_ARGS` without writing. Otherwise, it writes the text verbatim and uses
+the project parsed from it, preserving the original precision of `time.fixed_hz`.
+See [Rendering settings](#rendering-settings) for the migration rules.
+
 ### Rendering settings
 
 The rendering settings a view uses resolve from layers: the engine defaults, the project's `rendering.defaults`,
@@ -632,8 +651,13 @@ restores the file with the same uuid.
 <- {"id":8,"ok":true,"result":{"uuid":"5d0c...","path":"assets://scenes/main.scene.json","closedScene":true,"startupScene":false,"revision":19}}
 ```
 
-`project.export {directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?}` always
-produces a Distribution export; `distributionDirectory` names the Distribution build whose runtime is copied.
+`project.export {directory, distributionDirectory?, copyRuntime?, buildNativeModule?, publishManaged?}`
+produces a Distribution export from the editor's current project. It sees changes from `project.set_settings`,
+`ui.create`, and Undo immediately. If the assets directory or module settings differ from those loaded when
+the project opened, the command returns `INVALID_ARGS` before writing any output. Reopen the project to load
+the new `assets_root`, `modules.search_paths`, `modules.engine_plugins`, or `modules.required`.
+
+`distributionDirectory` names the Distribution build whose runtime is copied.
 When the runtime is copied from it (`copyRuntime` is not `false`), a `distributionDirectory` that does not exist
 answers `PATH_NOT_FOUND` (`IO_ERROR` when it is not a folder) before anything is cooked.
 

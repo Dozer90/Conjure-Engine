@@ -1605,6 +1605,13 @@ date below, and since then the approved editor, not the mockup, is the reference
   - the goldens and the structural references are regenerated (`--conjure-update-golden`) only from a build the owner
     approved, never to make a failing check pass. The first capture is of build 196cc68c, approved on 2026-12-10: the
     goldens in the six original themes at 100 and 150 %, the structural references in the same six at 100 %.
+- **Inspector columns (in practice, U1-H, 2026-12-17).** The 78 px label is the default. Dragging the gap between a
+  label and its value in any row or group moves the divider for every row in that Inspector. Hovering or dragging
+  shows the horizontal resize cursor and a 1 px `line2` divider through the rows. The gap stays clear at rest.
+  A double-click restores the default. The panel remembers the width for the session, even after closing and
+  reopening. At 100 % the label can shrink to 48 px. Values keep 165 px for three 15 px axis tags and three 40 px
+  fields, giving labels a range of 48 to 132 px in a 340 px panel. Below 286 px the widest label is the default
+  78 px. Narrowing the panel temporarily preserves the choice for when the panel grows again.
 - **Fields and controls:**
   - axis tags join their fields, so vector fields are 48 px wide (the mockup's 6 px gap left 42 px, too narrow for
     "-1.25"). Since 2026-12-09 (owner) the components abut as well (`GAP_VECTOR` 0, was 5), so a 340 px inspector's

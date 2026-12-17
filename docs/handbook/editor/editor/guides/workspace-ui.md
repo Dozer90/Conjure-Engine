@@ -377,8 +377,9 @@ pick ray and the gizmo use the same camera and rectangle, so what is clicked is 
 priority), as the runtime presents it: with that camera's post-processing, its `post_process` overrides included,
 and the debug lines the game draws. It has no gizmo, no picking and no editor
 overlays. Where the game draws nothing it shows black, as a game window does; game pixels never take the theme's
-colours. Playing or paused, the picture has the play border. Without a scene or an enabled camera the panel says why
-on its own background (`status()`: `game_view_status::NO_SCENE`, `NO_CAMERA` or `CAMERA`).
+colours. Playing or paused, the picture has the play border. `status()` reports `game_view_status::NO_SCENE`,
+`NO_CAMERA`, or `CAMERA`. With no camera, a running game's UI can still draw over black. The panel shows a notice
+when it has neither a camera view nor game UI to display.
 
 While playing, the panel hands input to the game: the mouse while the cursor is over the picture (or a press that
 began there is held), and the keyboard while the panel has focus. ImGui is told to leave those events to the engine
@@ -401,11 +402,10 @@ the map from there onto the pixels of the picture's target (`game_ui_surface::to
 surface](../../../engine/engine/guides/frame-layers-and-time.md#the-game-ui-surface)). Paused, the surface stays, so
 the game UI still draws and protocol input still reaches it; a person's input reaches the game only while playing.
 
-- The surface's pixel size is the size of the target the picture drew this frame (`target_size()` of the private
-  `scene_picture`). The target keeps its size while the left mouse button is down, so while a splitter is dragged
-  the picture stretches and the surface maps the new rectangle onto the unchanged pixels. In a frame whose picture
-  drew nothing (no scene, no camera, no renderer) it is the size the picture would give a target,
-  `scene_picture::pixel_size()`: the rectangle in framebuffer pixels, at least one a side.
+- The surface takes its pixel size from `scene_picture::target_size()`. During a splitter drag, the panel resizes
+  the target each frame and publishes the new rectangle and pixel size together for layout and pointer mapping.
+  Without a target, the panel uses `scene_picture::pixel_size()`, the rectangle in framebuffer pixels with at
+  least one pixel on each axis.
 - With no game running, a panel that is not drawn or a panel with no area, the surface is empty
   (`engine::game_ui_surface::hidden()`, mode `HIDDEN`): the game UI keeps its last layout and ignores the pointer.
   `update()`, which runs every frame before the panels draw, empties it while editing, so the first `update()` after
@@ -424,12 +424,14 @@ physics, rendering, audio, assets, scripting, modules, extensions) and one for t
 - A label too long for its slot wraps between words onto lines of its own, and the row grows to fit it.
 - A row's tooltip names its member in the file ("time.max_fixed_steps_per_frame in project.json").
 
-Every edit is one `project.set_settings` request that merges the one member that changed, sent from the UI client:
-the engine's own parser validates it, the file is saved, and Undo takes it back. Text and number fields send when the
-edit is committed (Enter, the field losing focus, or the end of a number's drag), check boxes and choices at once; a
-list of three numbers such as `physics.gravity` is a vector field whose components send on commit the same way. An
-edit that leaves the value as it was sends nothing, and a refused value keeps the stored one and shows the error
-under its row. The project folder, the schema and engine versions, the asset and cooked roots, `cooked`, every
+Each edit sends one `project.set_settings` request. It merges the changed member, validates the result, and
+writes the whole file. [Undo](ai-protocol.md#project-settings-and-undo) restores the original bytes when the
+file matched the editor's settings and used the current format.
+
+Text and number fields send when the edit is committed (Enter, loss of focus, or the end of a drag).
+Check boxes and choices send at once. A list of three numbers such as `physics.gravity` is a vector field
+whose components send on commit. An unchanged value sends nothing. A refused edit keeps the old value and
+shows the error under its row. The project folder, schema and engine versions, asset and cooked roots, `cooked`, every
 nested object and every other list are shown read only. `apply_setting(context, section, key, value)` is what a
 committed field calls.
 
@@ -456,6 +458,9 @@ inspector reads a component as JSON, hands each field to the drawer for its kind
 registry opens for it, and writes the new value back through `component.set` when the drawer reports a change. The
 constructor installs the built-in drawers; `set(kind, drawer)` replaces one, and an empty function restores the
 built-in one.
+
+The Inspector enables the [property grid divider](widget-kit.md#property-rows). Each drawer gets the space
+left for values after the grid applies the user's label width.
 
 The built-in drawers: a bool is a checkbox, an integer or a float a number field (dragged, or typed), a string a text
 field, a guid a field of its guid, an asset reference an asset slot showing the asset's file name at rest and its

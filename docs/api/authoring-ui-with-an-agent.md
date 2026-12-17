@@ -71,7 +71,9 @@ When the project has no UI registry yet, `ui.create` also sets the project up fo
 Later documents keep both settings as they are. The new document is not added to the registry: add an entry for it
 yourself ([The UI registry](ui-registry.md)).
 
-**Undo** takes back everything `ui.create` wrote, in one step.
+[Exporting](exporting.md#what-goes-into-the-pack) picks up the new registry immediately.
+**Undo** takes back everything `ui.create` wrote in one step, including the
+[changes to project settings](project-settings.md#how-the-panel-works).
 
 `ui.create` refuses a path where a file already exists, a `kind` other than `"SCREEN"`, and a contract name it
 cannot use (`UI_CONTRACT_NAME_TAKEN`): one another document of the project has, `Conjure`, `System`, or the name of

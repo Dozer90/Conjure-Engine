@@ -180,6 +180,10 @@ namespace conjure::platform {
     CONJURE_ENUM_FLAGS(window_flags);
     enum class display_server_hint : u8 { ANY = 0, X11, WAYLAND };          // Linux only; GLFW_PLATFORM init hint
     enum class cursor_mode : u8 { NORMAL = 0, HIDDEN, DISABLED, CAPTURED }; // GLFW_CURSOR_* (CAPTURED is 3.4)
+    enum class cursor_shape : u8 {
+        ARROW = 0, I_BEAM, CROSSHAIR, POINTING_HAND, RESIZE_EW, RESIZE_NS, RESIZE_NWSE, RESIZE_NESW,
+        RESIZE_ALL, NOT_ALLOWED, NONE
+    };
 
     struct window_desc {
         backend_kind backend = backend_kind::GLFW;
@@ -287,6 +291,11 @@ release a no-op.
 6. `mEvents.reserve(256)`, `mDropPaths.reserve(8)`. The reference count is incremented; the destructor decrements it
    and calls `glfwTerminate()` at zero.
 
+The window creates each standard cursor on first use and releases the cached handles before releasing GLFW.
+It caches a failed creation too, using the desktop's default pointer for that shape. Both backends remember the
+requested shape, initially `ARROW`. A shape of `NONE` hides the pointer only in `cursor_mode::NORMAL`, so a
+game can still capture or disable the pointer and read back the mode it set.
+
 ### 3.4 GLFW pump (`glfw_window::pump_events`)
 
 ```
@@ -310,8 +319,9 @@ dropped). `should_close()` is `glfwWindowShouldClose`; `request_close()` sets it
 ### 3.5 Null backend (`null_backend`)
 
 Holds `mLogicalSize`, `mContentScale`, `mFocused = true`, `mMinimised = false`, `mFullscreen`, `mCursorMode`,
-`mClipboard`, one virtual monitor `{"Null Monitor", 1920 x 1080 @ 60, scale nullContentScale}` (set together with
-the window's by `simulate_content_scale`), `mPending` and `mDelivered` event vectors. Test controls (all main thread)
+`mCursorShape`, `mClipboard`, one virtual monitor `{"Null Monitor", 1920 x 1080 @ 60, scale nullContentScale}`
+(set together with the window's by `simulate_content_scale`), and the `mPending` and `mDelivered` event vectors.
+Test controls (all main thread)
 queue events for the next pump: `push_event(const event &)`, `simulate_resize(u32 width, u32 height)` (logical;
 framebuffer = `round(size * scale)`; queues `framebuffer_resized_event`), `simulate_content_scale(math::vec2)`,
 `simulate_focus(bool)`, `simulate_minimise(bool)`, `simulate_close()`,
@@ -323,9 +333,9 @@ framebuffer is as large as the window: `content_scale()`, `framebuffer_size()` a
 they are, since a real Windows window raises no event when its monitor's scale changes either.
 `simulate_content_scale` sets window and monitor together again. `pump_events` swaps the two vectors and returns
 the delivered one; with nothing queued it returns an empty span, which is what `06_engine_loop.md` 7 states.
-`set_fullscreen(true)` resizes to the virtual monitor mode and queues the resize event; `set_size`, `set_title`,
-`set_cursor_mode`, clipboard setters update state so getters round-trip (so the bindings' `input_clipboard_*` and
-`input_set_cursor_mode` are real implementations on the null window, not stubs; R57). `gamepad_name(i)` returns
+`set_fullscreen(true)` resizes to the virtual monitor mode and queues the resize event. `set_size`, `set_title`,
+`set_cursor_mode`, `set_cursor_shape`, and the clipboard setters store their values for the matching getters.
+The bindings' `input_clipboard_*` and `input_set_cursor_mode` use that state (R57). `gamepad_name(i)` returns
 `"Null Gamepad <i>"` for a slot a test connected through a `gamepad_connection_event`, else an empty view.
 
 ---
@@ -349,7 +359,7 @@ classes with out-of-line definitions and on free functions defined in `.cpp`.
 | `input.h` | `class input`, `input_stats` |
 | `monitor.h` | `video_mode`, `monitor_info` |
 | `native_handle.h` | `native_handle_kind`, `native_window_handle` |
-| `window.h` | `window_flags`, `display_server_hint`, `cursor_mode`, `window_desc`, `class window`, `create_window` |
+| `window.h` | `window_flags`, `display_server_hint`, `cursor_mode`, `cursor_shape`, `window_desc`, `class window`, `create_window` |
 | `null_backend.h` | `class null_backend final : public window` with the simulation controls of 3.5 |
 | `user_directories.h` | `[[nodiscard]] core::result<std::filesystem::path> user_config_directory()` (P16) |
 | `platform.h` | umbrella include; `[[nodiscard]] std::string_view backend_version_string(backend_kind) noexcept` (`glfwGetVersionString()` / `"null"`) |
@@ -434,6 +444,8 @@ namespace conjure::platform {
 
             [[nodiscard]] virtual core::result<void> set_cursor_mode(cursor_mode mode) = 0;
             [[nodiscard]] virtual cursor_mode current_cursor_mode() const noexcept = 0;
+            virtual void set_cursor_shape(cursor_shape shape) = 0;
+            [[nodiscard]] virtual cursor_shape current_cursor_shape() const noexcept = 0;
             [[nodiscard]] virtual core::result<void> set_raw_mouse_motion(bool enabled) = 0;
             virtual void set_cursor_position(math::vec2 logicalPosition) = 0;
 
@@ -693,7 +705,7 @@ fixture owns a `memory_guard` and a `log_capture`; no test needs a display unles
 | `test_user_directories.cpp` | the rule of each convention through the private resolver with the environment given as values: APPDATA and the USERPROFILE fallback, backslashes and UNC folders, XDG_CONFIG_HOME absolute / relative / unset, the user database's home, macOS ignoring XDG_CONFIG_HOME, user names outside ASCII, lexical normalisation, `NOT_FOUND`; `is_absolute_for` on every host; the host's own answer is absolute, normal and named Conjure / conjure, or `NOT_FOUND` |
 | `test_window_events.cpp` | full frame of 3.1 against a null window: resize delivered and coalesced (two `simulate_resize` -> last size only), focus loss releases held keys through `input::apply`, close requested, drop files |
 | `test_backend_selection.cpp` | `create_window` with `GLFW` when not compiled -> `BACKEND_NOT_COMPILED`; `parse_backend_kind` error; `window_settings` -> `window_desc` mapping used by the engine (headless -> null, 1280x720) |
-| `test_backend_conformance.cpp` | `TEST_CASE_TEMPLATE` over `null_factory` and `glfw_factory` (`[window]`, `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`): create/destroy twice in one process (P7), `framebuffer_size` consistent with `window_size * content_scale`, title round trip, `set_cursor_mode` round trip, clipboard round trip, `monitors()` non-empty with one primary, `native_handle().kind` matches the OS, `request_close` -> `should_close`, the same injected `input_event` list yields byte-identical `input_state` on both backends, `required_vulkan_instance_extensions` non-empty on glfw when `glfwVulkanSupported` |
+| `test_backend_conformance.cpp` | `TEST_CASE_TEMPLATE` over `null_factory` and `glfw_factory` (`[window]`, `CONJURE_TEST_REQUIRE(precondition::REAL_WINDOW)`): create/destroy twice in one process (P7), `framebuffer_size` consistent with `window_size * content_scale`, title round trip, `set_cursor_mode` round trip, independent cursor shape readback, clipboard round trip, `monitors()` non-empty with one primary, `native_handle().kind` matches the OS, `request_close` -> `should_close`, the same injected `input_event` list yields byte-identical `input_state` on both backends, `required_vulkan_instance_extensions` non-empty on glfw when `glfwVulkanSupported` |
 | `tests/benchmarks/bench_platform.cpp` | 10,000 injected key/mouse events applied + `end_frame` allocation-free and under 50 us; `snapshot()` copy under 0.2 us; null pump with 1,000 queued events |
 
 ---
@@ -703,7 +715,7 @@ fixture owns a `memory_guard` and a `log_capture`; no test needs a display unles
 - Multiple windows (editor floating viewports); the interface is per-window already, only the one-live-window
   assert and the joystick-callback dispatch need changing.
 - Exclusive fullscreen with video-mode switching; `video_modes()` exists so a settings UI can prepare for it.
-- Cursor images and shapes (`glfwCreateCursor`, standard shapes), drag-and-drop *out* of the window. (Window
+- Custom cursor images (`glfwCreateCursor`), drag-and-drop *out* of the window. (Window
   icons moved in on 2026-11-13 as `window::set_icon`, P15.)
 - Clipboard images and file lists; IME composition events (GLFW has no IME API in 3.4).
 - Gamepad rumble, battery, touchpads and gyros (not in GLFW); touch and pen input.

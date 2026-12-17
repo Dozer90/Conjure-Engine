@@ -316,8 +316,8 @@ whose render target is kept at the panel's rectangle in framebuffer pixels, the 
 steps run at different points of a frame: `set_rectangle()` while the panel draws, `render()` to size the target and
 queue the view, and `shown_texture()` for the texture to draw. The rules every owner gets from it:
 
-- the target keeps its size while the left mouse button is down, because a resize waits for the GPU and dragging a
-  splitter would otherwise stall every frame;
+- the target follows the picture's rectangle during a splitter drag. Resizing waits for the GPU only on frames
+  when the target's dimensions change.
 - no texture is handed out for a target that does not exist or a texture that was never registered, because the
   ImGui renderer draws an unknown texture with its font atlas;
 - a target made again has a new colour texture, so the old handle is let go and the new one registered;
@@ -368,8 +368,10 @@ the picture's room in that order (`scene_overlay`). While playing or paused, the
 colour around the picture, is stroked last in the picture's own clip, so it stays closed on all four sides over the
 marks, the gizmo's handles and every overlay. No banner marks play: the outline does.
 
-**The Game picture** is drawn over black, the colour of game pixels nothing was drawn into, with the play border
-while playing or paused, and without a scene or an enabled camera the panel shows an empty state that says why.
+**The Game picture** is drawn over black with the play border while playing or paused. Without a camera,
+the panel still prepares the target for a running game's UI. When neither the camera nor the game UI supplies
+a picture, the panel shows an empty state that says why.
+
 While playing, the game gets the input the panel receives: the mouse while the cursor is over the picture (or a
 press that began there is held) and the keyboard while the panel has focus. `kit::leave_input_to_engine` tells
 ImGui to leave those events to the engine from the next frame on. Mouse positions reach the game in window

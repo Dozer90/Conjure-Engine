@@ -325,14 +325,15 @@ submits the dockspace, the menu bar, the toolbar and the status bar (both `kit::
 panels (by index: a panel may open another), the dialogs and the trust question, paints the dock chrome, and writes
 `project://.conjure/editor_layout.ini` when ImGui asks (`io.IniFilename` stays null). Without a project the start screen
 replaces the dockspace. `ui/scene_picture` is what the Scene and Game panels share: a `scene_view` sized to the panel in
-framebuffer pixels (frozen while the left button is down), the view queued with `renderer::submit_view` and its colour
-texture registered with the renderer's `imgui_renderer`. Its colour format is set at construction (`picture_format`,
+framebuffer pixels every frame, including during a splitter drag. The renderer queues the view with
+`renderer::submit_view` and its `imgui_renderer` registers the colour texture. The format is set at construction
+(`picture_format`,
 passed on to `scene_view::ensure`, where another format makes a new target): the Game panel's is `RGBA8_UNORM`,
 display-referred like the runtime's swapchain, so a game's UI can draw after the blit; the Scene panel keeps the default
 `RGBA8_SRGB`, because it draws no game UI (docs/design/19_ui_system.md 13.3). Playing or paused, every frame the Game
 panel draws it hands the application the game UI's GAME surface (`engine::application::set_game_ui_surface`, 19 14.8,
 6.5 and 4.5): the picture's rectangle in window coordinates, the map onto the pixels of the target drawn this frame,
-which keeps its size while the left button is down, and that target (`game_ui_surface::pictureTarget`), which the game
+which has the panel's size, and that target (`game_ui_surface::pictureTarget`), which the game
 UI draws into. A game whose camera goes keeps the target: the renderer's UI-only view clears it to black under the game
 UI (19 13.18), and the panel shows the picture while the game UI draws a list, the "No camera" notice only when it does
 not. Paused, the game UI still draws and protocol input still reaches it; only a person's input stays with the editor.
@@ -366,7 +367,8 @@ The shell after editor UX round 2 (2026-12-09):
   prefab markers read only, since component.set refuses them, and never offered by Add component); the Entity section
   sits above the components and edits Layer as a row; property rows lead with a status column; Alt+click pins a whole
   property or one vector component; outside Advanced an asset slot shows the asset's name at rest and its guid while
-  edited (in Advanced, the guid).
+  edited (in Advanced, the guid). Hover between a name and its value to show the divider. Drag to resize every row in
+  the Inspector or double-click to restore the default widths.
 - Hierarchy: play rows show a pin and a changed dot in fixed columns at the right; the dot hides once every change of
   the entity is pinned (`persist_covers`, the per-member places of `play_edit_log`).
 - Persist panel (`persist_panel`): replaces the pill. A pin that adds an entry (`play_controller::pins_added`) brings
@@ -395,6 +397,11 @@ JSON through `generated_states_to_json`) puts back in one step, so one generatio
 UI fixtures (`tests/ui/data/`) are committed under `managed/Conjure.TestScripts/Generated/UI/`, and
 `game_ui_codegen - committed test facades match the generator` fails when they differ from what the generator
 writes; rerun that case with `--conjure-update-golden` after a generator change and commit the files.
+
+`project.export` runs with the current editor project and its managed publish options. Changes to `assets_root` or
+`modules` need a reopen first, as the asset database and module manager belong to the running application.
+`project.set_settings` and `ui.create` keep the original project file in the undo command when the parsed settings
+still match. A different, unreadable or legacy file falls back to the editor's serialised settings (04 4.4).
 
 `core/commands/commands_game_ui.cpp` holds the authoring commands (19 20.1): `ui.create` (a SCREEN document; the one
 made while `ui.registry` is empty also writes `assets://ui/project.uiregistry.json` and fills `ui.registry`, and

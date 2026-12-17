@@ -130,6 +130,15 @@ app.layers().push_layer(std::make_unique<fps_layer>());    // before initialise(
 > Layer hooks run on the main thread between phases. Mutating the world from `on_update` is allowed (no system
 > is running), mutating it from a job is not.
 
+### Editor cursor
+
+An editor widget can request a cursor with `ImGui::SetMouseCursor()` during `on_imgui`. After `ImGui::Render()`,
+`imgui_layer::on_imgui_end` applies the final request to the window if the
+[cursor shape](../../platform/guides/windows-and-events.md#cursor-shapes) changed.
+`imgui_layer::stats().cursorUpdates` counts those changes. The layer leaves the pointer to the game in
+`HIDDEN`, `DISABLED`, or `CAPTURED` mode, and honours `ImGuiConfigFlags_NoMouseCursorChange`. Detaching the
+layer releases a hide it requested, leaving the game's cursor mode intact.
+
 ## Closing the window
 
 When the window is asked to close, the engine asks the layers first, top-down, during the event pump of the frame:

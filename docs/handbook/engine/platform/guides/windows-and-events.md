@@ -68,6 +68,7 @@ core::result<void> run_until_closed() {
 | Size a swapchain or viewport | `framebuffer_size()` (pixels); `window_size()` is logical, `content_scale()` the ratio |
 | Go fullscreen | `set_fullscreen(true, monitorIndex)`; `monitors()` lists the choices |
 | Hide or lock the mouse cursor | `set_cursor_mode(cursor_mode::HIDDEN)` / `DISABLED` |
+| Show a crosshair over the window | `set_cursor_shape(cursor_shape::CROSSHAIR)` |
 | Copy and paste text | `set_clipboard_text(text)` / `clipboard_text()` |
 | Give the window your game's icon | `set_icon(images)` with RGBA8 `core::image`s (16, 32 and 48 px at least) |
 | Feed events to a null window in a test | `created->as_null()->push_event(...)`, `simulate_resize(...)`,... |
@@ -255,6 +256,15 @@ has none); `set_cursor_position(logicalPosition)` warps the cursor.
 > After changing the cursor mode, call `input::skip_next_mouse_delta()`: the operating system repositions the cursor
 > and the first report would otherwise read as a huge camera jump. See [Input](input.md#mouse).
 
+## Cursor shapes
+
+Use `set_cursor_shape()` to change the pointer without changing its mode. For example, use
+`cursor_shape::I_BEAM` over a text field, `RESIZE_EW` over a vertical divider, and `ARROW` when the pointer
+leaves the control. `NONE` hides the pointer only in `cursor_mode::NORMAL`.
+
+`current_cursor_shape()` returns the requested shape, initially `ARROW`, on both the real and null windows.
+GLFW caches each shape on first use. If the desktop lacks a shape, the window displays the default pointer.
+
 ## Clipboard
 
 `set_clipboard_text(text)` replaces the clipboard's text (UTF-8) and `clipboard_text()` reads it back as
@@ -383,6 +393,7 @@ back what `set_cursor_position()` and `set_raw_mouse_motion()` stored.
 | `result<void> set_fullscreen(bool, u32 monitorIndex = 0)` | windowed fullscreen on a monitor |
 | `std::span<const monitor_info> monitors()` / `std::span<const video_mode> video_modes(u32)` | monitors and their modes |
 | `result<void> set_cursor_mode(cursor_mode)` / `cursor_mode current_cursor_mode()` | cursor behaviour |
+| `void set_cursor_shape(cursor_shape)` / `cursor_shape current_cursor_shape()` | select and read back the requested pointer shape |
 | `result<void> set_raw_mouse_motion(bool)` / `void set_cursor_position(math::vec2)` | raw motion; warp |
 | `std::string_view gamepad_name(u32 index)` | connected gamepad's name, else empty |
 | `native_window_handle native_handle()` | per-OS handles for the renderer |

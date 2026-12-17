@@ -264,8 +264,8 @@ does not parse) in the frame it ends. The editor's undo stack coalesces on these
 ### Property rows
 
 The inspector's rows are `property_row` scopes inside a `property_section` of a `property_grid`
-([Containers](#containers)). A row lays out `[status][label][values]`, 6 px apart: at 320 px, a 340 px inspector
-less its padding, the slots are 11, 78, and 219 px wide. The row is the layout host while it lives, so the values
+([Containers](#containers)). A row lays out `[status][label][values]` with 6 px gaps. In a 340 px Inspector
+with 320 px inside the padding, the default widths are 11, 78, and 219 px. The row is the layout host, so the values
 submitted inside go left to right in its values slot. Pass `row.field_marks()` in your fields' props so they take the
 row's persisted, read-only, and mixed marks.
 
@@ -288,10 +288,17 @@ row's persisted, read-only, and mixed marks.
 | `readOnly`, `mixed` | the values take `READ_ONLY` or `MIXED` (`field_marks()`) |
 | `wrapLabel` | a label its slot would cut wraps between words onto lines of its own, and the row grows as tall as it needs, so the label reads whole |
 
-Without `wrapLabel`, a label wider than its slot ends in an ellipsis. `property_grid_props::labelWidth` widens the
-label slot of every row of a grid, in pixels at 100 %; the grid takes it as it is, never under the default 78
-(`property_label_width`). A grid of long labels passes the smaller of its widest label and
-`property_label_room(gridWidth, tokens)`, so its values keep at least 198 px at 100 % (`PROPERTY_VALUES_WIDTH`).
+Without `wrapLabel`, a label wider than its slot ends in an ellipsis. `property_grid_props::labelWidth` sets
+the starting label width for all rows in pixels at 100 % scale. `property_label_width` applies a minimum of 78 px.
+For long labels, pass the smaller of the widest label and `property_label_room(gridWidth, tokens)` to leave
+198 px for values where space permits (`PROPERTY_VALUES_WIDTH`).
+
+Set `property_grid_props::resizable` to `true` to enable the Inspector's divider. Hovering over the gap between
+a label and its values shows a line across the rows and groups. Dragging changes the width for the whole grid.
+The window remembers the choice by grid key, even if the panel temporarily narrows. Double-clicking the gap
+restores the starting width. A drag can take labels down to 48 px and leaves 165 px for values where possible
+at 100 % scale. Read `property_grid::label_width()` for the effective width in screen pixels.
+
 `property_grid_props::pinColumn` says pins exist (play), so section headers show their pins at their right edge;
 rows keep no pin slot either way.
 

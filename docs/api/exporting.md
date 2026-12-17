@@ -18,6 +18,11 @@ the player it copies into your game, exporting again into the same folder, and h
    the project folder.
 3. Press **Export**.
 
+Export uses your current [Project settings](project-settings.md), including changes you just made or undid.
+For example, you can change the window width or default font and export again straight away. If you change
+**Assets root** or any setting in **Modules**, reopen the project first so the editor loads the new assets
+or modules.
+
 <!-- screenshot: exporting/export-panel: the Export panel after a successful export, showing the Output directory, the Export button and the "exported ... assets, ... bytes to ..." status line; feature_test sample project open, editing; Midnight theme, 100 % scale -->
 
 While the export runs, a progress bar shows its step. When it ends, the status line says how many assets it packed,
@@ -27,8 +32,8 @@ how many bytes they take and where the game went:
 exported 42 assets, 1048576 bytes to C:/Games/MyGame/export
 ```
 
-Any warnings follow, one a line. If the export fails, the line starts with `export failed:` and names the step that
-failed and why ([When an export fails](#when-an-export-fails)).
+Any warnings follow, one per line. If the export fails, the status line explains
+[what went wrong](#when-an-export-fails).
 
 The export works in six steps, which the progress bar and the Console name:
 
@@ -89,12 +94,13 @@ A game with C# scripts needs .NET on the player's computer unless you exported i
 
 The export does not pack every file in your `assets` folder. It starts from your **Startup scene** and packs that
 scene and everything it uses, such as its meshes, materials, textures, sounds and prefabs, and what those use in
-turn. A project with no startup scene packs every asset it has.
+turn. With no startup scene, the export considers all your assets.
 
 Fonts and UI documents are packed only when something uses them. Your game's UI joins the pack this way:
 
-- **The UI registry is always packed** when `ui.registry` names one ([UI registry](ui-registry.md)). It brings the UI
-  documents it lists, and they bring their fonts and images.
+- **The UI registry is always packed** when `ui.registry` names one ([UI registry](ui-registry.md)). This includes
+  the empty registry an agent creates with [your first UI document](authoring-ui-with-an-agent.md#the-projects-first-document).
+  Add the document to the registry to include it in your game. Each listed document brings its fonts and images.
 - **A label that names no font** uses the font `ui.default_font` names, so that font is packed too
   ([Fonts](fonts.md#when-the-default-font-ships)).
 
@@ -163,7 +169,8 @@ The Console also shows a line as each step starts, such as `export: cook_assets 
 
 ## When an export fails
 
-A failed export shows `export failed:` in the Export panel, then the step and the reason:
+The Export panel shows `export failed:`, an error code, and the reason. An error during an export step also
+names the step.
 
 ```text
 export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with no font in node 'Score' of 'assets://ui/hud.ui.json'; set a font on the node, or name a font document in project.json ui.default_font
@@ -171,9 +178,10 @@ export failed: IO_ERROR export step 'cook_assets' failed: UI_NO_FONT: text with 
 
 | Message | What to do |
 |---|---|
+| `INVALID_ARGS assets_root changed` or `INVALID_ARGS modules changed` | reopen the project to load the new assets folder or modules, then export again |
 | `project.json ui.registry '...' is not a known asset` or `project.json ui.default_font '...' is not a known asset` | correct or empty the setting ([What goes into the pack](#what-goes-into-the-pack)) |
 | `UI_NO_FONT: ...` | give the named labels a font, or set `ui.default_font` |
-| `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `export.run` named as `distributionDirectory` lacks the FreeType library or its notice: copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |
+| `the runtime component 'freetype' needs '...' from the distribution directory '...', which does not hold it; ...` | the folder an agent's `project.export` named as `distributionDirectory` lacks the FreeType library or its notice. Copy `conjure_freetype.dll` (`libconjure_freetype.so` on Linux) and `THIRD_PARTY_NOTICES.freetype.txt` into it from the editor's `player` folder |
 | `the editor's player folder '...' has no ...` | part of your Conjure install is missing, such as the FreeType library or its notice. Every export checks the whole folder before it writes anything, even for a game without text: reinstall Conjure ([Getting Conjure](getting-conjure.md#exporting-your-game)) |
 | `the prebuilt SDK in '...' is framework-dependent and cannot make a self-contained export; ...` | set **Export mode** to **Framework-dependent** ([Getting Conjure](getting-conjure.md#your-scripts-in-the-exported-game)) |
 

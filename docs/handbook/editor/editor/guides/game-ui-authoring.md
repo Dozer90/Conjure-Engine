@@ -110,8 +110,12 @@ A document created while `project.json`'s `ui.registry` is empty brings the rest
 `assets://ui/project.uiregistry.json` (unless that file exists already; `registryCreated` says which), sets
 `ui.registry` to it, and sets `ui.default_font` to the engine font `engine://fonts/inter/inter.font.json` when it is
 empty. A document created while `ui.registry` names a registry changes no setting, so a default font cleared on purpose
-stays cleared. Undo removes what the command wrote, the document, the registry and the settings change, as one entry;
-redo writes the same bytes and `.meta` files again, so the uuids stay.
+stays cleared. The next [export](../../../engine/engine/guides/export-and-diagnostics.md#the-game-ui-in-an-export)
+uses that registry. Add the document to its `instances` to ship it with the registry.
+
+One Undo removes the files the command created and restores
+[the previous project settings](ai-protocol.md#project-settings-and-undo). Redo restores the same asset bytes
+and `.meta` files, preserving the uuids.
 
 ### Reading and the revision
 

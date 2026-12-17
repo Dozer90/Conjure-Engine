@@ -533,13 +533,15 @@ keyboard focused.
   window as `<spacers>###<registry name>` in the chrome font, so ImGui's docking keeps its behaviour while the kit
   paints every tab, header, and overline at the end of the workspace draw.
 - **Property containers.** A `property_grid` holds `property_section`s, which hold `property_row`s and
-  `property_group`s. A `property_row` arranges a status column, the label, and the values (`arrange_property_row`:
-  `ICON_STATUS`, the label slot, and the rest, `GAP_ROW` apart; 11, 78, and 219 px in a 340 px inspector), is the
-  layout host for the widgets placed in its values, and takes its row marks from `row_marks`. The status column is on
-  every row, in edit and in play, so every label starts at the same x, and no row keeps a pin slot at its end. It
-  shows the row's pin while `row_marks::pin` is not `OFF` (the filled `persist.pin` for `PINNED` or `COVERED`, the
-  outline `persist.pin.outline` for `PARTIAL`; a `COVERED` pin is passive), otherwise the play change dot when
-  `changedByPlay`, otherwise nothing. An Alt + left click on a row whose marks are `pinnable` pins it: the row claims
+  `property_group`s. A `property_row` arranges a status column, the label, and the values with `GAP_ROW` between
+  them. In a 340 px Inspector the defaults are 11, 78, and 219 px. A
+  [resizable grid](editor/guides/widget-kit.md#property-rows) resolves the label width before laying out the first
+  row so every row follows the same drag. The row hosts the widgets in its values and takes its marks from
+  `row_marks`. Each row reserves its status column in edit and in play, so labels stay aligned and the row
+  needs no pin slot at its end. The column shows a filled `persist.pin` for `PINNED` or `COVERED` and an outline
+  `persist.pin.outline` for `PARTIAL`. A `COVERED` pin is passive. With `row_marks::pin` set to `OFF`, the column
+  shows the play change dot if `changedByPlay` is set and stays blank otherwise.
+  Alt + left click pins a `pinnable` row. The row claims
   the left button in its constructor, before its values are submitted, so they start no edit, drag, or popup, and
   `pin_pressed()` reports the click with `alt_pin_at()` giving its point (a vector's component is found from it). A
   `property_group` does the same for a whole struct or list without toggling. A section's header shows its pin at its

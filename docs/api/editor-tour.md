@@ -55,7 +55,9 @@ shows **No scene open**. Choose **File > New scene** to make one, then save it (
 
 ## The panels
 
-Each panel's name is on its tab. Hover over any button in a panel to see its name and what it does.
+Each panel's name is on its tab. Hover over a button to see its name and what it does. A pointing hand means
+you can click the button. A forbidden sign means the button is disabled. Over editable text, the pointer
+becomes an I-beam.
 
 ### Hierarchy
 
@@ -121,6 +123,10 @@ expands its parents and scrolls to it.
 
 The Inspector shows the selected entity and lets you change it. With several entities selected, it shows the one you
 selected last and says so at the top. It does not edit several entities at once.
+
+To give a long property name more room, hover in the gap between the name and its value. A thin divider appears
+and the pointer changes to a horizontal resize arrow. Drag right to widen the names or left to widen the values
+for every row. The Inspector remembers your choice for the session. Double-click the divider to reset it.
 
 From the top:
 
@@ -189,6 +195,9 @@ The Game panel works while you edit too, so you can check the game camera's view
 entity has a camera component, it says **No camera shows the game: give an enabled entity a camera component**.
 While the game plays or is paused, a scene with no camera still shows your game's UI, over black; the notice shows
 only when nothing draws at all. [UI without a camera](ui-without-a-camera.md) explains it.
+
+To check how your game looks at different sizes, drag an edge of the Game panel. The picture resizes as you
+drag. While playing or paused, you can see how your game's UI fits before you release the mouse button.
 
 Play does not bring the Game tab forward: click it after you press Play. While the game plays, the Game panel hands
 the game its input. The game gets the mouse while the pointer is over the picture, and the keyboard while the Game
@@ -271,8 +280,9 @@ means an AI agent changed it, as in the picture.
 section per group of settings (window, time, physics, rendering, audio and the rest) and one for your scene's layer
 names.
 
-Change a value and it is saved to `project.json` at once. Most settings take effect the next time the project opens,
-as the note at the top says. **Undo** takes a change back. Hover over a row to see where it lives in `project.json`.
+Change a value and it is saved to `project.json` at once. Most settings take effect in the editor the next time
+the project opens. [Exporting](exporting.md#exporting-your-game) uses your current settings.
+**Undo** takes a change back. Hover over a row to see where it lives in `project.json`.
 A value the project cannot use keeps the old value and shows why under its row. [Project settings](project-settings.md)
 lists every section and row.
 
@@ -647,7 +657,7 @@ Every panel can move:
 - **Float a panel.** Drag its tab away from every drop place and let go. It floats over the others, inside the
   editor window. Drag it back onto a panel to dock it again.
 - **Reorder tabs.** Drag a tab along its row of tabs.
-- **Resize.** Drag the line between two regions.
+- **Resize.** Hover over the line between two regions until the pointer shows a resize arrow, then drag.
 
 Tabs have no close button. Right-click a tab, or the header of a panel that is alone in its space, for its menu:
 
