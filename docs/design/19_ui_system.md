@@ -338,7 +338,8 @@ round-5 picks and notes: D87-D96 popups and text entry, D97-D110 pointer gesture
 D122-D130 lists, data and formatting, D131-D143 styles and base options, D144-D155 library elements and packaging);
 revision 6 adds none. D156 is the owner's ruling of 2026-12-15 on the U0 exit sweep's ES1, game UI with no camera
 (1.4, 13.18). D157-D168 are decisions taken for the owner while U1 was built (2026-12-16); each records
-where U1's work settled, narrowed or departed from this document, and the sections it amends say so. Revision 3
+where U1's work settled, narrowed or departed from this document, and the sections it amends say so. D169 records the
+requirements the owner stated in his U1 hand check (2026-12-17). Revision 3
 removed every *provisional* marker the owner's round-2 answers settled, and applied the
 terms of 6.7 throughout. Round 3 answered every question of `owner_questions_3.md`, and round 4
 answered the one question of `owner_questions_4.md`: how the C# forms he approved are made to
@@ -522,6 +523,7 @@ for him are listed with their overrides in `owner_questions_4.md`, and those rev
 | D166 | Export in U1 (2026-12-16; decisions taken for the owner). A cooked run loads each listed component from its listed file below the exported folder, where the runtime-loading gate admits it; in a shipped game that folder is the runtime's own. The process holds a component: a second application reuses the loaded library, and the last to stop removes the rasteriser before the library unloads. A listed component that does not load stops startup with `RUNTIME_COMPONENT_FAILED`, naming the file. An export that copies no runtime warns for each runtime component its content needs and lists none; a runtime added to that folder later draws DYNAMIC text as missing glyphs. Where the export copies a runtime, a component or a notices fragment missing from the distribution is EXPORT_FAILED. U1's export notes cover the cooked default family and each shipped runtime component, each logged once at INFO with the `export: ` prefix (no `project.export` reply field); the note for an engine font a node names directly, and the notes for settings and script uses, come with U2. The list of loaded components is the engine log's "runtime component ... loaded from" lines; there is no public list in U1. `UI_NO_FONT` and the notes name a node by its name, or by its id when it has none. The registry joins the export's always-included assets, not its roots. `ui.default_font` is checked three times: the project parser takes the path form only (`PROJECT_INVALID` naming the key), the export checks that it names a font document (failing naming the key), and a startup load that fails is one ERROR and draws tofu; step 6 writes the key only when the pack holds the family, and the startup font is held resident. An `includeAll` export cooks no engine font that nothing uses (moved from U2). The managed SDK the export ships gains `Conjure.Ui.dll`. | A missing runtime already leaves the folder unable to start, with a warning, so the component follows the runtime it belongs to; D73's "an export that would need what it left out fails" holds wherever the export ships a runtime. | D73, 12.1.10, 12.1.15, 12.8 |
 | D167 | The editor in U1 (2026-12-16; decisions taken for the owner). `ui.edit` accepts `add_node`, `remove_node`, `set`, `bind`, `unbind`, `add_member`, `set_member`, `remove_member` and `set_route`; the other ops come with U2's forms. Its reply carries `documentRevision`, `contractChanged` and `addedNodes`, and an edit generates no code. `ui.generate` writes the facades and adds the `Conjure.Ui` reference to `Game.csproj`, as one undo entry. `UI_CONTRACT_NAME_TAKEN`, for a contract name two documents share (naming both files) and for `UiLibrary` (`ui.generate`, `ui.create`), is built and tested in U1 (moved from U2); amended 2026-12-17, it also refuses `Conjure`, `System` and the public top-level non-generic type names of the Conjure SDK, whose facade would hide the type from the project's scripts, and its message names the fix (8.1). `READ_ONLY_MOUNT` and `UI_CONTRACT_NAME_TAKEN` are protocol error codes, and `READ_ONLY_MOUNT`'s message says to make a copy under `assets://`; the `template` and `extends` forms come with U2 and U4b. `prefab.create`, `prefab.apply`, `scene.save` and `scene.save_as` refuse a path in the engine's read-only content with `READ_ONLY_MOUNT`. The Assets panel lists the `assets` mount only, and the Project settings panel shows the nested `ui.text` object as one read-only row until it gains nested rows. | The ops the U1 forms need, and one rule for contract names in one wave. | 12.8, 20.1 |
 | D168 | Tests in U1 (2026-12-16; decisions taken for the owner). The export test (21.4) boots the exported folder on an in-process `application` with the renderer on the null device and rasterises the frontend's `ui::draw_data` with `soft_raster`, because a headless runtime on the null device extracts no GAME list; it checks that the renderer holds every glyph page the text uses. Its CLR-free case runs on the pull-request legs, and its `dotnet` case is `[dotnet][slow]`, run nightly. Acceptance 4 and 19 compare draw data (viewport, vertices, indices, commands and effects), and acceptance 1 gains U1's probe: the capability table admits no gameplay capability for U1's actions. The fixture's label is `ScoreLabel`. Parity row 5's editor path is `view.screenshot` with camera `game`, an editor `scene_view` target like the Game panel's, because a headless editor draws no panels, and it runs on every Windows pull-request leg where WARP exists. The UI's CPU goldens carry the label `ui_visual`, which the test presets leave out by name and the Windows pull-request legs run beside `kit_visual`. The DYNAMIC metrics case checks the cooked metrics against the reader's and that FreeType's advances are ignored; the SDF and RASTER cases join in U2. | A headless runtime on the null device has no picture to extract into, and a headless editor has no panel target. | 21.4, 21.6, 21.8 |
+| D169 | The Game panel's picture and the UI's aspect (2026-12-17; the owner's requirements from his U1 hand check). The Game panel's target, and with it the GAME surface, follows the panel's rectangle every frame, a splitter drag included: the picture is never stretched, and a resize waits for the GPU only in the frames whose size changed (13.8 item 4, 14.8). A UI with a specified size or ratio keeps it when the picture's shape changes, while a free UI, sized to the viewport, stretches: a document root may declare an aspect frame, `aspect: {"min": a, "max": b}` or `{"ratio": r, "fit": "CONTAIN"}`, which generalises `maxAspect` (the frame with a maximum only), and outside the frame the UI is letterboxed, the game picture is not (11.3). The frame is a must unit of U2 (0.15k-0.25k). Letterboxing the whole game, camera views included, would reverse 13.8's "a fixed game resolution in the Game panel is not built"; it is priced (0.4k-0.7k) and put to the owner, not built (13.18 item 2). | He asked for both: the picture should follow the panel as soon as its size changes, and a 16:9 UI squashed to half its width should stay 16:9. | 11.3, 13.8, 13.18, 14.8 |
 
 ### 1.3 Conflicts between the judges and how they are resolved
 
@@ -6001,6 +6003,14 @@ A `ring` places its children as a stack does: their positions are the container'
 - Aspect: anchors cover 4:3 to ultrawide. A root may declare `maxAspect` (a centred safe frame, named use: an
   ultrawide gameplay HUD whose corners would otherwise sit at the screen edges); a `fullBleed` node ignores the safe
   frame and the safe area (backgrounds).
+- Aspect frame (amended 2026-12-17, D169, U2). A UI with a specified size or ratio keeps it when the surface's shape
+  changes; a free UI, sized to the viewport, stretches (the owner's requirement: squash the width by half and a 16:9 UI
+  stays 16:9). A root may declare `aspect`: `{"min": a, "max": b}`, or `{"ratio": r, "fit": "CONTAIN"}` for one ratio.
+  The root lays out in the largest centred frame of the surface whose aspect lies in that range, scaled by the policy
+  against that frame; outside it the UI is letterboxed or pillarboxed, and the game picture is not (the bars show the
+  scene, or a `fullBleed` node). `maxAspect` is the frame with a maximum only. A root with neither `aspect` nor
+  `maxAspect` uses the whole surface, as in U1. U2 adds the frame with the safe area and scale policies
+  (0.15k-0.25k with tests).
 - Safe area: per-context insets, zero on desktop; preview contexts can simulate television overscan (named use:
   checking a HUD against a safe area before a console exists).
 
@@ -8815,9 +8825,10 @@ size presets show any shipped size exactly.
    (`docs/design/05_assets.md:29`, D6), the pack verifies and stores each blob as cooked (`:34`, D11), and the cache and
    the pack go through one load pipeline (`:35`, D12). Font payloads, images and compiled `ui_program` blobs are the
    same bytes in both, and glyphs are rasterised by the same code and settings (12.1.11).
-4. **One picture size.** The Game panel's target is its rectangle in framebuffer pixels, shown 1:1
-   (`main:engine/src/editor/ui/scene_picture.cpp:30-40`); only while the left button is held during a resize is it
-   stretched for those frames (`:47-50`). The designer canvas shows its target 1:1 at the chosen size; another zoom is
+4. **One picture size.** The Game panel's target is its rectangle in framebuffer pixels, shown 1:1 every frame, a
+   resize drag included (`engine/src/editor/ui/scene_picture.cpp`, `scene_picture::prepare`; amended 2026-12-17, D169:
+   the target kept its size while the left button was held, so the picture was stretched until the button went up,
+   and the owner asked for it to follow the panel at once). The designer canvas shows its target 1:1 at the chosen size; another zoom is
    a magnified view (D55).
 5. **Identical error displays.** Missing-key text, tofu boxes and fallback glyphs look the same in every
    configuration: a missing key shows its key text in both (12.6), and Development adds only the counter, the log line
@@ -9350,6 +9361,11 @@ then; none blocks U1's other rows. The waves named are decisions taken for the o
 2. **The size override** (U2, which completes `context_desc`, the scale policies and the safe area). Whether "specific
    size override" is the reference size that exists (11.3), or a surface size the game sets apart from the window's
    (new: a fixed-resolution surface scaled to the window, and the pointer mapping that goes with it, 14.8).
+   **Settled for the UI (amended 2026-12-17, D169).** The owner's U1 hand check stated it: a UI with a specified size
+   or ratio keeps it when the picture's shape changes, and a free UI stretches. That is the root's aspect frame (11.3),
+   a must unit of U2. Letterboxing the whole game, camera views included (the renderer's views, the runtime window, the
+   Game panel and the pointer mapping, 14.8), would reverse 13.8's "a fixed game resolution in the Game panel is not
+   built"; it is put to the owner with its price, about 0.4k-0.7k, and is not built until he answers.
 3. **DPI under the default policy** (U2). Whether the OS scale should multiply `MATCH_MIN` and `MATCH_HEIGHT` as it
    does `PHYSICAL`. Today it does not, so a HUD keeps its proportion of the screen on any monitor.
 4. **`Camera Space`** (U6, which builds in-world panels; not before U5's anchors). New: choosing a camera other than
@@ -9627,8 +9643,9 @@ While a game runs, PLAYING or PAUSED, `game_panel` sets the application's game U
 (`application::set_game_ui_surface`, a PICTURE surface from `engine::make_game_ui_surface`; LD4 as amended): the
 picture's rectangle in window coordinates and the window-to-surface transform onto the pixels of the target the
 picture drew that frame, or of the size it would have when it drew none. The default GAME context lays out against
-it, and the seam maps pointer events through it. While the left button is down the target keeps its size and the
-picture is stretched (13.8, item 4), so the surface size stays frozen too. This fixes the window-coordinate limit for
+it, and the seam maps pointer events through it. The target follows the picture's rectangle every frame, a resize
+drag included, so the surface size changes in the frame the panel's does (13.8, item 4; amended 2026-12-17, D169).
+This fixes the window-coordinate limit for
 the UI only; game C# mouse input stays window-relative until the viewport-relative mapping owed to the platform and
 scripting layers lands (`main:docs/design/04_editor.md:872-876`; the `game_screen` comment says an override "must remap
 the input together with it", `origin/main:engine/include/conjure/engine/game_screen.h:14`). The first frame of a
@@ -15261,6 +15278,11 @@ every later wave is. Until then, U0-U5 is at most about 169.43k-235.11k, U0-U6 a
 188.12k-261.91k (about 169k-235k, 178k-248k and 188k-262k), and every later wave and every demo waits up to 0.5k
 longer (about 1.5k at the kit's record). The open items of 13.18 are not priced: each is priced in the wave that
 settles it.
+
+**What the owner's U1 hand check changed** (2026-12-17, D169; estimates). U2 gains the root's aspect frame (11.3), a
+must unit of about 0.15k-0.25k, so U2, every later wave and every demo wait up to 0.25k longer (about 0.75k at the
+kit's record). The Game panel's resize (13.8 item 4) is U1 work and changes no wave's figure. Letterboxing the whole
+game (13.18 item 2, about 0.4k-0.7k) is in no wave until the owner answers.
 
 **Totals.** Revision 9: U0-U6 with U3b about 178k-247k, U0-U5 about 169k-235k and U0-U7 about 188k-261k (estimate; the table above); D156 adds 0.3k-0.5k to U1 (above). Revision 8 reviewed: U0-U6 with U3b: about 176k-244k lines including tests (estimate; revision 8 added about 39.6k-57.2k to it
 for the owner's answers and picks of 2026-12-08, exactly 39.62k-57.23k, of which its review took off 0.71k-0.98k
