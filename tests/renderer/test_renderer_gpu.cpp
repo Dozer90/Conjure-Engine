@@ -14,6 +14,7 @@
 #include "conjure/renderer/renderer.h"
 #include "conjure/renderer/sprite_batch.h"
 #include "conjure/renderer/texture_asset.h"
+#include "conjure/renderer/ui_draw_list.h"
 
 #include "conjure/assets/asset_ref.h"
 #include "conjure/core/image.h"
@@ -1473,6 +1474,65 @@ TEST_SUITE("renderer/gpu") {
 
         created.value().reset();
         swapchain.value().reset();
+    }
+
+    TEST_CASE("regression - [gpu] a game picture with no camera clears under the debug layer without a warning") {
+        CONJURE_TEST_REQUIRE(precondition::SOFTWARE_GPU_ADAPTER);
+        // A camera-less game (19_ui_system.md 13.18): each frame its picture gets a UI-only view, which clears the
+        // target to opaque black, then draws the UI. The target was created with another optimized clear value, so
+        // the debug layer raised message 820 on every clear, which the device logs as WARN.
+        log_capture logs = {};
+        rhi::device_desc deviceDesc = software_device_desc();
+        deviceDesc.enableDebugLayer = true;
+        core::result<std::unique_ptr<rhi::device>> device = rhi::device::create(deviceDesc);
+        CONJURE_REQUIRE_OK(device);
+        REQUIRE_MESSAGE(
+          warning_count(logs, "debug layer") == 0,
+          "D3D12 validation setup failed before drawing. Check Graphics Tools and debug message routing."
+        );
+        std::unique_ptr<rhi::shader_library> shaders = open_shaders(*device.value());
+        core::result<std::unique_ptr<renderer_type>> created =
+          renderer_type::create(headless_desc(*device.value(), *shaders));
+        CONJURE_REQUIRE_OK(created);
+        renderer_type &instance = *created.value();
+        const render_target_id target = make_target(instance, TARGET_SIZE, false, rhi::texture_format::RGBA8_UNORM);
+
+        // One solid quad in the top-left corner; the rest of the picture is the clear.
+        render_scene scene = {};
+        ui_draw_list &list = scene.add_ui_list();
+        list.target = target;
+        list.gamePicture = true;
+        constexpr u32 QUAD_COLOUR = 0xFF20C0FFu;
+        list.vertices.push_back({math::vec2(0.0f, 0.0f), math::vec2(0.0f), QUAD_COLOUR, 0});
+        list.vertices.push_back({math::vec2(16.0f, 0.0f), math::vec2(0.0f), QUAD_COLOUR, 0});
+        list.vertices.push_back({math::vec2(16.0f, 16.0f), math::vec2(0.0f), QUAD_COLOUR, 0});
+        list.vertices.push_back({math::vec2(0.0f, 16.0f), math::vec2(0.0f), QUAD_COLOUR, 0});
+        list.indices = {0, 1, 2, 0, 2, 3};
+        ui_draw_command command = {};
+        command.clip = math::rect{math::vec2(0.0f), math::vec2(16.0f)};
+        command.indexCount = 6;
+        list.commands.push_back(command);
+
+        for (u32 frame = 0; frame < 3; ++frame) {
+            ++scene.frameIndex;
+            CONJURE_REQUIRE_OK(instance.render(scene));
+            CHECK(instance.stats().uiOnlyViews == 1);
+            CHECK(instance.stats().viewsRendered == 0);
+            CHECK(instance.stats().uiListsDrawn == 1);
+        }
+        core::result<core::image> readBack = instance.read_back(target);
+        CONJURE_REQUIRE_OK(readBack);
+        const core::rgba8 cleared = readBack.value().pixel(TARGET_SIZE.x - 2u, TARGET_SIZE.y - 2u);
+        CHECK(cleared.r == 0);
+        CHECK(cleared.g == 0);
+        CHECK(cleared.b == 0);
+        CHECK(cleared.a == 255);
+        CHECK_FALSE(device.value()->is_lost());
+        CHECK(warning_count(logs, "debug layer") == 0);
+        CHECK(logs.count(core::log_level::WARN) == 0);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+
+        created.value().reset();
     }
 
     TEST_CASE("regression - code sweep F104 [gpu] a submitted view shows the scene in its own render target") {

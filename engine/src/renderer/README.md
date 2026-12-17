@@ -292,8 +292,9 @@ vertices with straight-alpha display-referred RGBA8 colours, indices and command
 material, SDF edge gain). A list marked `gamePicture` is the game's own UI on the picture the player sees (the GAME
 context's extraction sets it): when no camera view of the frame renders into its target, `prepare_ui_only_views` gives
 the target one UI-only view (`frame_view_state::uiOnly`, the view's `target` set and `view` null) in a free view slot.
-`render_ui_only_view` clears the target to opaque black (`record_colour_clear`, the back-buffer clear's two paths) and
-runs a graph of `ui_pass` alone, with no 3D, tonemap or blit, so screen UI needs no camera (19 13.18). A game-picture
+`render_ui_only_view` clears the target to opaque black (`record_colour_clear`, the back-buffer clear's two paths;
+`UI_ONLY_VIEW_CLEAR`, which is also every render target's optimized clear value, so D3D12's debug layer does not warn
+about the clear, message 820) and runs a graph of `ui_pass` alone, with no 3D, tonemap or blit, so screen UI needs no camera (19 13.18). A game-picture
 list with no command still takes the view and clears the picture; a frame without one adds no view. The view counts in
 `render_stats::uiOnlyViews` and in the target's `frames_rendered`, not in `viewsRendered` or `views`. An unknown
 target, the swapchain of a headless renderer or a full view-slot table gets no view, and the lists are refused below.

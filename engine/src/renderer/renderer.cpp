@@ -55,6 +55,11 @@ namespace {
     // An invalid perspective field of view is clamped to [CAMERA_FOV_MARGIN_RADIANS, PI - CAMERA_FOV_MARGIN_RADIANS].
     constexpr f32 CAMERA_FOV_MARGIN_RADIANS = 0.01f;
 
+    // What a UI-only view clears its target to (19_ui_system.md 13.18): opaque black, 0, 0, 0, 1 in every encoding a
+    // target or back buffer has. A render target is created with it as its optimized clear value, because that clear
+    // is the only one its colour texture receives: on D3D12 a clear to any other value raises debug-layer message 820.
+    constexpr math::vec4 UI_ONLY_VIEW_CLEAR = math::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+
     /// <summary>
     /// The anti-aliasing in effect (anti-aliasing design 2.5): the run-time override while one is set
     /// (set_anti_aliasing), otherwise the scene's group as the last prepare_frame_settings sanitised it, which is
@@ -611,7 +616,12 @@ core::result<render_target_id> renderer::create_render_target(const render_targe
     colour.initialState = nvrhi::ResourceStates::ShaderResource;
     colour.keepInitialState = true;
     colour.useClearValue = true;
-    colour.clearValue = nvrhi::Color(0.0f);
+    colour.clearValue = nvrhi::Color(
+      UI_ONLY_VIEW_CLEAR.x,
+      UI_ONLY_VIEW_CLEAR.y,
+      UI_ONLY_VIEW_CLEAR.z,
+      UI_ONLY_VIEW_CLEAR.w
+    );
     targetState.colour = mImpl->device->createTexture(colour);
     if (targetState.colour == nullptr) {
         return core::make_error(
@@ -2224,10 +2234,9 @@ void render_ui_only_view(renderer_state &state, frame_view_state &stateOfView, c
     shared.graph = view_graph_resources();
     shared.frameIndex = state.frameIndex;
 
-    // Opaque black is 0, 0, 0, 1 in every encoding a target or back buffer has.
     const bool transferable = stateOfView.target.is_valid() || state.desc.swapchain->back_buffer_transfer_destination();
     state.commandList->beginMarker("clear_ui_only_view");
-    record_colour_clear(state, stateOfView.targetTexture, math::vec4(0.0f, 0.0f, 0.0f, 1.0f), transferable);
+    record_colour_clear(state, stateOfView.targetTexture, UI_ONLY_VIEW_CLEAR, transferable);
     state.commandList->endMarker();
 
     render_graph &graph = state.graph;
