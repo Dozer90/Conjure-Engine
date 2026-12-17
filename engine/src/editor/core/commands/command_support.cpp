@@ -8,6 +8,7 @@
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/writer.h"
 #include "conjure/core/string_utils.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
@@ -30,6 +31,7 @@
 #include <system_error>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace conjure::editor::support {
 
@@ -691,6 +693,35 @@ namespace conjure::editor::support {
             }
         }
         return core::result<void>::success();
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Project settings
+
+    core::json::document project_settings_inverse_args(const engine::project &project) {
+        core::json::document current = project.to_json();
+        core::json::document args = core::json::object({{"settings", current}, {"replace", true}});
+        // read_text_file strips a UTF-8 byte order mark. Keep every byte the parser accepted.
+        core::vfs::native_file_system files(project.root_directory(), true);
+        const core::result<std::vector<std::byte>> bytes = files.read_file(engine::PROJECT_FILE_NAME);
+        if (!bytes.has_value() || bytes.value().empty()) {
+            return args;
+        }
+        const std::string_view text(reinterpret_cast<const char *>(bytes.value().data()), bytes.value().size());
+        const core::result<core::json::document> raw = core::json::document::parse(text);
+        if (!raw.has_value() || raw.value().root()["rendering"].contains("anti_aliasing")) {
+            return args;
+        }
+        const core::result<engine::project> onDisk = engine::project::parse(text, project.root_directory());
+        // to_json rounds fixed_hz. Compare the actual step as well and keep the unrounded input in the inverse.
+        if (!onDisk.has_value() || onDisk.value().description().time != project.description().time ||
+            onDisk.value().to_json() != current) {
+            return args;
+        }
+        args.set("settings", raw.value());
+        args.set("text", text);
+        return args;
     }
 
     /*===========================================================================*/

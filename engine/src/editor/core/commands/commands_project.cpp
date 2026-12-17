@@ -7,6 +7,7 @@
 #include "conjure/core/clock.h"
 #include "conjure/core/string_utils.h"
 #include "conjure/core/vfs/file_system.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/engine_config.h"
 #include "conjure/engine/engine_context.h"
@@ -22,6 +23,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -519,14 +521,20 @@ namespace conjure::editor::support {
                 return invalid_args("args.settings: expected an object of project.json members");
             }
             const bool replace = bool_or(invocation.args, "replace", false);
-            core::json::document previous = project->to_json();
+            // The exact text to write, sent by the undo of a change (project_settings_inverse_args): it must say what
+            // the settings say, which a replace alone gives in full.
+            const core::json::value textArg = invocation.args["text"];
+            if (!textArg.is_null() && (!textArg.is_string() || !replace)) {
+                return invalid_args("args.text: expected a string, sent with replace true");
+            }
+            core::json::document inverseArgs = project_settings_inverse_args(*project);
             core::json::document next = replace ? core::json::document::from_value(settings) : project->to_json();
             if (!replace && !next.merge_patch(settings)) {
                 return internal("merging the settings failed");
             }
             // Refused rather than saved without the setting the request asked for (owner Q2 B), in every build and
-            // before the parse, which would drop the key with a WARN. A replace gets no exemption: the inverse an
-            // undo sends is project::to_json(), which has already moved the legacy key, so it never holds the pair.
+            // before the parse, which would drop the key with a WARN. An undo uses the original file only when
+            // it has no legacy key. Otherwise project::to_json() has already moved the legacy key.
             if (legacy_anti_aliasing_would_be_dropped(settings, next)) {
                 return invalid_args(
                   "args.settings.rendering.anti_aliasing: this legacy key would be ignored because the resulting "
@@ -537,6 +545,23 @@ namespace conjure::editor::support {
             core::result<engine::project> parsed = engine::project::parse(next.to_string(), project->root_directory());
             if (!parsed.has_value()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, parsed.get_error().message());
+            }
+            if (textArg.is_string()) {
+                const core::result<core::json::document> raw = core::json::document::parse(textArg.as_string());
+                if (!raw.has_value() || raw.value().root()["rendering"].contains("anti_aliasing")) {
+                    return invalid_args("args.text: expected project JSON without the legacy rendering.anti_aliasing");
+                }
+                core::result<engine::project> fromText =
+                  engine::project::parse(textArg.as_string(), project->root_directory());
+                if (!fromText.has_value()) {
+                    return invalid_args(std::format("args.text: {}", fromText.get_error().message()));
+                }
+                if (fromText.value().description().time != parsed.value().description().time ||
+                    fromText.value().to_json() != parsed.value().to_json()) {
+                    return invalid_args("args.text: says something other than args.settings");
+                }
+                // The in-memory copy and the exact file should agree, including any original path spellings.
+                parsed = std::move(fromText);
             }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
             // Checked against the project as it still is and from the parsed project, which has already moved a
@@ -553,7 +578,9 @@ namespace conjure::editor::support {
             // Saved before it replaces the editor's copy: the save replaces project.json in one step, so any failed
             // save leaves project.json, the editor's copy and the live rendering defaults agreeing on the old settings.
             engine::project edited = std::move(parsed).value();
-            const core::result<void> saved = edited.save();
+            const core::result<void> saved = textArg.is_string()
+              ? core::vfs::write_native_file_atomic(edited.file_path(), std::as_bytes(std::span(textArg.as_string())))
+              : edited.save();
             if (!saved.has_value()) {
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
@@ -567,10 +594,7 @@ namespace conjure::editor::support {
             command_outcome outcome = {};
             outcome.label = "Project settings";
             outcome.result = describe_project(*project);
-            outcome.inverse = command_inverse{
-              "project.set_settings",
-              core::json::object({{"settings", previous}, {"replace", true}}),
-            };
+            outcome.inverse = command_inverse{"project.set_settings", std::move(inverseArgs)};
             return outcome;
         }
 
@@ -907,9 +931,11 @@ namespace conjure::editor::support {
             "engine default. The result applies live from the next frame; a build without the renderer saves "
             "rendering.defaults unchecked. The legacy "
             "rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is "
-            "INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing.",
+            "INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing. text (with replace) "
+            "must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier "
+            "file as text when it still matches the editor's settings, restoring the exact bytes.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
-            R"("replace":{"type":"boolean"}},"required":["settings"]})",
+            R"("replace":{"type":"boolean"},"text":{"type":"string"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),
             command_flags::MUTATES | command_flags::REQUIRES_PROJECT | command_flags::ON_DISK,
             &project_set_settings
@@ -919,7 +945,8 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "project.export",
-            "Runs the export pipeline into a directory (progress events while it runs); runtimePath names the copied "
+            "Exports the current project settings into a directory, with progress events. After changes to assets_root "
+            "or modules, reopen to reload those services first (INVALID_ARGS). runtimePath names the copied "
             "runtime executable, null when the runtime was not copied. An export is always a Distribution export: "
             "distributionDirectory names the Distribution build whose runtime is copied; without it an installed "
             "editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when "

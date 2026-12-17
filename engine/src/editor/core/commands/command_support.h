@@ -32,6 +32,10 @@
 // invocation's error details, subtree capture and restore for inverses, and the registration entry points
 // of every command group.
 
+namespace conjure::engine {
+    class project;
+}
+
 namespace conjure::editor::support {
 
     /*-----------------------------------------------------------------------*/
@@ -375,6 +379,19 @@ namespace conjure::editor::support {
       assets::asset_database &database,
       const assets::asset_id &id
     );
+
+    /*-----------------------------------------------------------------------*/
+    // Project settings
+
+    /// <summary>
+    /// The arguments of the project.set_settings request that undoes a change of 'project's settings, taken before
+    /// the change is saved. When project.json still describes the project, replace with its parsed "settings" and
+    /// its original "text" so undo writes the file back exactly (docs/design/04_editor.md 4.4). A file
+    /// that cannot be read, that holds a legacy rendering.anti_aliasing (project::parse would warn about it again) or
+    /// that says something else (a hand edit made while the project is open) gives no "text", and the undo writes
+    /// project::to_json().
+    /// </summary>
+    [[nodiscard]] core::json::document project_settings_inverse_args(const engine::project &project);
 
     /*-----------------------------------------------------------------------*/
     // Encodings and tool output

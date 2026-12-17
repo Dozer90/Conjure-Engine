@@ -297,15 +297,16 @@ namespace conjure::editor::support {
         }
 
         /// <summary>
-        /// Saves project.json with its ui.registry and ui.default_font set; answers the file's earlier settings for
-        /// the undo (project.set_settings with replace).
+        /// Saves project.json with its ui.registry and ui.default_font set; answers the arguments of the
+        /// project.set_settings request that undoes it (project_settings_inverse_args: the earlier settings, and the
+        /// file's earlier bytes while they meant the same).
         /// </summary>
         [[nodiscard]] core::result<core::json::document> save_ui_settings(
           engine::project &project,
           std::string_view registry,
           std::string_view defaultFont
         ) {
-            core::json::document previous = project.to_json();
+            core::json::document inverseArgs = project_settings_inverse_args(project);
             core::json::document next = project.to_json();
             if (!next.set_pointer("/ui/registry", registry) || !next.set_pointer("/ui/default_font", defaultFont)) {
                 return internal("project.json's \"ui\" is not an object");
@@ -319,7 +320,7 @@ namespace conjure::editor::support {
                 return io_error(std::format("cannot write project.json: {}", saved.get_error().message()));
             }
             project = std::move(parsed).value();
-            return previous;
+            return inverseArgs;
         }
 
         /// <summary>
@@ -438,18 +439,12 @@ namespace conjure::editor::support {
                 redo.push_back(std::move(restoreRegistry).value());
             }
             if (changeSettings) {
-                const core::result<core::json::document> previous =
+                core::result<core::json::document> inverseArgs =
                   save_ui_settings(*session.project, registry, defaultFont);
-                if (!previous.has_value()) {
-                    return fail_after(previous.get_error());
+                if (!inverseArgs.has_value()) {
+                    return fail_after(inverseArgs.get_error());
                 }
-                undo.insert(
-                  undo.begin(),
-                  command_inverse{
-                    "project.set_settings",
-                    core::json::object({{"settings", previous.value()}, {"replace", true}}),
-                  }
-                );
+                undo.insert(undo.begin(), command_inverse{"project.set_settings", std::move(inverseArgs).value()});
                 redo.push_back(command_inverse{
                   "project.set_settings",
                   core::json::object({{"settings", session.project->to_json()}, {"replace", true}}),

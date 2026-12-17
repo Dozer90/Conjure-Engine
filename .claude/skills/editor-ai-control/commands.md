@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `6a5b091e7d1e7118`
+- schemaHash: `08263cf1ea9771d5`
 - commands: 127
 
 ## `asset.create_folder`
@@ -1625,17 +1625,17 @@ Result:
 
 Flags: `requires_project`, `async`, `not_in_batch`
 
-Runs the export pipeline into a directory (progress events while it runs); runtimePath names the copied runtime
-executable, null when the runtime was not copied. An export is always a Distribution export: distributionDirectory
-names the Distribution build whose runtime is copied; without it an installed editor copies the player/ folder
-beside it, and answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless
-copyRuntime is false). Relative directories are relative to the project root. publishManaged (default: the project
-enables scripting) copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an
-installed editor), otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and
-builds scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export
-fails naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor
-the prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables
-scripting.
+Exports the current project settings into a directory, with progress events. After changes to assets_root or
+modules, reopen to reload those services first (INVALID_ARGS). runtimePath names the copied runtime executable, null
+when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the
+Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and
+answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false).
+Relative directories are relative to the project root. publishManaged (default: the project enables scripting)
+copies the prebuilt SDK of the editor's managed/ folder when that folder holds its manifest (an installed editor),
+otherwise publishes Conjure.Bootstrap from the engine source the editor was built from, and builds
+scripts/Game.csproj when present. Publishing and building need a .NET SDK: without a usable one the export fails
+naming the version global.json asks for and Microsoft's download page. An editor with neither the source nor the
+prebuilt SDK answers NOT_AVAILABLE, and an editor run with --no-scripting refuses a project that enables scripting.
 
 Arguments:
 
@@ -1754,7 +1754,9 @@ path, nothing saved, when a merge adds a problem at a new path or leaves one in 
 stay until fixed, their leaves at the engine default. The result applies live from the next frame; a build without
 the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into
 rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds
-rendering.defaults.anti_aliasing.
+rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else
+INVALID_ARGS. Undo supplies the earlier file as text when it still matches the editor's settings, restoring the
+exact bytes.
 
 Arguments:
 
@@ -1762,6 +1764,7 @@ Arguments:
 |---|---|---|---|
 | `settings` | `map<string,any>` | yes | |
 | `replace` | `boolean` | no | |
+| `text` | `string` | no | |
 
 Result:
 

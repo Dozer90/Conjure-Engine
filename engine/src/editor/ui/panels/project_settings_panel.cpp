@@ -508,7 +508,9 @@ namespace conjure::editor::ui {
             mErrorPointer.clear();
             return true;
         }
-        // A merge patch of the one member: project.set_settings keeps every other member of the file as it is.
+        // A merge patch of the one member: project.set_settings keeps every other setting as it is, but writes the
+        // whole file in its own spelling (every member, project::to_json()). Its undo writes the file's earlier bytes
+        // back.
         core::json::document settings = core::json::document::object();
         if (section.empty()) {
             settings.set(key, value);

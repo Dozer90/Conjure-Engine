@@ -1467,6 +1467,110 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor_test::project_file_snapshot(root) == before);
     }
 
+    TEST_CASE("project.set_settings - undo writes project.json's earlier bytes back after one edit, two edits and a "
+      "redo") {
+        // An edit writes the whole file in project::to_json's spelling; its undo wrote that spelling again, so a
+        // file kept short by hand came back as every default member after one change and one undo.
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string original = editor_test::read_text_file(file);
+
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        const std::string once = editor_test::read_text_file(file);
+        CHECK(once != original);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == once);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        (void) editor.ok("project.set_settings", default_font_patch(ENGINE_FONT));
+        CHECK(editor_test::read_text_file(file) != once);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == once);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor.context().project()->description().window.width != 1000u);
+    }
+
+    TEST_CASE("project.set_settings - a project.json edited by hand while the project is open is not written back by "
+      "undo, which writes the editor's settings") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path root = editor.project_directory();
+        const std::filesystem::path file = root / "project.json";
+        const std::string opened = editor.context().project()->to_json().to_string();
+        const std::string handEdited = R"({"schema_version": 1, "name": "Edited by hand", "assets_root": "assets"})";
+        {
+            std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+            REQUIRE(stream.is_open());
+            stream << handEdited;
+        }
+
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        (void) editor.ok("history.undo");
+        const std::string undone = editor_test::read_text_file(file);
+        CHECK(undone != handEdited);
+        const core::result<engine::project> parsed = engine::project::parse(undone, root);
+        CONJURE_REQUIRE_OK(parsed);
+        CHECK(parsed.value().to_json().to_string() == opened);
+        CHECK(editor.context().project()->to_json().to_string() == opened);
+    }
+
+    TEST_CASE("project.set_settings - undo restores the original fixed timestep in memory and on disk") {
+        editor_test::headless_editor_options options = {};
+        options.extraProjectJson = R"("time": {"fixed_hz": 60.0004})";
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string original = editor_test::read_text_file(file);
+        const f32 step = editor.context().project()->description().time.fixedDeltaSeconds;
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor.context().project()->description().time.fixedDeltaSeconds == step);
+    }
+
+    TEST_CASE("project.set_settings - text that says something other than settings, or comes without replace, is "
+      "INVALID_ARGS and writes nothing") {
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string original = editor_test::read_text_file(file);
+        const core::json::document current = editor.context().project()->to_json();
+        const std::string other = R"({"schema_version": 1, "name": "Another name", "assets_root": "assets"})";
+
+        core::json::document args = core::json::document::object();
+        SUBCASE("with replace") {
+            args = core::json::object({{"settings", current}, {"replace", true}, {"text", other}});
+        }
+        SUBCASE("without replace") {
+            args = core::json::object({{"settings", current}, {"text", original}});
+        }
+        SUBCASE("not a string") {
+            args = core::json::object({{"settings", current}, {"replace", true}, {"text", 7}});
+        }
+        SUBCASE("malformed JSON") {
+            args = core::json::object({{"settings", current}, {"replace", true}, {"text", "{"}});
+        }
+        SUBCASE("different timesteps round to the same fixed_hz") {
+            core::json::document requested = current;
+            core::json::document written = current;
+            REQUIRE(requested.set_pointer("/time/fixed_hz", 60.0004));
+            REQUIRE(written.set_pointer("/time/fixed_hz", 60.0003));
+            args = core::json::object({{"settings", requested}, {"replace", true}, {"text", written.to_string()}});
+        }
+        SUBCASE("legacy key hidden in the text") {
+            core::json::document legacy = current;
+            REQUIRE(legacy.merge_patch(legacy_anti_aliasing_patch(1).root()["settings"]));
+            args = core::json::object({{"settings", current}, {"replace", true}, {"text", legacy.to_string()}});
+        }
+        const protocol_response refused = editor.send("project.set_settings", std::move(args));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(editor_test::read_text_file(file) == original);
+        CHECK(editor.context().project()->to_json().to_string() == current.to_string());
+    }
+
     TEST_CASE("regression - code sweep F650 project.export refuses the removed config argument and project.create "
       "the removed template") {
         editor_test::headless_editor editor = {};

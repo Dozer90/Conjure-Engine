@@ -109,6 +109,23 @@ TEST_SUITE("editor/game_ui/commands") {
         CHECK(editor.context().project()->description().ui.defaultFont == ENGINE_FONT);
     }
 
+    TEST_CASE("ui.create - undo writes project.json's earlier bytes back, also after a redo") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string original = editor_test::read_text_file(file);
+
+        (void) editor.ok("ui.create", core::json::object({{"path", "ui/title"}, {"kind", "SCREEN"}}));
+        CHECK(editor_test::read_text_file(file) != original);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.redo");
+        CHECK(contains(editor_test::read_text_file(file), ENGINE_FONT));
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+    }
+
     TEST_CASE("ui.create - a default font the project already names is kept") {
         editor_test::headless_editor_options options = {};
         options.withScene = false;

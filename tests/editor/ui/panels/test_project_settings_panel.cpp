@@ -1133,6 +1133,8 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
         (void) row_index(project_settings_panel::field_pointer("ui", "text"));
         CHECK(field_in(project_settings_panel::field_pointer("ui", "text")) == nullptr);
         CHECK(label_holds("dynamic_pool_pages"));
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string original = editor_test::read_text_file(file);
         CHECK(panel.apply_setting(
           editor.context(),
           "ui",
@@ -1147,6 +1149,13 @@ TEST_SUITE("editor/ui/panels/project_settings_panel") {
           core::json::init_value("engine://fonts/inter/inter.font.json").to_document()
         ));
         CHECK(description(editor).ui.defaultFont == "engine://fonts/inter/inter.font.json");
+
+        // Each edit wrote the whole file in the editor's spelling; undoing both writes the file back byte for byte.
+        CHECK(editor_test::read_text_file(file) != original);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.undo");
+        CHECK(description(editor).ui.registry.empty());
+        CHECK(editor_test::read_text_file(file) == original);
     }
 
     TEST_CASE("project_settings_panel - the sections run across the panel from edge to edge") {
