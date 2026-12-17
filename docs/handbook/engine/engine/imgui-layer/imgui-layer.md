@@ -53,6 +53,7 @@ class CONJURE_API imgui_layer final : public layer
 <tr><td>private</td><td><code class="signature">mFrameOpen</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHasPointer</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mHeld</code></td><td><code class="signature">std::<wbr>vector&lt;<wbr><a href="../../platform/event.html#symbol-event">platform::<wbr>event</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mHidCursor</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Pointer<wbr>Moved</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPointerX</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mPointerY</code></td><td><code class="signature"><a href="../../core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
@@ -117,7 +118,7 @@ class CONJURE_API imgui_layer final : public layer
 <div class="function-declaration" id="function-on-imgui-end-1"><pre><code><span class="k">void</span> on_imgui_end(
     <a href="../engine-context/engine-context.html">engine_context</a> &amp;context) <span class="k">override</span>;</code></pre></div>
 
-<p><code>ImGui::Render()</code> and <code>renderer::set_imgui_draw_data</code> (when a renderer exists).</p>
+<p><code>ImGui::Render()</code>, the editor cursor update and <code>renderer::set_imgui_draw_data</code> (when a renderer exists).</p>
 
 #### `set_clipboard_text` {#function-set-clipboard-text}
 

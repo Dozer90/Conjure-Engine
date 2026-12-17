@@ -341,6 +341,28 @@ TEST_SUITE("platform/backend_conformance") {
     }
 
     TEST_CASE_TEMPLATE(
+      "backend_conformance - cursor shape and cursor mode are independent",
+      Factory,
+      null_factory,
+      glfw_factory
+    ) {
+        CONJURE_CONFORMANCE_BEGIN();
+        testing::memory_guard guard = {};
+        testing::log_capture logs = {};
+        const std::unique_ptr<window> created = create_or_fail<Factory>();
+        CHECK(created->current_cursor_shape() == cursor_shape::ARROW);
+        created->set_cursor_shape(cursor_shape::CROSSHAIR);
+        CHECK(created->current_cursor_shape() == cursor_shape::CROSSHAIR);
+        created->set_cursor_shape(cursor_shape::NONE);
+        CHECK(created->current_cursor_mode() == cursor_mode::NORMAL);
+        CONJURE_REQUIRE_OK(created->set_cursor_mode(cursor_mode::HIDDEN));
+        created->set_cursor_shape(cursor_shape::CROSSHAIR);
+        CHECK(created->current_cursor_mode() == cursor_mode::HIDDEN);
+        CONJURE_REQUIRE_OK(created->set_cursor_mode(cursor_mode::NORMAL));
+        CHECK(created->current_cursor_shape() == cursor_shape::CROSSHAIR);
+    }
+
+    TEST_CASE_TEMPLATE(
       "backend_conformance - clipboard text round trips",
       Factory,
       null_factory,

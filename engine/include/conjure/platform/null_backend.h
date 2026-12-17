@@ -61,6 +61,7 @@ namespace conjure::platform {
             bool mShouldClose = false;
             bool mRawMouseMotion = false;
             cursor_mode mCursorMode = cursor_mode::NORMAL;
+            cursor_shape mCursorShape = cursor_shape::ARROW;
             std::string mClipboard = {};
             bool mClipboardHasText = false;                 // nothing copied yet: CLIPBOARD_UNAVAILABLE
             std::vector<monitor_info> mMonitors = {};
@@ -115,6 +116,8 @@ namespace conjure::platform {
             [[nodiscard]] std::span<const video_mode> video_modes(u32 monitorIndex) const noexcept override;
             [[nodiscard]] core::result<void> set_cursor_mode(cursor_mode mode) override;
             [[nodiscard]] cursor_mode current_cursor_mode() const noexcept override;
+            void set_cursor_shape(cursor_shape shape) override;
+            [[nodiscard]] cursor_shape current_cursor_shape() const noexcept override;
             [[nodiscard]] core::result<void> set_raw_mouse_motion(bool enabled) override;
             void set_cursor_position(math::vec2 logicalPosition) override;
             [[nodiscard]] std::string_view gamepad_name(u32 index) const noexcept override;

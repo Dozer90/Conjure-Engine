@@ -101,6 +101,12 @@ class CONJURE_API window
 
 <div class="function-declaration" id="function-current-cursor-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../window.html#symbol-cursor-mode">cursor_mode</a> current_cursor_mode() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
 
+#### `current_cursor_shape` {#function-current-cursor-shape}
+
+<div class="function-declaration" id="function-current-cursor-shape-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../window.html#symbol-cursor-shape">cursor_shape</a> current_cursor_shape() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
+
+<p>The requested shape, initially <code>ARROW</code>, even when hidden or using the desktop fallback.</p>
+
 #### `framebuffer_size` {#function-framebuffer-size}
 
 <div class="function-declaration" id="function-framebuffer-size-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../../core/math/glm-types.html#symbol-uvec2">math::uvec2</a> framebuffer_size() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
@@ -192,6 +198,13 @@ class CONJURE_API window
     <a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a> logicalPosition) = <span class="mi">0</span>;</code></pre></div>
 
 <p>Warps the cursor to a position in logical <code><a href="window.html">window</a></code> coordinates.</p>
+
+#### `set_cursor_shape` {#function-set-cursor-shape}
+
+<div class="function-declaration" id="function-set-cursor-shape-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> set_cursor_shape(
+    <a href="../window.html#symbol-cursor-shape">cursor_shape</a> shape) = <span class="mi">0</span>;</code></pre></div>
+
+<p>Selects the pointer over this <code><a href="window.html">window</a></code>. A shape the desktop lacks falls back to the default pointer.</p>
 
 #### `set_fullscreen` {#function-set-fullscreen}
 

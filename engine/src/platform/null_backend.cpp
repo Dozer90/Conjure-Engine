@@ -311,6 +311,15 @@ cursor_mode null_backend::current_cursor_mode() const noexcept {
     return mCursorMode;
 }
 
+void null_backend::set_cursor_shape(cursor_shape shape) {
+    assert_main_thread("set_cursor_shape");
+    mCursorShape = shape;
+}
+
+cursor_shape null_backend::current_cursor_shape() const noexcept {
+    return mCursorShape;
+}
+
 core::result<void> null_backend::set_raw_mouse_motion(bool enabled) {
     assert_main_thread("set_raw_mouse_motion");
     mRawMouseMotion = enabled;

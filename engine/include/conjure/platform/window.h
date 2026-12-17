@@ -53,6 +53,23 @@ namespace conjure::platform {
     };
 
     /// <summary>
+    /// Standard pointer shapes. NONE hides the pointer in NORMAL mode without changing the game's cursor mode.
+    /// </summary>
+    enum class cursor_shape : u8 {
+        ARROW = 0,
+        I_BEAM,
+        CROSSHAIR,
+        POINTING_HAND,
+        RESIZE_EW,
+        RESIZE_NS,
+        RESIZE_NWSE,
+        RESIZE_NESW,
+        RESIZE_ALL,
+        NOT_ALLOWED,
+        NONE
+    };
+
+    /// <summary>
     /// The enumerator name of a cursor mode ("DISABLED"), or "" for unknown values.
     /// </summary>
     [[nodiscard]] CONJURE_API std::string_view to_string(cursor_mode mode) noexcept;
@@ -246,6 +263,16 @@ namespace conjure::platform {
             [[nodiscard]] virtual core::result<void> set_cursor_mode(cursor_mode mode) = 0;
 
             [[nodiscard]] virtual cursor_mode current_cursor_mode() const noexcept = 0;
+
+            /// <summary>
+            /// Selects the pointer over this window. A shape the desktop lacks falls back to the default pointer.
+            /// </summary>
+            virtual void set_cursor_shape(cursor_shape shape) = 0;
+
+            /// <summary>
+            /// The requested shape, initially ARROW, even when hidden or using the desktop fallback.
+            /// </summary>
+            [[nodiscard]] virtual cursor_shape current_cursor_shape() const noexcept = 0;
 
             /// <summary>
             /// Raw (unaccelerated) mouse motion while the cursor is DISABLED. FEATURE_UNAVAILABLE

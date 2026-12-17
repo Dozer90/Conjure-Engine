@@ -34,6 +34,7 @@ namespace conjure::engine {
         u64 framesRendered = 0;
         u64 eventsForwarded = 0;
         u64 eventsConsumed = 0;
+        u64 cursorUpdates = 0;   // shape changes sent to the platform during rendering
 
         [[nodiscard]] bool operator==(const imgui_layer_stats &) const = default;
     };
@@ -41,7 +42,7 @@ namespace conjure::engine {
     class CONJURE_API imgui_layer final : public layer {
         private:
             ImGuiContext *mContext = nullptr;
-            platform::window *mWindow = nullptr;        // clipboard and display size source (never owned)
+            platform::window *mWindow = nullptr;        // clipboard, cursor and display size (never owned)
             imgui_layer_stats mStats = {};
             std::string mClipboard = {};
             std::vector<platform::event> mHeld = {};   // a held press and the ImGui events behind it, in order
@@ -49,6 +50,7 @@ namespace conjure::engine {
             f32 mPointerY = 0.0f;
             bool mHasPointer = false;
             bool mFrameOpen = false;
+            bool mHidCursor = false;
             bool mPointerMoved = false;   // a pointer move ImGui has not yet applied, queued or held
 
         public:
@@ -74,7 +76,7 @@ namespace conjure::engine {
             void on_frame_begin(engine_context &context) override;
 
             /// <summary>
-            /// ImGui::Render() and renderer::set_imgui_draw_data (when a renderer exists).
+            /// ImGui::Render(), the editor cursor update and renderer::set_imgui_draw_data (when a renderer exists).
             /// </summary>
             void on_imgui_end(engine_context &context) override;
 

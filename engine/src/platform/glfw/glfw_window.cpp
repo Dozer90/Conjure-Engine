@@ -71,7 +71,7 @@ namespace {
         return value ? GLFW_TRUE : GLFW_FALSE;
     }
 
-    [[nodiscard]] int cursor_mode_value(cursor_mode mode) noexcept {
+    [[nodiscard]] int cursor_mode_value(cursor_mode mode, cursor_shape shape) noexcept {
         switch (mode) {
             case cursor_mode::HIDDEN:
                 return GLFW_CURSOR_HIDDEN;
@@ -80,7 +80,7 @@ namespace {
             case cursor_mode::CAPTURED:
                 return GLFW_CURSOR_CAPTURED;
             case cursor_mode::NORMAL:
-                break;
+                return shape == cursor_shape::NONE ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL;
         }
         return GLFW_CURSOR_NORMAL;
     }
@@ -139,6 +139,7 @@ glfw_window::~glfw_window() {
         glfwDestroyWindow(mWindow);
         mWindow = nullptr;
     }
+    mCursors = {};
     // create() acquired the context before constructing this object; the reference goes with it.
     release();
 }
@@ -618,7 +619,7 @@ std::span<const video_mode> glfw_window::video_modes(u32 monitorIndex) const noe
 core::result<void> glfw_window::set_cursor_mode(cursor_mode mode) {
     assert_main_thread("set_cursor_mode");
     clear_last_error();
-    glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mode));
+    glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mode, mCursorShape));
 
     const int errorCode = last_error_code();
     if (errorCode == GLFW_NO_ERROR) {
@@ -654,6 +655,35 @@ core::result<void> glfw_window::set_cursor_mode(cursor_mode mode) {
 
 cursor_mode glfw_window::current_cursor_mode() const noexcept {
     return mCursorMode;
+}
+
+void glfw_window::set_cursor_shape(cursor_shape shape) {
+    assert_main_thread("set_cursor_shape");
+    constexpr std::array SHAPES = {
+      GLFW_ARROW_CURSOR, GLFW_IBEAM_CURSOR, GLFW_CROSSHAIR_CURSOR, GLFW_POINTING_HAND_CURSOR,
+      GLFW_RESIZE_EW_CURSOR, GLFW_RESIZE_NS_CURSOR, GLFW_RESIZE_NWSE_CURSOR, GLFW_RESIZE_NESW_CURSOR,
+      GLFW_RESIZE_ALL_CURSOR, GLFW_NOT_ALLOWED_CURSOR
+    };
+    static_assert(SHAPES.size() == static_cast<usize>(cursor_shape::NONE));
+    GLFWcursor *cursor = nullptr;
+    const usize index = static_cast<usize>(shape);
+    if (index < SHAPES.size()) {
+        std::optional<cursor_handle> &cached = mCursors[index];
+        if (!cached.has_value()) {
+            // Cache an unavailable shape too: GLFW logged the error and a null handle selects the default.
+            cached.emplace(glfwCreateStandardCursor(SHAPES[index]), &glfwDestroyCursor);
+        }
+        cursor = cached->get();
+    }
+    glfwSetCursor(mWindow, cursor);
+    if (mCursorMode == cursor_mode::NORMAL && (shape == cursor_shape::NONE) != (mCursorShape == cursor_shape::NONE)) {
+        glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mCursorMode, shape));
+    }
+    mCursorShape = shape;
+}
+
+cursor_shape glfw_window::current_cursor_shape() const noexcept {
+    return mCursorShape;
 }
 
 core::result<void> glfw_window::set_raw_mouse_motion(bool enabled) {

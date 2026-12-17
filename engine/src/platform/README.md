@@ -32,6 +32,9 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   `cursorInWindow`, `modifiers`) persist. `snapshot()` is a reference to the published copy.
 - **Mouse delta** is skipped for the first move after construction, after a `cursor_enter_event{true}` and after
   `skip_next_mouse_delta()` (call it after `set_cursor_mode`, where the OS repositions the cursor).
+- **Cursor shape** is independent of the game's cursor mode. Both backends record the requested `cursor_shape`.
+  GLFW caches each standard cursor on first use and uses the desktop default for unavailable shapes.
+  `cursor_shape::NONE` hides the pointer only in `cursor_mode::NORMAL`.
 - **Resize coalescing (P10).** Both backends deliver at most one `framebuffer_resized_event` per pump, as the last
   element of the batch, carrying the final size; `0 x 0` while minimised.
 - **Event spans** are valid until the next `pump_events()`; `drop_files_event::paths` points into a window-owned

@@ -326,6 +326,9 @@ TEST_SUITE("editor/kit/fields") {
         frame.set_mouse(math::vec2(210.0f, 30.0f), false);
         draw();
         draw();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput);
+        CHECK(log == edit_log{});
+        CHECK(frame.kit().edits().owner() == 0);
         frame.set_mouse(math::vec2(210.0f, 30.0f), true);
         draw();
         CHECK(log.started == 1);
@@ -706,6 +709,7 @@ TEST_SUITE("editor/kit/fields") {
         frame.set_mouse(math::vec2(100.0f, 30.0f), false);
         draw();
         CHECK(disabledLog == edit_log{});
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
         CHECK(recorded(frame, "##disabled").text == colour_token::DISABLED_TEXT);
         CHECK(recorded(frame, "##disabled").line == colour_token::DISABLED_LINE);
         CHECK(recorded(frame, "##disabled").has(item_state_flags::DISABLED));
@@ -729,6 +733,31 @@ TEST_SUITE("editor/kit/fields") {
         (void) frame.frame([&] {
             CONJURE_CHECK_ASSERTS((void) text_field(key, value));
         });
+    }
+
+    TEST_CASE("search_field - hovering the placeholder requests text input without taking a resize cursor or focus") {
+        kit_test::kit_test_frame frame;
+        frame.kit().set_canary_enabled(true);
+        (void) frame.frame([] {});
+        kit_test::kit_probe_scope probe;
+        std::string value = {};
+        const rect bounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(200.0f, 26.0f));
+        frame.set_mouse(bounds.centre(), false);
+        for (const bool resizing : {false, true}) {
+            (void) frame.frame([&] {
+                const stock_canary_scope canary;
+                if (resizing) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                }
+                const edit_result result = search_field("filter", value, {.placeholder = "Filter components"}, bounds);
+                CHECK_FALSE(result.started);
+                CHECK_FALSE(result.changed);
+            });
+            CHECK(ImGui::GetMouseCursor() == (resizing ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_TextInput));
+            CHECK(frame.kit().edits().owner() == 0);
+            CHECK(frame.last_canary().vertices == 0);
+            CHECK(probe.stock_items() == 0);
+        }
     }
 
     TEST_CASE("search_field - a 12 px search icon in faint after PAD_SEARCH, without an icon, the console's filter") {

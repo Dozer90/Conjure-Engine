@@ -54,6 +54,7 @@ class CONJURE_API null_backend final : public window
 <tr><td>private</td><td><code class="signature">m<wbr>Content<wbr>Scale</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">1.0</span>f)</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mCursorMode</code></td><td><code class="signature"><a href="../window.html#symbol-cursor-mode">cursor_mode</a></code></td><td><code class="signature">cursor_<wbr>mode::<wbr>NORMAL</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Cursor<wbr>Position</code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a></code></td><td><code class="signature"><a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a>(<span class="mi">0.0</span>f)</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mCursorShape</code></td><td><code class="signature"><a href="../window.html#symbol-cursor-shape">cursor_shape</a></code></td><td><code class="signature">cursor_<wbr>shape::<wbr>ARROW</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mDelivered</code></td><td><code class="signature">std::vector&lt;<a href="../event.html#symbol-event">event</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Delivered<wbr>Drop<wbr>Paths</code></td><td><code class="signature">std::vector&lt;std::string&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">m<wbr>Delivered<wbr>Drop<wbr>Ranges</code></td><td><code class="signature">std::vector&lt;<a href="null-backend-drop-range.html">drop_range</a>&gt;</code></td><td><code class="signature">{}</code></td><td></td></tr>
@@ -124,6 +125,10 @@ class CONJURE_API null_backend final : public window
 #### `current_cursor_mode` {#function-current-cursor-mode}
 
 <div class="function-declaration" id="function-current-cursor-mode-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../window.html#symbol-cursor-mode">cursor_mode</a> current_cursor_mode() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
+
+#### `current_cursor_shape` {#function-current-cursor-shape}
+
+<div class="function-declaration" id="function-current-cursor-shape-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../window.html#symbol-cursor-shape">cursor_shape</a> current_cursor_shape() <span class="k">const</span> <span class="k">noexcept</span> <span class="k">override</span>;</code></pre></div>
 
 #### `cursor_position` {#function-cursor-position}
 
@@ -223,6 +228,11 @@ class CONJURE_API null_backend final : public window
 
 <div class="function-declaration" id="function-set-cursor-position-1"><pre><code><span class="k">void</span> set_cursor_position(
     <a href="../../core/math/glm-types.html#symbol-vec2">math::vec2</a> logicalPosition) <span class="k">override</span>;</code></pre></div>
+
+#### `set_cursor_shape` {#function-set-cursor-shape}
+
+<div class="function-declaration" id="function-set-cursor-shape-1"><pre><code><span class="k">void</span> set_cursor_shape(
+    <a href="../window.html#symbol-cursor-shape">cursor_shape</a> shape) <span class="k">override</span>;</code></pre></div>
 
 #### `set_fullscreen` {#function-set-fullscreen}
 

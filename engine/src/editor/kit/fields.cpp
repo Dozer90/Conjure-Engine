@@ -325,6 +325,9 @@ namespace conjure::editor::kit {
                 paint.text_in(look.placeholderRole.value_or(look.role), textArea, hint, look.placeholder);
             }
             if (!editing) {
+                if (scope.hovered() && !textArea.empty() && ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+                }
                 if (mixed) {
                     // The mark stands for the values; the value given is still recorded.
                     if (scope.visible()) {

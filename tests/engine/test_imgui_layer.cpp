@@ -515,6 +515,66 @@ TEST_SUITE("engine/imgui_layer") {
         CHECK(imgui_key_of(static_cast<key>(500)) == ImGuiKey_None);
     }
 
+    TEST_CASE("imgui_layer - cursor changes reach the null window once and respect the game's cursor mode") {
+        using platform::cursor_mode;
+        using platform::cursor_shape;
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        platform::null_backend &window = CONJURE_REQUIRE_NOT_NULL(app.context().window->as_null());
+        imgui_layer layer = {};
+        CONJURE_REQUIRE_OK(layer.on_attach(app.context()));
+        ImGuiIO &io = ImGui::GetIO();
+        CHECK((io.BackendFlags & ImGuiBackendFlags_HasMouseCursors) != 0);
+        const auto frame = [&app, &layer, &window](ImGuiMouseCursor cursor, cursor_shape expected) {
+            layer.on_frame_begin(app.context());
+            ImGui::SetMouseCursor(cursor);
+            layer.on_imgui_end(app.context());
+            CHECK(window.current_cursor_shape() == expected);
+        };
+
+        frame(ImGuiMouseCursor_ResizeEW, cursor_shape::RESIZE_EW);
+        frame(ImGuiMouseCursor_ResizeEW, cursor_shape::RESIZE_EW);
+        CHECK(layer.stats().cursorUpdates == 1);
+        frame(ImGuiMouseCursor_ResizeNS, cursor_shape::RESIZE_NS);
+        frame(ImGuiMouseCursor_ResizeNESW, cursor_shape::RESIZE_NESW);
+        frame(ImGuiMouseCursor_ResizeNWSE, cursor_shape::RESIZE_NWSE);
+        frame(ImGuiMouseCursor_ResizeAll, cursor_shape::RESIZE_ALL);
+        frame(ImGuiMouseCursor_Hand, cursor_shape::POINTING_HAND);
+        frame(ImGuiMouseCursor_Wait, cursor_shape::ARROW);
+        frame(ImGuiMouseCursor_NotAllowed, cursor_shape::NOT_ALLOWED);
+        frame(ImGuiMouseCursor_Progress, cursor_shape::ARROW);
+        frame(ImGuiMouseCursor_None, cursor_shape::NONE);
+        CHECK(window.current_cursor_mode() == cursor_mode::NORMAL);
+        frame(ImGuiMouseCursor_Arrow, cursor_shape::ARROW);
+        frame(ImGuiMouseCursor_TextInput, cursor_shape::I_BEAM);
+
+        const u64 changes = layer.stats().cursorUpdates;
+        for (const cursor_mode mode : {cursor_mode::DISABLED, cursor_mode::HIDDEN, cursor_mode::CAPTURED}) {
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(mode));
+            frame(ImGuiMouseCursor_None, cursor_shape::I_BEAM);
+            frame(ImGuiMouseCursor_Arrow, cursor_shape::I_BEAM);
+            CHECK(window.current_cursor_mode() == mode);
+        }
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::NORMAL));
+        io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+        frame(ImGuiMouseCursor_None, cursor_shape::I_BEAM);
+        CHECK(layer.stats().cursorUpdates == changes);
+        io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+        io.MouseDrawCursor = true;
+        frame(ImGuiMouseCursor_Arrow, cursor_shape::NONE);
+        SUBCASE("the game hides the cursor before the layer is removed") {
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::HIDDEN));
+            layer.on_detach(app.context());
+            CHECK(window.current_cursor_mode() == cursor_mode::HIDDEN);
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::NORMAL));
+        }
+        SUBCASE("the cursor stays in normal mode") {
+            layer.on_detach(app.context());
+        }
+        CHECK(window.current_cursor_shape() == cursor_shape::ARROW);
+        app.shutdown();
+    }
+
     TEST_CASE("imgui_layer - the clipboard round-trips through the null window") {
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());

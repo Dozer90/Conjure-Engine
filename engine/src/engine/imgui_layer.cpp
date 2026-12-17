@@ -17,6 +17,7 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 
 using namespace conjure;
@@ -195,6 +196,28 @@ namespace {
         return false;
     }
 
+    [[nodiscard]] bool owns_cursor(const platform::window *window, const ImGuiIO &io) noexcept {
+        return window != nullptr && window->current_cursor_mode() == platform::cursor_mode::NORMAL &&
+          (io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) == 0;
+    }
+
+    [[nodiscard]] platform::cursor_shape requested_cursor(const ImGuiIO &io) noexcept {
+        using platform::cursor_shape;
+        // ImGuiMouseCursor_ order. GLFW has no Wait or Progress shape.
+        constexpr std::array SHAPES = {
+          cursor_shape::ARROW, cursor_shape::I_BEAM, cursor_shape::RESIZE_ALL, cursor_shape::RESIZE_NS,
+          cursor_shape::RESIZE_EW, cursor_shape::RESIZE_NESW, cursor_shape::RESIZE_NWSE, cursor_shape::POINTING_HAND,
+          cursor_shape::ARROW, cursor_shape::ARROW, cursor_shape::NOT_ALLOWED
+        };
+        static_assert(SHAPES.size() == ImGuiMouseCursor_COUNT);
+        const ImGuiMouseCursor cursor = ImGui::GetMouseCursor();
+        if (io.MouseDrawCursor || cursor == ImGuiMouseCursor_None) {
+            return cursor_shape::NONE;
+        }
+        const usize index = static_cast<usize>(cursor);
+        return index < SHAPES.size() ? SHAPES[index] : cursor_shape::ARROW;
+    }
+
     // ImGui 1.91: the clipboard hooks receive the context; the layer travels in Platform_ClipboardUserData.
     [[nodiscard]] const char *clipboard_get(ImGuiContext *context) {
         CONJURE_UNUSED(context);
@@ -249,6 +272,7 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
     io.DisplaySize = ImVec2(1.0f, 1.0f);
     io.DeltaTime = 1.0f / 60.0f;
     if (mWindow != nullptr) {
+        io.BackendFlags |= ImGuiBackendFlags_HasMouseCursors;
         const math::uvec2 size = mWindow->window_size();
         io.DisplaySize = ImVec2(static_cast<f32>(std::max(size.x, 1u)), static_cast<f32>(std::max(size.y, 1u)));
     }
@@ -271,6 +295,7 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
 #endif
 
     mStats = {};
+    mHidCursor = false;
     mHeld.clear();
     mHasPointer = false;
     mPointerMoved = false;
@@ -281,6 +306,13 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
 void imgui_layer::on_detach(engine_context &context) {
     CONJURE_UNUSED(context);
     if (mContext != nullptr) {
+        // Release a hide we requested even if the game has since captured the mouse. Its mode stays in force.
+        const bool hidden = mHidCursor && mWindow != nullptr &&
+          mWindow->current_cursor_shape() == platform::cursor_shape::NONE;
+        if (hidden || (owns_cursor(mWindow, mContext->IO) &&
+            mWindow->current_cursor_shape() != platform::cursor_shape::ARROW)) {
+            mWindow->set_cursor_shape(platform::cursor_shape::ARROW);
+        }
         if (mFrameOpen) {
             ImGui::SetCurrentContext(mContext);
             ImGui::EndFrame();
@@ -340,6 +372,14 @@ void imgui_layer::on_imgui_end(engine_context &context) {
     ImGui::Render();
     mFrameOpen = false;
     ++mStats.framesRendered;
+    if (owns_cursor(mWindow, mContext->IO)) {
+        const platform::cursor_shape shape = requested_cursor(mContext->IO);
+        if (shape != mWindow->current_cursor_shape()) {
+            mWindow->set_cursor_shape(shape);
+            mHidCursor = shape == platform::cursor_shape::NONE;
+            ++mStats.cursorUpdates;
+        }
+    }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
     if (context.renderer != nullptr) {
         context.renderer->set_imgui_draw_data(ImGui::GetDrawData());

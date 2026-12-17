@@ -35,6 +35,13 @@ namespace conjure::editor::kit {
         /*-------------------------------------------------------------------*/
         // Button parts
 
+        void button_cursor(const widget_scope &scope) {
+            constexpr ImGuiHoveredFlags FLAGS = ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_NoNavOverride;
+            if (scope.visible() && ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow && ImGui::IsItemHovered(FLAGS)) {
+                ImGui::SetMouseCursor(scope.disabled() ? ImGuiMouseCursor_NotAllowed : ImGuiMouseCursor_Hand);
+            }
+        }
+
         /// <summary>
         /// The widths of a button's parts (0: the part is absent), its padding and the gap between parts.
         /// </summary>
@@ -312,6 +319,7 @@ namespace conjure::editor::kit {
         }
         const widget_options options = detail::options_of(widget_kind::BUTTON);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            button_cursor(scope);
             return draw(scope, props);
         });
     }
@@ -350,6 +358,7 @@ namespace conjure::editor::kit {
         const math::vec2 size = measure(props, kit.metrics(), kit.tokens());
         const widget_options options = detail::options_of(widget_kind::ICON_BUTTON);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            button_cursor(scope);
             return draw(scope, props);
         });
     }

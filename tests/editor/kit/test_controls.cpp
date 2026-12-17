@@ -244,6 +244,7 @@ TEST_SUITE("editor/kit/controls") {
         draw();
         draw();
         CHECK(recorded(frame, "pivot").fill == colour_token::CONTROL_HOVERED);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
         frame.set_mouse(math::vec2(40.0f, 30.0f), true);
         draw();
         CHECK(recorded(frame, "pivot").fill == colour_token::CONTROL_HELD);
@@ -253,6 +254,34 @@ TEST_SUITE("editor/kit/controls") {
         CHECK(pressed);
         CHECK(recorded(frame, "pivot").has(item_state_flags::PRESSED));
         frame.kit().set_metrics(nullptr);
+    }
+
+    TEST_CASE("icon_button - hover shows a hand or a forbidden sign and preserves a resize cursor") {
+        kit_test::kit_test_frame frame;
+        frame.kit().set_canary_enabled(true);
+        (void) frame.frame([] {});
+        kit_test::kit_probe_scope probe;
+        const rect bounds = rect::at(math::vec2(20.0f, 20.0f), math::vec2(28.0f, 26.0f));
+        const auto draw = [&](bool disabled, bool resizing) {
+            (void) frame.frame([&] {
+                const stock_canary_scope canary;
+                const disabled_scope off(disabled);
+                if (resizing) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                }
+                CHECK_FALSE(icon_button("select", {.icon = "tool.select", .label = "Select"}, bounds));
+            });
+            CHECK(frame.last_canary().vertices == 0);
+            CHECK(probe.stock_items() == 0);
+        };
+        frame.set_mouse(bounds.centre(), false);
+        draw(false, false);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+        draw(true, false);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_NotAllowed);
+        CHECK_FALSE(recorded(frame, "select").has(item_state_flags::HOVERED));
+        draw(false, true);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
     }
 
     TEST_CASE("button - tones and looks take their tokens in every state") {
@@ -369,6 +398,7 @@ TEST_SUITE("editor/kit/controls") {
         });
         CHECK_FALSE(pressed);
         const record_item &item = recorded(frame, "off");
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_NotAllowed);
         CHECK(item.has(item_state_flags::DISABLED));
         CHECK_FALSE(item.has(item_state_flags::HOVERED));
         const tone_colours plain = {colour_token::CONTROL, colour_token::DISABLED_LINE, colour_token::DISABLED_TEXT};
@@ -991,6 +1021,7 @@ TEST_SUITE("editor/kit/controls") {
             (void) button("keyed", {.label = "Apply"}, bounds);
         });
         CHECK(recorded(frame, "keyed").has(item_state_flags::FOCUSED));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
         const rect ring = kit_test::vertex_bounds(kit_test::window_draw_list(window),
           colour_of(frame, colour_token::FOCUS_RING));
         CHECK(ring.min.x < bounds.min.x);

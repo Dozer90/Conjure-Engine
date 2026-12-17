@@ -83,6 +83,9 @@ namespace conjure::platform::glfw {
             bool mWindowedPositionKnown = false;            // false: created fullscreen without a position
             math::uvec2 mWindowedSize = math::uvec2(0);     // last size the OS confirmed while windowed
             cursor_mode mCursorMode = cursor_mode::NORMAL;
+            cursor_shape mCursorShape = cursor_shape::ARROW;
+            using cursor_handle = std::unique_ptr<GLFWcursor, decltype(&glfwDestroyCursor)>;
+            std::array<std::optional<cursor_handle>, static_cast<usize>(cursor_shape::NONE)> mCursors{};
             bool mMonitorsDirty = true;
             bool mRescanJoysticks = false;                  // a slot freed: a waiting pad takes it on the next pump
             std::vector<monitor_info> mMonitors = {};
@@ -132,6 +135,8 @@ namespace conjure::platform::glfw {
             [[nodiscard]] std::span<const video_mode> video_modes(u32 monitorIndex) const noexcept override;
             [[nodiscard]] core::result<void> set_cursor_mode(cursor_mode mode) override;
             [[nodiscard]] cursor_mode current_cursor_mode() const noexcept override;
+            void set_cursor_shape(cursor_shape shape) override;
+            [[nodiscard]] cursor_shape current_cursor_shape() const noexcept override;
             [[nodiscard]] core::result<void> set_raw_mouse_motion(bool enabled) override;
             void set_cursor_position(math::vec2 logicalPosition) override;
             [[nodiscard]] std::string_view gamepad_name(u32 index) const noexcept override;

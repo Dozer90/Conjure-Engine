@@ -196,6 +196,9 @@ real window:
   `ImGuiBackendFlags_RendererHasVtxOffset` in the context it has just created
   (`renderer::imgui_renderer::attach_to_current_context`): the renderer starts before any layer attaches, so the backend
   found no context at creation.
+- With a platform window, `imgui_layer` advertises `ImGuiBackendFlags_HasMouseCursors`. At frame end it sends
+  changed shapes to the window, counted in `imgui_layer_stats::cursorUpdates`. The game retains control in
+  hidden, disabled and captured modes. A software cursor or an ImGui request for no cursor hides the native one.
 
 A headless runtime renders off-screen on a real backend (W5-GOLDEN-NIGHTLY-B). `engine_config::validate` lets a
 headless run with rendering on use a real backend only with an off-screen size (`rendering.offscreenWidth` x

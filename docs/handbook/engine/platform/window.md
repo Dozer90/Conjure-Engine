@@ -38,6 +38,26 @@ enum class cursor_mode : u8 {           // GLFW_CURSOR_* (CAPTURED is 3.4)
 };
 ```
 
+### `cursor_shape` {#symbol-cursor-shape}
+
+```cpp
+enum class cursor_shape : u8 {
+    ARROW = 0,
+    I_BEAM,
+    CROSSHAIR,
+    POINTING_HAND,
+    RESIZE_EW,
+    RESIZE_NS,
+    RESIZE_NWSE,
+    RESIZE_NESW,
+    RESIZE_ALL,
+    NOT_ALLOWED,
+    NONE
+};
+```
+
+Standard pointer shapes. <code>NONE</code> hides the pointer in <code>NORMAL</code> mode without changing the game&#x27;s cursor mode.
+
 ### `display_server_hint` {#symbol-display-server-hint}
 
 ```cpp
