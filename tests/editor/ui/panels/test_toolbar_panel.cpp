@@ -780,6 +780,7 @@ TEST_SUITE("editor/ui/panels/toolbar_panel") {
                 draw_strip(editor, toolbar, &gizmo, scope);
             }
             CHECK(find_text(kit::widget_kind::LABEL, tip) != nullptr);
+            CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
             scope.set_mouse(math::vec2(800.0f, 400.0f), false);
             draw_strip(editor, toolbar, &gizmo, scope);
         };

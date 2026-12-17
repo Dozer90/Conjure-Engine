@@ -425,6 +425,7 @@ namespace conjure::editor::kit {
         const math::vec2 size = measure(props, kit.metrics(), kit.tokens());
         const widget_options options = detail::options_of(widget_kind::TOGGLE);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            button_cursor(scope);
             return draw(scope, props);
         });
     }

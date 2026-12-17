@@ -356,7 +356,8 @@ The shell after editor UX round 2 (2026-12-09):
 - Toolbar (`toolbar_panel`): Select (no handles, Q), Move, Rotate, Scale (the universal gizmo stays in code, not on the
   toolbar); the local/global space toggle (18 px icons); Snap; then Play/Pause (one toggle, lit in the play tone while
   paused), Stop and Step (Step pauses first when playing), all laid out in `draw_play_controls`. No state text, no
-  undo/redo buttons, no Persist pill.
+  undo/redo buttons, no Persist pill. Play, Pause and Resume use the same hand cursor as Stop and Step.
+  A disabled control shows the forbidden cursor.
 - Status bar (`status_bar`): the AI port segment leads, with its dot, only while a TCP or stdio transport is open;
   the configuration/backend/GPU and fps segments trail. There is no state, scene or pins text.
 - Scene view (`viewport_panel`): the options strip is icon controls; Info (the stats card) is off by default

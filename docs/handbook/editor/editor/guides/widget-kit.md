@@ -220,6 +220,9 @@ a `draw()` and a free function that takes an optional rectangle (a `row_layout` 
 at the layout cursor at its measured size, or where the current host puts it. Interactive controls need a key unique
 in their window; passive ones take none, except `sparkline`, whose key identifies its hover and tooltip.
 
+Hovering a `button`, `icon_button`, `toggle` or segment requests a hand cursor. Disabled buttons request
+the forbidden cursor. A covering window or a resize handle takes priority over the control underneath it.
+
 | Control | What it is | Returns |
 |---|---|---|
 | `button` | a `FRAMED`, `GHOST`, `DASHED`, or `PRIMARY` button: an icon, the label, a muted detail, a shortcut hint, and a chevron; a `tone` recolours it. An icon-only button records `name` as its accessible name | pressed |

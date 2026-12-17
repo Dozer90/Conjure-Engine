@@ -1275,6 +1275,41 @@ TEST_SUITE("editor/kit/controls") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("regression - a toggle under the pointer respects disabled state, resizing and a covering window") {
+        kit_test::kit_test_frame frame;
+        const rect bounds = rect::at(math::vec2(40.0f, 40.0f), math::vec2(28.0f, 26.0f));
+        const toggle_props props = {.icon = "play.pause", .label = "Pause", .emphasis = tone::PLAY, .on = true};
+        const auto drawToggle = [&](bool disabled) {
+            const disabled_scope off(disabled);
+            CHECK_FALSE(toggle("pause", props, bounds));
+        };
+        frame.set_mouse(bounds.centre(), false);
+        (void) frame.frame([] {});
+        (void) frame.frame([&] { drawToggle(false); });
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+        (void) frame.frame([&] { drawToggle(true); });
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_NotAllowed);
+        CHECK_FALSE(recorded(frame, "pause").has(item_state_flags::HOVERED));
+        (void) frame.frame([&] {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            drawToggle(false);
+        });
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+
+        // ImGui chooses the hovered window from the previous frame.
+        const auto covered = [&] {
+            drawToggle(false);
+            ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+            ImGui::SetNextWindowSize(ImVec2(80.0f, 80.0f));
+            (void) ImGui::Begin("Cover", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::End();
+        };
+        (void) frame.frame(covered);
+        (void) frame.frame(covered);
+        CHECK_FALSE(recorded(frame, "pause").has(item_state_flags::HOVERED));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+    }
+
     TEST_CASE("segmented - the tools group is 152 x 30 and the play group 146 x 30, the selected item is on") {
         const fixed_text_metrics metrics;
         const token_set tokens = make_token_set(kit_test::builtin("Midnight"));
@@ -1312,6 +1347,7 @@ TEST_SUITE("editor/kit/controls") {
         };
         click(frame, math::vec2(12.0f + 3.0f * 30.0f + 10.0f, 20.0f), draw);
         CHECK(chosen == std::optional<usize>(3));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
         const frame_record &record = frame.kit().record();
         CHECK(record.count(widget_kind::SEGMENTED) == 1);
         CHECK(record.count(widget_kind::TOGGLE) == 5);
