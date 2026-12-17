@@ -76,28 +76,25 @@ namespace conjure::editor::ui {
         if (instance == nullptr || !mHasRectangle) {
             return false;
         }
-        // Resizing waits for the GPU, so the target keeps its size while the left button is down: dragging a
-        // splitter would otherwise stall every frame. The picture is stretched meanwhile and snaps to the
-        // rectangle when the button goes up.
-        const bool settled = !kit::mouse_down(kit::mouse_button::LEFT);
-        if (!mView->is_valid() || mView->owner() != instance || settled) {
-            const core::result<void> sized = mView->ensure(*instance, mPixels, scene_picture_colour_format(mFormat));
-            if (!sized.has_value()) {
-                if (!mFailureLogged) {
-                    mFailureLogged = true;
-                    CONJURE_LOG_WARN(
-                      LOG_EDITOR,
-                      "{}: no {}x{} render target, the picture is not shown: {}",
-                      mName,
-                      mPixels.x,
-                      mPixels.y,
-                      sized.get_error().to_string()
-                    );
-                }
-                return false;
+        // The target follows the rectangle every frame, also while a splitter is dragged, so the picture is never
+        // stretched. A resize waits for the GPU, but only in a frame whose size changed (ensure keeps a target of
+        // the right size).
+        const core::result<void> sized = mView->ensure(*instance, mPixels, scene_picture_colour_format(mFormat));
+        if (!sized.has_value()) {
+            if (!mFailureLogged) {
+                mFailureLogged = true;
+                CONJURE_LOG_WARN(
+                  LOG_EDITOR,
+                  "{}: no {}x{} render target, the picture is not shown: {}",
+                  mName,
+                  mPixels.x,
+                  mPixels.y,
+                  sized.get_error().to_string()
+                );
             }
-            mFailureLogged = false;
+            return false;
         }
+        mFailureLogged = false;
         // The colour texture's id survives a resize, so one registration lasts until the target is made again or
         // the ImGui renderer changes.
         renderer::imgui_renderer *backend = instance->imgui();

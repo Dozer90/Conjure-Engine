@@ -531,21 +531,24 @@ TEST_SUITE("editor/ui/panels/game_panel") {
         CHECK(surface.surfaceSize == first);
         CHECK(same_point(surface.to_surface(panel.rect_min() + panel.rect_size()), first));
 
-        // Resized with the left button down (a splitter dragged off the picture), the target keeps its size and the
-        // picture is stretched over the new rectangle: the surface still maps that rectangle onto the target.
+        // Resized with the left button down (a splitter dragged off the picture), the target takes the new size in
+        // the same frame and the surface with it, so the picture is never stretched over the new rectangle.
         scope.set_mouse(math::vec2(790.0f, 590.0f), true);
-        frame(math::vec2(500.0f, 300.0f));
-        CHECK(drawn_target() == first);
-        surface = game_surface(context);
-        CHECK(surface.windowRect == math::rect{panel.rect_min(), panel.rect_min() + panel.rect_size()});
-        CHECK(surface.surfaceSize == first);
-        CHECK(same_point(surface.to_surface(panel.rect_min() + panel.rect_size()), first));
-
-        // Released, the target takes the new size and the surface with it.
-        scope.set_mouse(math::vec2(790.0f, 590.0f), false);
         frame(math::vec2(500.0f, 300.0f));
         const math::vec2 resized = drawn_target();
         CHECK(resized != first);
+        // The window also holds the tab. Its body alone is the picture at this fixture's 1:1 scale.
+        CHECK(resized == panel.rect_size());
+        CHECK(first - resized == math::vec2(140.0f, 60.0f));
+        surface = game_surface(context);
+        CHECK(surface.windowRect == math::rect{panel.rect_min(), panel.rect_min() + panel.rect_size()});
+        CHECK(surface.surfaceSize == resized);
+        CHECK(same_point(surface.to_surface(panel.rect_min() + panel.rect_size()), resized));
+
+        // Released, nothing changes: the target already has the panel's size.
+        scope.set_mouse(math::vec2(790.0f, 590.0f), false);
+        frame(math::vec2(500.0f, 300.0f));
+        CHECK(drawn_target() == resized);
         CHECK(game_surface(context).surfaceSize == resized);
         (void) fixture.ok("play.stop");
     }

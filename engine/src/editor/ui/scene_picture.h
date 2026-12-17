@@ -15,8 +15,8 @@
 // The three steps run at different points of a frame, so an owner can submit its view before any panel draws:
 // set_rectangle() while the panel draws (its rectangle on screen), render() to keep the target at that size and
 // queue the view for this frame, shown_texture() for the texture to draw. The rules every owner gets from here:
-// - the target keeps its size while the left mouse button is down: a resize waits for the GPU, and dragging a
-//   splitter would otherwise stall every frame (the picture is stretched meanwhile);
+// - the target follows the rectangle every frame, also while a splitter is dragged, so the picture is never
+//   stretched (a resize waits for the GPU, in the frames whose size changed only);
 // - no texture is handed out for a target that does not exist or a texture that was never registered, because the
 //   ImGui renderer draws an unknown or stale texture with its font atlas;
 // - the registration follows the colour texture: a target made again (destroyed behind the picture's back, or

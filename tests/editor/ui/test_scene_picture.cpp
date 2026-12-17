@@ -21,7 +21,7 @@
 #include <imgui_internal.h>
 
 // editor/ui/scene_picture.h (docs/design/04_editor.md 3.10, 3.14): the picture the Scene and Game panels share.
-// The target follows the rectangle in framebuffer pixels but not while the left button is down, a texture is handed out
+// The target follows the rectangle in framebuffer pixels every frame, a splitter drag included, a texture is handed out
 // to be drawn (shown_texture) only while it names the live target's colour texture in the ImGui renderer that holds
 // it, and the registration is given back when the picture goes. The panels draw it (the Scene panel through
 // kit::picture: test_viewport_panel.cpp). Everything runs on the null device, through a renderer with a null
@@ -175,7 +175,7 @@ TEST_SUITE("editor/ui/scene_picture") {
         ImGui::GetIO().DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
     }
 
-    TEST_CASE("scene_picture - the target keeps its size while the left button is down") {
+    TEST_CASE("scene_picture - the target follows the rectangle in the same frame while the left button is down") {
         editor_test::picture_editor fixture = {};
         imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
         renderer::renderer &instance = fixture.window_renderer();
@@ -186,11 +186,13 @@ TEST_SUITE("editor/ui/scene_picture") {
         const u64 texture = picture.texture_id();
         const u32 textures = instance.imgui()->texture_count();
         REQUIRE(texture != 0);
-        // A splitter drag: the rectangle grows while the button is held, the picture is stretched meanwhile.
+        // A splitter drag: the rectangle grows while the button is held, and each frame's target has that frame's
+        // size, so the picture is never stretched.
         scope.set_mouse(math::vec2(5.0f, 5.0f), true);
         CHECK(picture_frame(scope, picture, &instance, math::vec2(200.0f, 100.0f)));
+        CHECK(picture.target_size() == math::uvec2(200, 100));
         CHECK(picture_frame(scope, picture, &instance, math::vec2(240.0f, 100.0f)));
-        CHECK(picture.target_size() == math::uvec2(100, 100));
+        CHECK(picture.target_size() == math::uvec2(240, 100));
         scope.set_mouse(math::vec2(5.0f, 5.0f), false);
         CHECK(picture_frame(scope, picture, &instance, math::vec2(240.0f, 100.0f)));
         CHECK(picture.target_size() == math::uvec2(240, 100));

@@ -194,8 +194,8 @@ namespace conjure::editor::ui {
 
         // Playing or paused, the picture is the GAME surface (19 14.8, 6.5): its rectangle in window coordinates,
         // the ones pointer events carry, onto the pixels of the target it shows, which the game UI draws into (19
-        // 13.18). That is the target drawn this frame, which keeps its size while the left button is down (the picture
-        // is stretched meanwhile), or the one kept from an earlier frame, else the size the picture would give one.
+        // 13.18). That is the target drawn this frame, which follows the panel's size every frame, a splitter drag
+        // included, or the one kept from an earlier frame, else the size the picture would give one.
         // Paused, the surface stays, so the game UI keeps drawing (19 4.5); only a person's input stays with the
         // editor. A panel with no area has no surface, and outside a game there is none.
         engine::game_ui_surface surface = engine::game_ui_surface::hidden();
