@@ -220,7 +220,8 @@ because only its LeakSanitizer sees the leak.
 Other sanitizer presets: `windows-msvc-asan` (MSVC `/fsanitize=address`, not in CI) and `linux-clang-tsan`
 (ThreadSanitizer, scripting off, restricted to the labels
 `core|ecs|scene|engine|integration|audio|assets|renderer|text|ui` with `benchmark|build|ui_visual` excluded), which the
-nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`.
+nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`. The nightly's sanitizer
+jobs also pass the compiler's `llvm-symbolizer` (see Sanitizer reports below).
 
 <a id="5-reproducing-a-failure-locally"></a>
 
@@ -267,10 +268,16 @@ nightly `linux-clang-tsan` job runs with `TSAN_OPTIONS=halt_on_error=1:second_de
    with the version the step printed, selected through a `global.json` in a copy of `managed/` and `.editorconfig`
    outside the repository.
 
-4. **Sanitizer reports.** The report names the allocation and the access with stack traces; symbolisation
-   works out of the box on the runners. Locally, `-fno-omit-frame-pointer` is already set; install `llvm-symbolizer`
-   if frames show as addresses. A leak reported at exit in a `memory_guard`-clean test usually comes from a
-   process-wide singleton created by the test (a log sink, a job system) that is never destroyed.
+4. **Sanitizer reports.** If a stack trace shows addresses or `<null>` in place of function names and line
+   numbers, check that `llvm-symbolizer` is on `PATH` so the sanitizer runtime can find it. The Linux sanitizer
+   presets already enable `-fno-omit-frame-pointer`.
+
+    The nightly jobs use `clang++ -print-prog-name=llvm-symbolizer` to ask Clang for its matching symbolizer.
+    They stop before the build if the path does not point to an executable. The test steps pass the path in
+    `external_symbolizer_path`. An empty value disables symbolisation.
+
+    A leak reported at exit in a `memory_guard`-clean test usually comes from a process-wide singleton the test
+    creates and never destroys, such as a log sink or a job system.
 
 5. **Not Run.** An entry marked *Not Run* exited with 77: a precondition was not met. On the PR legs the
    guarded cases are *Not Run* by design and allowed by their case-name tag: `[gpu]` (`SOFTWARE_GPU_ADAPTER`, or
@@ -307,8 +314,8 @@ holds every `--allow-tag` set to that policy in its self-test, by job id and run
 | Job | Runner | What it runs |
 |---|---|---|
 | `full-matrix-nightly` | Windows | `windows-msvc-debug` with the `windows-msvc-debug-nightly` test preset and `windows-msvc-dev` with `ctest -LE "benchmark|kit_visual|ui_visual"`: the `slow`, `process` and `downloaded` cases included, the widget kit's and the game UI's goldens left to the pull-request legs; skips checked with `--allow-tag window --allow-tag audio_device` (the downloaded cases must run) |
-| `full-matrix-nightly-linux` | Linux | `linux-gcc-debug` with the `linux-gcc-debug-nightly` test preset and `linux-clang-sanitize` (scripting off, lavapipe only) with `ctest -j 12 -LE "benchmark|kit_visual|ui_visual"`; skips checked as on Windows, plus `--allow-tag gpu` |
-| `linux-clang-tsan` | Linux | the `linux-clang-tsan` preset (ThreadSanitizer, scripting off, labels `core|ecs|scene|engine|integration|audio|assets|renderer|text|ui`, `benchmark`, `build` and `ui_visual` excluded) with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1`; no .NET step; it fetches the downloaded assets because its downloaded cases run; skips checked with `--allow-tag window --allow-tag audio_device --allow-tag gpu` |
+| `full-matrix-nightly-linux` | Linux | `linux-gcc-debug` with the `linux-gcc-debug-nightly` test preset and `linux-clang-sanitize` (scripting off, lavapipe only, the compiler's `llvm-symbolizer` in `ASAN_OPTIONS` and `UBSAN_OPTIONS`) with `ctest -j 12 -LE "benchmark|kit_visual|ui_visual"`; skips checked as on Windows, plus `--allow-tag gpu` |
+| `linux-clang-tsan` | Linux | the `linux-clang-tsan` preset (ThreadSanitizer, scripting off, labels `core|ecs|scene|engine|integration|audio|assets|renderer|text|ui`, `benchmark`, `build` and `ui_visual` excluded) with `TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1` and the compiler's `llvm-symbolizer` as `external_symbolizer_path`; no .NET step; it fetches the downloaded assets because its downloaded cases run; skips checked with `--allow-tag window --allow-tag audio_device --allow-tag gpu` |
 | `renderer-off-linux` | Linux | a modules-only tree: the `linux-gcc-debug` preset configured into `build/renderer-off` with `-DCONJURE_WITH_RENDERER=OFF -DCONJURE_WITH_PHYSICS=OFF -DCONJURE_WITH_AUDIO=OFF -DCONJURE_BUILD_RUNTIME=OFF -DCONJURE_BUILD_EDITOR=OFF`, so it builds the modules that do not need the renderer and their tests, with no engine library, runtime, editor or bindings ([Options and consistency rules](building-and-configuration.md#3-options-and-consistency-rules)); it downloads the test assets and runs `ctest -j 12 -LE "benchmark|kit_visual|ui_visual"`, so the `slow` and `downloaded` cases run, `build.renderer_off_configure` among them; skips checked with the nightly Linux policy, `--allow-tag window --allow-tag audio_device --allow-tag gpu`. Its dependency cache has a key of its own, `deps-renderer-off-<repository>-<hash of third_party/CMakeLists.txt and third_party/*.cmake>` on `build/renderer-off/_deps`: a renderer-off tree fetches fewer sources than the full legs, so it must not restore or save theirs. On failure the reports go up as `nightly-reports-renderer-off`. It takes about 8-12 minutes a night and never runs on a pull request: `ci.yml` has no such leg |
 | `distribution-export` | Windows | builds `windows-msvc-dist`, and `conjure_editor`, `conjure_editor_cli` and `conjure_runtime` in `windows-msvc-dev`; requires both `runtime.distribution_symbols` and `runtime.distribution_paths` to be registered, then runs the Distribution `process|runtime` tests with `--no-tests=error`; exports a copy of `tests/assets/projects/scripted` with the Development editor's console twin `conjure_editor_cli` (`--trust-project --export <dir> --distribution build/<dist-preset>/bin`, so the export copies the Distribution runtime, `conjure_shared`, `nethost.dll` when present, the Visual C++ runtime DLLs, `THIRD_PARTY_NOTICES.txt` and `shaders/`, publishes `Conjure.Bootstrap` and builds the project's `scripts/Game.csproj`); checks that the notices, `vcruntime140.dll` and the four assemblies in `managed/`, `Conjure.Bootstrap.dll`, `Conjure.Managed.dll`, `Conjure.Ui.dll` and `Game.dll`, arrived; runs the exported runtime headless with scripting for 300 frames, requires the log line of the project's `ExportProbe` script and runs `check_distribution_symbols.py --binary` on it; checks the exported assemblies and `.pdb` files with `check_distribution_paths.py`; then the whole unit suite in Distribution, `ctest --preset <dist-preset> --output-junit junit_dist.xml`, with its own skip check (below) |
 | `distribution-export-linux` | Linux | the same with `linux-gcc-dist` and `linux-gcc-dev`; no Visual C++ runtime ships, so the export check does not look for `vcruntime140.dll` |

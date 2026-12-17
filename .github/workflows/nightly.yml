@@ -198,6 +198,17 @@ jobs:
             echo '::error::the configure turned scripting off (no .NET host pack was found)'
             exit 1
           fi
+      # Use Clang's choice of llvm-symbolizer so stack traces can include function names and source lines.
+      # An empty external_symbolizer_path disables symbolisation. Append the option only on the sanitizer leg.
+      - name: Sanitizer symbolizer
+        if: matrix.preset == 'linux-clang-sanitize'
+        run: |
+          symbolizer=$(clang++ -print-prog-name=llvm-symbolizer)
+          if [ ! -x "$symbolizer" ]; then
+            echo "::error::clang++ finds no llvm-symbolizer: install the LLVM tools of its version on the runner"
+            exit 1
+          fi
+          echo "SANITIZER_SYMBOLIZER_OPTION=:external_symbolizer_path=$symbolizer" >> "$GITHUB_ENV"
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       # Works around a leak in Mesa's lavapipe Vulkan driver (mesa-vulkan-drivers 26.0.8): a pthread_once
@@ -216,14 +227,14 @@ jobs:
       - name: Test (nightly preset)
         if: matrix.test-preset != ''
         env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1${{ env.SANITIZER_SYMBOLIZER_OPTION }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1${{ env.SANITIZER_SYMBOLIZER_OPTION }}
         run: ctest --preset ${{ matrix.test-preset }} -j 12 --output-junit junit.xml
       - name: Test (benchmark, kit_visual and ui_visual labels excluded)
         if: matrix.test-preset == ''
         env:
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1${{ env.SANITIZER_SYMBOLIZER_OPTION }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1${{ env.SANITIZER_SYMBOLIZER_OPTION }}
         run: >
           ctest --test-dir build/${{ matrix.preset }} --output-on-failure -j 12 -LE "benchmark|kit_visual|ui_visual"
           --output-junit junit.xml
@@ -274,12 +285,22 @@ jobs:
         run: python tools/download_test_assets.py --locked
       - name: Configure
         run: cmake --preset linux-clang-tsan
+      # Use Clang's choice of llvm-symbolizer so TSan reports can include function names and source lines.
+      # Check it before building because an empty external_symbolizer_path disables symbolisation.
+      - name: Sanitizer symbolizer
+        run: |
+          symbolizer=$(clang++ -print-prog-name=llvm-symbolizer)
+          if [ ! -x "$symbolizer" ]; then
+            echo "::error::clang++ finds no llvm-symbolizer: install the LLVM tools of its version on the runner"
+            exit 1
+          fi
+          echo "SANITIZER_SYMBOLIZER_OPTION=:external_symbolizer_path=$symbolizer" >> "$GITHUB_ENV"
       - name: Build
         run: cmake --build --preset linux-clang-tsan
       # -j 12 replaces the preset's 4 jobs.
       - name: Test
         env:
-          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1${{ env.SANITIZER_SYMBOLIZER_OPTION }}
         run: ctest --preset linux-clang-tsan -j 12 --output-junit junit.xml
       - name: Check skips
         run: >
