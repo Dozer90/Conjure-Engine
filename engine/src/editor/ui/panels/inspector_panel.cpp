@@ -735,7 +735,10 @@ namespace conjure::editor::ui {
         }
         refresh_marker_key(context, primary);
         // Pins exist only while playing or paused (3.13): the section headers show theirs then.
-        kit::property_grid grid(GRID_KEY, {.reveal = &mReveal, .pinColumn = !context.play().is_editing()});
+        kit::property_grid grid(
+          GRID_KEY,
+          {.reveal = &mReveal, .pinColumn = !context.play().is_editing(), .resizable = true}
+        );
         // Editor UX round 2, item 13a: the entity block, the Entity section, then the components the entity was given
         // (the mockup's Transform, Sprite and script, 3.16.3); its own components (name, guid, parent, disabled, layer,
         // prefab markers) are shown by the entity block and the Entity section alone.

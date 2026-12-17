@@ -49,6 +49,7 @@ class CONJURE_API property_grid final
 <table class="variable-table">
 <thead><tr><th>Access</th><th>Name</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
 <tbody>
+<tr><td>private</td><td><code class="signature">mFirstGrip</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-usize">usize</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mKit</code></td><td><code class="signature"><a href="../kit-context/kit-kit-context.html">kit_context</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLabelWidth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mLeft</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
@@ -56,7 +57,9 @@ class CONJURE_API property_grid final
 <tr><td>private</td><td><code class="signature">mPinColumn</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mReveal</code></td><td><code class="signature"><a href="kit-property-reveal.html">property_reveal</a> *</code></td><td><code class="signature">nullptr</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mRuleNext</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">true</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mShowDivider</code></td><td><code class="signature"><span class="k">bool</span></code></td><td><code class="signature">false</code></td><td></td></tr>
 <tr><td>private</td><td><code class="signature">mWidth</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-f32">f32</a></code></td><td><code class="signature"><span class="mi">0.0</span>f</code></td><td></td></tr>
+<tr><td>private</td><td><code class="signature">mWidthKey</code></td><td><code class="signature"><a href="../../../../engine/core/types.html#symbol-u32">u32</a></code></td><td><code class="signature"><span class="mi">0</span></code></td><td></td></tr>
 </tbody>
 </table>
 
@@ -68,7 +71,7 @@ class CONJURE_API property_grid final
 
 <div class="function-declaration" id="function-label-width-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../../engine/core/types.html#symbol-f32">f32</a> label_width() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>The rows&#x27; label slot in pixels at the kit&#x27;s scale (<code>property_label_width</code> of <code>props.labelWidth</code>): a label wider than this is cut with an ellipsis.</p>
+<p>The rows&#x27; label slot in pixels at the kit&#x27;s scale, including any drag of the divider. A label wider than this is cut with an ellipsis.</p>
 
 #### `left` {#function-left}
 
@@ -118,6 +121,12 @@ class CONJURE_API property_grid final
 <div class="function-declaration" id="function-paint-highlight-1"><pre><code><span class="k">void</span> paint_highlight(
     <span class="k">const</span> <a href="../layout/kit-rect.html">rect</a> &amp;bounds,
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> id) <span class="k">const</span>;</code></pre></div>
+
+#### `resize_grip` {#function-resize-grip}
+
+<div class="function-declaration" id="function-resize-grip-1"><pre><code><span class="k">void</span> resize_grip(
+    std::string_view key,
+    <span class="k">const</span> <a href="kit-property-row-slots.html">property_row_slots</a> &amp;slots);</code></pre></div>
 
 #### `scroll_to` {#function-scroll-to}
 

@@ -2459,6 +2459,79 @@ TEST_SUITE("editor/kit/containers") {
               arrange_property_row(row, frame.kit().tokens()));
     }
 
+    TEST_CASE("property_grid - dragging the divider resizes every row, survives reopening and resets on double click") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        std::string_view panel = "inspector";
+        f32 width = INSPECTOR;
+        property_row_slots first = {};
+        property_row_slots last = {};
+        const std::function<void()> body = [&] {
+            property_grid grid(panel, {.width = width, .resizable = true});
+            property_section section(grid, "transform", {.title = "Transform"});
+            {
+                const property_row row(section, "position", {.label = "Position"});
+                first = row.slots();
+            }
+            const property_group group(section, "extra", {.label = "Extra", .defaultOpen = true});
+            REQUIRE(group.open());
+            const property_row row(section, "scale", {.label = "Scale", .lines = 2});
+            last = row.slots();
+            CHECK(first.label.width() == grid.label_width());
+            CHECK(first.values.min.x == last.values.min.x);
+        };
+        const auto draw = [&](const math::vec2 &at, bool held) {
+            frame.set_mouse(at, held);
+            return frame.frame(body);
+        };
+        // Hover on a nested row's second line lights the first row too.
+        const ImGuiWindow *rest = frame.frame(body);
+        const rect gap{
+          math::vec2(first.label.max.x, first.label.min.y),
+          math::vec2(first.values.min.x, first.label.max.y),
+        };
+        const theme_colour line = colour_of(frame, colour_token::LINE2);
+        CHECK(first.label.width() == 78.0f);
+        CHECK(vertices_in(kit_test::window_draw_list(rest), line, gap) == 0);
+        const math::vec2 from(gap.centre().x, last.values.max.y - 5.0f);
+        const ImGuiWindow *hover = draw(from, false);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        CHECK(bounds_in(kit_test::window_draw_list(hover), line, gap).width() == 1.0f);
+        (void) draw(from, true);
+        (void) draw(from - math::vec2(70.0f, 0.0f), true);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        CHECK(first.label.width() == 48.0f);
+        (void) draw(from + math::vec2(150.0f, 0.0f), true);
+        CHECK(first.values.width() == 165.0f);
+        (void) draw(from, true);
+        CHECK(first.label.width() == 78.0f);
+        const math::vec2 moved = from + math::vec2(30.0f, 0.0f);
+        (void) draw(moved, true);
+        (void) draw(moved, false);
+        CHECK(first.label.width() == 108.0f);
+
+        panel = "another";
+        (void) frame.frame(body);
+        CHECK(first.label.width() == 78.0f);
+        panel = "inspector";
+        width = 260.0f;
+        (void) frame.frame(body);
+        CHECK(first.label.width() == 78.0f);
+        // Clicking without moving on a clamped divider keeps the width chosen in the wider panel.
+        click(frame, gap.centre(), body);
+        width = INSPECTOR;
+        (void) frame.frame(body);
+        CHECK(first.label.width() == 108.0f);
+        click(frame, moved, body);
+        click(frame, moved, body);
+        (void) frame.frame(body);
+        CHECK(first.label.width() == 78.0f);
+        // A quick drag can first move in the frame the button comes up.
+        (void) draw(from, false);
+        (void) draw(from, true);
+        (void) draw(from - math::vec2(15.0f, 0.0f), false);
+        CHECK(first.label.width() == 63.0f);
+    }
+
     TEST_CASE("property_grid - labelWidth widens every row's and group's label slot, 0 keeps LABEL_WIDTH") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
         // The bundled fonts, so the group's texts are drawn.

@@ -595,6 +595,47 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         CHECK(inside(kit::widget_kind::PIN_TOGGLE, position->bounds) == nullptr);
     }
 
+    TEST_CASE("inspector_panel - reopening keeps the split chosen by dragging a transform row") {
+        editor_test::headless_editor editor = {};
+        const std::string guid = editor.create_entity("Thing");
+        select(editor, guid);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto first_field = []() -> f32 {
+            const kit::record_item *row = row_in(TRANSFORM, "/position");
+            REQUIRE(row != nullptr);
+            const kit::record_item *field = inside(kit::widget_kind::NUMBER_FIELD, row->bounds);
+            REQUIRE(field != nullptr);
+            return field->bounds.min.x;
+        };
+        const kit::record_item *position = row_in(TRANSFORM, "/position");
+        REQUIRE(position != nullptr);
+        const kit::property_row_slots slots = kit::arrange_property_row(position->bounds, uiKit.kit().tokens());
+        const math::vec2 from((slots.label.max.x + slots.values.min.x) * 0.5f, position->bounds.centre().y);
+        const math::vec2 to = from + math::vec2(16.0f, 0.0f);
+        const f32 before = first_field();
+        const auto mouse = [&](math::vec2 point, bool held) {
+            scope.set_mouse(point, held);
+            draw(editor, panel, scope);
+        };
+        mouse(from, false);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        mouse(from, true);
+        mouse(to, true);
+        mouse(to, false);
+        CHECK(first_field() == before + 16.0f);
+        panel.set_open(false);
+        draw(editor, panel, scope);
+        CHECK(row_in(TRANSFORM, "/position") == nullptr);
+        panel.set_open(true);
+        draw(editor, panel, scope);
+        CHECK(first_field() == before + 16.0f);
+    }
+
     /*-----------------------------------------------------------------------*/
     // The entity block
 

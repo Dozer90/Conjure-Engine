@@ -1187,6 +1187,8 @@ namespace conjure::editor::kit {
                                             // long labels (Project settings) widens it to its widest
         bool firstRule = true;              // the first section draws its line2 above its header; false for a grid
                                             // right under a rule already (a tool row's): one rule, not two
+        bool resizable = false;             // drag the label gap to resize every row, double-click to reset. The
+                                            // window keeps the choice per grid (48 px minimum, see 3.16.12).
     };
 
     /// <summary>
@@ -1248,7 +1250,10 @@ namespace conjure::editor::kit {
             property_reveal *mReveal = nullptr;
             f32 mLeft = 0.0f;
             f32 mWidth = 0.0f;
-            f32 mLabelWidth = 0.0f;         // property_grid_props::labelWidth, at 100 %
+            f32 mLabelWidth = 0.0f;         // the effective label width in screen pixels
+            u32 mWidthKey = 0;              // the window's storage key for the chosen width, 0 for a fixed grid
+            usize mFirstGrip = 0;           // the start of this grid's divider segments in the kit
+            bool mShowDivider = false;
             bool mPinColumn = true;
             bool mMet = false;              // the reveal's target was met this frame
             bool mRuleNext = true;          // the next section draws its line above (property_grid_props::firstRule)
@@ -1296,8 +1301,8 @@ namespace conjure::editor::kit {
             }
 
             /// <summary>
-            /// The rows' label slot in pixels at the kit's scale (property_label_width of props.labelWidth): a label
-            /// wider than this is cut with an ellipsis.
+            /// The rows' label slot in pixels at the kit's scale, including any drag of the divider. A label wider
+            /// than this is cut with an ellipsis.
             /// </summary>
             [[nodiscard]] f32 label_width() const noexcept;
 
@@ -1317,6 +1322,7 @@ namespace conjure::editor::kit {
             [[nodiscard]] bool section_open(std::string_view key, bool defaultOpen = true) const;
 
         private:
+            void resize_grip(std::string_view key, const property_row_slots &slots);
             void scroll_to(const rect &bounds) const;
             void paint_highlight(const rect &bounds, u32 id) const;
 

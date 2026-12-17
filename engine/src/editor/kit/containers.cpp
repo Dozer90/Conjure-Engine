@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 
 // The kit's containers (docs/design/04b_editor_widget_kit.md 3.16.5): the viewport bars, the toolbar and status strips,
@@ -1738,12 +1739,50 @@ namespace conjure::editor::kit {
         // row's or group's own. Row keys are member names or paths, which never start with '#', so no row meets them.
         constexpr std::string_view HEADER_PARTS_KEY = "#header";
         constexpr std::string_view MARKS_KEY = "#marks";
+        constexpr std::string_view GRIP_KEY = "#label_grip";
+
+        // The drag belongs to one row's grip. Its starting width and the chosen width belong to the whole grid.
+        constexpr const char *DRAG_OWNER = "#drag_owner";
+        constexpr const char *DRAG_START = "#drag_start";
+
+        // A manual split allows shorter labels and three 40 px fields with their 15 px axis tags (3.16.12).
+        constexpr f32 MIN_DRAG_LABEL = 48.0f;
+        constexpr f32 MIN_DRAG_VALUES = 165.0f;
 
         /// <summary>
         /// A constant given at 100 % in pixels at the tokens' scale, rounded to whole pixels as the metrics are.
         /// </summary>
         [[nodiscard]] f32 scaled_px(f32 base, const token_set &tokens) noexcept {
             return std::round(base * tokens.scale);
+        }
+
+        /// <summary>
+        /// The room for a label in screen pixels after reserving the status, padding, gaps and values.
+        /// </summary>
+        [[nodiscard]] f32 label_room_px(f32 gridWidth, f32 values, const token_set &tokens) noexcept {
+            const f32 gap = tokens.px(metric::GAP_ROW);
+            return gridWidth - 2.0f * tokens.px(metric::PAD_CONTROL) - tokens.px(metric::ICON_STATUS) -
+              2.0f * gap - scaled_px(values, tokens);
+        }
+
+        /// <summary>
+        /// The row's slots given the resolved label width in screen pixels, including a user's narrower choice.
+        /// </summary>
+        [[nodiscard]] property_row_slots row_slots(const rect &row, const token_set &tokens, f32 width) noexcept {
+            row_layout layout(tokens.px(metric::GAP_ROW));
+            (void) layout.fixed(tokens.px(metric::ICON_STATUS));
+            (void) layout.fixed(width);
+            (void) layout.fill();
+            const row_arrangement placed = layout.arrange(row.min.x, row.width());
+            const auto box = [&placed, &row](usize index) noexcept {
+                const slot_box slot = placed.box(index);
+                return rect{math::vec2(slot.start, row.min.y), math::vec2(slot.end(), row.max.y)};
+            };
+            property_row_slots slots = {};
+            slots.status = box(0);
+            slots.label = box(1);
+            slots.values = box(2);
+            return slots;
         }
 
         /// <summary>
@@ -2211,28 +2250,12 @@ namespace conjure::editor::kit {
         if (!std::isfinite(gridWidth)) {
             return least;
         }
-        const f32 gap = tokens.px(metric::GAP_ROW);
-        const f32 room = gridWidth - 2.0f * tokens.px(metric::PAD_CONTROL) - tokens.px(metric::ICON_STATUS) -
-          2.0f * gap - scaled_px(PROPERTY_VALUES_WIDTH, tokens);
+        const f32 room = label_room_px(gridWidth, PROPERTY_VALUES_WIDTH, tokens);
         return std::max(least, std::floor(room / scale));
     }
 
     property_row_slots arrange_property_row(const rect &row, const token_set &tokens, f32 labelWidth) noexcept {
-        // The status column on every row (ICON_STATUS, whole pixels at every scale), so the label never moves.
-        row_layout layout(tokens.px(metric::GAP_ROW));
-        (void) layout.fixed(tokens.px(metric::ICON_STATUS));
-        (void) layout.fixed(property_label_width(labelWidth, tokens));
-        (void) layout.fill();
-        const row_arrangement placed = layout.arrange(row.min.x, row.width());
-        const auto box = [&placed, &row](usize index) noexcept {
-            const slot_box slot = placed.box(index);
-            return rect{math::vec2(slot.start, row.min.y), math::vec2(slot.end(), row.max.y)};
-        };
-        property_row_slots slots = {};
-        slots.status = box(0);
-        slots.label = box(1);
-        slots.values = box(2);
-        return slots;
+        return row_slots(row, tokens, property_label_width(labelWidth, tokens));
     }
 
     /*-----------------------------------------------------------------------*/
@@ -2241,7 +2264,7 @@ namespace conjure::editor::kit {
     property_grid::property_grid(std::string_view key, const property_grid_props &props) :
         mKit(&require_kit()),
         mReveal(props.reveal),
-        mLabelWidth(props.labelWidth),
+        mLabelWidth(property_label_width(props.labelWidth, mKit->tokens())),
         mPinColumn(props.pinColumn),
         mRuleNext(props.firstRule) {
         CONJURE_ASSERT(!key.empty(), "a property_grid needs a key");
@@ -2249,11 +2272,47 @@ namespace conjure::editor::kit {
         const bool sized = props.width > 0.0f && std::isfinite(props.width);
         mWidth = sized ? props.width : std::max(0.0f, available_width());
         push_key(key);
+        if (props.resizable) {
+            mWidthKey = widget_id("#label_width");
+            mFirstGrip = mKit->mPropertyGrips.size();
+            const token_set &tokens = mKit->tokens();
+            const f32 scale = std::max(tokens.scale, MIN_KIT_SCALE);
+            const f32 least = scaled_px(MIN_DRAG_LABEL, tokens);
+            const f32 most = std::max(tokens.px(metric::LABEL_WIDTH), label_room_px(mWidth, MIN_DRAG_VALUES, tokens));
+            ImGuiStorage &state = *ImGui::GetStateStorage();
+            const ImGuiContext &context = *ImGui::GetCurrentContext();
+            // Apply the drag before laying out even the first row, including movement on the release frame.
+            if (context.ActiveId != 0 && context.ActiveId ==
+                std::bit_cast<u32>(state.GetInt(ImHashStr(DRAG_OWNER, 0, mWidthKey)))) {
+                const f32 start = state.GetFloat(ImHashStr(DRAG_START, 0, mWidthKey));
+                const f32 delta = context.IO.MousePos.x - context.IO.MouseClickedPos[ImGuiMouseButton_Left].x;
+                const bool moved = delta != 0.0f || context.IO.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] > 0.0f;
+                if (moved && ImGui::IsMousePosValid()) {
+                    state.SetFloat(mWidthKey, std::clamp(start + delta, least, most) / scale);
+                }
+            }
+            // Temporarily narrowing the panel keeps the user's choice for when the panel grows again.
+            const f32 chosen = state.GetFloat(mWidthKey);
+            mLabelWidth = std::clamp(chosen > 0.0f ? scaled_px(chosen, tokens) : mLabelWidth, least, most);
+        }
         // The sections and blocks stack exactly: the kit's own gaps, none of ImGui's.
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
     }
 
     property_grid::~property_grid() {
+        if (mWidthKey != 0) {
+            // A hover on any row lights the same divider on them all, leaving headers and notes alone.
+            if (mShowDivider) {
+                const painter paint = painter::window();
+                const f32 line = mKit->tokens().px(metric::LINE_WIDTH);
+                for (usize index = mFirstGrip; index < mKit->mPropertyGrips.size(); ++index) {
+                    const rect &grip = mKit->mPropertyGrips[index];
+                    const f32 x = std::floor(grip.centre().x);
+                    paint.fill(rect{math::vec2(x, grip.min.y), math::vec2(x + line, grip.max.y)}, colour_token::LINE2);
+                }
+            }
+            mKit->mPropertyGrips.resize(mFirstGrip);
+        }
         ImGui::PopStyleVar();
         ImGui::PopID();
         if (mReveal == nullptr || !mReveal->mPending || mMet) {
@@ -2266,7 +2325,49 @@ namespace conjure::editor::kit {
     }
 
     f32 property_grid::label_width() const noexcept {
-        return property_label_width(mLabelWidth, mKit->tokens());
+        return mLabelWidth;
+    }
+
+    void property_grid::resize_grip(std::string_view key, const property_row_slots &slots) {
+        if (mWidthKey == 0 || key.empty()) {
+            return;
+        }
+        const rect gap{
+          math::vec2(slots.label.max.x, slots.values.min.y),
+          math::vec2(slots.values.min.x, slots.values.max.y),
+        };
+        const ImVec2 top(gap.min.x, gap.min.y);
+        const ImVec2 bottom(gap.max.x, gap.max.y);
+        if (ImGui::IsRectVisible(top, bottom)) {
+            mKit->mPropertyGrips.push_back(gap);
+        }
+        const id_scope row(key);
+        const ImGuiContext &context = *ImGui::GetCurrentContext();
+        if (!ImGui::IsMouseHoveringRect(top, bottom) && context.ActiveId != widget_id(GRIP_KEY)) {
+            return;
+        }
+        const layout_guard layout;
+        widget_options options = {};
+        options.kind = widget_kind::SEPARATOR;
+        options.focusable = false;
+        widget_scope grip(GRIP_KEY, gap, options);
+        if (!grip.hovered() && !grip.held()) {
+            return;
+        }
+        mShowDivider = true;
+        grip.describe(colour_token::CLEAR, colour_token::LINE2, colour_token::CLEAR, type_role::BODY);
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (grip.held() && context.ActiveIdIsJustActivated) {
+            ImGuiStorage &state = *ImGui::GetStateStorage();
+            const u32 owner = ImHashStr(DRAG_OWNER, 0, mWidthKey);
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                state.SetFloat(mWidthKey, 0.0f);
+                state.SetInt(owner, 0);
+            } else {
+                state.SetFloat(ImHashStr(DRAG_START, 0, mWidthKey), mLabelWidth);
+                state.SetInt(owner, std::bit_cast<int>(grip.id()));
+            }
+        }
     }
 
     bool property_grid::reveal(std::string_view key, const rect &bounds) {
@@ -2574,7 +2675,7 @@ namespace conjure::editor::kit {
         u32 labelLines = 1;
         if (props.wrapLabel) {
             const rect bodyRow{math::vec2(section.mBodyLeft, 0.0f), math::vec2(section.mBodyRight, mLineHeight)};
-            const f32 slot = arrange_property_row(bodyRow, tokens, grid.mLabelWidth).label.width();
+            const f32 slot = row_slots(bodyRow, tokens, grid.mLabelWidth).label.width();
             labelLines = std::max(1u, wrapped_label_lines(props.label, slot - indent, kit.metrics()));
         }
         const u32 lines = std::max({1u, props.lines, labelLines});
@@ -2583,7 +2684,7 @@ namespace conjure::editor::kit {
         area.min.x = section.mBodyLeft;
         mBounds = area;
         const rect first{area.min, math::vec2(area.max.x, area.min.y + mLineHeight)};
-        mSlots = arrange_property_row(first, tokens, grid.mLabelWidth);
+        mSlots = row_slots(first, tokens, grid.mLabelWidth);
         mSlots.values.max.y = area.max.y;
         mSlots.label.min.x = std::min(mSlots.label.min.x + indent, mSlots.label.max.x);
         if (props.marks.persisted) {
@@ -2617,6 +2718,7 @@ namespace conjure::editor::kit {
         // persistSoft (Synthwave), unless a pinned label's persist reads there (row_label_ink).
         const bool lit = grid.lit(id);
 
+        grid.resize_grip(key, mSlots);
         // The row's own item, under its values and status pin (they take the hover over it), for its tooltip and
         // record; a pinned row's label in persist (editor UX round 2, item 14b).
         {
@@ -2737,7 +2839,7 @@ namespace conjure::editor::kit {
         const f32 indent = section.indent();
         rect area = section.take_line(tokens.px(metric::ROW));
         area.min.x = section.mBodyLeft;
-        property_row_slots slots = arrange_property_row(area, tokens, grid.mLabelWidth);
+        property_row_slots slots = row_slots(area, tokens, grid.mLabelWidth);
         slots.label.min.x = std::min(slots.label.min.x + indent, slots.label.max.x);
 
         const u32 id = widget_id(key);
@@ -2765,6 +2867,7 @@ namespace conjure::editor::kit {
         const f32 after = std::min(slots.label.min.x + tiny + tokens.px(metric::GAP_ICON_TEXT), slots.label.max.x);
         const rect labelArea{math::vec2(after, area.min.y), slots.label.max};
 
+        grid.resize_grip(key, slots);
         {
             widget_options options = detail::options_of(widget_kind::PROPERTY_GROUP);
             options.allowOverlap = true;
