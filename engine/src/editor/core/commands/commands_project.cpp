@@ -9,12 +9,12 @@
 #include "conjure/core/vfs/file_system.h"
 #include "conjure/core/vfs/path_utils.h"
 #include "conjure/engine/engine_config.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/engine_error.h"
 #include "conjure/engine/export.h"
 #include "conjure/engine/project.h"
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
-    #include "conjure/engine/engine_context.h"
     #include "conjure/renderer/render_settings.h"
 #endif
 
@@ -652,6 +652,13 @@ namespace conjure::editor::support {
                 return invalid_args("args.directory: an output directory is required");
             }
             engine::export_settings settings = {};
+            const engine::project *opened = context.engine_context().project;
+            if (opened != nullptr && opened->assets_directory() != context.project()->assets_directory()) {
+                return invalid_args("assets_root changed: reopen the project before exporting from the new folder");
+            }
+            if (opened != nullptr && opened->description().modules != context.project()->description().modules) {
+                return invalid_args("modules changed: reopen the project before exporting the new module set");
+            }
             // Both folders follow the rule of every path argument: relative means relative to the project root,
             // not to wherever the editor was started (code sweep F187).
             settings.outputDirectory = project_relative_path(context, directoryText);
@@ -689,11 +696,13 @@ namespace conjure::editor::support {
             // message, instead of shipping the game without its managed code (follow-up FU-NOSCRIPTING).
             // publishManaged false exports without managed code.
             const engine::engine_config *config = context.engine_context().config;
-            const bool scriptingEnabled = config != nullptr && config->scripting.enabled;
+            if (config == nullptr) {
+                return internal("export needs the engine configuration");
+            }
             settings.publishManaged =
               bool_or(invocation.args, "publishManaged", context.project()->description().scripting.enabled);
             if (settings.publishManaged) {
-                if (scriptingEnabled) {
+                if (config->scripting.enabled) {
                     CONJURE_TRY(name_managed_projects(context, settings));
                 } else {
                     // Only so that the pipeline's refusal names the scripts that would be missing.
@@ -706,7 +715,18 @@ namespace conjure::editor::support {
             const u32 clientId = invocation.clientId;
             event_broadcaster &events = context.events();
             const core::stopwatch watch = {};
-            engine::export_pipeline pipeline(context.engine_context());
+            // project.set_settings and ui.create update the editor's project. Borrow it for this synchronous export
+            // without changing the running application's context or the project its services opened.
+            engine::engine_context exportContext = context.engine_context();
+            exportContext.project = context.project();
+            // The publish steps read these switches from the configuration. Preserve the running host's availability
+            // (including --no-scripting), even if the project now requests scripting.
+            engine::engine_config exportConfig = *config;
+            exportConfig.scripting.exportMode = exportContext.project->description().scripting.exportMode;
+            exportConfig.scripting.exportDebugSymbols =
+              exportContext.project->description().scripting.exportDebugSymbols;
+            exportContext.config = &exportConfig;
+            engine::export_pipeline pipeline(exportContext);
             core::result<engine::export_report> report = pipeline.run(
               settings,
               [&events, clientId](std::string_view step, f32 fraction) {

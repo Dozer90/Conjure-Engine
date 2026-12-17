@@ -2,13 +2,16 @@
 
 #include "conjure/testing/log_capture.h"
 #include "conjure/testing/temp_directory.h"
+#include "conjure/testing/test_assets.h"
 
 #include "editor_test_support.h"
 
+#include "conjure/assets/asset_pack.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/document.h"
 #include "conjure/core/log.h"
 #include "conjure/core/process.h"
+#include "conjure/core/vfs/native_file_system.h"
 #include "conjure/editor/editor_application.h"
 #include "conjure/editor/editor_options.h"
 #include "conjure/editor/play_controller.h"
@@ -79,6 +82,76 @@ namespace {
     // The WARN project::parse logs when a legacy rendering.anti_aliasing meets a rendering.defaults.anti_aliasing.
     constexpr std::string_view LEGACY_DROPPED_WARN =
       "rendering.anti_aliasing is ignored because rendering.defaults.anti_aliasing is set";
+
+    constexpr std::string_view ENGINE_FONT = "engine://fonts/inter/inter.font.json";
+
+    /// <summary>
+    /// Options of a headless editor over a copy of the HUD fixture tests/assets/projects/ui_hud (its project.json and
+    /// its assets) whose project.json names 'defaultFont' as ui.default_font in place of the fixture's engine font.
+    /// </summary>
+    editor_test::headless_editor_options hud_fixture_options(std::string_view defaultFont) {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        options.beforeStart = [font = std::string(defaultFont)](const std::filesystem::path &project) {
+            const std::filesystem::path fixture = testing::repo_asset("projects/ui_hud");
+            std::error_code copyError = {};
+            std::filesystem::copy(
+              fixture / "assets",
+              project / "assets",
+              std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
+              copyError
+            );
+            REQUIRE_MESSAGE(!copyError, "copying the ui_hud assets failed: " << copyError.message());
+            std::string text = editor_test::read_text_file(fixture / "project.json");
+            const std::string fixtureFont = std::format(R"("default_font": "{}")", ENGINE_FONT);
+            const usize at = text.find(fixtureFont);
+            REQUIRE(at != std::string::npos);
+            text.replace(at, fixtureFont.size(), std::format(R"("default_font": "{}")", font));
+            std::ofstream stream(project / "project.json", std::ios::binary | std::ios::trunc);
+            REQUIRE(stream.is_open());
+            stream << text;
+        };
+        return options;
+    }
+
+    /// <summary>
+    /// project.export arguments for a pack and project files only into 'directory', with no managed code.
+    /// </summary>
+    core::json::document plain_export_args(const std::filesystem::path &directory) {
+        return core::json::object({
+          {"directory", directory.generic_string()},
+          {"copyRuntime", false},
+          {"publishManaged", false},
+        });
+    }
+
+    /// <summary>
+    /// project.set_settings arguments that set ui.default_font.
+    /// </summary>
+    core::json::document default_font_patch(std::string_view font) {
+        return core::json::object({
+          {"settings", core::json::object({{"ui", core::json::object({{"default_font", font}})}})},
+        });
+    }
+
+    /// <summary>
+    /// True when the pack an export wrote into 'directory' holds the asset 'path'.
+    /// </summary>
+    bool exported_pack_holds(const std::filesystem::path &directory, std::string_view path) {
+        core::vfs::native_file_system files(directory / "cooked", true);
+        assets::pack_reader pack = {};
+        CONJURE_REQUIRE_OK(pack.open(files, "content.cpak"));
+        return pack.find_by_name(path) != nullptr;
+    }
+
+    /// <summary>
+    /// The ui settings of the project.json an export wrote into 'directory'.
+    /// </summary>
+    engine::ui_project_settings exported_ui_settings(const std::filesystem::path &directory) {
+        core::result<engine::project> exported = engine::project::load(directory);
+        CONJURE_REQUIRE_OK(exported);
+        return exported.value().description().ui;
+    }
 }
 
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER
@@ -670,6 +743,127 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(std::filesystem::is_regular_file(runtime));
     }
 
+    TEST_CASE("project.export - clearing the live default font refuses the HUD and undo exports it again") {
+        // The export read the settings the project opened with, so a cleared default font still shipped the engine
+        // font, with a note naming it as project.json's.
+        editor_test::headless_editor editor(hud_fixture_options(ENGINE_FONT));
+        const std::filesystem::path root = editor.project_directory();
+        (void) editor.ok("project.set_settings", default_font_patch(""));
+
+        const protocol_response refused = editor.send("project.export", plain_export_args(root / "cleared"));
+        REQUIRE_FALSE(refused.ok);
+        CAPTURE(refused.errorMessage);
+        CHECK(refused.errorMessage.find("UI_NO_FONT") != std::string::npos);
+        CHECK(refused.errorMessage.find("node 'ScoreLabel'") != std::string::npos);
+        CHECK(refused.errorMessage.find("node 'PauseLabel'") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(root / "cleared" / "project.json"));
+
+        (void) editor.ok("history.undo");
+        const std::filesystem::path restored = root / "restored";
+        (void) editor.ok("project.export", plain_export_args(restored));
+        CHECK(exported_pack_holds(restored, ENGINE_FONT));
+        CHECK(exported_pack_holds(restored, "assets://ui/hud.ui.json"));
+        CHECK(exported_ui_settings(restored).defaultFont == ENGINE_FONT);
+    }
+
+    TEST_CASE("project.export - a default font set after opening is cooked and written to project.json") {
+        // The project opens with no default font, which alone refuses the export: the HUD's labels name no font.
+        editor_test::headless_editor editor(hud_fixture_options(""));
+        const std::filesystem::path root = editor.project_directory();
+        (void) editor.ok("project.set_settings", default_font_patch(ENGINE_FONT));
+
+        const std::filesystem::path output = root / "exported";
+        (void) editor.ok("project.export", plain_export_args(output));
+        CHECK(exported_pack_holds(output, ENGINE_FONT));
+        const engine::ui_project_settings shipped = exported_ui_settings(output);
+        CHECK(shipped.defaultFont == ENGINE_FONT);
+        CHECK(shipped.registry == "assets://ui/hud.uiregistry.json");
+    }
+
+    TEST_CASE("project.export - the registry made by ui.create ships with the documents and fonts it uses") {
+        editor_test::headless_editor_options options = {};
+        options.withScene = false;
+        editor_test::headless_editor editor(options);
+        const core::json::document created =
+          editor.ok("ui.create", core::json::object({{"path", "ui/title"}, {"kind", "SCREEN"}}));
+        const std::string registry(created.root()["registry"].as_string());
+        REQUIRE_FALSE(registry.empty());
+        REQUIRE(created.root()["path"].as_string() == "assets://ui/title.ui.json");
+        REQUIRE(created.root()["defaultFont"].as_string() == ENGINE_FONT);
+
+        // The registry always ships. The document and the default font ship only when reached (19 12.8, D65).
+        const std::filesystem::path unused = editor.project_directory() / "unused";
+        (void) editor.ok("project.export", plain_export_args(unused));
+        CHECK(exported_pack_holds(unused, registry));
+        CHECK(exported_ui_settings(unused).registry == registry);
+        CHECK_FALSE(exported_pack_holds(unused, "assets://ui/title.ui.json"));
+        CHECK_FALSE(exported_pack_holds(unused, ENGINE_FONT));
+        CHECK(exported_ui_settings(unused).defaultFont.empty());
+
+        const core::json::document edits = core::json::document::parse(R"([
+          {"op": "add_node", "parent": "Root", "node": {"type": "label", "name": "TitleLabel"}},
+          {"op": "set", "node": "TitleLabel", "prop": "text", "value": "Title"}
+        ])").value();
+        (void) editor.ok("ui.edit", core::json::object({
+          {"path", "assets://ui/title.ui.json"},
+          {"expectedRevision", created.root()["documentRevision"].as_string()},
+          {"ops", edits},
+        }));
+        const core::json::document instances = core::json::document::parse(R"([
+          {"name": "Title", "asset": "assets://ui/title.ui.json", "create": "STARTUP"}
+        ])").value();
+        (void) editor.ok("asset.set", core::json::object({
+          {"asset", registry}, {"path", "instances"}, {"value", instances},
+        }));
+
+        const std::filesystem::path output = editor.project_directory() / "exported";
+        (void) editor.ok("project.export", plain_export_args(output));
+        CHECK(exported_pack_holds(output, registry));
+        CHECK(exported_pack_holds(output, "assets://ui/title.ui.json"));
+        CHECK(exported_pack_holds(output, ENGINE_FONT));
+        const engine::ui_project_settings shipped = exported_ui_settings(output);
+        CHECK(shipped.registry == registry);
+        CHECK(shipped.defaultFont == ENGINE_FONT);
+    }
+
+    TEST_CASE("project.export - a window edit and its undo each reach the next export") {
+        editor_test::headless_editor editor = {};
+        const u32 original = editor.context().project()->description().window.width;
+        REQUIRE(original != 1013u);
+        (void) editor.ok("project.set_settings", window_width_patch(1013));
+        const auto check_width = [&](std::string_view folder, u32 width) {
+            const std::filesystem::path output = editor.project_directory() / folder;
+            (void) editor.ok("project.export", plain_export_args(output));
+            const core::result<engine::project> shipped = engine::project::load(output);
+            CONJURE_REQUIRE_OK(shipped);
+            CHECK(shipped.value().description().window.width == width);
+        };
+        check_width("edited", 1013);
+        (void) editor.ok("history.undo");
+        check_width("undone", original);
+    }
+
+    TEST_CASE("project.export - a changed asset root or module set requires reopening before export") {
+        editor_test::headless_editor editor = {};
+        std::string_view key = {};
+        core::json::document settings = core::json::document::object();
+        SUBCASE("the asset database still uses the original folder") {
+            key = "assets_root";
+            settings.set(key, "elsewhere");
+        }
+        SUBCASE("the module manager has not loaded the new set") {
+            key = "modules";
+            settings.set(key, core::json::object({{"engine_plugins", false}}));
+        }
+        (void) editor.ok("project.set_settings", core::json::object({{"settings", settings}}));
+        const std::filesystem::path output = editor.project_directory() / "unsafe";
+        const protocol_response refused = editor.send("project.export", plain_export_args(output));
+        REQUIRE_FALSE(refused.ok);
+        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CHECK(refused.errorMessage.find(key) != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(output));
+    }
+
     // The cases that publish managed code from the engine source compile only where the editor knows it
     // (CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE, tests/editor/CMakeLists.txt).
 #if CONJURE_EDITOR_TEST_KNOWS_ENGINE_SOURCE
@@ -777,6 +971,35 @@ TEST_SUITE("editor/commands_scene_project") {
     }
 
 #if defined(CONJURE_EDITOR_TEST_MANAGED_EXPORT_DIR)
+    TEST_CASE("project.export - a live managed publish mode or debug symbols edit reaches the installed SDK") {
+        testing::temp_directory directory("editor_live_publish");
+        const std::filesystem::path installed = editor_test::install_managed_export(directory.path() / "editor");
+        editor_test::headless_editor editor = {};
+        editor.context().set_prebuilt_managed_directory(installed);
+        const std::filesystem::path output = directory.path() / "published";
+        const core::json::document args =
+          core::json::object({{"directory", output.generic_string()}, {"copyRuntime", false}});
+        SUBCASE("the prebuilt SDK cannot publish self-contained") {
+            (void) editor.ok("project.set_settings", core::json::document::parse(
+              R"({"settings":{"scripting":{"export_mode":"self-contained"}}})"
+            ).value());
+            const protocol_response refused = editor.send("project.export", args);
+            REQUIRE_FALSE(refused.ok);
+            CHECK(refused.errorMessage.find("cannot make a self-contained export") != std::string::npos);
+        }
+        SUBCASE("the export keeps symbols only while requested") {
+            REQUIRE(std::filesystem::is_regular_file(installed / "Conjure.Managed.pdb"));
+            (void) editor.ok("project.set_settings", core::json::document::parse(
+              R"({"settings":{"scripting":{"debug_symbols":true}}})"
+            ).value());
+            (void) editor.ok("project.export", args);
+            CHECK(std::filesystem::is_regular_file(output / "managed" / "Conjure.Managed.pdb"));
+            (void) editor.ok("history.undo");
+            (void) editor.ok("project.export", args);
+            CHECK_FALSE(std::filesystem::exists(output / "managed" / "Conjure.Managed.pdb"));
+        }
+    }
+
     // Compiled only where this build published the export-flavoured SDK (conjure_managed_sdk_export needs the .NET SDK
     // at configure time), so no build registers a case that could only skip.
     TEST_CASE("regression - code sweep OWN-INSTALL project.export of an installed editor copies the prebuilt SDK and "
