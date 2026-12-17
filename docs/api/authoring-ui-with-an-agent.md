@@ -73,8 +73,12 @@ yourself ([The UI registry](ui-registry.md)).
 
 **Undo** takes back everything `ui.create` wrote, in one step.
 
-`ui.create` refuses a path where a file already exists, a `kind` other than `"SCREEN"`, and a contract name another
-document of the project has (`UI_CONTRACT_NAME_TAKEN`).
+`ui.create` refuses a path where a file already exists, a `kind` other than `"SCREEN"`, and a contract name it
+cannot use (`UI_CONTRACT_NAME_TAKEN`): one another document of the project has, `Conjure`, `System`, or the name of
+a Conjure type your scripts use, such as `Log`, `Time` or `Light`
+([Name problems](generated-ui-code.md#name-problems)). The contract name comes from the file name unless you pass
+`contract`, so a file named `log.ui.json` is refused: pass `contract` to keep the file name and give the document
+another name.
 
 ## Reading a document
 

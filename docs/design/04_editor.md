@@ -236,8 +236,8 @@ that does not resolve or a file or folder that does not exist, `IO_ERROR` a file
 be read (or a failed write), `ASSET_NOT_FOUND` an asset reference that names no asset (D20). Amended 2026-12-16:
 `STALE_STATE` is an asynchronous command that found the scene, the play state or its target changed while it
 waited; `READ_ONLY_MOUNT` a command that would write into a read-only mount (the engine's content), which changed
-nothing; `UI_CONTRACT_NAME_TAKEN` a UI contract name that another document, the generated code or the UI library
-takes (`19_ui_system.md` 20.1, D167).
+nothing; `UI_CONTRACT_NAME_TAKEN` a UI contract name that another document, the generated code, the UI library, the
+`Conjure` or `System` namespace or a type of the Conjure SDK takes (`19_ui_system.md` 8.1, 20.1, D167).
 
 ### 2.4 Client and server state
 
