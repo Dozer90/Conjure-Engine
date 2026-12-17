@@ -587,13 +587,14 @@ namespace conjure::editor::kit {
             {"status_segment", STATUS_SEGMENT_PROPS, "One segment, leading or trailing."},
         }};
 
-        constexpr std::array<prop_desc, 5> PROPERTY_GRID_PROPS = {{
+        constexpr std::array<prop_desc, 6> PROPERTY_GRID_PROPS = {{
             {"reveal", RECORD, "none", {}, FIXED_NULLABLE, "A request to scroll to a row and highlight it."},
             {"width", NUMBER, "0", {}, FIXED, "The grid's width; 0 takes the width left."},
             {"pinColumn", BOOL, "true", {}, BOUND,
               "Pins exist (play): section headers show their pin; rows reserve no pin slot."},
             {"labelWidth", NUMBER, "0", {}, FIXED, "The label slot at 100 %; 0: 78 px, the inspector's."},
             {"firstRule", BOOL, "true", {}, FIXED, "The first section's rule above its header; false under a rule."},
+            {"resizable", BOOL, "false", {}, FIXED, "Drag to resize the label column. Double-click to reset."},
         }};
 
         constexpr std::array<prop_desc, 9> PROPERTY_SECTION_PROPS = {{
