@@ -338,6 +338,13 @@ back as it was. It answers once the prefab is loaded (at once when it is residen
 reverts the instance as it is then, with `STALE_STATE` when the scene or the play state changed or the entity left
 the instance.
 
+`prefab.unpack {entity, recursive?}` (`mutates`, `requires_scene`) removes the prefab markers of the instance that holds
+the entity (any entity of it names it), so its entities become plain entities, and answers `{guid, entities, revision}`:
+the root's guid and the number of entities under the root, the root included. Without `recursive`, a nested instance
+stays an instance, whole: its root and members keep their markers, and `entities` still counts them. With
+`recursive: true` the nested instances are unpacked too. Undo puts back exactly the markers the unpack removed, and
+nothing else.
+
 ### Attaching scripts
 
 `script.attach {entity, className, fields?, entityRefs?}` attaches a script class to an entity, with optional

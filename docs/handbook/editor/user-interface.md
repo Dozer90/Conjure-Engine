@@ -412,12 +412,14 @@ scene revision. The Persist panel's tab badge counts the pins; no toolbar contro
   editor command changed the entity (`TOUCHED`) and some change the play edit log holds for it is kept by no pin
   (`UNPINNED_CHANGE`, decided with `persist_covers`; an ancestor's entity pin with children keeps its whole subtree),
   so the dot goes out once every change is pinned. A change the running game made without a command marks nothing.
-  Resting on the columns explains them: "Pinned: kept when play stops", "Changed in play, not pinned" (both lines
-  when both show), or "Changed in play, every change pinned". `hierarchy_cache` rebuilds its rows when
-  `marker_version()` or the edit log's `places_version()` moves, never for a repeat of a place already logged, so it
-  never diffs the scene. A gizmo drag sends only the transform members it changed (`transform.position`,
-  `transform.rotation`, `transform.scale`), so pinning the rotation a rotate drag changed leaves nothing of the drag
-  unpinned.
+  A command marks the entities its reply and its undo name: each entry of a `component.set_many`, so a gizmo drag of one
+  entity or of a multi-selection, and each step of an undo batch, such as the members whose prefab markers a
+  `prefab.unpack` removed (a nested instance that stays whole is not marked). A destroyed entity has no row to mark.
+  Resting on the columns explains them: "Pinned: kept when play stops", "Changed in play, not pinned" (both lines when
+  both show), or "Changed in play, every change pinned". `hierarchy_cache` rebuilds its rows when `marker_version()` or
+  the edit log's `places_version()` moves, never for a repeat of a place already logged, so it never diffs the scene. A
+  gizmo drag sends only the transform members it changed (`transform.position`, `transform.rotation`,
+  `transform.scale`), so pinning the rotation a rotate drag changed leaves nothing of the drag unpinned.
 - **The Persist panel** (`ui/panels/persist_panel`) lists every pin in a selectable `kit::table_view`: the entity,
   what the pin keeps in the inspector's names, the value when play started and now (`before_summary`,
   `value_summary`), who changed it last in play (`changed_by_text` of `play_controller::changed_by`, read from the
