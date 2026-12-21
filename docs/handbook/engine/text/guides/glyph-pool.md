@@ -206,21 +206,25 @@ a newly installed rasteriser drops the old one's contexts and faces, and glyphs 
 > destruction. Shutdown therefore destroys the pool, or starts a frame of it, before `uninstall_glyph_rasteriser()`
 > and before the component's library unloads: no rasteriser code may outlive its library.
 
-The rasteriser interface is private to the module (`engine/src/text/glyph_rasteriser.h`): a factory of per-thread
-contexts, each making faces from font programs, each face measuring and rendering one glyph at a time. The pool's
-tests install a deterministic fake behind it ([Testing](../../text.md#testing)).
+The rasteriser interface is private to the module (`engine/src/text/glyph_rasteriser.h`): a factory of contexts, one per
+slot of the pool, each making faces from font programs, each face measuring and rendering one glyph at a time. The
+pool's tests install a deterministic fake behind it ([Testing](../../text.md#testing)).
 
 ## Threads and determinism
 
-The pool is main-thread only, except the work `rasterise()` hands its job system. Each thread that rasterises uses its
-own rasteriser context (indexed by `job_system::thread_index()` within that system, 0 for the calling thread) and its
-own faces, and writes into its own scratch buffer; the calling thread packs the results after the join, in the order
-the requests were made. The pages, placements and statistics are therefore byte-identical whatever the worker count,
-and a warm frame, every glyph cached, allocates nothing.
+The pool is main-thread only, except the work `rasterise()` hands its job system. It dispatches the requests with
+`job_system::parallel_for_slots` and keeps a rasteriser context, its faces and a scratch buffer per slot. The calling
+thread has slot 0, and every other thread that rasterises, a worker or a thread helping while it waits, has its own, so
+no two threads share a context or a buffer during a batch. The pool sizes and clears only the slots the batch can use
+(`parallel_slot_count`). A slot may be used by a different thread in the next batch. The scratch stays valid until the
+calling thread has packed the results after the join, in the order the requests were made. The pages, placements and
+statistics are therefore byte-identical whatever the worker count, and a warm frame, every glyph cached, allocates
+nothing.
 
 A face the rasteriser refuses makes that glyph `TOFU`, cached as such, and the pool logs one WARN per font naming the
-glyph, the size and the reason. A thread that cannot make a context leaves its requests unanswered (they are asked
-again) and logs one WARN.
+glyph, the size and the reason. A slot that cannot make a context leaves its requests unanswered (they are asked
+again, and the next batch may give them to another slot), and the pool logs one WARN for its whole life, however
+many slots fail.
 <!-- doc-content:body:end -->
 
 ## Functions

@@ -475,8 +475,10 @@ types only); `void reset()` (main thread only, at FRAME_BEGIN; asserts no schedu
 `{ size_t highWaterBytes; size_t capacityBytes; uint32_t overflowCount; }`.
 
 Requirements on `core::memory::frame_allocator`: one arena of `frameArenaBytes`; each thread grabs a
-`frameThreadBlockBytes` block via one atomic bump and allocates inside its thread-local block lock-free (slot
-indexed by `core::jobs::thread_index()`); `reset()` returns all blocks; `overflow_count()`. Anything
+`frameThreadBlockBytes` block via one atomic bump and allocates inside its thread-local block lock-free (the block
+is held in a `thread_local` slot, matched to its allocator and frame; amended 2026-12-22: this said the slot was
+indexed by `core::jobs::thread_index()`, which the allocator does not use, and section 11 gave that as the reason the
+worker pool cannot be resized); `reset()` returns all blocks; `overflow_count()`. Anything
 frame-allocated is dead at the next FRAME_BEGIN. `render_scene` buffers are persistent renderer storage.
 
 ### 2.7 `frame_stats` (`conjure/engine/frame_stats.h`)
@@ -1389,7 +1391,7 @@ wall; leaves >12 ms of the 16.6 ms frame for Jolt and scripts. `bench_engine_fra
   `render_frame`, renderer-owned ping-pong) is binding so the change stays local to `frame_loop.cpp` plus ImGui
   draw-data staging.
 - Device-lost recovery (device recreation and GPU resource reload). v1 quits with `DEVICE_LOST`.
-- Runtime resizing of the worker pool (frame memory blocks are indexed by a fixed `thread_index()`).
+- Runtime resizing of the worker pool.
 - Lockstep-deterministic servers that must never drop fixed time (set `maxFixedStepsPerFrame` very high and accept
   slowdown; a documented project.json choice, no engine change).
 - Multiple windows / swapchains; hot reload of `project.json` while running.

@@ -278,6 +278,9 @@ namespace conjure::core::jobs {
             void wait_idle();                                              // until no job is queued or running; helps with every job (LOW included, no depth limit)
             void parallel_for(usize count, usize grain, const std::function<void(usize begin, usize end)> &body);  // blocks; inline when workerCount == 0 or count <= grain
             void parallel_for(usize count, const std::function<void(usize index)> &body);                           // grain = max(1, count / (workers * 4))
+            [[nodiscard]] u32 parallel_slot_count(usize count, usize grain) const noexcept;  // scratch slots parallel_for_slots may use: 0 for no work, 1 inline
+            void parallel_for_slots(usize count, usize grain, const std::function<void(usize begin, usize end, u32 slot)> &body);  // parallel_for with a private slot per thread
+            [[nodiscard]] static u32 current_parallel_slot() noexcept;     // the innermost slotted body's slot on this thread, 0 outside one
             [[nodiscard]] static u32 thread_index() noexcept;              // 0 = main/calling non-worker thread, 1..workerCount for workers
             [[nodiscard]] static job_system *current() noexcept;           // the system whose worker is running, nullptr elsewhere
             [[nodiscard]] job_system_stats stats() const noexcept;         // scheduled, executed, stolen, maxQueueDepth, maxHelpDepth
@@ -315,6 +318,28 @@ for it, or a free worker. Because the queue can hold jobs a waiter must not take
 run sleeps until what it waits for completes or the next push, not merely until the queue is non-empty (amended
 2026-12-11, code sweep F005, F134).
 
+**Participant slots** (amended 2026-12-22, #298). `thread_index()` cannot index private scratch: every thread outside
+the pool reads 0, as the caller does, and a worker of another pool keeps its own pool's index, so a thread helping in
+a `wait` could write the caller's glyph scratch or contact buffer. `parallel_for_slots(count, grain, body)` runs the
+ranges `parallel_for` would, with the same grain boundaries, and passes each call a slot private to the calling thread
+for the rest of that dispatch:
+
+- **Slots.** The caller has slot 0, even when it is a worker. Every other thread that runs a range (this pool's
+  workers, another pool's, and a thread outside both that helps while waiting) takes the next slot from 1 the first
+  time it arrives, from a table on the dispatching thread's stack behind a mutex. The dispatch allocates nothing on
+  the heap for it.
+- **Bound.** `parallel_slot_count(count, grain)` is 0 for no work, 1 when the dispatch runs inline, and otherwise
+  1 + min(ranges - 1, min(`MAX_WORKER_COUNT`, 4 x workers)), so 4 x workers + 1 and 257 at most. Adjacent grains are
+  grouped into that many groups: the first runs on the caller and is not queued, the others are queued jobs, so at
+  most that many minus one other threads can take part, and the table is taken at most once per group. The count can
+  exceed the pool's thread count, because threads that help while they wait can take groups too. Size the scratch
+  with it before the dispatch, and keep the worker count unchanged until the join.
+- **Callbacks.** `current_parallel_slot()` (a `thread_local`) returns the slot of the innermost slotted body on the
+  thread, so a function the body calls synchronously, such as a physics engine's contact listener, finds its slot
+  without an argument. It is 0 outside a body, and a nested dispatch restores the enclosing slot when it returns.
+- **Reentry.** A body that waits can run another group of the same dispatch on the same thread, with the same slot.
+  Finish with the slot's scratch before such a wait. The scratch may be read after the join.
+
 Tests (`test_job_system.cpp`, `test_parallel_for.cpp`, `test_main_thread.cpp`, `test_dedicated_thread.cpp`): run every
 behavioural test twice via `SUBCASE`s with 0 and 8 workers (`[parallel]` tag); counting with atomics; `wait` from inside
 a job; nested parallel_for; stop with pending jobs completes them; `post_to_main_thread` from workers; stats; a stress
@@ -322,7 +347,10 @@ test scheduling 100k tiny jobs; determinism of `parallel_for` results with per-r
 (8000 schedule-and-wait jobs and a nested `parallel_for` stay within `JOB_HELP_DEPTH_LIMIT`, a wait at the limit runs
 only its own jobs, a wait outside the pool leaves unrelated LOW jobs to the workers and runs the LOW job it waits
 for, a worker waiting inside a LOW job runs its LOW child, `wait_idle` runs LOW jobs on a thread outside the pool;
-amended 2026-12-11, code sweep F005, F134).
+amended 2026-12-11, code sweep F005, F134); and the participant slots (no work and an empty body, every grain covered
+with a full queue, a nested caller taking slot 0 and resuming its worker slot, outside waiters numbered densely after
+the caller, more waiters than groups staying within the bound, own workers and outside waiters sharing the table, a
+worker of another pool keeping one slot across groups; amended 2026-12-22, #298).
 
 ### 2.8 json (`conjure/core/json/`)
 

@@ -200,6 +200,15 @@ layersSection)`): `gravity`, the Jolt sizes (`maxBodies`, `maxBodyPairs`, `maxCo
 `speculativeContactDistance`, `penetrationSlop`, `estimateContactImpulses` and the `layers` table. `validate()`
 names the offending field (`INVALID_SETTINGS`).
 
+`maxContactEventsPerStep` is a global limit: one step records at most that many raw contacts in all, and records past it
+are dropped and counted in `droppedContactEvents`, with a rate-limited WARN that suggests raising the limit.
+`droppedContactEvents` also counts records dropped because their participant slot has no buffer, a sizing error of the
+collector that raising the limit does not help: it asserts in Debug and Development and logs a rate-limited ERROR naming
+the slot. The step keeps one buffer per thread that can run its work, `worker_count() + 1` of them (the calling thread
+and one per helper, a waiting thread outside the pool included), and each reserves room for the whole limit, so the
+reserved memory grows with the worker count while the limit does not. A step adds the buffers for workers added since
+the last one, and the buffers are never released while the world lives.
+
 ### The gravity bound
 
 [`MAX_GRAVITY_MAGNITUDE`](../physics-settings.md#variable-MAX_GRAVITY_MAGNITUDE)

@@ -162,23 +162,25 @@ scheduled form (parallel chunks).
 ### Jobs and memory
 
 `core::jobs::job_system::schedule` allocates a counter per call, which would break the allocation-free step, so
-the adapter uses `parallel_for`: `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt jobs from a
-fixed ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a generation counter
-with `std::atomic::wait`. With 0 workers every job runs inline inside `QueueJob`, and both paths are
-bit-identical (`test_determinism.cpp`). `maxJobs` must be a power of two (the pool is a
-`JPH::FixedSizeFreeList` paged by it) large enough for one update's jobs.
+the adapter uses `parallel_for_slots`: `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt jobs from
+a fixed ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a generation counter with
+`std::atomic::wait`. With 0 workers every job runs inline inside `QueueJob`, and both paths are bit-identical
+(`slow/test_determinism_parallel.cpp`, 0 versus 4 workers, in `conjure_physics_slow_tests`, labelled `physics;slow`).
+`maxJobs` must be a power of two (the pool is a `JPH::FixedSizeFreeList` paged by it) large enough for one update's
+jobs.
 
 ### Contacts, commands and queries
 
-The listener records raw added / persisted / removed contacts into per-thread buffers (global budget
-`maxContactEventsPerStep`; persisted contacts of sensor pairs are not recorded, a trigger pair has no `STAY`);
-`collect_contact_events` merges them, sorts twice with the stable
-`core::radix_sort_u64` (sub-shape pair, then body pair) and folds each body pair into one `ENTER` / `STAY` / `EXIT`
-(or `TRIGGER_ENTER` / `TRIGGER_EXIT`) per step, so the span is sorted by body id pair and identical whatever
-thread recorded what. A `STAY` takes its point and normal from a live (added or persisted) record, never
-from a removed one. Destroying a body in contact synthesises its exits. Jolt removes a contact when the last
-active body of the pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake (kept and
-documented); a static trigger, being an active sensor, keeps its pairs with sleeping bodies.
+The listener records raw added / persisted / removed contacts into per-slot buffers, one per participant of the
+step's `parallel_for_slots` dispatch: N + 1 with N workers, the caller's and one per helper range, whichever thread
+runs it (global budget `maxContactEventsPerStep`, unchanged by the buffer count; persisted contacts of sensor pairs are
+not recorded, a trigger pair has no `STAY`); `collect_contact_events` merges them, sorts twice with the stable
+`core::radix_sort_u64` (sub-shape pair, then body pair) and folds each body pair into one `ENTER` / `STAY` / `EXIT` (or
+`TRIGGER_ENTER` / `TRIGGER_EXIT`) per step, so the span is sorted by body id pair and identical whatever thread recorded
+what. A `STAY` takes its point and normal from a live (added or persisted) record, never from a removed one. Destroying
+a body in contact synthesises its exits. Jolt removes a contact when the last active body of the pair falls asleep, so a
+solid pair reports `EXIT` at sleep and `ENTER` at wake (kept and documented); a static trigger, being an active sensor,
+keeps its pairs with sleeping bodies.
 
 Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move` are queued
 (`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached, core `INVALID_ARGUMENT` for a non-finite value) and
@@ -250,10 +252,12 @@ Distribution neither; `Jolt/Core/Core.h` checks them at `RegisterTypes` through 
 ### Open items
 
 - `core::jobs`: an allocation-free fire-and-forget `schedule` (a counter owned by the caller) would let the
-  adapter drop the `parallel_for` helper trick.
-- The Jolt-free unit test of the job adapter (step 2) does not exist: the physics tests include
-  no Jolt header, so it needs a test target with Jolt's include paths. Whole-world steps with 0 and 4 workers
-  (`test_determinism.cpp`) cover the adapter meanwhile.
+  adapter drop the `parallel_for_slots` helper ranges, but it would also need another way to give each contact
+  listener its own slot; otherwise two threads could again write one contact buffer.
+- The planned unit test of the job adapter (10,000 dependent jobs through a barrier with 0 and 4 workers) is not
+  written. A case of `test_contact_events.cpp` drives the adapter on its own for the contact slots, and whole-world
+  steps with 0 and 4 workers (`slow/test_determinism_parallel.cpp`) cover the rest. The physics test target links
+  Jolt, so the test can be written.
 - `tests/benchmarks/bench_physics.cpp` (`physics.step_10k_active`, `physics.step_10k_sleeping`,
   `physics.step_10k_sleeping_1k_triggers`, `physics.sync_10k`, `physics.step_2k_settling`) and
   `bench_full_frame_10k.cpp` (`engine.full_frame_10k_physics`) hold the physics scenarios; the raycast batch
@@ -280,8 +284,10 @@ declares both as reads. `pull_transforms` with a `system_context` runs its chunk
 while none of `push_transforms`, `step` and `pull_transforms` is in progress (Jolt's `NarrowPhaseQuery` locks per
 body; the row tables are not locked), which in the engine means outside the PHYSICS_STEP and FIXED_END phases.
 Structural ECS changes on the owner thread run the physics observers, which edit the same tables, so queries from
-other threads must not overlap those either. The contact listener runs on Jolt's job threads and writes only to the
-buffer of `job_system::thread_index()`.
+other threads must not overlap those either. The contact listener writes only to the buffer of
+`job_system::current_parallel_slot()` inside the step's `parallel_for_slots` dispatch: the caller, each worker and
+each thread outside the pool that helps while waiting have separate buffers, N + 1 in all with N workers. The global
+contact budget and Jolt's maximum concurrency do not change with them. Change the worker count only between steps.
 <!-- doc-content:threading:end -->
 
 <!-- doc-content:extensions:start -->
@@ -291,7 +297,8 @@ buffer of `job_system::thread_index()`.
 ## Testing
 
 <!-- doc-content:testing:start -->
-`tests/physics/` (`conjure_physics_tests`, headless, no Jolt header): one `test_<header>.cpp` per public header
+`tests/physics/` (`conjure_physics_tests`, headless; it links Jolt for the contact cases that drive the job adapter
+and the collector directly): one `test_<header>.cpp` per public header
 plus topic files (`test_layers`, `test_rigid_body`, `test_colliders`, `test_fixed_step`,
 `test_component_sync`, `test_physics_stack`, `test_determinism`). `physics_test_fixture.h` builds a registry,
 world and attached physics world with small budgets and runs push / step / pull / collect; `for_each_job_mode`

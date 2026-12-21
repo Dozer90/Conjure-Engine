@@ -221,10 +221,12 @@ then draws them in that same frame. Pages are evicted least recently drawn first
 has a rasterising budget, past which a glyph draws its nearest cached size; and small text has four subpixel phases.
 [The glyph pool](text/guides/glyph-pool.md) covers each rule.
 
-The pool draws through the process's glyph rasteriser, a private interface (`glyph_rasteriser.h`) of per-thread
-contexts and faces. The engine installs `conjure_freetype` behind it with `install_freetype_component()`, which
-refuses a library of another build by its identity: the interface version, a hash of the C boundary and FreeType's
-version. [The FreeType rasteriser](text/guides/freetype-rasteriser.md) covers the boundary and the check, and the
+The pool draws through the process's glyph rasteriser, a private interface (`glyph_rasteriser.h`) of contexts and
+faces, one set per participant slot
+([Threads and determinism](text/guides/glyph-pool.md#threads-and-determinism)). The engine installs
+`conjure_freetype` behind it with `install_freetype_component()`, which refuses a library of another build by its
+identity: the interface version, a hash of the C boundary and FreeType's version.
+[The FreeType rasteriser](text/guides/freetype-rasteriser.md) covers the boundary and the check, and the
 [FreeType page](../project-reference/third-party-dependencies/freetype.md) the library's pin and licences.
 
 ### Related
@@ -248,10 +250,11 @@ The rest is main-thread only:
 
 - `register_asset_types()`, at startup; the importers then run where the asset database runs them.
 - A `layout_cache`, and the `laid_out_text` it returns, which is valid until the cache's next call.
-- A `glyph_pool`, except the work `rasterise()` hands its job system. Each worker uses its own rasteriser context,
-  faces and scratch buffer, and the calling thread packs the results after the join in request order, so the pages
-  are identical whatever the worker count. `begin_frame()` runs after the previous frame's work has joined, which is
-  why it may destroy faces of payloads only the pool still holds.
+- A `glyph_pool`, except the work `rasterise()` hands its job system. Each participant slot, one for each thread
+  that rasterises in a batch, uses its own rasteriser context, faces and scratch buffer, and the calling thread packs
+  the results after the join in request order, so the pages are identical whatever the worker count
+  ([Threads and determinism](text/guides/glyph-pool.md#threads-and-determinism)). `begin_frame()` runs after the
+  previous frame's work has joined, which is why it may destroy faces of payloads only the pool still holds.
 - `install_freetype_component()` and `uninstall_glyph_rasteriser()`, between frames. The installed rasteriser is one
   process-wide shared pointer behind a mutex; a pool picks it up at `begin_frame()` and keeps it, with its contexts and
   faces, until its next `begin_frame()` or its destruction, so shutdown destroys the pools, uninstalls, then unloads
@@ -266,9 +269,9 @@ The rest is main-thread only:
   compute them with `format4_glyph` and `format12_glyph`, so that it agrees with the rasteriser and with the font
   check.
 - **The glyph rasteriser.** The pool draws through the private interface in `engine/src/text/glyph_rasteriser.h`:
-  a `glyph_rasteriser` makes per-thread `glyph_rasteriser_context`s, a context makes `glyph_face`s from font programs,
-  and a face measures and renders one glyph at a time. `detail::install_glyph_rasteriser()` installs one for the
-  process. The engine installs only `conjure_freetype` through it; the tests install a deterministic fake.
+  a `glyph_rasteriser` makes a `glyph_rasteriser_context` per participant slot, a context makes `glyph_face`s from
+  font programs, and a face measures and renders one glyph at a time. `detail::install_glyph_rasteriser()` installs one
+  for the process. The engine installs only `conjure_freetype` through it; the tests install a deterministic fake.
 - **Runtime components.** `conjure_freetype` is the engine's one runtime component. Another would follow its pattern:
   a C boundary with an identity check, a row in the engine's runtime component table, an entry in the allowlist of
   runtime-loaded components, an export inspector that names it, and a third-party registration with

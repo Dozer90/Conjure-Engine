@@ -75,6 +75,7 @@ its own so it is complete on its own.
 | Run a batch of jobs and wait for all of them at once | `schedule(std::span<const std::function<void()>>)` |
 | Do something that must happen on the main thread (window, GPU, editor state) from a job | `post_to_main_thread(task)` (`conjure/core/jobs/main_thread.h`) |
 | Check whether you are on the main thread or a worker | `is_main_thread()`, `job_system::thread_index()` |
+| Give each thread of a parallel loop its own scratch buffer | `job_system::parallel_for_slots` sized by `parallel_slot_count` |
 | Run a long-lived blocking loop (file watcher, pipe reader, audio streaming) or work that blocks for seconds (a child process, a network call) | `dedicated_thread` (`conjure/core/jobs/dedicated_thread.h`) |
 | Run long work that must never stall a frame | `schedule(job, job_priority::LOW)` |
 | Poll whether earlier work has finished without blocking | `job_handle::is_complete()` (`conjure/core/jobs/job_handle.h`) |
@@ -210,8 +211,10 @@ the jobs still run.
 ### Knowing where you are
 
 `job_system::thread_index()` is 0 on the main thread and on any thread that is not a worker, and `1..N` on the
-workers. `job_system::current()` returns the system a worker belongs to, or `nullptr` elsewhere. Use the index to
-pick a per-thread scratch buffer without locking (`workerCount + 1` slots). `stats()` returns counters since
+workers. `job_system::current()` returns the system a worker belongs to, or `nullptr` elsewhere. Do not use the
+index to pick a scratch buffer: every thread outside the pool reads 0, the same as the main thread, and a worker of
+another pool that helps in a `wait` keeps its own pool's index, so two threads can read the same index during one loop.
+Use [`parallel_for_slots`](#private-scratch-parallel_for_slots) instead. `stats()` returns counters since
 `start()` (scheduled, executed, queue depth, `maxHelpDepth`,...) for profiling and tests; `job_system_stats` in
 `conjure/core/jobs/job_system.h` documents each field and 🛠 Handbook: [Core module](../../core.md)
 explains how the scheduler uses them.
@@ -250,6 +253,39 @@ workers or the system is not running, the whole range runs inline on the caller.
 > [!WARNING]
 > Ranges run concurrently. Write only to `values[index]` for indices in your own range; accumulate totals into
 > per-range locals or `std::atomic`s, never into a shared plain variable.
+
+### Private scratch: parallel_for_slots
+
+When each thread needs a buffer of its own, such as an encoder's output, a partial sum or a list of results to merge
+after the loop, use `job_system::parallel_for_slots(count, grain, body)`. It runs the same ranges as `parallel_for`
+and passes `body(begin, end, slot)` a slot that no other thread uses until the loop returns. Size the buffers first
+with `parallel_slot_count(count, grain)`:
+
+```cpp
+std::vector<u64> partial(system.parallel_slot_count(values.size(), 64), 0);
+system.parallel_for_slots(values.size(), 64, [&](usize begin, usize end, u32 slot) {
+    for (usize index = begin; index < end; ++index) {
+        partial[slot] += values[index];
+    }
+});
+const u64 total = std::accumulate(partial.begin(), partial.end(), u64{0});
+```
+
+The caller always has slot 0, even when it is a worker; every other thread that runs a range gets the next slot from
+1 when it first arrives, whether it is a worker of this system, a worker of another, or a thread that helps while it
+waits. `parallel_slot_count` is 0 for no work and 1 when the loop runs inline. Otherwise adjacent ranges are grouped
+into at most four groups per worker plus one (257 at most), so the count stays small however fine the grain. The first
+group runs on the caller and is not queued. The count can exceed the number of threads in the pool, because threads
+that help while they wait can take groups too. Keep the worker count unchanged between sizing and the end of the loop.
+
+A function the body calls synchronously, such as a library callback, can read `job_system::current_parallel_slot()`
+instead of taking the slot as an argument. It is 0 outside a slotted body, and a nested `parallel_for_slots` restores
+the outer slot when it returns.
+
+> [!WARNING]
+> A body that waits, on a handle or a nested `parallel_for`, can run another range of the same loop on the same thread
+> before it returns, with the same slot. Finish writing the slot's buffer before such a wait. After the loop returns,
+> every slot's buffer may be read.
 
 ## The main thread
 
@@ -333,7 +369,8 @@ worker for the whole build.
 
 ## What is safe from a worker
 
-Safe from any thread, including inside jobs: `schedule`, `wait`, `wait_idle`, `parallel_for`, `stats`,
+Safe from any thread, including inside jobs: `schedule`, `wait`, `wait_idle`, `parallel_for`, `parallel_for_slots`,
+`stats`,
 `post_to_main_thread`, `main_thread_queue_size`, `is_main_thread`, `job_handle` queries, `event_bus::enqueue`,
 logging, `random::default_engine()` (per thread), every function in C++ guide: [Math](math.md), and `memory::counters`
 / `frame_allocator::allocate`.
@@ -359,6 +396,9 @@ synchronised at all (one thread at a time, your choice which): `arena`, `pool_al
 | `void wait(const job_handle &)`, `void wait_idle()` | Block and help ([within two bounds](#what-a-wait-helps-with) for `wait`) |
 | `void parallel_for(usize count, usize grain, const std::function<void(usize, usize)> &)` | Range split |
 | `void parallel_for(usize count, const std::function<void(usize)> &)` | Per index, default grain |
+| `void parallel_for_slots(usize count, usize grain, const std::function<void(usize, usize, u32)> &)` | Range split with a private slot per thread |
+| `u32 parallel_slot_count(usize count, usize grain) const` | Slots `parallel_for_slots` may use; size scratch with it |
+| `static u32 current_parallel_slot()` | The slot of the innermost slotted body on this thread, 0 outside one |
 | `static u32 thread_index()`, `static job_system *current()` | Where am I |
 | `job_system_stats stats() const` | Counters since `start()` |
 | `job_handle`: `valid()`, `is_complete()`, `pending()`, `reset()`, `operator==` | Completion handle |

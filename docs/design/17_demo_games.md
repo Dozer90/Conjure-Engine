@@ -463,12 +463,17 @@ multiple of 60, so a hash taken after 60, 120, ... 600 steps covers the grids of
 component.
 
 The owner's stated preference was per-worker deposit buffers merged after the pass. Those are buildable today:
-`core::jobs::job_system::thread_index()` (`engine/include/conjure/core/jobs/job_system.h`) is 0 on the main thread and
-1..N on workers, and saturating integer sums make the merge order-free. The intent column was chosen instead because
-contended grants (food, dig) need a serial arbiter that writes back into the ant's row in any case, so the column
-exists either way and deposits ride in it for free (0.04 ms at 5,000 rows); per-worker grids would be a second
-mechanism costing (workers + 1) x 49 KB to clear and sum each step. Switching later is confined to the steer kernels
-and `apply_intents`. This is item 1 of 2.4.13.
+`core::jobs::job_system::parallel_slot_count(count, grain)` sizes one buffer per slot before the pass, and
+`parallel_for_slots(count, grain, body)` hands each thread that runs a range its own slot, the caller 0 and the rest
+from 1 (`engine/include/conjure/core/jobs/job_system.h`, `10_core.md` 2.7), and saturating integer sums make the merge
+order-free (amended 2026-12-22: this named `thread_index()`, which a thread outside the pool shares with the caller,
+#298). A steer system would have to dispatch its chunks through `context.jobs()->parallel_for_slots` itself:
+`view::parallel_for_each_chunk` (through `system_context::parallel_for_chunks`) goes through plain `parallel_for` and
+passes no slot, so `current_parallel_slot()` reads 0 in its body. The intent column was chosen instead because contended
+grants (food, dig) need a serial arbiter that writes back into the ant's row in any case, so the column exists either
+way and deposits ride in it for free (0.04 ms at 5,000 rows); per-worker grids would be a second mechanism costing 49 KB
+per slot to clear and sum each step, (workers + 1) x 49 KB when the pass is split into one range per worker plus the
+caller's. Switching later is confined to the steer kernels and `apply_intents`. This is item 1 of 2.4.13.
 
 #### 2.4.5 Native game module
 
@@ -696,7 +701,7 @@ Owner decision: genetics, rival colonies, per-ant inspection, tech trees.
 | # | Gap (checked against the code) | Way around in the demo | Engine follow-up |
 |---|---|---|---|
 | 1 | the world has no resource or singleton storage, `MAX_COMPONENT_SIZE` is 4,096 bytes and `system_extension_desc::run` carries no user data; the test path (`registerSystems`) bypasses `module_lifecycle` | module-static `colony_state` with one `acquire` / `release` pair for both paths; the `colony.grid` singleton as the declared-access and hashed stand-in; rebuild keyed on `builtSerial` | world resources with declared access and hashing; user data on system descriptors |
-| 2 | `parallel_for_chunks` passes `(chunk_view &, command_buffer &)` and no grain index (`thread_index()` and `chunk_view::chunk_index()` do exist) | the per-row intent column with integer amounts | a grain index or per-grain scratch for the callable |
+| 2 | `parallel_for_chunks` passes `(chunk_view &, command_buffer &)` and no grain index (`chunk_view::chunk_index()` exists; `thread_index()` is not a scratch index, `10_core.md` 2.7) | the per-row intent column with integer amounts | a grain index or per-grain scratch for the callable |
 | 3 | `CONJURE_COMPONENT(conjure::renderer::sprite_component, ...)` is in a private header, so a plugin cannot name the type for a typed view | until P4: repeat the identical one-line binding in `colony_components.h` (`id_of<T>()` resolves by name), deleted when P4 lands | **P4**: move the renderer component bindings to a public header |
 | 4 | **Closed** (2026-12-10) by the game UI module (`19_ui_system.md`, D47): Colony's HUD, role sliders and text are UI module widgets, which replace the sprite-built HUD (Colony's row of 19's coverage matrix, section 28). The gap as recorded: C# has no sprite or camera mirror, no UI widgets, no gameplay text, no window size and no screen-to-world conversion | HUD bars and slider knobs are scene-authored SCREEN-space sprites laid out by `colony.hud`; fixed 1280 x 720 window; C# hit-tests with `colony.config` geometry | a `Screen` facade and `Camera.ScreenToWorld` (Grid Sweeper's 2D picking needs the same) |
 | 5 | `world::FLUSH_INLINE_PAYLOADS = 4`: a fifth payload on one entity in one flush allocates | the payload rule of 2.4.5; the allocation test hatches and spawns raiders inside its window | a larger or pooled inline payload list |

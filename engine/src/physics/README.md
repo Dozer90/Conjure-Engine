@@ -57,7 +57,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   the adapter uses `parallel_for_slots`. Its `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt
   jobs from a fixed ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a
   generation counter with `std::atomic::wait`. With 0 workers every job runs inline inside `QueueJob`,
-  like `JobSystemSingleThreaded`, and both paths are bit-identical (`test_determinism.cpp`).
+  like `JobSystemSingleThreaded`, and both paths are bit-identical (`slow/test_determinism_parallel.cpp`, 0 versus 4
+  workers, in `conjure_physics_slow_tests`, labelled `physics;slow`).
 - **Layers.** Object layer = `(moving ? 32 : 0) + layer`: two broad-phase layers (static, moving), a
   64-entry `ObjectLayerPairFilterTable` derived from `physics_layer_table` (static-static never enabled),
   and mask filters for queries. The table comes from `project.json` `extensions.physics_layers`
@@ -257,10 +258,10 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   the flush creates it in the same push. An implicit static body whose static `rigid_body` turns dynamic
   or kinematic is replaced by the change detection after that flush, so the push flushes once more; no
   fixed step runs without the body.
-- The Jolt-free unit test of the job adapter (`14_physics.md` 9 step 2: 10k dependent jobs through a
-  barrier with 0 and 4 workers) does not exist: the physics tests include no Jolt header. The adapter is
-  covered through whole-world steps (`test_determinism.cpp`, 0 versus 4 workers); writing that test needs a
-  test target with Jolt's include paths.
+- The unit test of the job adapter (`14_physics.md` 9 step 2: 10k dependent jobs through a barrier with 0 and 4
+  workers) is not written. A case of `test_contact_events.cpp` drives the adapter on its own for the contact
+  slots, and whole-world steps with 0 and 4 workers (`slow/test_determinism_parallel.cpp`) cover the rest. The
+  physics test target links Jolt, so the test can be written.
 
 ## Cross-module requests
 
@@ -300,7 +301,8 @@ invalid slot, the original valid range and the number of slot drops. Every drop 
 
 ## Testing
 
-`tests/physics/` (`conjure_physics_tests`, headless) has one `test_<header>.cpp` per public
+`tests/physics/` (`conjure_physics_tests`, headless; it links Jolt, and the job adapter and contact collector cases
+use Jolt types directly) has one `test_<header>.cpp` per public
 header plus the design's topic files (`test_layers`, `test_rigid_body`, `test_colliders`, `test_fixed_step`,
 `test_component_sync`, `test_physics_stack`, `test_determinism`). `physics_test_fixture.h` builds a
 registry, world and attached physics world with small budgets and runs push / step / pull / collect;

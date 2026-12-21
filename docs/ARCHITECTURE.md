@@ -186,9 +186,13 @@ is written against it; 4.2-4.6 are one-paragraph pointers.
 - `core::jobs::job_system`: `start(job_system_desc)` (`workerCount` 0 = every job runs inline on the caller), `stop()`,
   `schedule(fn, priority = NORMAL) -> job_handle`, `wait(job_handle)` (executes queued jobs on the caller),
   `wait_idle()`, `parallel_for(count, grain, fn(begin, end))` (+ `parallel_for(count, fn(index))`),
-  `worker_count()`, `thread_index()`; free functions `core::jobs::is_main_thread()`, `core::jobs::set_main_thread()`,
-  `core::jobs::post_to_main_thread(fn)` / `drain_main_thread_queue()` (drained by the engine before FRAME_BEGIN),
-  class `core::jobs::dedicated_thread(name, fn(std::stop_token))`.
+  `parallel_for_slots(count, grain, fn(begin, end, slot))` with `parallel_slot_count(count, grain)` and
+  `current_parallel_slot()` (amended 2026-12-22, #298: the index of private scratch, caller 0, the other participants
+  from 1 in order of arrival; `10_core.md` 2.7), `worker_count()`, `thread_index()` (not a scratch index: threads
+  outside the pool all read 0, and a worker helping another pool keeps its own); free functions
+  `core::jobs::is_main_thread()`, `core::jobs::set_main_thread()`, `core::jobs::post_to_main_thread(fn)` /
+  `drain_main_thread_queue()` (drained by the engine before FRAME_BEGIN), class `core::jobs::dedicated_thread(name,
+  fn(std::stop_token))`.
 - `core::memory`: `arena` (stable addresses until `reset`), `pool_allocator(blockSize, alignment, blocksPerSlab)`,
   `frame_allocator` (per-thread blocks, `overflow_count()`), `counters()` (the `allocation_counters` struct of three
   atomics) and `snapshot() -> memory_snapshot`, `tracked_allocate` / `tracked_free`; no `malloc` elsewhere.

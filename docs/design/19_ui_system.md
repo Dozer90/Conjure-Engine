@@ -6535,6 +6535,13 @@ re-upload read them).
   `job_system::thread_index()` (`:201`). A FreeType library and its faces are used by one thread at a time: a worker's
   own during a job, the main thread's only at the join described below, which orders the two. In-frame results go to
   a per-worker scratch arena, packed and reset within the frame.
+  Amended 2026-12-22 (#298): the pool owns its contexts, faces and scratch per slot, not per thread. It sizes them
+  with `parallel_slot_count(requests, GLYPH_POOL_REQUEST_GRAIN)`, clears only the slots the batch can use, and
+  dispatches with `parallel_for_slots` (`10_core.md` 2.7): the caller has slot 0, and each worker or waiting thread
+  that helps takes its own slot, so a thread helping in a `wait` no longer shares the caller's context or scratch,
+  as `thread_index()` let it. One thread uses a slot for the whole batch; after the join another thread may use it in
+  the next batch. The scratch stays valid until the main thread has packed every image. A context that cannot be made
+  leaves its requests unanswered rather than tofu, since the next batch may hand them to another slot.
 - **FreeType object lifetime.** An `FT_Face` points into its payload's font program, so the pool holds a strong
   reference to every payload version that a face or an in-flight request uses, and `asset_manager::collect` cannot
   retire it (05 D5, explicit unloading, `main:docs/design/05_assets.md:28`). When a font payload is replaced (a hot
