@@ -1032,11 +1032,14 @@ namespace conjure::editor::support {
             const ecs::component_id linkId = scene.ids().prefabLink;
             std::vector<ecs::entity> members = {};
             scene.tree().collect_subtree(root, members);
-            for (const ecs::entity member : members) {
+            for (usize index = 0; index < members.size();) {
+                const ecs::entity member = members[index];
                 if (!recursive && member != root && scene.world().has_raw(member, instanceId)) {
-                    // A nested instance keeps its markers (and so does its subtree).
+                    // Unpack leaves the whole nested instance intact. Its members are contiguous in pre-order.
+                    index += scene.tree().subtree_size(member);
                     continue;
                 }
+                ++index;
                 const std::string guid = guid_or_empty(scene, member);
                 if (scene.world().has_raw(member, linkId)) {
                     CONJURE_TRY_ASSIGN(const core::json::document link, access::read_component(scene, member, linkId));

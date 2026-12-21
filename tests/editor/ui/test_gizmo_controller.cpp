@@ -319,6 +319,53 @@ TEST_SUITE("editor/ui/gizmo_controller") {
         CHECK_FALSE(editor.context().undo().has_transaction(0));
     }
 
+    TEST_CASE("gizmo_controller - a drag during Play marks every moved entity once") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        (void) editor.ok("selection.set", core::json::object({{"entities", core::json::array({first, second})}}));
+        (void) editor.ok("play.start");
+        const play_controller &play = editor.context().play();
+        const u64 version = play.marker_version();
+        const usize undoBefore = editor.context().undo().size();
+        gizmo_controller gizmo = {};
+        imgui_frame_scope scope(math::vec2(640.0f, 480.0f));
+        const auto frame = [&](f32 x, bool down) {
+            scope.set_mouse(math::vec2(x, 240.0f), down);
+            scope.begin_frame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(640.0f, 480.0f), ImGuiCond_Always);
+            ImGui::Begin("viewport");
+            (void) gizmo.draw(editor.context(), math::vec2(0.0f), math::vec2(640.0f, 480.0f));
+            ImGui::End();
+            scope.end_frame();
+        };
+        for (int index = 0; index < 3; ++index) {
+            frame(320.0f, false);
+        }
+        REQUIRE(gizmo.is_over());
+        frame(320.0f, true);
+        frame(350.0f, true);
+        REQUIRE(gizmo.is_dragging());
+        const u64 marked = play.marker_version();
+        CHECK(marked > version);
+        frame(380.0f, true);
+        frame(380.0f, false);
+        CHECK_FALSE(gizmo.is_dragging());
+        CHECK(play.marker_version() == marked);
+        CHECK(play.touched_entities().size() == 2);
+        for (const std::string &guid : {first, second}) {
+            const core::uuid id = core::uuid::parse(guid).value();
+            const ecs::entity entity = editor.scene().find_guid(id);
+            const std::optional<math::transform> local = editor.scene().local_transform_of(entity);
+            REQUIRE(local.has_value());
+            CHECK(local->position.x > 0.1f);
+            CHECK(play.touched_in_play(id));
+        }
+        CHECK(editor.context().undo().size() == undoBefore);
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("regression - a tool chosen during a gizmo drag applies once the drag is released") {
         // ImGuizmo ends a drag only in the handler of the drag's operation: a switch mid-drag left the drag, and its
         // undo transaction, open after the release.

@@ -822,8 +822,8 @@ namespace conjure::editor {
     }
 
     void command_dispatcher::note_touched(const command_outcome &outcome, std::vector<core::uuid> &outTouched) const {
-        // Commands name the entity they changed in their result (guid, guids) and their inverse (entity, entities);
-        // a destroyed entity needs no marker, the hierarchy no longer shows it.
+        // The result's guid and guids and the entity, entities and sets keys of an inverse or inverse batch step
+        // must name only entities the command changed. A destroyed entity has no row to mark.
         const core::json::value result = outcome.result.root();
         append_guid(result["guid"], outTouched);
         for (const core::json::value guid : result["guids"]) {
@@ -832,10 +832,22 @@ namespace conjure::editor {
         if (!outcome.inverse.has_value()) {
             return;
         }
+        const auto append_targets = [&outTouched](const core::json::value &args) {
+            append_guid(args["entity"], outTouched);
+            for (const core::json::value guid : args["entities"]) {
+                append_guid(guid, outTouched);
+            }
+            for (const core::json::value set : args["sets"]) {
+                append_guid(set["entity"], outTouched);
+            }
+        };
         const core::json::value args = outcome.inverse->args.root();
-        append_guid(args["entity"], outTouched);
-        for (const core::json::value guid : args["entities"]) {
-            append_guid(guid, outTouched);
+        append_targets(args);
+        if (outcome.inverse->name == "editor.batch") {
+            // prefab.unpack names each affected member in a component.add step. Batches cannot nest.
+            for (const core::json::value step : args["commands"]) {
+                append_targets(step["args"]);
+            }
         }
     }
 

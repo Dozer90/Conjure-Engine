@@ -483,6 +483,74 @@ TEST_SUITE("editor/commands_asset_prefab") {
         ).root()["importer"].as_string() == "conjure.renderer.gltf");
     }
 
+    TEST_CASE("regression - prefab.unpack preserves nested instances across undo, redo and batch rollback") {
+        editor_test::headless_editor editor = {};
+        const std::string outer = editor.create_entity("Outer");
+        const std::string tail = editor.create_entity("Tail", outer);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", outer}, {"path", "prefabs/outer"}}));
+
+        // Both nested subtrees precede Tail. Stopping at the first nested root would lose Tail's link on undo.
+        const std::string first = editor.create_entity("First");
+        const std::string left = editor.create_entity("Left", first);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", first}, {"path", "prefabs/first"}}));
+        const std::string plain = editor.create_entity("Added later", first);
+        const std::string second = editor.create_entity("Second");
+        const std::string right = editor.create_entity("Right", second);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", second}, {"path", "prefabs/second"}}));
+        (void) editor.ok(
+          "entity.set_parent",
+          core::json::object({{"entity", first}, {"parent", outer}, {"index", 0}})
+        );
+        (void) editor.ok(
+          "entity.set_parent",
+          core::json::object({{"entity", second}, {"parent", outer}, {"index", 1}})
+        );
+
+        const auto linked = [&editor](const std::string &guid) {
+            const core::json::document info = editor.ok("entity.get", core::json::object({{"entity", guid}}));
+            return info.root()["components"].contains("conjure.scene.prefab_link");
+        };
+        REQUIRE(linked(tail));
+        REQUIRE_FALSE(linked(plain));
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        SUBCASE("undo and redo a nonrecursive unpack") {
+            const core::json::document reply = editor.ok("prefab.unpack", core::json::object({{"entity", outer}}));
+            CHECK(reply.root()["entities"].as_i64() == 7);
+            CHECK_FALSE(is_instance(editor, outer));
+            CHECK_FALSE(linked(outer));
+            CHECK_FALSE(linked(tail));
+            CHECK(is_instance(editor, first));
+            CHECK(is_instance(editor, second));
+            CHECK(linked(first));
+            CHECK(linked(second));
+            CHECK(linked(left));
+            CHECK(linked(right));
+            CHECK_FALSE(linked(plain));
+            const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+            (void) editor.ok("history.undo");
+            const editor_test::editor_snapshot undone = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(before == undone, editor_test::describe_difference(before, undone));
+            (void) editor.ok("history.redo");
+            const editor_test::editor_snapshot redone = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(after == redone, editor_test::describe_difference(after, redone));
+        }
+        SUBCASE("a second unpack fails and the batch rolls the first one back") {
+            const core::json::document unpack = core::json::object({
+              {"cmd", "prefab.unpack"},
+              {"args", core::json::object({{"entity", outer}})},
+            });
+            const protocol_response batch = editor.send(
+              "editor.batch",
+              core::json::object({{"commands", core::json::array({unpack, unpack})}})
+            );
+            REQUIRE_FALSE(batch.ok);
+            CHECK(batch.errorCode == protocol_error_code::INVALID_ARGS);
+            CHECK(batch.errorDetails.root()["failedIndex"].as_i64() == 1);
+            const editor_test::editor_snapshot restored = editor_test::capture_snapshot(editor);
+            CHECK_MESSAGE(before == restored, editor_test::describe_difference(before, restored));
+        }
+    }
+
     TEST_CASE("prefab.* - create, instantiate, apply and unpack with undo at every step") {
         editor_test::headless_editor editor = {};
         const std::string root = editor.create_entity("Cell");
@@ -1162,6 +1230,32 @@ TEST_SUITE("editor/commands_asset_prefab") {
         CHECK(manager->state_of(*id) == assets::asset_state::UNLOADED);
         CHECK(manager->last_error(*id) == nullptr);
         CHECK_FALSE(editor.log().contains(core::log_level::ERR, "failed to load"));
+    }
+
+    TEST_CASE("prefab.unpack - Play marks only members whose prefab markers were removed") {
+        editor_test::headless_editor editor = {};
+        const std::string root = editor.create_entity("Outer");
+        const std::string leaf = editor.create_entity("Leaf", root);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", root}, {"path", "prefabs/outer"}}));
+        const std::string inner = editor.create_entity("Inner");
+        const std::string nested = editor.create_entity("Nested", inner);
+        (void) editor.ok("prefab.create", core::json::object({{"entity", inner}, {"path", "prefabs/inner"}}));
+        (void) editor.ok("entity.set_parent", core::json::object({{"entity", inner}, {"parent", root}}));
+        (void) editor.ok("play.start");
+        const play_controller &play = editor.context().play();
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", root}}));
+        CHECK(play.touched_in_play(core::uuid::parse(root).value()));
+        CHECK(play.touched_in_play(core::uuid::parse(leaf).value()));
+        CHECK_FALSE(play.touched_in_play(core::uuid::parse(inner).value()));
+        CHECK_FALSE(play.touched_in_play(core::uuid::parse(nested).value()));
+        (void) editor.ok("play.stop");
+
+        (void) editor.ok("play.start");
+        (void) editor.ok("prefab.unpack", core::json::object({{"entity", root}, {"recursive", true}}));
+        CHECK(play.touched_entities().size() == 4);
+        CHECK(play.touched_in_play(core::uuid::parse(inner).value()));
+        CHECK(play.touched_in_play(core::uuid::parse(nested).value()));
+        (void) editor.ok("play.stop");
     }
 
     TEST_CASE("prefab.revert - drops the overrides, keeps the root's guid, name and place, and undo puts them back") {

@@ -287,6 +287,11 @@ capture, `play.persisted`, the edit log, the Persist panel), or the next play wo
 place of OnCreate. The UI pins through `play_controller` directly as client 0. Handbook: `applications.md`,
 "Play-mode persist and the play edit log"; `user-interface.md`, "Play-mode persist in the UI".
 
+For the Hierarchy's Play markers, `command_dispatcher::note_touched` reads the result guids and the
+inverse's entity targets. This includes each `component.set_many` entry (gizmo drags) and the component
+restores in a `prefab.unpack` inverse batch. A nonrecursive unpack leaves nested instances unmarked.
+The `entity`, `entities` and `sets` keys of an inverse or inverse batch step must name only entities the command changed.
+
 ## Themes
 
 Themes (04_editor.md D18, 3.15) are data: `core/theme.cpp` parses, validates (with the private `core/theme_colour_math`)

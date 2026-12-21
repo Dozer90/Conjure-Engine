@@ -391,6 +391,44 @@ TEST_SUITE("editor/ui/hierarchy_cache") {
         }
     }
 
+    TEST_CASE("hierarchy_cache - a Play component.set_many marks both edited rows and no others") {
+        editor_test::headless_editor editor = {};
+        const std::string first = editor.create_entity("First");
+        const std::string second = editor.create_entity("Second");
+        const std::string still = editor.create_entity("Still");
+        const core::json::document sets = core::json::array({
+          core::json::object({{"entity", first}, {"path", "transform.position.x"}, {"value", 2}}),
+          core::json::object({{"entity", second}, {"path", "transform.position.y"}, {"value", 3}}),
+          core::json::object({{"entity", first}, {"path", "transform.position.z"}, {"value", 4}}),
+        });
+        const core::json::document args = core::json::object({{"sets", sets}});
+        (void) editor.ok("play.start");
+        const play_controller &play = editor.context().play();
+        const u64 version = play.marker_version();
+        hierarchy_cache cache = {};
+        selection_set selection = {};
+        REQUIRE(cache.refresh_if_dirty(editor.scene(), selection, &play));
+        SUBCASE("direct") {
+            (void) editor.ok("component.set_many", args);
+        }
+        SUBCASE("inside an editor batch") {
+            const core::json::document edit = core::json::object({{"cmd", "component.set_many"}, {"args", args}});
+            (void) editor.ok("editor.batch", core::json::object({{"commands", core::json::array({edit})}}));
+        }
+        CHECK(play.marker_version() > version);
+        CHECK(play.touched_entities().size() == 2);
+        CHECK(cache.refresh_if_dirty(editor.scene(), selection, &play));
+        for (const std::string &guid : {first, second}) {
+            CHECK(play.touched_in_play(core::uuid::parse(guid).value()));
+            CHECK(has_flag(flags_in(editor, cache, guid), hierarchy_row_flags::TOUCHED));
+        }
+        CHECK_FALSE(has_flag(flags_in(editor, cache, still), hierarchy_row_flags::TOUCHED));
+        (void) editor.ok("entity.destroy_many", core::json::object({{"entities", core::json::array({still})}}));
+        CHECK_FALSE(play.touched_in_play(core::uuid::parse(still).value()));
+        (void) editor.ok("play.stop");
+        CHECK(play.touched_entities().empty());
+    }
+
     TEST_CASE("hierarchy_cache - a new unpinned place on an already-touched entity brings the dot back, and a "
       "repeated edit of the same place does not rebuild") {
         // editor UX round 2, item 15: the cache rebuilds when the log gains a place, not on every frame of a drag.
