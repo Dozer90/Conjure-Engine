@@ -100,14 +100,15 @@ void physics_world::state::synthesise_exits(const body_record &row) {
 }
 
 void physics_world::state::collect_events() {
-    const u32 dropped = contacts.dropped_count();
-    if (dropped > 0) {
-        stats.droppedContactEvents += dropped;
+    stats.droppedContactEvents += contacts.slot_drop_count();
+    const u32 budgetDrops = contacts.budget_drop_count();
+    if (budgetDrops > 0) {
+        stats.droppedContactEvents += budgetDrops;
         if (contactBufferWarnings.should_log()) {
             CONJURE_LOG_WARN(
               LOG_PHYSICS,
               "{} contact records dropped; raise physics_settings::maxContactEventsPerStep ({})",
-              dropped,
+              budgetDrops,
               settings.maxContactEventsPerStep
             );
         }

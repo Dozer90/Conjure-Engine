@@ -77,6 +77,7 @@ conjure_add_module(physics
         shape_builder.h
         shape_cache.cpp
         shape_cache.h
+        warn_limiter.h
     PUBLIC_DEPS
         conjure::core
         conjure::ecs

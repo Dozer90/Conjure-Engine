@@ -1,6 +1,7 @@
 #pragma once
 
 #include "physics/jolt_include.h"
+#include "physics/warn_limiter.h"
 
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/types.h"
@@ -44,7 +45,11 @@ namespace conjure::physics {
         private:
             std::vector<std::vector<raw_contact>> mBuffers = {};   // one per step participant slot
             std::atomic<u32> mRecorded = 0;                         // records accepted this step
-            std::atomic<u32> mDropped = 0;                          // records refused this step
+            std::atomic<u32> mBudgetDrops = 0;
+            std::atomic<u32> mSlotDrops = 0;
+            u32 mFirstInvalidSlot = 0;                             // one writer, owner reads after join
+            u32 mSlotLimitAtDrop = 0;
+            warn_limiter mSlotErrors = {};
             u32 mCapacity = 0;
             bool mEstimateImpulses = true;
 
@@ -73,14 +78,21 @@ namespace conjure::physics {
             [[nodiscard]] std::span<const raw_contact> buffer(u32 slotIndex) const noexcept;
 
             /// <summary>
-            /// Records refused since the last clear.
+            /// Records refused because the contact budget was full since the last clear.
             /// </summary>
-            [[nodiscard]] u32 dropped_count() const noexcept {
-                return mDropped.load(std::memory_order_relaxed);
+            [[nodiscard]] u32 budget_drop_count() const noexcept {
+                return mBudgetDrops.load(std::memory_order_relaxed);
             }
 
             /// <summary>
-            /// Empties every buffer and the counters (main thread, outside a step).
+            /// Records refused because the participant had no buffer since the last clear.
+            /// </summary>
+            [[nodiscard]] u32 slot_drop_count() const noexcept {
+                return mSlotDrops.load(std::memory_order_relaxed);
+            }
+
+            /// <summary>
+            /// Rate-limits slot errors and resets the buffers and per-step counts on the owner after the join.
             /// </summary>
             void clear() noexcept;
 

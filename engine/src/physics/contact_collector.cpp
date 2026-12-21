@@ -2,8 +2,11 @@
 
 #include "physics/jolt_conversions.h"
 
+#include "conjure/physics/log_category.h"
+
 #include "conjure/core/assert.h"
 #include "conjure/core/jobs/job_system.h"
+#include "conjure/core/log.h"
 #include "conjure/core/platform_detect.h"
 
 #include <Jolt/Physics/Body/Body.h>
@@ -52,11 +55,22 @@ std::span<const raw_contact> contact_collector::buffer(u32 slotIndex) const noex
 }
 
 void contact_collector::clear() noexcept {
+    const u32 slotDrops = slot_drop_count();
+    if (slotDrops > 0 && mSlotErrors.should_log()) {
+        CONJURE_LOG_ERROR(
+          LOG_PHYSICS,
+          "contact collector slot mismatch (first slot {} outside [0, {}), total drops {})",
+          mFirstInvalidSlot,
+          mSlotLimitAtDrop,
+          slotDrops
+        );
+    }
     for (std::vector<raw_contact> &buffer : mBuffers) {
         buffer.clear();
     }
     mRecorded.store(0, std::memory_order_relaxed);
-    mDropped.store(0, std::memory_order_relaxed);
+    mBudgetDrops.store(0, std::memory_order_relaxed);
+    mSlotDrops.store(0, std::memory_order_relaxed);
 }
 
 JPH::ValidateResult contact_collector::OnContactValidate(
@@ -149,21 +163,26 @@ void contact_collector::OnContactRemoved(const JPH::SubShapeIDPair &subShapePair
 
 void contact_collector::record(const raw_contact &contact) noexcept {
     const u32 slotIndex = core::jobs::job_system::current_parallel_slot();
-    CONJURE_ASSERT(slotIndex < mBuffers.size(), "contact slot outside the buffers reserved for this step");
+    CONJURE_ASSERT(slotIndex < mBuffers.size(), "contact slot {} outside [0, {})", slotIndex, mBuffers.size());
     if (slotIndex >= mBuffers.size()) {
-        mDropped.fetch_add(1, std::memory_order_relaxed);
+        // Distribution omits the assert, and an assertion handler can continue. Only the first callback
+        // saves the mismatch. The owner logs it after the join, outside Jolt's body locks.
+        if (mSlotDrops.fetch_add(1, std::memory_order_relaxed) == 0) {
+            mFirstInvalidSlot = slotIndex;
+            mSlotLimitAtDrop = slot_count();
+        }
         return;
     }
     // The global budget keeps the merge buffers at mCapacity whatever the slot count does.
     if (mRecorded.fetch_add(1, std::memory_order_relaxed) >= mCapacity) {
         mRecorded.fetch_sub(1, std::memory_order_relaxed);
-        mDropped.fetch_add(1, std::memory_order_relaxed);
+        mBudgetDrops.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     std::vector<raw_contact> &buffer = mBuffers[slotIndex];
     if (buffer.size() >= buffer.capacity()) {
         mRecorded.fetch_sub(1, std::memory_order_relaxed);
-        mDropped.fetch_add(1, std::memory_order_relaxed);
+        mBudgetDrops.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     buffer.push_back(contact);

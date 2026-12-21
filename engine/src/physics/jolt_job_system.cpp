@@ -32,10 +32,15 @@ void jolt_job_system::init(u32 maxJobs, u32 maxBarriers, core::jobs::job_system 
 }
 
 u32 jolt_job_system::helper_count() const noexcept {
+    CONJURE_FATAL_ASSERT(mJobs != nullptr, "physics_world must call init before helper_count");
     return mJobs == nullptr ? 0 : mJobs->worker_count();
 }
 
 u32 jolt_job_system::contact_slot_count() const noexcept {
+    CONJURE_FATAL_ASSERT(mJobs != nullptr, "physics_world must call init before contact_slot_count");
+    if (mJobs == nullptr) {
+        return 0;
+    }
     return mJobs->parallel_slot_count(static_cast<usize>(helper_count()) + 1, 1);
 }
 

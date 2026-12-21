@@ -193,7 +193,8 @@ TEST_SUITE("physics/contact_events") {
         CHECK(joined);
         CHECK(outside);
         CHECK(helperSlot == 1);
-        CHECK(collector.dropped_count() == 0);
+        CHECK(collector.budget_drop_count() == 0);
+        CHECK(collector.slot_drop_count() == 0);
         REQUIRE(collector.buffer(0).size() == 1);
         REQUIRE(collector.buffer(1).size() == 1);
         CHECK(collector.buffer(0).front().bodyA == 1);
@@ -202,13 +203,90 @@ TEST_SUITE("physics/contact_events") {
         CHECK(collector.buffer(1).front().bodyB == 4);
     }
 
+    TEST_CASE("jolt_job_system - using the bridge before init asserts and does no work") {
+        physics::jolt_runtime::guard runtime = {};
+        physics::jolt_job_system bridge = {};
+        testing::expect_assert guard = {};
+        CHECK(bridge.helper_count() == 0);
+        REQUIRE(guard.count() == 1);
+        CHECK(guard.last_message() == "physics_world must call init before helper_count");
+        CHECK(bridge.contact_slot_count() == 0);
+        REQUIRE(guard.count() == 2);
+        CHECK(guard.last_message() == "physics_world must call init before contact_slot_count");
+        bool ran = false;
+        bridge.run_parallel([&] { ran = true; });
+        CHECK(guard.count() == 3);
+        CHECK(guard.last_message() == "physics_world must call init before run_parallel");
+        CHECK_FALSE(ran);
+    }
+
     TEST_CASE("contact_collector - a missing slot asserts and drops the record safely") {
         physics::contact_collector collector = {};
         collector.init(0, 1, false);
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        {
+            testing::expect_assert guard = {};
+            collector.OnContactRemoved({JPH::BodyID(1), {}, JPH::BodyID(2), {}});
+            CHECK(guard.count() == testing::expected_asserts(1));
+        }
+        CHECK(collector.budget_drop_count() == 0);
+        CHECK(collector.slot_drop_count() == 1);
+        CHECK(logs.count(core::log_level::ERR) == 0);
+        collector.clear();
+        CHECK(collector.slot_drop_count() == 0);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "slot 0 outside [0, 0)"));
+        CHECK_FALSE(logs.contains("maxContactEventsPerStep"));
+        collector.clear();
+        CHECK(logs.count(core::log_level::ERR) == 1);
+    }
+
+    TEST_CASE("contact_collector - slot drops leave the budget available and report the original range once") {
+        physics::contact_collector collector = {};
+        collector.init(0, 1, false);
+        testing::log_capture logs = {};
+        logs.allow_errors();
+        const JPH::SubShapeIDPair pair(JPH::BodyID(1), {}, JPH::BodyID(2), {});
+        {
+            testing::expect_assert guard = {};
+            collector.OnContactRemoved(pair);
+            collector.OnContactRemoved(pair);
+            CHECK(guard.count() == testing::expected_asserts(2));
+        }
+        collector.ensure_slots(1);
+        collector.OnContactRemoved(pair);
+        CHECK(collector.buffer(0).size() == 1);
+        CHECK(collector.budget_drop_count() == 0);
+        collector.OnContactRemoved(pair);
+        CHECK(collector.budget_drop_count() == 1);
+        CHECK(collector.slot_drop_count() == 2);
+        collector.clear();
+        CHECK(collector.budget_drop_count() == 0);
+        CHECK(collector.slot_drop_count() == 0);
+        CHECK(logs.count(core::log_level::ERR) == 1);
+        CHECK(logs.contains(core::log_level::ERR, "slot 0 outside [0, 0), total drops 2"));
+    }
+
+    TEST_CASE("contact_collector - repeated slot errors are rate limited without losing drop counts") {
+        physics::contact_collector collector = {};
+        collector.init(0, 1, false);
+        testing::log_capture logs = {};
+        logs.allow_errors();
         testing::expect_assert guard = {};
-        collector.OnContactRemoved({JPH::BodyID(1), {}, JPH::BodyID(2), {}});
-        CHECK(guard.count() == testing::expected_asserts(1));
-        CHECK(collector.dropped_count() == 1);
+        const JPH::SubShapeIDPair pair(JPH::BodyID(1), {}, JPH::BodyID(2), {});
+        for (u32 step = 1; step <= 1024; ++step) {
+            collector.OnContactRemoved(pair);
+            REQUIRE(collector.slot_drop_count() == 1);
+            REQUIRE(collector.budget_drop_count() == 0);
+            collector.clear();
+            REQUIRE(collector.slot_drop_count() == 0);
+            if (step == 8 || step == 9 || step == 1023) {
+                CHECK(logs.count(core::log_level::ERR) == 8);
+            }
+        }
+        CHECK(guard.count() == testing::expected_asserts(1024));
+        CHECK(logs.count(core::log_level::ERR) == 9);
     }
 
     TEST_CASE("regression - #298 inline physics inside slot one keeps its contact [parallel]") {
@@ -432,6 +510,7 @@ TEST_SUITE("physics/contact_events") {
         CHECK(fixture.physics.contact_events().size() <= 4);
         CHECK(fixture.physics.stats().droppedContactEvents > 0);
         CHECK(logs.count(core::log_level::WARN) > 0);
+        CHECK(logs.contains(core::log_level::WARN, "maxContactEventsPerStep"));
     }
 
     TEST_CASE("contact_events - a kinematic trigger plate swept through a static box reports one enter and one exit") {

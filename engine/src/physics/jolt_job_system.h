@@ -2,6 +2,7 @@
 
 #include "physics/jolt_include.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
@@ -57,6 +58,10 @@ namespace conjure::physics {
             /// </summary>
             template <typename Body>
             void run_parallel(Body &&body) {
+                CONJURE_FATAL_ASSERT(mJobs != nullptr, "physics_world must call init before run_parallel");
+                if (mJobs == nullptr) {
+                    return;
+                }
                 const u32 helpers = helper_count();
                 if (helpers != 0) {
                     begin_parallel();

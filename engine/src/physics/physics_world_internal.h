@@ -8,6 +8,7 @@
 #include "physics/jolt_runtime.h"
 #include "physics/shape_builder.h"
 #include "physics/shape_cache.h"
+#include "physics/warn_limiter.h"
 
 #include "conjure/physics/physics_world.h"
 
@@ -215,18 +216,6 @@ namespace conjure::physics {
     [[nodiscard]] inline bool is_finite(const math::quat &value) noexcept {
         return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
     }
-
-    /// <summary>
-    /// Rate limiter of a repeated warning: the first few occurrences log, later ones every 1024th.
-    /// </summary>
-    struct warn_limiter {
-        u32 occurrences = 0;
-
-        [[nodiscard]] bool should_log() noexcept {
-            ++occurrences;
-            return occurrences <= 8 || (occurrences % 1024) == 0;
-        }
-    };
 
     struct physics_world::state {
         /// <summary>

@@ -34,7 +34,8 @@ handlers, `Factory`, `RegisterTypes`), `jolt_memory.{h,cpp}` (Jolt's allocation 
 Jolt), `jolt_job_system.{h,cpp}` (`JPH::JobSystemWithBarrier` adapter over `core::jobs`), `jolt_layers.{h,cpp}`
 (object and broad-phase layer tables, query filters), `jolt_conversions.h`, `body_record.h` (the row table),
 `shape_builder.{h,cpp}` and `shape_cache.{h,cpp}` (collider gathering, compound shapes, shared Jolt shapes),
-`contact_collector.{h,cpp}` (the `ContactListener` and `BodyActivationListener`), `collision_mesh_internal.h`,
+`contact_collector.{h,cpp}` (the `ContactListener` and `BodyActivationListener`), `warn_limiter.h` (repeated
+diagnostics), `collision_mesh_internal.h`,
 `collision_mesh_loader.{h,cpp}`, `collision_mesh_importer.{h,cpp}` (cgltf and OBJ readers, welding),
 `physics_world_internal.h` (`physics_world::state`) and one `physics_world_*.cpp` per concern (bodies,
 characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the registrations).
@@ -287,10 +288,19 @@ either. The contact listener writes to the buffer of `job_system::current_parall
 the step's `parallel_for_slots` dispatch. The caller, workers and outside waiters have separate
 buffers. With N workers, the caller and the N helper ranges need N + 1 buffers in total. The global
 contact budget and Jolt's maximum concurrency stay the same. Change the worker count only between steps.
+The world calls `jolt_job_system::init` before it queries the helper or slot count or starts a dispatch.
+All three operations assert in every build if the job system is missing.
+
+The collector counts invalid slots separately from budget overflow. Both contribute to the cumulative
+`droppedContactEvents` total. Only a full budget prompts a warning to raise `maxContactEventsPerStep`.
+An invalid slot asserts in Debug and Development. In Distribution, or if the assertion handler continues,
+the collector drops that record without using any budget. After the workers finish, the owner logs an error
+on the first eight clears with slot drops and every 1,024th affected clear thereafter. It names the first
+invalid slot, the original valid range and the number of slot drops. Every drop still counts.
 
 ## Testing
 
-`tests/physics/` (`conjure_physics_tests`, headless, no Jolt header): one `test_<header>.cpp` per public
+`tests/physics/` (`conjure_physics_tests`, headless) has one `test_<header>.cpp` per public
 header plus the design's topic files (`test_layers`, `test_rigid_body`, `test_colliders`, `test_fixed_step`,
 `test_component_sync`, `test_physics_stack`, `test_determinism`). `physics_test_fixture.h` builds a
 registry, world and attached physics world with small budgets and runs push / step / pull / collect;
