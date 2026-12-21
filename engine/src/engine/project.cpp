@@ -482,15 +482,23 @@ namespace {
     /// Reads the engine's keys of "rendering" and keeps the whole section raw, like physics: "defaults" is read by
     /// the renderer subsystem and checked by the export, never here, because the project knows no renderer type. A
     /// legacy "anti_aliasing" member is first moved into "defaults", dropped when "defaults" already has one, or kept
-    /// beside a "defaults" that is not an object, with one WARN in each case (move_legacy_anti_aliasing).
+    /// beside a "defaults" that is not an object, with one WARN in each case unless 'warnings' is QUIET
+    /// (move_legacy_anti_aliasing).
     /// </summary>
-    [[nodiscard]] core::result<void> read_rendering(const value &root, project_description &description) {
+    [[nodiscard]] core::result<void> read_rendering(
+      const value &root,
+      project_description &description,
+      project_parse_warnings warnings
+    ) {
         CONJURE_TRY_ASSIGN(const value section, read_object(root, "rendering"));
         if (!section.is_valid()) {
             return core::result<void>::success();
         }
         description.renderingSection = core::json::document::from_value(section);
-        report_legacy_anti_aliasing(move_legacy_anti_aliasing(description.renderingSection));
+        const legacy_anti_aliasing_move legacyMove = move_legacy_anti_aliasing(description.renderingSection);
+        if (warnings == project_parse_warnings::LOG) {
+            report_legacy_anti_aliasing(legacyMove);
+        }
         rendering_settings &settings = description.rendering;
         CONJURE_TRY(read_bool(section, "enabled", settings.enabled));
         std::string backend = {};
@@ -753,7 +761,12 @@ core::result<project> project::load(const std::filesystem::path &directory) {
     return parse(buffer.str(), root.lexically_normal());
 }
 
-core::result<project> project::parse(std::string_view text, std::filesystem::path rootDirectory) {
+core::result<project> project::parse(
+  std::string_view text,
+  std::filesystem::path rootDirectory,
+  project_parse_warnings warnings
+) {
+    const bool logWarnings = warnings == project_parse_warnings::LOG;
     core::result<core::json::document> parsed = core::json::document::parse(text);
     if (!parsed.has_value()) {
         return core::make_error(engine_error::PROJECT_PARSE_FAILED, parsed.get_error().message());
@@ -798,7 +811,7 @@ core::result<project> project::parse(std::string_view text, std::filesystem::pat
     CONJURE_TRY(read_window(root, description.window));
     CONJURE_TRY(read_time(root, description.time));
     CONJURE_TRY(read_physics(root, description));
-    CONJURE_TRY(read_rendering(root, description));
+    CONJURE_TRY(read_rendering(root, description, warnings));
     CONJURE_TRY(read_audio(root, description.audio));
     CONJURE_TRY(read_assets(root, description.assets));
     CONJURE_TRY(read_scripting(root, description.scripting));
@@ -810,7 +823,7 @@ core::result<project> project::parse(std::string_view text, std::filesystem::pat
     // Only an export lists runtime components (doc 19 12.1.15): a source project's list is ignored, with a WARN.
     if (description.cooked) {
         CONJURE_TRY(read_runtime_components(root, description.runtimeComponents));
-    } else if (root["runtime_components"].is_valid()) {
+    } else if (root["runtime_components"].is_valid() && logWarnings) {
         CONJURE_LOG_WARN(
           LOG_ENGINE,
           "project.json: runtime_components is read only in an exported (cooked) project; ignored"
@@ -834,14 +847,18 @@ core::result<project> project::parse(std::string_view text, std::filesystem::pat
         }
         // The explicit extensions member is the canonical place (06 2.10): a stray top-level copy never replaces it.
         if (description.extensions.root()[entry.key].is_valid()) {
-            CONJURE_LOG_WARN(
-              LOG_ENGINE,
-              "project.json: unknown key '{}' is also a member of extensions; the extensions member is kept",
-              entry.key
-            );
+            if (logWarnings) {
+                CONJURE_LOG_WARN(
+                  LOG_ENGINE,
+                  "project.json: unknown key '{}' is also a member of extensions; the extensions member is kept",
+                  entry.key
+                );
+            }
             continue;
         }
-        CONJURE_LOG_WARN(LOG_ENGINE, "project.json: unknown key '{}' preserved in extensions", entry.key);
+        if (logWarnings) {
+            CONJURE_LOG_WARN(LOG_ENGINE, "project.json: unknown key '{}' preserved in extensions", entry.key);
+        }
         description.extensions.set(entry.key, entry.item);
     }
     return result;

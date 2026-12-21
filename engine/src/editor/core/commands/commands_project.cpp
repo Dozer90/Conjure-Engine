@@ -542,17 +542,28 @@ namespace conjure::editor::support {
                   "instead (msaa is msaa_sample_count there)"
                 );
             }
-            core::result<engine::project> parsed = engine::project::parse(next.to_string(), project->root_directory());
+            // A request with text puts project.json's earlier bytes back (an undo). Opening the project logged that
+            // file's warnings (an unknown top-level key), so these parses are quiet and do not repeat them. A client
+            // that sends its own text with a key the opened file did not have gets no WARN for it either (the key is
+            // still kept in extensions, and the next open reports it); telling the two apart would mean keeping the
+            // opened file's keys, which is not worth it for a WARN.
+            const engine::project_parse_warnings warnings =
+              textArg.is_string() ? engine::project_parse_warnings::QUIET : engine::project_parse_warnings::LOG;
+            core::result<engine::project> parsed =
+              engine::project::parse(next.to_string(), project->root_directory(), warnings);
             if (!parsed.has_value()) {
                 return core::make_error(protocol_error_code::INVALID_ARGS, parsed.get_error().message());
             }
             if (textArg.is_string()) {
                 const core::result<core::json::document> raw = core::json::document::parse(textArg.as_string());
-                if (!raw.has_value() || raw.value().root()["rendering"].contains("anti_aliasing")) {
+                if (!raw.has_value()) {
+                    return invalid_args(std::format("args.text: {}", raw.get_error().message()));
+                }
+                if (raw.value().root()["rendering"].contains("anti_aliasing")) {
                     return invalid_args("args.text: expected project JSON without the legacy rendering.anti_aliasing");
                 }
                 core::result<engine::project> fromText =
-                  engine::project::parse(textArg.as_string(), project->root_directory());
+                  engine::project::parse(textArg.as_string(), project->root_directory(), warnings);
                 if (!fromText.has_value()) {
                     return invalid_args(std::format("args.text: {}", fromText.get_error().message()));
                 }
@@ -669,6 +680,27 @@ namespace conjure::editor::support {
             ));
         }
 
+        /// <summary>
+        /// Whether the asset folder the services were opened with and the one the project names now are one folder:
+        /// the same spelling once a trailing separator is dropped ("assets/" is "assets"), or, for any other spelling,
+        /// the same folder on disk (another letter case on a volume that ignores it, a link to it). equivalent()
+        /// fails when either folder is missing, and then only the spelling decides.
+        /// </summary>
+        [[nodiscard]] bool same_assets_folder(
+          const std::filesystem::path &opened,
+          const std::filesystem::path &current
+        ) {
+            const auto withoutTrailingSeparator = [](const std::filesystem::path &folder) {
+                return !folder.has_filename() && folder.has_relative_path() ? folder.parent_path() : folder;
+            };
+            if (withoutTrailingSeparator(opened) == withoutTrailingSeparator(current)) {
+                return true;
+            }
+            std::error_code error = {};
+            const bool sameOnDisk = std::filesystem::equivalent(opened, current, error);
+            return sameOnDisk && !error;
+        }
+
         core::result<command_outcome> project_export(command_invocation &invocation) {
             editor_context &context = invocation.context;
             CONJURE_TRY_ASSIGN(const std::string_view directoryText, require_string(invocation.args, "directory"));
@@ -677,11 +709,14 @@ namespace conjure::editor::support {
             }
             engine::export_settings settings = {};
             const engine::project *opened = context.engine_context().project;
-            if (opened != nullptr && opened->assets_directory() != context.project()->assets_directory()) {
-                return invalid_args("assets_root changed: reopen the project before exporting from the new folder");
+            // The asset database and the module manager were opened from the startup settings and serve those
+            // until the project is reopened: the request is fine, the editor cannot carry it out yet.
+            if (opened != nullptr &&
+                !same_assets_folder(opened->assets_directory(), context.project()->assets_directory())) {
+                return not_available("assets_root changed: reopen the project before exporting from the new folder");
             }
             if (opened != nullptr && opened->description().modules != context.project()->description().modules) {
-                return invalid_args("modules changed: reopen the project before exporting the new module set");
+                return not_available("modules changed: reopen the project before exporting the new module set");
             }
             // Both folders follow the rule of every path argument: relative means relative to the project root,
             // not to wherever the editor was started (code sweep F187).
@@ -933,7 +968,9 @@ namespace conjure::editor::support {
             "rendering.anti_aliasing (msaa) is moved into rendering.defaults.anti_aliasing (msaa_sample_count), and is "
             "INVALID_ARGS when the resulting document also holds rendering.defaults.anti_aliasing. text (with replace) "
             "must describe the same settings without the legacy key, else INVALID_ARGS. Undo supplies the earlier "
-            "file as text when it still matches the editor's settings, restoring the exact bytes.",
+            "file as text, restoring its exact bytes, only while that file still matched the editor's settings at the "
+            "change; otherwise it writes the editor's earlier settings. Either way undo overwrites any hand edit made "
+            "to project.json after the change.",
             R"({"type":"object","properties":{"settings":{"type":"object","additionalProperties":true},)"
             R"("replace":{"type":"boolean"},"text":{"type":"string"}},"required":["settings"]})",
             ANY_OBJECT_SCHEMA.data(),
@@ -946,7 +983,7 @@ namespace conjure::editor::support {
           make_command(
             "project.export",
             "Exports the current project settings into a directory, with progress events. After changes to assets_root "
-            "or modules, reopen to reload those services first (INVALID_ARGS). runtimePath names the copied "
+            "or modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied "
             "runtime executable, null when the runtime was not copied. An export is always a Distribution export: "
             "distributionDirectory names the Distribution build whose runtime is copied; without it an installed "
             "editor copies the player/ folder beside it, and answers PATH_NOT_FOUND naming the first missing file when "

@@ -106,9 +106,10 @@ class CONJURE_API project
 
 <div class="function-declaration" id="function-parse-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../core/result/result.html">core::result</a>&lt;<a href="project.html">project</a>&gt; parse(
     std::string_view text,
-    std::filesystem::path rootDirectory);</code></pre></div>
+    std::filesystem::path rootDirectory,
+    <a href="../project.html#symbol-project-parse-warnings">project_parse_warnings</a> warnings = project_parse_warnings::LOG);</code></pre></div>
 
-<p>Parses <code><a href="project.html">project</a>.json</code> text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type, a &quot;ui&quot; path that names no document of its kind, &quot;<code>ui.text.dynamic_pool_pages</code>&quot; 0 or over 16383, &quot;<code>ui.text.rasterise_per_frame</code>&quot; 0). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here.</p>
+<p>Parses <code><a href="project.html">project</a>.json</code> text for a <code><a href="project.html">project</a></code> rooted at <code>rootDirectory</code>. <code>PROJECT_PARSE_FAILED</code> (with yyjson&#x27;s line and column), <code>PROJECT_SCHEMA_TOO_NEW</code>, <code>PROJECT_INVALID</code> (a non-object root, a missing or empty &quot;name&quot;, a member of the wrong type, a &quot;ui&quot; path that names no document of its kind, &quot;<code>ui.text.dynamic_pool_pages</code>&quot; 0 or over 16383, &quot;<code>ui.text.rasterise_per_frame</code>&quot; 0). A legacy <code>rendering.anti_aliasing</code> is moved into <code>rendering.defaults</code>, or dropped or kept as <code>renderingSection</code> describes, with one <code>WARN</code>; its values are not checked here. <code>warnings</code> <code>QUIET</code> logs none of the WARNs.</p>
 
 #### `root_directory` {#function-root-directory}
 

@@ -462,6 +462,33 @@ TEST_SUITE("engine/project") {
         CHECK(written.root()["extensions"]["build"].as_string() == "dist");
     }
 
+    TEST_CASE("project - a quiet parse logs none of the parse's WARNs and gives the same project") {
+        // Every case parse() reports: an unknown top-level key, one that extensions already holds, a source
+        // project's runtime_components and a legacy rendering.anti_aliasing.
+        constexpr std::string_view WARNED_PROJECT = R"({
+          "schema_version": 1,
+          "name": "quiet",
+          "my_tool": {"level": 3},
+          "build": 123,
+          "extensions": {"build": "dist"},
+          "runtime_components": [],
+          "rendering": {"anti_aliasing": {"msaa": 4}}
+        })";
+        const std::filesystem::path root(".");
+        log_capture logged = {};
+        const core::result<project> loud = project::parse(WARNED_PROJECT, root);
+        CONJURE_REQUIRE_OK(loud);
+        CHECK(logged.count(core::log_level::WARN) == 4);
+
+        log_capture quietLogs = {};
+        const core::result<project> quiet = project::parse(WARNED_PROJECT, root, project_parse_warnings::QUIET);
+        CONJURE_REQUIRE_OK(quiet);
+        CHECK(quietLogs.count(core::log_level::WARN) == 0);
+        CHECK(quiet.value().to_json() == loud.value().to_json());
+        CHECK(quiet.value().description().extensions.root()["my_tool"]["level"].as_u64() == 3);
+        CHECK(quiet.value().description().extensions.root()["build"].as_string() == "dist");
+    }
+
     TEST_CASE("regression - code sweep W3-RS-L2 rendering.defaults and unknown keys survive to_json and save") {
         // to_json used to write a fresh rendering object of the three engine keys, so a save (and project.set_settings,
         // and the cooked export, which write the same document) dropped the project's rendering defaults.

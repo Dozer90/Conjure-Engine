@@ -34,7 +34,7 @@ namespace conjure::editor {
         PROJECT_NOT_OPEN,       // the command needs a project
         SCENE_NOT_OPEN,         // the command needs a scene
         WRONG_PLAY_STATE,       // the command is refused in the current play state (details.state)
-        NOT_AVAILABLE,          // the feature is compiled out, the backend is null or a tool is missing
+        NOT_AVAILABLE,          // compiled out, a null backend, a missing tool, or it waits for a project reopen
         IO_ERROR,               // a file or folder that exists could not be read, or a write failed
         COMPILE_FAILED,         // the managed build or a module build reported errors
         BUSY,                   // too many pending asynchronous requests for the client

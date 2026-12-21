@@ -851,6 +851,13 @@ TEST_SUITE("editor/commands_scene_project") {
             key = "assets_root";
             settings.set(key, "elsewhere");
         }
+        SUBCASE("the asset database still uses the original folder though the new one exists") {
+            // A folder that does not exist fails the comparison with an error; this one is compared on disk.
+            key = "assets_root";
+            std::error_code error = {};
+            REQUIRE(std::filesystem::create_directories(editor.project_directory() / "elsewhere", error));
+            settings.set(key, "elsewhere");
+        }
         SUBCASE("the module manager has not loaded the new set") {
             key = "modules";
             settings.set(key, core::json::object({{"engine_plugins", false}}));
@@ -859,9 +866,45 @@ TEST_SUITE("editor/commands_scene_project") {
         const std::filesystem::path output = editor.project_directory() / "unsafe";
         const protocol_response refused = editor.send("project.export", plain_export_args(output));
         REQUIRE_FALSE(refused.ok);
-        CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        // The request is valid: the editor's services cannot carry it out until the project is reopened.
+        CHECK(refused.errorCode == protocol_error_code::NOT_AVAILABLE);
         CHECK(refused.errorMessage.find(key) != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(output));
+    }
+
+    TEST_CASE("project.export - another spelling of the asset folder the editor opened needs no reopen") {
+        // The check compared lexically normal paths, which keep a trailing separator and the letter case, so
+        // "assets/", and "ASSETS" on a volume that ignores case, refused the export with "reopen the project".
+        editor_test::headless_editor editor = {};
+        REQUIRE(editor.context().project()->description().assetsRoot == std::filesystem::path("assets"));
+        (void) editor.ok("scene.save");
+        std::string spelling = {};
+        bool sameFolder = true;
+        SUBCASE("a trailing separator") {
+            spelling = "assets/";
+        }
+        SUBCASE("another letter case") {
+            spelling = "ASSETS";
+            // The same folder exactly when the volume ignores case; otherwise a folder that does not exist.
+            std::error_code error = {};
+            sameFolder = std::filesystem::exists(editor.project_directory() / spelling, error);
+        }
+        (void) editor.ok(
+          "project.set_settings",
+          core::json::object({{"settings", core::json::object({{"assets_root", spelling}})}})
+        );
+        const std::filesystem::path output = editor.project_directory() / "respelled";
+        const protocol_response response = editor.send("project.export", plain_export_args(output));
+        CAPTURE(spelling);
+        CAPTURE(response.errorMessage);
+        CHECK(response.ok == sameFolder);
+        if (sameFolder) {
+            CHECK(std::filesystem::is_regular_file(output / "project.json"));
+            return;
+        }
+        MESSAGE("the volume tells the two spellings apart: 'ASSETS' is another folder and needs a reopen");
+        CHECK(response.errorCode == protocol_error_code::NOT_AVAILABLE);
+        CHECK(response.errorMessage.find("assets_root") != std::string::npos);
     }
 
     // The cases that publish managed code from the engine source compile only where the editor knows it
@@ -984,7 +1027,9 @@ TEST_SUITE("editor/commands_scene_project") {
               R"({"settings":{"scripting":{"export_mode":"self-contained"}}})"
             ).value());
             const protocol_response refused = editor.send("project.export", args);
-            REQUIRE_FALSE(refused.ok);
+            // Not REQUIRE: doctest finds the next subcase only when a run reaches it, so a fatal failure here would
+            // keep the debug symbols subcase from running at all.
+            CHECK_FALSE(refused.ok);
             CHECK(refused.errorMessage.find("cannot make a self-contained export") != std::string::npos);
         }
         SUBCASE("the export keeps symbols only while requested") {
@@ -1531,6 +1576,41 @@ TEST_SUITE("editor/commands_scene_project") {
         CHECK(editor.context().project()->description().time.fixedDeltaSeconds == step);
     }
 
+    TEST_CASE("project.set_settings - an edit, its undo and redo log no WARN for what opening project.json reported") {
+        // The undo's text is the raw file, and comparing it with the editor's copy parsed it again, which logged
+        // "unknown key 'my_tool' preserved in extensions" once per edit and twice per undo, in the Console of every
+        // project with such a key. The key is still logged when the project is opened.
+        editor_test::headless_editor_options options = {};
+        std::string reported = {};
+        SUBCASE("an unknown top-level key") {
+            options.extraProjectJson = R"("my_tool": {"level": 3})";
+            reported = "unknown key 'my_tool' preserved in extensions";
+        }
+        SUBCASE("runtime_components in a source project") {
+            options.extraProjectJson = R"("runtime_components": [])";
+            reported = "runtime_components is read only in an exported (cooked) project";
+        }
+        testing::log_capture opening = {};
+        editor_test::headless_editor editor(options);
+        CHECK(opening.contains(core::log_level::WARN, reported));
+        const std::filesystem::path file = editor.project_directory() / "project.json";
+        const std::string original = editor_test::read_text_file(file);
+
+        testing::log_capture editing = {};
+        (void) editor.ok("project.set_settings", window_width_patch(1000));
+        const std::string edited = editor_test::read_text_file(file);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        (void) editor.ok("history.redo");
+        CHECK(editor_test::read_text_file(file) == edited);
+        (void) editor.ok("history.undo");
+        CHECK(editor_test::read_text_file(file) == original);
+        for (const std::string &warning : editing.messages(core::log_level::WARN)) {
+            FAIL_CHECK("a WARN after the project was opened: ", warning);
+        }
+        CHECK(editing.count(core::log_level::WARN) == 0);
+    }
+
     TEST_CASE("project.set_settings - text that says something other than settings, or comes without replace, is "
       "INVALID_ARGS and writes nothing") {
         editor_test::headless_editor editor = {};
@@ -1539,18 +1619,30 @@ TEST_SUITE("editor/commands_scene_project") {
         const core::json::document current = editor.context().project()->to_json();
         const std::string other = R"({"schema_version": 1, "name": "Another name", "assets_root": "assets"})";
 
+        // Each subcase names the refusal that must answer it, so one branch cannot stand in for another.
         core::json::document args = core::json::document::object();
+        std::string refusal = {};
         SUBCASE("with replace") {
             args = core::json::object({{"settings", current}, {"replace", true}, {"text", other}});
+            refusal = "args.text: says something other than args.settings";
         }
         SUBCASE("without replace") {
             args = core::json::object({{"settings", current}, {"text", original}});
+            refusal = "args.text: expected a string, sent with replace true";
         }
         SUBCASE("not a string") {
+            // Refused by the argument schema ("text" is a string) before the command runs.
             args = core::json::object({{"settings", current}, {"replace", true}, {"text", 7}});
+            refusal = "args.text: expected string";
         }
         SUBCASE("malformed JSON") {
             args = core::json::object({{"settings", current}, {"replace", true}, {"text", "{"}});
+            refusal = "args.text: parse error at line 1";
+        }
+        SUBCASE("JSON that is no project") {
+            // It parses as JSON but not as a project (no name): the project parse's own refusal.
+            args = core::json::object({{"settings", current}, {"replace", true}, {"text", R"({"schema_version": 1})"}});
+            refusal = "args.text: project.json name: a non-empty project name is required";
         }
         SUBCASE("different timesteps round to the same fixed_hz") {
             core::json::document requested = current;
@@ -1558,15 +1650,19 @@ TEST_SUITE("editor/commands_scene_project") {
             REQUIRE(requested.set_pointer("/time/fixed_hz", 60.0004));
             REQUIRE(written.set_pointer("/time/fixed_hz", 60.0003));
             args = core::json::object({{"settings", requested}, {"replace", true}, {"text", written.to_string()}});
+            refusal = "args.text: says something other than args.settings";
         }
         SUBCASE("legacy key hidden in the text") {
             core::json::document legacy = current;
             REQUIRE(legacy.merge_patch(legacy_anti_aliasing_patch(1).root()["settings"]));
             args = core::json::object({{"settings", current}, {"replace", true}, {"text", legacy.to_string()}});
+            refusal = "args.text: expected project JSON without the legacy rendering.anti_aliasing";
         }
         const protocol_response refused = editor.send("project.set_settings", std::move(args));
         CHECK_FALSE(refused.ok);
         CHECK(refused.errorCode == protocol_error_code::INVALID_ARGS);
+        CAPTURE(refused.errorMessage);
+        CHECK(refused.errorMessage.starts_with(refusal));
         CHECK(editor_test::read_text_file(file) == original);
         CHECK(editor.context().project()->to_json().to_string() == current.to_string());
     }

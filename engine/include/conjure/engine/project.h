@@ -117,6 +117,17 @@ namespace conjure::engine {
         [[nodiscard]] CONJURE_API std::string startup_scene_asset_path(const std::filesystem::path &scene);
     }
 
+    /// <summary>
+    /// Whether project::parse logs its WARNs: one for each unknown top-level key, one for a source project's
+    /// runtime_components and one for a legacy rendering.anti_aliasing. QUIET is for a further parse of a file whose
+    /// warnings were already logged when it was opened, such as the editor comparing project.json with the copy it
+    /// holds; the parsed project is the same either way.
+    /// </summary>
+    enum class project_parse_warnings : u8 {
+        LOG,
+        QUIET,
+    };
+
     class CONJURE_API project {
         private:
             std::filesystem::path mRootDirectory = {};
@@ -144,11 +155,12 @@ namespace conjure::engine {
             /// missing or empty "name", a member of the wrong type, a "ui" path that names no document of its kind,
             /// "ui.text.dynamic_pool_pages" 0 or over 16383, "ui.text.rasterise_per_frame" 0). A legacy
             /// rendering.anti_aliasing is moved into rendering.defaults, or dropped or kept as renderingSection
-            /// describes, with one WARN; its values are not checked here.
+            /// describes, with one WARN; its values are not checked here. 'warnings' QUIET logs none of the WARNs.
             /// </summary>
             [[nodiscard]] static core::result<project> parse(
               std::string_view text,
-              std::filesystem::path rootDirectory
+              std::filesystem::path rootDirectory,
+              project_parse_warnings warnings = project_parse_warnings::LOG
             );
 
             /// <summary>

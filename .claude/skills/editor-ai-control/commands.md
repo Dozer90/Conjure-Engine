@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `07b23fcf2fec2850`
+- schemaHash: `33ff451ffa31fc3d`
 - commands: 127
 
 ## `asset.create_folder`
@@ -1629,8 +1629,8 @@ Result:
 Flags: `requires_project`, `async`, `not_in_batch`
 
 Exports the current project settings into a directory, with progress events. After changes to assets_root or
-modules, reopen to reload those services first (INVALID_ARGS). runtimePath names the copied runtime executable, null
-when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the
+modules, reopen to reload those services first (NOT_AVAILABLE). runtimePath names the copied runtime executable,
+null when the runtime was not copied. An export is always a Distribution export: distributionDirectory names the
 Distribution build whose runtime is copied; without it an installed editor copies the player/ folder beside it, and
 answers PATH_NOT_FOUND naming the first missing file when that folder is incomplete (unless copyRuntime is false).
 Relative directories are relative to the project root. publishManaged (default: the project enables scripting)
@@ -1758,8 +1758,9 @@ stay until fixed, their leaves at the engine default. The result applies live fr
 the renderer saves rendering.defaults unchecked. The legacy rendering.anti_aliasing (msaa) is moved into
 rendering.defaults.anti_aliasing (msaa_sample_count), and is INVALID_ARGS when the resulting document also holds
 rendering.defaults.anti_aliasing. text (with replace) must describe the same settings without the legacy key, else
-INVALID_ARGS. Undo supplies the earlier file as text when it still matches the editor's settings, restoring the
-exact bytes.
+INVALID_ARGS. Undo supplies the earlier file as text, restoring its exact bytes, only while that file still matched
+the editor's settings at the change; otherwise it writes the editor's earlier settings. Either way undo overwrites
+any hand edit made to project.json after the change.
 
 Arguments:
 

@@ -28,6 +28,19 @@ kind: header
 |---|---|
 | [`project`](project/project.md) |  |
 
+## Enumerations
+
+### `project_parse_warnings` {#symbol-project-parse-warnings}
+
+```cpp
+enum class project_parse_warnings : u8 {
+    LOG,
+    QUIET,
+};
+```
+
+Whether <code>project::parse</code> logs its WARNs: one for each unknown top-level key, one for a source <code><a href="project/project.html">project</a></code>&#x27;s <code>runtime_components</code> and one for a legacy <code>rendering.anti_aliasing</code>. <code>QUIET</code> is for a further parse of a file whose warnings were already logged when it was opened, such as the editor comparing <code><a href="project/project.html">project</a>.json</code> with the copy it holds; the parsed <code><a href="project/project.html">project</a></code> is the same either way.
+
 ## Constants
 
 | Name | Type | Value | Description |

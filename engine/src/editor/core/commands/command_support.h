@@ -393,9 +393,9 @@ namespace conjure::editor::support {
     /// The arguments of the project.set_settings request that undoes a change of 'project's settings, taken before
     /// the change is saved. When project.json still describes the project, replace with its parsed "settings" and
     /// its original "text" so undo writes the file back exactly (docs/design/04_editor.md 4.4). A file
-    /// that cannot be read, that holds a legacy rendering.anti_aliasing (project::parse would warn about it again) or
-    /// that says something else (a hand edit made while the project is open) gives no "text", and the undo writes
-    /// project::to_json().
+    /// that cannot be read, that holds a legacy rendering.anti_aliasing (project.set_settings refuses a text holding
+    /// it) or that says something else (a hand edit made while the project is open) gives no "text", and the undo
+    /// writes project::to_json().
     /// </summary>
     [[nodiscard]] core::json::document project_settings_inverse_args(const engine::project &project);
 

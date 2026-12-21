@@ -741,7 +741,6 @@ namespace conjure::editor::support {
     core::json::document project_settings_inverse_args(const engine::project &project) {
         core::json::document current = project.to_json();
         core::json::document args = core::json::object({{"settings", current}, {"replace", true}});
-        // read_text_file strips a UTF-8 byte order mark. Keep every byte the parser accepted.
         core::vfs::native_file_system files(project.root_directory(), true);
         const core::result<std::vector<std::byte>> bytes = files.read_file(engine::PROJECT_FILE_NAME);
         if (!bytes.has_value() || bytes.value().empty()) {
@@ -752,7 +751,10 @@ namespace conjure::editor::support {
         if (!raw.has_value() || raw.value().root()["rendering"].contains("anti_aliasing")) {
             return args;
         }
-        const core::result<engine::project> onDisk = engine::project::parse(text, project.root_directory());
+        // Quiet: this file's warnings (an unknown top-level key, a source project's runtime_components) are logged
+        // when the project is opened, and this comparison runs on every edit and undo.
+        const core::result<engine::project> onDisk =
+          engine::project::parse(text, project.root_directory(), engine::project_parse_warnings::QUIET);
         // to_json rounds fixed_hz. Compare the actual step as well and keep the unrounded input in the inverse.
         if (!onDisk.has_value() || onDisk.value().description().time != project.description().time ||
             onDisk.value().to_json() != current) {
