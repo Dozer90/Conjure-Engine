@@ -301,6 +301,11 @@ the command to use instead; the rest goes through the scene.
 - `component.add` checks its `value` as part of the add, so it may give a marker its value.
 - `entity.create` and `entity.create_many` write their `components` and `overrides` by the same rules: a guid there
   goes through the index, and the parent comes from their `parent` argument, never from a `parent` component.
+- An `entity.create_many` override that writes `guid` replaces the copy's initial guid (generated, or given in `guids`).
+  The reply's `guids` lists each copy's final guid, and undo destroys the copies by those guids. Redo starts again from
+  the initial guids and applies the overrides in the order of the `overrides` array, so an override may briefly give a
+  copy a guid that a later override then gives to another copy. A guid override that is in use at that point, null or
+  not a uuid is `INVALID_ARGS`, and none of the copies is kept.
 - `entity.get` and `component.list` still show the guid, the parent link and the markers (the children list is never
   shown).
 

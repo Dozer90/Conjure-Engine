@@ -583,7 +583,9 @@ past its limit.
 roots, so a root's name alone is a one-segment path. A segment that matches several siblings is `INVALID_ARGS`, and
 `details`, when given, receives their guids as `candidates`. `resolve_many` takes an array; `guid_of(scene, entity)`
 generates and indexes a guid where missing; `path_of` and `to_json` go the other way. A guid a request pins
-(`entity.create`'s `guid`, `entity.create_many`'s and `prefab.instantiate`'s `guids`) is the one the entity keeps;
+(`entity.create`'s `guid`, `entity.create_many`'s and `prefab.instantiate`'s `guids`) is the one the entity keeps,
+unless an `entity.create_many` override writes that copy's `guid`: the override's guid then replaces the pinned one
+in the reply and the undo, and a redo pins the `guids` again before it reapplies the overrides in order;
 for a prefab instance the pinned root guid also decides the guids of its other entities
 ([Prefabs](ai-protocol.md#prefabs)). A value that holds entity ids can name the entities by guid instead:
 `script.attach`, `component.set` and `component.add` take `entityRefs`, an array of `{pointer, guid}` whose pointers

@@ -393,6 +393,15 @@ insertion pass), assign names and guids in a batch, then apply per-entity overri
 `reflection_path`. Inverse: one `entity.destroy_many {entities:[guids]}`. Budget: 10,000 entities with
 4 components in < 20 ms (benchmark `bench_editor`).
 
+Amended 2026-12-22 (#97). Every copy gets its name and its initial guid, generated or taken from `guids`, before any
+override is applied. An override that writes `guid` goes through the scene's index like any guid write, so a copy can
+end the command with a guid other than its initial one. The reply's `guids` and the inverse `entity.destroy_many` name
+each copy by its final guid, read back after its override. The replay keeps the initial guids and applies the overrides
+again in order: an earlier override can briefly give a copy a guid that a later override then gives to another copy, so
+a redo that started from the final guids would refuse that write as a duplicate. A guid override that another entity or
+copy holds at that point, the null guid or a string that is not a uuid is `INVALID_ARGS`: every copy is destroyed and no
+undo entry is made.
+
 ### 3.7 Play / pause / step
 
 ```
@@ -1810,7 +1819,7 @@ other command. Required args in **bold**. Every mutating result includes `revisi
 | `scene.get_hierarchy` | S | `{root?, depth?}` -> nested `{guid, name, children}` |
 | `scene.set_settings` | M S | `{settings}` (ambient, skybox HDRI, gravity, physics layers) |
 | `entity.create` | M S | `{name?, parent?, guid?, components?:{type:json}}` -> `{guid}` (`guid` is a uuid string; omitted = generated; `INVALID_ARGS` (`args.guid: <uuid> is already in use`) when taken; components are applied in member order, and a `render_settings` or `post_process` the entity does not have yet, given as null or any other non-object, is seeded as `component.add` seeds it (`seed_render_settings_value`), from the settings in effect when it is added, so one listed after a `render_settings` that overrides a group takes that group; the seeded value goes into the replay, so redo restores that value, not a new seed) |
-| `entity.create_many` | M S | `{count, nameFormat?, parent?, components?, overrides?:[json], guids?:[uuid]}` -> `{guids}` (`guids` must hold `count` uuids when given; a valueless `render_settings` or `post_process` in `components` or in an override is seeded as `entity.create` seeds it, and the replay carries the seeds; every copy is named and has its final guid before any override is applied, since a guid decides a priority tie between `render_settings` components) |
+| `entity.create_many` | M S | `{count, nameFormat?, parent?, components?, overrides?:[json], guids?:[uuid]}` -> `{guids}` (`guids` must hold `count` uuids when given; a valueless `render_settings` or `post_process` in `components` or in an override is seeded as `entity.create` seeds it, and the replay carries the seeds; every copy is named and has its initial guid (generated, or from `guids`) before any override is applied, since a guid decides a priority tie between `render_settings` components; amended 2026-12-22 (#97): an override's `guid` replaces it, the reply's `guids` and the undo name each copy by its final guid, and the replay starts from the initial guids and applies the overrides in order; see 3.6) |
 | `entity.destroy` / `entity.destroy_many` | M S | `{entity}` / `{entities}` (subtrees) |
 | `entity.restore` | M S | `{archive, parent?, index?}` -> `{guid, entities}`: the inverse of `entity.destroy`, reinstates a captured subtree with its guids (undo payload, also accepted from clients) |
 | `entity.duplicate` | M S | `{entity, count?, offset?}` -> `{guids}` |
