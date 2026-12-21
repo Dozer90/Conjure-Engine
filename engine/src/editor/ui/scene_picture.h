@@ -15,8 +15,11 @@
 // The three steps run at different points of a frame, so an owner can submit its view before any panel draws:
 // set_rectangle() while the panel draws (its rectangle on screen), render() to keep the target at that size and
 // queue the view for this frame, shown_texture() for the texture to draw. The rules every owner gets from here:
-// - the target follows the rectangle every frame, also while a splitter is dragged, so the picture is never
-//   stretched (a resize waits for the GPU, in the frames whose size changed only);
+// - render() sizes the target to the rectangle of the last set_rectangle() every frame, also while a splitter is
+//   dragged (a resize waits for the GPU, in the frames whose size changed only). An owner that sets the rectangle
+//   before render() never shows a stretched picture (the Game panel); one that renders before it draws (the Scene
+//   panel, which must queue its view first, 04_editor.md 3.14) shows the last frame's size over the new rectangle
+//   for one frame after each change;
 // - no texture is handed out for a target that does not exist or a texture that was never registered, because the
 //   ImGui renderer draws an unknown or stale texture with its font atlas;
 // - the registration follows the colour texture: a target made again (destroyed behind the picture's back, or
@@ -89,11 +92,11 @@ namespace conjure::editor::ui {
             void set_rectangle(const math::vec2 &origin, const math::vec2 &size);
 
             /// <summary>
-            /// Keeps the target at the rectangle's pixel size (not while the left mouse button is down, unless
-            /// there is no target yet or it belongs to another renderer), registers its colour texture with the
-            /// renderer's ImGui renderer when there is one, and queues 'view' into it for this frame. False, with
-            /// nothing queued, without a renderer, before the first set_rectangle() or when the target cannot be
-            /// made (one WARN per run of failures).
+            /// Sizes the target to the pixel size of the last set_rectangle() (pixel_size()), every frame and
+            /// whatever the mouse buttons hold, waiting for the GPU only in a frame whose size changed; registers its
+            /// colour texture with the renderer's ImGui renderer when there is one, and queues 'view' into it for this
+            /// frame. False, with nothing queued, without a renderer, before the first set_rectangle() or when the
+            /// target cannot be made (one WARN per run of failures).
             /// </summary>
             bool render(renderer::renderer *instance, const renderer::render_view &view);
 
@@ -172,8 +175,8 @@ namespace conjure::editor::ui {
 
             /// <summary>
             /// The size render() keeps the target at: the rectangle of the last set_rectangle() in framebuffer
-            /// pixels, at least one a side; (0, 0) before the first set_rectangle(). While the left mouse button is
-            /// down the target may still have its earlier size (target_size()).
+            /// pixels, at least one a side; (0, 0) before the first set_rectangle(). Until the next render() or
+            /// prepare() the target may still have its earlier size (target_size()).
             /// </summary>
             [[nodiscard]] const math::uvec2 &pixel_size() const noexcept {
                 return mPixels;

@@ -294,23 +294,23 @@ context's extraction sets it): when no camera view of the frame renders into its
 the target one UI-only view (`frame_view_state::uiOnly`, the view's `target` set and `view` null) in a free view slot.
 `render_ui_only_view` clears the target to opaque black (`record_colour_clear`, the back-buffer clear's two paths;
 `UI_ONLY_VIEW_CLEAR`, which is also every render target's optimized clear value, so D3D12's debug layer does not warn
-about the clear, message 820) and runs a graph of `ui_pass` alone, with no 3D, tonemap or blit, so screen UI needs no camera (19 13.18). A game-picture
-list with no command still takes the view and clears the picture; a frame without one adds no view. The view counts in
-`render_stats::uiOnlyViews` and in the target's `frames_rendered`, not in `viewsRendered` or `views`. An unknown
-target, the swapchain of a headless renderer or a full view-slot table gets no view, and the lists are refused below.
-`prepare_ui_lists` (renderer.cpp, after the views are prepared) gives each list to the last prepared view that renders
-into its target and refuses, counts (`render_stats::uiListsRefused`) and warns once (R19) about a list whose target is
-not display-referred (`ui_target_is_display_referred`: `RGBA8_UNORM` or `BGRA8_UNORM`; the WARN names
-`renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED`), whose target no view renders into, or that would take the view past
-2^32 UI vertices or indices; a list with no command or no index is skipped. `ui_pass` then joins only that view's graph,
-after the blit (it is counted in `MAX_PASSES_PER_VIEW`), once the renderer has its pipeline and has grown its buffers
-(`ui_pass::reserve`); when the device refuses either, the view's lists are refused, counted and warned about the same
-way. The pass writes each list's vertices and indices once into its own buffers, and per command sets the graphics state
-once with the scissor `ui_command_scissor` gives (the clip clamped to the list's bounds in floating point, minimum
-truncated, maximum rounded up: the rule of the ImGui backend and of the goldens' CPU rasteriser), pushes
-`gpu::ui_constants` (target size, material, `UI_FLAG_ENCODE_SRGB` for an `IMAGE` whose texture samples linear, edge
-gain) and draws. A command with an index range past its list, an index past the list's vertices, an unknown material or
-an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused and counted
+about the clear, message 820) and runs a graph of `ui_pass` alone, with no 3D, tonemap or blit, so screen UI needs no
+camera (19 13.18). A game-picture list with no command still takes the view and clears the picture; a frame without one
+adds no view. The view counts in `render_stats::uiOnlyViews` and in the target's `frames_rendered`, not in
+`viewsRendered` or `views`. An unknown target, the swapchain of a headless renderer or a full view-slot table gets no
+view, and the lists are refused below. `prepare_ui_lists` (renderer.cpp, after the views are prepared) gives each list
+to the last prepared view that renders into its target and refuses, counts (`render_stats::uiListsRefused`) and warns
+once (R19) about a list whose target is not display-referred (`ui_target_is_display_referred`: `RGBA8_UNORM` or
+`BGRA8_UNORM`; the WARN names `renderer_error::UI_TARGET_NOT_DISPLAY_REFERRED`), whose target no view renders into, or
+that would take the view past 2^32 UI vertices or indices; a list with no command or no index is skipped. `ui_pass` then
+joins only that view's graph, after the blit (it is counted in `MAX_PASSES_PER_VIEW`), once the renderer has its
+pipeline and has grown its buffers (`ui_pass::reserve`); when the device refuses either, the view's lists are refused,
+counted and warned about the same way. The pass writes each list's vertices and indices once into its own buffers, and
+per command sets the graphics state once with the scissor `ui_command_scissor` gives (the clip clamped to the list's
+bounds in floating point, minimum truncated, maximum rounded up: the rule of the ImGui backend and of the goldens' CPU
+rasteriser), pushes `gpu::ui_constants` (target size, material, `UI_FLAG_ENCODE_SRGB` for an `IMAGE` whose texture
+samples linear, edge gain) and draws. A command with an index range past its list, an index past the list's vertices, an
+unknown material or an SDF edge gain that is negative, not finite or `UI_MAX_EDGE_GAIN` or more is refused and counted
 (`uiCommandsRefused`), as `soft_raster` refuses it, so both draw the rest of the list. An `SDF_TEXT` or `COVERAGE_TEXT`
 command whose page is not ready (its texture resolves to the white fallback) draws nothing until it is. Both text
 materials sample their page through the cache's bilinear, clamped sampler, whatever the page's entry says, the sampling

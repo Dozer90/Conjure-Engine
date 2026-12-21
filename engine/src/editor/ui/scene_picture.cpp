@@ -76,9 +76,8 @@ namespace conjure::editor::ui {
         if (instance == nullptr || !mHasRectangle) {
             return false;
         }
-        // The target follows the rectangle every frame, also while a splitter is dragged, so the picture is never
-        // stretched. A resize waits for the GPU, but only in a frame whose size changed (ensure keeps a target of
-        // the right size).
+        // The target follows the last rectangle every frame, also while a splitter is dragged. A resize waits for
+        // the GPU, but only in a frame whose size changed (ensure keeps a target of the right size).
         const core::result<void> sized = mView->ensure(*instance, mPixels, scene_picture_colour_format(mFormat));
         if (!sized.has_value()) {
             if (!mFailureLogged) {
