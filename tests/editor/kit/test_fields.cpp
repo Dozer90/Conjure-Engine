@@ -1259,10 +1259,18 @@ TEST_SUITE("editor/kit/fields") {
         std::array<f32, 1> one = {1.0f};
         std::array<f32, 5> five = {};
         (void) frame.frame([&] {
-            edit_result result = {};
-            CONJURE_CHECK_ASSERTS(result = vector_field("one", one));
-            CHECK(result == edit_result{});
-            CONJURE_CHECK_ASSERTS(result = vector_field("five", five));
+            {
+                testing::expect_assert guard = {};
+                const edit_result result = vector_field("one", one);
+                CHECK(guard.count() == testing::expected_asserts(1));
+                CHECK(result == edit_result{});
+            }
+            {
+                testing::expect_assert guard = {};
+                const edit_result result = vector_field("five", five);
+                CHECK(guard.count() == testing::expected_asserts(1));
+                CHECK(result == edit_result{});
+            }
         });
         CHECK(frame.kit().record().count(widget_kind::VECTOR_FIELD) == 0);
     }

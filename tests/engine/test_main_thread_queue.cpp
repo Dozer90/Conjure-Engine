@@ -84,7 +84,9 @@ TEST_SUITE("engine/main_thread_queue") {
         main_thread_queue queue = {};
         u32 inner = 0;
         queue.post([&queue, &inner]() {
-            CONJURE_CHECK_ASSERTS(inner = static_cast<u32>(queue.drain()));
+            testing::expect_assert guard = {};
+            inner = static_cast<u32>(queue.drain());
+            CHECK(guard.count() == testing::expected_asserts(1));
         });
         CHECK(queue.drain() == 1);
         CHECK(inner == 0);

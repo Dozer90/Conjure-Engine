@@ -756,8 +756,9 @@ TEST_SUITE("renderer/components") {
 
         scene_settings_choice invalid = {};
         invalid.winner[POST_PROCESS_GROUP] = 4;
-        resolved_render_settings resolved = {};
-        CONJURE_CHECK_ASSERTS(resolved = resolve_scene_settings(render_settings(), candidates, invalid));
+        testing::expect_assert guard = {};
+        const resolved_render_settings resolved = resolve_scene_settings(render_settings(), candidates, invalid);
+        CHECK(guard.count() == testing::expected_asserts(1));
         CHECK(resolved.settings == render_settings());
         CHECK(resolved.source[POST_PROCESS_GROUP] == render_settings_source::PROJECT);
         CHECK(resolved.sceneWinner[POST_PROCESS_GROUP] == NO_SETTINGS_CANDIDATE);

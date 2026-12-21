@@ -940,15 +940,20 @@ TEST_SUITE("renderer/render_settings") {
         }
         SUBCASE("an unknown field or group asserts and gives an empty object") {
             const core::json::document value = parse_json("1");
-            core::json::document leaf = core::json::document::object();
-            CONJURE_CHECK_ASSERTS(
-              leaf = render_setting_leaf_to_json(render_settings_group::SSAO, "bloomIntensity", value.root())
-            );
-            CHECK(leaf.to_canonical_string() == "{}");
-            CONJURE_CHECK_ASSERTS(
-              leaf = render_setting_leaf_to_json(render_settings_group::COUNT, "radius", value.root())
-            );
-            CHECK(leaf.to_canonical_string() == "{}");
+            {
+                testing::expect_assert guard = {};
+                const core::json::document leaf =
+                  render_setting_leaf_to_json(render_settings_group::SSAO, "bloomIntensity", value.root());
+                CHECK(guard.count() == testing::expected_asserts(1));
+                CHECK(leaf.to_canonical_string() == "{}");
+            }
+            {
+                testing::expect_assert guard = {};
+                const core::json::document leaf =
+                  render_setting_leaf_to_json(render_settings_group::COUNT, "radius", value.root());
+                CHECK(guard.count() == testing::expected_asserts(1));
+                CHECK(leaf.to_canonical_string() == "{}");
+            }
         }
     }
 
