@@ -124,6 +124,19 @@ void hot_reload_controller::update() {
             changed.push_back(failed);
         }
     }
+    // A restored source can produce byte-identical blobs. Its previous NOT_FOUND loads still
+    // need a retry, including any surviving children. Only an import of their own source can
+    // wake them, so an unrelated edit cannot loop on a missing file or a broken importer.
+    for (const asset_id &failed : mManager->failed_ids(assets_error::NOT_FOUND)) {
+        const std::optional<asset_record> record = mDatabase->find(failed);
+        if (!record.has_value() || record->status != asset_record_status::OK) {
+            continue;
+        }
+        const asset_id &owner = record->is_sub_asset() ? record->parentId : record->id;
+        if (std::binary_search(dirty.begin(), dirty.end(), owner)) {
+            changed.push_back(failed);
+        }
+    }
     std::sort(changed.begin(), changed.end());
     changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
     if (changed.empty()) {

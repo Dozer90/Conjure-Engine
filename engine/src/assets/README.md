@@ -130,7 +130,9 @@ never persisted, so they are browsable (`records()`, `find_by_path`) and loads o
 in-memory uuid kept), except for a meta the scan itself created and for the uuid of a known asset
 that left its old place (moved here). Removed sources become `MISSING_SOURCE` (at scan, or at once
 through the hot reload controller); loaded payloads stay loaded and fresh loads fail `NOT_FOUND`
-until the file is back. The importer named in the `.meta` is authoritative at import time: an importer change made
+until the file is back. A successful re-import retries those failed loads once for the source and
+its surviving sub-assets, even when the payload hashes are unchanged. A dropped sub-asset stays
+unavailable. The importer named in the `.meta` is authoritative at import time: an importer change made
 by hand re-imports with the new importer (an unknown name makes the record `NO_IMPORTER` until the
 meta is fixed). A blob header names no importer, so an imported primary switched to another importer
 (`write_meta()`, or a meta that differs from the previous record at scan) stays stale until imported. A

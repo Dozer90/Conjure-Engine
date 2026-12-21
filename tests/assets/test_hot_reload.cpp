@@ -345,6 +345,99 @@ TEST_SUITE("assets/hot_reload") {
         CHECK(fixture.count(asset_event_kind::RELOADED, fixture.texture) == 1);
     }
 
+    TEST_CASE("regression - A9-3 restoring a source retries its missing owner and surviving children exactly once") {
+        reload_fixture fixture = {};
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        pipeline_fixture &pipeline = fixture.pipeline;
+        asset_manager &manager = *pipeline.manager;
+        constexpr std::string_view ORIGINAL = "sub Body\nsub Head\nrobot";
+        pipeline.write_source("robot.ta", ORIGINAL);
+        pipeline.write_source("spare.ta", "spare");
+        pipeline.scan_and_import();
+        CONJURE_REQUIRE_OK(fixture.watcher.snapshot());
+        const asset_id robot = pipeline.id_of("robot.ta");
+        const asset_id body = pipeline.id_of("robot.ta#Body");
+        const asset_id head = pipeline.id_of("robot.ta#Head");
+        const asset_id spare = pipeline.id_of("spare.ta");
+
+        // Keep the sidecars and cached blobs. A first request while the source is absent fails even with a cache.
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/robot.ta"));
+        CONJURE_REQUIRE_OK(pipeline.fileSystem->remove("assets/spare.ta"));
+        REQUIRE(fixture.tick() == 0);
+        const asset_handle ownerHandle = manager.load(robot);
+        const asset_handle bodyHandle = manager.load(body);
+        const asset_handle headHandle = manager.load(head);
+        const asset_handle spareHandle = manager.load(spare);
+        manager.flush();
+        for (const asset_id &id : std::array{robot, body, head, spare}) {
+            REQUIRE(pipeline.database->status_of(id) == asset_record_status::MISSING_SOURCE);
+            REQUIRE(manager.state_of(id) == asset_state::FAILED);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(id)).is(assets_error::NOT_FOUND));
+            CHECK(fixture.count(asset_event_kind::FAILED, id) == 1);
+        }
+        u32 expectedErrors = 4;
+        const auto checkQuiet = [&]() {
+            fixture.events.clear();
+            for (u32 frame = 0; frame < 2; ++frame) {
+                CAPTURE(frame);
+                CHECK(fixture.tick() == 0);
+                CHECK(fixture.controller.last_report().sourcesReimported == 0);
+                CHECK(fixture.events.empty());
+                CHECK(logs.count(core::log_level::ERR) == expectedErrors);
+            }
+        };
+        checkQuiet();
+
+        std::string expected = "robot";
+        bool droppedHead = false;
+        SUBCASE("identical owner and child hashes") {
+            pipeline.write_source("robot.ta", ORIGINAL);
+        }
+        SUBCASE("changed hashes do not schedule duplicate retries") {
+            pipeline.write_source("robot.ta", "sub Body\nsub Head\nrobot v2");
+            expected = "robot v2";
+        }
+        SUBCASE("a dropped child has no record to retry") {
+            pipeline.write_source("robot.ta", "sub Body\nrobot");
+            droppedHead = true;
+        }
+        SUBCASE("a failed restoration followed by the original bytes") {
+            pipeline.write_source("robot.ta", "fail\nbroken");
+            ++expectedErrors;
+            CHECK(fixture.tick() == 0);
+            CHECK(pipeline.database->status_of(robot) == asset_record_status::IMPORT_FAILED);
+            CHECK(ownerHandle.state() == asset_state::FAILED);
+            CHECK(bodyHandle.state() == asset_state::FAILED);
+            CHECK(headHandle.state() == asset_state::FAILED);
+            CHECK(fixture.events.empty());
+            checkQuiet();
+            pipeline.write_source("robot.ta", ORIGINAL);
+        }
+
+        const u32 retries = droppedHead ? 2u : 3u;
+        CHECK(fixture.tick() == retries);
+        CHECK(fixture.controller.last_report().sourcesReimported == 1);
+        CHECK(fixture.events.size() == retries);
+        CHECK(fixture.count(asset_event_kind::LOADED, robot) == 1);
+        CHECK(fixture.count(asset_event_kind::LOADED, body) == 1);
+        CHECK(ownerHandle.state() == asset_state::LOADED);
+        CHECK(bodyHandle.state() == asset_state::LOADED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(ownerHandle.get<test_asset>()).content == expected);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(bodyHandle.get<test_asset>()).content == "Body:" + expected);
+        if (droppedHead) {
+            CHECK_FALSE(pipeline.database->contains(head));
+            CHECK(headHandle.state() == asset_state::FAILED);
+        } else {
+            CHECK(fixture.count(asset_event_kind::LOADED, head) == 1);
+            CHECK(headHandle.state() == asset_state::LOADED);
+            CHECK(CONJURE_REQUIRE_NOT_NULL(headHandle.get<test_asset>()).content == "Head:" + expected);
+        }
+        CHECK(spareHandle.state() == asset_state::FAILED);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(spare)).is(assets_error::NOT_FOUND));
+        checkQuiet();
+    }
+
     TEST_CASE("regression - an importer change in the meta is honoured by hot reload") {
         reload_fixture fixture = {};
         conjure::testing::log_capture logs = {};
