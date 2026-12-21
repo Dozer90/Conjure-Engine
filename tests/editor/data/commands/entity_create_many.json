@@ -17,6 +17,11 @@
               0
             ]
           }
+        },
+        {
+          "guid": {
+            "value": "a1f9cecf-251e-47e2-9adc-a94b70c52798"
+          }
         }
       ],
       "guids": [
@@ -31,7 +36,14 @@
   "expect": {
     "ok": true,
     "result": {
-      "count": 5
+      "count": 5,
+      "guids": [
+        "959575f7-a2b1-5494-9e8b-dd157cb0a93e",
+        "a1f9cecf-251e-47e2-9adc-a94b70c52798",
+        "bd87dcb7-a7b5-5146-b75f-5862c2944596",
+        "0b98a448-d2d0-5e3a-baf8-c093aee0f588",
+        "a8e6b70b-d1bd-568c-b285-262248f760ad"
+      ]
     }
   }
 }

@@ -34,7 +34,7 @@ namespace conjure::editor::support {
         /// component given without a value (render-settings design 2.5). A seed is the scene-level resolution in effect
         /// with every override flag false, so a seed never changes what the next one reads; what can is a change to
         /// which render_settings wins (changes_scene_winner), after which apply_components clears both slots.
-        /// entity.create_many gives every copy its final guid before any override is applied, so a command of 100000
+        /// entity.create_many gives every copy its initial guid before any override is applied, so a command of 100000
         /// overrides seeds once per slot unless its overrides change a winner.
         /// </summary>
         struct seed_memo {
@@ -328,8 +328,8 @@ namespace conjure::editor::support {
             std::vector<std::optional<core::json::document>> seededOverrides(overrideCount);
             bool overrideSeeded = false;
 
-            // Every copy is named and has its final guid before any override is applied: a guid decides a priority
-            // tie between render_settings components, so a seed an override takes reads the guids the copies keep.
+            // Name and identify every copy before applying overrides. A guid decides a priority tie between
+            // render_settings components, so each seed must see the guids in effect at that point in the command.
             std::vector<core::uuid> resultGuids = {};
             resultGuids.reserve(count);
             std::optional<core::error> failure = std::nullopt;
@@ -357,6 +357,8 @@ namespace conjure::editor::support {
                 }
                 resultGuids.push_back(guid.value());
             }
+            // Replay starts with these guids. An earlier override can refer to one that a later override replaces.
+            const core::json::document replayGuids = guid_array(resultGuids);
             if (overrideCount > 0 && !failure.has_value()) {
                 // Walked in order: indexing a JSON array is linear, so overrides[index] would make this quadratic.
                 usize index = 0;
@@ -368,6 +370,13 @@ namespace conjure::editor::support {
                             failure = patched.get_error();
                             break;
                         }
+                        // A guid component write rebinds the scene index. The reply and undo need the guid it kept.
+                        const core::result<core::uuid> guid = scene.ensure_guid(created[index]);
+                        if (!guid.has_value()) {
+                            failure = wrap(guid.get_error());
+                            break;
+                        }
+                        resultGuids[index] = guid.value();
                         overrideSeeded = overrideSeeded || seededOverrides[index].has_value();
                     }
                     ++index;
@@ -392,7 +401,7 @@ namespace conjure::editor::support {
             command_request replay = {};
             replay.name = "entity.create_many";
             replay.args = core::json::document::from_value(invocation.args);
-            replay.args.set("guids", guid_array(resultGuids));
+            replay.args.set("guids", replayGuids);
             // The redo applies the values given, never a new seed.
             if (seededShared.has_value()) {
                 replay.args.set("components", with_seeds(invocation.args["components"], *seededShared));

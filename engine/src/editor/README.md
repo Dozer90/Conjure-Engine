@@ -32,7 +32,9 @@ core/commands/         one file per command group (session, editor, theme, histo
 core/game_ui/          game_ui_codegen (private): the C# facades of the project's UI documents (below)
 core/component_access  component JSON in protocol form (entity refs as guid strings, aliases, suffix lookup); refuses
                        raw changes the scene would not see (parent, children, prefab marker writes, removing the
-                       guid) and routes guid, name, layer and disabled through the scene (code sweep F087)
+                       guid) and routes guid, name, layer and disabled through the scene (code sweep F087).
+                       entity.create_many returns each copy's guid after overrides. Undo destroys the copies
+                       by those guids. Redo starts from the original guids and applies the overrides in order.
 core/protocol/         protocol_message, line_splitter, protocol_server, access_token, audit_log, transports (tcp,
                        stdio, loopback)
 core/net/              socket.h + socket_win32.cpp / socket_posix.cpp

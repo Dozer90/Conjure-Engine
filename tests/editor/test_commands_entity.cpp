@@ -429,6 +429,112 @@ TEST_SUITE("editor/commands_entity") {
         ) == protocol_error_code::INVALID_ARGS);
     }
 
+    TEST_CASE("entity.create_many - a guid override identifies the copy in the reply, undo and redo") {
+        editor_test::headless_editor editor = {};
+        const std::string first = core::uuid::generate().to_string();
+        const std::string original = core::uuid::generate().to_string();
+        const std::string replacement = core::uuid::generate().to_string();
+        const core::json::document result = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 2},
+            {"guids", core::json::array({first, original})},
+            {"overrides",
+             core::json::array({
+               core::json::document::object(),
+               core::json::object({{"guid", core::json::object({{"value", replacement}})}}),
+             })},
+          })
+        );
+        REQUIRE(result.root()["guids"].size() == 2);
+        CHECK(result.root()["guids"][0].as_string() == first);
+        CHECK(result.root()["guids"][1].as_string() == replacement);
+        const auto missing = [&editor](const std::string &guid) {
+            CHECK(editor.fail(
+              "entity.get",
+              core::json::object({{"entity", guid}})
+            ) == protocol_error_code::ENTITY_NOT_FOUND);
+        };
+        const auto check_copies = [&]() {
+            CHECK(editor.scene().world().entity_count() == 2);
+            const core::json::document copy = editor.ok("entity.get", core::json::object({{"entity", replacement}}));
+            CHECK(copy.root()["name"].as_string() == "Entity_1");
+            CHECK(copy.root()["guid"].as_string() == replacement);
+            const core::json::document kept = editor.ok("entity.get", core::json::object({{"entity", first}}));
+            CHECK(kept.root()["name"].as_string() == "Entity_0");
+            missing(original);
+            CHECK(editor.scene().validate().has_value());
+        };
+        check_copies();
+        (void) editor.ok("history.undo");
+        CHECK(editor.scene().world().entity_count() == 0);
+        missing(first);
+        missing(original);
+        missing(replacement);
+        (void) editor.ok("history.redo");
+        check_copies();
+    }
+
+    TEST_CASE("entity.create_many - redo starts from the generated guids before applying overrides in order") {
+        editor_test::headless_editor editor = {};
+        const std::string first = core::uuid::generate().to_string();
+        const std::string second = core::uuid::generate().to_string();
+        // The alias and the registered name address the same component. The first copy briefly owns the
+        // second copy's final guid. Starting a redo with the final guids would make that write a duplicate.
+        const core::json::document result = editor.ok(
+          "entity.create_many",
+          core::json::object({
+            {"count", 2},
+            {"overrides",
+             core::json::array({
+               core::json::object({
+                 {"guid", core::json::object({{"value", second}})},
+                 {"conjure.scene.guid", core::json::object({{"value", first}})},
+               }),
+               core::json::object({{"guid", core::json::object({{"value", second}})}}),
+             })},
+          })
+        );
+        REQUIRE(result.root()["guids"].size() == 2);
+        CHECK(result.root()["guids"][0].as_string() == first);
+        CHECK(result.root()["guids"][1].as_string() == second);
+        (void) editor.ok("history.undo");
+        (void) editor.ok("history.redo");
+        const core::json::document a = editor.ok("entity.get", core::json::object({{"entity", first}}));
+        const core::json::document b = editor.ok("entity.get", core::json::object({{"entity", second}}));
+        CHECK(a.root()["name"].as_string() == "Entity_0");
+        CHECK(b.root()["name"].as_string() == "Entity_1");
+    }
+
+    TEST_CASE("entity.create_many - a duplicate, null or malformed guid override rolls back every copy") {
+        editor_test::headless_editor editor = {};
+        const std::string existing = editor.create_entity("Existing");
+        const std::string first = core::uuid::generate().to_string();
+        const usize entries = editor.context().undo().size();
+        const auto refused = [&](const std::string &guid) {
+            CAPTURE(guid);
+            CHECK(editor.fail(
+              "entity.create_many",
+              core::json::object({
+                {"count", 2},
+                {"overrides",
+                 core::json::array({
+                   core::json::object({{"guid", core::json::object({{"value", first}})}}),
+                   core::json::object({{"guid", core::json::object({{"value", guid}})}}),
+                 })},
+              })
+            ) == protocol_error_code::INVALID_ARGS);
+            CHECK(editor.context().undo().size() == entries);
+            CHECK(editor.scene().world().entity_count() == 1);
+            CHECK(editor.scene().find_guid(core::uuid::parse(first).value()).is_null());
+            CHECK(editor.scene().validate().has_value());
+        };
+        refused(existing);
+        refused(first);
+        refused(core::uuid::null().to_string());
+        refused("not-a-guid");
+    }
+
     TEST_CASE("entity.set_transform / entity.get - local and world space, undo restores the local transform") {
         editor_test::headless_editor editor = {};
         const std::string parent = editor.create_entity("P");
