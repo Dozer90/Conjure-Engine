@@ -148,7 +148,10 @@ struct asset_manager::state {
     u32 jobsInFlight = 0;
     completion_queue completions = {};
     std::vector<load_completion> drained = {};
-    std::vector<u32> finalising = {};                          // slot indices awaiting finalise, arrival order
+    // One entry per asynchronously waiting stage, priority first and FIFO within each level.
+    // Remove it before changing the sort key. A blocking load can temporarily take a stage
+    // off the list while keeping awaitingFinalise set for cycle detection.
+    std::vector<u32> finalising = {};
     std::vector<u32> failedSlots = {};                         // slots that entered FAILED; compacted by failed_ids
     std::vector<retired_payload> retired = {};
     std::vector<pending_event> events = {};
@@ -286,7 +289,6 @@ struct asset_manager::state {
     }
 
     void drain_completions() {
-        drained.clear();
         completions.drain(drained);
         for (load_completion &completion : drained) {
             // Every scheduled job produces exactly one completion, so the in-flight count comes
@@ -361,7 +363,7 @@ struct asset_manager::state {
 
         set_state(slot, data.isReload ? asset_state::RELOADING : asset_state::FINALISING);
         data.awaitingFinalise = true;
-        finalising.push_back(slot.index);
+        insert_finaliser(slot.index);
     }
 
     /// <summary>
@@ -418,43 +420,52 @@ struct asset_manager::state {
         return true;
     }
 
-    void finalise_pass() {
-        if (finalising.empty()) {
-            return;
-        }
-        // HIGH first, FIFO within a level.
-        std::stable_sort(finalising.begin(), finalising.end(), [this](u32 left, u32 right) {
+    void insert_finaliser(u32 index) {
+        // Jobs can finish out of order. Priorities and sequence numbers stay fixed until
+        // the slot leaves this list, so a frame with no arrivals needs no sorting.
+        const auto before = [this](u32 left, u32 right) {
             const slot_data &a = slots.data(slots.at(left));
             const slot_data &b = slots.data(slots.at(right));
             if (a.priority != b.priority) {
                 return a.priority > b.priority;
             }
             return a.sequence < b.sequence;
-        });
+        };
+        const auto position = std::upper_bound(finalising.begin(), finalising.end(), index, before);
+        finalising.insert(position, index);
+    }
 
+    void leave_finalise_list(const asset_slot &slot, slot_data &data) {
+        // finalise_slot clears the flag before it can fail. The pass itself compacts that
+        // entry, so an error there must never erase from the vector being traversed.
+        if (data.awaitingFinalise) {
+            data.awaitingFinalise = false;
+            std::erase(finalising, slot.index);
+        }
+    }
+
+    void finalise_pass() {
+        if (finalising.empty()) {
+            return;
+        }
         const auto start = std::chrono::steady_clock::now();
-        u32 finalised = 0;
-        std::vector<u32> remaining = {};
-        remaining.reserve(finalising.size());
+        usize remaining = 0;
         bool budgetExhausted = false;
         for (const u32 index : finalising) {
             asset_slot &slot = slots.at(index);
             slot_data &data = slots.data(slot);
-            const asset_state current = slot.state.load(std::memory_order_acquire);
-            if (current != asset_state::FINALISING && current != asset_state::RELOADING) {
-                continue;   // failed or reset meanwhile
+            if (!data.awaitingFinalise) {
+                continue;   // defensive: an abandoned stage should already have left the list
             }
             if (budgetExhausted || !dependencies_terminal(data)) {
-                remaining.push_back(index);
+                finalising[remaining] = index;
+                ++remaining;
                 continue;
             }
             finalise_slot(slot, data);
-            ++finalised;
-            if (finalised >= 1 && std::chrono::steady_clock::now() - start >= finaliseBudget) {
-                budgetExhausted = true;
-            }
+            budgetExhausted = std::chrono::steady_clock::now() - start >= finaliseBudget;
         }
-        finalising.swap(remaining);
+        finalising.resize(remaining);
     }
 
     void finalise_slot(asset_slot &slot, slot_data &data) {
@@ -539,7 +550,8 @@ struct asset_manager::state {
         // shutdown) through drain_completions(), which owns the in-flight accounting.
         data.cpuOutput = make_null_payload();
         data.pendingDependencyHandles.clear();
-        data.awaitingFinalise = false;
+        // A cycle can fail a waiting stage between passes. A retry gets a new sequence number.
+        leave_finalise_list(slot, data);
         data.lastError = failure;
         if (data.isReload) {
             // The old payload stays published, and so do its dependencies.
@@ -690,7 +702,7 @@ struct asset_manager::state {
         if (current != asset_state::QUEUED && current != asset_state::LOADING && current != asset_state::FINALISING) {
             return false;   // not in a first load: UNLOADED, LOADED, RELOADING or FAILED
         }
-        std::erase(finalising, slot->index);
+        leave_finalise_list(*slot, data);
         discard_in_flight(*slot, data);   // a queue entry left behind is stale (queued is false)
         data.dependencyIds.clear();       // the list of a stage nothing will finalise
         return true;
@@ -732,8 +744,7 @@ struct asset_manager::state {
     void restart_stage(asset_slot &slot, slot_data &data) {
         data.cpuOutput = make_null_payload();
         data.pendingDependencyHandles.clear();
-        data.awaitingFinalise = false;
-        std::erase(finalising, slot.index);
+        leave_finalise_list(slot, data);
         if (data.isReload) {
             restore_published_dependencies(data);
         } else {
@@ -953,7 +964,7 @@ struct asset_manager::state {
                 // Still FINALISING/RELOADING: the async pipeline finalises it once the dependency lands.
                 const bool listed = std::find(finalising.begin(), finalising.end(), slot.index) != finalising.end();
                 if (data.awaitingFinalise && !listed) {
-                    finalising.push_back(slot.index);
+                    insert_finaliser(slot.index);
                 }
                 visiting.erase(slot.index);
                 return dependencyLoaded;

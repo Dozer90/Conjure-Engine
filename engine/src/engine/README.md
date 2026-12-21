@@ -297,10 +297,12 @@ with workers (performance round 2026-11, `09_cross_area_resolutions.md` 4 item 1
 - The scheduler, the per-run `context.view<...>()` idiom, the scene propagation, the physics pull, the renderer
   frame and the script runtime are allocation-free by their own gates (see their READMEs).
 
-What remains, by configuration: a Debug test executable (`_ITERATOR_DEBUG_LEVEL 2`) sees one block per frame,
-the container proxy of the local `std::vector` in `assets::detail::completion_queue::drain`
-(`asset_manager::update`), which `tests/integration/test_hierarchy_propagation.cpp` records as
-`EMPTY_FRAME_ALLOCATION_BUDGET = 1`; spawning and destroying 100 prefab instances per frame costs 20 blocks in
+The asset manager swaps two reusable completion buffers. The empty frame allocation budget is zero
+even with MSVC debug iterators, as checked in `tests/integration/test_hierarchy_propagation.cpp` and
+`tests/engine/test_ui_subsystem.cpp`. The same budget covers the warmed 10,000-entity hierarchy and a
+HUD whose score changes each frame.
+
+The separate budget for spawning and destroying 100 prefab instances per frame allows 20 blocks in
 Development and 258 in Debug (`prefab::instantiate_many`'s archive shape, link pass and report vectors,
 `core::event::finish_emit`'s graveyard vector behind `scene::bump_structure`, the temporary `command_buffer` of
 `world::drain_deferred`), none of them in this module (`test_prefab_spawn_destroy.cpp`,

@@ -1,7 +1,9 @@
 #include "conjure/testing/doctest.h"
+#include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
 #include "assets_test_support.h"
 
+#include "../core/jobs/jobs_test_support.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 
@@ -314,6 +316,136 @@ TEST_SUITE("assets/asset_manager_load") {
         CHECK(order[2] == test_id(4));
         CHECK(order[3] == test_id(1));
         manager.unsubscribe(subscription);
+    }
+
+    TEST_CASE("regression - F307 waiting to finalise on a shared dependency allocates nothing per update [parallel]") {
+        parking_controls parking = {};
+        pipeline_fixture fixture(1);
+        park_release release(parking);
+        asset_manager &manager = *fixture.manager;
+        auto source = std::make_unique<parking_source>(parking, park_point::READ);
+        source->inner().add(make_test_blob(test_id(1), "first", {test_id(3)}));
+        source->inner().add(make_test_blob(test_id(2), "second", {test_id(3)}));
+        source->inner().add(make_test_blob(test_id(3), "shared"));
+        manager.swap_source(std::move(source));
+
+        const asset_handle first = manager.load(test_id(1));
+        const asset_handle second = manager.load(test_id(2));
+        manager.update();
+        fixture.jobs.wait_idle();
+        // The first update may already have drained either parent. Drain both and hold the next read.
+        parking.park = true;
+        manager.update();
+        manager.update();
+        REQUIRE(first.state() == asset_state::FINALISING);
+        REQUIRE(second.state() == asset_state::FINALISING);
+        REQUIRE(manager.state_of(test_id(3)) == asset_state::LOADING);
+        constexpr u32 MAX_POLLS = 60'000'001;
+        const auto reading = [&parking] { return parking.callsInProgress.load() != 0; };
+        REQUIRE(conjure::testing::spin_until_polls(reading, MAX_POLLS));
+
+        for (u32 pass = 0; pass < 3; ++pass) {
+            CONJURE_CHECK_NO_ALLOCATIONS(manager.update());
+            CHECK(first.state() == asset_state::FINALISING);
+            CHECK(second.state() == asset_state::FINALISING);
+        }
+        parking.park = false;
+        manager.flush();
+        CHECK(first.state() == asset_state::LOADED);
+        CHECK(second.state() == asset_state::LOADED);
+        CHECK(manager.stats().pending == 0);
+    }
+
+    TEST_CASE("regression - F307 budgeted finalisation keeps priority and FIFO as new work arrives") {
+        load_fixture fixture = {};
+        asset_manager_desc desc = {};
+        desc.jobs = &fixture.pipeline.jobs;
+        desc.finaliseBudgetSeconds = 0.0;
+        auto source = std::make_unique<memory_asset_source>();
+        source->add(make_test_blob(test_id(1), "parent", {test_id(2)}));
+        for (u64 index = 2; index <= 7; ++index) {
+            source->add(make_test_blob(test_id(index), "ready"));
+        }
+        desc.source = std::move(source);
+        asset_manager manager(std::move(desc));
+        register_test_types(manager.types());
+        event_log observed(manager);
+
+        const asset_handle parent = manager.load(test_id(1), asset_load_priority::HIGH);
+        const asset_handle low = manager.load(test_id(3), asset_load_priority::LOW);
+        const asset_handle first = manager.load(test_id(6), asset_load_priority::NORMAL);
+        const asset_handle second = manager.load(test_id(5), asset_load_priority::NORMAL);
+        manager.update();
+        REQUIRE(parent.state() == asset_state::FINALISING);
+        REQUIRE(manager.state_of(test_id(2)) == asset_state::QUEUED);
+        REQUIRE(first.state() == asset_state::LOADED);
+        REQUIRE(second.state() == asset_state::FINALISING);
+        REQUIRE(low.state() == asset_state::FINALISING);
+        REQUIRE(observed.events.size() == 1);
+        CHECK(observed.events.front().id == test_id(6));
+
+        // The dependency inherited HIGH. Once it completes, the parent precedes the later HIGH request.
+        const asset_handle lateNormal = manager.load(test_id(4), asset_load_priority::NORMAL);
+        const asset_handle lateHigh = manager.load(test_id(7), asset_load_priority::HIGH);
+        const std::array<asset_id, 6> remaining = {
+          test_id(2), test_id(1), test_id(7), test_id(5), test_id(4), test_id(3)
+        };
+        for (const asset_id &id : remaining) {
+            const usize before = observed.events.size();
+            manager.update();
+            REQUIRE(observed.events.size() == before + 1);
+            CHECK(observed.events.back().kind == asset_event_kind::LOADED);
+            CHECK(observed.events.back().id == id);
+        }
+        CHECK(lateHigh.state() == asset_state::LOADED);
+        CHECK(lateNormal.state() == asset_state::LOADED);
+        CHECK(manager.stats().pending == 0);
+        manager.unsubscribe(observed.subscription);
+    }
+
+    TEST_CASE("regression - F307 a cycle failed by a blocking load leaves no stale place in the finalise queue") {
+        conjure::testing::log_capture logs = {};
+        logs.allow_errors();
+        load_fixture fixture = {};
+        asset_manager_desc desc = {};
+        desc.jobs = &fixture.pipeline.jobs;
+        desc.finaliseBudgetSeconds = 0.0;
+        auto source = std::make_unique<memory_asset_source>();
+        memory_asset_source &blobs = *source;
+        blobs.add(make_test_blob(test_id(1), "cyclic", {test_id(3)}));
+        blobs.add(make_test_blob(test_id(2), "peer", {test_id(3)}));
+        blobs.add(make_test_blob(test_id(3), "shared", {test_id(1)}));
+        desc.source = std::move(source);
+        asset_manager manager(std::move(desc));
+        register_test_types(manager.types());
+        event_log observed(manager);
+
+        const asset_handle cyclic = manager.load(test_id(1));
+        const asset_handle peer = manager.load(test_id(2));
+        manager.update();
+        REQUIRE(cyclic.state() == asset_state::FINALISING);
+        REQUIRE(peer.state() == asset_state::FINALISING);
+        REQUIRE(manager.state_of(test_id(3)) == asset_state::QUEUED);
+
+        // Discover the cycle between updates. The peer can now use the failed dependency's fallback.
+        CONJURE_CHECK_ERROR(manager.load_blocking(test_id(3)), assets_error::CYCLIC_DEPENDENCY);
+        REQUIRE(cyclic.state() == asset_state::FAILED);
+        REQUIRE(manager.state_of(test_id(3)) == asset_state::FAILED);
+        blobs.add(make_test_blob(test_id(1), "repaired"));
+        manager.retry_failed(test_id(1));
+
+        // The repaired stage returns before the next pass. Only the older peer gets this frame's budget.
+        manager.update();
+        CHECK(peer.state() == asset_state::LOADED);
+        CHECK(cyclic.state() == asset_state::FINALISING);
+        CHECK(observed.count(asset_event_kind::FAILED) == 2);
+        REQUIRE(observed.count(asset_event_kind::LOADED) == 1);
+        CHECK(observed.events.back().id == test_id(2));
+        manager.update();
+        CHECK(cyclic.state() == asset_state::LOADED);
+        CHECK(observed.events.back().id == test_id(1));
+        CHECK(manager.stats().pending == 0);
+        manager.unsubscribe(observed.subscription);
     }
 
     TEST_CASE("load - raising the priority of a queued load takes effect") {

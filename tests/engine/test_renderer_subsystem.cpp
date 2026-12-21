@@ -484,10 +484,8 @@ TEST_SUITE("engine/renderer_subsystem") {
         renderer_subsystem *subsystem = renderer_subsystem::find(app.subsystems());
         REQUIRE(subsystem != nullptr);
 
-        // The empty frame's own cost in this executable (0 in Development; an MSVC Debug build sees the
-        // debug-iterator block of asset_manager::update, test_hierarchy_propagation.cpp): the extraction must add
-        // nothing to it. The gate is relative, so a standard library whose empty frame costs more or less than
-        // MSVC's (libstdc++, libc++) measures its own baseline.
+        // Extraction must add nothing to the empty frame. Measure this executable's baseline here.
+        // test_hierarchy_propagation.cpp separately enforces zero even with MSVC debug iterators.
         CONJURE_REQUIRE_OK(app.step_frame());
         CONJURE_REQUIRE_OK(app.step_frame());
         u64 emptyFrame = 0;

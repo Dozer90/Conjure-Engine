@@ -92,10 +92,9 @@ using namespace conjure::testing;
 
 namespace {
 
-    // The frame loop's own per-frame cost, recorded in docs/design/09_cross_area_resolutions.md 4 item 15a (the same
-    // budget as test_hierarchy_propagation.cpp): 0 in Development; an MSVC Debug build sees the debug-iterator block
-    // of asset_manager::update. This budget may only go down, never up.
-    constexpr u64 EMPTY_FRAME_ALLOCATION_BUDGET = 1;
+    // Like test_hierarchy_propagation.cpp, require zero even with MSVC debug iterators.
+    // This budget may only go down, never up.
+    constexpr u64 EMPTY_FRAME_ALLOCATION_BUDGET = 0;
 
     // A red screen over the whole surface with a button in its top-left quarter of the 1920 x 1080 reference, which
     // emits Clicked when clicked.

@@ -70,7 +70,10 @@ Load states: `UNLOADED -> QUEUED -> LOADING -> FINALISING -> LOADED` (or `FAILED
 `LOADED -> RELOADING -> LOADED` with the old payload published until the new one finalises; a
 failed reload keeps the old payload and fires `RELOAD_FAILED`. A dependent finalises only once every
 dependency is terminal; a FAILED dependency does not fail it (one WARN; read the fallback through the
-ref). `update()` finalises at least one slot per call and stops once `finaliseBudget` is spent.
+ref). When a slot is ready, `update()`
+finalises at least one before enforcing `finaliseBudget`. Completed stages enter the finalisation queue
+by priority and then request order. Waiting entries keep their order and reuse that storage
+across frames while their dependencies load.
 Payloads replaced by a publish or dropped by `collect()` live `RETIRE_FRAMES` (2) more frames, so a
 pointer from `get()` is valid until the end of the next frame, except that `unregister_type` frees the retired
 payloads of the type it removes at once, because their deleter is the registering module's code (code sweep A9-1):

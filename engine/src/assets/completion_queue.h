@@ -52,17 +52,12 @@ namespace conjure::assets::detail {
             }
 
             /// <summary>
-            /// Moves every queued completion into 'out' (appending) in arrival order.
+            /// Replaces 'out' with all queued completions in arrival order, reusing both buffers.
             /// </summary>
             void drain(std::vector<load_completion> &out) {
-                std::vector<load_completion> taken = {};
-                {
-                    const std::scoped_lock lock(mMutex);
-                    taken.swap(mItems);
-                }
-                for (load_completion &item : taken) {
-                    out.push_back(std::move(item));
-                }
+                out.clear();   // release any previous payloads outside the lock
+                const std::scoped_lock lock(mMutex);
+                out.swap(mItems);
             }
 
             [[nodiscard]] usize size() {

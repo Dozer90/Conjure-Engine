@@ -41,6 +41,20 @@ namespace conjure::testing {
     };
 
     /// <summary>
+    /// Polls for a signal without reading a clock. The bound only guards against a missing signal.
+    /// </summary>
+    template <typename Predicate>
+    [[nodiscard]] bool spin_until_polls(Predicate &&ready, u32 maxPolls = 10'000'001) {
+        for (u32 poll = 0; poll < maxPolls; ++poll) {
+            if (ready()) {
+                return true;
+            }
+            std::this_thread::yield();
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Yields until the predicate holds or the timeout expires. Returns the predicate's final value
     /// so a timed-out wait fails the test instead of hanging it.
     /// </summary>
