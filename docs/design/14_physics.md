@@ -602,6 +602,15 @@ sensor, so its pair with a body that falls asleep keeps being found every step: 
 `TRIGGER_ENTER`. A kinematic or dynamic trigger behaves the same while it is active; asleep (`START_ASLEEP`, `sleep`) it
 pairs with active bodies only.
 
+Amended 2026-12-22 (#298). `stats.droppedContactEvents` adds up two causes, counted apart. A full budget drops a raw
+record past `maxContactEventsPerStep`, a merged record or event past it, or a synthesised exit past it, since each of
+those buffers is sized by the setting; the raw-record and event-buffer overflows give a rate-limited WARN that names
+the setting, and only this cause is helped by raising it. A raw record whose participant slot has no buffer is a sizing
+error of the collector, not a full budget: it asserts in Debug and Development, and otherwise the record is dropped
+without using the budget, still counted in `droppedContactEvents`. The listener keeps the first invalid slot and the
+valid range at that moment, and after the join, outside Jolt's locks, the owner logs a rate-limited ERROR naming them
+and the number of slot drops (section 6). No drop of either kind goes uncounted.
+
 ### 3.7 `physics.pull_transforms` (FIXED_END, PARALLEL, `before("physics.contact_events")`)
 
 Declared access: writes `scene::local_transform`, `scene::interpolated_transform`, `rigid_body`, `character_controller`;
@@ -879,6 +888,8 @@ class physics_debug_draw {           // implemented by the engine over renderer 
 | Body API on a body of a kind the command cannot act on (P18) | `WRONG_BODY_KIND` at the call, nothing queued; `character_move` on a body that is no character: `NOT_A_CHARACTER`. For an entity that was pending at the call, or whose kind changed before the push: dropped at the push, `stats.droppedCommands++` |
 | Command queue full | `COMMAND_QUEUE_FULL`, `stats.droppedCommands++`, rate-limited WARN |
 | Contact buffer full | records dropped, `stats.droppedContactEvents++`, rate-limited WARN suggesting `maxContactEventsPerStep` |
+| A contact record whose participant slot has no buffer (amended 2026-12-22, 3.6) | `CONJURE_ASSERT` in Debug and Development; otherwise the record is dropped without using the budget and counted in `stats.droppedContactEvents`; after the join an ERROR names the first invalid slot, the valid range and the slot drops, on the first 8 collector clears that find slot drops (one per affected step) and then every 1024th. Raising `maxContactEventsPerStep` does not help: the slot count is wrong |
+| `jolt_job_system` used before `init()` (its helper or slot count, or a dispatch; amended 2026-12-22) | `CONJURE_FATAL_ASSERT` in every build; if the assertion handler continues, the counts are 0 and the dispatch returns without running |
 | `PhysicsSystem::Update` returns an error flag | `stats.updateErrors++`, rate-limited WARN with the flag name and the setting to raise; simulation continues |
 | Query during a step / owner-thread API off thread | `CONJURE_ASSERT` + empty result (`STEP_IN_PROGRESS`) / `CONJURE_ASSERT` + `WRONG_THREAD` |
 | `register_systems` before `attach`; `attach` twice | `NOT_ATTACHED`; `ALREADY_ATTACHED` |
