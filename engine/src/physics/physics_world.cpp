@@ -66,7 +66,6 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     }
     gravity = settings.gravity;
 
-    const u32 threadCount = jobs->worker_count() + 1;
     jobSystem.init(settings.maxJobs, settings.maxBarriers, *jobs);
     tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(settings.tempAllocatorBytes);
     layerTables = std::make_unique<jolt::layer_tables>(settings.layers);
@@ -95,7 +94,7 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
 
     awake = std::make_unique<std::atomic<u8>[]>(settings.maxBodies);
     activation.bind(awake.get(), settings.maxBodies);
-    contacts.init(threadCount, settings.maxContactEventsPerStep, settings.estimateContactImpulses);
+    contacts.init(jobSystem.contact_slot_count(), settings.maxContactEventsPerStep, settings.estimateContactImpulses);
     physicsSystem->SetContactListener(&contacts);
     physicsSystem->SetBodyActivationListener(&activation);
 

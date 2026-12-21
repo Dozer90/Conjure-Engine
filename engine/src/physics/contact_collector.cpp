@@ -2,6 +2,7 @@
 
 #include "physics/jolt_conversions.h"
 
+#include "conjure/core/assert.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/platform_detect.h"
 
@@ -27,27 +28,27 @@ contact_collector::contact_collector() {}
 
 contact_collector::~contact_collector() {}
 
-void contact_collector::init(u32 threadCount, u32 capacity, bool estimateImpulses) {
+void contact_collector::init(u32 slotCount, u32 capacity, bool estimateImpulses) {
     mCapacity = capacity;
     mEstimateImpulses = estimateImpulses;
     mBuffers.clear();
-    ensure_threads(threadCount);
+    ensure_slots(slotCount);
     clear();
 }
 
-void contact_collector::ensure_threads(u32 threadCount) {
-    while (mBuffers.size() < threadCount) {
+void contact_collector::ensure_slots(u32 slotCount) {
+    while (mBuffers.size() < slotCount) {
         std::vector<raw_contact> buffer = {};
         buffer.reserve(mCapacity);
         mBuffers.push_back(std::move(buffer));
     }
 }
 
-std::span<const raw_contact> contact_collector::buffer(u32 threadIndex) const noexcept {
-    if (threadIndex >= mBuffers.size()) {
+std::span<const raw_contact> contact_collector::buffer(u32 slotIndex) const noexcept {
+    if (slotIndex >= mBuffers.size()) {
         return {};
     }
-    return mBuffers[threadIndex];
+    return mBuffers[slotIndex];
 }
 
 void contact_collector::clear() noexcept {
@@ -147,18 +148,19 @@ void contact_collector::OnContactRemoved(const JPH::SubShapeIDPair &subShapePair
 }
 
 void contact_collector::record(const raw_contact &contact) noexcept {
-    const u32 threadIndex = core::jobs::job_system::thread_index();
-    if (threadIndex >= mBuffers.size()) {
+    const u32 slotIndex = core::jobs::job_system::current_parallel_slot();
+    CONJURE_ASSERT(slotIndex < mBuffers.size(), "contact slot outside the buffers reserved for this step");
+    if (slotIndex >= mBuffers.size()) {
         mDropped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    // The global budget keeps the merge buffers at mCapacity whatever the thread count does.
+    // The global budget keeps the merge buffers at mCapacity whatever the slot count does.
     if (mRecorded.fetch_add(1, std::memory_order_relaxed) >= mCapacity) {
         mRecorded.fetch_sub(1, std::memory_order_relaxed);
         mDropped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    std::vector<raw_contact> &buffer = mBuffers[threadIndex];
+    std::vector<raw_contact> &buffer = mBuffers[slotIndex];
     if (buffer.size() >= buffer.capacity()) {
         mRecorded.fetch_sub(1, std::memory_order_relaxed);
         mDropped.fetch_add(1, std::memory_order_relaxed);

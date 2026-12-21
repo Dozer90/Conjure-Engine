@@ -206,7 +206,7 @@ namespace conjure::core::jobs {
 
             /// <summary>
             /// Splits [0, count) into ranges of at most 'grain' elements (a grain of 0 counts as
-            /// 1), runs them across the workers and the caller, and returns when every range has
+            /// 1), runs them on the caller, workers and any helping waiters, and returns when every range has
             /// finished. Runs the whole range inline when there are no workers or count <= grain.
             /// The body is referenced, not copied, and the dispatch does not allocate once the
             /// block pool has warmed up. Nesting from inside a job or another parallel_for is fine.
@@ -215,13 +215,41 @@ namespace conjure::core::jobs {
             void parallel_for(usize count, usize grain, const std::function<void(usize begin, usize end)> &body);
 
             /// <summary>
+            /// Upper bound on the number of slots needed by parallel_for_slots with these arguments.
+            /// Zero for no work, one for inline work. Size the storage before dispatch and keep the
+            /// same worker configuration through the join.
+            /// </summary>
+            [[nodiscard]] u32 parallel_slot_count(usize count, usize grain) const noexcept;
+
+            /// <summary>
+            /// Like parallel_for(count, grain, body), with a stable scratch slot per participating thread
+            /// for this call. The caller has slot 0 even on a worker. Workers and helping waiters get
+            /// consecutive slots from 1 in order of arrival. Adjacent grains can share a group. With
+            /// G groups there are at most G - 1 short acquisitions of the dispatch's slot table lock.
+            /// Scratch may be read after the join. Finish using it before a reentrant wait
+            /// that could run another range on this same thread.
+            /// </summary>
+            void parallel_for_slots(
+              usize count,
+              usize grain,
+              const std::function<void(usize begin, usize end, u32 slot)> &body
+            );
+
+            /// <summary>
+            /// Slot of the innermost parallel_for_slots body on this thread, including its synchronous
+            /// callbacks. Zero outside such a body. Nested dispatch restores the enclosing slot.
+            /// </summary>
+            [[nodiscard]] static u32 current_parallel_slot() noexcept;
+
+            /// <summary>
             /// Per-index variant with grain = max(1, count / (workerCount * 4)).
             /// </summary>
             void parallel_for(usize count, const std::function<void(usize index)> &body);
 
             /// <summary>
             /// 0 on the main thread and on any thread that is not a job system worker; 1..N on
-            /// the workers of the system that owns them.
+            /// the workers of the system that owns them. A worker helping another pool keeps its
+            /// own pool's index, so use parallel_for_slots for private scratch.
             /// </summary>
             [[nodiscard]] static u32 thread_index() noexcept;
 

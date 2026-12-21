@@ -100,6 +100,9 @@ namespace conjure::text::testing {
             public:
                 core::result<detail::glyph_image_info> measure(const detail::glyph_raster_request &request) override {
                     const fake_context_use use(*mBusy, *mCounters);
+                    if (mCounters->measureGate && !mCounters->measureGate(*mCounters)) {
+                        return core::error(core::error_code::INVALID_ARGUMENT, "the fake's measure gate timed out");
+                    }
                     if (request.glyph == FAKE_REFUSED_GLYPH) {
                         return core::error(core::error_code::INVALID_ARGUMENT, "the fake refuses this glyph");
                     }
@@ -114,6 +117,9 @@ namespace conjure::text::testing {
                         return core::error(core::error_code::INVALID_ARGUMENT, "the buffer does not match the image");
                     }
                     std::copy(drawn.begin(), drawn.end(), pixels.begin());
+                    if (mCounters->renderObserver) {
+                        mCounters->renderObserver(request.glyph, pixels);
+                    }
                     ++mCounters->glyphsRendered;
                     return {};
                 }
@@ -166,7 +172,13 @@ namespace conjure::text::testing {
     }
 
     fake_glyph_rasteriser::fake_glyph_rasteriser() :
-        mCounters(std::make_shared<fake_rasteriser_counters>()) {}
+        fake_glyph_rasteriser(fake_measure_gate{}) {}
+
+    fake_glyph_rasteriser::fake_glyph_rasteriser(fake_measure_gate gate, fake_render_observer observer) :
+        mCounters(std::make_shared<fake_rasteriser_counters>()) {
+        mCounters->measureGate = std::move(gate);
+        mCounters->renderObserver = std::move(observer);
+    }
 
     fake_glyph_rasteriser::~fake_glyph_rasteriser() = default;
 
@@ -179,7 +191,10 @@ namespace conjure::text::testing {
     }
 
     scoped_fake_rasteriser::scoped_fake_rasteriser() :
-        mRasteriser(std::make_shared<fake_glyph_rasteriser>()) {
+        scoped_fake_rasteriser(fake_measure_gate{}) {}
+
+    scoped_fake_rasteriser::scoped_fake_rasteriser(fake_measure_gate gate, fake_render_observer observer) :
+        mRasteriser(std::make_shared<fake_glyph_rasteriser>(std::move(gate), std::move(observer))) {
         detail::install_glyph_rasteriser(mRasteriser);
     }
 

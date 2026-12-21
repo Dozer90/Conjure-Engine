@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <memory>
 #include <numeric>
 #include <span>
@@ -390,8 +391,7 @@ namespace conjure::text {
             asked.scratchOffset = offset;
         }
 
-        // 'slot' is the thread's index within the job system rasterise() was given, 0 for every other thread: only
-        // the thread that called rasterise() runs outside that system.
+        // The job system reserves a slot for each participant. The scratch remains valid through pack().
         void rasterise_range(usize begin, usize end, u32 slot) {
             CONJURE_ASSERT(slot < workers.size(), "a glyph pool worker slot is out of range");
             worker &thread = workers[slot];
@@ -729,17 +729,18 @@ namespace conjure::text {
             return;
         }
 
-        const usize threadCount = static_cast<usize>(jobs != nullptr ? jobs->worker_count() : 0) + 1;
-        if (pool.workers.size() < threadCount) {
-            pool.workers.resize(threadCount);
+        const usize count = pool.requests.size() - firstRequest;
+        const u32 slots = jobs != nullptr ? jobs->parallel_slot_count(count, GLYPH_POOL_REQUEST_GRAIN) : 1;
+        if (pool.workers.size() < slots) {
+            pool.workers.resize(slots);
         }
-        for (state::worker &thread : pool.workers) {
+        for (state::worker &thread : std::span(pool.workers).first(slots)) {
             thread.scratch.clear();
             thread.contextFailed = false;
         }
 
         // Each range then works through one font and size at a time; the packing below keeps request order.
-        pool.order.resize(pool.requests.size() - firstRequest);
+        pool.order.resize(count);
         std::iota(pool.order.begin(), pool.order.end(), firstRequest);
         std::sort(pool.order.begin(), pool.order.end(), [&pool](u32 left, u32 right) {
             const glyph_key &a = pool.requests[left].key;
@@ -750,11 +751,10 @@ namespace conjure::text {
 
         state *rasterising = &pool;
         if (jobs != nullptr) {
-            const auto range = [rasterising, jobs](usize begin, usize end) {
-                const bool inJobs = core::jobs::job_system::current() == jobs;
-                rasterising->rasterise_range(begin, end, inJobs ? core::jobs::job_system::thread_index() : 0u);
+            const auto range = [rasterising](usize begin, usize end, u32 slot) {
+                rasterising->rasterise_range(begin, end, slot);
             };
-            jobs->parallel_for(pool.order.size(), GLYPH_POOL_REQUEST_GRAIN, range);
+            jobs->parallel_for_slots(count, GLYPH_POOL_REQUEST_GRAIN, std::cref(range));
         } else {
             rasterising->rasterise_range(0, pool.order.size(), 0);
         }

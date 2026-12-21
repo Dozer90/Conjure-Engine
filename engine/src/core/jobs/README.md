@@ -145,6 +145,13 @@ message; every consumer of the umbrella header inherits the requirement.
   through a `(fn pointer, context)` pair, never copied, and all ranges are queued under one lock
   acquisition. Nested `parallel_for` and `parallel_for` from inside a job work because waiting
   helps. Inline when `count <= grain`, when there are no workers or when the system is not running.
+- **Participant slots.** Size scratch with `parallel_slot_count(count, grain)` before `parallel_for_slots`.
+  The caller gets slot 0, even on a worker. Other threads, including workers and outside waiters,
+  share a dispatch-local table that assigns slots from 1 in order of arrival. Grouping
+  adjacent grains into at most four queued jobs per worker (at most `MAX_WORKER_COUNT` queued jobs)
+  bounds the table and scratch size without changing grain boundaries. A synchronous callback can
+  read `current_parallel_slot()`. Nested dispatch restores the previous slot on return. The slot is
+  private to a thread within one dispatch, so finish writing before re-entering the same loop via a wait.
 - **Main thread.** The designated main thread is the first caller of `set_main_thread()` or the
   constructor of the first `job_system`; absent both, the first thread to call `is_main_thread()`.
   `post_to_main_thread` is a mutex-guarded vector; `drain_main_thread_queue` swaps it out before

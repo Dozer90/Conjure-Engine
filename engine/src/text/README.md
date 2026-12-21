@@ -63,13 +63,16 @@ movable, not copyable, and read-only after `parse()`, so its `kerning()` and `ke
 thread. A `font_family` is a read-only shared payload: copies may be read from any thread, and a family's identity is a
 process counter, never an address. The importers and the loader's `load_cpu` run on asset workers; registration and a
 `layout_cache` are main-thread only. A `glyph_pool` is main-thread only except the jobs its `rasterise()` hands the job
-system: each thread rasterises through its own rasteriser context (indexed by `job_system::thread_index()` within that
-system, 0 for the calling thread), so `create_context()` runs on several threads at once; the main thread packs after
-the join, and faces are destroyed only on the main thread in `begin_frame()`, once nothing outside the pool holds their
-payload. The installed rasteriser is changed on the main thread between frames; a pool keeps the one it picked up,
-with its contexts and faces, until its next `begin_frame()` or its destruction, so shutdown ends the pool before the
-component's library unloads. A pool whose `glyph_pool_desc::installedRasteriser` is false (its owner does not hold the
-component's library) never picks the installed rasteriser up.
+system. Each thread uses a separate rasteriser context and pixel buffer. The pool uses
+`parallel_slot_count` to size and clear only the slots the batch can use. `parallel_for_slots` gives
+the caller slot zero and assigns workers and outside waiters distinct slots in order of arrival.
+Keep the worker count fixed throughout `rasterise()`. The buffers stay valid until the main thread
+packs all images after the join. `create_context()`
+can run on several threads at once. The main thread releases unused faces in `begin_frame()` once nothing
+outside the pool holds their payload. The installed rasteriser changes on the main thread between frames.
+A pool keeps its rasteriser, contexts and faces until its next `begin_frame()` or destruction, so shutdown
+ends the pool before the component's library unloads. A pool whose `glyph_pool_desc::installedRasteriser`
+is false (its owner does not hold the component's library) never picks the installed rasteriser up.
 
 ## Dependencies
 

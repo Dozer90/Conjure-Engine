@@ -61,6 +61,12 @@ class CONJURE_API job_system
 
 <p>The system whose worker the calling thread is, or <code>nullptr</code> on every other thread.</p>
 
+#### `current_parallel_slot` {#function-current-parallel-slot}
+
+<div class="function-declaration" id="function-current-parallel-slot-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../types.html#symbol-u32">u32</a> current_parallel_slot() <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Slot of the innermost <code>parallel_for_slots</code> body on this thread, including its synchronous callbacks. Zero outside such a body. Nested dispatch restores the enclosing slot.</p>
+
 #### `is_running` {#function-is-running}
 
 <div class="function-declaration" id="function-is-running-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> is_running() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
@@ -74,13 +80,30 @@ class CONJURE_API job_system
     <a href="../../types.html#symbol-usize">usize</a> grain,
     <span class="k">const</span> std::function&lt;<span class="k">void</span>(<a href="../../types.html#symbol-usize">usize</a> begin, <a href="../../types.html#symbol-usize">usize</a> end)&gt; &amp;body);</code></pre></div>
 
-<p>Splits [0, count) into ranges of at most <code>grain</code> elements (a grain of 0 counts as 1), runs them across the workers and the caller, and returns when every range has finished. Runs the whole range inline when there are no workers or count &lt;= grain. The body is referenced, not copied, and the dispatch does not allocate once the block pool has warmed up. Nesting from inside a job or another <code>parallel_for</code> is fine. The caller waits for the ranges under the rules of <code><a href="#function-wait-1">wait</a>(handle)</code>.</p>
+<p>Splits [0, count) into ranges of at most <code>grain</code> elements (a grain of 0 counts as 1), runs them on the caller, workers and any helping waiters, and returns when every range has finished. Runs the whole range inline when there are no workers or count &lt;= grain. The body is referenced, not copied, and the dispatch does not allocate once the block pool has warmed up. Nesting from inside a job or another <code>parallel_for</code> is fine. The caller waits for the ranges under the rules of <code><a href="#function-wait-1">wait</a>(handle)</code>.</p>
 
 <div class="function-declaration" id="function-parallel-for-2"><pre><code><span class="k">void</span> parallel_for(
     <a href="../../types.html#symbol-usize">usize</a> count,
     <span class="k">const</span> std::function&lt;<span class="k">void</span>(<a href="../../types.html#symbol-usize">usize</a> index)&gt; &amp;body);</code></pre></div>
 
 <p>Per-index variant with grain = <code>max(1, count / (workerCount * 4))</code>.</p>
+
+#### `parallel_for_slots` {#function-parallel-for-slots}
+
+<div class="function-declaration" id="function-parallel-for-slots-1"><pre><code><span class="k">void</span> parallel_for_slots(
+    <a href="../../types.html#symbol-usize">usize</a> count,
+    <a href="../../types.html#symbol-usize">usize</a> grain,
+    <span class="k">const</span> std::function&lt;<span class="k">void</span>(<a href="../../types.html#symbol-usize">usize</a> begin, <a href="../../types.html#symbol-usize">usize</a> end, <a href="../../types.html#symbol-u32">u32</a> slot)&gt; &amp;body);</code></pre></div>
+
+<p>Like <code><a href="#function-parallel-for-1">parallel_for</a>(count, grain, body)</code>, with a stable scratch slot per participating thread for this call. The caller has slot 0 even on a worker. Workers and helping waiters get consecutive slots from 1 in order of arrival. Adjacent grains can share a group. With G groups there are at most G - 1 short acquisitions of the dispatch&#x27;s slot table lock. Scratch may be read after the join. Finish using it before a reentrant wait that could run another range on this same thread.</p>
+
+#### `parallel_slot_count` {#function-parallel-slot-count}
+
+<div class="function-declaration" id="function-parallel-slot-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../types.html#symbol-u32">u32</a> parallel_slot_count(
+    <a href="../../types.html#symbol-usize">usize</a> count,
+    <a href="../../types.html#symbol-usize">usize</a> grain) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>Upper bound on the number of slots needed by <code>parallel_for_slots</code> with these arguments. Zero for no work, one for inline work. Size the storage before dispatch and keep the same worker configuration through the join.</p>
 
 #### `schedule` {#function-schedule}
 
@@ -126,7 +149,7 @@ class CONJURE_API job_system
 
 <div class="function-declaration" id="function-thread-index-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">static</span> <a href="../../types.html#symbol-u32">u32</a> thread_index() <span class="k">noexcept</span>;</code></pre></div>
 
-<p>0 on the main thread and on any thread that is not a job system worker; 1..N on the workers of the system that owns them.</p>
+<p>0 on the main thread and on any thread that is not a job system worker; 1..N on the workers of the system that owns them. A worker helping another pool keeps its own pool&#x27;s index, so use <code>parallel_for_slots</code> for private scratch.</p>
 
 #### `wait` {#function-wait}
 

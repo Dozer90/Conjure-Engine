@@ -35,7 +35,8 @@ namespace conjure::physics {
         // cMaxPhysicsJobs is 2048. An exhausted pool is fatal (CONJURE_FATAL_ASSERT in CreateJob).
         u32 maxJobs = 2048;
         u32 maxBarriers = 8;                    // JPH::JobSystemWithBarrier::Init
-        u32 maxContactEventsPerStep = 16384;    // merged events; every per-thread raw buffer holds the same count
+        // Global event limit. Each of the worker_count() + 1 slot buffers can hold this many raw records.
+        u32 maxContactEventsPerStep = 16384;
         u32 maxQueuedCommands = 8192;           // P9 command queue
         u32 maxCharacters = 256;                // at least 1
         bool deterministic = true;              // PhysicsSettings::mDeterministicSimulation

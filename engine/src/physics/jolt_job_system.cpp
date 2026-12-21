@@ -35,6 +35,10 @@ u32 jolt_job_system::helper_count() const noexcept {
     return mJobs == nullptr ? 0 : mJobs->worker_count();
 }
 
+u32 jolt_job_system::contact_slot_count() const noexcept {
+    return mJobs->parallel_slot_count(static_cast<usize>(helper_count()) + 1, 1);
+}
+
 int jolt_job_system::GetMaxConcurrency() const {
     return static_cast<int>(helper_count()) + 1;
 }

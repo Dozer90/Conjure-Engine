@@ -10,17 +10,23 @@
 #include "conjure/text/opentype_font.h"
 #include "conjure/text/text_layout.h"
 
+#include "../core/jobs/jobs_test_support.h"
 #include "conjure/core/hash.h"
+#include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/jobs/job_handle.h"
 #include "conjure/core/jobs/job_system.h"
 #include "conjure/core/json/json.h"
 #include "conjure/core/log.h"
 #include "conjure/core/vfs/native_file_system.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <format>
 #include <memory>
 #include <set>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -482,6 +488,108 @@ TEST_SUITE("text/glyph_pool") {
             CHECK(answer.status == glyph_lookup_status::CACHED);
         }
         jobs.stop();
+    }
+
+    TEST_CASE("regression - #298 external helpers keep separate glyph contexts and pixels through packing [parallel]") {
+        std::atomic<bool> timedOut = false;
+        const auto waitUntil = [&](const auto &ready) {
+            if (!conjure::testing::spin_until_polls([&] { return timedOut.load() || ready(); })) {
+                timedOut.store(true);
+            }
+            return !timedOut.load();
+        };
+
+        // The serial glyph reserves 64 x 96 bytes, enough for all 24 smaller images even in one scratch vector.
+        // Clearing the vector for the next batch retains that allocation. Compare addresses only, never old bytes.
+        constexpr u32 GRAIN = 8;
+        constexpr u32 FIRST_GLYPH = 3;
+        constexpr u16 WARM_GLYPH = FIRST_GLYPH + 3 * GRAIN;
+        const void *callerBase = nullptr;
+        std::array<bool, 3 * GRAIN> startsAtCallerBase = {};
+        const auto observe = [&](u16 glyph, std::span<const u8> pixels) {
+            if (glyph == WARM_GLYPH) {
+                callerBase = pixels.data();
+            } else if (glyph >= FIRST_GLYPH && glyph < WARM_GLYPH) {
+                startsAtCallerBase[glyph - FIRST_GLYPH] = pixels.data() == callerBase;
+            }
+        };
+
+        // Overlap the first measure() of all three ranges, then render whole ranges in reverse order. With
+        // shared scratch the last helper takes the caller's base first, without racing a resize on the caller.
+        thread_local u32 participant = 3;    // Only the caller and the two designated helpers set labels 0..2.
+        participant = 0;
+        std::atomic<u32> measures = 0;
+        std::array<u32, 3> entrants = {};
+        const auto measureGate = [&](const fake_rasteriser_counters &counts) {
+            if (callerBase == nullptr) {
+                return true;
+            }
+            const u32 turn = measures.fetch_add(1);
+            if (turn < entrants.size()) {
+                entrants[turn] = participant;
+            }
+            if (turn < 2) {
+                const u32 target = 1 + (2u - turn) * GRAIN;
+                return waitUntil([&] { return counts.glyphsRendered.load() >= target; });
+            }
+            return !timedOut.load();
+        };
+        const scoped_fake_rasteriser fake(measureGate, observe);
+        text_import_fixture fixture = {};
+        const font_family family = fixture.family_of(make_ligature_font());
+        glyph_pool pool = {};
+        const auto warm = run_frame(pool, family, keys_of(family, WARM_GLYPH, 1, 128.0f));
+        REQUIRE(warm.size() == 1);
+        REQUIRE(warm.front().status == glyph_lookup_status::CACHED);
+        REQUIRE(callerBase != nullptr);
+        const std::vector<glyph_key> keys = keys_of(family, FIRST_GLYPH, 3 * GRAIN, 16.0f);
+
+        // Park the only worker. Each external waiter takes a queued range while waiting for this unrelated job.
+        std::atomic<bool> parked = false;
+        std::atomic<bool> release = false;
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = 1;
+        REQUIRE(jobs.start(desc).has_value());
+        const core::jobs::job_handle blocker = jobs.schedule([&] {
+            parked.store(true);
+            static_cast<void>(waitUntil([&] { return release.load(); }));
+        });
+        const bool started = waitUntil([&] { return parked.load(); });
+        const auto help = [&](u32 turn) {
+            participant = turn;
+            if (waitUntil([&] { return measures.load() >= turn; })) {
+                jobs.wait(blocker);
+            }
+        };
+        core::jobs::dedicated_thread first("glyph-first", [&](std::stop_token) { help(1); });
+        core::jobs::dedicated_thread second("glyph-second", [&](std::stop_token) { help(2); });
+        std::vector<glyph_lookup> answers = {};
+        if (started) {
+            answers = run_frame(pool, family, keys, &jobs);
+        }
+        release.store(true);
+        first.join();
+        second.join();
+        jobs.wait(blocker);
+        jobs.stop();
+
+        REQUIRE_FALSE(timedOut.load());
+        CHECK(entrants[0] == 0);
+        CHECK(entrants[1] == 1);
+        CHECK(entrants[2] == 2);
+        CHECK(fake.counters().contextsCreated.load() == 3);
+        CHECK(fake.counters().facesCreated.load() == 3);
+        CHECK(fake.counters().concurrentUses.load() == 0);
+        CHECK(fake.counters().glyphsRendered.load() == warm.size() + keys.size());
+        REQUIRE(answers.size() == keys.size());
+        for (usize index = 0; index < keys.size(); ++index) {
+            CAPTURE(index);
+            CHECK(startsAtCallerBase[index] == (index == 0));
+            REQUIRE(answers[index].status == glyph_lookup_status::CACHED);
+            const auto expected = fake_glyph_pixels(family.font_program(), raster_of(family, keys[index]));
+            CHECK(pixels_at(pool, answers[index].placement) == expected);
+        }
     }
 
     TEST_CASE("glyph_pool - placements, pages and statistics are the same at 0, 2 and 8 workers [parallel]") {

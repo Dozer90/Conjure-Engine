@@ -36,6 +36,7 @@ conjure_add_test_module(physics
         test_queries.cpp
         test_register.cpp
         test_rigid_body.cpp
+    DEPS conjure::thirdparty::jolt
     TIMEOUT 300
 )
 

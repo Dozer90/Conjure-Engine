@@ -6,15 +6,18 @@
 #include "jobs_test_support.h"
 
 #include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/jobs/job_handle.h"
 #include "conjure/core/jobs/job_system.h"
 #include "core/jobs/thread_name.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
 #include <mutex>
 #include <set>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,6 +41,18 @@ namespace {
             };
         }
     };
+
+    // Release and drain a late blocker before failing. Otherwise the test thread could run
+    // that blocker itself while helping a dispatch, before it can open the gate.
+    [[nodiscard]] job_handle park_worker(job_system &jobs, gate &worker) {
+        const job_handle blocker = jobs.schedule(worker.job());
+        if (!testing::spin_until_polls([&] { return worker.entered.load(); })) {
+            worker.open.store(true);
+            jobs.wait(blocker);
+            FAIL("Worker did not enter the gate");
+        }
+        return blocker;
+    }
 
     // Ranges of the dispatch the allocation gates measure: start() pre-allocates a pool of 16 blocks,
     // enough for the 15 queued ranges plus the caller's own, so nothing of the dispatch allocates.
@@ -211,6 +226,8 @@ TEST_SUITE("core/job_system") {
             desc.workerCount = MAX_WORKER_COUNT;
             REQUIRE(system.start(desc).has_value());
             CHECK(system.worker_count() == MAX_WORKER_COUNT);
+            // Four groups per worker would overflow the helper table without its independent cap.
+            CHECK(system.parallel_slot_count(MAX_WORKER_COUNT + 2, 1) == MAX_WORKER_COUNT + 1);
         }
         SUBCASE("MAX_QUEUED_JOBS queue capacity") {
             job_system_desc desc = {};
@@ -1272,6 +1289,220 @@ TEST_SUITE("core/job_system") {
 
     /*-----------------------------------------------------------------------*/
     // Thread identity
+
+    TEST_CASE("job_system - parallel_for_slots skips zero work and rejects an empty body") {
+        job_system jobs = {};
+        bool called = false;
+        jobs.parallel_for_slots(0, 1, [&](usize, usize, u32) { called = true; });
+        CHECK_FALSE(called);
+
+        testing::expect_assert asserts = {};
+        jobs.parallel_for_slots(1, 1, {});
+        CHECK(asserts.count() == testing::expected_asserts(1));
+        CHECK(jobs.stats().scheduled == 0);
+    }
+
+    TEST_CASE("job_system - slotted ranges cover every grain even with a full queue [parallel]") {
+        testing::scoped_job_system fixture(1, 1);
+        job_system &jobs = fixture.system();
+        CHECK(jobs.parallel_slot_count(0, 0) == 0);
+        CHECK(jobs.parallel_slot_count(1, 0) == 1);
+        CHECK(jobs.parallel_slot_count(5, 5) == 1);
+        CHECK(jobs.parallel_slot_count(2, 0) == 2);
+        constexpr usize COUNT = 101;
+        constexpr usize GRAIN = 3;
+        const u32 slots = jobs.parallel_slot_count(COUNT, GRAIN);
+        CHECK(slots < COUNT / GRAIN);
+        std::array<std::atomic<u32>, COUNT> visits = {};
+        std::atomic<bool> invalid = false;
+        const auto run = [&](usize begin, usize end, u32 slot) {
+            if (begin >= end || end > COUNT || end - begin > GRAIN || begin % GRAIN != 0 || slot >= slots ||
+                job_system::current_parallel_slot() != slot || (begin == 0 && slot != 0)) {
+                invalid.store(true);
+                return;
+            }
+            for (usize index = begin; index < end; ++index) {
+                ++visits[index];
+            }
+        };
+        CONJURE_CHECK_NO_ALLOCATIONS(jobs.parallel_for_slots(COUNT, GRAIN, std::cref(run)));
+        CHECK_FALSE(invalid.load());
+        for (const auto &visit : visits) {
+            CHECK(visit.load() == 1);
+        }
+        CHECK(jobs.stats().queueFullFallbacks > 0);
+    }
+
+    TEST_CASE("regression - #298 a nested caller gets slot zero then resumes its worker slot [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &jobs = fixture.system();
+        job_system inlineJobs = {};
+        CHECK(inlineJobs.parallel_slot_count(10, 1) == 1);
+        std::atomic<bool> ran = false;
+        bool joined = false;
+        u32 outer = 0;
+        u32 nested = 1;
+        u32 callback = 1;
+        u32 restored = 0;
+        jobs.parallel_for_slots(2, 1, [&](usize begin, usize, u32 slot) {
+            if (begin == 0) {
+                joined = testing::spin_until_polls([&] { return ran.load(); });
+                return;
+            }
+            outer = slot;
+            jobs.parallel_for_slots(1, 1, [&](usize, usize, u32 inner) {
+                nested = inner;
+                callback = job_system::current_parallel_slot();
+            });
+            restored = job_system::current_parallel_slot();
+            ran.store(true);
+        });
+        CHECK(joined);
+        CHECK(outer == 1);
+        CHECK(nested == 0);
+        CHECK(callback == 0);
+        CHECK(restored == 1);
+        CHECK(job_system::current_parallel_slot() == 0);
+    }
+
+    TEST_CASE("regression - #298 outside waiters have dense slots after the caller [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &jobs = fixture.system();
+        gate worker = {};
+        const job_handle blocker = park_worker(jobs, worker);
+        std::atomic<u32> entered = 0;
+        std::atomic<bool> stalled = false;
+        std::array<u32, 2> restored = {1, 1};
+        const auto help = [&](u32 turn) {
+            if (testing::spin_until_polls([&] { return entered.load() >= turn || worker.open.load(); })) {
+                jobs.wait(blocker);
+                restored[turn - 1] = job_system::current_parallel_slot();
+            } else {
+                stalled.store(true);
+            }
+        };
+        std::array<u32, 3> slots = {};
+        std::array<u32, 3> callbacks = {};
+        dedicated_thread first("slot-first", [&](std::stop_token) { help(1); });
+        dedicated_thread second("slot-second", [&](std::stop_token) { help(2); });
+        jobs.parallel_for_slots(3, 1, [&](usize begin, usize, u32 slot) {
+            slots[begin] = slot;
+            callbacks[begin] = job_system::current_parallel_slot();
+            ++entered;
+            if (!testing::spin_until_polls([&] { return entered.load() == 3; })) {
+                stalled.store(true);
+            }
+        });
+        worker.open.store(true);
+        first.join();
+        second.join();
+        jobs.wait(blocker);
+        CHECK_FALSE(stalled.load());
+        CHECK(restored[0] == 0);
+        CHECK(restored[1] == 0);
+        CHECK(jobs.parallel_slot_count(3, 1) == 3);
+        CHECK(slots[0] == 0);
+        CHECK(std::min(slots[1], slots[2]) == 1);
+        CHECK(std::max(slots[1], slots[2]) == 2);
+        CHECK(callbacks == slots);
+    }
+
+    TEST_CASE("regression - #298 excess waiters stay within the grouped slot bound [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &jobs = fixture.system();
+        constexpr usize COUNT = 20;
+        constexpr u32 WAITERS = 5;
+        const u32 limit = jobs.parallel_slot_count(COUNT, 1);
+        REQUIRE(limit == 5);
+
+        gate worker = {};
+        const job_handle blocker = park_worker(jobs, worker);
+        std::vector<dedicated_thread> waiters = {};
+        waiters.reserve(WAITERS);
+        for (u32 index = 0; index < WAITERS; ++index) {
+            waiters.emplace_back("slot-waiter", [&](std::stop_token) { jobs.wait(blocker); });
+        }
+
+        // Hold the caller and all five waiters at their first job. In FIFO order the fifth waiter
+        // takes the marker behind four groups. Without grouping it takes a fifth helper slot.
+        std::atomic<u32> arrived = 0;
+        std::atomic<bool> stalled = false;
+        const auto arrive = [&] {
+            ++arrived;
+            if (!testing::spin_until_polls([&] { return arrived.load() >= WAITERS + 1; })) {
+                stalled.store(true);
+            }
+        };
+        job_handle marker = {};
+        std::array<std::atomic<bool>, WAITERS> seen = {};
+        std::atomic<bool> invalid = false;
+        jobs.parallel_for_slots(COUNT, 1, [&](usize begin, usize, u32 slot) {
+            if (slot >= limit) {
+                invalid.store(true);
+            } else {
+                seen[slot].store(true);
+            }
+            if (begin == 0) {
+                marker = jobs.schedule(arrive);
+            }
+            if (arrived.load() < WAITERS + 1) {
+                arrive();
+            }
+        });
+        jobs.wait(marker);
+        worker.open.store(true);
+        for (dedicated_thread &waiter : waiters) {
+            waiter.join();
+        }
+        jobs.wait(blocker);
+        CHECK_FALSE(stalled.load());
+        CHECK_FALSE(invalid.load());
+        for (const auto &slot : seen) {
+            CHECK(slot.load());
+        }
+    }
+
+    TEST_CASE("regression - #298 a worker of another pool keeps one dispatch slot across groups [parallel]") {
+        testing::scoped_job_system fixture(1);
+        testing::scoped_job_system other(2);
+        job_system &jobs = fixture.system();
+        gate worker = {};
+        const job_handle blocker = park_worker(jobs, worker);
+
+        // Occupy worker 1 of the other pool so only its worker 2 can take the first helper slot.
+        std::atomic<bool> stalled = false;
+        const auto help = [&] {
+            if (job_system::thread_index() == 2) {
+                jobs.wait(blocker);
+            } else if (!testing::spin_until_polls([&] { return worker.open.load(); })) {
+                stalled.store(true);
+            }
+        };
+        const std::array<std::function<void()>, 2> helpers = {help, help};
+        const job_handle batch = other->schedule(helpers);
+        std::atomic<u32> completed = 0;
+        std::array<u32, 3> indices = {};
+        std::array<u32, 3> slots = {};
+        jobs.parallel_for_slots(3, 1, [&](usize begin, usize, u32 slot) {
+            if (begin == 0) {
+                if (!testing::spin_until_polls([&] { return completed.load() == 2; })) {
+                    stalled.store(true);
+                }
+                return;
+            }
+            indices[begin] = job_system::thread_index();
+            slots[begin] = slot;
+            ++completed;
+        });
+        worker.open.store(true);
+        other->wait(batch);
+        jobs.wait(blocker);
+        CHECK_FALSE(stalled.load());
+        CHECK(indices[1] == 2);
+        CHECK(indices[2] == 2);
+        CHECK(slots[1] == 1);
+        CHECK(slots[2] == 1);
+    }
 
     TEST_CASE("job_system - thread_index and current identify worker threads [parallel]") {
         CONJURE_JOBS_WORKER_SUBCASES(workers);

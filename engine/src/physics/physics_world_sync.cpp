@@ -125,7 +125,7 @@ void physics_world::step(f32 fixedDeltaTime) {
         return;
     }
     const u64 start = core::ticks_now();
-    s.contacts.ensure_threads(s.jobs->worker_count() + 1);
+    s.contacts.ensure_slots(s.jobSystem.contact_slot_count());
     s.busy.store(true, std::memory_order_release);
 
     if (s.world != nullptr) {

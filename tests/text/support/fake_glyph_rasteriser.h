@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <span>
 #include <vector>
@@ -28,6 +29,10 @@ namespace conjure::text::testing {
     inline constexpr u16 FAKE_EMPTY_GLYPH = 1;
     inline constexpr u16 FAKE_REFUSED_GLYPH = 2;
 
+    struct fake_rasteriser_counters;
+    using fake_measure_gate = std::function<bool(const fake_rasteriser_counters &)>;
+    using fake_render_observer = std::function<void(u16 glyph, std::span<const u8> pixels)>;
+
     /// <summary>
     /// What the fake has made and done, across every context.
     /// </summary>
@@ -38,6 +43,11 @@ namespace conjure::text::testing {
         std::atomic<u32> facesLive = 0;
         std::atomic<u32> glyphsRendered = 0;
         std::atomic<u32> concurrentUses = 0;    // a context entered while another thread was inside it
+        // Set before the first request. Runs inside the context's busy guard. False refuses the glyph before
+        // the pool touches scratch, so a timed-out rendezvous cannot send two threads into a shared buffer.
+        fake_measure_gate measureGate = {};
+        // Observes the pool's destination before glyphsRendered publishes completion. The span is borrowed.
+        fake_render_observer renderObserver = {};
     };
 
     /// <summary>
@@ -59,6 +69,7 @@ namespace conjure::text::testing {
 
         public:
             fake_glyph_rasteriser();
+            explicit fake_glyph_rasteriser(fake_measure_gate gate, fake_render_observer observer = {});
             ~fake_glyph_rasteriser() override;
 
         public:
@@ -76,6 +87,7 @@ namespace conjure::text::testing {
 
         public:
             scoped_fake_rasteriser();
+            explicit scoped_fake_rasteriser(fake_measure_gate gate, fake_render_observer observer = {});
             ~scoped_fake_rasteriser();
 
             scoped_fake_rasteriser(const scoped_fake_rasteriser &) = delete;

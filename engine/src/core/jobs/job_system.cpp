@@ -13,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -84,6 +85,18 @@ namespace {
 
     thread_local job_system *sCurrentSystem = nullptr;
     thread_local u32 sThreadIndex = 0;
+    thread_local u32 sParallelSlot = 0;
+
+    // A waiter could take each queued job on a different thread. Batch adjacent grains for large
+    // dispatches to bound both the caller's scratch storage and the helper table on this stack.
+    [[nodiscard]] u32 parallel_group_count(usize count, usize grain, u32 workers) noexcept {
+        if (count == 0) {
+            return 0;
+        }
+        const usize queued = (count - 1) / std::max<usize>(1, grain);
+        const u32 limit = std::min(MAX_WORKER_COUNT, 4 * workers);
+        return 1 + static_cast<u32>(std::min<usize>(queued, limit));
+    }
 
     // One frame per queued job the calling thread is currently executing (nested through helping),
     // innermost first. wait_idle() walks the chain to find the jobs the caller is itself inside of:
@@ -1294,6 +1307,67 @@ void job_system::parallel_for(usize count, usize grain, const std::function<void
         (*static_cast<const std::function<void(usize, usize)> *>(context))(begin, end);
     };
     parallel_for_impl(count, grain, invoke, &body);
+}
+
+u32 job_system::parallel_slot_count(usize count, usize grain) const noexcept {
+    return parallel_group_count(count, grain, worker_count());
+}
+
+void job_system::parallel_for_slots(usize count, usize grain, const std::function<void(usize, usize, u32)> &body) {
+    CONJURE_ASSERT(body != nullptr, "job_system::parallel_for_slots: empty body");
+    if (!body || count == 0) {
+        return;
+    }
+    const u32 groups = parallel_slot_count(count, grain);
+    if (groups <= 1) {
+        const u32 previous = std::exchange(sParallelSlot, 0u);
+        body(0, count, 0);
+        sParallelSlot = previous;
+        return;
+    }
+    const usize width = std::max<usize>(1, grain);
+    const usize grains = 1 + (count - 1) / width;
+    const usize perGroup = grains / groups;
+    const usize extra = grains % groups;
+
+    // Workers and outside waiters share one table. The first group always runs on the caller, so at
+    // most groups - 1 distinct helpers can enter, even when the queue fills or a wait nests.
+    const std::thread::id caller = std::this_thread::get_id();
+    std::mutex helperMutex = {};
+    std::array<std::thread::id, MAX_WORKER_COUNT> helpers = {};
+    u32 used = 0;
+    const auto participant = [&]() -> u32 {
+        const std::thread::id id = std::this_thread::get_id();
+        if (id == caller) {
+            return 0;
+        }
+        const std::scoped_lock lock(helperMutex);
+        u32 index = 0;
+        while (index < used && helpers[index] != id) {
+            ++index;
+        }
+        if (index == used) {
+            CONJURE_FATAL_ASSERT(used < helpers.size(), "parallel_for_slots: too many participating threads");
+            helpers[used] = id;
+            ++used;
+        }
+        return 1 + index;
+    };
+    const auto run = [&](usize first, usize last) {
+        const u32 previous = std::exchange(sParallelSlot, participant());
+        const usize start = first * perGroup + std::min(first, extra);
+        const usize finish = last * perGroup + std::min(last, extra);
+        for (usize index = start; index < finish; ++index) {
+            const usize begin = index * width;
+            body(begin, begin + std::min(width, count - begin), sParallelSlot);
+        }
+        sParallelSlot = previous;
+    };
+    parallel_for(groups, 1, std::cref(run));
+}
+
+u32 job_system::current_parallel_slot() noexcept {
+    return sParallelSlot;
 }
 
 void job_system::parallel_for(usize count, const std::function<void(usize)> &body) {

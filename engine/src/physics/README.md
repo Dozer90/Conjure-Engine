@@ -53,7 +53,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   pays 4 bytes per index up to the highest one. Jolt's own allocations go through the engine's tracked
   allocator, so the "allocation free step" tests cover Jolt too.
 - **Jobs.** `core::jobs::job_system::schedule` allocates a counter per call, which would break P15, so
-  the adapter uses `parallel_for`: `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt
+  the adapter uses `parallel_for_slots`. Its `run_parallel` dispatches `worker_count()` helper ranges that pop Jolt
   jobs from a fixed ring while range 0 (always the caller) runs `PhysicsSystem::Update`; helpers wait on a
   generation counter with `std::atomic::wait`. With 0 workers every job runs inline inside `QueueJob`,
   like `JobSystemSingleThreaded`, and both paths are bit-identical (`test_determinism.cpp`).
@@ -120,7 +120,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   nothing (a `context.view<>()` per run would allocate its match list every time); the dispatching
   `system_context` builds every chunk view with itself as the validating context, so the Debug write
   validation checks the pull's writes against the system's declaration without binding the query.
-- **Contacts (R6).** The listener records raw added / persisted / removed contacts into per-thread
+- **Contacts (R6).** The listener records raw added / persisted / removed contacts into per-slot
   buffers (global budget `maxContactEventsPerStep`), except the persisted contacts of sensor pairs: a trigger
   pair has no `STAY`, so nothing would read them, and a body resting in a static trigger would spend one record
   of every step's budget. `collect_contact_events` merges them, sorts twice
@@ -234,7 +234,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   pinned by `static_assert`; the C# mirror follows `type_info::layout_hash()`.
 - The free-fall and `collisionSteps` tests compare against Jolt's semi-implicit Euler closed form
   (`g dt^2 n(n+1)/2`), not `0.5 g t^2`, and say so in the test.
-- The Jolt job adapter runs helper ranges through `parallel_for` instead of `schedule` (see "Jobs").
+- The Jolt job adapter runs helper ranges through `parallel_for_slots` (see "Jobs").
 - Parented rows are composed every push (see "Change detection"); 3.4 of the design only has the chunk
   filter, under which a child of a moved parent would never be re-posed.
 - Queries are refused during the push and the pull as well as during the step (see "Queries"); 3.8
@@ -267,7 +267,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   live next to the Jolt declaration in `third_party/CMakeLists.txt` and
   `CONJURE_PHYSICS_CROSS_PLATFORM_DETERMINISTIC` maps to Jolt's `CROSS_PLATFORM_DETERMINISTIC`.
 - `core::jobs`: an allocation-free fire-and-forget `schedule` (a counter owned by the caller) would let
-  the adapter drop the `parallel_for` helper trick.
+  the adapter drop the `parallel_for_slots` helper ranges.
 - `tests/benchmarks/bench_physics.cpp` (10k sleeping bodies, 2k active, raycast batches); the wiki pages
   under `docs/handbook/engine/physics/guides/` and `docs/handbook/engine/physics.md` exist since wave 3 integration.
 
@@ -283,8 +283,10 @@ queries run from any thread while none of `push_transforms`, `step` and `pull_tr
 queries for the whole of those three calls, which in the engine means outside the PHYSICS_STEP and
 FIXED_END phases); `debug_draw` draws nothing meanwhile. Structural ECS changes on the owner thread run
 the physics observers, which edit the same tables, so queries from other threads must not overlap those
-either. The contact listener runs on Jolt's job threads and writes only to the buffer of
-`job_system::thread_index()`.
+either. The contact listener writes to the buffer of `job_system::current_parallel_slot()` inside
+the step's `parallel_for_slots` dispatch. The caller, workers and outside waiters have separate
+buffers. With N workers, the caller and the N helper ranges need N + 1 buffers in total. The global
+contact budget and Jolt's maximum concurrency stay the same. Change the worker count only between steps.
 
 ## Testing
 

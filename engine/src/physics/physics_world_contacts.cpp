@@ -113,10 +113,10 @@ void physics_world::state::collect_events() {
         }
     }
 
-    // 1. Concatenate the per-thread buffers (capacity bounded by the global budget).
+    // 1. Concatenate the per-slot buffers (capacity bounded by the global budget).
     rawMerged.clear();
-    for (u32 thread = 0; thread < contacts.thread_count(); ++thread) {
-        const std::span<const raw_contact> buffer = contacts.buffer(thread);
+    for (u32 slot = 0; slot < contacts.slot_count(); ++slot) {
+        const std::span<const raw_contact> buffer = contacts.buffer(slot);
         for (const raw_contact &contact : buffer) {
             if (rawMerged.size() >= rawMerged.capacity()) {
                 ++stats.droppedContactEvents;

@@ -18,7 +18,7 @@
 // PhysicsSystem::Update and waits on a barrier that executes jobs on the calling thread; this adapter
 // hands the other jobs to the engine's workers. core::jobs::job_system::schedule() allocates a shared
 // counter per call, which would break the allocation-free step (P15), so the adapter uses the
-// allocation-free parallel_for instead: run_parallel() dispatches worker_count() helper ranges that pop
+// allocation-free parallel_for_slots instead: run_parallel() dispatches worker_count() helper ranges that pop
 // Jolt jobs from a fixed-size queue for the duration of the step while range 0 (always the caller) runs
 // the step itself. With 0 workers every job executes inline inside QueueJob, like
 // JPH::JobSystemSingleThreaded.
@@ -51,32 +51,40 @@ namespace conjure::physics {
             void init(u32 maxJobs, u32 maxBarriers, core::jobs::job_system &jobs);
 
             /// <summary>
-            /// Runs 'body' on the calling thread while worker_count() helpers execute the Jolt jobs it
-            /// queues; returns once the body and every helper finished. With 0 workers the body simply runs.
+            /// Runs 'body' in slot zero while worker_count() helper ranges execute queued Jolt jobs.
+            /// With no workers, the body and its jobs run inline in slot zero. Returns after the join
+            /// with the caller's enclosing slot restored.
             /// </summary>
             template <typename Body>
             void run_parallel(Body &&body) {
                 const u32 helpers = helper_count();
-                if (helpers == 0) {
-                    body();
-                    return;
+                if (helpers != 0) {
+                    begin_parallel();
                 }
-                begin_parallel();
-                const std::function<void(usize, usize)> ranges = [this, &body](usize begin, usize end) {
-                    CONJURE_UNUSED(end);
+                // Enter the dispatch even in inline mode so a nested step has caller slot zero.
+                const auto ranges = [this, &body, helpers](usize begin, usize, u32) {
                     if (begin == 0) {
                         body();
-                        end_parallel();
+                        if (helpers != 0) {
+                            end_parallel();
+                        }
                         return;
                     }
                     help_until_done();
                 };
-                mJobs->parallel_for(static_cast<usize>(helpers) + 1, 1, ranges);
-                drain_queue();
+                mJobs->parallel_for_slots(static_cast<usize>(helpers) + 1, 1, std::cref(ranges));
+                if (helpers != 0) {
+                    drain_queue();
+                }
             }
 
             /// <summary>
-            /// Workers that take part in run_parallel (0 when the engine job system runs inline).
+            /// Storage bound for the caller, workers and outside waiters that may execute Jolt callbacks.
+            /// </summary>
+            [[nodiscard]] u32 contact_slot_count() const noexcept;
+
+            /// <summary>
+            /// Helper ranges in run_parallel (0 when the engine job system runs inline).
             /// </summary>
             [[nodiscard]] u32 helper_count() const noexcept;
 

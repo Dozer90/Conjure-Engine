@@ -4,16 +4,30 @@
 #include "conjure/testing/log_capture.h"
 #include "physics_test_fixture.h"
 
+#include "../core/jobs/jobs_test_support.h"
+#include "conjure/core/jobs/dedicated_thread.h"
+#include "conjure/core/jobs/job_handle.h"
+#include "conjure/core/jobs/job_system.h"
 #include "conjure/core/math/transform.h"
+#include "conjure/core/result.h"
+#include "conjure/ecs/component_registry.h"
+#include "conjure/ecs/entity.h"
+#include "conjure/ecs/world.h"
 #include "conjure/physics/components.h"
 #include "conjure/physics/contact_events.h"
+#include "conjure/physics/physics_world.h"
 #include "conjure/scene/components.h"
+#include "physics/contact_collector.h"
+#include "physics/jolt_job_system.h"
+#include "physics/jolt_runtime.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <optional>
 #include <set>
+#include <stop_token>
 #include <tuple>
 #include <vector>
 
@@ -126,6 +140,140 @@ TEST_SUITE("physics/contact_events") {
             CHECK(exitsAfter == 1);
             CHECK(fixture.position_of(box).y > 0.6f);
         });
+    }
+
+    TEST_CASE("regression - #298 a Jolt job on an outside waiter records a separate contact [parallel]") {
+        physics::jolt_runtime::guard runtime = {};
+        core::jobs::job_system jobs = {};
+        CONJURE_REQUIRE_OK(jobs.start({.workerCount = 1}));
+        physics::jolt_job_system bridge = {};
+        bridge.init(8, 1, jobs);
+        physics::contact_collector collector = {};
+        REQUIRE(bridge.contact_slot_count() == 2);
+        collector.init(bridge.contact_slot_count(), 2, false);
+
+        // The worker cannot run the helper range. The caller stays in the step until the Jolt
+        // job runs, so only the unrelated wait can pick it up.
+        std::atomic<bool> parked = false;
+        std::atomic<bool> release = false;
+        const core::jobs::job_handle blocker = jobs.schedule([&] {
+            parked.store(true);
+            release.wait(false);
+        });
+        if (!testing::spin_until_polls([&] { return parked.load(); })) {
+            release.store(true);
+            release.notify_one();
+            jobs.wait(blocker);
+            jobs.stop();
+            FAIL("Worker did not enter the blocker");
+        }
+        core::jobs::dedicated_thread waiter("contact-waiter", [&](std::stop_token) { jobs.wait(blocker); });
+        std::atomic<bool> completed = false;
+        bool joined = false;
+        bool outside = false;
+        u32 helperSlot = 0;
+        bridge.run_parallel([&] {
+            // Record before enqueueing. Even if both callbacks address the same buffer, the
+            // queue lock orders their writes and the regression fails without a data race.
+            collector.OnContactRemoved({JPH::BodyID(1), {}, JPH::BodyID(2), {}});
+            static_cast<void>(bridge.CreateJob("contact", JPH::Color::sBlue, [&] {
+                outside = core::jobs::job_system::current() == nullptr;
+                helperSlot = core::jobs::job_system::current_parallel_slot();
+                collector.OnContactRemoved({JPH::BodyID(3), {}, JPH::BodyID(4), {}});
+                completed.store(true);
+            }));
+            joined = testing::spin_until_polls([&] { return completed.load(); });
+        });
+        release.store(true);
+        release.notify_one();
+        waiter.join();
+        jobs.wait(blocker);
+        jobs.stop();
+
+        CHECK(joined);
+        CHECK(outside);
+        CHECK(helperSlot == 1);
+        CHECK(collector.dropped_count() == 0);
+        REQUIRE(collector.buffer(0).size() == 1);
+        REQUIRE(collector.buffer(1).size() == 1);
+        CHECK(collector.buffer(0).front().bodyA == 1);
+        CHECK(collector.buffer(0).front().bodyB == 2);
+        CHECK(collector.buffer(1).front().bodyA == 3);
+        CHECK(collector.buffer(1).front().bodyB == 4);
+    }
+
+    TEST_CASE("contact_collector - a missing slot asserts and drops the record safely") {
+        physics::contact_collector collector = {};
+        collector.init(0, 1, false);
+        testing::expect_assert guard = {};
+        collector.OnContactRemoved({JPH::BodyID(1), {}, JPH::BodyID(2), {}});
+        CHECK(guard.count() == testing::expected_asserts(1));
+        CHECK(collector.dropped_count() == 1);
+    }
+
+    TEST_CASE("regression - #298 inline physics inside slot one keeps its contact [parallel]") {
+        // The inline step must enter slot zero even when its caller already owns another slot.
+        ecs::component_registry registry = {};
+        register_physics_test_components(registry);
+        ecs::entity ground = {};
+        ecs::entity box = {};
+        std::vector<physics::contact_event> events = {};
+        u32 dropped = 0;
+
+        // Both worlds belong to the worker. Propagate setup errors so all assertions run after the join.
+        const auto runStep = [&]() -> core::status {
+            core::jobs::job_system inlineJobs = {};
+            ecs::world world(registry);
+            physics::physics_world simulation(awake_settings(), inlineJobs);
+            CONJURE_TRY(simulation.attach(world));
+            CONJURE_TRY_ASSIGN(ground, world.create_entity());
+            CONJURE_TRY(world.add<scene::local_transform>(ground, at(math::vec3(0.0f, -0.5f, 0.0f))));
+            CONJURE_TRY(world.add<physics::box_collider>(ground));
+            CONJURE_TRY_ASSIGN(box, world.create_entity());
+            CONJURE_TRY(world.add<scene::local_transform>(box, at(math::vec3(0.0f, 0.49f, 0.0f))));
+            CONJURE_TRY(world.add<physics::rigid_body>(box));
+            CONJURE_TRY(world.add<physics::box_collider>(box));
+
+            simulation.push_transforms(STEP);
+            simulation.step(STEP);
+            simulation.pull_transforms();
+            simulation.collect_contact_events();
+            const auto contacts = simulation.contact_events();
+            events.assign(contacts.begin(), contacts.end());
+            dropped = simulation.stats().droppedContactEvents;
+            return simulation.validate();
+        };
+
+        core::jobs::job_system outerJobs = {};
+        CONJURE_REQUIRE_OK(outerJobs.start({.workerCount = 1}));
+        u32 workerIndex = 0;
+        core::status result = {};
+        u32 outerSlot = 0;
+        bool joined = false;
+        std::atomic<bool> completed = false;
+        testing::expect_assert guard = {};
+        outerJobs.parallel_for_slots(2, 1, [&](usize begin, usize, u32 slot) {
+            if (begin == 0) {
+                joined = testing::spin_until_polls([&] { return completed.load(); });
+                return;
+            }
+            outerSlot = slot;
+            workerIndex = core::jobs::job_system::thread_index();
+            result = runStep();
+            completed.store(true);
+        });
+        outerJobs.stop();
+
+        CHECK(joined);
+        CHECK(workerIndex == 1);
+        CHECK(outerSlot == 1);
+        CHECK(guard.count() == 0);
+        CONJURE_REQUIRE_OK(result);
+        CHECK(dropped == 0);
+        REQUIRE(events.size() == 1);
+        CHECK(events.front().kind == physics::contact_kind::ENTER);
+        CHECK(involves(events.front(), ground, box));
+        CHECK(events.front().contactCount > 0);
     }
 
     TEST_CASE("contact_events - 50 boxes landing in one step are sorted by body id pair and unique per pair and kind") {

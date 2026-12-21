@@ -14,7 +14,7 @@
 
 // Lock-free contact collection (docs/design/14_physics.md P11, 3.6). Jolt calls the listener from any
 // job thread with the bodies locked; every call appends one raw record to the buffer of the calling
-// thread's job_system::thread_index(). A global budget (maxContactEventsPerStep) bounds the total so the
+// thread's job_system::current_parallel_slot(). A global budget (maxContactEventsPerStep) bounds the total so the
 // merge buffers are sized once. The activation listener writes the awake flag of a row.
 
 namespace conjure::physics {
@@ -42,7 +42,7 @@ namespace conjure::physics {
 
     class contact_collector final : public JPH::ContactListener {
         private:
-            std::vector<std::vector<raw_contact>> mBuffers = {};   // one per job thread index
+            std::vector<std::vector<raw_contact>> mBuffers = {};   // one per step participant slot
             std::atomic<u32> mRecorded = 0;                         // records accepted this step
             std::atomic<u32> mDropped = 0;                          // records refused this step
             u32 mCapacity = 0;
@@ -54,23 +54,23 @@ namespace conjure::physics {
 
         public:
             /// <summary>
-            /// Sizes one buffer of 'capacity' records per thread index (0 = main, 1..workers).
+            /// Sizes one buffer of 'capacity' records per slot, including outside waiters.
             /// </summary>
-            void init(u32 threadCount, u32 capacity, bool estimateImpulses);
+            void init(u32 slotCount, u32 capacity, bool estimateImpulses);
 
             /// <summary>
-            /// Grows the per-thread buffer set when the job system gained workers.
+            /// Grows the per-slot buffer set when the job system gained workers.
             /// </summary>
-            void ensure_threads(u32 threadCount);
+            void ensure_slots(u32 slotCount);
 
-            [[nodiscard]] u32 thread_count() const noexcept {
+            [[nodiscard]] u32 slot_count() const noexcept {
                 return static_cast<u32>(mBuffers.size());
             }
 
             /// <summary>
-            /// The records of one thread.
+            /// The records of one slot.
             /// </summary>
-            [[nodiscard]] std::span<const raw_contact> buffer(u32 threadIndex) const noexcept;
+            [[nodiscard]] std::span<const raw_contact> buffer(u32 slotIndex) const noexcept;
 
             /// <summary>
             /// Records refused since the last clear.
