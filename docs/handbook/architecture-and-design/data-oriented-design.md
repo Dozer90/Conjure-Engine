@@ -240,8 +240,10 @@ blocks without excluding them.
 > [!WARNING]
 > MSVC's debug iterators (`_ITERATOR_DEBUG_LEVEL 2`, Debug test executables) allocate a container proxy for
 > every `std::vector` *object*, an empty or moved-to one included. A gate that is zero in Development can
-> therefore read one block per local vector in Debug; the integration budgets record both figures
-> and the Development benchmark checks the allocation budget.
+> therefore read one block per local vector in Debug. Keep per-frame vectors as members and swap or clear them:
+> the asset manager's completion queue swaps two kept buffers, so the empty frame's budget is zero in the Debug
+> test executables (`test_hierarchy_propagation`, `test_ui_subsystem`), and full frames allocate nothing in the
+> Development benchmarks.
 
 <a id="9-string_id-over-strings"></a>
 

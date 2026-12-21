@@ -282,7 +282,9 @@ leaves this path: the slot withdraws its payload and starts a requested load aga
    `find_loader_and_version`, `TYPE_VERSION_MISMATCH` when the blob was cooked with another version of the type,
    `load_cpu`) and pushes a `load_completion {slotIndex, generation, header, dependencies, output}` to the
    `completion_queue`.
-2. **Drain completions**: one mutex-guarded vector swapped out once. Every scheduled job produces exactly one
+2. **Drain completions**: one mutex-guarded vector, swapped once with a buffer the manager keeps, so the two
+   buffers trade places each frame and both keep their capacity: a steady frame allocates nothing, and a vector
+   grows only when a frame brings more completions than it has held. Every scheduled job produces exactly one
    completion and `drain_completions()` alone decrements `jobsInFlight`, whatever became of the slot; a
    completion whose `generation` no longer matches (the slot was reset by `shutdown()` or taken over by
    `load_blocking`) is dropped. A slot with a `pendingType` takes it now and is queued again, the job's output dropped.
@@ -294,10 +296,17 @@ leaves this path: the slot withdraws its payload and starts a requested load aga
    (`load(dep, same priority)` into `pendingDependencyHandles`), the load-time cycle check runs (iterative DFS that
    follows only slots whose stage has completed, so their dependency list is the one from the new blob, never slots
    still queued or in flight) and the slot becomes `FINALISING` with `awaitingFinalise`.
-3. **Finalise** under `finaliseBudget`, at least one slot per call, `HIGH` first and FIFO within a level: a
-   slot whose dependencies are all terminal gets `loader.finalise(finalise_context {id, dependencies,
-   frameIndex, isReload}, cpuOutput)`; success publishes (6), failure fails the slot (or, on a reload, keeps
-   the old payload, returns to `LOADED` and queues `RELOAD_FAILED`).
+3. **Finalise** under `finaliseBudget`, at least one slot per call, `HIGH` first and FIFO within a level: a slot whose
+   dependencies are all terminal gets
+   `loader.finalise(finalise_context {id, dependencies, frameIndex, isReload}, cpuOutput)`; success publishes (6),
+   failure fails the slot (or, on a reload, keeps the old payload, returns to `LOADED` and queues `RELOAD_FAILED`). The
+   list stays in that order without a sort: a completed stage is inserted at its place by priority and request order,
+   and the pass compacts the entries still waiting in place. A stage leaves the list when it fails (a cycle a blocking
+   load finds included), when its first load is cancelled, when its type changes (it loads again under the new type), or
+   when `release_component_values` restarts it, which queues it again with a new request number. A failed stage retried
+   later gets a new number and is inserted when its stage completes. A blocking load takes the stage off the list while
+   it finalises it inline, and puts it back in order if a dependency times out. Waiting for a dependency therefore
+   allocates nothing, frame after frame.
 4. **Retire pass** (6).
 5. **Events**: the queued `asset_event`s are delivered to subscribers in order. The subscriber list is copied
    (a callback may unsubscribe itself) but each call checks the live list, so an `unsubscribe()` made during
@@ -418,17 +427,19 @@ record's, the record is not `OK` or the owner is stale, so the metas `add_file` 
 second import while an inspector `write_meta()` that changes the importer or the settings leaves the owner
 stale and re-imports it; a source change marks it dirty; a side file change marks every owner through
 `owners_of_side_file`; `ADDED` calls `add_file`; `REMOVED` calls `mark_source_missing`, and a later `ADDED` of
-the same path calls `mark_source_present`), add the slots
-`FAILED` with `CACHE_MISS` (`asset_manager::failed_ids`) whose record is `OK` (an `IMPORT_FAILED` source waits
-for a change), `database.import(dirty)` synchronously, then `collect_dependents(changed)` (plus those failed
-slots whose record is `OK` after the import) and, in that depth order, `manager.reload(id)` for every `LOADED`
-slot that changed or whose type has `RELOAD_WITH_DEPENDENCIES`. A changed asset whose slot is still in flight
-and whose record replaces its known type with another switches at once (`refresh_record_type`; it counts in `reloaded`
-and leaves `deferred`); one whose type is the same, is already pending, or was unknown until now is deferred
-(`hot_reload_report::deferred`) and reloaded by a later `update()` once it is `LOADED`. A changed `UNLOADED` slot takes
-its record's type without loading. The controller maps watcher paths only onto the mounts on the database's own file
-system, the one the watcher watches, as `find_by_file_path` does, so a change under a project folder never re-imports a
-mount over another file system whose root path it shares.
+the same path calls `mark_source_present`), add the slots `FAILED` with `CACHE_MISS` (`asset_manager::failed_ids`) whose
+record is `OK` (an `IMPORT_FAILED` source waits for a change), `database.import(dirty)` synchronously, then
+`collect_dependents(changed)` (plus those failed slots whose record is `OK` after the import, and the slots `FAILED`
+with `NOT_FOUND` whose record is `OK` again and whose owner, the record or a sub-asset's parent, was imported this
+update: a restored source can produce blobs with the old hashes). In that depth order, a `FAILED` slot in `changed` gets
+`manager.retry_failed(id)`, and a `LOADED` slot gets `manager.reload(id)` when it changed or its type has
+`RELOAD_WITH_DEPENDENCIES`. A changed asset whose slot is still in flight and whose record replaces its known type with
+another switches at once (`refresh_record_type`; it counts in `reloaded` and leaves `deferred`); one whose type is the
+same, is already pending, or was unknown until now is deferred (`hot_reload_report::deferred`) and reloaded by a later
+`update()` once it is `LOADED`. A changed `UNLOADED` slot takes its record's type without loading. The controller maps
+watcher paths only onto the mounts on the database's own file system, the one the watcher watches, as
+`find_by_file_path` does, so a change under a project folder never re-imports a mount over another file system whose
+root path it shares.
 
 ### Cooker and pack determinism
 
@@ -570,11 +581,11 @@ and `test_export_roundtrip` cover the cross-cutting topics. Everything is headle
 | File | Proves |
 |---|---|
 | `test_asset_ref`, `test_asset_handle_lifetime`, `test_asset_slot` | 24-byte layout and the reflect contract, strong count exactness, unbound behaviour, the destructor assert |
-| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers, a first load queued before its source knew the uuid keeping its type (or, with no source to tell, every type) in use while its job runs; re-typing in place (a held slot switched and its old payload retired with its type, the finalise list left and rejoined once in order, a change between queue and read, a provisional bind against an untyped worker, a re-type during a reload while one reader of each type checks payloads across 65,536 switches, a pending type kept registered until its job drains, an untyped job's decoder protected across a source change, both `load_blocking` cycle cases, unloaded and failed slots refreshing their type, a repeated watcher change deferred while the new type is pending, `reload` learning an untyped asset after its first lookup missed); `release_component_values` through a holding loader (a first load and a reload waiting for finalise restarted, a loaded asset reloaded or kept by reason, retired and fallback payloads reached) |
+| `test_asset_manager`, `test_asset_manager_load` | bind rules, priorities, budget (`finaliseBudget = 0` finalises exactly one per update), dependency order, failed dependency, cycles (both paths), batches (complete while a member reloads), collect, retirement after exactly `RETIRE_FRAMES`, events (unsubscribe during delivery), `flush`, `shutdown`, 1,000 blobs through 4 workers; regressions on reversed-dependency reloads, a `load_blocking` dependency timeout, failed-reload statistics, `failed_ids`, late fallbacks and mismatch logging re-armed by a new manager, an unregistered type's retired payloads freed at once while another type's wait `RETIRE_FRAMES`, types registered and unregistered while 400 loads run on 4 workers, a first load queued before its source knew the uuid keeping its type (or, with no source to tell, every type) in use while its job runs; re-typing in place (a held slot switched and its old payload retired with its type, the finalise list left and rejoined once in order, a change between queue and read, a provisional bind against an untyped worker, a re-type during a reload while one reader of each type checks payloads across 65,536 switches, a pending type kept registered until its job drains, an untyped job's decoder protected across a source change, both `load_blocking` cycle cases, unloaded and failed slots refreshing their type, a repeated watcher change deferred while the new type is pending, `reload` learning an untyped asset after its first lookup missed); `release_component_values` through a holding loader (a first load and a reload waiting for finalise restarted, a loaded asset reloaded or kept by reason, retired and fallback payloads reached); the finalise queue (priority and FIFO kept as new work arrives, no allocation per update while a load waits on a shared dependency, no stale entry left by a cycle a blocking load fails) |
 | `test_asset_type_registry` | registration rules (an export inspector on an `EXCLUDE_FROM_PACK` type refused), stable description pointers, the refused removal, the hook order (`onUnregistering` with the description present, `onUnregistered` after it is gone, neither on a refusal), `is_in_use`, `find_loader_and_version`, hooks that look types up while the registry changes, lookups on workers while the main thread registers and removes types |
 | `test_asset_database`, `test_import_cache` | scan, duplicate policy, moves, `MISSING_SOURCE`, refused uuid change (and the re-created and moved-here exceptions, with the WARN for a lost meta), CSR graphs, a 200-member Tarjan component, side files, snapshot round trip and a forged record count, parallel import of 1,000 sources equal to serial byte for byte, staleness on each input, dropped sub-assets, a source rewritten mid-import, unwritable metas, paths leaving the mount; a read-only mount on its own file system (read through it and never written, refused edits, a missing or unusable meta as an ERROR, its uuid kept against a project copy, sub-assets its meta lacks) |
 | `test_asset_cache`, `test_cooked_blob` | path layout, `is_valid` per field, truncation, flipped bytes, mislabelled uuid, the wrap-around regressions, the owning parse overload |
-| `test_file_watcher`, `test_hot_reload` | debounce, temporaries, `add_root` during a pass, one WARN for a failing pass; leaf / flagged / unflagged propagation, settings and importer changes (a same-version switch through `write_meta()` too), no second import for a database-written meta, side files (including one missing at import), removal and return, deferral while in flight, `CACHE_MISS` self-heal and no retry loop after a failed repair; a side file and an added file under a mount over another file system reach no record of the watched one |
+| `test_file_watcher`, `test_hot_reload` | debounce, temporaries, `add_root` during a pass, one WARN for a failing pass; leaf / flagged / unflagged propagation, settings and importer changes (a same-version switch through `write_meta()` too), no second import for a database-written meta, side files (including one missing at import), removal and return, deferral while in flight, `CACHE_MISS` self-heal and no retry loop after a failed repair; a restored source retrying its missing owner and surviving sub-assets exactly once with unchanged hashes; a side file and an added file under a mount over another file system reach no record of the watched one |
 | `test_asset_source`, `test_asset_pack`, `test_asset_cooker`, `test_export_roundtrip` | the source contract over all four sources, `swap_source` under a parked read, pack validation and dedup, closure rules (a dependency swapped or deleted before the cook), all-or-nothing, byte-identical cooks, pack loads equal to cache loads; `COOK_WHEN_REFERENCED` (reached, named, unreached, a failed import, `includeAll`), `extendRoots` (repeated until nothing new, an unknown id, a returned error), export inspectors (sorted notices, first members of components, a refusal) |
 | `test_asset_extension_desc`, `test_binary_asset`, `test_asset_importer`, `test_asset_loader`, `test_asset_meta`, `test_asset_payload`, `test_asset_types`, `test_assets_error` | the remaining headers |
 <!-- doc-content:testing:end -->

@@ -258,13 +258,13 @@ load(id, priority) -> asset_handle                                           [ma
 update()                                                                     [main]
     1. dispatch: while inFlight < mMaxJobsInFlight and queue not empty:
            pop highest priority; state = LOADING; schedule job read_and_load_cpu(slot)
-    2. drain completions (mutex-guarded vector, swapped once):
+    2. drain completions (mutex-guarded vector, swapped once with a buffer the manager reuses):
            error -> fail(slot, error)
            ok    -> slot_data.cpuOutput = output; record header dependencies;
                     for each dependency: slot_data.dependencyHandles += load(dep, same priority)
                     cycle check (DFS over in-flight slots) -> fail(CYCLIC_DEPENDENCY)
                     state = FINALISING
-    3. finalise pass (budget mFinaliseBudget, HIGH first, FIFO within level):
+    3. finalise pass (budget mFinaliseBudget, HIGH first, FIFO within level; the list is kept in that order):
            for each FINALISING slot whose dependencies are all terminal:
                loader.finalise(context, move(cpuOutput)) -> payload or error
                ok    -> publish(slot, payload)                                (3.4)
@@ -272,6 +272,16 @@ update()                                                                     [ma
     4. destroy retired payloads whose retireFrame + RETIRE_FRAMES <= frameIndex
        (unregister_type frees a type's retired payloads at once instead: D4)
     5. fire queued events to subscribers (main thread, in order)
+
+Amended 2026-12-22 (#83). A completed stage enters the finalise list at its place by priority and then by request order
+(a binary search and an insert), so a frame in which nothing arrives sorts nothing. The pass compacts the entries still
+waiting in place, keeping their order, and the list and both completion buffers keep their capacity across frames, so
+waiting for a dependency allocates nothing, with MSVC's debug iterators too. A stage leaves the list when it fails (a
+cycle a blocking load finds included), when its first load is cancelled, when its type changes (it loads again under the
+new type), or when `release_component_values` restarts it, which queues it again with a new request number. A failed
+stage retried later gets a new number and is inserted when its stage completes. A blocking load takes the stage off the
+list while it finalises it inline, and puts it back in order if a dependency times out. Before, the pass sorted the list
+each frame (`std::stable_sort`) and built a new one for the entries left waiting.
 
 read_and_load_cpu(slot)                                                      [worker]
     blob = source.read(id)                      // validates magic, versions, payload hash
@@ -388,6 +398,8 @@ hot_reload_controller::update()                                             [mai
     dirty += slots currently FAILED(CACHE_MISS)
     database.import(dirty)                      // synchronous, small set
     changed = produced blobs whose payloadHash or type differs from before (+ newly produced)
+    changed += FAILED(CACHE_MISS) slots whose record is OK now
+    changed += FAILED(NOT_FOUND) slots whose record is OK now and whose owner was in dirty
     ordered = database.collect_dependents(changed)   // BFS over reverse CSR, depth ascending, dedup
     for uuid in ordered:
         FAILED and changed: manager.retry_failed(uuid) (counted in reloaded)
@@ -397,6 +409,13 @@ hot_reload_controller::update()                                             [mai
         in flight otherwise (same type, the type already pending, or a first type learned): deferred until LOADED
         LOADED: manager.reload(uuid)
 ```
+
+Amended 2026-12-22 (#83). When a removed source comes back, its import can produce blobs whose hashes equal the old
+ones, so `changed` alone would leave the loads that failed `NOT_FOUND` while it was missing failed for good. The second
+`changed +=` line adds them: the owner, and each sub-asset that still has an `OK` record after the import, are retried
+once through the same ordered pass. The owner (the record itself, or a sub-asset's parent) must be among the sources
+imported this update, so an edit elsewhere never retries a load whose source is still missing or whose importer still
+fails. A sub-asset the import dropped has no record and stays failed.
 
 The stat pass is scheduled at `LOW` priority because it stats every file under the roots, which can take long. A
 thread outside the job pool never runs a `LOW` job it does not wait for, so a main-thread wait (a frame's stage
@@ -891,6 +910,7 @@ total strong refs == 0; release: log and continue). Slots are owned by the manag
 | `load_blocking` of an asset that is part of a cycle closed by a dependency it decoded | Returns `CYCLIC_DEPENDENCY` at once without visiting further dependencies; a first load fails, and a still-queued sibling loads later through the async pipeline, reading the failed parent's fallback if it depends on that parent; a reload keeps its old payload and stays LOADED. An asset that only depends on a member of the cycle still finalises, with that member's fallback (3.3; amended 2026-12-22, #83) |
 | Reload fails | Old payload stays published, state back to LOADED, event RELOAD_FAILED |
 | Source removed while loaded | Payload stays loaded; record `MISSING_SOURCE`; future loads FAIL `NOT_FOUND` |
+| Removed source restored (amended 2026-12-22) | Re-imported by hot reload; its loads that failed `NOT_FOUND`, the owner's and each surviving sub-asset's, are retried once even when the payload hashes are unchanged (3.7); a dropped sub-asset stays failed |
 | Cook: any import failure | Nothing written; `cook_report::mFailures` lists every failing asset |
 | Cook with `mIncludeAll`: `NO_IMPORTER` / `MISSING_SOURCE` record nothing names or depends on | Skipped; one `cook_report::mWarnings` entry each (F021) |
 | `load_blocking` exceeds timeout | FAILED(`TIMEOUT`) |
@@ -1041,7 +1061,7 @@ in parallel after step 5 (6-8 independent; 9 needs 6-8; 10 needs 9; 11 needs 3-4
 | `test_cooked_blob.cpp` | write/parse round trip; payload 16-byte aligned; bad magic, format version, payload hash, truncated file rejected; dependency list order |
 | `test_asset_ref.cpp` | `sizeof == 24` and trivially copyable; default unbound; `get()` nullptr before load; bound ref reads payload after publish; `version()` increments on publish and unload; equality by id; uuid string round trip |
 | `test_asset_handle_lifetime.cpp` | copy/move adjust `mStrongRefs` exactly; destructor releases; `ref<T>()` type mismatch yields unbound; handle outliving manager asserts (debug death test) |
-| `test_asset_manager_load.cpp` | async load reaches LOADED through `update()`; budget stops finalisation mid-queue; idempotent re-request; `load_blocking` succeeds / times out / refused in frame; unknown uuid -> `NOT_FOUND`; corrupt blob -> FAILED; fallback served; type mismatch; priorities respected; dependencies finalise before dependents; failed dependency does not fail dependent; cycle -> `CYCLIC_DEPENDENCY`; `load_batch` progress/complete; `collect()` unloads only zero-ref unpinned and releases dependency handles; retired payload destroyed after exactly `RETIRE_FRAMES`; events fire once each on the main thread; `flush()`; `shutdown()` with in-flight jobs; a blob cooked with another type version fails with `TYPE_VERSION_MISMATCH` and `load_cpu` never runs for it (F185); types registered and unregistered while loads are in flight (F025) (amended 2026-12-11) |
+| `test_asset_manager_load.cpp` | async load reaches LOADED through `update()`; budget stops finalisation mid-queue; idempotent re-request; `load_blocking` succeeds / times out / refused in frame; unknown uuid -> `NOT_FOUND`; corrupt blob -> FAILED; fallback served; type mismatch; priorities respected; dependencies finalise before dependents; failed dependency does not fail dependent; cycle -> `CYCLIC_DEPENDENCY`; `load_batch` progress/complete; `collect()` unloads only zero-ref unpinned and releases dependency handles; retired payload destroyed after exactly `RETIRE_FRAMES`; events fire once each on the main thread; `flush()`; `shutdown()` with in-flight jobs; a blob cooked with another type version fails with `TYPE_VERSION_MISMATCH` and `load_cpu` never runs for it (F185); types registered and unregistered while loads are in flight (F025) (amended 2026-12-11); budgeted finalisation keeps priority and FIFO as new work arrives, waiting on a shared dependency allocates nothing per update, and a cycle failed by a blocking load leaves no stale finalise entry (F307) (amended 2026-12-22) |
 | `test_binary_asset.cpp` | importer/loader round trip; empty file; 64 MiB file |
 | `test_asset_meta.cpp` | round trip; missing optional fields; corrupt JSON -> error, file untouched; unknown keys preserved; sub-assets sorted on write; `canonical_settings_hash` key-order independent |
 | `test_importer_registry.cpp` | register; extension lookup case-insensitive; duplicate id fails; unregister refused in flight |
@@ -1049,7 +1069,7 @@ in parallel after step 5 (6-8 independent; 9 needs 6-8; 10 needs 9; 11 needs 3-4
 | `test_asset_database.cpp` | scan creates metas and uuids; rescan stable; path and sub-path lookup; duplicate uuid policy; moved file keeps uuid; removed -> `MISSING_SOURCE`; uuid change in meta refused; CSR deps/dependents; `collect_dependents` order and dedup; `dependency_closure`; cycle detection; side-file owners; snapshot save/load equals in-memory; lookups during scan are TSan-clean |
 | `test_import_cache.cpp` | stale on source / settings / importer version / type version / platform change; unchanged input imports nothing; failed import keeps previous blob and flags record; `sub_asset_id` stable across two imports; parallel import of 1,000 sources equals serial byte for byte |
 | `test_file_watcher.cpp` | baseline emits nothing; add/modify/remove detected via `scan_now()`; a file written in two steps is reported once, after it is stable; nested directories; unreadable directory returns error; a main-thread wait leaves the stat pass to the workers (F134) (amended 2026-12-11) |
-| `test_hot_reload.cpp` | texture -> material -> consumer fixture: modify leaf -> leaf RELOADED with version+1 and new pointer, material (flagged) reloaded once after the leaf, consumer (unflagged) untouched but sees new version; settings change in meta -> reimport; side-file change reloads owner; removal keeps payload; failed reload keeps old payload and fires RELOAD_FAILED; `a -> b -> c` each reloaded exactly once in order; `CACHE_MISS` self-heals |
+| `test_hot_reload.cpp` | texture -> material -> consumer fixture: modify leaf -> leaf RELOADED with version+1 and new pointer, material (flagged) reloaded once after the leaf, consumer (unflagged) untouched but sees new version; settings change in meta -> reimport; side-file change reloads owner; removal keeps payload; failed reload keeps old payload and fires RELOAD_FAILED; `a -> b -> c` each reloaded exactly once in order; `CACHE_MISS` self-heals; a restored source retries its missing owner and surviving sub-assets exactly once with unchanged hashes, and a dropped sub-asset stays failed (A9-3) (amended 2026-12-22) |
 | `test_asset_source.cpp` | contract suite over memory, cache, pack and composite sources (`contains`, `type_of`, `find_by_path`, `read`); composite resolves in order; `swap_source` while loaded |
 | `test_asset_pack.cpp` | writer/reader round trip; TOC sorted; binary search hit/miss; identical payloads stored once; corrupt header, bad content hash, truncated blob rejected at `open()`; name table lookup; writing twice is byte-identical; non-zero header flags or padding are `PACK_CORRUPT`; a pack with one stale entry still loads every other entry (F185) (amended 2026-12-11) |
 | `test_asset_cooker.cpp` | closure from roots excludes unreferenced assets; `mAlwaysInclude` and `mIncludeAll`; `EXCLUDE_FROM_PACK` honoured; stale blobs imported during cook; one failing asset -> error and no files written; `mIncludeAll` skips unnamed `NO_IMPORTER` / `MISSING_SOURCE` records with a warning and still fails on named or depended-on ones; manifest matches TOC; two cooks byte-identical |

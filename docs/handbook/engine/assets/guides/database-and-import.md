@@ -428,7 +428,10 @@ class editor_reload {
 What one `update()` does: a modified source, `.meta` (settings or importer change) or side file marks its owners
 dirty; a `.meta` written by the database itself (a new source's, or sub-asset uuids appended by an import) does
 not; an added file is registered; a removed one becomes `MISSING_SOURCE` (its payload stays loaded) and is
-restored when it comes back. Dirty sources plus slots `FAILED` with `CACHE_MISS` whose record is `OK` are
+restored when it comes back. Loads that failed `NOT_FOUND` while it was missing are retried once after it is
+re-imported, for the asset and each sub-asset that survives the import, even when the new blobs hash the same as the
+old ones; a sub-asset the import dropped stays failed. Only a re-import of their own source retries them, so an edit
+elsewhere never does. Dirty sources plus slots `FAILED` with `CACHE_MISS` whose record is `OK` are
 re-imported synchronously (a source whose import failed waits for a change to it, its `.meta` or a side file),
 then every changed asset and every `RELOAD_WITH_DEPENDENCIES` dependent is reloaded in dependency order, each
 once. `last_report()` says what happened (`changesSeen`, `sourcesReimported`, `reloaded`, `deferred`).

@@ -349,9 +349,8 @@ is fatal when `scripting.required`, else a WARN; a required module that does not
 
 ### Open items
 
-`engine/src/engine/README.md` records these too: a Debug test executable still sees one debug-iterator block per
-frame (`assets::detail::completion_queue::drain`) and the prefab churn of `test_prefab_spawn_destroy` 20 blocks per
-frame in Development (`prefab::instantiate_many`), both outside this module; off-screen rendering without a
+`engine/src/engine/README.md` records these too: the prefab churn of `test_prefab_spawn_destroy` costs 20 blocks per
+frame in Development (`prefab::instantiate_many`), outside this module; off-screen rendering without a
 swapchain (`validate()` refuses a real backend headless, `renderer_subsystem` drops swapchain views) is one task
 shared with the renderer; `script_runtime` has no entry point for the assemblies `scripting_module_consumer`
 records; `executable_path.{h,cpp}` duplicates a platform shim core could own; `ecs::world`, `asset_database`, and
@@ -368,16 +367,18 @@ check is not implemented; and there is no empty-frame benchmark yet.
 ## Threading Model
 
 <!-- doc-content:threading:start -->
-Everything the engine does itself happens on the main thread: the pump, the phases, the layer hooks,
-`render_frame`, the resize. The scheduler fans `PARALLEL` systems over `core::jobs` and the main thread executes
-jobs while it waits. A steady-state frame allocates nothing in Development, inline or with workers (the
-`engine.full_frame_10k_*` gates): the main-thread queues are drained only when they hold
-a task, `layer_stack::apply_pending` returns early when nothing is queued, the extraction keeps its camera list
-as a member and sorts it without `std::stable_sort`'s buffer, and the asset watcher is opt-in
-(`engine/src/engine/README.md` "Allocation-free frames"). `post_to_main_thread()` is the one thread-safe entry: tasks run at frame step 4, a task
-posted during the drain waits a frame. `modules_subsystem` keeps a mutex-guarded process-wide list of the
-applications whose modules are running to answer "inside a frame" for the module manager's refusal hook. No
-render thread exists in v1.
+Everything the engine does itself happens on the main thread: the pump, the phases, the layer hooks, `render_frame`, the
+resize. The scheduler fans `PARALLEL` systems over `core::jobs` and the main thread executes jobs while it waits. A
+steady-state frame allocates nothing in Development, inline or with workers (the `engine.full_frame_10k_*` gates), and
+the empty frame allocates nothing in a Debug test executable either (`test_hierarchy_propagation`, `test_ui_subsystem`),
+where MSVC's debug iterators would count any local vector: the asset manager swaps two completion buffers it keeps,
+the main-thread queues are drained only when they hold a task, `layer_stack::apply_pending` returns early when nothing
+is queued, the extraction keeps its camera list as a member and sorts it without `std::stable_sort`'s buffer, and the
+asset watcher is opt-in (`engine/src/engine/README.md` "Allocation-free frames"). Separately, the asset manager keeps
+its finalise list in order without a sort, so frames that wait on a dependency allocate nothing either.
+`post_to_main_thread()` is the one thread-safe entry: tasks run at frame step 4, a task posted during the drain waits a
+frame. `modules_subsystem` keeps a mutex-guarded process-wide list of the applications whose modules are running to
+answer "inside a frame" for the module manager's refusal hook. No render thread exists in v1.
 <!-- doc-content:threading:end -->
 
 ## Extension Points

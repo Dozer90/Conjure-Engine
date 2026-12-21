@@ -479,11 +479,16 @@ from a note in detail, the note is right.
     physics "600 empty steps" gate in both trees confirm it (section 3, "Performance round"). Measured again on
     2026-12-09 (Windows, Development, idle machine): every `engine.full_frame_10k_*` row, the four of them with
     `_stress_sample`, allocates 0 blocks per frame and stays inside its desktop budget (`08_testing.md` 7.1).
-    A Debug test executable still sees one block per frame, the
+    A Debug test executable saw one block per frame, the
     debug-iterator proxy of the local `std::vector` in `assets::detail::completion_queue::drain`
-    (`asset_manager::update`), so `test_hierarchy_propagation` pins `EMPTY_FRAME_ALLOCATION_BUDGET = 1` (13
-    before), and `test_ui_subsystem` holds its empty frame to a copy of that constant (the two cases are in
-    different test executables), so both copies go down together; the prefab churn costs 20 blocks per frame
+    (`asset_manager::update`), so `test_hierarchy_propagation` pinned `EMPTY_FRAME_ALLOCATION_BUDGET = 1` (13
+    before), and `test_ui_subsystem` held its empty frame to a copy of that constant (the two cases are in
+    different test executables), so both copies go down together. Amended 2026-12-22 (#83): the drain now swaps the
+    queue's vector with a buffer the manager keeps, so both copies are 0 in Debug as in Development; the warmed
+    10,000-entity hierarchy and a HUD whose score changes each frame are held to the same 0. An empty frame never
+    reached the finalise sort (the pass returns at once on an empty list). Separately, the finalise list is now kept
+    in order without a sort and compacted in place, so frames that wait on a dependency allocate nothing either
+    (F307). The prefab churn costs 20 blocks per frame
     in Development and 258 in Debug, none in the frame loop (101 the local graveyard vector of
     `core::event::finish_emit` behind `scene::bump_structure`, 100 the temporary `command_buffer` that
     `std::swap` builds in `ecs::world::drain_deferred` once per `scene::destroy`, 57 the archive shape, link
@@ -493,9 +498,9 @@ from a note in detail, the note is right.
     the empty frame, both measured in the same executable over five baseline frames) were measured on MSVC
     alone; libstdc++ and libc++ have no debug-iterator proxies, so the Linux and macOS CI legs are their first
     measurement (item h) and the relative gates, not the MSVC figures, are the primary assertions there. The
-    zero of `08_testing.md` 6.1 for the Debug executables is owed by assets (a member drain
-    vector), core (`finish_emit` without a local vector when nothing died), ecs (swap the deferred buffer
-    pointers) and scene (`instantiate_many` scratch kept across calls). (b) Jolt settles ten stacked unit boxes
+    zero of `08_testing.md` 6.1 for the Debug executables is owed by core (`finish_emit` without a local
+    vector when nothing died), ecs (swap the deferred buffer pointers) and scene (`instantiate_many` scratch kept
+    across calls); assets paid its share on 2026-12-22 (above). (b) Jolt settles ten stacked unit boxes
     1.3 cm low at the top and lets them slide up to 4 cm sideways before sleeping (penetrationSlop 0.005 m per
     contact); `test_physics_stack` gates each box's height at 2 cm instead of the design's 1 cm (which a single box
     holds) and checks that every box settled; it does not gate the sideways slide. (c) `samples/feature_test` exists

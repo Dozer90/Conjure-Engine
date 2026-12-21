@@ -525,11 +525,13 @@ export smoke of `windows-msvc-dev` exports it and boots the result with `--scrip
 `tests/downloaded/test_export_roundtrip.cpp` (label `downloaded`, tagged `[slow]`), which exports the staged sample
 and checks that both roots (the startup scene and `sub_scene`) were cooked. Item 15 of `09_cross_area_resolutions.md`
 4 records the gates that were measured rather than met. Allocation-free frames hold in Development: the four
-`engine.full_frame_10k_*` benchmarks measured 0 allocations on 2026-12-09 (`tests/benchmarks/README.md`), while the
-Debug test executables keep their pinned budgets (`EMPTY_FRAME_ALLOCATION_BUDGET = 1` in
-`tests/integration/test_hierarchy_propagation.cpp`). Off-screen rendering is met: `golden_image::render_offscreen`
-renders on WARP and on lavapipe, and `tests/golden` compares its pictures with committed references. The physics
-stack tolerance stays measured: `tests/physics/test_physics_stack.cpp` gates the ten-box stack at 2 cm, not 1 cm.
+`engine.full_frame_10k_*` benchmarks measured 0 allocations on 2026-12-09 (`tests/benchmarks/README.md`), and since
+2026-12-22 the empty frame is allocation-free in the Debug test executables too (`EMPTY_FRAME_ALLOCATION_BUDGET = 0`
+in `tests/integration/test_hierarchy_propagation.cpp` and `tests/engine/test_ui_subsystem.cpp`, 1 before; the asset
+manager's drain now swaps its completion buffer with one it keeps). Off-screen rendering is met:
+`golden_image::render_offscreen` renders on WARP and on lavapipe, and `tests/golden` compares its pictures with
+committed references. The physics stack tolerance stays measured: `tests/physics/test_physics_stack.cpp` gates the
+ten-box stack at 2 cm, not 1 cm.
 
 ### Wave 5 - samples and completeness
 
