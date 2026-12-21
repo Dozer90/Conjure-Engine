@@ -55,9 +55,9 @@ shows **No scene open**. Choose **File > New scene** to make one, then save it (
 
 ## The panels
 
-Each panel's name is on its tab. Hover over a button to see its name and what it does. A pointing hand means
-you can click the button. A forbidden sign means the button is disabled. Over editable text, the pointer
-becomes an I-beam.
+Each panel's name is on its tab. Hover over a button to see its name and what it does. Most buttons show a
+pointing hand when you can click them and a forbidden sign when they are disabled. A few controls, such as
+checkboxes, dropdowns and pins, still show the ordinary arrow. Over editable text, the pointer becomes an I-beam.
 
 ### Hierarchy
 

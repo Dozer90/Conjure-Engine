@@ -1612,6 +1612,14 @@ date below, and since then the approved editor, not the mockup, is the reference
   reopening. At 100 % the label can shrink to 48 px. Values keep 165 px for three 15 px axis tags and three 40 px
   fields, giving labels a range of 48 to 132 px in a 340 px panel. Below 286 px the widest label is the default
   78 px. Narrowing the panel temporarily preserves the choice for when the panel grows again.
+  **Overruled by the owner (2026-12-17, check-in 17c; recorded 2026-12-21, #327).** His check of the columns failed on
+  this ruling, though the Inspector's drag passed: "Works in inspector according to test, but does not appear to be
+  adjustable on Project Settings, Console, or any other panel with columns. These should also have a vertical dividing
+  line that shows where the user can click and drag to resize." So the gap does not stay clear at rest: a quiet vertical
+  rule marks every adjustable column boundary before hover, and the boundary being hovered or dragged is highlighted.
+  The same resizable boundary goes into every panel with columns, not only the Inspector: Project settings, the Theme
+  editor, the Profiler, the Assets and Pins tables, the Console and AI Session logs, and the other multi-column views.
+  Until #327 lands, the paragraph above describes the Inspector as built.
 - **Fields and controls:**
   - axis tags join their fields, so vector fields are 48 px wide (the mockup's 6 px gap left 42 px, too narrow for
     "-1.25"). Since 2026-12-09 (owner) the components abut as well (`GAP_VECTOR` 0, was 5), so a 340 px inspector's

@@ -435,6 +435,16 @@ Use `entity_get_children` for `children` (a `small_vector` with no mirror).
 Before `AddComponent<T>` or `SetComponent<T>` copies a mirror, `AssetRefBinder<T>` calls `asset_ref_bind` for each
 `AssetRef` field with a non-null id (R25). A null id or failed bind leaves the slot pointer null.
 
+Amended 2026-12-17 (#239; note added 2026-12-21). This section was rewritten in place to match the code. The six
+mirrors added since it was written (`Inactive`, `Sprite`, `CameraSettings`, `Light`, `RenderSettingsData` and
+`PostProcessData`) joined the table, and the nested renderer records got a table of their own. The
+`ScriptComponentHandle` row, a mirror that was never written, gave way to the paragraph on `script_component`
+above. `CharacterControllerData`'s `MaxSlopeAngleDegrees` became `MaxSlopeAngleRadians`, `AudioSourceData`'s
+padding `Pad3` to `Pad8` became `Pad3` and `Pad4`, and `SourceHandle`'s field `Voice` changed type from `ulong` to
+`VoiceId`, as the native structs are. The lookup text now
+says that id 0 is retried on the next access and that `RequireId()` throws, and the field kinds gain `short`,
+`ushort` and STRUCT.
+
 ### 2.7 Call counters (`call_counters.h`)
 
 ```cpp

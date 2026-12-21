@@ -716,7 +716,9 @@ fixture owns a `memory_guard` and a `log_capture`; no test needs a display unles
   assert and the joystick-callback dispatch need changing.
 - Exclusive fullscreen with video-mode switching; `video_modes()` exists so a settings UI can prepare for it.
 - Custom cursor images (`glfwCreateCursor`), drag-and-drop *out* of the window. (Window
-  icons moved in on 2026-11-13 as `window::set_icon`, P15.)
+  icons moved in on 2026-11-13 as `window::set_icon`, P15. Standard cursor shapes moved in on 2026-12-17 as
+  `window::set_cursor_shape` and `cursor_shape`, with the cached handles of 3.3 and the null backend's state of
+  3.5, so this item, "Cursor images and shapes" before, now leaves out custom images only; recorded 2026-12-21.)
 - Clipboard images and file lists; IME composition events (GLFW has no IME API in 3.4).
 - Gamepad rumble, battery, touchpads and gyros (not in GLFW); touch and pen input.
 - Dead zones, action maps and rebinding (bindings / gameplay layer); input recording and replay beyond

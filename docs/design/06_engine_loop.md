@@ -555,6 +555,12 @@ the cursor alone when `ImGuiConfigFlags_NoMouseCursorChange` is set or the game 
 `NORMAL`. A software cursor or `ImGuiMouseCursor_None` requests `cursor_shape::NONE`. Wait and Progress use the
 arrow because GLFW has no standard shapes for them.
 
+Amended 2026-12-17 (U1-H; note added 2026-12-21). These two paragraphs and `on_imgui_end` in the interface above
+were rewritten in place. Before, they said `imgui_layer` was built with `CONJURE_WITH_RENDERER` outside
+Distribution and ended the ImGui frame inside its `on_imgui`. The code has built it with the editor alone, and ended
+the frame in `on_imgui_end` after every layer drew, since wave 4 (2026-11-12), so the text was corrected to it. The
+cursor shape is new in U1-H (`11_platform.md` 3.3).
+
 ### 2.9 Subsystems (`conjure/engine/engine_subsystem.h`)
 
 Adapters between the engine and each module share one interface so unwind is uniform. Public so plugins (area G)
@@ -763,6 +769,10 @@ step_frame():
  15  stats.commit(sample)
  16  if maxFrames != 0 and frameIndex >= maxFrames: request_quit(exit_code::OK)
 ```
+
+Amended 2026-12-17 (U1-H; note added 2026-12-21): step 10's `layers.on_imgui()` and `layers.on_imgui_end()` run
+with or without a renderer, as `frame_loop.cpp` has since wave 4; the diagram before put them inside
+`if renderer:` and ended the ImGui frame in `on_imgui`. Ending it now also updates the cursor shape.
 
 `run_phase(p)` = `scheduler.run_phase(p, frameInfo)` (the scheduler was constructed over the world and the job
 system, `01_ecs.md` 4.7, R2); the scheduler flushes command buffers at the end of every stage and therefore of
@@ -1303,7 +1313,9 @@ area E), `headless_defaults()` + `maxFrames` + `forcedFrameDeltaSeconds` (every 
 conjure_assets conjure_scene PRIVATE_DEPS conjure_rhi conjure_modules
 $<$<BOOL:${CONJURE_WITH_RENDERER}>:conjure_renderer> $<$<BOOL:${CONJURE_WITH_PHYSICS}>:conjure_physics>
 $<$<BOOL:${CONJURE_WITH_AUDIO}>:conjure_audio> $<$<BOOL:${CONJURE_WITH_SCRIPTING}>:conjure_scripting>)`.
-`imgui_layer.cpp` is listed only when `CONJURE_BUILD_EDITOR` is on and the ImGui target exists.
+`imgui_layer.cpp` is listed only when `CONJURE_BUILD_EDITOR` is on and the ImGui target exists (amended
+2026-12-17: this said `CONJURE_WITH_RENDERER` and not `CONJURE_DISTRIBUTION`, which the build has not used since
+wave 4; the table row above was corrected with it).
 
 Performance budget at 10,000 entities (8 threads, mid-range desktop): phase waits 10 x ~10 us; transform pass
 ~0.3 ms (both matrices); physics pull/push ~0.15 ms; extraction ~0.4 ms; parallel command-list recording ~1 ms
