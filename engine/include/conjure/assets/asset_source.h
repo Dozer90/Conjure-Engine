@@ -26,7 +26,8 @@ namespace conjure::assets {
     class pack_reader;
 
     /// <summary>
-    /// A provider of validated cooked blobs. read() may be called from any thread.
+    /// A provider of validated cooked blobs. Any thread may call contains(), type_of() or read().
+    /// Each type_of() must be linearizable with record updates so a worker can recheck its decoder.
     /// </summary>
     class CONJURE_API asset_source {
         public:

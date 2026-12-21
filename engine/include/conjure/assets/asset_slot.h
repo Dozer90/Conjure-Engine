@@ -15,13 +15,15 @@ namespace conjure::assets {
 
     /// <summary>
     /// Lock-free view of one asset's residency. Read-only outside the assets module.
+    /// Only the main thread can read raw type and object together. Use asset_ref<T>::get()
+    /// for a typed read that can race a change of importer.
     /// </summary>
     struct asset_slot {
-        std::atomic<void *> object = nullptr;                      // published payload; nullptr unless LOADED
+        std::atomic<void *> object = nullptr;                      // published payload, also during same-type reload
         std::atomic<u32> version = 0;                              // bumped on every publish and every unload
         std::atomic<asset_state> state = asset_state::UNLOADED;
         std::atomic<i32> strongRefs = 0;                           // live asset_handle count
-        std::atomic<asset_type_id> type = asset_type_id::INVALID;  // set at bind; checked against blobs
+        std::atomic<asset_type_id> type = asset_type_id::INVALID;  // may change after the old payload is withdrawn
         asset_id id = {};
         u32 index = 0;                                             // into the manager's slot_data array
     };

@@ -73,7 +73,7 @@ class CONJURE_API asset_manager
 <div class="function-declaration" id="function-bind-1"><pre><code><span class="k">template</span> &lt;<a href="../asset-types.html#symbol-declared-asset-type">declared_asset_type</a> AssetType&gt; [[<span class="na">nodiscard</span>]] <a href="../asset-ref/asset-ref.html">asset_ref</a>&lt;AssetType&gt; bind(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
 
-<p>Finds or creates the slot and binds a typed reference. When the slot&#x27;s type is not yet known it is taken from the source, else from AssetType; a recorded type that differs from AssetType logs an ERROR once per uuid and yields an unbound reference.</p>
+<p>Finds or creates the slot and binds a typed reference. When the slot&#x27;s type is not yet known it is taken from the source, else provisionally from AssetType. A conflicting first blob fails with <code>TYPE_MISMATCH</code>. Binding against a different recorded type logs an ERROR once per uuid and yields an unbound reference.</p>
 
 #### `bind_slot` {#function-bind-slot}
 
@@ -141,7 +141,7 @@ class CONJURE_API asset_manager
 <div class="function-declaration" id="function-get-or-fallback-1"><pre><code><span class="k">template</span> &lt;<a href="../asset-types.html#symbol-declared-asset-type">declared_asset_type</a> AssetType&gt; [[<span class="na">nodiscard</span>]] AssetType *get_or_fallback(
     <span class="k">const</span> <a href="../asset-ref/asset-ref.html">asset_ref</a>&lt;AssetType&gt; &amp;ref) <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>ref.get()</code>, or the type&#x27;s fallback while the asset is not <code>LOADED</code>.</p>
+<p><code>ref.get()</code>, or AssetType&#x27;s fallback if nothing of that type is published.</p>
 
 #### `is_pinned` {#function-is-pinned}
 
@@ -165,7 +165,7 @@ class CONJURE_API asset_manager
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     <a href="../asset-types.html#symbol-asset-load-priority">asset_load_priority</a> priority = asset_load_priority::NORMAL);</code></pre></div>
 
-<p>Queues a load (<code>UNLOADED</code> -&gt; <code>QUEUED</code>) and returns a handle. Other states are left alone (<code>FAILED</code> needs <code><a href="#function-retry-failed-1">retry_failed</a>()</code>), except that a <code>LOADING</code> slot whose load <code><a href="#function-cancel-load-1">cancel_load</a>()</code> gave up keeps its job&#x27;s result again. Unbound handle for the <code>null</code> uuid.</p>
+<p>Refreshes an <code>UNLOADED</code> slot&#x27;s type from its source, queues it and returns a handle. Other states are left alone (<code>FAILED</code> needs <code><a href="#function-retry-failed-1">retry_failed</a>()</code>), except that a cancelled <code>LOADING</code> slot keeps its job&#x27;s result again. Unbound handle for the <code>null</code> uuid.</p>
 
 #### `load_batch` {#function-load-batch}
 
@@ -179,7 +179,7 @@ class CONJURE_API asset_manager
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id,
     <a href="../asset-manager.html#symbol-blocking-load-warning">blocking_load_warning</a> warning = blocking_load_warning::WARN_INSIDE_FRAME);</code></pre></div>
 
-<p>Main thread. Runs the whole pipeline inline, dependencies first, and returns the <code>LOADED</code> handle or the failure (the slot is then <code>FAILED</code>). Waits for an in-flight job up to <code>blockingTimeoutSeconds</code> (<code>TIMEOUT</code>; the slot then stays with the async pipeline, which finishes it on a later <code><a href="#function-update-1">update</a>()</code>). Inside a frame it logs one <code>WARN</code> per frame, worded for a native or a script caller as <code>warning</code> says, unless <code>warning</code> is <code>blocking_load_warning::EXPECTED</code>; an <code>EXPECTED</code> call does not use up the frame&#x27;s <code>WARN</code>.</p>
+<p>Main thread. Refreshes the requested slot&#x27;s type from its source if <code>UNLOADED</code>. Runs the pipeline inline, dependencies first, returning the <code>LOADED</code> handle or the failure. A failed reload keeps its old payload. Waits for an in-flight job up to <code>blockingTimeoutSeconds</code> (<code>TIMEOUT</code>; the slot then stays with the async pipeline, which finishes it on a later <code><a href="#function-update-1">update</a>()</code>). Inside a frame it logs one <code>WARN</code> per frame, worded for a native or a script caller as <code>warning</code> says, unless <code>warning</code> is <code>blocking_load_warning::EXPECTED</code>; an <code>EXPECTED</code> call does not use up the frame&#x27;s <code>WARN</code>.</p>
 
 #### `make_handle` {#function-make-handle}
 
@@ -209,7 +209,7 @@ class CONJURE_API asset_manager
 <div class="function-declaration" id="function-reload-1"><pre><code><span class="k">void</span> reload(
     <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
 
-<p><code>LOADED</code> -&gt; <code>RELOADING</code> through the normal pipeline; the old payload stays published until the new one finalises. Ignored in other states.</p>
+<p>Reads the type from the source record in every state. A change withdraws the old payload and restarts a requested load in the same slot once any previous job drains. For the same type only <code>LOADED</code> reloads, keeping its payload until success.</p>
 
 #### `retry_failed` {#function-retry-failed}
 
@@ -285,6 +285,13 @@ class CONJURE_API asset_manager
 
 <div class="function-declaration" id="function-fallback-payload-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">void</span> *fallback_payload(
     <a href="../asset-types.html#symbol-asset-type-id">asset_type_id</a> type) <span class="k">noexcept</span>;</code></pre></div>
+
+#### `refresh_record_type` {#function-refresh-record-type}
+
+<div class="function-declaration" id="function-refresh-record-type-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> refresh_record_type(
+    <span class="k">const</span> <a href="../asset-types.html#symbol-asset-id">asset_id</a> &amp;id);</code></pre></div>
+
+<p>Refreshes the type without requesting residency for an <code>UNLOADED</code> slot. Returns <code>true</code> when a known type replaces another.</p>
 
 <!-- doc-content:notes:start -->
 

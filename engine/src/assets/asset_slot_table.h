@@ -11,17 +11,18 @@
 #include "conjure/core/jobs/job_handle.h"
 #include "conjure/core/types.h"
 
+#include <atomic>
 #include <optional>
 #include <vector>
 
 // The manager's slot storage (docs/design/05_assets.md 2.2): the public, lock-free asset_slot
-// per uuid plus the main-thread-only slot_data behind it. Both live in stable_vectors so every
+// per uuid plus the private slot_data behind it. Both live in stable_vectors so every
 // pointer handed out stays valid until the manager is destroyed.
 
 namespace conjure::assets::detail {
 
     /// <summary>
-    /// Main-thread state of one slot.
+    /// Main-thread state of one slot. An initially untyped worker publishes only decodingType.
     /// </summary>
     struct slot_data {
         asset_payload payload = make_null_payload();                 // the published payload
@@ -31,6 +32,10 @@ namespace conjure::assets::detail {
         std::vector<asset_handle> pendingDependencyHandles = {};     // for the load in flight
         std::optional<core::error> lastError = std::nullopt;
         core::jobs::job_handle job = {};                             // kept until its completion drains
+        asset_type_id jobType = asset_type_id::INVALID;              // captured before the worker starts
+        std::atomic<asset_type_id> decodingType = asset_type_id::INVALID;   // worker guards its decoder until drain
+        asset_type_id pendingType = asset_type_id::INVALID;          // replace the type when this job drains
+        bool provisional = false;                                    // typed bind before any source knew the id
         asset_load_priority priority = asset_load_priority::NORMAL;
         u64 sequence = 0;                                            // FIFO order within a priority
         u64 payloadBytes = 0;                                        // cooked size of the published payload

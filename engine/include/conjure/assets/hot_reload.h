@@ -23,8 +23,8 @@ namespace conjure::assets {
         u32 changesSeen = 0;
         u32 sourcesReimported = 0;
         u32 reloads = 0;
-        std::vector<asset_id> reloaded = {};   // in the order reload() was called
-        std::vector<asset_id> deferred = {};   // changed while in flight; reloaded once LOADED
+        std::vector<asset_id> reloaded = {};   // reloads, retries and in-flight type switches in order
+        std::vector<asset_id> deferred = {};   // first discoveries and same-type changes waiting for LOADED
     };
 
     /// <summary>
@@ -37,7 +37,7 @@ namespace conjure::assets {
             file_watcher *mWatcher = nullptr;
             core::jobs::job_system *mJobs = nullptr;
             std::vector<file_change> mChanges = {};
-            std::vector<asset_id> mDeferred = {};   // slots that changed while QUEUED/LOADING/FINALISING/RELOADING
+            std::vector<asset_id> mDeferred = {};   // first discoveries and same-type changes still in flight
             hot_reload_report mLastReport = {};
 
         public:
@@ -59,13 +59,14 @@ namespace conjure::assets {
             /// importer or settings differ from the record's, or the owner is not OK or stale),
             /// re-imports dirty sources (plus slots FAILED with CACHE_MISS whose record is OK: a
             /// source whose import failed waits for a change) and reloads changed assets and flagged
-            /// dependents. A changed asset whose slot is still in flight is reloaded by a later
-            /// update(), once it is LOADED.
+            /// dependents. Restored sources retry NOT_FOUND loads, including sub-assets. A changed
+            /// UNLOADED slot gets its new type without loading. A type switch supersedes an in-flight
+            /// load. First discoveries and same-type changes wait for LOADED.
             /// </summary>
             void update();
 
             /// <summary>
-            /// reload() calls made by the last update().
+            /// Reload requests by the last update(), including retry_failed() and in-flight type switches.
             /// </summary>
             [[nodiscard]] u32 reloads_this_frame() const noexcept {
                 return mLastReport.reloads;

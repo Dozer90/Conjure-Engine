@@ -7,12 +7,16 @@
 #include "conjure/assets/asset_slot.h"
 #include "conjure/assets/asset_types.h"
 #include "conjure/assets/binary_asset.h"
+#include "conjure/assets/hot_reload.h"
 #include "conjure/bindings/bindings_error.h"
 #include "conjure/bindings/bindings_subsystem.h"
 #include "conjure/bindings/marshal.h"
+#include "conjure/core/vfs/memory_file_system.h"
 #include "conjure/scene/scene_serializer.h"
 
 #include <array>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -175,6 +179,81 @@ TEST_SUITE("bindings/asset_bindings") {
         fixture.base.assets.flush();
         CHECK(api.asset_release(&id) == 1);
         CHECK(fixture.base.residency.size() == 0);
+    }
+
+    TEST_CASE("regression - A9-2 a script hold revalidates the asset type after an in-place re-import") {
+        asset_fixture fixture = {};
+        conjure_native_api &api = fixture.base.api();
+        const conjure_uuid id = uuid_of(fixture.blob);
+        const uint64_t binaryType = static_cast<uint64_t>(fixture.binaryType);
+        const uint64_t sceneType = static_cast<uint64_t>(assets::asset_type_traits<scene::scene_asset>::id());
+        const void *original = nullptr;
+        REQUIRE(api.asset_ref_bind(&id, binaryType, &original) == 0);
+        REQUIRE(original != nullptr);
+        REQUIRE(api.asset_load(&id, binaryType, 1) == 0);
+        fixture.base.assets.flush();
+        REQUIRE(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::LOADED);
+        REQUIRE(fixture.base.residency.holds(fixture.blob));
+
+        REQUIRE(fixture.base.publish_scene("Replacement", 1, 5, BLOB_PATH) == fixture.blob);
+        fixture.base.assets.reload(fixture.blob);
+        // Re-typing queues the held slot. A repeated script load only checks the type of the existing hold.
+        CHECK(fixture.base.assets.state_of(fixture.blob) == assets::asset_state::QUEUED);
+        const void *rebound = nullptr;
+        CHECK(api.asset_load(&id, binaryType, 1) == to_status(bindings_error::ASSET_TYPE_MISMATCH));
+        CHECK(api.asset_ref_bind(&id, binaryType, &rebound) == to_status(bindings_error::ASSET_TYPE_MISMATCH));
+        CHECK(rebound == nullptr);
+        CHECK(api.asset_ref_bind(&id, sceneType, &rebound) == 0);
+        CHECK(rebound == original);
+        CHECK(api.asset_load(&id, sceneType, 1) == 0);
+        fixture.base.assets.flush();
+
+        conjure_asset_info info = {};
+        CHECK(api.asset_ref_get(&id, binaryType, &info) == to_status(bindings_error::ASSET_TYPE_MISMATCH));
+        REQUIRE(api.asset_ref_get(&id, sceneType, &info) == 0);
+        CHECK(info.type_id == sceneType);
+        CHECK(info.state == static_cast<uint8_t>(assets::asset_state::LOADED));
+        CHECK(fixture.base.residency.size() == 1);
+        CHECK(fixture.base.assets.collect() == 0);
+        CHECK(api.asset_release(&id) == 1);
+        CHECK(fixture.base.assets.collect() == 1);
+    }
+
+    TEST_CASE("regression - A9-2 a script loads the new type after the watcher re-imports an unloaded slot") {
+        core::vfs::memory_file_system files = {};
+        std::optional<assets::asset_database> database = {};    // outlives the manager's cache source
+        bare_fixture base = {};
+        base.register_scene_asset_types();
+        CONJURE_REQUIRE_OK(assets::register_binary_asset_type(base.assets.types(), &base.importers));
+        auto &db = database.emplace(files, base.importers, base.assets.types());
+        CONJURE_REQUIRE_OK(db.add_mount("assets", "assets"));
+        CONJURE_REQUIRE_OK(db.open("cache", "test"));
+        CONJURE_REQUIRE_OK(scene::scene_serializer::save_scene_file(base.active(), files, "assets/a.scene.json"));
+        const auto added = db.add_file("assets://a.scene.json");
+        CONJURE_REQUIRE_OK(added);
+        CONJURE_REQUIRE_OK(db.import_stale(base.jobs));
+        base.assets.add_source(std::make_unique<assets::cache_asset_source>(CONJURE_REQUIRE_NOT_NULL(db.cache()), db));
+        const auto old = base.assets.bind<scene::scene_asset>(added.value());
+        REQUIRE(old.is_bound());
+
+        assets::polling_file_watcher watcher(files, base.jobs);
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        CONJURE_REQUIRE_OK(db.set_importer(added.value(), assets::binary_importer::ID));
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        CONJURE_REQUIRE_OK(watcher.scan_now());
+        assets::hot_reload_controller controller(db, base.assets, watcher, base.jobs);
+        controller.update();
+        CHECK(controller.last_report().sourcesReimported == 1);
+        CHECK(old.state() == assets::asset_state::UNLOADED);
+        CHECK(base.assets.stats().pending == 0);
+        const conjure_uuid id = uuid_of(added.value());
+        const uint64_t binaryType = static_cast<uint64_t>(assets::asset_type_traits<assets::binary_asset>::id());
+        CHECK(base.api().asset_load(&id, binaryType, 1) == 0);
+        CHECK(old.state() == assets::asset_state::QUEUED);
+        base.assets.flush();
+        CHECK(old.state() == assets::asset_state::LOADED);
+        CHECK(old.get() == nullptr);
     }
 
     TEST_CASE("asset - a type mismatch is rejected before loading") {

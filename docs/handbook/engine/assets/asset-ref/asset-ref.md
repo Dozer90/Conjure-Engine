@@ -56,7 +56,7 @@ template <typename AssetType> class asset_ref
 
 <div class="function-declaration" id="function-get-1"><pre><code>[[<span class="na">nodiscard</span>]] AssetType *get() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>Hot path: one atomic load, no hashing, no locking. Returns <code>nullptr</code> unless <code>LOADED</code>. The pointer is valid until the end of the next frame, unless the asset&#x27;s type is unregistered first: that frees the type&#x27;s payloads at once.</p>
+<p>Returns the published object without hashing or locking. Returns <code>nullptr</code> while unpublished or bound to a different type, including after a change of importer. The pointer is valid until the end of the next frame, unless the asset&#x27;s type is unregistered first: that frees the type&#x27;s payloads at once.</p>
 
 #### `id` {#function-id}
 

@@ -4,6 +4,7 @@
 #include "conjure/editor/entity_ref.h"
 #include "conjure/editor/log_category.h"
 
+#include "conjure/assets/asset_manager.h"
 #include "conjure/core/assert.h"
 #include "conjure/core/dynamic_library.h"
 #include "conjure/core/json/writer.h"
@@ -690,6 +691,14 @@ namespace conjure::editor::support {
         for (const assets::import_failure &failure : imported.value().failures) {
             if (failure.id == id) {
                 return invalid_args(std::format("import of '{}' failed: {}", failure.assetPath, failure.message));
+            }
+        }
+        // Only this report names changed sub-assets. Callers decide whether the primary needs a reload.
+        if (context.assets() != nullptr) {
+            for (const assets::asset_id &changed : imported.value().changed) {
+                if (changed != id) {
+                    context.assets()->reload(changed);
+                }
             }
         }
         return core::result<void>::success();

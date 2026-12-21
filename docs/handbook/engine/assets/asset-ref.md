@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/assets/asset_ref.h` |
 | C++ guides | [Assets](guides/index.md), [Referencing and loading assets](guides/referencing-and-loading.md) |
 
-<p>Non-owning reference to an asset: the uuid plus the bound slot. Components store these by value in ECS chunks; copying is a memcpy. <code>get()</code> is one atomic load.</p>
+<p>Non-owning reference to an asset: the uuid plus the bound slot. Components store these by value in ECS chunks. Copying is a memcpy. <code>get()</code> checks the current publication&#x27;s type.</p>
 
 ## Structs
 
@@ -24,7 +24,7 @@ kind: header
 | File | Description |
 |---|---|
 | [`asset_handle`](asset-ref/asset-handle.md) | Owning, type-erased reference: every live handle counts as one strong reference on the slot, which keeps the payload resident across <code>collect()</code>. Copy and move are atomics; the handle may be copied, moved and destroyed on any thread. |
-| [`asset_ref`](asset-ref/asset-ref.md) | Non-owning reference to an asset: the uuid plus the bound slot. Components store these by value in ECS chunks; copying is a memcpy. <code>get()</code> is one atomic load. |
+| [`asset_ref`](asset-ref/asset-ref.md) | Non-owning reference to an asset: the uuid plus the bound slot. Components store these by value in ECS chunks. Copying is a memcpy. <code>get()</code> checks the current publication&#x27;s type. |
 
 ## Constants
 

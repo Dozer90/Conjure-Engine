@@ -371,8 +371,8 @@ namespace conjure::editor::support {
     [[nodiscard]] core::result<void> require_writable(editor_context &context, std::string_view assetPath);
 
     /// <summary>
-    /// Imports one asset synchronously on the engine's job system. NOT_AVAILABLE without a job system,
-    /// INVALID_ARGS naming the importer's message when the import of that asset failed.
+    /// Imports synchronously and requests a reload of every other changed ID. Reloading 'id' is the caller's
+    /// choice. Returns NOT_AVAILABLE without a job system or INVALID_ARGS with the importer's failure message.
     /// </summary>
     [[nodiscard]] core::result<void> import_now(
       editor_context &context,

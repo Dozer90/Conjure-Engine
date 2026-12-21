@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <format>
@@ -149,7 +150,8 @@ struct asset_manager::state {
     completion_queue completions = {};
     std::vector<load_completion> drained = {};
     // One entry per asynchronously waiting stage, priority first and FIFO within each level.
-    // Remove it before changing the sort key. A blocking load can temporarily take a stage
+    // Before changing the sort key or clearing awaitingFinalise outside the pass on a reusable
+    // slot, leave_finalise_list must erase its entry. A blocking load can temporarily take a stage
     // off the list while keeping awaitingFinalise set for cycle detection.
     std::vector<u32> finalising = {};
     std::vector<u32> failedSlots = {};                         // slots that entered FAILED; compacted by failed_ids
@@ -198,14 +200,52 @@ struct asset_manager::state {
     /*-------------------------------------------------------------------*/
     // Slots
 
-    [[nodiscard]] asset_slot *find_or_create(const asset_id &id) {
+    // The sole writer of the public object/type pair. A reader seeing the new type must also
+    // see the withdrawal of the old object. Same-type publication replaces it in a single store.
+    void write_slot(
+      asset_slot &slot,
+      asset_type_id type,
+      std::optional<asset_payload> next = std::nullopt,
+      bool destroying = false
+    ) {
+        slot_data &data = slots.data(slot);
+        const asset_type_id old = slot.type.load(std::memory_order_acquire);
+        const bool published = data.payload != nullptr;
+        slot.object.store(next.has_value() ? next->get() : nullptr, std::memory_order_release);
+        if (published && !destroying) {
+            retired.push_back(retired_payload{std::move(data.payload), frameIndex, old});
+            if (!next.has_value()) {
+                const u32 version = slot.version.load(std::memory_order_acquire) + 1;
+                events.push_back(pending_event{
+                  .kind = asset_event_kind::UNLOADED, .id = slot.id, .type = old, .version = version
+                });
+            }
+        }
+        if (next.has_value() || (published && !destroying)) {
+            slot.version.fetch_add(1, std::memory_order_acq_rel);
+        }
+        if (old != type) {
+            CONJURE_ASSERT(slot.object.load() == nullptr, "asset {} cannot change type with a live object", slot.id);
+            CONJURE_ASSERT(type != asset_type_id::INVALID, "asset {} cannot lose its type", slot.id);
+            slot.type.store(type, std::memory_order_release);
+        }
+        data.payload = next.has_value() ? std::move(*next) : make_null_payload();
+    }
+
+    [[nodiscard]] asset_slot *find_or_create(const asset_id &id, bool refreshUnloaded = false) {
         bool created = false;
         asset_slot *slot = slots.find_or_create(id, created);
-        if (slot != nullptr && slot->type.load(std::memory_order_acquire) == asset_type_id::INVALID) {
+        if (slot == nullptr) {
+            return nullptr;
+        }
+        if (slot->type.load(std::memory_order_acquire) == asset_type_id::INVALID &&
+            slots.data(*slot).pendingType == asset_type_id::INVALID) {
             const std::optional<asset_type_id> known = source_type_of(id);
             if (known.has_value()) {
-                slot->type.store(*known, std::memory_order_release);
+                write_slot(*slot, *known);
             }
+        } else if (refreshUnloaded && slot->state.load(std::memory_order_acquire) == asset_state::UNLOADED) {
+            static_cast<void>(refresh_type(*slot));
         }
         return slot;
     }
@@ -225,11 +265,57 @@ struct asset_manager::state {
     }
 
     void enqueue(asset_slot &slot, slot_data &data, asset_load_priority priority) {
+        CONJURE_ASSERT(!data.jobOutstanding, "asset {} is still owned by its worker", slot.id);
         data.priority = priority;
         data.sequence = nextSequence;
         ++nextSequence;
         data.queued = true;
         queues[priority_index(priority)].push_back(slot.index);
+    }
+
+    // A request to change importer supersedes the whole stage, even during a same-type reload.
+    // A running job keeps its handle and type until drain, so blocking loads and shutdown still wait.
+    void retype(asset_slot &slot, slot_data &data, asset_type_id type, bool inlineLoad = false) {
+        const asset_state current = slot.state.load(std::memory_order_acquire);
+        write_slot(slot, data.jobOutstanding ? slot.type.load(std::memory_order_acquire) : type);
+        leave_finalise_list(slot, data);
+        data.cpuOutput = make_null_payload();
+        data.pendingDependencyHandles.clear();
+        data.dependencyHandles.clear();
+        data.dependencyIds.clear();
+        data.payloadBytes = 0;
+        data.pendingPayloadBytes = 0;
+        data.lastError.reset();
+        data.isReload = false;
+        data.dependencyFailureWarned = false;
+        if (data.jobOutstanding || inlineLoad) {
+            data.pendingType = data.jobOutstanding ? type : asset_type_id::INVALID;
+            set_state(slot, asset_state::LOADING);
+        } else if (current != asset_state::UNLOADED) {
+            set_state(slot, asset_state::QUEUED);
+            if (!data.queued) {
+                enqueue(slot, data, data.priority);
+            }
+        }
+    }
+
+    // True only when a new type supersedes a request. First discovery keeps a matching decode.
+    [[nodiscard]] bool refresh_type(asset_slot &slot) {
+        const std::optional<asset_type_id> known = source_type_of(slot.id);
+        slot_data &data = slots.data(slot);
+        if (!known.has_value() || *known == asset_type_id::INVALID || *known == data.pendingType) {
+            return false;
+        }
+        const asset_type_id current = slot.type.load(std::memory_order_acquire);
+        if (current == asset_type_id::INVALID && is_in_flight(slot.state.load(std::memory_order_acquire))) {
+            write_slot(slot, *known);
+        } else if (*known == current && data.pendingType == asset_type_id::INVALID) {
+            data.provisional = false;
+        } else if (!data.provisional) {
+            retype(slot, data, *known);
+            return true;
+        }
+        return false;   // a provisional bind must still agree with its first blob
     }
 
     /*-------------------------------------------------------------------*/
@@ -268,12 +354,24 @@ struct asset_manager::state {
         const u32 generation = data.generation;
         const asset_id id = slot.id;
         const asset_type_id expected = slot.type.load(std::memory_order_acquire);
+        data.jobType = expected;
+        data.decodingType.store(asset_type_id::INVALID);
+        std::atomic<asset_type_id> *decoding = &data.decodingType;
         state *self = this;
-        data.job = jobs->schedule([self, index, generation, id, expected]() {
+        data.job = jobs->schedule([self, index, generation, id, expected, decoding]() {
             load_completion completion = {};
             completion.slotIndex = index;
             completion.generation = generation;
-            load_stage_result stage = detail::load_cpu_stage(self->types, id, expected, self->read_blob(id));
+            core::result<cooked_blob> blob = self->read_blob(id);
+            asset_type_id checked = expected;
+            if (expected == asset_type_id::INVALID && blob.has_value()) {
+                // Announce the actual decoder before rechecking the source. If removal already
+                // saw a different record, reject the old bytes before looking up their loader.
+                // Otherwise type_in_use protects it through drain. See the asset_source class summary for ordering.
+                decoding->store(blob.value().header.type);
+                checked = self->source_type_of(id).value_or(asset_type_id::INVALID);
+            }
+            load_stage_result stage = detail::load_cpu_stage(self->types, id, checked, std::move(blob));
             completion.header = stage.header;
             completion.dependencies = std::move(stage.dependencies);
             completion.output = std::move(stage.output);
@@ -303,6 +401,23 @@ struct asset_manager::state {
             }
             data.jobOutstanding = false;
             data.job.reset();
+            // A first record can arrive during an untyped read. Keep a matching decode, but retry
+            // an earlier miss or obsolete blob under the confirmed type, even if the job just finished.
+            if (data.jobType == asset_type_id::INVALID && !data.provisional &&
+                data.pendingType == asset_type_id::INVALID) {
+                const asset_type_id learned = slot.type.load(std::memory_order_acquire);
+                data.pendingType = learned == completion.header.type ? asset_type_id::INVALID : learned;
+            }
+            if (data.pendingType != asset_type_id::INVALID) {
+                // The worker's old type is still protected up to this drain. No stale output
+                // reaches the replacement loader, even if the source changed back in between.
+                write_slot(slot, std::exchange(data.pendingType, asset_type_id::INVALID));
+                if (!shutDown && !data.loadCancelled) {
+                    set_state(slot, asset_state::QUEUED);
+                    enqueue(slot, data, data.priority);
+                    continue;
+                }
+            }
             if (shutDown || data.loadCancelled) {
                 // A cancelled load's result is dropped unread, so a source that has lost the asset meanwhile
                 // (the caller deleted it on purpose) reports nothing (code sweep FT10).
@@ -324,24 +439,51 @@ struct asset_manager::state {
     }
 
     /// <summary>
-    /// Applies the worker stage's result: failure, or dependencies + FINALISING.
+    /// Accepts a matching decode for finalisation or fails the stage. A confirmed header conflict
+    /// matching the current record requeues the new type or retries an inline load once.
     /// </summary>
-    void accept_stage(asset_slot &slot, slot_data &data, load_stage_result &&stage) {
+    void accept_stage(asset_slot &slot, slot_data &data, load_stage_result &&stage, bool inlineLoad = false) {
+        // The source may have changed between dispatch and read. Only a confirmed slot and
+        // a matching record can turn a header conflict into a fresh load.
+        const asset_type_id expected = slot.type.load(std::memory_order_acquire);
+        const bool conflict = stage.output.has_value() ?
+          expected != asset_type_id::INVALID && stage.header.type != expected :
+          stage.output.get_error().is(assets_error::TYPE_MISMATCH);
+        if (conflict && !data.provisional && stage.header.type != asset_type_id::INVALID &&
+            stage.header.type != expected && source_type_of(slot.id) == stage.header.type) {
+            retype(slot, data, stage.header.type, inlineLoad);
+            if (!inlineLoad) {
+                return;
+            }
+            stage = run_stage_inline(slot);   // retry once, with the new type
+        }
         if (!stage.output.has_value()) {
             fail(slot, data, std::move(stage.output).get_error());
             return;
         }
 
+        if (slot.type.load(std::memory_order_acquire) == asset_type_id::INVALID) {
+            write_slot(slot, stage.header.type);
+        }
+        if (stage.header.type != slot.type.load(std::memory_order_acquire)) {
+            // An untyped job can finish after a typed bind. Never pass its output to a different loader.
+            fail(
+              slot,
+              data,
+              core::make_error(
+                assets_error::TYPE_MISMATCH,
+                std::format("asset {} was bound to another type while loading", slot.id)
+              )
+            );
+            return;
+        }
+        data.provisional = false;
         data.cpuOutput = std::move(stage.output).value();
         data.dependencyIds = std::move(stage.dependencies);
         data.pendingPayloadBytes = stage.header.payloadSize;
-        if (slot.type.load(std::memory_order_acquire) == asset_type_id::INVALID) {
-            slot.type.store(stage.header.type, std::memory_order_release);
-        }
-
         data.pendingDependencyHandles.clear();
         for (const asset_id &dependency : data.dependencyIds) {
-            data.pendingDependencyHandles.push_back(load(dependency, data.priority));
+            data.pendingDependencyHandles.push_back(load(dependency, data.priority, false));
         }
 
         std::vector<u32> cycle = {};
@@ -421,6 +563,11 @@ struct asset_manager::state {
     }
 
     void insert_finaliser(u32 index) {
+        CONJURE_ASSERT(
+          std::find(finalising.begin(), finalising.end(), index) == finalising.end(),
+          "asset slot {} already awaits finalise",
+          index
+        );
         // Jobs can finish out of order. Priorities and sequence numbers stay fixed until
         // the slot leaves this list, so a frame with no arrivals needs no sorting.
         const auto before = [this](u32 left, u32 right) {
@@ -524,21 +671,13 @@ struct asset_manager::state {
 
     void publish(asset_slot &slot, slot_data &data, asset_payload &&payload) {
         const bool wasReload = data.isReload;
-        asset_payload previous = std::move(data.payload);
-        data.payload = std::move(payload);
-        slot.object.store(data.payload.get(), std::memory_order_release);
-        slot.version.fetch_add(1, std::memory_order_acq_rel);
+        write_slot(slot, slot.type.load(std::memory_order_acquire), std::move(payload));
         set_state(slot, asset_state::LOADED);
         data.dependencyHandles = std::move(data.pendingDependencyHandles);
         data.pendingDependencyHandles.clear();
         data.payloadBytes = data.pendingPayloadBytes;
         data.lastError.reset();
         data.isReload = false;
-        if (previous != nullptr) {
-            retired.push_back(
-              retired_payload{std::move(previous), frameIndex, slot.type.load(std::memory_order_acquire)}
-            );
-        }
         queue_event(slot, wasReload ? asset_event_kind::RELOADED : asset_event_kind::LOADED);
     }
 
@@ -581,7 +720,7 @@ struct asset_manager::state {
     void discard_in_flight(asset_slot &slot, slot_data &data) {
         data.cpuOutput = make_null_payload();
         data.pendingDependencyHandles.clear();
-        data.awaitingFinalise = false;
+        leave_finalise_list(slot, data);
         data.queued = false;
         data.loadCancelled = false;
         if (!data.jobOutstanding) {
@@ -659,8 +798,8 @@ struct asset_manager::state {
     /*-------------------------------------------------------------------*/
     // Public operations implemented on the state
 
-    [[nodiscard]] asset_handle load(const asset_id &id, asset_load_priority priority) {
-        asset_slot *slot = find_or_create(id);
+    [[nodiscard]] asset_handle load(const asset_id &id, asset_load_priority priority, bool refresh = true) {
+        asset_slot *slot = find_or_create(id, refresh && !shutDown);
         if (slot == nullptr) {
             return asset_handle();
         }
@@ -713,7 +852,7 @@ struct asset_manager::state {
         if (slot == nullptr || shutDown) {
             return;
         }
-        if (slot->state.load(std::memory_order_acquire) != asset_state::LOADED) {
+        if (refresh_type(*slot) || slot->state.load(std::memory_order_acquire) != asset_state::LOADED) {
             return;
         }
         slot_data &data = slots.data(*slot);
@@ -727,7 +866,7 @@ struct asset_manager::state {
         if (slot == nullptr || shutDown) {
             return;
         }
-        if (slot->state.load(std::memory_order_acquire) != asset_state::FAILED) {
+        if (slot->state.load(std::memory_order_acquire) != asset_state::FAILED || refresh_type(*slot)) {
             return;
         }
         slot_data &data = slots.data(*slot);
@@ -831,7 +970,7 @@ struct asset_manager::state {
         if (shutDown) {
             return core::make_error(assets_error::SHUTTING_DOWN, "the asset manager is shut down");
         }
-        asset_slot *slot = find_or_create(id);
+        asset_slot *slot = find_or_create(id, true);
         if (slot == nullptr) {
             return core::error(core::error_code::INVALID_ARGUMENT, "cannot load the null asset id");
         }
@@ -938,7 +1077,7 @@ struct asset_manager::state {
                 set_state(slot, asset_state::LOADING);
             }
             load_stage_result stage = run_stage_inline(slot);
-            accept_stage(slot, data, std::move(stage));
+            accept_stage(slot, data, std::move(stage), true);
             std::erase(finalising, slot.index);
             current = slot.state.load(std::memory_order_acquire);
             if (current == asset_state::FAILED) {
@@ -960,6 +1099,12 @@ struct asset_manager::state {
                 continue;
             }
             core::result<void> dependencyLoaded = load_blocking_slot(*dependency, context);
+            // A newly decoded dependency can close a cycle and fail this stage too.
+            // A failed reload restored the old payload and has no CPU output left to finalise.
+            if (!data.awaitingFinalise && data.lastError.has_value()) {
+                visiting.erase(slot.index);
+                return *data.lastError;
+            }
             if (!dependencyLoaded.has_value() && dependencyLoaded.get_error().is(assets_error::TIMEOUT)) {
                 // Still FINALISING/RELOADING: the async pipeline finalises it once the dependency lands.
                 const bool listed = std::find(finalising.begin(), finalising.end(), slot.index) != finalising.end();
@@ -1012,21 +1157,12 @@ struct asset_manager::state {
                 if (slot.strongRefs.load(std::memory_order_acquire) != 0) {
                     continue;
                 }
-                slot.object.store(nullptr, std::memory_order_release);
-                slot.version.fetch_add(1, std::memory_order_acq_rel);
+                write_slot(slot, slot.type.load(std::memory_order_acquire));
                 set_state(slot, asset_state::UNLOADED);
-                asset_payload previous = std::move(data.payload);
-                data.payload = make_null_payload();
-                if (previous != nullptr) {
-                    retired.push_back(
-                      retired_payload{std::move(previous), frameIndex, slot.type.load(std::memory_order_acquire)}
-                    );
-                }
                 data.dependencyHandles.clear();
                 data.dependencyIds.clear();
                 data.payloadBytes = 0;
                 data.lastError.reset();   // an earlier failed reload says nothing about the next load
-                queue_event(slot, asset_event_kind::UNLOADED);
                 ++unloaded;
                 changed = true;
             }
@@ -1124,27 +1260,33 @@ struct asset_manager::state {
     }
 
     /// <summary>
-    /// True when a slot of the type is loaded or in flight. A first load whose type was unknown when it was asked
-    /// for (no source knew the id yet) learns it only from the blob header, after its job ran the loader; while that
-    /// job is outstanding the sources are asked for the type now, and a job whose type no source can tell counts as
-    /// a use of every type, since its loader may be the one being removed (before-U0 W2 review N4). Main thread.
+    /// Main thread. Protects resident and in-flight types, including the scheduled and pending types.
+    /// An untyped job guards its worker's announced decoder and the current source type, or every
+    /// type if the source does not know the id (before-U0 W2 review N4).
     /// </summary>
     [[nodiscard]] bool type_in_use(asset_type_id type) const {
         for (u32 index = 0; index < slots.size(); ++index) {
             const asset_slot &slot = slots.at(index);
+            const slot_data &data = slots.data(slot);
+            if (data.jobOutstanding) {
+                // A typed bind can change the slot's hint after dispatch. Guard what the job
+                // could be decoding, including the N4 source lookup for an untyped job.
+                if (data.jobType == type || data.pendingType == type) {
+                    return true;
+                }
+                if (data.jobType == asset_type_id::INVALID) {
+                    const std::optional<asset_type_id> known = source_type_of(slot.id);
+                    if (!known.has_value() || *known == type || data.decodingType.load() == type) {
+                        return true;
+                    }
+                }
+            }
             const asset_state current = slot.state.load(std::memory_order_acquire);
             if (current != asset_state::LOADED && !is_in_flight(current)) {
                 continue;
             }
             const asset_type_id slotType = slot.type.load(std::memory_order_acquire);
             if (slotType == type) {
-                return true;
-            }
-            if (slotType != asset_type_id::INVALID || !slots.data(slot).jobOutstanding) {
-                continue;
-            }
-            const std::optional<asset_type_id> known = source_type_of(slot.id);
-            if (!known.has_value() || *known == type) {
                 return true;
             }
         }
@@ -1238,8 +1380,7 @@ asset_manager::~asset_manager() {
     for (u32 index = 0; index < mState->slots.size(); ++index) {
         asset_slot &slot = mState->slots.at(index);
         slot_data &data = mState->slots.data(slot);
-        slot.object.store(nullptr, std::memory_order_release);
-        data.payload = make_null_payload();
+        mState->write_slot(slot, slot.type.load(std::memory_order_acquire), std::nullopt, true);
         data.cpuOutput = make_null_payload();
     }
     mState->retired.clear();
@@ -1299,7 +1440,8 @@ const asset_slot *asset_manager::bind_typed(const asset_id &id, asset_type_id ty
     }
     const asset_type_id recorded = slot->type.load(std::memory_order_acquire);
     if (recorded == asset_type_id::INVALID) {
-        slot->type.store(type, std::memory_order_release);
+        mState->write_slot(*slot, type);
+        mState->slots.data(*slot).provisional = true;
         return slot;
     }
     if (recorded != type) {
@@ -1375,6 +1517,12 @@ core::result<asset_handle> asset_manager::load_blocking(const asset_id &id, bloc
 bool asset_manager::cancel_load(const asset_id &id) {
     CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::cancel_load is main-thread only");
     return mState->cancel_load(id);
+}
+
+bool asset_manager::refresh_record_type(const asset_id &id) {
+    CONJURE_ASSERT(core::jobs::is_main_thread(), "asset_manager::refresh_record_type is main-thread only");
+    asset_slot *slot = mState->slots.find(id);
+    return slot != nullptr && !mState->shutDown && mState->refresh_type(*slot);
 }
 
 void asset_manager::reload(const asset_id &id) {

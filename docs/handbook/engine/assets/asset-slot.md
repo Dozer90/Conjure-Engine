@@ -11,13 +11,13 @@ kind: header
 | File Path | `engine/include/conjure/assets/asset_slot.h` |
 | C++ guides | [Referencing and loading assets](guides/referencing-and-loading.md) |
 
-<p>Lock-free view of one asset&#x27;s residency. Read-only outside the assets module.</p>
+<p>Lock-free view of one asset&#x27;s residency. Read-only outside the assets module. Only the main thread can read raw type and object together. Use <code><a href="asset-ref/asset-ref.html">asset_ref</a>&lt;T&gt;</code>::<code>get()</code> for a typed read that can race a change of importer.</p>
 
 ## Structs
 
 | File | Description |
 |---|---|
-| [`asset_slot`](asset-slot/asset-slot.md) | Lock-free view of one asset&#x27;s residency. Read-only outside the assets module. |
+| [`asset_slot`](asset-slot/asset-slot.md) | Lock-free view of one asset&#x27;s residency. Read-only outside the assets module. Only the main thread can read raw type and object together. Use <code><a href="asset-ref/asset-ref.html">asset_ref</a>&lt;T&gt;</code>::<code>get()</code> for a typed read that can race a change of importer. |
 
 <!-- doc-content:notes:start -->
 

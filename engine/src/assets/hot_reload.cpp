@@ -155,6 +155,9 @@ void hot_reload_controller::update() {
             ++mLastReport.reloads;
             continue;
         }
+        if (state == asset_state::UNLOADED && isChanged) {
+            static_cast<void>(mManager->refresh_record_type(id));
+        }
         if (state != asset_state::LOADED && !is_in_flight(state)) {
             continue;   // UNLOADED or FAILED for another reason: nothing resident to refresh
         }
@@ -269,8 +272,13 @@ void hot_reload_controller::collect_dirty(std::vector<asset_id> &outDirty) {
 
 void hot_reload_controller::reload_or_defer(const asset_id &id) {
     const asset_state state = mManager->state_of(id);
-    if (state == asset_state::LOADED) {
-        mManager->reload(id);
+    const bool switched = is_in_flight(state) && mManager->refresh_record_type(id);
+    if (state == asset_state::LOADED || switched) {
+        if (switched) {
+            std::erase(mDeferred, id);
+        } else {
+            mManager->reload(id);
+        }
         mLastReport.reloaded.push_back(id);
         ++mLastReport.reloads;
         return;

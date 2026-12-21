@@ -51,7 +51,7 @@ in a file's `.meta` with its default settings (code sweep F137).
 Deviations from `05_assets.md` worth knowing: `asset_type_registry::types()` returns
 `std::span<const asset_type_desc *const>` (descriptions live in their own heap blocks so a `find()`
 pointer survives the removal of any other type, as the header promises); `hot_reload_controller`
-defers the reload of an asset whose slot is still in flight until it is LOADED; the database offers
+defers a same-type reload of an asset still in flight until it is LOADED. The database offers
 `mark_source_missing` / `mark_source_present` so a removed file becomes `MISSING_SOURCE` in a running
 session, and `contains` / `type_of` / `status_of` as allocation-free lookups for the load path.
 
@@ -60,13 +60,13 @@ session, and `contains` / `type_of` / `status_of` as allocation-free lookups for
 ```
 source + <source>.meta --scan--> asset_record (hash, importer, settings) --import (job)--> cache blob
 cache / pack / memory source --load() job: read + load_cpu--> completion --update(): finalise--> publish
-asset_slot.object (atomic) <-- asset_ref<T>::get()            events LOADED/RELOADED/FAILED/UNLOADED
+asset_slot.object + type <-- asset_ref<T>::get()              events LOADED/RELOADED/FAILED/UNLOADED
 watcher poll -> hot_reload_controller -> database.import(dirty) -> manager.reload(changed + flagged dependents)
 asset_cooker: scan -> closure -> import stale -> extendRoots -> export inspectors -> pack_writer (uuid-sorted TOC,
               dedup payloads) -> content.cpak
 ```
 
-Load states: `UNLOADED -> QUEUED -> LOADING -> FINALISING -> LOADED` (or `FAILED`); a reload goes
+Load states: `UNLOADED -> QUEUED -> LOADING -> FINALISING -> LOADED` (or `FAILED`). A same-type reload goes
 `LOADED -> RELOADING -> LOADED` with the old payload published until the new one finalises; a
 failed reload keeps the old payload and fires `RELOAD_FAILED`. A dependent finalises only once every
 dependency is terminal; a FAILED dependency does not fail it (one WARN; read the fallback through the
@@ -74,14 +74,23 @@ ref). When a slot is ready, `update()`
 finalises at least one before enforcing `finaliseBudget`. Completed stages enter the finalisation queue
 by priority and then request order. Waiting entries keep their order and reuse that storage
 across frames while their dependencies load.
-Payloads replaced by a publish or dropped by `collect()` live `RETIRE_FRAMES` (2) more frames, so a
-pointer from `get()` is valid until the end of the next frame, except that `unregister_type` frees the retired
-payloads of the type it removes at once, because their deleter is the registering module's code (code sweep A9-1):
+
+Re-import keeps the UUID and slot. Before switching type the manager withdraws the object, reports
+`UNLOADED` with the old type and drains stale work. Only the main thread may pair raw object and
+type reads. `asset_ref<T>::get()` checks the type between object reads, retries on pointer change
+and returns null on mismatch. A typed bind without a source is provisional. A conflicting first
+blob fails with `TYPE_MISMATCH` even if the load began before the bind.
+
+Replaced, withdrawn and collected payloads live two more frames (`RETIRE_FRAMES`). A pointer from
+`get()` lasts through the next frame unless `unregister_type` frees the retired payload early to
+run its deleter while the registering module is still loaded (code sweep A9-1).
 `asset_type_registry::unregister_type` refuses (`INVALID_STATE`) while `is_in_use` reports a loaded or in-flight
 asset of the type, and otherwise runs the manager's `onUnregistering` hook before the description goes. A first
-load queued before any source knew its id has no type until its blob header names one; while its job runs, the
+load can learn its type from a new source record or from its blob header. While its job runs, the
 sources are asked again, and a job whose type no source can tell counts as a use of every type (its loader may be the
-one going). `release_component_values` serves a module's unload (before-U0 W1 S3): with the finished jobs drained, each
+one going). A worker that began without a known type also records the type it is decoding until its
+completion drains, so a change in the source cannot release that loader early.
+`release_component_values` serves a module's unload (before-U0 W1 S3): with the finished jobs drained, each
 loader's `release_component_values` drops the named component values from published, retired and fallback payloads and
 from outputs waiting for finalise; an output that held some is destroyed and its load goes back to the queue to decode
 again, for either reason, and for `MODULE_CHANGE` a LOADED asset that held some reloads (one WARN), while for `SHUTDOWN`

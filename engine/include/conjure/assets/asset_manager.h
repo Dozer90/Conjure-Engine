@@ -204,8 +204,9 @@ namespace conjure::assets {
 
             /// <summary>
             /// Finds or creates the slot and binds a typed reference. When the slot's type is not
-            /// yet known it is taken from the source, else from AssetType; a recorded type that
-            /// differs from AssetType logs an ERROR once per uuid and yields an unbound reference.
+            /// yet known it is taken from the source, else provisionally from AssetType. A conflicting
+            /// first blob fails with TYPE_MISMATCH. Binding against a different recorded type logs an
+            /// ERROR once per uuid and yields an unbound reference.
             /// </summary>
             template <declared_asset_type AssetType>
             [[nodiscard]] asset_ref<AssetType> bind(const asset_id &id) {
@@ -248,8 +249,8 @@ namespace conjure::assets {
             // Loading
 
             /// <summary>
-            /// Queues a load (UNLOADED -> QUEUED) and returns a handle. Other states are left alone
-            /// (FAILED needs retry_failed()), except that a LOADING slot whose load cancel_load() gave up
+            /// Refreshes an UNLOADED slot's type from its source, queues it and returns a handle.
+            /// Other states are left alone (FAILED needs retry_failed()), except that a cancelled LOADING slot
             /// keeps its job's result again. Unbound handle for the null uuid.
             /// </summary>
             [[nodiscard]] asset_handle load(
@@ -263,8 +264,9 @@ namespace conjure::assets {
             );
 
             /// <summary>
-            /// Main thread. Runs the whole pipeline inline, dependencies first, and returns the
-            /// LOADED handle or the failure (the slot is then FAILED). Waits for an in-flight job
+            /// Main thread. Refreshes the requested slot's type from its source if UNLOADED.
+            /// Runs the pipeline inline, dependencies first, returning the LOADED handle or the failure.
+            /// A failed reload keeps its old payload. Waits for an in-flight job
             /// up to blockingTimeoutSeconds (TIMEOUT; the slot then stays with the async pipeline, which
             /// finishes it on a later update()). Inside a frame it logs one WARN per frame (R23), worded for a
             /// native or a script caller as 'warning' says, unless 'warning' is blocking_load_warning::EXPECTED; an
@@ -293,8 +295,9 @@ namespace conjure::assets {
             bool cancel_load(const asset_id &id);
 
             /// <summary>
-            /// LOADED -> RELOADING through the normal pipeline; the old payload stays published
-            /// until the new one finalises. Ignored in other states.
+            /// Reads the type from the source record in every state. A change withdraws the old payload
+            /// and restarts a requested load in the same slot once any previous job drains.
+            /// For the same type only LOADED reloads, keeping its payload until success.
             /// </summary>
             void reload(const asset_id &id);
 
@@ -345,7 +348,7 @@ namespace conjure::assets {
             }
 
             /// <summary>
-            /// ref.get(), or the type's fallback while the asset is not LOADED.
+            /// ref.get(), or AssetType's fallback if nothing of that type is published.
             /// </summary>
             template <declared_asset_type AssetType>
             [[nodiscard]] AssetType *get_or_fallback(const asset_ref<AssetType> &ref) noexcept {
@@ -421,6 +424,13 @@ namespace conjure::assets {
             [[nodiscard]] u64 frame_index() const noexcept;
 
         private:
+            /// <summary>The watcher must distinguish a type switch from a reload it can defer.</summary>
+            friend class hot_reload_controller;
+            /// <summary>
+            /// Refreshes the type without requesting residency for an UNLOADED slot.
+            /// Returns true when a known type replaces another.
+            /// </summary>
+            [[nodiscard]] bool refresh_record_type(const asset_id &id);
             [[nodiscard]] const asset_slot *bind_typed(const asset_id &id, asset_type_id type);
             [[nodiscard]] void *fallback_payload(asset_type_id type) noexcept;
     };

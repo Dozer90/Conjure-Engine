@@ -79,13 +79,13 @@ class CONJURE_API hot_reload_controller
 
 <div class="function-declaration" id="function-reloads-this-frame-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../core/types.html#symbol-u32">u32</a> reloads_this_frame() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p><code>reload()</code> calls made by the last <code><a href="#function-update-1">update</a>()</code>.</p>
+<p>Reload requests by the last <code><a href="#function-update-1">update</a>()</code>, including <code>retry_failed()</code> and in-flight type switches.</p>
 
 #### `update` {#function-update}
 
 <div class="function-declaration" id="function-update-1"><pre><code><span class="k">void</span> update();</code></pre></div>
 
-<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale), re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. A changed asset whose slot is still in flight is reloaded by a later <code><a href="#function-update-1">update</a>()</code>, once it is <code>LOADED</code>.</p>
+<p>Polls the watcher, classifies changes (a removed source marks its record <code>MISSING_SOURCE</code>, a re-added one restores it; a .meta change counts only when its importer or settings differ from the record&#x27;s, or the owner is not <code>OK</code> or stale), re-imports dirty sources (plus slots <code>FAILED</code> with <code>CACHE_MISS</code> whose record is <code>OK</code>: a source whose import failed waits for a change) and reloads changed assets and flagged dependents. Restored sources retry <code>NOT_FOUND</code> loads, including sub-assets. A changed <code>UNLOADED</code> slot gets its new type without loading. A type switch supersedes an in-flight load. First discoveries and same-type changes wait for <code>LOADED</code>.</p>
 
 ### Private
 

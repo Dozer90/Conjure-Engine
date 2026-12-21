@@ -13,7 +13,7 @@ map's values `parent.<key>.child`; Required is relative to the parent. A note le
 about each element or value; `Notes:` before a table or list is about the arguments or the result as a whole.
 
 - protocolVersion: `1`
-- schemaHash: `08263cf1ea9771d5`
+- schemaHash: `460b6d3af8e5b53a`
 - commands: 127
 
 ## `asset.create_folder`
@@ -90,8 +90,9 @@ source is an asset path or a file on disk; a relative one that is no asset is lo
 importer names the importer to use instead of the one chosen by extension (a .glb as
 "conjure.physics.collision_mesh_importer"); switching resets the settings to that importer's defaults. A copy onto a
 file that is already there is refused unless overwrite is true (result.replaced); a copy whose import fails leaves
-the destination as it was. Undo removes a copied file, or writes back the file it replaced; importing a file already
-inside the project records nothing.
+the destination as it was. Undo removes a copied file, or writes back the file it replaced. Importing a file already
+inside the project records nothing. Reloads the asset and changed sub-assets if loaded. Switching importers can
+change the slot's type.
 
 Arguments:
 
@@ -146,8 +147,9 @@ Result:
 
 Flags: `requires_project`
 
-Cooks an asset again and reloads it. importer switches the asset to another registered importer first ("reimport
-as"): the uuid is kept, the settings become that importer's defaults.
+Cooks the asset again. Reloads the asset and changed sub-assets if loaded. The importer argument switches to another
+registered importer first. This keeps the uuid, resets the settings to the new importer's defaults and can change
+the slot's type.
 
 Arguments:
 
@@ -167,7 +169,8 @@ Flags: `mutates`, `requires_project`, `on_disk`
 Writes a source (and its .meta) back from base64 and imports it, replacing what is there; the inverse of
 asset.delete. An import that fails over a file that was there puts the files back as they were; onto nothing it
 leaves them, marked failed, to import again once the cause is fixed. Undo writes back a file it replaced, or deletes
-the asset.
+the asset. Reloads the asset and changed sub-assets if loaded. Restoring a different importer can change the slot's
+type.
 
 Arguments:
 

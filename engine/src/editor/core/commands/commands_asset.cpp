@@ -372,6 +372,9 @@ namespace conjure::editor::support {
                 return *id;
             }
             CONJURE_TRY(import_now(context, database, *id));
+            if (context.assets() != nullptr) {
+                context.assets()->reload(*id);
+            }
             return *id;
         }
 
@@ -560,7 +563,8 @@ namespace conjure::editor::support {
 
         /// <summary>
         /// The import of asset.import once its file is in place: registers the file when it is new, makes args.importer
-        /// the asset's importer, merges args.options into its settings and cooks it. The asset's record.
+        /// the asset's importer, merges args.options into its settings, cooks it and requests a reload.
+        /// Returns the asset's record.
         /// </summary>
         core::result<assets::asset_record> import_in_place(
           editor_context &context,
@@ -592,6 +596,9 @@ namespace conjure::editor::support {
                 }
             }
             CONJURE_TRY(import_now(context, database, id));
+            if (context.assets() != nullptr) {
+                context.assets()->reload(id);
+            }
             std::optional<assets::asset_record> record = database.find(id);
             if (!record.has_value()) {
                 return internal("the imported asset vanished from the database");
@@ -1159,7 +1166,8 @@ namespace conjure::editor::support {
             "(a .glb as \"conjure.physics.collision_mesh_importer\"); switching resets the settings to that "
             "importer's defaults. A copy onto a file that is already there is refused unless overwrite is true "
             "(result.replaced); a copy whose import fails leaves the destination as it was. Undo removes a copied "
-            "file, or writes back the file it replaced; importing a file already inside the project records nothing.",
+            "file, or writes back the file it replaced. Importing a file already inside the project records nothing. "
+            "Reloads the asset and changed sub-assets if loaded. Switching importers can change the slot's type.",
             R"({"type":"object","properties":{"source":{"type":"string"},"destination":{"type":"string"},)"
             R"("importer":{"type":"string"},"overwrite":{"type":"boolean"},)"
             R"("options":{"type":"object","additionalProperties":true}},"required":["source"]})",
@@ -1222,8 +1230,9 @@ namespace conjure::editor::support {
           registry,
           make_command(
             "asset.reimport",
-            "Cooks an asset again and reloads it. importer switches the asset to another registered importer first "
-            "(\"reimport as\"): the uuid is kept, the settings become that importer's defaults.",
+            "Cooks the asset again. Reloads the asset and changed sub-assets if loaded. The importer argument "
+            "switches to another registered importer first. This keeps the uuid, resets the settings to the "
+            "new importer's defaults and can change the slot's type.",
             R"({"type":"object","properties":{"asset":{"type":"string"},"importer":{"type":"string"}},)"
             R"("required":["asset"]})",
             ANY_OBJECT_SCHEMA.data(),
@@ -1271,7 +1280,8 @@ namespace conjure::editor::support {
             "Writes a source (and its .meta) back from base64 and imports it, replacing what is there; the inverse "
             "of asset.delete. An import that fails over a file that was there puts the files back as they were; "
             "onto nothing it leaves them, marked failed, to import again once the cause is fixed. Undo writes back "
-            "a file it replaced, or deletes the asset.",
+            "a file it replaced, or deletes the asset. Reloads the asset and changed sub-assets if loaded. "
+            "Restoring a different importer can change the slot's type.",
             R"({"type":"object","properties":{"path":{"type":"string"},"contentBase64":{"type":"string"},)"
             R"("metaBase64":{"type":"string"}},"required":["path","contentBase64"]})",
             R"({"type":"object","properties":{"uuid":{"type":"string"},"path":{"type":"string"},)"

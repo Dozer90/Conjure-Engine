@@ -12,7 +12,7 @@
 #include <string_view>
 #include <type_traits>
 
-// asset_ref<T> (non-owning, trivially copyable, one atomic load to read) and asset_handle (owning,
+// asset_ref<T> (non-owning, trivially copyable, lock-free reads) and asset_handle (owning,
 // type-erased, ref-counted). See docs/design/05_assets.md 2.3 and 3.1.
 //
 // Layout contract (R25): the uuid is the first 16 bytes of an asset_ref and the slot pointer follows.
@@ -43,7 +43,7 @@ namespace conjure::assets {
 
     /// <summary>
     /// Non-owning reference to an asset: the uuid plus the bound slot. Components store these
-    /// by value in ECS chunks; copying is a memcpy. get() is one atomic load.
+    /// by value in ECS chunks. Copying is a memcpy. get() checks the current publication's type.
     /// </summary>
     template <typename AssetType>
     class asset_ref {
@@ -84,7 +84,8 @@ namespace conjure::assets {
             }
 
             /// <summary>
-            /// Hot path: one atomic load, no hashing, no locking. Returns nullptr unless LOADED.
+            /// Returns the published object without hashing or locking. Returns nullptr while
+            /// unpublished or bound to a different type, including after a change of importer.
             /// The pointer is valid until the end of the next frame, unless the asset's type is
             /// unregistered first: that frees the type's payloads at once (code sweep A9-1).
             /// </summary>
@@ -92,7 +93,23 @@ namespace conjure::assets {
                 if (mSlot == nullptr) {
                     return nullptr;
                 }
-                return static_cast<AssetType *>(mSlot->object.load(std::memory_order_acquire));
+                // Publication follows its type. Seeing a newer type also sees the intervening
+                // withdrawal. D4 prevents address reuse during get(). A9-1 unregister releases
+                // retired payloads early, so readers must finish before unregistering the type.
+                constexpr asset_type_id EXPECTED = asset_type_traits<AssetType>::id();
+                void *object = mSlot->object.load(std::memory_order_acquire);
+                while (object != nullptr) {
+                    const asset_type_id type = mSlot->type.load(std::memory_order_acquire);
+                    if (type != asset_type_id::INVALID && type != EXPECTED) {
+                        return nullptr;
+                    }
+                    void *current = mSlot->object.load(std::memory_order_acquire);
+                    if (object == current) {
+                        return static_cast<AssetType *>(object);
+                    }
+                    object = current;
+                }
+                return nullptr;
             }
 
             /// <summary>

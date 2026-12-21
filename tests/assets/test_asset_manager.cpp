@@ -1,11 +1,18 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "assets_test_support.h"
 
 #include "conjure/assets/asset_manager.h"
+#include "conjure/assets/file_watcher.h"
+#include "conjure/assets/hot_reload.h"
 
+#include <array>
+#include <atomic>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -14,6 +21,32 @@ using namespace conjure::assets;
 using namespace conjure::assets::testing;
 
 namespace {
+    constexpr u32 MAX_POLLS = 60'000'000;
+    constexpr asset_type_id OTHER_TYPE = asset_type_traits<other_asset>::id();
+    constexpr asset_type_id COUNTED_TYPE = asset_type_traits<counted_asset>::id();
+
+    class switching_importer final : public asset_importer {
+        public:
+            [[nodiscard]] std::string_view id() const noexcept override {
+                return "conjure.test.switch";
+            }
+            [[nodiscard]] u32 version() const noexcept override {
+                return 1;
+            }
+            [[nodiscard]] std::span<const std::string_view> extensions() const noexcept override {
+                static constexpr std::array<std::string_view, 1> EXTENSIONS = {".switch"};
+                return EXTENSIONS;
+            }
+            [[nodiscard]] core::result<import_output> import(import_context &context) const override {
+                import_output output = {};
+                imported_asset &item = output.assets.emplace_back();
+                item.displayName = "item";
+                item.type = text_of(context.source_bytes()) == "A" ? COUNTED_TYPE : OTHER_TYPE;
+                item.payload.assign(context.source_bytes().begin(), context.source_bytes().end());
+                return output;
+            }
+    };
+
     std::unique_ptr<memory_asset_source> source_with(std::vector<std::pair<asset_id, std::string>> blobs) {
         auto source = std::make_unique<memory_asset_source>();
         for (auto &[id, content] : blobs) {
@@ -24,6 +57,472 @@ namespace {
 }
 
 TEST_SUITE("assets/asset_manager") {
+
+    TEST_CASE("regression - A9-2 re-import switches the held slot and retires its old type") {
+        pipeline_fixture fixture = {};
+        asset_manager &manager = *fixture.manager;
+        CONJURE_REQUIRE_OK(fixture.importers.register_importer(std::make_unique<switching_importer>()));
+        fixture.write_source("item.switch", "A");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("item.switch");
+        const asset_handle held = manager.load(id);
+        manager.flush();
+        const auto old = held.ref<counted_asset>();
+        const counted_asset &original = CONJURE_REQUIRE_NOT_NULL(old.get());
+        const asset_ref<other_asset> next(id, manager.bind_slot(id));
+        std::vector<asset_event> events = {};
+        const auto subscription = manager.subscribe([&events](const asset_event &event) {
+            events.push_back(event);
+            events.back().error = nullptr;
+        });
+        polling_file_watcher watcher(*fixture.fileSystem, fixture.jobs, 0.0);
+        hot_reload_controller controller(*fixture.database, manager, watcher, fixture.jobs);
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+
+        SUBCASE("explicit re-import") {
+            fixture.write_source("item.switch", "B1");
+            fixture.scan_and_import();
+            manager.reload(id);
+        }
+        SUBCASE("watcher supersedes a queued reload before deferral") {
+            manager.reload(id);
+            fixture.write_source("item.switch", "B1");
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
+            CHECK(controller.deferred_count() == 0);
+            CHECK(controller.reloads_this_frame() == 1);
+        }
+        CHECK(old.get() == nullptr);
+        CHECK(next.get() == nullptr);
+        CHECK(held.state() == asset_state::QUEUED);
+        CHECK(manager.load(id) == held);
+        manager.flush();
+        CHECK(old.get() == nullptr);
+        CHECK(manager.stats().slots == 1);
+        REQUIRE(held.type() == OTHER_TYPE);
+        CHECK(manager.bind<other_asset>(id).slot() == old.slot());
+        CHECK(CONJURE_REQUIRE_NOT_NULL(next.get()).content == "B1");
+        REQUIRE(events.size() == 2);
+        CHECK(events[0].kind == asset_event_kind::UNLOADED);
+        CHECK(events[0].type == COUNTED_TYPE);
+        CHECK(events[1].kind == asset_event_kind::LOADED);
+        CHECK(events[1].type == OTHER_TYPE);
+        manager.begin_frame(RETIRE_FRAMES - 1);
+        manager.update();
+        REQUIRE(controls().liveCountedAssets.load() == 1);
+        CHECK(original.content == "A");
+        manager.end_frame();
+        manager.begin_frame(RETIRE_FRAMES);
+        manager.update();
+        CHECK(controls().liveCountedAssets.load() == 0);
+        manager.end_frame();
+
+        const other_asset *same = next.get();
+        fixture.write_source("item.switch", "B updated");
+        fixture.scan_and_import();
+        manager.reload(id);
+        CHECK(next.get() == same);
+        CHECK(held.state() == asset_state::RELOADING);
+        manager.flush();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(next.get()).content == "B updated");
+        CHECK(events.back().kind == asset_event_kind::RELOADED);
+        fixture.write_source("item.switch", "A");
+        fixture.scan_and_import();
+        manager.reload(id);
+        manager.flush();
+        CHECK(next.get() == nullptr);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(old.get()).content == "A");
+        CHECK(held.slot() == old.slot());
+        manager.unsubscribe(subscription);
+    }
+
+    TEST_CASE("regression - A9-2 re-type leaves the finalise list and rejoins once in priority and FIFO order") {
+        pipeline_fixture fixture = {};
+        asset_manager_desc desc = {};
+        desc.jobs = &fixture.jobs;
+        desc.finaliseBudgetSeconds = 0.0;
+        auto source = std::make_unique<memory_asset_source>();
+        memory_asset_source &blobs = *source;
+        for (u64 index = 1; index <= 6; ++index) {
+            blobs.add(make_test_blob(test_id(index), "old"));
+        }
+        desc.source = std::move(source);
+        asset_manager manager(std::move(desc));
+        register_test_types(manager.types());
+        const asset_handle held = manager.load(test_id(2));
+        bool reloading = false;
+        SUBCASE("first stage") {
+            REQUIRE(held.state() == asset_state::QUEUED);
+        }
+        SUBCASE("reload waiting to finalise") {
+            reloading = true;
+            manager.flush();
+            manager.reload(held.id());
+        }
+        SUBCASE("a queued switch keeps its place ahead of a peer") {
+            const asset_handle peer = manager.load(test_id(3));
+            blobs.add(make_test_blob(held.id(), "new", {}, OTHER_TYPE));
+            manager.reload(held.id());
+            CHECK(held.type() == OTHER_TYPE);
+            manager.update();
+            CHECK(held.state() == asset_state::LOADED);
+            CHECK(peer.state() == asset_state::FINALISING);
+            return;
+        }
+        const asset_handle first = manager.load(test_id(1), asset_load_priority::HIGH);
+        const asset_handle peer = manager.load(test_id(3));
+        const asset_handle low = manager.load(test_id(4), asset_load_priority::LOW);
+        manager.update();
+        REQUIRE(first.state() == asset_state::LOADED);
+        REQUIRE(held.state() == (reloading ? asset_state::RELOADING : asset_state::FINALISING));
+        REQUIRE(controls().loadCpuCalls == (reloading ? 5 : 4));
+        blobs.add(make_test_blob(held.id(), "replacement", {}, OTHER_TYPE));
+        manager.reload(held.id());
+        CHECK(held.state() == asset_state::QUEUED);
+        CHECK(held.get<test_asset>() == nullptr);
+        const asset_handle late = manager.load(test_id(5));
+        const asset_handle high = manager.load(test_id(6), asset_load_priority::HIGH);
+        std::vector<asset_id> order = {};
+        const auto subscription = manager.subscribe([&order](const asset_event &event) {
+            if (event.kind != asset_event_kind::UNLOADED) {
+                order.push_back(event.id);
+            }
+        });
+        for (const asset_handle *expected : {&high, &peer, &held, &late, &low}) {
+            const usize size = order.size();
+            CAPTURE(size);
+            manager.update();
+            REQUIRE(order.size() == size + 1);
+            CHECK(order.back() == expected->id());
+        }
+        CHECK(held.type() == OTHER_TYPE);
+        CHECK(held.version() == (reloading ? 3 : 1));
+        CHECK(controls().finaliseCalls == (reloading ? 6 : 5));
+        CHECK(manager.stats().pending == 0);
+        manager.unsubscribe(subscription);
+    }
+
+    TEST_CASE("regression - A9-2 a change between queue and read retries the confirmed type [parallel]") {
+        parking_controls parking = {};
+        pipeline_fixture fixture(1);
+        park_release release(parking);
+        asset_manager &manager = *fixture.manager;
+        const asset_id id = test_id(1);
+        auto source = std::make_unique<parking_source>(parking, park_point::CONTAINS);
+        memory_asset_source &blobs = source->inner();
+        manager.swap_source(std::move(source));
+        blobs.add(make_test_blob(id, "first"));
+        const asset_handle held = manager.load(id);
+        SUBCASE("job before read") {
+            parking.park = true;
+            manager.update();
+            REQUIRE(conjure::testing::spin_until_polls([&] { return parking.callsInProgress.load() != 0; }, MAX_POLLS));
+            blobs.add(make_test_blob(id, "second", {}, OTHER_TYPE));
+            parking.park = false;
+            manager.flush();
+        }
+        SUBCASE("blocking takeover before dispatch") {
+            blobs.add(make_test_blob(id, "second", {}, OTHER_TYPE));
+            CONJURE_REQUIRE_OK(manager.load_blocking(id));
+        }
+        REQUIRE(held.type() == OTHER_TYPE);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<other_asset>()).content == "second");
+        CHECK(manager.stats().jobsInFlight == 0);
+    }
+
+    TEST_CASE("regression - A9-2 a provisional bind cannot redirect an untyped worker's output [parallel]") {
+        parking_controls parking = {};
+        pipeline_fixture fixture(1);
+        park_release release(parking);
+        asset_manager &manager = *fixture.manager;
+        const asset_id id = test_id(1);
+        auto source = std::make_unique<parking_source>(parking, park_point::CONTAINS);
+        memory_asset_source &blobs = source->inner();
+        manager.swap_source(std::move(source));
+        const asset_handle held = manager.load(id);
+        parking.park = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([&] { return parking.callsInProgress.load() != 0; }, MAX_POLLS));
+        REQUIRE(manager.bind<other_asset>(id).is_bound());
+        // Keep a stale stage from finalising so even the old code stops before an unsafe cast.
+        blobs.add(make_test_blob(id, "actual", {test_id(2)}));
+        CHECK(manager.types().is_in_use(asset_type_traits<test_asset>::id()));
+        CHECK_FALSE(manager.types().is_in_use(COUNTED_TYPE));
+        parking.park = false;
+        fixture.jobs.wait_idle();
+        manager.update();
+        CHECK(held.state() == asset_state::FAILED);
+        CHECK(manager.find_slot(test_id(2)) == nullptr);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(id)).is(assets_error::TYPE_MISMATCH));
+    }
+
+    TEST_CASE("regression - A9-2 re-type during a reload discards stale work while a held reader runs [parallel]") {
+        pipeline_fixture fixture(3);
+        asset_manager &manager = *fixture.manager;
+        const asset_id id = test_id(1);
+        auto source = source_with({{id, "first"}});
+        memory_asset_source &blobs = *source;
+        manager.swap_source(std::move(source));
+        const asset_handle held = manager.load(id);
+        manager.flush();
+        const auto ref = held.ref<test_asset>();
+        const asset_ref<other_asset> next(id, ref.slot());
+        REQUIRE(next.get() == nullptr);
+        REQUIRE(ref.get() != nullptr);
+        controls().blockLoadCpu = true;
+        manager.reload(id);
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls.load() == 2; }, MAX_POLLS));
+        std::atomic<u32> reading = 0;
+        std::atomic<bool> stop = false;
+        std::atomic<bool> valid = true;
+        const auto read = [&](const auto &reference, std::string_view expected) {
+            ++reading;
+            while (!stop.load()) {
+                const auto *value = reference.get();
+                if (value != nullptr && value->content != expected) {
+                    valid = false;
+                }
+            }
+        };
+        const auto a = fixture.jobs.schedule([&] { read(ref, "first"); }, core::jobs::job_priority::LOW);
+        const auto b = fixture.jobs.schedule([&] { read(next, "replacement"); }, core::jobs::job_priority::LOW);
+        const bool started = conjure::testing::spin_until_polls([&] { return reading.load() == 2; }, MAX_POLLS);
+        blobs.add(make_test_blob(id, "replacement", {}, OTHER_TYPE));
+        manager.reload(id);
+        CHECK(ref.get() == nullptr);
+        CHECK(held.state() == asset_state::LOADING);
+        CHECK(manager.types().is_in_use(asset_type_traits<test_asset>::id()));
+        controls().blockLoadCpu = false;
+        manager.flush();
+        const u32 finalised = controls().finaliseCalls.load();
+        // No frame advance or unregister until the readers stop. D4 keeps every observed payload alive.
+        constexpr u32 SWITCHES = 65'536;
+        for (u32 index = 0; index < SWITCHES; ++index) {
+            const bool old = index % 2 == 0;
+            blobs.add(old ? make_test_blob(id, "first") : make_test_blob(id, "replacement", {}, OTHER_TYPE));
+            manager.reload(id);
+            const bool loaded = manager.load_blocking(id).has_value();
+            if (!loaded || (ref.get() != nullptr) != old || (next.get() != nullptr) == old) {
+                valid = false;
+            }
+        }
+        stop.store(true);
+        fixture.jobs.wait(a);
+        fixture.jobs.wait(b);
+        CHECK(started);
+        CHECK(valid.load());
+        CHECK(ref.get() == nullptr);
+        CHECK(finalised == 1);
+        CHECK(manager.stats().jobsInFlight == 0);
+        CHECK_FALSE(manager.types().is_in_use(asset_type_traits<test_asset>::id()));
+        REQUIRE(held.type() == OTHER_TYPE);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<other_asset>()).content == "replacement");
+    }
+
+    TEST_CASE("regression - A9-2 a pending type stays registered until cancellation or shutdown drains [parallel]") {
+        pipeline_fixture fixture(1);
+        asset_manager &manager = *fixture.manager;
+        const asset_id id = test_id(1);
+        auto source = source_with({{id, "first"}});
+        memory_asset_source &blobs = *source;
+        manager.swap_source(std::move(source));
+        static_cast<void>(manager.load(id));
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls.load() == 1; }, MAX_POLLS));
+        blobs.add(make_test_blob(id, "replacement", {}, OTHER_TYPE));
+        manager.reload(id);
+        CHECK(manager.types().is_in_use(OTHER_TYPE));
+        CONJURE_CHECK_ERROR(manager.types().unregister_type(OTHER_TYPE), core::error_code::INVALID_STATE);
+        controls().blockLoadCpu = false;
+        SUBCASE("cancel without a hold") {
+            CHECK(manager.cancel_load(id));
+            manager.flush();
+        }
+        SUBCASE("shutdown") {
+            manager.shutdown();
+        }
+        CHECK(manager.type_of(id) == OTHER_TYPE);
+        CHECK(manager.state_of(id) == asset_state::UNLOADED);
+        CHECK(manager.stats().jobsInFlight == 0);
+        CHECK_FALSE(manager.types().is_in_use(OTHER_TYPE));
+    }
+
+    TEST_CASE("regression - A9-2 an initially unknown job protects its decoder across a source change [parallel]") {
+        pipeline_fixture fixture(1);
+        asset_manager &manager = *fixture.manager;
+        auto source = std::make_unique<memory_asset_source>();
+        memory_asset_source &blobs = *source;
+        manager.swap_source(std::move(source));
+        const asset_handle held = manager.load(test_id(1));
+        REQUIRE(held.type() == asset_type_id::INVALID);
+        blobs.add(make_test_blob(held.id(), "old"));
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls.load() == 1; }, MAX_POLLS));
+        SUBCASE("learning the running decoder's type keeps its work") {
+            manager.reload(held.id());
+            controls().blockLoadCpu = false;
+            manager.flush();
+            CHECK(controls().loadCpuCalls == 1);
+            CHECK(held.state() == asset_state::LOADED);
+        }
+        SUBCASE("a different type supersedes the job") {
+            blobs.add(make_test_blob(held.id(), "new", {}, OTHER_TYPE));
+            manager.reload(held.id());
+            CHECK(manager.types().is_in_use(asset_type_traits<test_asset>::id()));
+            CHECK(manager.types().is_in_use(OTHER_TYPE));
+            CHECK_FALSE(manager.types().is_in_use(COUNTED_TYPE));
+            controls().blockLoadCpu = false;
+            fixture.jobs.wait_idle();
+            CHECK(manager.types().is_in_use(asset_type_traits<test_asset>::id()));
+            manager.flush();
+            CHECK_FALSE(manager.types().is_in_use(asset_type_traits<test_asset>::id()));
+            CHECK(held.type() == OTHER_TYPE);
+            CHECK(held.state() == asset_state::LOADED);
+            CHECK(controls().finaliseCalls == 0);
+        }
+    }
+
+    TEST_CASE("regression - A9-2 a changed dependency closing a blocking reload cycle preserves the parent") {
+        pipeline_fixture fixture = {};
+        asset_manager &manager = *fixture.manager;
+        auto source = source_with({{test_id(1), "root"}, {test_id(2), "old"}});
+        memory_asset_source &blobs = *source;
+        manager.swap_source(std::move(source));
+        const asset_handle root = manager.load(test_id(1));
+        manager.flush();
+        const test_asset *original = root.get<test_asset>();
+        REQUIRE(original != nullptr);
+        REQUIRE(manager.bind<test_asset>(test_id(2)).is_bound());
+        SUBCASE("same type") {
+            blobs.add(make_test_blob(test_id(2), "new", {root.id()}));
+        }
+        SUBCASE("changed type") {
+            blobs.add(make_test_blob(test_id(2), "new", {root.id()}, OTHER_TYPE));
+        }
+        blobs.add(make_test_blob(root.id(), "reload", {test_id(2)}));
+        manager.reload(root.id());
+        CONJURE_CHECK_ERROR(manager.load_blocking(root.id()), assets_error::CYCLIC_DEPENDENCY);
+        CHECK(root.state() == asset_state::LOADED);
+        CHECK(root.get<test_asset>() == original);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(manager.last_error(root.id())).is(assets_error::CYCLIC_DEPENDENCY));
+    }
+
+    TEST_CASE("regression - A9-2 a blocking first load stops before visiting a sibling after a cycle") {
+        pipeline_fixture fixture = {};
+        asset_manager &manager = *fixture.manager;
+        auto source = std::make_unique<memory_asset_source>();
+        source->add(make_test_blob(test_id(1), "X", {test_id(2), test_id(3)}));
+        source->add(make_test_blob(test_id(2), "A", {test_id(1)}));
+        source->add(make_test_blob(test_id(3), "B", {test_id(1)}));
+        manager.swap_source(std::move(source));
+        CONJURE_CHECK_ERROR(manager.load_blocking(test_id(1)), assets_error::CYCLIC_DEPENDENCY);
+        CHECK(manager.state_of(test_id(2)) == asset_state::FAILED);
+        CHECK(manager.state_of(test_id(3)) == asset_state::QUEUED);
+        // As in the async pipeline, B can load with X's fallback after X fails.
+        manager.flush();
+        CHECK(manager.state_of(test_id(3)) == asset_state::LOADED);
+    }
+
+    TEST_CASE("regression - A9-2 a repeated watcher change defers while the new type is pending [parallel]") {
+        pipeline_fixture fixture(2);
+        asset_manager &manager = *fixture.manager;
+        CONJURE_REQUIRE_OK(fixture.importers.register_importer(std::make_unique<switching_importer>()));
+        fixture.write_source("item.ta", "first");
+        fixture.scan_and_import();
+        const asset_id id = fixture.id_of("item.ta");
+        const asset_handle held = manager.load(id);
+        controls().blockLoadCpu = true;
+        manager.update();
+        REQUIRE(conjure::testing::spin_until_polls([] { return controls().loadCpuCalls.load() == 1; }, MAX_POLLS));
+        polling_file_watcher watcher(*fixture.fileSystem, fixture.jobs, 0.0);
+        hot_reload_controller controller(*fixture.database, manager, watcher, fixture.jobs);
+        watcher.add_root("assets");
+        CONJURE_REQUIRE_OK(watcher.snapshot());
+        const auto scan = [&]() {
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            CONJURE_REQUIRE_OK(watcher.scan_now());
+            controller.update();
+        };
+        CONJURE_REQUIRE_OK(fixture.database->set_importer(id, "conjure.test.switch"));
+        scan();
+        REQUIRE(controller.reloads_this_frame() == 1);
+        REQUIRE(controller.deferred_count() == 0);
+        fixture.write_source("item.ta", "second");
+        scan();
+        CHECK(controller.reloads_this_frame() == 0);
+        CHECK(controller.deferred_count() == 1);
+        controls().blockLoadCpu = false;
+        manager.flush();
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<other_asset>()).content == "second");
+    }
+
+    TEST_CASE("regression - A9-2 reload learns an untyped asset after its first lookup misses [parallel]") {
+        parking_controls parking = {};
+        pipeline_fixture fixture(1);
+        park_release release(parking);
+        asset_manager &manager = *fixture.manager;
+        auto source = std::make_unique<memory_asset_source>();
+        memory_asset_source &blobs = *source;
+        manager.swap_source(std::move(source));
+        manager.add_source(std::make_unique<parking_source>(parking, park_point::CONTAINS));
+        const asset_handle held = manager.load(test_id(1));
+        REQUIRE(held.type() == asset_type_id::INVALID);
+        SUBCASE("reload after the miss drains") {
+            conjure::testing::log_capture logs = {};
+            logs.allow_errors();
+            manager.flush();
+            REQUIRE(held.state() == asset_state::FAILED);
+            REQUIRE(CONJURE_REQUIRE_NOT_NULL(manager.last_error(held.id())).is(assets_error::NOT_FOUND));
+            blobs.add(make_test_blob(held.id(), "found", {}, OTHER_TYPE));
+            manager.reload(held.id());
+            CHECK(held.state() == asset_state::QUEUED);
+        }
+        SUBCASE("the primary missed and the empty secondary holds back NOT_FOUND") {
+            parking.park = true;
+            manager.update();
+            REQUIRE(conjure::testing::spin_until_polls([&] { return parking.callsInProgress.load() != 0; }, MAX_POLLS));
+            blobs.add(make_test_blob(held.id(), "found", {}, OTHER_TYPE));
+            manager.reload(held.id());
+            CHECK(held.type() == OTHER_TYPE);
+            parking.park = false;
+        }
+        manager.flush();
+        CHECK(held.state() == asset_state::LOADED);
+        CHECK(manager.last_error(held.id()) == nullptr);
+        CHECK(CONJURE_REQUIRE_NOT_NULL(held.get<other_asset>()).content == "found");
+    }
+
+    TEST_CASE("regression - A9-2 unloaded and failed slots refresh the recorded type on request") {
+        pipeline_fixture fixture = {};
+        asset_manager &manager = *fixture.manager;
+        const asset_id id = test_id(1);
+        auto source = source_with({{id, "first"}});
+        memory_asset_source &blobs = *source;
+        manager.swap_source(std::move(source));
+        const asset_handle held = manager.make_handle(id);
+        SUBCASE("unloaded") {
+            blobs.add(make_test_blob(id, "new", {}, OTHER_TYPE));
+            CHECK(manager.load(id) == held);
+        }
+        SUBCASE("failed") {
+            controls().failLoadCpu = true;
+            CHECK(manager.load(id) == held);
+            manager.flush();
+            REQUIRE(held.state() == asset_state::FAILED);
+            controls().failLoadCpu = false;
+            blobs.add(make_test_blob(id, "new", {}, OTHER_TYPE));
+            manager.retry_failed(id);
+        }
+        CHECK(held.type() == OTHER_TYPE);
+        CHECK(manager.last_error(id) == nullptr);
+        manager.flush();
+        CHECK(held.state() == asset_state::LOADED);
+    }
 
     TEST_CASE("asset_manager - construction with an inline job system is cheap and empty") {
         pipeline_fixture fixture = {};

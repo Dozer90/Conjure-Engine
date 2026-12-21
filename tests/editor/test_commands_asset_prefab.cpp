@@ -23,6 +23,8 @@
 #include "conjure/editor/play_controller.h"
 #include "conjure/editor/protocol/protocol_message.h"
 #include "conjure/editor/undo_stack.h"
+#include "conjure/physics/collision_mesh_asset.h"
+#include "conjure/renderer/model_asset.h"
 #include "conjure/scene/components.h"
 #include "conjure/scene/register.h"
 #include "editor/core/commands/command_support.h"
@@ -421,6 +423,91 @@ TEST_SUITE("editor/commands_asset_prefab") {
         const core::json::document result = editor.ok("asset.reimport", core::json::object({{"asset", uuid}}));
         CHECK(result.root()["uuid"].as_string() == uuid);
         CHECK(result.root()["status"].as_string() == "OK");
+    }
+
+    TEST_CASE("regression - A9-2 asset.import, undo and redo refresh and re-type a loaded glTF in place") {
+        editor_test::headless_editor editor = {};
+        assets::asset_manager &manager = CONJURE_REQUIRE_NOT_NULL(editor.context().assets());
+        constexpr std::string_view PATH = "models/crate.gltf";
+        write_file(editor.project_directory() / "assets" / PATH, TRIANGLE_GLTF);
+        const core::json::document imported = editor.ok("asset.import", core::json::object({{"source", PATH}}));
+        const std::optional<assets::asset_id> id = core::uuid::parse(imported.root()["uuid"].as_string());
+        REQUIRE(id.has_value());
+        const assets::asset_handle held = manager.load(*id);
+        manager.flush();
+        const assets::asset_ref<renderer::model_asset> model = held.ref<renderer::model_asset>();
+        constexpr std::string_view SOURCE = "incoming/crate.gltf";
+        constexpr std::string_view NAME = "triangle";
+        static_assert(TRIANGLE_GLTF.find(NAME) != std::string_view::npos);
+        std::string renamed(TRIANGLE_GLTF);
+        renamed.replace(renamed.find(NAME), NAME.size(), "renamed");
+        write_file(editor.project_directory() / SOURCE, renamed);
+        const u32 version = held.version();
+        const auto checkModel = [&](std::string_view name, u32 reloads) {
+            manager.flush();
+            const auto nodes = CONJURE_REQUIRE_NOT_NULL(model.get()).nodes();
+            REQUIRE_FALSE(nodes.empty());
+            CHECK(nodes.front().name == name);
+            CHECK(held.version() == version + reloads);
+        };
+        (void) editor.ok(
+          "asset.import",
+          core::json::object({{"source", SOURCE}, {"destination", PATH}, {"overwrite", true}})
+        );
+        checkModel("renamed", 1);
+        (void) editor.ok("history.undo");
+        checkModel(NAME, 2);
+        (void) editor.ok("history.redo");
+        checkModel("renamed", 3);
+
+        // A scene binds by UUID, so a field expecting collision geometry can already point at this slot.
+        const assets::asset_ref<physics::collision_mesh_asset> collision(*id, manager.bind_slot(*id));
+        const renderer::model_asset &loaded = CONJURE_REQUIRE_NOT_NULL(model.get());
+        REQUIRE_FALSE(loaded.meshes().empty());
+        const assets::asset_handle mesh = manager.load(loaded.meshes().front());
+        manager.flush();
+        REQUIRE(mesh.state() == assets::asset_state::LOADED);
+        const u32 meshVersion = mesh.version();
+        CHECK(collision.get() == nullptr);
+
+        const auto checkCollision = [&]() {
+            manager.flush();
+            CHECK(manager.find_slot(*id) == held.slot());
+            CHECK(held.type() == assets::asset_type_traits<physics::collision_mesh_asset>::id());
+            CHECK(model.get() == nullptr);
+            CHECK(collision.get() != nullptr);
+        };
+        const core::json::document replaced = editor.ok(
+          "asset.import",
+          core::json::object({
+            {"source", SOURCE},
+            {"destination", PATH},
+            {"overwrite", true},
+            {"importer", physics::COLLISION_MESH_IMPORTER_ID},
+          })
+        );
+        CHECK(replaced.root()["replaced"].as_bool());
+        CHECK(replaced.root()["uuid"].as_string() == id->to_string());
+        checkCollision();
+
+        (void) editor.ok("history.undo");
+        manager.flush();
+        CHECK(manager.find_slot(*id) == held.slot());
+        CHECK(held.type() == assets::asset_type_traits<renderer::model_asset>::id());
+        CHECK(model.get() != nullptr);
+        CHECK(collision.get() == nullptr);
+        CHECK(mesh.version() == meshVersion + 1);   // the restored importer also recreated its sub-asset
+
+        SUBCASE("redo restores the replacement's importer") {
+            (void) editor.ok("history.redo");
+        }
+        SUBCASE("import as in place changes the restored model's importer") {
+            (void) editor.ok(
+              "asset.import",
+              core::json::object({{"source", PATH}, {"importer", physics::COLLISION_MESH_IMPORTER_ID}})
+            );
+        }
+        checkCollision();
     }
 
     TEST_CASE("regression - code sweep F137 asset.import makes a glTF a render model, collision only when asked") {

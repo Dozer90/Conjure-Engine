@@ -422,13 +422,13 @@ pipeline_fixture::pipeline_fixture(u32 workerCount, asset_type_flags testAssetFl
 }
 
 pipeline_fixture::~pipeline_fixture() {
+    controls().blockLoadCpu = false;   // an early assertion can leave a worker parked while shutdown waits
     if (manager != nullptr) {
         manager->shutdown();
     }
     manager.reset();
     database.reset();
     jobs.stop();
-    controls().blockLoadCpu = false;
 }
 
 std::string pipeline_fixture::write_source(std::string_view relativePath, std::string_view text) {

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/assets/asset_source.h` |
 | C++ guides | [Cooking, caches and packs](guides/cooking-and-packs.md), [Database, importers and hot reload](guides/database-and-import.md), [Assets](guides/index.md) |
 
-<p>A provider of validated cooked blobs. <code>read()</code> may be called from any thread.</p>
+<p>A provider of validated cooked blobs. Any thread may call <code>contains()</code>, <code>type_of()</code> or <code>read()</code>. Each <code>type_of()</code> must be linearizable with record updates so a worker can recheck its decoder.</p>
 
 ## Structs
 
@@ -23,7 +23,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`asset_source`](asset-source/asset-source.md) | A provider of validated cooked blobs. <code>read()</code> may be called from any thread. |
+| [`asset_source`](asset-source/asset-source.md) | A provider of validated cooked blobs. Any thread may call <code>contains()</code>, <code>type_of()</code> or <code>read()</code>. Each <code>type_of()</code> must be linearizable with record updates so a worker can recheck its decoder. |
 | [`cache_asset_source`](asset-source/cache-asset-source.md) | Editor/dev source: identities from the database, blobs from the cache. A record whose status prevents loading (<code>META_INVALID</code>, <code>NO_IMPORTER</code>, <code>CYCLIC_DEPENDENCY</code>, <code>MISSING_SOURCE</code>) fails <code>read()</code> with that code; a missing blob is <code>CACHE_MISS</code>. |
 | [`composite_asset_source`](asset-source/composite-asset-source.md) | Resolves through several sources in insertion order (the project pack first, then plugin packs). Sources are added on the main thread before loads start. |
 | [`memory_asset_source`](asset-source/memory-asset-source.md) | Blobs held in memory. Tests add blobs directly; reads copy. |
