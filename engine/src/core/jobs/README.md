@@ -20,7 +20,7 @@ message; every consumer of the umbrella header inherits the requirement.
 
 | Type | Purpose |
 |---|---|
-| `job_system` | `start(desc)` / `stop()`, `schedule(fn)` and `schedule(span)` returning a `job_handle`, `schedule(span, fence)` signalling a caller-owned `job_fence`, `wait(handle)` / `wait(fence)`, `wait_idle()`, `parallel_for(count, grain, body)` and `parallel_for(count, body)`, `thread_index()`, `current()`, `stats()`. |
+| `job_system` | `start(desc)` / `stop()`, `schedule(fn)` and `schedule(span)` returning a `job_handle`, `schedule(span, fence)` signalling a caller-owned `job_fence`, `wait(handle)` / `wait(fence)`, `wait_idle()`, `parallel_for(count, grain, body)` and `parallel_for(count, body)`, `parallel_for_slots(count, grain, body)`, `parallel_slot_count(count, grain)`, `current_parallel_slot()`, `thread_index()`, `current()`, `stats()`. |
 | `job_handle` | Shared reference to a 64-bit completion counter: `valid()`, `is_complete()`, `pending()`, `reset()`. Invalid handles are complete. |
 | `job_fence` | Caller-owned 64-bit completion counter for `schedule(span, fence)`: `is_complete()`, `pending()`. Not copyable or movable (queued jobs hold its address); batches accumulate on it until `wait(fence)`; reusable afterwards; destroying one with pending jobs asserts. |
 | `job_system_desc` | `workerCount` (0 = inline, at most `MAX_WORKER_COUNT` = 256), `maxQueuedJobs` (default 16384, at most `MAX_QUEUED_JOBS` = 2^20), `threadNamePrefix`. |

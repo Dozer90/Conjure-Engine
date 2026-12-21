@@ -20,6 +20,7 @@ set(CONJURE_TEST_SUPPORT_HEADERS
     include/conjure/testing/folder_link.h
     include/conjure/testing/log_capture.h
     include/conjure/testing/memory_guard.h
+    include/conjure/testing/spin.h
     include/conjure/testing/temp_directory.h
     include/conjure/testing/test_assets.h
     include/conjure/testing/test_environment.h

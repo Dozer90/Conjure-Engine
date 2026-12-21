@@ -28,7 +28,7 @@
 // requested this frame has a PENDING entry, so a second lookup of it finds the same request. Pages are packed in
 // shelves (rows of glyphs of about one height) and evicted whole, least recently drawn first, so the packing depends
 // only on the sequence of frames. Every rasteriser call runs in rasterise(): the jobs write each request's image into
-// their worker's scratch buffer, and the main thread packs them afterwards in request order.
+// their slot's scratch buffer, and the main thread packs the images after the join in request order.
 
 namespace conjure::text {
 
@@ -127,7 +127,7 @@ namespace conjure::text {
             std::string refusal = {};
         };
 
-        // One thread's rasteriser state. Faces are declared after the context, so they are destroyed before it.
+        // One slot's rasteriser state. Faces are declared after the context, so they are destroyed before it.
         struct worker {
             std::unique_ptr<detail::glyph_rasteriser_context> context = {};
             std::string contextRefusal = {};
@@ -305,7 +305,7 @@ namespace conjure::text {
         /*-------------------------------------------------------------------*/
         // Rasterising (on the jobs)
 
-        // The thread's face of the request's payload, made on first use; its face is null when it was refused.
+        // The slot caches the face on first use of this payload. A refused face stays null.
         [[nodiscard]] cached_face &face_of(worker &thread, const request &asked) {
             for (cached_face &cached : thread.faces) {
                 if (cached.identity == asked.key.family) {
@@ -337,7 +337,7 @@ namespace conjure::text {
                 }
             }
             if (thread.context == nullptr) {
-                // Not cached as TOFU: which glyphs this thread drew depends on the worker count.
+                // Allow a retry instead of caching TOFU. A later batch may send the glyph to a different slot.
                 asked.outcome = glyph_pool_outcome::NOT_RASTERISED;
                 asked.refusal = thread.contextRefusal;
                 return;
@@ -538,7 +538,7 @@ namespace conjure::text {
             );
         }
 
-        // Every request rasterise() hands its threads gets an outcome, unless the thread has no context.
+        // Every request in the batch gets an outcome unless its slot has no context.
         void report_no_context(const request &unanswered) {
             if (warnedContext) {
                 return;

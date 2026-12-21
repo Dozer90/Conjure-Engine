@@ -21,6 +21,7 @@ conjure_add_test_module(support
         test_folder_link.cpp
         test_log_capture.cpp
         test_memory_guard.cpp
+        test_spin.cpp
         test_temp_directory.cpp
         test_test_assets.cpp
         test_test_environment.cpp

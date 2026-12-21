@@ -1,9 +1,9 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "assets_test_support.h"
 
-#include "../core/jobs/jobs_test_support.h"
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 
@@ -340,7 +340,7 @@ TEST_SUITE("assets/asset_manager_load") {
         REQUIRE(first.state() == asset_state::FINALISING);
         REQUIRE(second.state() == asset_state::FINALISING);
         REQUIRE(manager.state_of(test_id(3)) == asset_state::LOADING);
-        constexpr u32 MAX_POLLS = 60'000'001;
+        constexpr u32 MAX_POLLS = 60'000'000;
         const auto reading = [&parking] { return parking.callsInProgress.load() != 0; };
         REQUIRE(conjure::testing::spin_until_polls(reading, MAX_POLLS));
 
@@ -405,7 +405,6 @@ TEST_SUITE("assets/asset_manager_load") {
 
     TEST_CASE("regression - F307 a cycle failed by a blocking load leaves no stale place in the finalise queue") {
         conjure::testing::log_capture logs = {};
-        logs.allow_errors();
         load_fixture fixture = {};
         asset_manager_desc desc = {};
         desc.jobs = &fixture.pipeline.jobs;
@@ -444,6 +443,7 @@ TEST_SUITE("assets/asset_manager_load") {
         manager.update();
         CHECK(cyclic.state() == asset_state::LOADED);
         CHECK(observed.events.back().id == test_id(1));
+        CHECK(logs.count(core::log_level::WARN) == 3);   // both cycle members and the peer's fallback
         CHECK(manager.stats().pending == 0);
         manager.unsubscribe(observed.subscription);
     }

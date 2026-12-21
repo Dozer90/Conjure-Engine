@@ -36,7 +36,7 @@ Private files: `opentype_font.cpp`, `font_check.cpp`, `font_document.cpp`, `log_
 `font_family_data.h` (the family and its little-endian payload), `font_importers.h` with `font_importer.cpp` (the
 document importer and the family loader), `font_file_importer.cpp` (the `.ttf` importer and the `name` table reader),
 `font_licence.cpp`, `register.cpp`, `layout_cache.cpp`; `glyph_pool.cpp` (the pool); `glyph_rasteriser.h` with
-`glyph_rasteriser.cpp` (`detail::glyph_rasteriser`, its per-thread contexts and faces, the process's installation
+`glyph_rasteriser.cpp` (`detail::glyph_rasteriser`, its per-slot contexts and faces, the process's installation
 point, and the component's install and uninstall, with the adapter from the component's C table: the identity
 check, the services that route the component's memory to `core::memory` and its log to `LOG_TEXT`).
 
@@ -63,7 +63,8 @@ movable, not copyable, and read-only after `parse()`, so its `kerning()` and `ke
 thread. A `font_family` is a read-only shared payload: copies may be read from any thread, and a family's identity is a
 process counter, never an address. The importers and the loader's `load_cpu` run on asset workers; registration and a
 `layout_cache` are main-thread only. A `glyph_pool` is main-thread only except the jobs its `rasterise()` hands the job
-system. Each thread uses a separate rasteriser context and pixel buffer. The pool uses
+system. Each slot owns a rasteriser context, its faces and a scratch buffer. One thread uses the slot
+throughout a batch. After the join, a different thread can use it in the next batch. The pool uses
 `parallel_slot_count` to size and clear only the slots the batch can use. `parallel_for_slots` gives
 the caller slot zero and assigns workers and outside waiters distinct slots in order of arrival.
 Keep the worker count fixed throughout `rasterise()`. The buffers stay valid until the main thread

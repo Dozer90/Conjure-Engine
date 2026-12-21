@@ -11,9 +11,9 @@
 
 // The text module's internal rasteriser interface (docs/design/19_ui_system.md 12.1.8, 12.1.15). The glyph pool and,
 // later, the importers' bakes call it; its one engine implementation adapts the conjure_freetype component's C table.
-// The process installs one rasteriser (register.h installs the component); each thread that rasterises owns one
-// context, and a context's faces are used by one thread at a time: their worker's during a job, the main thread's
-// only after that job has joined (so a face may be destroyed on the main thread between frames).
+// The process installs one rasteriser (register.h installs the component). Each pool slot owns a context
+// and its faces. Only one thread uses the slot in a batch. The join orders access before another thread
+// can reuse that slot in the next batch or the main thread can destroy its faces between frames.
 
 namespace conjure::text::detail {
 
@@ -69,7 +69,7 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// One thread's rasteriser state (a FreeType library); it makes the faces that thread uses.
+    /// One slot's rasteriser state (a FreeType library). It creates the faces cached in that slot.
     /// </summary>
     class glyph_rasteriser_context {
         public:
@@ -91,7 +91,7 @@ namespace conjure::text::detail {
     };
 
     /// <summary>
-    /// The process's glyph rasteriser: a factory of per-thread contexts.
+    /// The process's glyph rasteriser creates a context for each pool slot.
     /// </summary>
     class glyph_rasteriser {
         public:
@@ -105,8 +105,8 @@ namespace conjure::text::detail {
 
         public:
             /// <summary>
-            /// A context for the calling thread. Called from several threads at once (each thread that rasterises
-            /// makes its own), so it shares no unguarded state; each context is then used by one thread at a time.
+            /// Creates a context for a slot. Several threads can call this factory at once for different
+            /// slots. A context can change threads after a batch joins.
             /// </summary>
             [[nodiscard]] virtual core::result<std::unique_ptr<glyph_rasteriser_context>> create_context() = 0;
     };

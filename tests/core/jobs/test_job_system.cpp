@@ -2,6 +2,7 @@
 
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/assert_capture.h"
+#include "conjure/testing/spin.h"
 
 #include "jobs_test_support.h"
 
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stop_token>
 #include <string>
@@ -1459,6 +1461,79 @@ TEST_SUITE("core/job_system") {
         CHECK_FALSE(invalid.load());
         for (const auto &slot : seen) {
             CHECK(slot.load());
+        }
+    }
+
+    TEST_CASE("regression - #298 own workers share the dispatch slot table with outside waiters [parallel]") {
+        for (const bool withWaiter : {false, true}) {
+            CAPTURE(withWaiter);
+            testing::scoped_job_system fixture(2);
+            job_system &jobs = fixture.system();
+            std::array<gate, 2> gates = {};
+            std::array<u32, 2> holders = {};
+            const auto park = [&](usize index) {
+                holders[index] = job_system::thread_index();
+                gates[index].job()();
+            };
+            const std::array<job_handle, 2> held = {
+              jobs.schedule([&] { park(0); }),
+              jobs.schedule([&] { park(1); })
+            };
+            if (!testing::spin_until_polls([&] { return gates[0].entered.load() && gates[1].entered.load(); })) {
+                gates[0].open.store(true);
+                gates[1].open.store(true);
+                jobs.wait(held[0]);
+                jobs.wait(held[1]);
+                FAIL("Both workers must enter their gates");
+            }
+
+            // Alone, worker 2 must get slot 1. With an outside waiter, worker 1 must share
+            // the table or both participants will claim slot 1.
+            const u32 freeWorker = withWaiter ? 1u : 2u;
+            const usize released = holders[0] == freeWorker ? 0u : 1u;
+            const usize blocked = 1 - released;
+            gates[released].open.store(true);
+            jobs.wait(held[released]);
+            std::optional<dedicated_thread> waiter = {};
+            if (withWaiter) {
+                waiter.emplace("slot-helper", [&](std::stop_token) { jobs.wait(held[blocked]); });
+            }
+
+            const usize count = withWaiter ? 3u : 2u;
+            const u32 limit = jobs.parallel_slot_count(count, 1);
+            std::array<u32, 3> indices = {};
+            std::array<u32, 3> slots = {};
+            std::atomic<usize> arrived = 0;
+            std::atomic<bool> stalled = false;
+            jobs.parallel_for_slots(count, 1, [&](usize begin, usize, u32 slot) {
+                // Index by range so the test stays race-free even if two slots alias.
+                indices[begin] = job_system::thread_index();
+                slots[begin] = slot;
+                ++arrived;
+                if (!testing::spin_until_polls([&] { return arrived.load() == count; })) {
+                    stalled.store(true);
+                }
+            });
+            gates[blocked].open.store(true);
+            if (waiter) {
+                waiter->join();
+            }
+            jobs.wait(held[blocked]);
+
+            CHECK_FALSE(stalled.load());
+            CHECK(holders[released] == freeWorker);
+            CHECK(limit == count);
+            CHECK(slots[0] == 0);
+            CHECK(slots[1] < limit);
+            if (withWaiter) {
+                CHECK(std::min(indices[1], indices[2]) == 0);
+                CHECK(std::max(indices[1], indices[2]) == 1);
+                CHECK(std::min(slots[1], slots[2]) == 1);
+                CHECK(std::max(slots[1], slots[2]) == 2);
+            } else {
+                CHECK(indices[1] == 2);
+                CHECK(slots[1] == 1);
+            }
         }
     }
 

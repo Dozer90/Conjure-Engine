@@ -1,6 +1,7 @@
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/allocation_scope.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "conjure/testing/truetype_builder.h"
 #include "fake_glyph_rasteriser.h"
 #include "freetype_test_support.h"
@@ -10,7 +11,6 @@
 #include "conjure/text/opentype_font.h"
 #include "conjure/text/text_layout.h"
 
-#include "../core/jobs/jobs_test_support.h"
 #include "conjure/core/hash.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_handle.h"

@@ -2,9 +2,9 @@
 #include "conjure/testing/assert_capture.h"
 #include "conjure/testing/doctest.h"
 #include "conjure/testing/log_capture.h"
+#include "conjure/testing/spin.h"
 #include "physics_test_fixture.h"
 
-#include "../core/jobs/jobs_test_support.h"
 #include "conjure/core/jobs/dedicated_thread.h"
 #include "conjure/core/jobs/job_handle.h"
 #include "conjure/core/jobs/job_system.h"
