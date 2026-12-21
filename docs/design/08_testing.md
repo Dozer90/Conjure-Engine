@@ -369,6 +369,13 @@ command with `MUTATES` and without `NO_UNDO`, the test compares the snapshots be
 with those after undo and redo. A fixture can set `roundTrip` to false when the specific request creates
 no undo entry, as in `asset_import_in_place.json`. A failed request must preserve the snapshot and undo depth.
 
+Amended 2026-12-22 (#333): the fixtures run as four CTest cases, `command_catalogue - every fixture answers as
+expected and every mutation round trips through undo and redo - part N of 4` (N = 1 to 4), so each part has its own
+timeout. Part N takes every fourth fixture in name order, starting at the Nth, which spreads related commands across
+the parts. Each fixture is still a subcase with a fresh editor and every check above, and together the parts run every
+fixture once. A targeted run selects all four by their shared prefix, such as
+`ctest -R "command_catalogue - every fixture"`.
+
 ### 3.8 CMake integration (`cmake/ConjureTesting.cmake`)
 
 ```cmake
