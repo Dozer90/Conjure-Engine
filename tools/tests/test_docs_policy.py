@@ -96,6 +96,27 @@ class PublicationPolicyTests(unittest.TestCase):
                 self.assertEqual(docs_policy.findings(text), [])
                 self.assertEqual(docs_policy.sanitize(text), text)
 
+    def test_a_decision_id_in_a_code_subtraction_is_still_reported(self):
+        # The subtraction mask keeps "v = W5-AB-CD" from reading as a wave label, but a decision id or a finding in
+        # its last segment is still a citation, as it is anywhere else in code.
+        for text in ("Compute `v = W5-AB-D12;`.", "Use <code>return W5-AB-D12;</code> here.",
+                     "Compute `v = W5-AB-F123;`."):
+            with self.subTest(text=text):
+                self.assertTrue(docs_policy.findings(text))
+
+    def test_a_wrapped_worded_locator_does_not_hide_a_locator_on_the_next_line(self):
+        # "06 section\n12" is one locator, and "12 4.5" on the next line is another that starts inside it. Both lines
+        # are reported: a search of each line alone finds only line 2's, and line 1's comes from the whole-text
+        # search, which must not skip the second locator for overlapping the first.
+        text = "Drives the failure rules of 06 section\n12 4.5 here."
+        self.assertEqual([number for number, _ in docs_policy.findings(text)], [1, 2])
+
+    def test_a_three_digit_decision_id_is_reported(self):
+        # The UI design's ids run past D99 (D156, D170). Each is a citation, alone or after a document number.
+        for text in ("Settled by D156.", "As 19 D170 says."):
+            with self.subTest(text=text):
+                self.assertTrue(docs_policy.findings(text))
+
     def test_normal_runtime_and_section_names_are_preserved(self):
         text = "Use a .NET 8 host and read section 4.2 for the state() contract."
         self.assertEqual(docs_policy.sanitize(text), text)

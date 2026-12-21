@@ -27,18 +27,19 @@ def design_ids(records: pathlib.Path = DESIGN_RECORDS) -> list[str]:
     """Every decision id the design records define, the first cell of a "| D15 |" table row, longest first.
 
     Matching only the ids that exist keeps names of the same shape untouched: the D65 white point, C17, P99, and
-    MSVC warning C4251. Without the records (a partial checkout) every prefix letter with one or two digits counts.
+    MSVC warning C4251. Without the records (a partial checkout) every prefix letter with one to three digits counts.
+    Three digits cover the UI design's D100 onwards.
     """
     ids = set()
     for record in sorted(records.glob("*.md")):
-        ids.update(re.findall(r"(?m)^\|[ \t]*([A-Z]\d{1,2})[ \t]*\|", record.read_text(encoding="utf-8")))
+        ids.update(re.findall(r"(?m)^\|[ \t]*([A-Z]\d{1,3})[ \t]*\|", record.read_text(encoding="utf-8")))
     return sorted(ids, key=lambda value: (-len(value), value))
 
 
 # The design records' decision ids (A7, B9, D15, R62, S11), the code sweep's findings (F123) and its flaky-test
 # items (FT7).
 _IDS = design_ids()
-DECISION_ID = re.compile(r"(?<![\w:])(?:(?:" + ("|".join(_IDS) if _IDS else "[" + DECISION_PREFIXES + r"]\d{1,2}")
+DECISION_ID = re.compile(r"(?<![\w:])(?:(?:" + ("|".join(_IDS) if _IDS else "[" + DECISION_PREFIXES + r"]\d{1,3}")
                          + r")(?:\.\d+)*|F\d{3,}|FT\d+)(?![\w])")
 # Unit names such as W3-CS-L4 have multiple suffixes. Keep subtractions like W5-X intact.
 WAVE_UNIT = r"W\d+[A-Z]?-[A-Z]{2,}(?:-[A-Z0-9]+)+"
@@ -56,7 +57,7 @@ BARE_AUTHORITY = re.compile(r"(?i)\b(?:CONVENTIONS|ARCHITECTURE|DESIGN_DOC)\s+\d
 WORD_GAP = r"(?:[ \t]+|[ \t]*\r?\n[ \t]*)"
 SHORTHAND = re.compile(r"(?<![\w.])(?i:(?:of[ \t]+)?(?:doc[ \t]+)?)(?:0\d|1\d)[a-z]?"
                        rf"(?:{WORD_GAP}(?i:item|section|step){WORD_GAP}\d+(?:\.\d+)*(?:\([a-z]\)|[a-z]?\b)"
-                       r"|[ \t]+(?:\d+(?:\.\d+)+|[" + DECISION_PREFIXES + r"]\d{1,2}\b)"
+                       r"|[ \t]+(?:\d+(?:\.\d+)+|[" + DECISION_PREFIXES + r"]\d{1,3}\b)"
                        r"(?:[ \t]+steps?[ \t]+[\d, and-]+)?)")
 SWEEP_ID = re.compile(r"(?i)\bcode[- ]sweep\s+(?-i:F\d{3,}|FT\d+)\b")
 # Rollout labels and the owner's sign-offs: the plan's phases and grafts, its memos, and the owner's decisions.
@@ -115,6 +116,14 @@ def _cites_sections(line: str) -> bool:
 _SUBTRACTION = re.compile(rf"(?:=|\breturn\b)[ \t]*{WAVE_UNIT}\b")
 
 
+def _mask_subtractions(span: str) -> str:
+    """Read "v = W5-AB-CD" in a code span as an expression, keeping any decision id or finding it holds.
+
+    The mask stops the expression reading as a wave label; "v = W5-AB-D12" still cites D12, and the id is checked.
+    """
+    return _SUBTRACTION.sub(lambda match: " ".join(["expression", *DECISION_ID.findall(match[0])]), span)
+
+
 def findings(text: str) -> list[tuple[int, str]]:
     """Return source lines containing forbidden provenance, including code-span citations.
 
@@ -122,14 +131,17 @@ def findings(text: str) -> list[tuple[int, str]]:
     only in prose, where a version or a value is not written in code.
     """
     text = html.unescape(text)
-    # A locator can wrap across lines. Report it against the line where it starts.
+    # A locator can wrap across lines. Report it against the line where it starts. Search again from just after each
+    # match's start, not its end: a wrapped worded locator ("06 section\n12") can hold the start of another ("12 4.5").
     shorthand_lines = set()
     offset = 0
     number = 1
-    for match in SHORTHAND.finditer(text):
+    position = 0
+    while (match := SHORTHAND.search(text, position)) is not None:
         number += text.count("\n", offset, match.start())
         offset = match.start()
         shorthand_lines.add(number)
+        position = match.start() + 1
     result = []
     fence = ""
     for index, line in enumerate(text.splitlines(), 1):
@@ -139,7 +151,7 @@ def findings(text: str) -> list[tuple[int, str]]:
             in_code = True
         else:
             in_code = bool(fence)
-        checked = INLINE_CODE.sub(lambda span: _SUBTRACTION.sub("expression", span[0]), line) if "W" in line else line
+        checked = INLINE_CODE.sub(lambda span: _mask_subtractions(span[0]), line) if "W" in line else line
         if index in shorthand_lines or any(pattern.search(checked) for pattern in (
             PLANNING_FILE, DECISION_ID, WAVE, PROVENANCE, BARE_AUTHORITY, AUTHORING, ROLLOUT, APPROVAL,
             DESIGN_SECTION
