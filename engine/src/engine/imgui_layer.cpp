@@ -196,12 +196,18 @@ namespace {
         return false;
     }
 
+    // The layer picks the pointer's shape while the pointer shows: in NORMAL, and in CAPTURED, which only confines a
+    // visible pointer (the window keeps drawing the last shape set, so a stale editor hand would stay over the game).
+    // In HIDDEN and DISABLED the pointer is the game's.
     [[nodiscard]] bool owns_cursor(const platform::window *window, const ImGuiIO &io) noexcept {
-        return window != nullptr && window->current_cursor_mode() == platform::cursor_mode::NORMAL &&
-          (io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) == 0;
+        if (window == nullptr || (io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) != 0) {
+            return false;
+        }
+        const platform::cursor_mode mode = window->current_cursor_mode();
+        return mode == platform::cursor_mode::NORMAL || mode == platform::cursor_mode::CAPTURED;
     }
 
-    [[nodiscard]] platform::cursor_shape requested_cursor(const ImGuiIO &io) noexcept {
+    [[nodiscard]] platform::cursor_shape requested_cursor(const ImGuiIO &io, platform::cursor_mode mode) noexcept {
         using platform::cursor_shape;
         // ImGuiMouseCursor_ order. GLFW has no Wait or Progress shape.
         constexpr std::array SHAPES = {
@@ -212,7 +218,10 @@ namespace {
         static_assert(SHAPES.size() == ImGuiMouseCursor_COUNT);
         const ImGuiMouseCursor cursor = ImGui::GetMouseCursor();
         if (io.MouseDrawCursor || cursor == ImGuiMouseCursor_None) {
-            return cursor_shape::NONE;
+            // Hidden only in NORMAL. A game that captures the pointer chose to show it, so it gets the arrow, as
+            // the exported player shows it, rather than an editor that hides it behind the game's back. With
+            // MouseDrawCursor (no engine code sets it) ImGui's drawn cursor then shows beside the arrow: accepted.
+            return mode == platform::cursor_mode::NORMAL ? cursor_shape::NONE : cursor_shape::ARROW;
         }
         const usize index = static_cast<usize>(cursor);
         return index < SHAPES.size() ? SHAPES[index] : cursor_shape::ARROW;
@@ -306,7 +315,8 @@ core::result<void> imgui_layer::on_attach(engine_context &context) {
 void imgui_layer::on_detach(engine_context &context) {
     CONJURE_UNUSED(context);
     if (mContext != nullptr) {
-        // Release a hide we requested even if the game has since captured the mouse. Its mode stays in force.
+        // Release a hide we requested even if the game has since taken the pointer (HIDDEN or DISABLED). Its mode
+        // stays in force.
         const bool hidden = mHidCursor && mWindow != nullptr &&
           mWindow->current_cursor_shape() == platform::cursor_shape::NONE;
         if (hidden || (owns_cursor(mWindow, mContext->IO) &&
@@ -373,11 +383,10 @@ void imgui_layer::on_imgui_end(engine_context &context) {
     mFrameOpen = false;
     ++mStats.framesRendered;
     if (owns_cursor(mWindow, mContext->IO)) {
-        const platform::cursor_shape shape = requested_cursor(mContext->IO);
+        const platform::cursor_shape shape = requested_cursor(mContext->IO, mWindow->current_cursor_mode());
         if (shape != mWindow->current_cursor_shape()) {
             mWindow->set_cursor_shape(shape);
             mHidCursor = shape == platform::cursor_shape::NONE;
-            ++mStats.cursorUpdates;
         }
     }
 #if defined(CONJURE_WITH_RENDERER) && CONJURE_WITH_RENDERER

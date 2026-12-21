@@ -72,6 +72,11 @@ namespace {
         /// keep a handful of allocations alive until exit (DLL and loader initialisation inside GLFW
         /// and the OS; measured 6 + 2 on Windows), while every later window is balanced. Creating
         /// one window before a case takes its memory baseline keeps the guard about the window code.
+        /// The first GLFW error of a process also keeps two allocations alive until exit: glfw_context
+        /// stores the last error's text in static strings that keep their capacity when cleared. A
+        /// desktop whose cursor theme lacks a shape, or without CAPTURED, raises such an error the
+        /// first time a window asks, so the warm-up applies every shape in NORMAL and CAPTURED once a
+        /// process, before any guarded case does.
         /// </summary>
         static void warm_up() {
             if (live_window_count() != 0) {
@@ -79,7 +84,24 @@ namespace {
             }
             result<std::unique_ptr<window>> created = create_window(desc());
             REQUIRE_MESSAGE(created.has_value(), testing::describe_error(created));
-            static_cast<void>(created.value()->pump_events());
+            window &target = *created.value();
+            static_cast<void>(target.pump_events());
+            static bool sCursorsWarm = false;
+            if (sCursorsWarm) {
+                return;
+            }
+            sCursorsWarm = true;
+            const auto apply_every_shape = [&target]() {
+                for (u8 index = 0; index <= static_cast<u8>(cursor_shape::NONE); ++index) {
+                    target.set_cursor_shape(static_cast<cursor_shape>(index));
+                }
+                target.set_cursor_shape(cursor_shape::ARROW);
+            };
+            apply_every_shape();
+            if (target.set_cursor_mode(cursor_mode::CAPTURED).has_value()) {
+                apply_every_shape();
+            }
+            static_cast<void>(target.set_cursor_mode(cursor_mode::NORMAL));
         }
     };
 
@@ -360,6 +382,39 @@ TEST_SUITE("platform/backend_conformance") {
         CHECK(created->current_cursor_mode() == cursor_mode::HIDDEN);
         CONJURE_REQUIRE_OK(created->set_cursor_mode(cursor_mode::NORMAL));
         CHECK(created->current_cursor_shape() == cursor_shape::CROSSHAIR);
+    }
+
+    TEST_CASE_TEMPLATE(
+      "backend_conformance - every cursor shape applies in normal and captured mode without an ERROR",
+      Factory,
+      null_factory,
+      glfw_factory
+    ) {
+        CONJURE_CONFORMANCE_BEGIN();
+        testing::memory_guard guard = {};
+        // No allow_errors: a shape the desktop's cursor theme lacks falls back to the default pointer with a WARN,
+        // and CAPTURED where the display server lacks it is a WARN and FEATURE_UNAVAILABLE.
+        testing::log_capture logs = {};
+        const std::unique_ptr<window> created = create_or_fail<Factory>();
+        const auto apply_every_shape = [&created]() {
+            for (u8 index = 0; index <= static_cast<u8>(cursor_shape::NONE); ++index) {
+                const cursor_shape shape = static_cast<cursor_shape>(index);
+                created->set_cursor_shape(shape);
+                CHECK(created->current_cursor_shape() == shape);
+            }
+            created->set_cursor_shape(cursor_shape::ARROW);
+        };
+        apply_every_shape();
+        CHECK(created->current_cursor_mode() == cursor_mode::NORMAL);
+        const result<void> captured = created->set_cursor_mode(cursor_mode::CAPTURED);
+        if (captured.has_value()) {
+            apply_every_shape();
+            CHECK(created->current_cursor_mode() == cursor_mode::CAPTURED);
+        } else {
+            CHECK(captured.get_error().is(platform_error::FEATURE_UNAVAILABLE));
+        }
+        CONJURE_CHECK_OK(created->set_cursor_mode(cursor_mode::NORMAL));
+        CHECK(created->current_cursor_shape() == cursor_shape::ARROW);
     }
 
     TEST_CASE_TEMPLATE(
@@ -967,6 +1022,41 @@ TEST_SUITE("platform/backend_conformance") {
     }
 
 #if CONJURE_PLATFORM_HAS_GLFW
+    TEST_CASE("glfw - an expected_error_scope expects only its codes, nested scopes add theirs, until each ends") {
+        // The error callback logs an error the scope expects at DEBUG, not ERROR (glfw_context.h). glfw3.h is the
+        // backend's private dependency, so the codes are spelled here and pinned through error_name.
+        constexpr int PLATFORM_ERROR = 0x00010008;
+        constexpr int CURSOR_UNAVAILABLE = 0x0001000B;
+        constexpr int FEATURE_UNAVAILABLE = 0x0001000C;
+        constexpr int FEATURE_UNIMPLEMENTED = 0x0001000D;
+        REQUIRE(glfw::error_name(PLATFORM_ERROR) == "GLFW_PLATFORM_ERROR");
+        REQUIRE(glfw::error_name(CURSOR_UNAVAILABLE) == "GLFW_CURSOR_UNAVAILABLE");
+        REQUIRE(glfw::error_name(FEATURE_UNAVAILABLE) == "GLFW_FEATURE_UNAVAILABLE");
+        REQUIRE(glfw::error_name(FEATURE_UNIMPLEMENTED) == "GLFW_FEATURE_UNIMPLEMENTED");
+
+        CHECK_FALSE(glfw::error_expected(CURSOR_UNAVAILABLE));
+        {
+            const glfw::expected_error_scope cursor(CURSOR_UNAVAILABLE);
+            CHECK(glfw::error_expected(CURSOR_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(PLATFORM_ERROR));
+            CHECK_FALSE(glfw::error_expected(FEATURE_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(0));
+            {
+                const glfw::expected_error_scope mode(FEATURE_UNAVAILABLE, FEATURE_UNIMPLEMENTED);
+                CHECK(glfw::error_expected(CURSOR_UNAVAILABLE));
+                CHECK(glfw::error_expected(FEATURE_UNAVAILABLE));
+                CHECK(glfw::error_expected(FEATURE_UNIMPLEMENTED));
+                CHECK_FALSE(glfw::error_expected(PLATFORM_ERROR));
+                CHECK(mode.expects(CURSOR_UNAVAILABLE));
+                CHECK_FALSE(cursor.expects(FEATURE_UNAVAILABLE));
+            }
+            CHECK(glfw::error_expected(CURSOR_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(FEATURE_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(FEATURE_UNIMPLEMENTED));
+        }
+        CHECK_FALSE(glfw::error_expected(CURSOR_UNAVAILABLE));
+    }
+
     TEST_CASE("regression - code sweep F281 [window] glfw fullscreen extras follow every shown unminimised window") {
         // A borderless window keeps the display awake (Windows) and hides the menu bar and the Dock (macOS) itself.
         // A minimised or hidden fullscreen window kept the display awake, where GLFW's monitor fullscreen let it

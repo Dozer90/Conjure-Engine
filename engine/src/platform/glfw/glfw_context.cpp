@@ -25,13 +25,19 @@ namespace {
     std::string sLastErrorSummary = {};
     glfw_window *sActiveWindow = nullptr;
     u32 sFullscreenExtrasClaims = 0;
+    const expected_error_scope *sExpectedErrors = nullptr;   // the innermost live scope
 
     void glfw_error_callback(int code, const char *description) {
         const char *text = description != nullptr ? description : "";
         sLastErrorCode = code;
         sLastErrorText = text;
         sLastErrorSummary = std::format("{} ({:#x}): {}", error_name(code), static_cast<u32>(code), text);
-        CONJURE_LOG_ERROR(LOG_PLATFORM, "GLFW {} ({:#x}): {}", error_name(code), static_cast<u32>(code), text);
+        if (error_expected(code)) {
+            // The caller handles this failure and reports it itself (a WARN once, where it matters to the user).
+            CONJURE_LOG_DEBUG(LOG_PLATFORM, "GLFW {} ({:#x}): {}", error_name(code), static_cast<u32>(code), text);
+        } else {
+            CONJURE_LOG_ERROR(LOG_PLATFORM, "GLFW {} ({:#x}): {}", error_name(code), static_cast<u32>(code), text);
+        }
     }
 
     void glfw_joystick_callback(int joystickId, int connectionEvent) {
@@ -194,6 +200,36 @@ std::string_view conjure::platform::glfw::error_name(int code) noexcept {
         default:
             return "GLFW_UNKNOWN_ERROR";
     }
+}
+
+expected_error_scope::expected_error_scope(int code) noexcept :
+    expected_error_scope(code, code) {}
+
+expected_error_scope::expected_error_scope(int code, int otherCode) noexcept :
+    mCodes({code, otherCode}),
+    mOuter(sExpectedErrors) {
+    sExpectedErrors = this;
+}
+
+expected_error_scope::~expected_error_scope() {
+    CONJURE_ASSERT(sExpectedErrors == this, "glfw::expected_error_scope ended before a scope nested in it");
+    sExpectedErrors = mOuter;
+}
+
+bool expected_error_scope::expects(int code) const noexcept {
+    if (code == GLFW_NO_ERROR) {
+        return false;
+    }
+    for (const expected_error_scope *scope = this; scope != nullptr; scope = scope->mOuter) {
+        if (scope->mCodes[0] == code || scope->mCodes[1] == code) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool conjure::platform::glfw::error_expected(int code) noexcept {
+    return sExpectedErrors != nullptr && sExpectedErrors->expects(code);
 }
 
 void conjure::platform::glfw::set_active_window(glfw_window *window) noexcept {

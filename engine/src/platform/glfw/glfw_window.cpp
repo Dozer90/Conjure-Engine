@@ -16,6 +16,7 @@
 #include <format>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -70,6 +71,21 @@ namespace {
     [[nodiscard]] int glfw_bool(bool value) noexcept {
         return value ? GLFW_TRUE : GLFW_FALSE;
     }
+
+    struct standard_cursor {
+        int glfwShape = GLFW_ARROW_CURSOR;
+        std::string_view name = {};
+    };
+
+    // cursor_shape order, up to NONE (which has no cursor of its own).
+    constexpr std::array STANDARD_CURSORS = {
+      standard_cursor{GLFW_ARROW_CURSOR, "ARROW"}, standard_cursor{GLFW_IBEAM_CURSOR, "I_BEAM"},
+      standard_cursor{GLFW_CROSSHAIR_CURSOR, "CROSSHAIR"}, standard_cursor{GLFW_POINTING_HAND_CURSOR, "POINTING_HAND"},
+      standard_cursor{GLFW_RESIZE_EW_CURSOR, "RESIZE_EW"}, standard_cursor{GLFW_RESIZE_NS_CURSOR, "RESIZE_NS"},
+      standard_cursor{GLFW_RESIZE_NWSE_CURSOR, "RESIZE_NWSE"}, standard_cursor{GLFW_RESIZE_NESW_CURSOR, "RESIZE_NESW"},
+      standard_cursor{GLFW_RESIZE_ALL_CURSOR, "RESIZE_ALL"}, standard_cursor{GLFW_NOT_ALLOWED_CURSOR, "NOT_ALLOWED"}
+    };
+    static_assert(STANDARD_CURSORS.size() == static_cast<usize>(cursor_shape::NONE));
 
     [[nodiscard]] int cursor_mode_value(cursor_mode mode, cursor_shape shape) noexcept {
         switch (mode) {
@@ -522,6 +538,7 @@ void glfw_window::set_size(math::uvec2 logicalSize) {
 core::result<void> glfw_window::set_position(math::ivec2 position) {
     assert_main_thread("set_position");
     if (!mPositionSupported) {
+        clear_last_error();     // nothing was called: the WARN must not quote an earlier call's error
         return feature_unavailable(optional_feature::WINDOW_POSITION, "window positioning");
     }
     // A fullscreen window keeps covering its monitor (the borderless one would move off it), and the position is
@@ -619,7 +636,11 @@ std::span<const video_mode> glfw_window::video_modes(u32 monitorIndex) const noe
 core::result<void> glfw_window::set_cursor_mode(cursor_mode mode) {
     assert_main_thread("set_cursor_mode");
     clear_last_error();
-    glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mode, mCursorShape));
+    {
+        // An unavailable mode is reported below as one WARN, not as an ERROR from the callback.
+        const expected_error_scope expected(GLFW_FEATURE_UNAVAILABLE, GLFW_FEATURE_UNIMPLEMENTED);
+        glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mode, mCursorShape));
+    }
 
     const int errorCode = last_error_code();
     if (errorCode == GLFW_NO_ERROR) {
@@ -659,25 +680,28 @@ cursor_mode glfw_window::current_cursor_mode() const noexcept {
 
 void glfw_window::set_cursor_shape(cursor_shape shape) {
     assert_main_thread("set_cursor_shape");
-    constexpr std::array SHAPES = {
-      GLFW_ARROW_CURSOR, GLFW_IBEAM_CURSOR, GLFW_CROSSHAIR_CURSOR, GLFW_POINTING_HAND_CURSOR,
-      GLFW_RESIZE_EW_CURSOR, GLFW_RESIZE_NS_CURSOR, GLFW_RESIZE_NWSE_CURSOR, GLFW_RESIZE_NESW_CURSOR,
-      GLFW_RESIZE_ALL_CURSOR, GLFW_NOT_ALLOWED_CURSOR
-    };
-    static_assert(SHAPES.size() == static_cast<usize>(cursor_shape::NONE));
-    GLFWcursor *cursor = nullptr;
-    const usize index = static_cast<usize>(shape);
-    if (index < SHAPES.size()) {
-        std::optional<cursor_handle> &cached = mCursors[index];
-        if (!cached.has_value()) {
-            // Cache an unavailable shape too: GLFW logged the error and a null handle selects the default.
-            cached.emplace(glfwCreateStandardCursor(SHAPES[index]), &glfwDestroyCursor);
-        }
-        cursor = cached->get();
+    // NONE hides the pointer through the input mode, and only in NORMAL: in the game's other modes the game decides
+    // whether the pointer shows, and a captured pointer shows the default one. A visible shape is set before the
+    // switch, so when the cursor theme has the shape a pointer shown again appears with it at once, not with the
+    // default pointer (whose lookup is the one way showing it can fail, on Wayland). For a shape the theme lacks,
+    // standard_cursor_of gives null and showing the pointer still goes through that default lookup. When the switch
+    // fails the callback logs one ERROR and this call leaves the recorded shape as it was. GLFW stores the requested
+    // mode before applying it, so a failed switch is not retried: the next request finds GLFW already in that mode,
+    // goes through without an error and records its shape.
+    if (shape != cursor_shape::NONE) {
+        glfwSetCursor(mWindow, standard_cursor_of(shape));
     }
-    glfwSetCursor(mWindow, cursor);
     if (mCursorMode == cursor_mode::NORMAL && (shape == cursor_shape::NONE) != (mCursorShape == cursor_shape::NONE)) {
+        clear_last_error();
         glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mCursorMode, shape));
+        const bool applied = last_error_code() == GLFW_NO_ERROR;
+        clear_last_error();
+        if (!applied) {
+            return;
+        }
+    }
+    if (shape == cursor_shape::NONE) {
+        glfwSetCursor(mWindow, standard_cursor_of(shape));
     }
     mCursorShape = shape;
 }
@@ -688,6 +712,7 @@ cursor_shape glfw_window::current_cursor_shape() const noexcept {
 
 core::result<void> glfw_window::set_raw_mouse_motion(bool enabled) {
     assert_main_thread("set_raw_mouse_motion");
+    clear_last_error();     // the WARN below quotes only an error of this call
     if (glfwRawMouseMotionSupported() != GLFW_TRUE) {
         return feature_unavailable(optional_feature::RAW_MOUSE_MOTION, "raw mouse motion");
     }
@@ -698,6 +723,7 @@ core::result<void> glfw_window::set_raw_mouse_motion(bool enabled) {
 void glfw_window::set_cursor_position(math::vec2 logicalPosition) {
     assert_main_thread("set_cursor_position");
     if (!mCursorWarpSupported) {
+        clear_last_error();     // nothing was called: the WARN must not quote an earlier call's error
         warn_feature_unavailable(optional_feature::CURSOR_POSITION, "cursor warping");
         return;
     }
@@ -1139,6 +1165,38 @@ void glfw_window::patch_drop_spans() noexcept {
         ++nextRange;
         drop->paths = std::span<const std::string>(mDeliveredDropPaths.data() + range.offset, range.count);
     }
+}
+
+GLFWcursor *glfw_window::standard_cursor_of(cursor_shape shape) {
+    const usize index = static_cast<usize>(shape);
+    if (index >= STANDARD_CURSORS.size()) {
+        return nullptr;     // NONE: hidden in NORMAL, the default pointer in a mode that shows it
+    }
+    std::optional<cursor_handle> &cached = mCursors[index];
+    if (!cached.has_value()) {
+        clear_last_error();
+        GLFWcursor *created = nullptr;
+        {
+            // A desktop cursor theme may lack a shape (not-allowed and the diagonal resizes on some Linux themes):
+            // the default pointer stands in, which is no error.
+            const expected_error_scope expected(GLFW_CURSOR_UNAVAILABLE);
+            created = glfwCreateStandardCursor(STANDARD_CURSORS[index].glfwShape);
+        }
+        if (created == nullptr && last_error_code() == GLFW_CURSOR_UNAVAILABLE) {
+            CONJURE_LOG_WARN(
+              LOG_PLATFORM,
+              "cursor shape {} is not available on {}, the default pointer shows instead: {}",
+              STANDARD_CURSORS[index].name,
+              platform_name(),
+              last_error_text()
+            );
+        }
+        clear_last_error();
+        // Cached even when null, so the desktop is asked (and the WARN given) once per shape; a null handle selects
+        // the default pointer.
+        cached.emplace(created, &glfwDestroyCursor);
+    }
+    return cached->get();
 }
 
 void glfw_window::warn_feature_unavailable(optional_feature feature, std::string_view what) {

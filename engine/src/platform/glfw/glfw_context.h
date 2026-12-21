@@ -5,12 +5,14 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <array>
 #include <string_view>
 
 // Process-wide GLFW state (docs/design/11_platform.md P7, 3.3 step 1): GLFW is initialised once by
 // the first acquire(), a reference count tracks live glfw windows and glfwTerminate() runs when the
 // last one releases. The error callback installed before glfwInit() routes every GLFW error to
-// LOG_PLATFORM and keeps the last error so make_error messages can quote it. Main thread only.
+// LOG_PLATFORM (an ERROR, or DEBUG for a code an expected_error_scope names) and keeps the last error so
+// make_error messages can quote it. Main thread only.
 
 namespace conjure::platform::glfw {
 
@@ -57,6 +59,37 @@ namespace conjure::platform::glfw {
     /// The enumerator name of a GLFW error code ("GLFW_PLATFORM_ERROR"), "GLFW_UNKNOWN_ERROR" otherwise.
     /// </summary>
     [[nodiscard]] std::string_view error_name(int code) noexcept;
+
+    /// <summary>
+    /// While a scope lives, a GLFW error with one of its codes is a failure its caller handles and reports in its own
+    /// words (a cursor shape the desktop's theme lacks, a cursor mode the display server lacks): the error callback
+    /// still records it for last_error_code() but logs it at DEBUG instead of ERROR. Every other code still logs an
+    /// ERROR. Scopes nest, an inner one adding its codes to the outer ones', and end in reverse order (asserted).
+    /// </summary>
+    class expected_error_scope {
+        private:
+            std::array<int, 2> mCodes = {};
+            const expected_error_scope *mOuter = nullptr;
+
+        public:
+            explicit expected_error_scope(int code) noexcept;
+            expected_error_scope(int code, int otherCode) noexcept;
+            ~expected_error_scope();
+
+            expected_error_scope(const expected_error_scope &) = delete;
+            expected_error_scope &operator=(const expected_error_scope &) = delete;
+
+        public:
+            /// <summary>
+            /// True when this scope or one it is nested in names the code; never for GLFW_NO_ERROR.
+            /// </summary>
+            [[nodiscard]] bool expects(int code) const noexcept;
+    };
+
+    /// <summary>
+    /// True while a live expected_error_scope names the code: the error callback logs that error at DEBUG.
+    /// </summary>
+    [[nodiscard]] bool error_expected(int code) noexcept;
 
     /// <summary>
     /// The window that receives the process-wide joystick and monitor callbacks (the single live

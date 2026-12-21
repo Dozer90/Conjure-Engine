@@ -270,7 +270,8 @@ namespace conjure::platform {
             virtual void set_cursor_shape(cursor_shape shape) = 0;
 
             /// <summary>
-            /// The requested shape, initially ARROW, even when hidden or using the desktop fallback.
+            /// The requested shape, initially ARROW, even when hidden or using the desktop fallback (unchanged by a
+            /// call whose hiding or showing of the pointer failed).
             /// </summary>
             [[nodiscard]] virtual cursor_shape current_cursor_shape() const noexcept = 0;
 

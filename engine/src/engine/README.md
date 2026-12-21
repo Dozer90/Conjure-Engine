@@ -197,8 +197,10 @@ real window:
   (`renderer::imgui_renderer::attach_to_current_context`): the renderer starts before any layer attaches, so the backend
   found no context at creation.
 - With a platform window, `imgui_layer` advertises `ImGuiBackendFlags_HasMouseCursors`. At frame end it sends
-  changed shapes to the window, counted in `imgui_layer_stats::cursorUpdates`. The game retains control in
-  hidden, disabled and captured modes. A software cursor or an ImGui request for no cursor hides the native one.
+  only changed shapes to the window. The game keeps the pointer in hidden and disabled modes. A captured pointer
+  stays visible, so the layer keeps setting its shape there too. In normal mode a software cursor or an ImGui request
+  for no cursor hides the native one; in captured mode the native arrow shows instead (beside ImGui's own drawn
+  cursor, should a module turn `MouseDrawCursor` on: nothing in the engine does).
 
 A headless runtime renders off-screen on a real backend (W5-GOLDEN-NIGHTLY-B). `engine_config::validate` lets a
 headless run with rendering on use a real backend only with an off-screen size (`rendering.offscreenWidth` x

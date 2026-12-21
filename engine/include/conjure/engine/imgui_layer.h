@@ -34,7 +34,6 @@ namespace conjure::engine {
         u64 framesRendered = 0;
         u64 eventsForwarded = 0;
         u64 eventsConsumed = 0;
-        u64 cursorUpdates = 0;   // shape changes sent to the platform during rendering
 
         [[nodiscard]] bool operator==(const imgui_layer_stats &) const = default;
     };

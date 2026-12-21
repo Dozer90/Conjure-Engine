@@ -1,10 +1,12 @@
 #include "conjure/testing/doctest.h"
 
+#include "conjure/testing/recording_window.h"
 #include "engine_test_support.h"
 
 #include "conjure/core/platform_detect.h"
 #include "conjure/core/types.h"
 #include "conjure/engine/application.h"
+#include "conjure/engine/engine_context.h"
 #include "conjure/engine/imgui_layer.h"
 #include "conjure/platform/event.h"
 #include "conjure/platform/null_backend.h"
@@ -515,26 +517,29 @@ TEST_SUITE("engine/imgui_layer") {
         CHECK(imgui_key_of(static_cast<key>(500)) == ImGuiKey_None);
     }
 
-    TEST_CASE("imgui_layer - cursor changes reach the null window once and respect the game's cursor mode") {
+    TEST_CASE("imgui_layer - cursor changes reach the window once and respect the game's cursor mode") {
         using platform::cursor_mode;
         using platform::cursor_shape;
         application app(engine_test::make_desc(engine_test::inline_config()));
         CONJURE_REQUIRE_OK(app.initialise());
-        platform::null_backend &window = CONJURE_REQUIRE_NOT_NULL(app.context().window->as_null());
+        platform::null_backend &inner = CONJURE_REQUIRE_NOT_NULL(app.context().window->as_null());
+        testing::recording_window window(inner);
+        engine_context context = app.context();
+        context.window = &window;
         imgui_layer layer = {};
-        CONJURE_REQUIRE_OK(layer.on_attach(app.context()));
+        CONJURE_REQUIRE_OK(layer.on_attach(context));
         ImGuiIO &io = ImGui::GetIO();
         CHECK((io.BackendFlags & ImGuiBackendFlags_HasMouseCursors) != 0);
-        const auto frame = [&app, &layer, &window](ImGuiMouseCursor cursor, cursor_shape expected) {
-            layer.on_frame_begin(app.context());
+        const auto frame = [&context, &layer, &window](ImGuiMouseCursor cursor, cursor_shape expected) {
+            layer.on_frame_begin(context);
             ImGui::SetMouseCursor(cursor);
-            layer.on_imgui_end(app.context());
+            layer.on_imgui_end(context);
             CHECK(window.current_cursor_shape() == expected);
         };
 
         frame(ImGuiMouseCursor_ResizeEW, cursor_shape::RESIZE_EW);
         frame(ImGuiMouseCursor_ResizeEW, cursor_shape::RESIZE_EW);
-        CHECK(layer.stats().cursorUpdates == 1);
+        CHECK(window.mCursorShapes == std::vector<cursor_shape>{cursor_shape::RESIZE_EW});
         frame(ImGuiMouseCursor_ResizeNS, cursor_shape::RESIZE_NS);
         frame(ImGuiMouseCursor_ResizeNESW, cursor_shape::RESIZE_NESW);
         frame(ImGuiMouseCursor_ResizeNWSE, cursor_shape::RESIZE_NWSE);
@@ -547,31 +552,90 @@ TEST_SUITE("engine/imgui_layer") {
         CHECK(window.current_cursor_mode() == cursor_mode::NORMAL);
         frame(ImGuiMouseCursor_Arrow, cursor_shape::ARROW);
         frame(ImGuiMouseCursor_TextInput, cursor_shape::I_BEAM);
+        CHECK(window.mCursorShapes.size() == 12);   // one per change, none for the repeated RESIZE_EW
 
-        const u64 changes = layer.stats().cursorUpdates;
-        for (const cursor_mode mode : {cursor_mode::DISABLED, cursor_mode::HIDDEN, cursor_mode::CAPTURED}) {
+        // Hidden and disabled pointers are the game's: the layer sends nothing.
+        window.clear();
+        for (const cursor_mode mode : {cursor_mode::DISABLED, cursor_mode::HIDDEN}) {
             CONJURE_REQUIRE_OK(window.set_cursor_mode(mode));
             frame(ImGuiMouseCursor_None, cursor_shape::I_BEAM);
             frame(ImGuiMouseCursor_Arrow, cursor_shape::I_BEAM);
             CHECK(window.current_cursor_mode() == mode);
         }
+        CHECK(window.mCursorShapes.empty());
+
+        // A captured pointer stays visible, so the layer keeps its shape current, and where ImGui asks for no
+        // cursor it shows the arrow instead of hiding the pointer the game chose to show.
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::CAPTURED));
+        frame(ImGuiMouseCursor_None, cursor_shape::ARROW);
+        frame(ImGuiMouseCursor_Arrow, cursor_shape::ARROW);
+        frame(ImGuiMouseCursor_TextInput, cursor_shape::I_BEAM);
+        CHECK(window.current_cursor_mode() == cursor_mode::CAPTURED);
+        CHECK(window.mCursorShapes == std::vector<cursor_shape>{cursor_shape::ARROW, cursor_shape::I_BEAM});
+
         CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::NORMAL));
+        window.clear();
         io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
         frame(ImGuiMouseCursor_None, cursor_shape::I_BEAM);
-        CHECK(layer.stats().cursorUpdates == changes);
+        CHECK(window.mCursorShapes.empty());
         io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
         io.MouseDrawCursor = true;
         frame(ImGuiMouseCursor_Arrow, cursor_shape::NONE);
         SUBCASE("the game hides the cursor before the layer is removed") {
             CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::HIDDEN));
-            layer.on_detach(app.context());
+            layer.on_detach(context);
             CHECK(window.current_cursor_mode() == cursor_mode::HIDDEN);
             CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::NORMAL));
         }
         SUBCASE("the cursor stays in normal mode") {
-            layer.on_detach(app.context());
+            layer.on_detach(context);
         }
         CHECK(window.current_cursor_shape() == cursor_shape::ARROW);
+        app.shutdown();
+    }
+
+    TEST_CASE("imgui_layer - a game that captures the pointer after Play gets the arrow, not the editor's hand") {
+        using platform::cursor_mode;
+        using platform::cursor_shape;
+        application app(engine_test::make_desc(engine_test::inline_config()));
+        CONJURE_REQUIRE_OK(app.initialise());
+        platform::null_backend &inner = CONJURE_REQUIRE_NOT_NULL(app.context().window->as_null());
+        testing::recording_window window(inner);
+        engine_context context = app.context();
+        context.window = &window;
+        imgui_layer layer = {};
+        CONJURE_REQUIRE_OK(layer.on_attach(context));
+        const auto frame = [&context, &layer](ImGuiMouseCursor cursor) {
+            layer.on_frame_begin(context);
+            ImGui::SetMouseCursor(cursor);
+            layer.on_imgui_end(context);
+        };
+
+        // Clicking Play: the toolbar's toggle asks for the hand, which reaches the window at the end of the frame.
+        frame(ImGuiMouseCursor_Hand);
+        CHECK(window.current_cursor_shape() == cursor_shape::POINTING_HAND);
+        // The game captures the pointer as it starts (input_set_cursor_mode applies to the editor's window).
+        CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::CAPTURED));
+        // The pointer moves over the game picture, where ImGui asks for the arrow.
+        frame(ImGuiMouseCursor_Arrow);
+        CHECK(window.current_cursor_mode() == cursor_mode::CAPTURED);
+        CHECK(window.current_cursor_shape() == cursor_shape::ARROW);
+        CHECK(window.mCursorShapes == std::vector<cursor_shape>{cursor_shape::POINTING_HAND, cursor_shape::ARROW});
+
+        SUBCASE("the layer is removed while the pointer is captured over a hand") {
+            frame(ImGuiMouseCursor_Hand);
+            CHECK(window.current_cursor_shape() == cursor_shape::POINTING_HAND);
+            layer.on_detach(context);
+            CHECK(window.current_cursor_shape() == cursor_shape::ARROW);
+            CHECK(window.current_cursor_mode() == cursor_mode::CAPTURED);
+        }
+        SUBCASE("play stops and the panel puts the mode back to normal") {
+            CONJURE_REQUIRE_OK(window.set_cursor_mode(cursor_mode::NORMAL));
+            frame(ImGuiMouseCursor_Arrow);
+            CHECK(window.current_cursor_shape() == cursor_shape::ARROW);
+            CHECK(window.mCursorShapes.size() == 2);
+            layer.on_detach(context);
+        }
         app.shutdown();
     }
 

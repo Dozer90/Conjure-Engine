@@ -33,8 +33,9 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 - **Mouse delta** is skipped for the first move after construction, after a `cursor_enter_event{true}` and after
   `skip_next_mouse_delta()` (call it after `set_cursor_mode`, where the OS repositions the cursor).
 - **Cursor shape** is independent of the game's cursor mode. Both backends record the requested `cursor_shape`.
-  GLFW caches each standard cursor on first use and uses the desktop default for unavailable shapes.
-  `cursor_shape::NONE` hides the pointer only in `cursor_mode::NORMAL`.
+  GLFW caches each standard cursor on first use and uses the desktop default for unavailable shapes, with one WARN
+  per missing shape and no ERROR. `cursor_shape::NONE` hides the pointer only in `cursor_mode::NORMAL`; a call whose
+  hiding or showing of the pointer fails leaves the recorded shape unchanged.
 - **Resize coalescing (P10).** Both backends deliver at most one `framebuffer_resized_event` per pump, as the last
   element of the batch, carrying the final size; `0 x 0` while minimised.
 - **Event spans** are valid until the next `pump_events()`; `drop_files_event::paths` points into a window-owned
@@ -47,8 +48,9 @@ test harness - consumes three types: `window`, `event` and `input_state`.
 - **One live window per process (v1).** A second `create_window` asserts and returns `INVALID_DESC`.
   `validate_window_desc` rejects a zero size when not fullscreen, a title over 255 bytes and an unknown backend.
 - **GLFW backend** (`src/platform/glfw/`, built when `CONJURE_PLATFORM_GLFW`, default ON): `glfw_context` owns the
-  process-wide init reference count, the error callback (every GLFW error is logged at ERROR and kept as the last
-  error text quoted by `INIT_FAILED` / `WINDOW_CREATE_FAILED` / `CLIPBOARD_UNAVAILABLE` messages) and the joystick /
+  process-wide init reference count, the error callback (every GLFW error is kept as the last error text quoted by
+  `INIT_FAILED` / `WINDOW_CREATE_FAILED` / `CLIPBOARD_UNAVAILABLE` messages and logged at ERROR, or at DEBUG while a
+  `glfw::expected_error_scope` names its code because the caller reports it in its own words) and the joystick /
   monitor callback dispatch; `glfw_window` holds the `GLFWwindow`, its callbacks, the gamepad poll (diff against
   the previous `glfwGetGamepadState`, triggers remapped to `[0, 1]`, no dead zone) and the monitor list (rebuilt
   only when a monitor callback fires). `glfw_native.cpp` is the only file including `glfw3native.h`;

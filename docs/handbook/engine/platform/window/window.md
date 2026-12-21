@@ -105,7 +105,7 @@ class CONJURE_API window
 
 <div class="function-declaration" id="function-current-cursor-shape-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">virtual</span> <a href="../window.html#symbol-cursor-shape">cursor_shape</a> current_cursor_shape() <span class="k">const</span> <span class="k">noexcept</span> = <span class="mi">0</span>;</code></pre></div>
 
-<p>The requested shape, initially <code>ARROW</code>, even when hidden or using the desktop fallback.</p>
+<p>The requested shape, initially <code>ARROW</code>, even when hidden or using the desktop fallback (unchanged by a call whose hiding or showing of the pointer failed).</p>
 
 #### `framebuffer_size` {#function-framebuffer-size}
 

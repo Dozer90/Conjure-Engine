@@ -24,6 +24,7 @@ set(CONJURE_SUPPORT_ENGINE_TEST_SOURCES
     test_log_category.cpp
     test_protocol_client.cpp
     test_raster_draw_list.cpp
+    test_recording_window.cpp
     test_sample_project.cpp
     test_soft_raster.cpp
     test_world_builder.cpp
