@@ -896,6 +896,11 @@ namespace {
 }
 
 CONJURE_BENCHMARK(editor.default_layout_frame) {
+#if !defined(CONJURE_WITH_SCRIPTING) || !CONJURE_WITH_SCRIPTING
+    // One of the four pins is a script field. Omitting it would measure a different frame.
+    context.skip("Grid Sweeper requires the scripting module (CONJURE_WITH_SCRIPTING=OFF)");
+    return;
+#endif
     editor_fixture fixture = {};
     if (!build_grid_sweeper_moment(fixture)) {
         context.fail(fixture.problem());

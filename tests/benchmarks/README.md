@@ -291,6 +291,9 @@ these rows 4 to 30 times slower. The configure now refuses such a tree and print
   their nodes. One iteration is one UI frame of the layer (its update, the ImGui frame with the workspace, Render,
   its frame end). The items are the most vertices a measured frame drew; the row fails when a measured frame drew
   none or more than 1.3 times the 14,930 the gate was set with (`DEFAULT_LAYOUT_VERTEX_LIMIT`).
+  One of the four pins tracks a script field, so the scripting module is required. The null host is sufficient.
+  With `CONJURE_WITH_SCRIPTING=OFF`, the runner reports `SKIPPED` and exits with code 77 when this scenario
+  runs on its own.
 - `editor.hierarchy_frame_10k` / `_100k`: the Hierarchy alone in its 262 x 538 column over 10,000 or 100,000 root
   entities (`entity.create_many`, the most rows a tree can have), the middle one selected and revealed; one frame of
   its update and draw. The row fails unless the tree scrolled to the selected row and every measured frame drew
