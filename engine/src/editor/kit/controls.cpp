@@ -35,13 +35,6 @@ namespace conjure::editor::kit {
         /*-------------------------------------------------------------------*/
         // Button parts
 
-        void button_cursor(const widget_scope &scope) {
-            constexpr ImGuiHoveredFlags FLAGS = ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_NoNavOverride;
-            if (scope.visible() && ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow && ImGui::IsItemHovered(FLAGS)) {
-                ImGui::SetMouseCursor(scope.disabled() ? ImGuiMouseCursor_NotAllowed : ImGuiMouseCursor_Hand);
-            }
-        }
-
         /// <summary>
         /// The widths of a button's parts (0: the part is absent), its padding and the gap between parts.
         /// </summary>
@@ -311,6 +304,17 @@ namespace conjure::editor::kit {
         return pressed;
     }
 
+    void detail::draw_inert(widget_scope &scope, const button_props &props) {
+        if (props.label.empty()) {
+            record_name(scope, props.name);
+        }
+        if (scope.visible()) {
+            // Never pressed, so never stepped: the look without the pointer's states (a covered pin_toggle's rule).
+            const item_state_flags look = scope.look() & ~(item_state_flags::HOVERED | item_state_flags::HELD);
+            paint_button(scope, props, look, props.open);
+        }
+    }
+
     bool button(std::string_view key, const button_props &props, const std::optional<rect> &bounds) {
         kit_context &kit = require_kit();
         math::vec2 size = measure(props, kit.metrics(), kit.tokens());
@@ -319,7 +323,7 @@ namespace conjure::editor::kit {
         }
         const widget_options options = detail::options_of(widget_kind::BUTTON);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
-            button_cursor(scope);
+            detail::pointer_cursor(scope);
             return draw(scope, props);
         });
     }
@@ -358,7 +362,7 @@ namespace conjure::editor::kit {
         const math::vec2 size = measure(props, kit.metrics(), kit.tokens());
         const widget_options options = detail::options_of(widget_kind::ICON_BUTTON);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
-            button_cursor(scope);
+            detail::pointer_cursor(scope);
             return draw(scope, props);
         });
     }
@@ -425,7 +429,7 @@ namespace conjure::editor::kit {
         const math::vec2 size = measure(props, kit.metrics(), kit.tokens());
         const widget_options options = detail::options_of(widget_kind::TOGGLE);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
-            button_cursor(scope);
+            detail::pointer_cursor(scope);
             return draw(scope, props);
         });
     }
@@ -607,6 +611,8 @@ namespace conjure::editor::kit {
         const math::vec2 size = measure(props, kit.metrics(), kit.tokens());
         const widget_options options = detail::options_of(widget_kind::CHECKBOX);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            // A read-only box never changes: the arrow, not the hand.
+            detail::pointer_cursor(scope, !has_flag(props.marks, field_mark_flags::READ_ONLY));
             return draw(scope, props);
         });
     }
@@ -666,6 +672,8 @@ namespace conjure::editor::kit {
         const math::vec2 size = measure(props, kit.metrics(), kit.tokens());
         const widget_options options = detail::options_of(widget_kind::PIN_TOGGLE);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            // A covered pin never presses: the arrow, not the hand.
+            detail::pointer_cursor(scope, !props.covered);
             return draw(scope, props);
         });
     }
@@ -892,6 +900,10 @@ namespace conjure::editor::kit {
         }
         const widget_options options = detail::options_of(widget_kind::DROPDOWN);
         return detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            // A button-look dropdown is a button; a FIELD one is a field and keeps the arrow, as a combo box does.
+            if (props.look == dropdown_look::BUTTON) {
+                detail::pointer_cursor(scope);
+            }
             return draw(scope, props);
         });
     }

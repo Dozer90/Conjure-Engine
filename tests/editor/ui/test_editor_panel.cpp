@@ -1654,6 +1654,31 @@ TEST_SUITE("editor/ui/editor_panel") {
         CHECK(bench.canary_ink_in_bars() == 0);
     }
 
+    TEST_CASE("regression - a header action in the dock bar shows the hand, and the forbidden sign while disabled") {
+        chrome_bench bench{};
+        bench.frames(3);
+        decorated_panel &panel = bench.decorated();
+        panel.set_actions({"plus"});
+        bench.frames(4);
+        const std::span<const kit::header_action_state> actions = panel.chrome().header_actions();
+        REQUIRE(actions.size() == 1);
+        const ImVec2 centre(actions[0].bounds.centre().x, actions[0].bounds.centre().y);
+        bench.mouse(centre, false);
+        bench.mouse(centre, false);
+        const kit::record_item *plus = bench.kit().record().find("plus");
+        REQUIRE(plus != nullptr);
+        CHECK(plus->has(kit::item_state_flags::HOVERED));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+        panel.set_actions_disabled(true);
+        bench.frames(2);
+        CHECK(panel.chrome().header_actions()[0].disabled);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_NotAllowed);
+        // Off the action, over the bar: the arrow.
+        bench.mouse(ImVec2(centre.x - 80.0f, centre.y), false);
+        bench.mouse(ImVec2(centre.x - 80.0f, centre.y), false);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+    }
+
     TEST_CASE("editor_panel - in a node of several panels the shown one's actions end the bar, over no tab's label") {
         chrome_bench bench{};
         bench.frames(2);

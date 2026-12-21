@@ -14,7 +14,13 @@
 
 // The state rules the kit's controls and fields share (docs/design/04b_editor_widget_kit.md 3.16.2, derived states):
 // which colour token a surface takes at rest, hovered and held, the focus ring, and how a widget's scope is opened at
-// an explicit rectangle or at its measured size. Private to the kit; no ImGui.
+// an explicit rectangle or at its measured size. Private to the editor's libraries: the kit's own files, and the
+// editor's panels that draw a kit-looking control of their own (the Scene panel's axis balls, the Inspector's entity
+// pin) so it keeps the kit's states and pointer. Never in a public header, so no game code reaches it. No ImGui.
+
+namespace conjure::editor::kit {
+    struct button_props;
+}
 
 namespace conjure::editor::kit::detail {
 
@@ -309,4 +315,20 @@ namespace conjure::editor::kit::detail {
     /// public form, with no flags. Defined in popups.cpp.
     /// </summary>
     [[nodiscard]] bool tooltip_due(i32 hoveredFlags);
+
+    /// <summary>
+    /// Asks for the pointer a button-like widget shows under the pointer: the pointing hand while a click on it acts
+    /// ('clickable'), the forbidden sign while it is disabled, nothing while it is neither (a read-only checkbox, a
+    /// covered pin keep the arrow). It asks nothing where an item drawn earlier in the frame asked for another shape (a
+    /// resize grip, a text field), where another window covers the widget, or while another item holds the mouse.
+    /// Called right after the widget's scope opens, while it is ImGui's last item. Defined in widget.cpp.
+    /// </summary>
+    void pointer_cursor(const widget_scope &scope, bool clickable = true);
+
+    /// <summary>
+    /// Paints a button a click never acts on (the Inspector's covered entity pin, #331) and records its name as
+    /// kit::draw does: never pressed, so never stepped, its rest fill under the pointer and held alike, as a covered
+    /// pin_toggle's. The focus ring still shows. Defined in controls.cpp.
+    /// </summary>
+    void draw_inert(widget_scope &scope, const button_props &props);
 }

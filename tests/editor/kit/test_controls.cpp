@@ -88,6 +88,49 @@ namespace {
     constexpr item_state_flags HOVERED = item_state_flags::HOVERED;
     constexpr item_state_flags HELD = item_state_flags::HOVERED | item_state_flags::HELD;
 
+    /// <summary>
+    /// How a control is drawn under the pointer in a pointer test: as it is, disabled, after an item drawn earlier
+    /// asked for a resize, or under a window drawn after it over the pointer.
+    /// </summary>
+    enum class pointer_setting : u8 {
+        PLAIN,
+        DISABLED,
+        RESIZING,
+        COVERED
+    };
+
+    /// <summary>
+    /// The pointer ImGui is asked for after two frames of 'body' with the mouse at 'at' in 'setting' (ImGui chooses
+    /// the hovered window from the frame before).
+    /// </summary>
+    [[nodiscard]] ImGuiMouseCursor pointer_over(
+      kit_test::kit_test_frame &frame,
+      const math::vec2 &at,
+      pointer_setting setting,
+      const std::function<void()> &body
+    ) {
+        frame.set_mouse(at, false);
+        for (int pass = 0; pass < 2; ++pass) {
+            (void) frame.frame([&] {
+                if (setting == pointer_setting::RESIZING) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                }
+                {
+                    const disabled_scope off(setting == pointer_setting::DISABLED);
+                    body();
+                }
+                if (setting == pointer_setting::COVERED) {
+                    ImGui::SetNextWindowPos(ImVec2(at.x - 40.0f, at.y - 40.0f));
+                    ImGui::SetNextWindowSize(ImVec2(80.0f, 80.0f));
+                    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+                    (void) ImGui::Begin("Cover", nullptr, flags);
+                    ImGui::End();
+                }
+            });
+        }
+        return ImGui::GetMouseCursor();
+    }
+
     // The six original built-ins, in order: the tables of per-theme figures below are theirs.
     constexpr std::array<std::string_view, 6> BUILT_INS = {
         "Midnight", "Autumn", "Deep Ocean", "Aurora", "Synthwave", "High contrast",
@@ -1308,6 +1351,81 @@ TEST_SUITE("editor/kit/controls") {
         (void) frame.frame(covered);
         CHECK_FALSE(recorded(frame, "pause").has(item_state_flags::HOVERED));
         CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+    }
+
+    TEST_CASE("regression - a checkbox shows the hand, the forbidden sign disabled, the arrow read-only or covered") {
+        kit_test::kit_test_frame frame;
+        const rect bounds = rect::at(math::vec2(40.0f, 40.0f), math::vec2(14.0f, 14.0f));
+        const auto pointer = [&](pointer_setting setting, field_mark_flags marks) {
+            return pointer_over(frame, bounds.centre(), setting, [&] {
+                (void) checkbox("enabled", {.name = "Enabled", .marks = marks}, bounds);
+            });
+        };
+        constexpr field_mark_flags NONE = field_mark_flags::NONE;
+        constexpr field_mark_flags READ_ONLY = field_mark_flags::READ_ONLY;
+        CHECK(pointer(pointer_setting::PLAIN, NONE) == ImGuiMouseCursor_Hand);
+        CHECK(pointer(pointer_setting::DISABLED, NONE) == ImGuiMouseCursor_NotAllowed);
+        CHECK(pointer(pointer_setting::RESIZING, NONE) == ImGuiMouseCursor_ResizeEW);
+        CHECK(pointer(pointer_setting::COVERED, NONE) == ImGuiMouseCursor_Arrow);
+        // A read-only box can be seen, never changed: no hand, but disabled it still says why.
+        CHECK(pointer(pointer_setting::PLAIN, READ_ONLY) == ImGuiMouseCursor_Arrow);
+        CHECK(pointer(pointer_setting::DISABLED, READ_ONLY) == ImGuiMouseCursor_NotAllowed);
+        // Away from it, nothing.
+        frame.set_mouse(math::vec2(400.0f, 400.0f), false);
+        (void) frame.frame([&] {
+            (void) checkbox("enabled", {.name = "Enabled"}, bounds);
+        });
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+    }
+
+    TEST_CASE("regression - a pin shows the hand, the forbidden sign disabled, the arrow covered by a wider pin") {
+        kit_test::kit_test_frame frame;
+        const rect bounds = rect::at(math::vec2(40.0f, 40.0f), math::vec2(20.0f, 20.0f));
+        const auto pointer = [&](pointer_setting setting, bool covered) {
+            return pointer_over(frame, bounds.centre(), setting, [&] {
+                (void) pin_toggle("pin", {.label = "Pin", .covered = covered}, bounds);
+            });
+        };
+        CHECK(pointer(pointer_setting::PLAIN, false) == ImGuiMouseCursor_Hand);
+        CHECK(pointer(pointer_setting::DISABLED, false) == ImGuiMouseCursor_NotAllowed);
+        CHECK(pointer(pointer_setting::RESIZING, false) == ImGuiMouseCursor_ResizeEW);
+        CHECK(pointer(pointer_setting::COVERED, false) == ImGuiMouseCursor_Arrow);
+        // A covered pin never presses.
+        CHECK(pointer(pointer_setting::PLAIN, true) == ImGuiMouseCursor_Arrow);
+        CHECK(pointer(pointer_setting::DISABLED, true) == ImGuiMouseCursor_NotAllowed);
+    }
+
+    TEST_CASE("regression - a button dropdown shows the hand and the forbidden sign, a field dropdown the arrow") {
+        kit_test::kit_test_frame frame;
+        const rect bounds = rect::at(math::vec2(40.0f, 40.0f), math::vec2(120.0f, 26.0f));
+        const auto pointer = [&](pointer_setting setting, dropdown_look look) {
+            return pointer_over(frame, bounds.centre(), setting, [&] {
+                (void) dropdown("mode", {.label = "Mode", .value = "Lit", .look = look}, bounds);
+            });
+        };
+        CHECK(pointer(pointer_setting::PLAIN, dropdown_look::BUTTON) == ImGuiMouseCursor_Hand);
+        CHECK(pointer(pointer_setting::DISABLED, dropdown_look::BUTTON) == ImGuiMouseCursor_NotAllowed);
+        CHECK(pointer(pointer_setting::RESIZING, dropdown_look::BUTTON) == ImGuiMouseCursor_ResizeEW);
+        CHECK(pointer(pointer_setting::COVERED, dropdown_look::BUTTON) == ImGuiMouseCursor_Arrow);
+        // A field dropdown is a field, as a combo box is.
+        CHECK(pointer(pointer_setting::PLAIN, dropdown_look::FIELD) == ImGuiMouseCursor_Arrow);
+        CHECK(pointer(pointer_setting::DISABLED, dropdown_look::FIELD) == ImGuiMouseCursor_Arrow);
+    }
+
+    TEST_CASE("segmented - its items show the hand, the forbidden sign disabled, and nothing under another window") {
+        kit_test::kit_test_frame frame;
+        const std::array<segment_item, 2> items = {{{"tool.select", "Select (Q)"}, {"tool.move", "Move (W)"}}};
+        const rect bounds = rect::at(math::vec2(40.0f, 40.0f), math::vec2(62.0f, 30.0f));
+        const math::vec2 first(bounds.min.x + 16.0f, bounds.centre().y);
+        const auto pointer = [&](pointer_setting setting) {
+            return pointer_over(frame, first, setting, [&] {
+                (void) segmented("tools", {.items = items, .selected = 1}, bounds);
+            });
+        };
+        CHECK(pointer(pointer_setting::PLAIN) == ImGuiMouseCursor_Hand);
+        CHECK(pointer(pointer_setting::DISABLED) == ImGuiMouseCursor_NotAllowed);
+        CHECK(pointer(pointer_setting::RESIZING) == ImGuiMouseCursor_ResizeEW);
+        CHECK(pointer(pointer_setting::COVERED) == ImGuiMouseCursor_Arrow);
     }
 
     TEST_CASE("segmented - the tools group is 152 x 30 and the play group 146 x 30, the selected item is on") {

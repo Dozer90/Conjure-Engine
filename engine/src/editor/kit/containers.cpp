@@ -1383,6 +1383,7 @@ namespace conjure::editor::kit {
             const layout_guard layout;
             const id_scope panel(mChrome->mRegistryName);
             widget_scope scope(key, bounds, detail::options_of(widget_kind::ICON_BUTTON));
+            detail::pointer_cursor(scope);
             mKit->record().append_text(scope.record_index(), label);
             pressed = scope.pressed();
             state->bounds = scope.bounds();
@@ -2021,6 +2022,7 @@ namespace conjure::editor::kit {
             {
                 // A covered pin changes only through the wider pin that keeps its target: passive, as it never presses.
                 widget_scope scope("pin", status, detail::options_of(widget_kind::PIN_TOGGLE, covered));
+                detail::pointer_cursor(scope, !covered);
                 shown.pressed = scope.pressed() && !covered;
                 scope.kit().record().append_text(scope.record_index(), label);
                 const colour_token ink = scope.disabled() ? colour_token::DISABLED_TEXT : colour_token::PERSIST;

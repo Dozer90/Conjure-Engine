@@ -3,6 +3,7 @@
 #include "editor/core/overlay_shapes.h"
 #include "editor/core/scene_view.h"
 #include "editor/kit/shaded_line.h"
+#include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/scene_overlays.h"
 #include "editor/ui/scene_picture.h"
@@ -1160,6 +1161,7 @@ namespace conjure::editor::ui {
             bool pressed = false;
             {
                 kit::widget_scope scope(axis_key(axis.axis), ball, options);
+                kit::detail::pointer_cursor(scope);
                 kit.record().append_text(scope.record_index(), axis_name(axis.axis));
                 scope.describe(
                   axis_token(axis.axis),

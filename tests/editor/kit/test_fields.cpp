@@ -913,6 +913,116 @@ TEST_SUITE("editor/kit/fields") {
         CHECK(log == edit_log{1, 2, 1, 0});
     }
 
+    TEST_CASE("regression - a number field shows the scrub arrows at rest and through a drag, the I-beam in its edit") {
+        kit_test::kit_test_frame frame;
+        f32 value = 1.0f;
+        u32 id = 0;
+        const rect bounds = rect::at(math::vec2(20.0f, 100.0f), math::vec2(100.0f, 22.0f));
+        const math::vec2 inside(40.0f, 111.0f);
+        const math::vec2 away(300.0f, 300.0f);
+        const auto draw = [&](field_mark_flags marks, bool disabled, bool covered) {
+            (void) frame.frame([&] {
+                id = field_id("speed");
+                {
+                    const disabled_scope off(disabled);
+                    (void) number_field("speed", value, {.marks = marks}, bounds);
+                }
+                if (covered) {
+                    ImGui::SetNextWindowPos(ImVec2(inside.x - 10.0f, inside.y - 10.0f));
+                    ImGui::SetNextWindowSize(ImVec2(40.0f, 20.0f));
+                    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+                    (void) ImGui::Begin("Cover", nullptr, flags);
+                    ImGui::End();
+                }
+            });
+        };
+        const auto plain = [&] {
+            draw(field_mark_flags::NONE, false, false);
+        };
+        constexpr field_mark_flags NONE = field_mark_flags::NONE;
+        frame.set_mouse(inside, false);
+        plain();
+        plain();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        // Pressed, then dragged out of the field: the scrub keeps its arrows wherever the pointer goes.
+        frame.set_mouse(inside, true);
+        plain();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        frame.set_mouse(away, true);
+        plain();
+        CHECK(frame.kit().edits().dragging(id));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        frame.set_mouse(away, false);
+        plain();
+        plain();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        // Disabled or under another window: nothing. Read-only: the I-beam, as its click edits the text to copy it.
+        frame.set_mouse(inside, false);
+        draw(NONE, true, false);
+        draw(NONE, true, false);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        draw(NONE, false, true);
+        draw(NONE, false, true);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        draw(field_mark_flags::READ_ONLY, false, false);
+        draw(field_mark_flags::READ_ONLY, false, false);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput);
+        // In its text edit, the I-beam over it, and nothing away from it.
+        plain();
+        enter_on(id);
+        plain();
+        plain();
+        REQUIRE(frame.kit().edits().owns(id));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_TextInput);
+        frame.set_mouse(away, false);
+        plain();
+        CHECK(frame.kit().edits().owns(id));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+    }
+
+    TEST_CASE("regression - a colour swatch shows the hand where a click opens its picker, forbidden when disabled") {
+        // #331: a swatch's click opens its picker as a button-look dropdown's opens its menu, so it shows the hand; a
+        // read-only or mixed one opens nothing and keeps the arrow. Both overloads (bytes and float channels).
+        kit_test::kit_test_frame frame;
+        theme_colour value = {0x40, 0x80, 0xc0, 0xff};
+        std::array<f32, 4> channels = {0.25f, 0.5f, 0.75f, 1.0f};
+        const rect bytes = rect::at(math::vec2(20.0f, 60.0f), math::vec2(120.0f, 22.0f));
+        const rect floats = rect::at(math::vec2(20.0f, 120.0f), math::vec2(120.0f, 22.0f));
+        const auto pointer = [&](const rect &over, field_mark_flags marks, bool disabled, bool covered) {
+            const math::vec2 at = over.centre();
+            frame.set_mouse(at, false);
+            for (int pass = 0; pass < 2; ++pass) {
+                (void) frame.frame([&] {
+                    {
+                        const disabled_scope off(disabled);
+                        (void) colour_swatch("bytes", value, {.marks = marks}, bytes);
+                        (void) colour_swatch("floats", channels, {.marks = marks}, floats);
+                    }
+                    if (covered) {
+                        ImGui::SetNextWindowPos(ImVec2(at.x - 10.0f, at.y - 10.0f));
+                        ImGui::SetNextWindowSize(ImVec2(20.0f, 20.0f));
+                        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+                        (void) ImGui::Begin("Cover", nullptr, flags);
+                        ImGui::End();
+                    }
+                });
+            }
+            return ImGui::GetMouseCursor();
+        };
+        constexpr field_mark_flags NONE = field_mark_flags::NONE;
+        for (const rect &over : {bytes, floats}) {
+            CAPTURE(over.min.y);
+            CHECK(pointer(over, NONE, false, false) == ImGuiMouseCursor_Hand);
+            CHECK(pointer(over, NONE, true, false) == ImGuiMouseCursor_NotAllowed);
+            CHECK(pointer(over, field_mark_flags::READ_ONLY, false, false) == ImGuiMouseCursor_Arrow);
+            CHECK(pointer(over, field_mark_flags::MIXED, false, false) == ImGuiMouseCursor_Arrow);
+            CHECK(pointer(over, NONE, false, true) == ImGuiMouseCursor_Arrow);
+        }
+        // Away from both: the arrow.
+        CHECK(pointer(rect::at(math::vec2(400.0f, 400.0f), math::vec2(10.0f, 10.0f)), NONE, false, false) ==
+          ImGuiMouseCursor_Arrow);
+    }
+
     TEST_CASE("number_field - Escape during a drag puts the start value back and cancels") {
         kit_test::kit_test_frame frame;
         f64 value = -1.25;

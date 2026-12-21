@@ -1,6 +1,7 @@
 #include "conjure/editor/kit/widget.h"
 
 #include "editor/kit/item_probe.h"
+#include "editor/kit/widget_look.h"
 
 #include "conjure/core/assert.h"
 #include "conjure/engine/imgui_layer.h"
@@ -424,5 +425,24 @@ namespace conjure::editor::kit {
         const ImGuiInputFlags flags = route == shortcut_route::GLOBAL ? ImGuiInputFlags_RouteGlobal :
           ImGuiInputFlags_RouteFocused;
         return ImGui::Shortcut(chord, flags);
+    }
+
+    /*===========================================================================*/
+    /*===========================================================================*/
+    // Pointer shapes
+
+    void detail::pointer_cursor(const widget_scope &scope, bool clickable) {
+        // AllowWhenDisabled: a disabled widget's hover test claims the hover without reporting it (widget_scope::open),
+        // and its forbidden sign says why a click does nothing. IsItemHovered says no under another window and while
+        // another item holds the mouse.
+        constexpr ImGuiHoveredFlags FLAGS = ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_NoNavOverride;
+        if (!scope.visible() || ImGui::GetMouseCursor() != ImGuiMouseCursor_Arrow || !ImGui::IsItemHovered(FLAGS)) {
+            return;
+        }
+        if (scope.disabled()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_NotAllowed);
+        } else if (clickable) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        }
     }
 }

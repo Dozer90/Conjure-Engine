@@ -355,6 +355,8 @@ namespace conjure::editor::kit {
                 options.focusable = false;
                 options.pressOnClick = true;
                 widget_scope bar(BAR_KEY, parts.bar, options);
+                // The hand while a click adds a stop (#331), the forbidden sign while disabled.
+                detail::pointer_cursor(bar, count < props.maxStops);
                 kit.record().append_text(bar.record_index(), "Gradient");
                 const bool invalid = has_flag(props.marks, field_mark_flags::INVALID);
                 const colour_token edge = invalid ? colour_token::ERR : colour_token::CONTROL_LINE;
@@ -394,6 +396,14 @@ namespace conjure::editor::kit {
                 const rect area = gradient_handle(parts.bar, parts.handles, stop.position, tokens);
                 const id_scope handleIds(static_cast<u64>(index));
                 widget_scope handle("handle", area, handle_options());
+                // A handle drags sideways: the horizontal resize under the pointer and through its drag, as a number
+                // field's (#331); the forbidden sign while disabled.
+                if (!handle.disabled() && (handle.hovered() || handle.held()) &&
+                  ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                } else {
+                    detail::pointer_cursor(handle, false);
+                }
                 if (focus.has_value() && *focus == index && !handle.disabled()) {
                     // A stop Insert added in the last frame: the keyboard goes on with its handle.
                     ImGui::SetFocusID(handle.id(), ImGui::GetCurrentWindow());

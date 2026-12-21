@@ -4349,6 +4349,78 @@ TEST_SUITE("editor/kit/containers") {
         frame.kit().set_metrics(nullptr);
     }
 
+    TEST_CASE("regression - a section's checkbox and pins show the hand, the forbidden sign disabled, "
+      "the arrow covered") {
+        kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));
+        const fixed_text_metrics metrics;
+        frame.kit().set_metrics(&metrics);
+        pin_state rowPin = pin_state::PINNED;
+        bool disabled = false;
+        bool cover = false;
+        math::vec2 at(0.0f);
+        const std::function<void()> body = [&] {
+            {
+                const disabled_scope off(disabled);
+                property_grid grid("inspector");
+                property_section section(grid, "transform", {
+                  .title = "Transform", .checked = true, .checkLabel = "Enabled",
+                  .marks = {.pinnable = true, .pin = pin_state::OFF}, .pinLabel = "Persist Transform",
+                });
+                const property_row row(section, "position", {
+                  .label = "Position", .marks = {.pinnable = true, .pin = rowPin}, .pinLabel = "Persist Position",
+                });
+            }
+            if (cover) {
+                ImGui::SetNextWindowPos(ImVec2(at.x - 10.0f, at.y - 10.0f));
+                ImGui::SetNextWindowSize(ImVec2(20.0f, 20.0f));
+                const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+                (void) ImGui::Begin("Cover", nullptr, flags);
+                ImGui::End();
+            }
+        };
+        (void) frame.frame(body);
+        (void) frame.frame(body);
+        const auto named = [&frame](widget_kind kind, std::string_view label) {
+            for (const record_item &item : frame.kit().record().items()) {
+                if (item.kind == kind && frame.kit().record().text_of(item) == label) {
+                    return item.bounds.centre();
+                }
+            }
+            FAIL("no item of that name");
+            return math::vec2(0.0f);
+        };
+        const math::vec2 check = named(widget_kind::CHECKBOX, "Enabled");
+        const math::vec2 headerPin = named(widget_kind::PIN_TOGGLE, "Persist Transform");
+        const math::vec2 statusPin = named(widget_kind::PIN_TOGGLE, "Persist Position");
+        const math::vec2 title = frame.kit().record().find("transform")->bounds.min + math::vec2(60.0f, 10.0f);
+        const auto pointer = [&](const math::vec2 &point) {
+            at = point;
+            frame.set_mouse(point, false);
+            (void) frame.frame(body);
+            (void) frame.frame(body);
+            return ImGui::GetMouseCursor();
+        };
+        for (const math::vec2 &point : {check, headerPin, statusPin}) {
+            CHECK(pointer(point) == ImGuiMouseCursor_Hand);
+        }
+        // The header itself opens and closes the section, as a tree row does: the arrow.
+        CHECK(pointer(title) == ImGuiMouseCursor_Arrow);
+        // A row pin a wider pin covers never presses.
+        rowPin = pin_state::COVERED;
+        CHECK(pointer(statusPin) == ImGuiMouseCursor_Arrow);
+        rowPin = pin_state::PINNED;
+        disabled = true;
+        for (const math::vec2 &point : {check, headerPin, statusPin}) {
+            CHECK(pointer(point) == ImGuiMouseCursor_NotAllowed);
+        }
+        disabled = false;
+        cover = true;
+        for (const math::vec2 &point : {check, headerPin, statusPin}) {
+            CHECK(pointer(point) == ImGuiMouseCursor_Arrow);
+        }
+        frame.kit().set_metrics(nullptr);
+    }
+
     TEST_CASE("property_row - Alt+click on a pinnable row reports pin_pressed and alt_pin_at, "
       "and its fields stay idle") {
         kit_test::kit_test_frame frame(math::vec2(INSPECTOR, 400.0f));

@@ -470,6 +470,11 @@ TEST_SUITE("editor/kit/colour_picker") {
         });
         const ImDrawList &list = kit_test::window_draw_list(window);
         CHECK(kit_test::near(kit_test::vertex_bounds(list, theme_colour{0x10, 0x20, 0x30, 0xff}), parts.before));
+        // A button: the hand under the pointer.
+        frame.set_mouse(parts.before.centre(), false);
+        draw();
+        draw();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
         click(frame, parts.before.centre(), draw);
         CHECK(value == theme_colour{0x10, 0x20, 0x30, 0xff});
         CHECK(log.started == 1);
@@ -494,6 +499,54 @@ TEST_SUITE("editor/kit/colour_picker") {
         const hsv_colour expected = to_hsv(0xab / 255.0f, 1.0f, 12.0f / 255.0f);
         drag(frame, at_share(parts.area, 0.5f, 0.5f), at_share(parts.area, 2.0f, -1.0f), draw);
         CHECK(value == colour_of_hsv(hsv_colour{expected.h, 1.0f, 1.0f}, 0xff));
+    }
+
+    TEST_CASE("regression - #331 the colour picker's area and strips show the arrow, the forbidden sign disabled") {
+        // A surface the pointer picks a point on and drags across keeps the arrow under the pointer and through its
+        // drag; disabled, it shows the forbidden sign, as the gradient bar and every button-like control do.
+        kit_test::kit_test_frame frame;
+        theme_colour value = {0x40, 0x80, 0xc0, 0x80};
+        bool disabled = false;
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                const disabled_scope off(disabled);
+                (void) colour_picker("picker", value, {}, rect::at(ORIGIN, math::vec2(1.0f, 1.0f)));
+            });
+        };
+        draw();
+        const colour_picker_parts parts = parts_at_100(true, false, true);
+        REQUIRE(recorded(frame, "area").bounds == parts.area);
+        REQUIRE(recorded(frame, "hue").bounds == parts.hue);
+        REQUIRE(recorded(frame, "alpha").bounds == parts.alpha);
+        const auto pointer_at = [&](const math::vec2 &at) {
+            frame.set_mouse(at, false);
+            draw();
+            draw();
+            return ImGui::GetMouseCursor();
+        };
+        const std::array<math::vec2, 3> surfaces = {
+          at_share(parts.area, 0.5f, 0.5f),
+          at_share(parts.hue, 0.5f, 0.5f),
+          at_share(parts.alpha, 0.5f, 0.5f),
+        };
+        for (const math::vec2 &at : surfaces) {
+            CAPTURE(at.x);
+            CAPTURE(at.y);
+            CHECK(pointer_at(at) == ImGuiMouseCursor_Arrow);
+        }
+        // Held and dragged off the area: still the arrow.
+        press(frame, surfaces[0], draw);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        frame.set_mouse(at_share(parts.area, 0.9f, 0.1f), true);
+        draw();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        release(frame, at_share(parts.area, 0.9f, 0.1f), draw);
+        disabled = true;
+        for (const math::vec2 &at : surfaces) {
+            CAPTURE(at.x);
+            CAPTURE(at.y);
+            CHECK(pointer_at(at) == ImGuiMouseCursor_NotAllowed);
+        }
     }
 
     TEST_CASE("colour_picker - an HDR colour keeps its intensity through the area, without hdr held to 0 to 1") {
@@ -791,6 +844,52 @@ TEST_SUITE("editor/kit/colour_picker") {
         click(frame, at_share(parts.bar, 0.75f, 0.5f), draw);
         CHECK(stops.size() == 3);
         CHECK(log.committed == 1);
+    }
+
+    TEST_CASE("regression - gradient_stops shows the hand where a click adds a stop, scrub arrows over a handle") {
+        // #331: the bar adds a stop on a click (the hand while it can), a handle drags sideways (the horizontal resize
+        // under the pointer and through its drag, as a number field), and disabled both show the forbidden sign.
+        kit_test::kit_test_frame frame;
+        std::vector<theme_gradient_stop> stops = {
+          {theme_colour{0, 0, 0, 255}, 0.0f},
+          {theme_colour{200, 100, 0, 255}, 1.0f},
+        };
+        gradient_stops_props props = {.maxStops = 3};
+        bool disabled = false;
+        const rect bounds = rect::at(math::vec2(10.0f, 20.0f), math::vec2(340.0f, 61.0f));
+        const std::function<void()> draw = [&] {
+            (void) frame.frame([&] {
+                const disabled_scope off(disabled);
+                (void) gradient_stops("gradient", stops, props, bounds);
+            });
+        };
+        draw();
+        const gradient_stops_parts parts = arrange_gradient_stops(bounds, frame.kit().tokens());
+        const auto pointer_at = [&](const math::vec2 &at) {
+            frame.set_mouse(at, false);
+            draw();
+            draw();
+            return ImGui::GetMouseCursor();
+        };
+        const math::vec2 middle = at_share(parts.bar, 0.5f, 0.5f);
+        const rect last = gradient_handle(parts.bar, parts.handles, 1.0f, frame.kit().tokens());
+        CHECK(pointer_at(middle) == ImGuiMouseCursor_Hand);
+        CHECK(pointer_at(last.centre()) == ImGuiMouseCursor_ResizeEW);
+        // Pressed and dragged off the handle, the arrows stay with the drag.
+        press(frame, last.centre(), draw);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        frame.set_mouse(math::vec2(last.centre().x, bounds.max.y + 80.0f), true);
+        draw();
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_ResizeEW);
+        release(frame, math::vec2(last.centre().x, bounds.max.y + 80.0f), draw);
+        // At the most stops a click on the bar adds nothing: the arrow.
+        props.maxStops = 2;
+        CHECK(pointer_at(middle) == ImGuiMouseCursor_Arrow);
+        props.maxStops = 3;
+        // Disabled: the forbidden sign over the bar and over a handle.
+        disabled = true;
+        CHECK(pointer_at(middle) == ImGuiMouseCursor_NotAllowed);
+        CHECK(pointer_at(last.centre()) == ImGuiMouseCursor_NotAllowed);
     }
 
     TEST_CASE("gradient_stops - remove and Delete take the selected stop, never below the least, the arrows nudge") {

@@ -895,6 +895,22 @@ namespace conjure::editor::kit {
                 }
             }
 
+            // The pointer at rest and through a drag (an edit's I-beam is ImGui's own): the horizontal resize over a
+            // field a drag scrubs, kept while the mouse holds it wherever the pointer goes, and the I-beam over a
+            // read-only one, whose click edits its text to select and copy. Asked only where nothing drawn earlier
+            // asked for another shape.
+            if (!editing && !scope.disabled() && ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow) {
+                const bool mouseHeld = id != 0 && context.ActiveId == id &&
+                  context.ActiveIdSource == ImGuiInputSource_Mouse;
+                if (readOnly) {
+                    if (scope.hovered() && !textArea.empty()) {
+                        ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+                    }
+                } else if (scope.hovered() || mouseHeld) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+                }
+            }
+
             // The frame, then the text at rest or ImGui's edit over it.
             const bool active = editing || session.dragging(id) || (id != 0 && context.ActiveId == id);
             const f32 radius = tokens.px(metric::RADIUS_FIELD);
@@ -1507,12 +1523,18 @@ namespace conjure::editor::kit {
         }
 
         /// <summary>
-        /// Whether a swatch opens its picker: pressed while enabled, neither read-only nor mixed (a mixed colour has no
-        /// one value to start a picker from).
+        /// True when a click on a swatch with these marks opens its picker, neither read-only nor mixed (a mixed colour
+        /// has no one value to start a picker from): it shows the pointing hand then (#331), the arrow otherwise.
+        /// </summary>
+        [[nodiscard]] bool swatch_clickable(field_mark_flags marks) noexcept {
+            return !has(marks, field_mark_flags::READ_ONLY) && !has(marks, field_mark_flags::MIXED);
+        }
+
+        /// <summary>
+        /// Whether a swatch opens its picker: pressed while enabled and swatch_clickable.
         /// </summary>
         [[nodiscard]] bool opens_popup(const widget_scope &scope, field_mark_flags marks) noexcept {
-            return scope.pressed() && !scope.disabled() && !has(marks, field_mark_flags::READ_ONLY) &&
-              !has(marks, field_mark_flags::MIXED);
+            return scope.pressed() && !scope.disabled() && swatch_clickable(marks);
         }
 
         // A swatch's context menu, keyed in the swatch's own id scope, and its two items.
@@ -1749,6 +1771,7 @@ namespace conjure::editor::kit {
         edit_result result = {};
         const widget_options options = detail::options_of(widget_kind::COLOUR_SWATCH);
         detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            detail::pointer_cursor(scope, swatch_clickable(props.marks));
             paint_swatch(scope, value, props.marks);
             // The picker in a kit popup under the swatch, keyed in the swatch's own id scope so every swatch has its
             // own, laid out at the popup's own cursor, never where a strip or group around the swatch would place it.
@@ -1801,6 +1824,7 @@ namespace conjure::editor::kit {
         }
         const widget_options options = detail::options_of(widget_kind::COLOUR_SWATCH);
         detail::with_scope(key, bounds, size, options, [&](widget_scope &scope) {
+            detail::pointer_cursor(scope, swatch_clickable(props.marks));
             paint_swatch(scope, props.hdr ? shown_hdr_colour(channels) : shown_colour(channels), props.marks);
             const id_scope ids(key);
             const edit_result exchanged = exchange_colour(scope, props.marks, channels, 1.0f, props.alpha, props.hdr);

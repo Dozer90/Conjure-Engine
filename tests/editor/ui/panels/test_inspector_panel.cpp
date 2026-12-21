@@ -1227,6 +1227,108 @@ TEST_SUITE("editor/ui/panels/inspector_panel") {
         (void) editor.ok("play.stop");
     }
 
+    TEST_CASE("inspector_panel - regression - #331 a covered entity pin shows the arrow, never presses, has its menu") {
+        // A wider pin keeps the child: its entity pin changes only through that pin, so a left click on it does
+        // nothing and the pointer says so with the arrow, as a covered pin_toggle does. Its menu still opens.
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Child", parent);
+        select(editor, parent);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto pin_centre = []() {
+            const kit::record_item &pin = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ENTITY_PIN_KEY));
+            return centre_of(pin);
+        };
+        const auto pointer_on_pin = [&]() {
+            scope.set_mouse(pin_centre(), false);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            return ImGui::GetMouseCursor();
+        };
+        // The parent's own pin acts on a click: the hand.
+        CHECK(pointer_on_pin() == ImGuiMouseCursor_Hand);
+        right_click(editor, panel, scope, pin_centre());
+        click_menu_item(editor, panel, scope, inspector_panel::PIN_WITH_CHILDREN_ITEM);
+        REQUIRE(pins(editor).size() == 1);
+        REQUIRE(pins(editor)[0].children);
+
+        select(editor, child);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const kit::record_item &covered = CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ENTITY_PIN_KEY));
+        REQUIRE(text_of(covered).find("wider pin") != std::string_view::npos);
+        CHECK(pointer_on_pin() == ImGuiMouseCursor_Arrow);
+        // Pressed and released by the mouse: nothing pinned or unpinned, the pointer still the arrow.
+        scope.set_mouse(pin_centre(), true);
+        draw(editor, panel, scope);
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        scope.set_mouse(pin_centre(), false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].entity == uuid_of(parent));
+        CHECK(pins(editor)[0].children);
+        // A right click still opens its menu.
+        right_click(editor, panel, scope, pin_centre());
+        CHECK(record().find(inspector_panel::UNPIN_ALL_ITEM) != nullptr);
+        (void) editor.ok("play.stop");
+    }
+
+    TEST_CASE("inspector_panel - regression - #331 a covered entity pin keeps its rest fill hovered and held") {
+        // A click on a covered pin never acts, so it never steps, as a covered pin_toggle's fill does not: its rest
+        // fill hovered and held. The pin that acts steps (here the parent's, pinned with its children).
+        editor_test::headless_editor editor = {};
+        const std::string parent = editor.create_entity("Parent");
+        const std::string child = editor.create_entity("Child", parent);
+        select(editor, parent);
+        property_drawer_registry drawers = {};
+        inspector_panel panel(drawers);
+        imgui_frame_scope scope(display());
+        editor_test::ui_kit uiKit;
+        (void) editor.ok("play.start");
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        const auto pin = []() -> const kit::record_item & {
+            return CONJURE_REQUIRE_NOT_NULL(record().find(inspector_panel::ENTITY_PIN_KEY));
+        };
+        const auto fill_with_mouse = [&](bool down) {
+            scope.set_mouse(centre_of(pin()), down);
+            draw(editor, panel, scope);
+            draw(editor, panel, scope);
+            return pin().fill;
+        };
+        right_click(editor, panel, scope, centre_of(pin()));
+        click_menu_item(editor, panel, scope, inspector_panel::PIN_WITH_CHILDREN_ITEM);
+        REQUIRE(pins(editor).size() == 1);
+        // The parent's own pin, pinned: its rest fill, then its hovered one under the pointer.
+        scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        CHECK(pin().fill == kit::colour_token::PERSIST_SOFT);
+        CHECK(fill_with_mouse(false) == kit::colour_token::PERSIST_HOVERED);
+
+        select(editor, child);
+        scope.set_mouse(math::vec2(-100.0f, -100.0f), false);
+        draw(editor, panel, scope);
+        draw(editor, panel, scope);
+        REQUIRE(text_of(pin()).find("wider pin") != std::string_view::npos);
+        CHECK(pin().fill == kit::colour_token::PERSIST_SOFT);
+        CHECK(fill_with_mouse(false) == kit::colour_token::PERSIST_SOFT);
+        CHECK(pin().has(kit::item_state_flags::HOVERED));
+        CHECK(fill_with_mouse(true) == kit::colour_token::PERSIST_SOFT);
+        CHECK(pin().has(kit::item_state_flags::HELD));
+        (void) fill_with_mouse(false);
+        REQUIRE(pins(editor).size() == 1);
+        CHECK(pins(editor)[0].entity == uuid_of(parent));
+        (void) editor.ok("play.stop");
+    }
+
     TEST_CASE("regression - a disabled item of the Inspector's menus never acts, even when activated by id") {
         // ImGui presses a disabled menu item on an activation by id (a navigation cursor left on it when it became
         // disabled). The transform's Remove is disabled for good: pressed, it sent component.remove, which refuses the

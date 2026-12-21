@@ -536,6 +536,9 @@ namespace conjure::editor::kit {
             // The saturation and value area under the hue.
             {
                 widget_scope area(AREA_KEY, parts.area, surface_options());
+                // A surface the pointer picks a point on and drags across, as the hue and alpha strips are: the arrow,
+                // not the hand of a control a click acts on, and the forbidden sign while disabled (#331).
+                detail::pointer_cursor(area, false);
                 kit.record().append_text(area.record_index(), "Saturation and value");
                 const rect travel = handle_travel(parts.area, tokens);
                 const auto pick = [&](const math::vec2 &share) {
@@ -562,6 +565,7 @@ namespace conjure::editor::kit {
             // The hue strip.
             {
                 widget_scope strip(HUE_KEY, parts.hue, surface_options());
+                detail::pointer_cursor(strip, false);
                 kit.record().append_text(strip.record_index(), "Hue");
                 const auto pick = [&](const math::vec2 &share) {
                     state.hsv.h = share.x;
@@ -580,6 +584,7 @@ namespace conjure::editor::kit {
             // The alpha strip.
             if (model.alpha && !parts.alpha.empty()) {
                 widget_scope strip(ALPHA_KEY, parts.alpha, surface_options());
+                detail::pointer_cursor(strip, false);
                 kit.record().append_text(strip.record_index(), "Alpha");
                 const auto pick = [&](const math::vec2 &share) {
                     model.set(3, share.x);
@@ -606,6 +611,7 @@ namespace conjure::editor::kit {
             if (before.has_value() && !parts.before.empty()) {
                 widget_options options = detail::options_of(widget_kind::BUTTON);
                 widget_scope chip(BEFORE_KEY, parts.before, options);
+                detail::pointer_cursor(chip);
                 kit.record().append_text(chip.record_index(), "Before");
                 if (chip.pressed() && !chip.disabled()) {
                     std::array<f32, 4> restored = *before;

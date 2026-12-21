@@ -2,6 +2,7 @@
 
 #include "editor/core/commands/command_support.h"
 #include "editor/core/component_access.h"
+#include "editor/kit/widget_look.h"
 #include "editor/ui/display_text.h"
 #include "editor/ui/ui_common.h"
 
@@ -1048,7 +1049,23 @@ namespace conjure::editor::ui {
 
     void inspector_panel::draw_entity_pin(editor_context &context, const core::uuid &guid, const kit::rect &bounds) {
         const pin_state state = entity_pin_state(context, guid);
-        if (kit::button(ENTITY_PIN_KEY, entity_pin_props(state, pin_text(ENTITY_PIN_TEXTS, state)), bounds)) {
+        // A covered pin changes only through the wider pin that keeps the entity: a left click on it does nothing, so
+        // it never presses, keeps its rest fill under the pointer and held, and shows the arrow, not the hand, as a
+        // covered pin_toggle does (#331). It stays a button as kit::button draws it (the compact value button of
+        // editor UX round 2, item 12), focusable and hovered, so its menu below still opens.
+        const bool covered = state == pin_state::COVERED;
+        const kit::button_props props = entity_pin_props(state, pin_text(ENTITY_PIN_TEXTS, state));
+        bool pressed = false;
+        {
+            kit::widget_scope scope(ENTITY_PIN_KEY, bounds, kit::detail::options_of(kit::widget_kind::BUTTON));
+            kit::detail::pointer_cursor(scope, !covered);
+            if (covered) {
+                kit::detail::draw_inert(scope, props);
+            } else {
+                pressed = kit::draw(scope, props);
+            }
+        }
+        if (pressed) {
             toggle_pin(context, guid, state, {}, {});
         }
         (void) kit::tooltip(pin_text(ENTITY_PIN_TEXTS, state));

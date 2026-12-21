@@ -1986,6 +1986,62 @@ TEST_SUITE("editor/ui/panels/viewport_panel") {
         CHECK(logs.count(core::log_level::WARN) == 0);
     }
 
+    TEST_CASE("regression - a ball of the view-axes disc shows the hand, and nothing under a window over it") {
+        editor_test::headless_editor editor = {};
+        (void) add_centred_sprite(editor);
+        viewport_panel panel = {};
+        imgui_frame_scope scope(math::vec2(800.0f, 600.0f));
+        editor_test::ui_kit uiKit;
+        (void) editor.ok(
+          "view.set_camera",
+          core::json::object({
+            {"position", core::json::array({6.0f, 6.0f, 6.0f})},
+            {"target", core::json::array({0.0f, 0.0f, 0.0f})},
+          })
+        );
+        // The panel pinned to the display, then, when 'cover' is given, a window over that rectangle: a floating
+        // panel or a popup over the Scene view.
+        const auto draw = [&](const std::optional<kit::rect> &cover) {
+            panel.update(editor.context());
+            scope.begin_frame();
+            {
+                const editor_test::kit_frame frame(editor.context());
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(800.0f, 600.0f), ImGuiCond_Always);
+                panel.draw(editor.context());
+                if (cover.has_value()) {
+                    ImGui::SetNextWindowPos(ImVec2(cover->min.x, cover->min.y), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(ImVec2(cover->width(), cover->height()), ImGuiCond_Always);
+                    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+                    (void) ImGui::Begin("Over the Scene view", nullptr, flags);
+                    ImGui::End();
+                }
+            }
+            scope.end_frame();
+        };
+        draw(std::nullopt);
+        draw(std::nullopt);
+        const kit::rect ball = recorded("axis.y").bounds;
+        scope.set_mouse(ball.centre(), false);
+        for (int frame = 0; frame < 3; ++frame) {
+            draw(std::nullopt);
+        }
+        CHECK(recorded("axis.y").has(kit::item_state_flags::HOVERED));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Hand);
+        const kit::rect over = ball.inset(-20.0f);
+        for (int frame = 0; frame < 3; ++frame) {
+            draw(over);
+        }
+        CHECK_FALSE(recorded("axis.y").has(kit::item_state_flags::HOVERED));
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+        // Away from the disc, over the picture: the arrow, the camera's.
+        scope.set_mouse(math::vec2(200.0f, 300.0f), false);
+        for (int frame = 0; frame < 2; ++frame) {
+            draw(std::nullopt);
+        }
+        CHECK(ImGui::GetMouseCursor() == ImGuiMouseCursor_Arrow);
+    }
+
     TEST_CASE("viewport_panel - where two balls of the view-axes disc overlap, the one drawn on top takes the click") {
         editor_test::headless_editor editor = {};
         (void) add_centred_sprite(editor);
