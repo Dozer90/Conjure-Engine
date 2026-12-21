@@ -94,6 +94,8 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
    (labelled `Undo X` / `Redo X`, or `... (failed)` after a step that broke off half-way). A mutating handler
    that returns no inverse is a logged `INTERNAL` error, never an abort. Module commands (`command_desc`)
    cannot return an inverse, so their `MUTATES` is registered as `MUTATES | NO_UNDO`.
+   `component.set_many` resolves all targets before writing. Undo addresses every edit by the target's
+   final guid and restores values in reverse order, even across a guid swap. Redo uses the original request.
    `asset.delete` dispatches a second command: for the file behind the open scene, and only with
    `closeOpenScene: true`, it deletes the file and then runs `scene.close {discard: true}` (D20). The delete comes
    first because it is the step that can fail: a file the file system will not remove leaves the scene open

@@ -70,17 +70,11 @@ namespace conjure::editor::support {
             return resolved;
         }
 
-        struct applied_set {
-            std::string guid = "";
-            std::string path = "";
-            core::json::document previous = {};
-        };
-
         /// <summary>
         /// Reads the current value at the path, writes the new one and returns the previous value. 'restoring'
         /// marks a write that puts back a value the entity held before (a rollback), which skips the name rule.
         /// </summary>
-        core::result<applied_set> apply_set(
+        core::result<core::json::document> apply_set(
           command_invocation &invocation,
           ecs::entity entity,
           const resolved_path &resolved,
@@ -111,11 +105,7 @@ namespace conjure::editor::support {
                 CONJURE_TRY(check_entity_name(written.as_string(), "args.value"));
             }
             CONJURE_TRY(access::write_component(scene, entity, resolved.component, current.root()));
-            applied_set result = {};
-            CONJURE_TRY_ASSIGN(result.guid, guid_string(scene, entity));
-            result.path = resolved.path.to_string();
-            result.previous = std::move(previous);
-            return result;
+            return previous;
         }
 
         core::result<command_outcome> component_add(command_invocation &invocation) {
@@ -204,17 +194,18 @@ namespace conjure::editor::support {
             CONJURE_TRY_ASSIGN(const resolved_path resolved, resolve_path(invocation, pathText));
             // The replay is the request itself, entityRefs included: a redo resolves the guids again.
             CONJURE_TRY_ASSIGN(const core::json::document written, with_entity_refs(invocation, value));
-            CONJURE_TRY_ASSIGN(applied_set applied, apply_set(invocation, entity, resolved, written.root(), false));
+            CONJURE_TRY_ASSIGN(
+              const core::json::document previous,
+              apply_set(invocation, entity, resolved, written.root(), false)
+            );
+            CONJURE_TRY_ASSIGN(const std::string guid, guid_string(invocation.context.scene(), entity));
+            const std::string path = resolved.path.to_string();
             command_outcome outcome = {};
-            outcome.label = std::format("Set {}", applied.path);
-            outcome.result = core::json::object({
-              {"guid", applied.guid},
-              {"path", applied.path},
-              {"previous", applied.previous},
-            });
+            outcome.label = std::format("Set {}", path);
+            outcome.result = core::json::object({{"guid", guid}, {"path", path}, {"previous", previous}});
             outcome.inverse = command_inverse{
               "component.set",
-              core::json::object({{"entity", applied.guid}, {"path", applied.path}, {"value", applied.previous}}),
+              core::json::object({{"entity", guid}, {"path", path}, {"value", previous}}),
             };
             return outcome;
         }
@@ -248,41 +239,44 @@ namespace conjure::editor::support {
                 plan.push_back(std::move(item));
                 ++index;
             }
-            std::vector<applied_set> applied = {};
+            std::vector<core::json::document> previous = {};
+            previous.reserve(plan.size());
+            const auto rollback = [&]() {
+                // The plan's handles and paths stay valid even when a write has moved a guid to another entity.
+                for (usize done = previous.size(); done > 0; --done) {
+                    const planned &item = plan[done - 1];
+                    (void) apply_set(invocation, item.entity, item.resolved, previous[done - 1].root(), true);
+                }
+            };
             for (const planned &item : plan) {
-                core::result<applied_set> result =
+                core::result<core::json::document> result =
                   apply_set(invocation, item.entity, item.resolved, item.value.root(), false);
                 if (!result.has_value()) {
-                    // Roll back the sets already applied, newest first.
-                    scene::scene &scene = invocation.context.scene();
-                    for (usize done = applied.size(); done > 0; --done) {
-                        const applied_set &undo = applied[done - 1];
-                        const std::optional<core::uuid> guid = core::uuid::parse(undo.guid);
-                        const ecs::entity entity = guid.has_value() ? scene.find_guid(*guid) : ecs::NULL_ENTITY;
-                        core::result<resolved_path> resolved = resolve_path(invocation, undo.path);
-                        if (!entity.is_null() && resolved.has_value()) {
-                            (void) apply_set(invocation, entity, resolved.value(), undo.previous.root(), true);
-                        }
-                    }
+                    rollback();
                     return core::error(result.get_error());
                 }
-                applied.push_back(std::move(result).value());
+                previous.push_back(std::move(result).value());
             }
-            std::vector<command_inverse> inverses = {};
+            // Undo also resolves every target up front. Use each entity's final guid for all its writes, even
+            // when it held another guid halfway through a swap. Redo uses the original request.
             core::json::document inverseSets = core::json::document::array();
-            for (usize done = applied.size(); done > 0; --done) {
-                const applied_set &entry = applied[done - 1];
+            for (usize done = plan.size(); done > 0; --done) {
+                const planned &item = plan[done - 1];
+                const core::result<std::string> guid = guid_string(invocation.context.scene(), item.entity);
+                if (!guid.has_value()) {
+                    rollback();
+                    return core::error(guid.get_error());
+                }
                 inverseSets.push_back(core::json::object({
-                  {"entity", entry.guid},
-                  {"path", entry.path},
-                  {"value", entry.previous},
+                  {"entity", guid.value()},
+                  {"path", item.resolved.path.to_string()},
+                  {"value", previous[done - 1]},
                 }));
             }
             command_outcome outcome = {};
             // The History panel shows the label: a count reads as people read it ("Set 1 value").
-            outcome.label = applied.size() == 1 ? std::string("Set 1 value") :
-              std::format("Set {} values", applied.size());
-            outcome.result = core::json::object({{"applied", applied.size()}});
+            outcome.label = plan.size() == 1 ? std::string("Set 1 value") : std::format("Set {} values", plan.size());
+            outcome.result = core::json::object({{"applied", plan.size()}});
             outcome.inverse = command_inverse{"component.set_many", core::json::object({{"sets", inverseSets}})};
             return outcome;
         }

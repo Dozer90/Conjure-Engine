@@ -134,6 +134,95 @@ TEST_SUITE("editor/commands_component") {
         ) == protocol_error_code::INVALID_ARGS);
     }
 
+    TEST_CASE("component.set_many - undo and redo keep each edit on its entity across guid changes") {
+        editor_test::headless_editor editor = {};
+        const std::string a = editor.create_entity("Left");
+        const std::string b = editor.create_entity("Right");
+        const std::string spare = core::uuid::generate().to_string();
+        const auto find = [&editor](const std::string &guid) {
+            return editor.scene().find_guid(core::uuid::parse(guid).value());
+        };
+        const ecs::entity left = find(a);
+        const ecs::entity right = find(b);
+        const undo_stack &history = editor.context().undo();
+        const usize depth = history.cursor();
+        const editor_test::editor_snapshot before = editor_test::capture_snapshot(editor);
+        const auto check_state = [&](
+          const std::string &leftGuid,
+          const std::string &rightGuid,
+          const std::string &unused,
+          const std::string &leftName
+        ) {
+            CHECK(find(leftGuid) == left);
+            CHECK(find(rightGuid) == right);
+            CHECK(find(unused).is_null());
+            const core::json::document first = editor.ok("entity.get", core::json::object({{"entity", leftGuid}}));
+            const core::json::document second = editor.ok("entity.get", core::json::object({{"entity", rightGuid}}));
+            CHECK(first.root()["name"].as_string() == leftName);
+            CHECK(second.root()["name"].as_string() == "Right");
+            CHECK(editor.scene().validate().has_value());
+        };
+        const auto exercise = [&](bool renameFirst, bool swap) {
+            const std::string &finalLeft = swap ? b : spare;
+            const std::string &finalRight = swap ? a : b;
+            const std::string &unused = swap ? spare : a;
+            const core::json::document rename = core::json::object({
+              {"entity", a}, {"path", "name.value"}, {"value", "Edited"},
+            });
+            core::json::document sets = core::json::document::array();
+            if (renameFirst) {
+                sets.push_back(rename);
+            }
+            sets.push_back(core::json::object({{"entity", a}, {"path", "guid.value"}, {"value", spare}}));
+            if (swap) {
+                // Every target resolves before any write. A still addresses the left entity after it has moved.
+                sets.push_back(core::json::object({{"entity", b}, {"path", "guid.value"}, {"value", a}}));
+                sets.push_back(core::json::object({{"entity", a}, {"path", "guid.value"}, {"value", b}}));
+            }
+            if (!renameFirst) {
+                sets.push_back(rename);
+            }
+
+            // Refuse the last write after all the others ran. Rollback must preserve the scene and undo depth.
+            core::json::document refused = sets;
+            refused.push_back(core::json::object({{"entity", a}, {"path", "guid.value"}, {"value", finalRight}}));
+            CHECK(editor.fail(
+              "component.set_many",
+              core::json::object({{"sets", refused}})
+            ) == protocol_error_code::INVALID_ARGS);
+            CHECK(history.cursor() == depth);
+            CHECK(history.size() == depth);
+            check_state(a, b, spare, "Left");
+            CHECK(editor_test::capture_snapshot(editor) == before);
+
+            const core::json::document result = editor.ok("component.set_many", core::json::object({{"sets", sets}}));
+            CHECK(result.root()["applied"].as_u64() == sets.root().size());
+            CHECK(history.cursor() == depth + 1);
+            check_state(finalLeft, finalRight, unused, "Edited");
+            const editor_test::editor_snapshot after = editor_test::capture_snapshot(editor);
+            (void) editor.ok("history.undo");
+            CHECK(history.cursor() == depth);
+            check_state(a, b, spare, "Left");
+            CHECK(editor_test::capture_snapshot(editor) == before);
+            (void) editor.ok("history.redo");
+            CHECK(history.cursor() == depth + 1);
+            check_state(finalLeft, finalRight, unused, "Edited");
+            CHECK(editor_test::capture_snapshot(editor) == after);
+        };
+        SUBCASE("rename then change the guid") {
+            exercise(true, false);
+        }
+        SUBCASE("change the guid then rename by the original guid") {
+            exercise(false, false);
+        }
+        SUBCASE("rename then swap the guids through a spare") {
+            exercise(true, true);
+        }
+        SUBCASE("swap the guids through a spare then rename by the original guid") {
+            exercise(false, true);
+        }
+    }
+
     TEST_CASE("component.set - a bare type name replaces the whole component") {
         editor_test::headless_editor editor = {};
         const std::string guid = editor.create_entity("Whole");
