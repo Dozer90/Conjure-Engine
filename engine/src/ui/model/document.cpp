@@ -27,11 +27,11 @@ namespace conjure::ui::detail {
         constexpr std::array<std::string_view, 9> DOCUMENT_ROOT_MEMBERS = {
           "format", "version", "kind", "nextNodeId", "nextMemberId", "contract", "root", "bindings", "routes"
         };
-        constexpr std::array<std::string_view, 25> DOCUMENT_ROOT_LATER = {
+        constexpr std::array<std::string_view, 26> DOCUMENT_ROOT_LATER = {
           "style", "members", "transitions", "extends", "overrides", "add", "memberOverrides", "spawns",
-          "libraryPath", "navigation", "overlayLayer", "back", "closeOnBack", "exit", "defaultFocus", "maxAspect",
-          "blocksInput", "reactions", "visualStates", "timers", "profiles", "profileTransition", "script", "world",
-          "prompts"
+          "libraryPath", "navigation", "overlayLayer", "back", "closeOnBack", "exit", "defaultFocus", "aspect",
+          "maxAspect", "blocksInput", "reactions", "visualStates", "timers", "profiles", "profileTransition", "script",
+          "world", "prompts"
         };
         constexpr std::array<std::string_view, 3> DOCUMENT_CONTRACT_MEMBERS = {"name", "properties", "events"};
         constexpr std::array<std::string_view, 4> DOCUMENT_CONTRACT_LATER = {
