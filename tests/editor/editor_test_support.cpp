@@ -622,17 +622,14 @@ namespace editor_test {
             if (!entry.is_regular_file(ignored) || entry.path().extension() != ".json") {
                 continue;
             }
-            command_fixture fixture = {};
-            fixture.name = entry.path().stem().generic_string();
-            fixture.path = entry.path();
+            std::string name = entry.path().stem().generic_string();
             core::result<core::json::document> parsed = core::json::document::parse(read_text_file(entry.path()));
-            REQUIRE_MESSAGE(parsed.has_value(), std::format("{}: {}", fixture.name, testing::describe_error(parsed)));
+            REQUIRE_MESSAGE(parsed.has_value(), std::format("{}: {}", name, testing::describe_error(parsed)));
             if (!parsed.value().root().is_object()) {
                 // Command files (JSON arrays such as build_grid_sweeper.json) share the directory.
                 continue;
             }
-            fixture.document = std::move(parsed).value();
-            fixtures.push_back(std::move(fixture));
+            fixtures.push_back({std::move(name), entry.path(), std::move(parsed).value()});
         }
         std::sort(fixtures.begin(), fixtures.end(), [](const command_fixture &left, const command_fixture &right) {
             return left.name < right.name;

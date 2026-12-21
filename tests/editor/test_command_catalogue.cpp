@@ -333,6 +333,46 @@ namespace {
         });
         return fixture;
     }
+
+    /// <summary>
+    /// Give each part its own CTest timeout. Interleave the sorted fixtures to spread related commands
+    /// across the parts, keeping a fresh editor and all the catalogue checks for every subcase.
+    /// </summary>
+    void run_catalogue_part(usize part) {
+        constexpr usize PART_COUNT = 4;
+        const std::vector<editor_test::command_fixture> fixtures = editor_test::load_command_fixtures();
+        REQUIRE_FALSE(fixtures.empty());
+#if !defined(CONJURE_WITH_SCRIPTING) || !CONJURE_WITH_SCRIPTING
+        // Without the scripting module, script.attach, script.compile, script.reload and script.gc answer
+        // NOT_AVAILABLE before they look at anything (docs/design/08_testing.md D13): the fixtures that expect
+        // another answer from them, or attach a script in their setup, run only in a build with the module.
+        // script_compile_no_dotnet expects NOT_AVAILABLE, which holds in both builds.
+        const std::set<std::string> scriptingOnly = {
+            "script_attach", "script_attach_empty_class", "script_attach_second", "script_compile_no_project_file",
+            "script_gc", "script_reload",
+        };
+        usize withheld = 0;
+#endif
+        for (usize index = 0; index < fixtures.size(); ++index) {
+            const editor_test::command_fixture &fixture = fixtures[index];
+#if !defined(CONJURE_WITH_SCRIPTING) || !CONJURE_WITH_SCRIPTING
+            if (scriptingOnly.contains(fixture.name)) {
+                ++withheld;
+                continue;
+            }
+#endif
+            if (index % PART_COUNT != part) {
+                continue;
+            }
+            SUBCASE(fixture.name.c_str()) {
+                run_fixture(fixture);
+            }
+        }
+#if !defined(CONJURE_WITH_SCRIPTING) || !CONJURE_WITH_SCRIPTING
+        // Every name above is a fixture, so a renamed one cannot drop out of this build unseen.
+        CHECK(withheld == scriptingOnly.size());
+#endif
+    }
 }
 
 TEST_SUITE("editor/command_catalogue") {
@@ -440,39 +480,24 @@ TEST_SUITE("editor/command_catalogue") {
         CHECK_FALSE(editor.log().contains("look-51d0e2"));
     }
 
-    TEST_CASE(
-      "command_catalogue - every fixture answers as expected and every mutation round trips through undo and redo"
-    ) {
-        const std::vector<editor_test::command_fixture> fixtures = editor_test::load_command_fixtures();
-        REQUIRE_FALSE(fixtures.empty());
-#if defined(CONJURE_WITH_SCRIPTING) && CONJURE_WITH_SCRIPTING
-        for (const editor_test::command_fixture &fixture : fixtures) {
-            SUBCASE(fixture.name.c_str()) {
-                run_fixture(fixture);
-            }
-        }
-#else
-        // Without the scripting module, script.attach, script.compile, script.reload and script.gc answer
-        // NOT_AVAILABLE before they look at anything (docs/design/08_testing.md D13): the fixtures that expect
-        // another answer from them, or attach a script in their setup, run only in a build with the module.
-        // script_compile_no_dotnet expects NOT_AVAILABLE, which holds in both builds.
-        const std::set<std::string> scriptingOnly = {
-            "script_attach", "script_attach_empty_class", "script_attach_second", "script_compile_no_project_file",
-            "script_gc", "script_reload",
-        };
-        usize withheld = 0;
-        for (const editor_test::command_fixture &fixture : fixtures) {
-            if (scriptingOnly.contains(fixture.name)) {
-                ++withheld;
-                continue;
-            }
-            SUBCASE(fixture.name.c_str()) {
-                run_fixture(fixture);
-            }
-        }
-        // Every name above is a fixture, so a renamed one cannot drop out of this build unseen.
-        CHECK(withheld == scriptingOnly.size());
-#endif
+    TEST_CASE("command_catalogue - every fixture answers as expected and every mutation round trips "
+              "through undo and redo - part 1 of 4") {
+        run_catalogue_part(0);
+    }
+
+    TEST_CASE("command_catalogue - every fixture answers as expected and every mutation round trips "
+              "through undo and redo - part 2 of 4") {
+        run_catalogue_part(1);
+    }
+
+    TEST_CASE("command_catalogue - every fixture answers as expected and every mutation round trips "
+              "through undo and redo - part 3 of 4") {
+        run_catalogue_part(2);
+    }
+
+    TEST_CASE("command_catalogue - every fixture answers as expected and every mutation round trips "
+              "through undo and redo - part 4 of 4") {
+        run_catalogue_part(3);
     }
 
     TEST_CASE("regression - F703 command_catalogue an undoable command that changes nothing fails the change check") {
