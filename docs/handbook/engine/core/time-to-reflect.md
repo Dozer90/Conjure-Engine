@@ -65,7 +65,7 @@ Purpose: the engine's threading primitives, and the only area that creates `std:
 
 | Header | Contents |
 |---|---|
-| `conjure/core/jobs/job_system.h` | `job_priority {HIGH, NORMAL, LOW}`, `job_system_desc {workerCount, maxQueuedJobs, threadNamePrefix}`, `job_system_stats`, `job_system`: `start`, `stop`, `is_running`, `worker_count`, `schedule(fn)` / `schedule(span)`, `wait`, `wait_idle`, `parallel_for(count, grain, body)` / `parallel_for(count, body)`, `parallel_for_slots(count, grain, body)`, `parallel_slot_count(count, grain)`, static `current_parallel_slot()`, static `thread_index()`, `current()`, `stats()`; `JOB_HELP_DEPTH_LIMIT = 16` |
+| `conjure/core/jobs/job_system.h` | `job_priority {HIGH, NORMAL, LOW}`, `job_system_desc {workerCount, maxQueuedJobs, threadNamePrefix}`, `job_system_stats`, `job_system`: `start`, `stop`, `is_running`, `worker_count`, `schedule(fn)` / `schedule(span)`, `wait`, `wait_until`, `wait_idle`, `parallel_for(count, grain, body)` / `parallel_for(count, body)`, `parallel_for_slots(count, grain, body)`, `parallel_slot_count(count, grain)`, static `current_parallel_slot()`, static `thread_index()`, `current()`, `stats()`; `JOB_HELP_DEPTH_LIMIT = 16` |
 | `conjure/core/jobs/job_handle.h` | `job_handle`: shared 64-bit completion counter, `valid`, `is_complete`, `pending`, `reset` |
 | `conjure/core/jobs/parallel_for.h` | `default_grain`, `range_count`, `parallel_for_range`, `parallel_for_each` (any callable, no `std::function` at the call site) |
 | `conjure/core/jobs/main_thread.h` | `is_main_thread`, `set_main_thread`, `reset_main_thread`, `main_thread_id`, `post_to_main_thread`, `drain_main_thread_queue`, `main_thread_queue_size` |
@@ -107,7 +107,9 @@ Purpose: the engine's threading primitives, and the only area that creates `std:
   instead of waiting for each other (only a call outside every job guarantees a completely idle system).
   Finishing a job wakes the monitor when a counter or the active count reaches zero, or when the active
   count drops to the published idle-waiter depth, because the last sibling of a parked waiter's own batch
-  drops neither to zero.
+  drops neither to zero. `wait_until(handle, deadline)` is narrower than `wait()`: it takes only its own handle's queued
+  jobs, reads the deadline before each, and sleeps on the same monitor while other threads run the rest, returning
+  `false` once the deadline passes.
 - **`parallel_for`.** Splits `[0, count)` into `ceil(count / grain)` ranges, queues them under one lock
   acquisition, runs range 0 plus every range that did not fit on the caller and helps until a stack-allocated
   64-bit counter hits zero; the body is referenced through a `(fn pointer, context)` pair, so steady-state
@@ -133,8 +135,10 @@ configure time.
 (`[parallel]`); coverage includes `wait()` from inside jobs, nested `parallel_for`, two jobs calling
 `wait_idle()` at once on 1 and 8 workers, a `wait_idle()` inside a batch job and inside a `parallel_for` range
 whose sibling of the same batch finishes after the waiter has parked, a worker of one system scheduling a batch
-into another (counted in the external statistics slot), `stop()`/`start()` cycling under four producers, and
-the two helping bounds (`maxHelpDepth` against `JOB_HELP_DEPTH_LIMIT`, `LOW` jobs on threads outside the pool).
+into another (counted in the external statistics slot), `stop()`/`start()` cycling under four producers, the two helping
+bounds (`maxHelpDepth` against `JOB_HELP_DEPTH_LIMIT`, `LOW` jobs on threads outside the pool), and `wait_until` (only
+the handle's own queued jobs, no job once the deadline has passed, the deadline read again before each job of a batch, a
+sleep while a worker holds the job, and a job that resets the handle it was given).
 
 ## 3. json
 

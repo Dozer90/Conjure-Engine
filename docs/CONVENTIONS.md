@@ -167,10 +167,13 @@ is its summary.
   not derived from `environment().seed`, file I/O outside `temp_directory`, third-party headers
   (test through the public API), absolute paths, reading environment variables (only `test_main`
   does). `* doctest::skip()` requires a comment with the tracking issue; `[scripting]` cases carry
-  `* doctest::timeout(60)`. The steady-clock cases of `tests/core/time/test_clock.cpp` are the sanctioned exception
-  to the wall-clock rule: they test `core::steady_clock` and `default_clock()` themselves (monotonic readings,
+  `* doctest::timeout(60)`. Two kinds of case are sanctioned exceptions to the wall-clock rule. The steady-clock cases
+  of `tests/core/time/test_clock.cpp` test `core::steady_clock` and `default_clock()` themselves (monotonic readings,
   `sleep_until` never returning early, the `[timing]` overshoot case), so they read and sleep on the real clock
-  through those, never through `sleep_for` (amended 2026-12-11, code sweep F230).
+  through those, never through `sleep_for` (amended 2026-12-11, code sweep F230). A case that tests a function taking a
+  `std::chrono::steady_clock` deadline, such as `job_system::wait_until`, may read that clock to build the deadline,
+  directly or through `testing::far_deadline()` in `tests/core/jobs/jobs_test_support.h`: the function has no other
+  clock to hold it against (amended 2026-12-22, code sweep F584).
 - Tests are headless: use the `null` backends. No test may require a GPU, window, or audio device.
 - Every public type gets at least: construction/destruction, happy path, failure path (each
   `error_code` a `result` function can return), edge cases (empty, max, invalid or stale handle).

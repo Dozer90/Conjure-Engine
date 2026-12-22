@@ -185,6 +185,8 @@ is written against it; 4.2-4.6 are one-paragraph pointers.
   `log_level` (`ERR`, not `ERROR`, which is a Windows macro).
 - `core::jobs::job_system`: `start(job_system_desc)` (`workerCount` 0 = every job runs inline on the caller), `stop()`,
   `schedule(fn, priority = NORMAL) -> job_handle`, `wait(job_handle)` (executes queued jobs on the caller),
+  `wait_until(job_handle, deadline)` (amended 2026-12-22, #112: `false` when the deadline passes first, and it helps
+  only with the handle's own jobs; `10_core.md` 2.7),
   `wait_idle()`, `parallel_for(count, grain, fn(begin, end))` (+ `parallel_for(count, fn(index))`),
   `parallel_for_slots(count, grain, fn(begin, end, slot))` with `parallel_slot_count(count, grain)` and
   `current_parallel_slot()` (amended 2026-12-22, #298: the index of private scratch, caller 0, the other participants

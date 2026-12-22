@@ -275,6 +275,7 @@ namespace conjure::core::jobs {
             [[nodiscard]] job_handle schedule(std::function<void()> job, job_priority priority = job_priority::NORMAL);
             [[nodiscard]] job_handle schedule(std::span<const std::function<void()>> jobs, job_priority priority = job_priority::NORMAL); // one handle for a batch
             void wait(const job_handle &handle);                           // helps: executes queued jobs on the caller until complete, within the two bounds below
+            [[nodiscard]] bool wait_until(const job_handle &handle, std::chrono::steady_clock::time_point deadline); // true once complete, false when the deadline passed first; helps only with the handle's own jobs
             void wait_idle();                                              // until no job is queued or running; helps with every job (LOW included, no depth limit)
             void parallel_for(usize count, usize grain, const std::function<void(usize begin, usize end)> &body);  // blocks; inline when workerCount == 0 or count <= grain
             void parallel_for(usize count, const std::function<void(usize index)> &body);                           // grain = max(1, count / (workers * 4))
@@ -318,6 +319,20 @@ for it, or a free worker. Because the queue can hold jobs a waiter must not take
 run sleeps until what it waits for completes or the next push, not merely until the queue is non-empty (amended
 2026-12-11, code sweep F005, F134).
 
+**Waiting until a deadline** (amended 2026-12-22, #112, code sweep F584). `wait_until(handle, deadline)` returns `true`
+once the handle is complete and `false` when the deadline passed first; an invalid or complete handle returns `true` at
+once, whatever the deadline. It helps with less than `wait`: on any thread it takes only the handle's own queued jobs,
+from every lane, and no other job, because an unrelated long job taken by the waiter could overrun the deadline by any
+amount. It reads the deadline before it takes each job, so a passed deadline takes no job and the caller overruns a
+deadline only by the handle's own work. That work includes what a job of the handle waits for: a job that calls `wait`,
+`wait_idle` or `parallel_for` helps there under that call's own rules. When none of the handle's jobs is queued, the
+caller sleeps on the completion monitor until the handle completes or the deadline passes. One search is enough:
+`schedule` queues every job of a handle before it returns the handle, so the rest are running on other threads. There is
+no fence overload, since a fence can be given more jobs while a thread waits. The call reads the handle object once and
+holds its own reference to the counter, so a job of the handle that the calling thread runs inside the call may reset or
+overwrite that object; no other thread may write it during the call. The first caller is `asset_manager::load_blocking`
+(`05_assets.md` 3.3).
+
 **Participant slots** (amended 2026-12-22, #298). `thread_index()` cannot index private scratch: every thread outside
 the pool reads 0, as the caller does, and a worker of another pool keeps its own pool's index, so a thread helping in
 a `wait` could write the caller's glyph scratch or contact buffer. `parallel_for_slots(count, grain, body)` runs the
@@ -350,7 +365,10 @@ for, a worker waiting inside a LOW job runs its LOW child, `wait_idle` runs LOW 
 amended 2026-12-11, code sweep F005, F134); and the participant slots (no work and an empty body, every grain covered
 with a full queue, a nested caller taking slot 0 and resuming its worker slot, outside waiters numbered densely after
 the caller, more waiters than groups staying within the bound, own workers and outside waiters sharing the table, a
-worker of another pool keeping one slot across groups; amended 2026-12-22, #298).
+worker of another pool keeping one slot across groups; amended 2026-12-22, #298); and `wait_until` (the handle's own
+queued job and no other, no job once the deadline has passed, an invalid or complete handle, the deadline read again
+before each job of a batch, a return only at the deadline while a worker holds the job, a queued job run and then a wait
+for the one a worker holds, a job run by the waiter that resets the handle; amended 2026-12-22, code sweep F584).
 
 ### 2.8 json (`conjure/core/json/`)
 

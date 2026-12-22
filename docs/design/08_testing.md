@@ -736,9 +736,11 @@ maxAllocations, threshold)`) implements 3.6. Command line:
   (`TEST_CASE_FIXTURE` allowed; fixture inheritance not).
 - Forbidden in tests: `sleep_for`, wall-clock reads, `std::thread`, randomness not derived from
   `environment().seed`, file I/O outside `temp_directory`, third-party headers (test through the
-  public API), absolute paths, reading environment variables (only `test_main` does). The sanctioned exception to
-  the wall-clock rule is the steady-clock cases of `test_clock.cpp`, which test that clock itself (amended
-  2026-12-11, code sweep F230).
+  public API), absolute paths, reading environment variables (only `test_main` does). The sanctioned exceptions to the
+  wall-clock rule are the steady-clock cases of `test_clock.cpp`, which test that clock itself (amended 2026-12-11, code
+  sweep F230), and a case that tests a function taking a steady-clock deadline (`job_system::wait_until`), which may
+  read that clock to build the deadline, also through `testing::far_deadline()` in `tests/core/jobs/jobs_test_support.h`
+  (amended 2026-12-22, code sweep F584).
 - `* doctest::skip()` requires a comment with the tracking issue; `[scripting]` cases carry
   `* doctest::timeout(60)`.
 - Every public type: construction/destruction, happy path, failure path (each `error_code` a

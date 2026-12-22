@@ -314,12 +314,13 @@ another source, by asset path or relative to this source) and `add_warning(messa
 
 ### Loaders and payloads
 
-`asset_loader` (`conjure/assets/asset_loader.h`) runs `load_cpu(context, bytes)` on a worker (the bytes are
-valid only during the call; return something that owns its data) and `finalise(context, cpuOutput)` on the main
-thread (GPU upload, device buffers). `finalise_context::dependencies` holds a terminal handle per dependency in
-blob order; a FAILED one reads `nullptr`, so use the manager's fallback. `create_fallback()` builds the type's
-placeholder once. `typed_asset_loader<AssetType, Intermediate>` does the type erasure: override
-`load_cpu_typed`, `finalise_typed` and optionally `create_fallback_typed` (`nullopt` means no fallback).
+`asset_loader` (`conjure/assets/asset_loader.h`) runs `load_cpu(context, bytes)` on a worker, or on the main thread
+under `load_blocking` (the bytes are valid only during the call; return something that owns its data) and
+`finalise(context, cpuOutput)` on the main thread (GPU upload, device buffers). `finalise_context::dependencies` holds a
+terminal handle per dependency in blob order; a FAILED one reads `nullptr`, so use the manager's fallback.
+`create_fallback()` builds the type's placeholder once. `typed_asset_loader<AssetType, Intermediate>` does the type
+erasure: override `load_cpu_typed`, `finalise_typed` and optionally `create_fallback_typed` (`nullopt` means no
+fallback).
 
 The erasure itself is `asset_payload` (`conjure/assets/asset_payload.h`): a `std::unique_ptr<void, void (*)(void *)>`
 built with `make_payload(value)`, read with `payload_as<T>(payload)`, with `make_null_payload()` for "nothing".

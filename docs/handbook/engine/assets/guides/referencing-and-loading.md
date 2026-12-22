@@ -304,13 +304,19 @@ payload published, so a complete batch stays complete (and `loaded_count()` coun
 ### Loading now
 
 `load_blocking(id)` runs the whole pipeline inline on the main thread, dependencies first, and returns the `LOADED`
-handle or the error (the slot is then `FAILED`, or still `LOADED` with its old payload when a reload failed). It waits
-up to `blockingTimeout` for a job that already owns the slot (or one of its dependencies) and fails with `TIMEOUT`
-otherwise; the slot then stays in the normal pipeline, which finishes it on a later `update()`. Inside a frame it is
-allowed but logs one WARN per frame: it is a hitch, not a hazard. Outside a frame it logs nothing. When `reload()` was
-called for the asset, or for one of its dependencies, while it loaded, `load_blocking` reads it again inline before it
-returns, within the same `blockingTimeout`, so a handle it returns has the newest data. If that second read fails, it
-returns the error, and a payload that was already published stays. Other queued work is left to `update()`.
+handle or the error (the slot is then `FAILED`, or still `LOADED` with its old payload when a reload failed). When a
+load job already owns the slot (or one of its dependencies), a job still queued runs on the calling thread, as an inline
+load would, and only a job that a worker has already started is waited for, asleep, until the call's deadline. That
+deadline, `blockingTimeout` after the call began, is one for the asset and all its dependencies, and the call fails with
+`TIMEOUT` in two cases: a worker is still running a load at the deadline, or the deadline has already passed when the
+call reaches a slot whose job is unfinished (at once with a timeout of 0, or because earlier loads of the same call used
+the time up), and that job is then neither run nor waited for. The slot stays in the normal pipeline, which finishes it
+on a later `update()`. A load that runs on the calling thread is never cut short, so the call can end past its deadline.
+Inside a frame it is allowed but logs one WARN per frame: it is a hitch, not a hazard. Outside a frame it logs nothing.
+When `reload()` was called for the asset, or for one of its dependencies, while it loaded, `load_blocking` reads it
+again inline before it returns, under the same deadline, so a handle it returns has the newest data. If that
+second read fails, it returns the error, and a payload that was already published stays. Other queued work is left to
+`update()`.
 
 The second argument, a `blocking_load_warning`, says in whose words that WARN is written:
 

@@ -316,8 +316,11 @@ slot withdraws its payload and starts a requested load again from `QUEUED` ([5.3
    delivery takes effect for the remaining events; a subscriber added during delivery starts next `update()`.
 
 `load_blocking` runs the same stages inline, dependencies first (depth first, cycle guarded), takes over a `QUEUED`
-slot, waits up to `blockingTimeout` for a job that already owns the slot (`TIMEOUT`) and logs one WARN per frame when
-called inside a frame. A `TIMEOUT` on a dependency, or a `CYCLIC_DEPENDENCY` from a dependency still in flight, puts
+slot, runs a job that already owns the slot itself while that job is still queued, waits asleep for one a worker has
+started (both through `job_system::wait_until`, so the caller runs no unrelated job) and logs one WARN per frame when
+called inside a frame. The call has one deadline, `blockingTimeout` after it began, for the whole walk; `TIMEOUT` means
+a worker still ran a load at the deadline, or the walk reached an unfinished job after the deadline and neither ran nor
+waited for it. A `TIMEOUT` on a dependency, or a `CYCLIC_DEPENDENCY` from a dependency still in flight, puts
 every dependent it took out of the `finalising` list on the way down back into it, so the async pipeline finalises them
 once the dependency lands. When the inline load of a dependency closes a cycle that fails the stage it was reached from,
 that stage, a member of the cycle, returns the error at once and visits no further dependency: a first load fails

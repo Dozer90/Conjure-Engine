@@ -407,9 +407,10 @@ snapshot check.
 Readers that start during the hold wait for it, so module entries, lifecycle callbacks and consumers, which run
 inside it, must never wait synchronously for a job that reads the component registry. Scene and prefab asset loads
 are such jobs: their loaders open a `registry_read_scope` on the asset job thread (`13_scene.md` 5). An entry that
-calls `asset_manager::load_blocking` on a scene or prefab whose load is already in flight therefore stalls for
-`blockingTimeoutSeconds` (30 s by default) and gets `TIMEOUT`. A load that is not in flight runs inline on the
-main thread, which holds the registry, and does not wait.
+calls `asset_manager::load_blocking` on a scene or prefab whose load, or the load of one of its dependencies, a worker
+has already started therefore stalls for `blockingTimeoutSeconds` (30 s by default) and gets `TIMEOUT`. A load that is
+not in flight, or whose job is still queued, runs inline on the main thread, which holds the registry, and does not wait
+(amended 2026-12-22, code sweep F584).
 
 **Decoded archives across unload and reload.** An `entity_archive` decoded from a scene or prefab asset holds
 values the supplying binary's code made. A member that carries a code pointer into that binary (a `std::function`,

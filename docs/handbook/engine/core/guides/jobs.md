@@ -70,6 +70,7 @@ its own so it is complete on its own.
 | You want to... | Use |
 |---|---|
 | Run one piece of work in the background and wait for it later | `job_system::schedule(job)` then `wait(handle)` (`conjure/core/jobs/job_system.h`) |
+| Wait for that work only until a deadline (a blocking load with a timeout) | `wait_until(handle, deadline)`: `true` once the work is done, `false` when the deadline came first |
 | Process every element of an array in parallel | `parallel_for_each(system, span, body)` (`conjure/core/jobs/parallel_for.h`) |
 | Split a numeric range `[0, count)` across threads | `parallel_for_range(system, count, grain, body)` or `job_system::parallel_for` |
 | Run a batch of jobs and wait for all of them at once | `schedule(std::span<const std::function<void()>>)` |
@@ -136,7 +137,9 @@ everything queued, joins them and is safe to call twice; the destructor calls it
 queues a batch under a single handle that completes when every job in it has run. `wait(handle)` blocks until the
 handle completes, **executing queued jobs on the calling thread while it waits**, so waiting from inside a job or
 on a single worker never deadlocks; two bounds limit which queued jobs it takes
-([What a wait helps with](#what-a-wait-helps-with)). `wait_idle()` waits until no job is queued or running.
+([What a wait helps with](#what-a-wait-helps-with)). `wait_until(handle, deadline)` waits the same way until a deadline
+and helps with the handle's own jobs only ([Waiting until a deadline](#waiting-until-a-deadline)). `wait_idle()` waits
+until no job is queued or running.
 
 ```cpp
 void load_textures();        // your own code
@@ -200,6 +203,27 @@ Neither bound keeps a waiter from the queued jobs it waits for, in any lane, so 
 may run it: the one waiting for it, or a free worker. `wait_idle()` is not bounded: it waits for every job, so it
 runs any queued job, `LOW` included, on whatever thread calls it and at any depth. `stop()` likewise finishes every
 queued job before it returns.
+
+### Waiting until a deadline
+
+`wait_until(handle, deadline)` returns `true` once the handle is complete and `false` when the deadline passed first.
+The deadline is a `std::chrono::steady_clock` time point: pass `now()` plus a duration. The call helps with less than
+`wait()`. On any thread it takes only the handle's own queued jobs, from every lane and `LOW` included, and no other
+job, because an unrelated long job could overrun the deadline by any amount. It reads the deadline before it takes each
+job, so a call whose deadline has passed takes no job, and the caller overruns the deadline only by the handle's own
+work. That work includes what a job of the handle waits for: a job that itself calls `wait()`, `wait_idle()` or
+`parallel_for()` helps there under that call's own rules, so unrelated jobs can still run inside the call. When none of
+the handle's jobs is queued, because other threads are running them, the caller sleeps until the handle completes or the
+deadline passes. An invalid or complete handle returns `true` at once, whatever the deadline.
+
+The call reads the handle object once and keeps its own reference to the counter, so a job of the handle that the
+calling thread runs inside the call may reset or overwrite that object. No other thread may write it during the call.
+The caller cannot choose which thread takes a job, so a job may reset its own handle only where the waiter is sure to be
+the thread that runs it.
+
+The first caller is the asset manager's blocking load. A load job still queued behind busy workers runs on the calling
+thread, and only a load that a worker has already started is waited for, until the call's deadline ([Loading
+now](../../assets/guides/referencing-and-loading.md#loading-now)).
 
 ### Handles
 
@@ -369,11 +393,10 @@ worker for the whole build.
 
 ## What is safe from a worker
 
-Safe from any thread, including inside jobs: `schedule`, `wait`, `wait_idle`, `parallel_for`, `parallel_for_slots`,
-`stats`,
-`post_to_main_thread`, `main_thread_queue_size`, `is_main_thread`, `job_handle` queries, `event_bus::enqueue`,
-logging, `random::default_engine()` (per thread), every function in C++ guide: [Math](math.md), and `memory::counters`
-/ `frame_allocator::allocate`.
+Safe from any thread, including inside jobs: `schedule`, `wait`, `wait_until`, `wait_idle`, `parallel_for`,
+`parallel_for_slots`, `stats`, `post_to_main_thread`, `main_thread_queue_size`, `is_main_thread`, `job_handle` queries,
+`event_bus::enqueue`, logging, `random::default_engine()` (per thread), every function in C++ guide: [Math](math.md),
+and `memory::counters` / `frame_allocator::allocate`.
 
 Main thread only: `event::emit`, `event::subscribe`, `event_bus::publish` / `subscribe` / `dispatch_queued`,
 `drain_main_thread_queue`, window, input and GPU calls, and anything a module documents as main-thread. Not
@@ -394,6 +417,7 @@ synchronised at all (one thread at a time, your choice which): `arena`, `pool_al
 | `job_handle schedule(std::function<void()> job, job_priority = NORMAL)` | One job |
 | `job_handle schedule(std::span<const std::function<void()>>, job_priority = NORMAL)` | A batch under one handle |
 | `void wait(const job_handle &)`, `void wait_idle()` | Block and help ([within two bounds](#what-a-wait-helps-with) for `wait`) |
+| `bool wait_until(const job_handle &, std::chrono::steady_clock::time_point deadline)` | Block until a deadline, helping with the handle's own jobs only; `false` when the deadline came first ([Waiting until a deadline](#waiting-until-a-deadline)) |
 | `void parallel_for(usize count, usize grain, const std::function<void(usize, usize)> &)` | Range split |
 | `void parallel_for(usize count, const std::function<void(usize)> &)` | Per index, default grain |
 | `void parallel_for_slots(usize count, usize grain, const std::function<void(usize, usize, u32)> &)` | Range split with a private slot per thread |
