@@ -197,14 +197,6 @@ namespace conjure::physics {
     };
 
     /// <summary>
-    /// Per body pair bookkeeping of the contact table (3.6).
-    /// </summary>
-    struct contact_pair_state {
-        u16 subShapePairs = 0;
-        bool trigger = false;
-    };
-
-    /// <summary>
     /// True when no component is NaN or infinite: what a command or query may hand Jolt.
     /// </summary>
     [[nodiscard]] inline bool is_finite(const math::vec3 &value) noexcept {
@@ -335,10 +327,25 @@ namespace conjure::physics {
         // active_body_count() does not (code sweep F408).
         u32 staticSensors = 0;
 
-        // Contacts.
-        core::flat_hash_map<u64, contact_pair_state> activePairs = {};
+        // Contacts. activePairs holds the pairs whose ENTER was reported and whose EXIT was not yet; it never
+        // holds more than pairTableCapacity entries, so it never grows after construction (P15).
+        contact_pair_table activePairs = {};
+        u32 pairTableCapacity = 0;
+        // Counts the collects: contact_pair_state::liveStamp is compared with it.
+        u32 contactStamp = 0;
+        // A pair that is in contact may be missing from the table: its ADDED record was dropped, or its
+        // ENTER found no room in the event buffer or the table. While this is set and the table has room,
+        // the listener hands over the PERSISTED records of the pairs the table does not hold
+        // (contactsPromoting, decided before each step); a step that did so and lost nothing clears it.
+        bool contactsUntracked = false;
+        bool contactsPromoting = false;
+        // An EXIT found no room in the event buffer: the next collect looks at every pair of the table.
+        bool contactSweepDue = false;
+        // The events of this collect are no longer in the order sort_events gives.
+        bool eventsUnordered = false;
         std::vector<contact_event> events = {};
         std::vector<u64> eventKeys = {};
+        std::vector<u32> stayEventIndices = {};   // the STAY events of this collect, by index into events
         std::vector<contact_event> eventScratch = {};
         std::vector<raw_contact> rawMerged = {};
         std::vector<u64> sortKeys = {};
@@ -590,7 +597,46 @@ namespace conjure::physics {
 
         void collect_events();
         void synthesise_exits(const body_record &row);
-        void emit_event(const contact_event &event, u64 key);
+
+        /// <summary>
+        /// Appends a STAY, or drops and counts it when the buffer is full.
+        /// </summary>
+        void emit_stay(const contact_event &event, u64 key);
+
+        /// <summary>
+        /// Makes room for 'count' ENTER or EXIT events, which are never dropped: when the buffer is full,
+        /// STAY events of this collect give way (dropped and counted). False when there are not enough of
+        /// them; the caller then leaves the pair as it is and a later collect reports the transition.
+        /// </summary>
+        [[nodiscard]] bool reserve_transitions(u32 count);
+
+        /// <summary>
+        /// Appends an ENTER or EXIT into room reserve_transitions made.
+        /// </summary>
+        void emit_transition(const contact_event &event, u64 key);
+
+        /// <summary>
+        /// Reports the exits synthesised for destroyed bodies; the ones that find no room wait for the next
+        /// collect.
+        /// </summary>
+        void emit_pending_exits();
+
+        /// <summary>
+        /// True when the two bodies had a contact at the end of the last update, as Jolt's contact cache
+        /// says. The cache does not link a contact that continuous collision detection alone found to its
+        /// body pair, so with one collision step a live record of the update ('liveRecord': an ADDED or
+        /// PERSISTED of the pair) answers first: a manifold reported in the update's only step is there
+        /// at its end.
+        /// </summary>
+        [[nodiscard]] bool contact_is_live(u32 bodyA, u32 bodyB, bool liveRecord) const;
+
+        /// <summary>
+        /// Checks every pair of the table against Jolt (code sweep F063): the pairs that are no longer in
+        /// contact get their EXIT and leave the table. With 'countsSuspect' (this step dropped ADDED or
+        /// REMOVED records) the pairs that stay are marked approximate. O(pairs), and only run after a step
+        /// that lost a transition record or an EXIT.
+        /// </summary>
+        void sweep_pairs(bool countsSuspect);
         void sort_events();
     };
 }

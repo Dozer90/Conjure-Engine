@@ -13,14 +13,79 @@
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
 
 #include <algorithm>
+#include <bit>
+#include <tuple>
 
 namespace conjure::physics {
 
 namespace {
 
+    [[nodiscard]] constexpr u64 body_pair_key(const raw_contact &contact) noexcept {
+        return (static_cast<u64>(contact.bodyA) << 32) | static_cast<u64>(contact.bodyB);
+    }
+
+    [[nodiscard]] constexpr u64 sub_shape_pair_key(const raw_contact &contact) noexcept {
+        return (static_cast<u64>(contact.subShapeA) << 32) | static_cast<u64>(contact.subShapeB);
+    }
+
+    /// <summary>
+    /// A bijection of u64 (the splitmix64 finaliser): the order of its values over a set of keys looks random
+    /// and is a different one for every value added to the keys first.
+    /// </summary>
+    [[nodiscard]] constexpr u64 scramble(u64 value) noexcept {
+        value ^= value >> 30;
+        value *= 0xBF58476D1CE4E5B9ull;
+        value ^= value >> 27;
+        value *= 0x94D049BB133111EBull;
+        value ^= value >> 31;
+        return value;
+    }
+
+    /// <summary>
+    /// The fields the keys do not cover, as bits: what is left to tell two records of one sub-shape pair and
+    /// kind apart (continuous collision detection and several collision steps report a manifold twice).
+    /// </summary>
+    [[nodiscard]] auto payload_of(const raw_contact &contact) noexcept {
+        return std::make_tuple(
+          contact.pointCount,
+          std::bit_cast<u32>(contact.impulse),
+          std::bit_cast<u32>(contact.point.x),
+          std::bit_cast<u32>(contact.point.y),
+          std::bit_cast<u32>(contact.point.z),
+          std::bit_cast<u32>(contact.normal.x),
+          std::bit_cast<u32>(contact.normal.y),
+          std::bit_cast<u32>(contact.normal.z)
+        );
+    }
+
     [[nodiscard]] u8 clamp_count(JPH::uint count) noexcept {
         return static_cast<u8>(std::min<JPH::uint>(count, 255u));
     }
+}
+
+bool ranks_before(const raw_contact &a, const raw_contact &b, u64 staySalt) noexcept {
+    if (a.rank != b.rank) {
+        return a.rank < b.rank;
+    }
+    u64 pairA = body_pair_key(a);
+    u64 pairB = body_pair_key(b);
+    if (pairA != pairB) {
+        if (a.rank == raw_contact_rank::STAY) {
+            // The same pairs must not win every step while the budget is short.
+            pairA = scramble(pairA + staySalt);
+            pairB = scramble(pairB + staySalt);
+        }
+        return pairA < pairB;
+    }
+    const u64 subShapesA = sub_shape_pair_key(a);
+    const u64 subShapesB = sub_shape_pair_key(b);
+    if (subShapesA != subShapesB) {
+        return subShapesA < subShapesB;
+    }
+    if (a.kind != b.kind) {
+        return a.kind < b.kind;
+    }
+    return payload_of(a) < payload_of(b);
 }
 
 /*===========================================================================*/
@@ -41,17 +106,76 @@ void contact_collector::init(u32 slotCount, u32 capacity, bool estimateImpulses)
 
 void contact_collector::ensure_slots(u32 slotCount) {
     while (mBuffers.size() < slotCount) {
-        std::vector<raw_contact> buffer = {};
-        buffer.reserve(mCapacity);
+        slot_buffer buffer = {};
+        buffer.records.reserve(mCapacity);
         mBuffers.push_back(std::move(buffer));
     }
+    mMergeCursors.resize(mBuffers.size(), 0);
+}
+
+void contact_collector::bind_pairs(const contact_pair_table *tracked) noexcept {
+    mTracked = tracked;
+}
+
+void contact_collector::begin_step(untracked_pairs untracked) noexcept {
+    mUntracked = mTracked != nullptr ? untracked : untracked_pairs::AS_RECORDED;
 }
 
 std::span<const raw_contact> contact_collector::buffer(u32 slotIndex) const noexcept {
     if (slotIndex >= mBuffers.size()) {
         return {};
     }
-    return mBuffers[slotIndex];
+    return mBuffers[slotIndex].records;
+}
+
+void contact_collector::merge_into(std::vector<raw_contact> &merged) {
+    merged.clear();
+    usize total = 0;
+    bool dropped = false;
+    for (const slot_buffer &slot : mBuffers) {
+        total += slot.records.size();
+        dropped = dropped || slot.heaped;
+    }
+    if (total <= mCapacity && !dropped) {
+        for (const slot_buffer &slot : mBuffers) {
+            merged.insert(merged.end(), slot.records.begin(), slot.records.end());
+        }
+        return;
+    }
+    // More than the budget, or a slot that dropped records and holds the rest in heap order: the records
+    // that rank first, whichever slot holds them, in that order. Each slot is put in order, then the next
+    // record is always the first of the slots' heads.
+    const u64 salt = mStaySalt;
+    const auto before = [salt](const raw_contact &a, const raw_contact &b) {
+        return ranks_before(a, b, salt);
+    };
+    for (usize index = 0; index < mBuffers.size(); ++index) {
+        std::sort(mBuffers[index].records.begin(), mBuffers[index].records.end(), before);
+        mBuffers[index].heaped = false;
+        mMergeCursors[index] = 0;
+    }
+    const usize wanted = std::min<usize>(total, mCapacity);
+    while (merged.size() < wanted) {
+        usize best = mBuffers.size();
+        for (usize index = 0; index < mBuffers.size(); ++index) {
+            const std::vector<raw_contact> &records = mBuffers[index].records;
+            if (mMergeCursors[index] >= records.size()) {
+                continue;
+            }
+            if (best == mBuffers.size()
+              || before(records[mMergeCursors[index]], mBuffers[best].records[mMergeCursors[best]])) {
+                best = index;
+            }
+        }
+        merged.push_back(mBuffers[best].records[mMergeCursors[best]]);
+        ++mMergeCursors[best];
+    }
+    for (usize index = 0; index < mBuffers.size(); ++index) {
+        const std::vector<raw_contact> &records = mBuffers[index].records;
+        for (usize left = mMergeCursors[index]; left < records.size(); ++left) {
+            count_drop(records[left].rank);
+        }
+    }
 }
 
 void contact_collector::clear() noexcept {
@@ -65,12 +189,16 @@ void contact_collector::clear() noexcept {
           slotDrops
         );
     }
-    for (std::vector<raw_contact> &buffer : mBuffers) {
-        buffer.clear();
+    for (slot_buffer &buffer : mBuffers) {
+        buffer.records.clear();
+        buffer.heaped = false;
     }
-    mRecorded.store(0, std::memory_order_relaxed);
-    mBudgetDrops.store(0, std::memory_order_relaxed);
+    mTransitionDrops.store(0, std::memory_order_relaxed);
+    mStayDrops.store(0, std::memory_order_relaxed);
     mSlotDrops.store(0, std::memory_order_relaxed);
+    // A new order for the stays, fixed for as long as the buffers hold records compared by it.
+    ++mStep;
+    mStaySalt = mStep * 0x9E3779B97F4A7C15ull;
 }
 
 JPH::ValidateResult contact_collector::OnContactValidate(
@@ -129,16 +257,28 @@ void contact_collector::OnContactPersisted(
   JPH::ContactSettings &settings
 ) {
     CONJURE_UNUSED(settings);
-    if (body1.IsSensor() || body2.IsSensor()) {
+    raw_contact contact = {};
+    contact.bodyA = body1.GetID().GetIndexAndSequenceNumber();
+    contact.bodyB = body2.GetID().GetIndexAndSequenceNumber();
+    // A pair that goes on while the table does not hold it lost its ADDED record to a full budget, or its
+    // ENTER found no room (code sweep F063). The owner asks for these after such a step; this record is
+    // then the pair's way into the table, and ranks with the transitions.
+    const bool sensor = body1.IsSensor() || body2.IsSensor();
+    const bool untracked = mUntracked != untracked_pairs::AS_RECORDED && !mTracked->contains(body_pair_key(contact));
+    if (untracked && mUntracked == untracked_pairs::SKIP) {
+        if (!sensor) {
+            count_drop(raw_contact_rank::STAY);
+        }
+        return;
+    }
+    if (sensor && !untracked) {
         // A trigger pair has no STAY, so nothing reads this record (collect_events). Recorded, every body
         // inside a static trigger would take one record of the step's budget in every step for as long as it
         // is there, asleep too (code sweep F408), and a full budget drops the ADDED and REMOVED records that
         // other pairs' ENTER and EXIT are made of.
         return;
     }
-    raw_contact contact = {};
-    contact.bodyA = body1.GetID().GetIndexAndSequenceNumber();
-    contact.bodyB = body2.GetID().GetIndexAndSequenceNumber();
+    contact.rank = untracked ? raw_contact_rank::TRANSITION : raw_contact_rank::STAY;
     contact.subShapeA = manifold.mSubShapeID1.GetValue();
     contact.subShapeB = manifold.mSubShapeID2.GetValue();
     contact.kind = raw_contact_kind::PERSISTED;
@@ -173,19 +313,39 @@ void contact_collector::record(const raw_contact &contact) noexcept {
         }
         return;
     }
-    // The global budget keeps the merge buffers at mCapacity whatever the slot count does.
-    if (mRecorded.fetch_add(1, std::memory_order_relaxed) >= mCapacity) {
-        mRecorded.fetch_sub(1, std::memory_order_relaxed);
-        mBudgetDrops.fetch_add(1, std::memory_order_relaxed);
+    slot_buffer &slot = mBuffers[slotIndex];
+    std::vector<raw_contact> &records = slot.records;
+    if (records.size() < mCapacity) {
+        records.push_back(contact);
         return;
     }
-    std::vector<raw_contact> &buffer = mBuffers[slotIndex];
-    if (buffer.size() >= buffer.capacity()) {
-        mRecorded.fetch_sub(1, std::memory_order_relaxed);
-        mBudgetDrops.fetch_add(1, std::memory_order_relaxed);
+    if (records.empty()) {
+        count_drop(contact.rank);
         return;
     }
-    buffer.push_back(contact);
+    // The slot is full: it keeps the records that rank first, so what it drops does not depend on the order
+    // in which Jolt's jobs reported them. The heap's front is the record that ranks last.
+    const u64 salt = mStaySalt;
+    const auto before = [salt](const raw_contact &a, const raw_contact &b) {
+        return ranks_before(a, b, salt);
+    };
+    if (!slot.heaped) {
+        std::make_heap(records.begin(), records.end(), before);
+        slot.heaped = true;
+    }
+    if (!before(contact, records.front())) {
+        count_drop(contact.rank);
+        return;
+    }
+    count_drop(records.front().rank);
+    std::pop_heap(records.begin(), records.end(), before);
+    records.back() = contact;
+    std::push_heap(records.begin(), records.end(), before);
+}
+
+void contact_collector::count_drop(raw_contact_rank rank) noexcept {
+    std::atomic<u32> &drops = rank == raw_contact_rank::TRANSITION ? mTransitionDrops : mStayDrops;
+    drops.fetch_add(1, std::memory_order_relaxed);
 }
 
 

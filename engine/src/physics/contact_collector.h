@@ -3,6 +3,7 @@
 #include "physics/jolt_include.h"
 #include "physics/warn_limiter.h"
 
+#include "conjure/core/containers/flat_hash_map.h"
 #include "conjure/core/math/glm_types.h"
 #include "conjure/core/types.h"
 
@@ -15,8 +16,15 @@
 
 // Lock-free contact collection (docs/design/14_physics.md P11, 3.6). Jolt calls the listener from any
 // job thread with the bodies locked; every call appends one raw record to the buffer of the calling
-// thread's job_system::current_parallel_slot(). A global budget (maxContactEventsPerStep) bounds the total so the
-// merge buffers are sized once. The activation listener writes the awake flag of a row.
+// thread's job_system::current_parallel_slot(). The activation listener writes the awake flag of a row.
+//
+// The budget (maxContactEventsPerStep, code sweep F063). A slot holds that many records and merge_into
+// hands the owner that many, so every buffer is sized once. When a step makes more, the ones kept are the
+// ones that rank first (ranks_before): a full slot keeps its smallest in a heap, and the merge takes the
+// smallest of all slots. The records of a step are the same whatever thread reported which, and the
+// smallest of the whole set are among the smallest of each slot, so the choice is the same for any worker
+// count. Records that start or end a contact rank before the ones that only say it goes on; which of the
+// latter are kept changes from step to step, so no pair is left out for as long as the budget is short.
 
 namespace conjure::physics {
 
@@ -24,6 +32,46 @@ namespace conjure::physics {
         ADDED,
         PERSISTED,
         REMOVED
+    };
+
+    /// <summary>
+    /// How a record competes for room in a step that makes more records than the budget holds.
+    /// </summary>
+    enum class raw_contact_rank : u8 {
+        TRANSITION,   // starts or ends a contact: ADDED, REMOVED, the PERSISTED of a pair the table does not hold
+        STAY          // the PERSISTED of a pair the table holds
+    };
+
+    /// <summary>
+    /// Per body pair bookkeeping of the contact table (3.6): the pairs whose ENTER was reported and whose
+    /// EXIT was not yet.
+    /// </summary>
+    struct contact_pair_state {
+        // Sub-shape contacts between the two bodies, counted from the ADDED and REMOVED records. Exact as
+        // long as no such record of the pair was dropped.
+        u16 subShapePairs = 0;
+        bool trigger = false;
+        // The count cannot be trusted (code sweep F063): a step dropped ADDED or REMOVED records, or the pair
+        // was found late through a PERSISTED record. Whether the pair goes on is then asked of Jolt.
+        bool approximate = false;
+        u32 liveStamp = 0;   // the collect that last saw an ADDED or PERSISTED record of the pair
+    };
+
+    using contact_pair_table = core::flat_hash_map<u64, contact_pair_state>;
+
+    /// <summary>
+    /// What the listener does with the PERSISTED record of a pair the table does not hold.
+    /// </summary>
+    enum class untracked_pairs : u8 {
+        // Nothing special, and no look at the table: no step lost the start of a contact.
+        AS_RECORDED,
+        // An earlier step lost a pair's ADDED record or could not report its ENTER. The record ranks as a
+        // transition, and the one of a trigger pair is recorded at all: this is how the owner finds the
+        // pair again.
+        PROMOTE,
+        // The table is full, so the owner could not report the pair: the record is dropped and counted, and
+        // leaves its room to the pairs that are being reported.
+        SKIP
     };
 
     /// <summary>
@@ -39,14 +87,33 @@ namespace conjure::physics {
         f32 impulse = 0.0f;
         raw_contact_kind kind = raw_contact_kind::ADDED;
         u8 pointCount = 0;
+        raw_contact_rank rank = raw_contact_rank::TRANSITION;
     };
+
+    /// <summary>
+    /// The order in which records are kept when there are more than the budget holds: transitions before
+    /// stays; transitions by body pair, stays by a hash of the body pair and 'staySalt' (a different order
+    /// every step); then by sub-shape pair, kind and payload, so two records compare equal only when
+    /// keeping either gives the same result.
+    /// </summary>
+    [[nodiscard]] bool ranks_before(const raw_contact &a, const raw_contact &b, u64 staySalt) noexcept;
 
     class contact_collector final : public JPH::ContactListener {
         private:
-            std::vector<std::vector<raw_contact>> mBuffers = {};   // one per step participant slot
-            std::atomic<u32> mRecorded = 0;                         // records accepted this step
-            std::atomic<u32> mBudgetDrops = 0;
+            struct slot_buffer {
+                std::vector<raw_contact> records = {};
+                bool heaped = false;   // full: records is a heap whose front ranks last
+            };
+
+            std::vector<slot_buffer> mBuffers = {};                // one per step participant slot
+            std::vector<u32> mMergeCursors = {};                   // merge_into: next record of each slot
+            std::atomic<u32> mTransitionDrops = 0;
+            std::atomic<u32> mStayDrops = 0;
             std::atomic<u32> mSlotDrops = 0;
+            const contact_pair_table *mTracked = nullptr;          // read by the job threads during a step
+            u64 mStep = 0;
+            u64 mStaySalt = 0;
+            untracked_pairs mUntracked = untracked_pairs::AS_RECORDED;
             u32 mFirstInvalidSlot = 0;                             // one writer, owner reads after join
             u32 mSlotLimitAtDrop = 0;
             warn_limiter mSlotErrors = {};
@@ -73,15 +140,40 @@ namespace conjure::physics {
             }
 
             /// <summary>
+            /// The pair table the owner keeps. The listener reads it during a step, which never changes it.
+            /// </summary>
+            void bind_pairs(const contact_pair_table *tracked) noexcept;
+
+            /// <summary>
+            /// Called by the owner before a step, with what the step does about the PERSISTED record of a
+            /// pair the table does not hold.
+            /// </summary>
+            void begin_step(untracked_pairs untracked) noexcept;
+
+            /// <summary>
             /// The records of one slot.
             /// </summary>
             [[nodiscard]] std::span<const raw_contact> buffer(u32 slotIndex) const noexcept;
 
             /// <summary>
+            /// Owner, after the join: the records of every slot, or the 'capacity' of them that rank first
+            /// when there are more (the rest count as budget drops). Reorders the slots' own buffers.
+            /// </summary>
+            void merge_into(std::vector<raw_contact> &merged);
+
+            /// <summary>
             /// Records refused because the contact budget was full since the last clear.
             /// </summary>
             [[nodiscard]] u32 budget_drop_count() const noexcept {
-                return mBudgetDrops.load(std::memory_order_relaxed);
+                return transition_drop_count() + mStayDrops.load(std::memory_order_relaxed);
+            }
+
+            /// <summary>
+            /// The budget drops that started or ended a contact: after one, the owner's pair table may be
+            /// wrong and is checked against Jolt.
+            /// </summary>
+            [[nodiscard]] u32 transition_drop_count() const noexcept {
+                return mTransitionDrops.load(std::memory_order_relaxed);
             }
 
             /// <summary>
@@ -119,6 +211,7 @@ namespace conjure::physics {
 
         private:
             void record(const raw_contact &contact) noexcept;
+            void count_drop(raw_contact_rank rank) noexcept;
     };
 
     /// <summary>

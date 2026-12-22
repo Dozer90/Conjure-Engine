@@ -157,7 +157,7 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   `system_context` builds every chunk view with itself as the validating context, so the Debug write
   validation checks the pull's writes against the system's declaration without binding the query.
 - **Contacts (R6).** The listener records raw added / persisted / removed contacts into per-slot
-  buffers (global budget `maxContactEventsPerStep`), except the persisted contacts of sensor pairs: a trigger
+  buffers, except the persisted contacts of sensor pairs: a trigger
   pair has no `STAY`, so nothing would read them, and a body resting in a static trigger would spend one record
   of every step's budget. `collect_contact_events` merges them, sorts twice
   with the stable `core::radix_sort_u64` (sub-shape pair, then body pair) and folds each body pair into
@@ -168,6 +168,40 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   which the next collect reports. The span dies at the next `push_transforms`. Jolt removes a contact when
   the last active body of its pair falls asleep, so a solid pair reports `EXIT` at sleep and `ENTER` at wake
   (kept, `14_physics.md` P21).
+- **The contact budget (code sweep F063).** `maxContactEventsPerStep` sizes every contact buffer once: each
+  slot's records, the merged records, the events of a step and the pair table (`pairTableCapacity`, the one
+  place that sets the table's size). A step that makes more records keeps the ones that rank first
+  (`ranks_before`): a full slot keeps its smallest in a heap and `contact_collector::merge_into` takes the
+  smallest of all slots, so the choice does not depend on which thread reported what or on the worker
+  count. ADDED and REMOVED records rank before PERSISTED ones, whose order is a hash of the body pair and a
+  salt that changes every step, so a short budget costs `STAY` events first and not always the same pairs'.
+  Events follow the same rule: `ENTER` and `EXIT` are never dropped. When the buffer is full, `STAY` events of
+  the step give way (`reserve_transitions`); when there are none left, the pair keeps its state and the
+  event is reported by a later step. What the budget keeps out of a step is counted in
+  `droppedContactEvents`, a late `ENTER` or `EXIT` included, and warned about (rate limited).
+
+  The pair table is repaired after a loss. The counts of sub-shape contacts are exact as long as no ADDED
+  or REMOVED record was dropped. After a step that dropped one, `sweep_pairs` asks Jolt about every pair of
+  the table (`PhysicsSystem::WereBodiesInContact`, the body pair cache of the update that just ran): the
+  pairs that ended get their `EXIT`, the others are marked `approximate`, and an approximate pair asks Jolt
+  again whenever one of its contacts is removed instead of trusting its count. A pair that is in contact
+  without being in the table (its ADDED record was dropped, or its `ENTER` found no room) is found through
+  its PERSISTED records: while `contactsUntracked` is set and the table has room, the listener ranks the
+  PERSISTED record of an untracked pair as a transition (and records it for a trigger pair too), and the
+  walk turns it into the pair's `ENTER`. One step that hands these over and loses nothing clears the flag.
+  While the table is full the listener drops and counts the PERSISTED records of the pairs it does not
+  hold (`untracked_pairs::SKIP`), so they do not take the room of the pairs that are being reported.
+  So every `ENTER` has exactly one `EXIT` after it, no `STAY` or `EXIT` comes without an `ENTER`, and a pair
+  that the budget kept out is reported late, not lost. The sweep is O(pairs) and runs only after such a
+  step; nothing in the pass allocates.
+
+  Limits. Jolt links a contact that only continuous collision detection found to no body pair, so
+  `WereBodiesInContact` is false for it: with one collision step a live record of the update answers
+  first, with more a fast body's pair can get an `EXIT` and a new `ENTER` on a repair step. A pair that
+  entered and left within one step reports both events or neither. A full pair table leaves further pairs
+  unreported until a contact ends. The exits of destroyed bodies beyond `maxContactEventsPerStep` pending
+  ones are dropped and counted, as before. When Jolt's own caches overflow (`maxBodyPairs`,
+  `maxContactConstraints`) Jolt reports no contact for the pairs it could not store, and neither does this.
 - **Static triggers (P21, code sweep F408).** A static body whose colliders are all triggers is a kinematic
   sensor in Jolt, added active, without velocity and in the static object layer: an active sensor keeps its
   pair with a body that falls asleep (no `TRIGGER_EXIT` at sleep) and finds one that is already asleep,
@@ -180,7 +214,8 @@ characters, sync, contacts, queries, debug) plus `physics_systems.cpp` (the regi
   no motion properties and is replaced by the rebuild instead. Each static trigger costs the step what an
   awake body costs, and each body inside one keeps a body pair and a cached manifold while it sleeps
   (`maxBodyPairs`, `maxContactConstraints`) and, like every pair in contact, one entry of `activePairs`
-  (capacity `maxContactEventsPerStep`); it takes no raw record after the one of its `TRIGGER_ENTER`.
+  (capacity `maxContactEventsPerStep`); it takes no raw record after the one of its `TRIGGER_ENTER`, except
+  while the table is being repaired after an overflow and does not hold the pair (the contact budget, above).
 - **Commands (P9).** Forces, impulses, velocities, teleports, wake / sleep, gravity and `character_move`
   are queued (`COMMAND_QUEUE_FULL` when `maxQueuedCommands` is reached; core `INVALID_ARGUMENT`, never
   queued, for a non-finite vector or rotation) and applied in the next push; a command on a pending entity
@@ -321,12 +356,16 @@ FIXED_END phases); `debug_draw` draws nothing meanwhile. Structural ECS changes 
 the physics observers, which edit the same tables, so queries from other threads must not overlap those
 either. The contact listener writes to the buffer of `job_system::current_parallel_slot()` inside
 the step's `parallel_for_slots` dispatch. The caller, workers and outside waiters have separate
-buffers. With N workers, the caller and the N helper ranges need N + 1 buffers in total. The global
-contact budget and Jolt's maximum concurrency stay the same. Change the worker count only between steps.
+buffers. With N workers, the caller and the N helper ranges need N + 1 buffers in total. Each buffer
+holds `maxContactEventsPerStep` records and the owner's merge keeps that many of them all, so the contact
+budget and Jolt's maximum concurrency stay the same. During the step the listener reads the pair table
+(`contact_collector::bind_pairs`), which the owner changes only outside it. Change the worker count only
+between steps.
 The world calls `jolt_job_system::init` before it queries the helper or slot count or starts a dispatch.
 All three operations assert in every build if the job system is missing.
 
-The collector counts invalid slots separately from budget overflow. Both contribute to the cumulative
+The collector counts invalid slots separately from budget overflow, and the budget's drops by rank
+(`transition_drop_count` is what sets off the pair table's repair). All contribute to the cumulative
 `droppedContactEvents` total. Only a full budget prompts a warning to raise `maxContactEventsPerStep`.
 An invalid slot asserts in Debug and Development. In Distribution, or if the assertion handler continues,
 the collector drops that record without using any budget. After the workers finish, the owner logs an error

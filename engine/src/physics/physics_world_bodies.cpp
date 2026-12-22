@@ -781,6 +781,9 @@ void physics_world::state::destroy_all_bodies() {
     pendingCreate.clear();
     pendingRebuild.clear();
     activePairs.clear();
+    contactsUntracked = false;
+    contactsPromoting = false;
+    contactSweepDue = false;
     characterCount = 0;
     staticSensors = 0;
     liveRows = 0;

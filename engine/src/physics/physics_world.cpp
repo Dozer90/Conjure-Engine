@@ -95,6 +95,7 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     awake = std::make_unique<std::atomic<u8>[]>(settings.maxBodies);
     activation.bind(awake.get(), settings.maxBodies);
     contacts.init(jobSystem.contact_slot_count(), settings.maxContactEventsPerStep, settings.estimateContactImpulses);
+    contacts.bind_pairs(&activePairs);
     physicsSystem->SetContactListener(&contacts);
     physicsSystem->SetBodyActivationListener(&activation);
 
@@ -112,8 +113,10 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     activateBatch.reserve(initialRows);
     sleepBatch.reserve(initialRows);
     shapes.reserve(256);
-    activePairs.reserve(settings.maxContactEventsPerStep);
+    pairTableCapacity = settings.maxContactEventsPerStep;
+    activePairs.reserve(pairTableCapacity);
     events.reserve(settings.maxContactEventsPerStep);
+    stayEventIndices.reserve(settings.maxContactEventsPerStep);
     eventKeys.reserve(settings.maxContactEventsPerStep);
     eventScratch.reserve(settings.maxContactEventsPerStep);
     rawMerged.reserve(settings.maxContactEventsPerStep);
@@ -121,7 +124,7 @@ physics_world::state::state(const physics_settings &requested, core::jobs::job_s
     sortScratchKeys.reserve(settings.maxContactEventsPerStep);
     sortValues.reserve(settings.maxContactEventsPerStep);
     sortScratchValues.reserve(settings.maxContactEventsPerStep);
-    pairScratch.reserve(settings.maxContactEventsPerStep);
+    pairScratch.reserve(pairTableCapacity);
     pendingExits.reserve(settings.maxContactEventsPerStep);
     pendingExitKeys.reserve(settings.maxContactEventsPerStep);
 }
@@ -851,6 +854,12 @@ core::result<void> physics_world::validate() const {
         return core::error(
           core::error_code::INVALID_STATE,
           std::format("{} static triggers but their counter says {}", staticTriggers, s.staticSensors)
+        );
+    }
+    if (s.activePairs.size() > s.pairTableCapacity) {
+        return core::error(
+          core::error_code::INVALID_STATE,
+          std::format("{} contact pairs in a table sized for {}", s.activePairs.size(), s.pairTableCapacity)
         );
     }
     for (const auto &pair : s.activePairs) {

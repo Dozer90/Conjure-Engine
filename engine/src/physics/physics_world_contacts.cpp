@@ -48,8 +48,8 @@ std::span<const contact_event> physics_world::contact_events() const noexcept {
 /*===========================================================================*/
 // state
 
-void physics_world::state::emit_event(const contact_event &event, u64 key) {
-    if (events.size() >= events.capacity()) {
+void physics_world::state::emit_stay(const contact_event &event, u64 key) {
+    if (events.size() >= settings.maxContactEventsPerStep) {
         ++stats.droppedContactEvents;
         if (eventBufferWarnings.should_log()) {
             CONJURE_LOG_WARN(
@@ -60,8 +60,115 @@ void physics_world::state::emit_event(const contact_event &event, u64 key) {
         }
         return;
     }
+    stayEventIndices.push_back(static_cast<u32>(events.size()));
     events.push_back(event);
     eventKeys.push_back(key);
+}
+
+bool physics_world::state::reserve_transitions(u32 count) {
+    const usize capacity = settings.maxContactEventsPerStep;
+    usize room = capacity > events.size() ? capacity - events.size() : 0;
+    if (room + stayEventIndices.size() < count) {
+        // Every event of this collect is an ENTER or an EXIT already. The caller's pair keeps its state, and
+        // a later collect reports what this one could not: late, never lost.
+        ++stats.droppedContactEvents;
+        if (eventBufferWarnings.should_log()) {
+            CONJURE_LOG_WARN(
+              LOG_PHYSICS,
+              "contact event buffer full ({}), an ENTER or EXIT is reported late; raise "
+              "physics_settings::maxContactEventsPerStep",
+              settings.maxContactEventsPerStep
+            );
+        }
+        return false;
+    }
+    while (room < count) {
+        // The STAY emitted last goes. Whatever follows it in the buffer is an ENTER or an EXIT, so the last
+        // event can take its place without moving another STAY.
+        const u32 index = stayEventIndices.back();
+        stayEventIndices.pop_back();
+        const usize last = events.size() - 1;
+        if (index != last) {
+            events[index] = events[last];
+            eventKeys[index] = eventKeys[last];
+        }
+        events.pop_back();
+        eventKeys.pop_back();
+        eventsUnordered = true;
+        ++stats.droppedContactEvents;
+        ++room;
+    }
+    return true;
+}
+
+void physics_world::state::emit_transition(const contact_event &event, u64 key) {
+    CONJURE_ASSERT(events.size() < settings.maxContactEventsPerStep, "emit_transition without reserved room");
+    events.push_back(event);
+    eventKeys.push_back(key);
+}
+
+void physics_world::state::emit_pending_exits() {
+    usize kept = 0;
+    for (usize index = 0; index < pendingExits.size(); ++index) {
+        if (reserve_transitions(1)) {
+            emit_transition(pendingExits[index], pendingExitKeys[index]);
+            eventsUnordered = true;
+            continue;
+        }
+        pendingExits[kept] = pendingExits[index];
+        pendingExitKeys[kept] = pendingExitKeys[index];
+        ++kept;
+    }
+    pendingExits.resize(kept);
+    pendingExitKeys.resize(kept);
+}
+
+bool physics_world::state::contact_is_live(u32 bodyA, u32 bodyB, bool liveRecord) const {
+    if (liveRecord && settings.collisionSteps <= 1) {
+        return true;
+    }
+    return physicsSystem->WereBodiesInContact(JPH::BodyID(bodyA), JPH::BodyID(bodyB));
+}
+
+void physics_world::state::sweep_pairs(bool countsSuspect) {
+    pairScratch.clear();
+    for (auto &pair : activePairs) {
+        const u32 bodyA = static_cast<u32>(pair.first >> 32);
+        const u32 bodyB = static_cast<u32>(pair.first & 0xFFFFFFFFu);
+        if (contact_is_live(bodyA, bodyB, pair.second.liveStamp == contactStamp)) {
+            if (countsSuspect) {
+                pair.second.approximate = true;
+            }
+            continue;
+        }
+        pairScratch.push_back(pair.first);
+    }
+    // By key, so which exits are reported first when room is short does not depend on the table's layout.
+    std::sort(pairScratch.begin(), pairScratch.end());
+    for (const u64 key : pairScratch) {
+        const auto found = activePairs.find(key);
+        const body_record *rowA = row_of_body(static_cast<u32>(key >> 32));
+        const body_record *rowB = row_of_body(static_cast<u32>(key & 0xFFFFFFFFu));
+        if (rowA == nullptr || rowB == nullptr) {
+            activePairs.erase(found);
+            continue;
+        }
+        if (!reserve_transitions(1)) {
+            found->second.approximate = true;
+            contactSweepDue = true;
+            continue;
+        }
+        contact_event exit = {};
+        exit.a = rowA->entity;
+        exit.b = rowB->entity;
+        exit.layerA = rowA->layer;
+        exit.layerB = rowB->layer;
+        exit.kind = found->second.trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
+        emit_transition(exit, key);
+        eventsUnordered = true;
+        activePairs.erase(found);
+    }
+    pairScratch.clear();
 }
 
 void physics_world::state::synthesise_exits(const body_record &row) {
@@ -100,8 +207,19 @@ void physics_world::state::synthesise_exits(const body_record &row) {
 }
 
 void physics_world::state::collect_events() {
+    ++contactStamp;
+    stayEventIndices.clear();
+    eventsUnordered = false;
+    const bool sweepDue = contactSweepDue;
+    contactSweepDue = false;
+    bool untrackedLeft = false;
+
+    // 1. The records of every slot, or the ones that rank first when the step made more than the budget
+    // holds. The exits of destroyed bodies are older than anything this step made and go first.
+    contacts.merge_into(rawMerged);
     stats.droppedContactEvents += contacts.slot_drop_count();
     const u32 budgetDrops = contacts.budget_drop_count();
+    const u32 transitionDrops = contacts.transition_drop_count();
     if (budgetDrops > 0) {
         stats.droppedContactEvents += budgetDrops;
         if (contactBufferWarnings.should_log()) {
@@ -113,19 +231,8 @@ void physics_world::state::collect_events() {
             );
         }
     }
+    emit_pending_exits();
 
-    // 1. Concatenate the per-slot buffers (capacity bounded by the global budget).
-    rawMerged.clear();
-    for (u32 slot = 0; slot < contacts.slot_count(); ++slot) {
-        const std::span<const raw_contact> buffer = contacts.buffer(slot);
-        for (const raw_contact &contact : buffer) {
-            if (rawMerged.size() >= rawMerged.capacity()) {
-                ++stats.droppedContactEvents;
-                continue;
-            }
-            rawMerged.push_back(contact);
-        }
-    }
     const usize count = rawMerged.size();
     if (count > 0) {
         // Two stable passes: by sub-shape pair first, then by body pair, so the run of a body pair
@@ -156,6 +263,7 @@ void physics_world::state::collect_events() {
 
             u32 added = 0;
             u32 removed = 0;
+            u32 persisted = 0;
             const raw_contact *firstAdded = nullptr;
             const raw_contact *firstLive = nullptr;   // first ADDED or PERSISTED record: one with a point
             const raw_contact *firstAny = nullptr;
@@ -179,6 +287,7 @@ void physics_world::state::collect_events() {
                         }
                         break;
                     case raw_contact_kind::PERSISTED:
+                        ++persisted;
                         points += contact.pointCount;
                         if (firstLive == nullptr) {
                             firstLive = &contact;
@@ -189,96 +298,143 @@ void physics_world::state::collect_events() {
                         break;
                 }
             }
+            runStart = runEnd;
 
             const u32 bodyA = static_cast<u32>(key >> 32);
             const u32 bodyB = static_cast<u32>(key & 0xFFFFFFFFu);
             const body_record *rowA = row_of_body(bodyA);
             const body_record *rowB = row_of_body(bodyB);
             const auto known = activePairs.find(key);
-            const u32 before = known == activePairs.end() ? 0 : known->second.subShapePairs;
-            const bool trigger = known != activePairs.end()
-              ? known->second.trigger
-              : ((rowA != nullptr && rowA->isTrigger) || (rowB != nullptr && rowB->isTrigger));
-            const u32 after = before + added > removed ? before + added - removed : 0;
-
             if (rowA == nullptr || rowB == nullptr) {
                 // A body destroyed between steps got its synthesised exit already (3.3).
                 if (known != activePairs.end()) {
-                    activePairs.erase(key);
+                    activePairs.erase(known);
                 }
-                runStart = runEnd;
                 continue;
             }
+            const bool live = added + persisted > 0;
+            const bool trigger = known != activePairs.end()
+              ? known->second.trigger
+              : (rowA->isTrigger || rowB->isTrigger);
 
             contact_event event = {};
             event.a = rowA->entity;
             event.b = rowB->entity;
             event.layerA = rowA->layer;
             event.layerB = rowB->layer;
+            contact_event exit = event;
+            exit.kind = trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
             // ENTER reports its first new contact (3.6); a STAY reports a live one, never a REMOVED record (whose
             // point and normal are zero), and falls back to the first record only when a full buffer dropped
             // every live one.
             const raw_contact *liveSource = firstLive != nullptr ? firstLive : firstAny;
             const raw_contact *source = firstAdded != nullptr ? firstAdded : liveSource;
-            if (before == 0 && after > 0) {
+            event.point = source->point;
+            event.normal = source->normal;
+            event.contactCount = static_cast<u8>(std::min<u32>(points, 255));
+
+            if (known == activePairs.end()) {
+                if (!live) {
+                    // REMOVED records of a pair that was never reported.
+                    continue;
+                }
+                contact_pair_state entered = {};
+                entered.trigger = trigger;
+                entered.liveStamp = contactStamp;
+                bool staysOn = false;
+                if (persisted == 0) {
+                    // Every record of the pair is here unless this step dropped one: the count starts exact.
+                    const u32 after = added > removed ? added - removed : 0;
+                    staysOn = after > 0;
+                    entered.subShapePairs = static_cast<u16>(std::min<u32>(after, 0xFFFFu));
+                } else {
+                    // The pair goes on although the table does not hold it: its ADDED record was dropped, or
+                    // its ENTER found no room. It enters now. How many sub-shape contacts it has is unknown.
+                    staysOn = contact_is_live(bodyA, bodyB, true);
+                    entered.subShapePairs = 1;
+                    entered.approximate = true;
+                    if (!staysOn) {
+                        continue;
+                    }
+                }
+                if (staysOn && activePairs.size() >= pairTableCapacity) {
+                    // No room to remember the pair, so no ENTER that would never get its EXIT. The pair is
+                    // reported once another pair's contact has ended.
+                    ++stats.droppedContactEvents;
+                    untrackedLeft = true;
+                    if (eventBufferWarnings.should_log()) {
+                        CONJURE_LOG_WARN(
+                          LOG_PHYSICS,
+                          "contact pair table full ({}), a contact is reported late; raise "
+                          "physics_settings::maxContactEventsPerStep",
+                          pairTableCapacity
+                        );
+                    }
+                    continue;
+                }
+                // Entered and left within the step: both events or neither, enter first.
+                if (!reserve_transitions(staysOn ? 1 : 2)) {
+                    untrackedLeft = untrackedLeft || staysOn;
+                    continue;
+                }
                 event.kind = trigger ? contact_kind::TRIGGER_ENTER : contact_kind::ENTER;
-                event.point = source->point;
-                event.normal = source->normal;
                 event.impulse = trigger ? 0.0f : impulse;
-                event.contactCount = static_cast<u8>(std::min<u32>(points, 255));
-                emit_event(event, key);
-            } else if (before > 0 && after > 0 && !trigger) {
-                event.kind = contact_kind::STAY;
-                event.point = source->point;
-                event.normal = source->normal;
-                event.contactCount = static_cast<u8>(std::min<u32>(points, 255));
-                emit_event(event, key);
-            } else if (before == 0 && after == 0 && added > 0) {
-                // Entered and left within the step: both events, enter first.
-                event.kind = trigger ? contact_kind::TRIGGER_ENTER : contact_kind::ENTER;
-                event.point = source->point;
-                event.normal = source->normal;
-                event.impulse = trigger ? 0.0f : impulse;
-                event.contactCount = static_cast<u8>(std::min<u32>(points, 255));
-                emit_event(event, key);
-            }
-            if (after == 0 && (before > 0 || added > 0)) {
-                contact_event exit = {};
-                exit.a = rowA->entity;
-                exit.b = rowB->entity;
-                exit.layerA = rowA->layer;
-                exit.layerB = rowB->layer;
-                exit.kind = trigger ? contact_kind::TRIGGER_EXIT : contact_kind::EXIT;
-                emit_event(exit, key);
+                emit_transition(event, key);
+                if (staysOn) {
+                    activePairs.try_emplace(key, entered);
+                } else {
+                    emit_transition(exit, key);
+                }
+                continue;
             }
 
-            if (after == 0) {
-                if (known != activePairs.end()) {
-                    activePairs.erase(key);
-                }
-            } else if (known != activePairs.end()) {
-                known->second.subShapePairs = static_cast<u16>(std::min<u32>(after, 0xFFFFu));
-            } else if (activePairs.size() < settings.maxContactEventsPerStep) {
-                contact_pair_state pairState = {};
-                pairState.subShapePairs = static_cast<u16>(std::min<u32>(after, 0xFFFFu));
-                pairState.trigger = trigger;
-                activePairs.try_emplace(key, pairState);
-            } else {
-                ++stats.droppedContactEvents;
+            contact_pair_state &pair = known->second;
+            if (live) {
+                pair.liveStamp = contactStamp;
             }
-            runStart = runEnd;
+            bool staysOn = false;
+            if (!pair.approximate) {
+                const u32 before = pair.subShapePairs;
+                const u32 after = before + added > removed ? before + added - removed : 0;
+                staysOn = after > 0;
+                pair.subShapePairs = static_cast<u16>(std::min<u32>(after, 0xFFFFu));
+            } else {
+                // The count is not known, so a contact that ended is the occasion to ask Jolt.
+                staysOn = removed == 0 || contact_is_live(bodyA, bodyB, live);
+            }
+            if (staysOn) {
+                if (!trigger) {
+                    event.kind = contact_kind::STAY;
+                    emit_stay(event, key);
+                }
+                continue;
+            }
+            if (!reserve_transitions(1)) {
+                // The EXIT waits: the pair stays in the table and the next collect's sweep finds it.
+                pair.approximate = true;
+                contactSweepDue = true;
+                continue;
+            }
+            emit_transition(exit, key);
+            activePairs.erase(known);
         }
     }
 
-    // 3. Done with the raw buffers. Exits synthesised for bodies destroyed since the previous collect
-    // join this step's events and the whole span is sorted once more.
+    // 3. A step that dropped ADDED or REMOVED records leaves the table unsure of every pair, and an EXIT
+    // that found no room is still owed: the table is checked against Jolt.
+    if (transitionDrops > 0 || sweepDue) {
+        sweep_pairs(transitionDrops > 0);
+    }
+    if (transitionDrops > 0 || untrackedLeft) {
+        contactsUntracked = true;
+    } else if (contactsPromoting) {
+        // The listener handed over every pair that goes on without being in the table, and each got in.
+        contactsUntracked = false;
+    }
+
+    // 4. Done with the raw buffers.
     contacts.clear();
-    if (!pendingExits.empty()) {
-        for (usize index = 0; index < pendingExits.size(); ++index) {
-            emit_event(pendingExits[index], pendingExitKeys[index]);
-        }
-        pendingExits.clear();
-        pendingExitKeys.clear();
+    if (eventsUnordered) {
         sort_events();
     }
     stats.contactEvents = static_cast<u32>(events.size());

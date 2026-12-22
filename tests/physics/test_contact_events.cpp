@@ -25,10 +25,13 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <stop_token>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace conjure;
@@ -77,6 +80,76 @@ namespace {
         CONJURE_REQUIRE_OK(fixture.world.add<physics::rigid_body>(box, body));
         CONJURE_REQUIRE_OK(fixture.world.add<physics::box_collider>(box));
         return box;
+    }
+
+    /// <summary>
+    /// Follows every body pair through the events of each step and checks their order as it reads them: an
+    /// ENTER only for a pair that is not open, a STAY or an EXIT only for one that is.
+    /// </summary>
+    struct pair_ledger {
+        struct entry {
+            bool open = false;
+            u32 enters = 0;
+            u32 exits = 0;
+        };
+
+        std::map<std::pair<u64, u64>, entry> pairs = {};
+
+        void read(std::span<const physics::contact_event> events) {
+            for (const physics::contact_event &event : events) {
+                const std::pair<u64, u64> key = std::minmax(event.a.to_u64(), event.b.to_u64());
+                entry &pair = pairs[key];
+                CAPTURE(key.first);
+                CAPTURE(key.second);
+                CAPTURE(physics::to_string(event.kind));
+                switch (event.kind) {
+                    case physics::contact_kind::ENTER:
+                    case physics::contact_kind::TRIGGER_ENTER:
+                        CHECK_FALSE(pair.open);
+                        pair.open = true;
+                        ++pair.enters;
+                        break;
+                    case physics::contact_kind::STAY:
+                        CHECK(pair.open);
+                        break;
+                    case physics::contact_kind::EXIT:
+                    case physics::contact_kind::TRIGGER_EXIT:
+                        CHECK(pair.open);
+                        pair.open = false;
+                        ++pair.exits;
+                        break;
+                }
+            }
+        }
+
+        [[nodiscard]] u32 open_count() const {
+            u32 count = 0;
+            for (const auto &pair : pairs) {
+                count += pair.second.open ? 1u : 0u;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// The one pair the entity is part of (the scenes here give every box one partner), or a blank entry.
+        /// </summary>
+        [[nodiscard]] entry of(ecs::entity body) const {
+            for (const auto &pair : pairs) {
+                if (pair.first.first == body.to_u64() || pair.first.second == body.to_u64()) {
+                    return pair.second;
+                }
+            }
+            return {};
+        }
+    };
+
+    /// <summary>
+    /// Writes the height of a box into its local_transform: the next push teleports the body.
+    /// </summary>
+    void move_to_height(physics_fixture &fixture, ecs::entity box, f32 height) {
+        scene::local_transform *local = fixture.world.get<scene::local_transform>(box);
+        REQUIRE(local != nullptr);
+        local->position.y = height;
     }
 }
 
@@ -1118,5 +1191,303 @@ TEST_SUITE("physics/contact_events") {
         walk(2.0f, 90);
         CHECK(tally.enters == 1);
         CHECK(tally.exits == 1);
+    }
+
+    TEST_CASE("regression - code sweep F063 contacts over the budget keep every ENTER matched by one EXIT") {
+        for_each_job_mode([](core::jobs::job_system &jobs) {
+            // Twenty boxes that touch the ground or hang above it, without gravity, and eight records a step.
+            physics::physics_settings settings = awake_settings();
+            settings.gravity = math::vec3(0.0f);
+            settings.maxContactEventsPerStep = 8;
+            physics_fixture fixture(jobs, settings);
+            (void)fixture.spawn_ground();
+            std::array<ecs::entity, 20> boxes = {};
+            for (u32 index = 0; index < boxes.size(); ++index) {
+                boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 1.5f - 14.0f, 0.5f, 0.0f));
+            }
+            testing::log_capture logs = {};
+            pair_ledger ledger = {};
+            const auto run = [&](u32 steps) {
+                for (u32 step = 0; step < steps; ++step) {
+                    fixture.run_step();
+                    CHECK(fixture.physics.contact_events().size() <= 8);
+                    ledger.read(fixture.physics.contact_events());
+                }
+            };
+            const auto move = [&](u32 first, u32 last, f32 height) {
+                for (u32 index = first; index < last; ++index) {
+                    move_to_height(fixture, boxes[index], height);
+                }
+            };
+            run(10);
+            CHECK(ledger.open_count() > 0);
+            // Twenty contacts end in one step.
+            move(0, 20, 6.0f);
+            run(10);
+            CHECK(ledger.open_count() == 0);
+            // Ten start; then those ten end in the step in which the other ten start.
+            move(0, 10, 0.5f);
+            run(4);
+            move(0, 10, 6.0f);
+            move(10, 20, 0.5f);
+            run(10);
+            for (u32 index = 0; index < 10; ++index) {
+                CAPTURE(index);
+                CHECK_FALSE(ledger.of(boxes[index]).open);
+            }
+            move(10, 20, 6.0f);
+            run(10);
+            CHECK(ledger.open_count() == 0);
+            u32 enters = 0;
+            for (const auto &pair : ledger.pairs) {
+                CHECK(pair.second.enters == pair.second.exits);
+                enters += pair.second.enters;
+            }
+            CHECK(enters >= 8);
+            CHECK(fixture.physics.stats().droppedContactEvents > 0);
+            CHECK(logs.contains(core::log_level::WARN, "maxContactEventsPerStep"));
+            CONJURE_CHECK_OK(fixture.physics.validate());
+        });
+    }
+
+    TEST_CASE("regression - code sweep F063 a contact whose ENTER found no room is reported once there is room") {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 4;
+        physics_fixture fixture(jobs, settings);
+        SUBCASE("solid bodies on the ground") {
+            (void)fixture.spawn_ground();
+        }
+        SUBCASE("bodies inside a static trigger") {
+            (void)fixture.spawn_static_trigger(math::vec3(0.0f, 0.5f, 0.0f), math::vec3(20.0f, 1.0f, 2.0f));
+        }
+        // Six contacts start in the first step, which has room for four.
+        std::array<ecs::entity, 6> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 2.0f - 5.0f, 0.5f, 0.0f));
+        }
+        testing::log_capture logs = {};
+        pair_ledger ledger = {};
+        const auto run = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                fixture.run_step();
+                CHECK(fixture.physics.contact_events().size() <= 4);
+                ledger.read(fixture.physics.contact_events());
+            }
+        };
+        run(5);
+        // Two of the contacts that were reported end.
+        std::array<bool, 6> lifted = {};
+        u32 liftedCount = 0;
+        for (u32 index = 0; index < boxes.size() && liftedCount < 2; ++index) {
+            if (ledger.of(boxes[index]).open) {
+                move_to_height(fixture, boxes[index], 30.0f);
+                lifted[index] = true;
+                ++liftedCount;
+            }
+        }
+        REQUIRE(liftedCount == 2);
+        run(6);
+        // Every contact that goes on has been reported, once, and the two that ended have their EXIT.
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            CAPTURE(index);
+            const pair_ledger::entry pair = ledger.of(boxes[index]);
+            CHECK(pair.enters == 1);
+            CHECK(pair.exits == (lifted[index] ? 1u : 0u));
+            CHECK(pair.open == !lifted[index]);
+        }
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F063 a step over the contact budget allocates nothing") {
+        core::jobs::job_system jobs = {};
+        physics::physics_settings settings = awake_settings();
+        settings.gravity = math::vec3(0.0f);
+        settings.maxContactEventsPerStep = 8;
+        physics_fixture fixture(jobs, settings);
+        (void)fixture.spawn_ground();
+        std::array<ecs::entity, 20> boxes = {};
+        for (u32 index = 0; index < boxes.size(); ++index) {
+            boxes[index] = fixture.spawn_box(math::vec3(static_cast<f32>(index) * 1.5f - 14.0f, 0.5f, 0.0f));
+        }
+        const auto move_all = [&](f32 height) {
+            for (const ecs::entity box : boxes) {
+                move_to_height(fixture, box, height);
+            }
+        };
+        // Two rounds first: they use up the warnings of a full budget, whose text allocates (the first eight
+        // of each are logged).
+        for (u32 round = 0; round < 2; ++round) {
+            fixture.run_steps(10);
+            move_all(6.0f);
+            fixture.run_steps(6);
+            move_all(0.5f);
+        }
+        fixture.run_steps(10);
+        const u32 droppedBefore = fixture.physics.stats().droppedContactEvents;
+        // Twenty contacts end in one step, then start again in one step: every path of the repair runs.
+        const auto checked_steps = [&](u32 steps) {
+            for (u32 step = 0; step < steps; ++step) {
+                CAPTURE(step);
+                CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.push_transforms(STEP));
+                if (step == 0) {
+                    // Jolt rebuilds a broadphase tree in the step after the boxes moved, with two allocations
+                    // of its own whatever the contact budget is.
+                    fixture.physics.step(STEP);
+                } else {
+                    CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.step(STEP));
+                }
+                CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.pull_transforms());
+                CONJURE_CHECK_NO_ALLOCATIONS(fixture.physics.collect_contact_events());
+            }
+        };
+        move_all(6.0f);
+        checked_steps(6);
+        move_all(0.5f);
+        checked_steps(6);
+        CHECK(fixture.physics.stats().droppedContactEvents > droppedBefore);
+        CONJURE_CHECK_OK(fixture.physics.validate());
+    }
+
+    TEST_CASE("regression - code sweep F063 events over the budget are the same for any worker count [parallel]") {
+        // Sixty boxes land on the ground over several steps, with sixteen records a step.
+        using recorded_event = std::tuple<u32, physics::contact_kind, u64, u64, u8, f32, f32, f32>;
+        const auto run = [](core::jobs::job_system &jobs) {
+            physics::physics_settings settings = awake_settings();
+            settings.maxContactEventsPerStep = 16;
+            physics_fixture fixture(jobs, settings);
+            (void)fixture.spawn_ground();
+            for (u32 index = 0; index < 60; ++index) {
+                const f32 x = static_cast<f32>(index % 10) * 3.0f - 13.5f;
+                const f32 z = static_cast<f32>(index / 10) * 3.0f - 7.5f;
+                const f32 y = 0.5f + static_cast<f32>(index % 5) * 0.3f;
+                (void)fixture.spawn_box(math::vec3(x, y, z));
+            }
+            testing::log_capture logs = {};
+            std::vector<recorded_event> stream = {};
+            for (u32 step = 0; step < 60; ++step) {
+                fixture.run_step();
+                for (const physics::contact_event &event : fixture.physics.contact_events()) {
+                    stream.emplace_back(
+                      step,
+                      event.kind,
+                      event.a.to_u64(),
+                      event.b.to_u64(),
+                      event.contactCount,
+                      event.point.x,
+                      event.point.y,
+                      event.point.z
+                    );
+                }
+            }
+            return stream;
+        };
+        core::jobs::job_system inlineJobs = {};
+        const std::vector<recorded_event> expected = run(inlineJobs);
+        core::jobs::job_system pool = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = parallel_worker_count();
+        REQUIRE(pool.start(desc).has_value());
+        const std::vector<recorded_event> actual = run(pool);
+        pool.stop();
+        CHECK(expected.size() > 60);
+        CHECK(expected == actual);
+    }
+
+    TEST_CASE("regression - code sweep F063 a full slot keeps the records that rank first in any arrival order") {
+        const auto kept = [](std::span<const u32> order) {
+            physics::contact_collector collector = {};
+            collector.init(1, 3, false);
+            for (const u32 body : order) {
+                collector.OnContactRemoved({JPH::BodyID(body), {}, JPH::BodyID(body + 100), {}});
+            }
+            CHECK(collector.budget_drop_count() == order.size() - 3);
+            CHECK(collector.transition_drop_count() == order.size() - 3);
+            // The merge hands them over in rank order, not in the order the slot holds them.
+            std::vector<physics::raw_contact> merged = {};
+            merged.reserve(3);
+            collector.merge_into(merged);
+            CHECK(collector.budget_drop_count() == order.size() - 3);
+            std::vector<u32> bodies = {};
+            for (const physics::raw_contact &contact : merged) {
+                bodies.push_back(contact.bodyA);
+            }
+            return bodies;
+        };
+        const std::array<u32, 6> ascending = {1, 2, 3, 4, 5, 6};
+        const std::array<u32, 6> descending = {6, 5, 4, 3, 2, 1};
+        const std::array<u32, 6> mixed = {4, 1, 6, 2, 5, 3};
+        const std::vector<u32> first = {1, 2, 3};
+        CHECK(kept(ascending) == first);
+        CHECK(kept(descending) == first);
+        CHECK(kept(mixed) == first);
+    }
+
+    TEST_CASE("regression - code sweep F063 the merge keeps the records that rank first across slots [parallel]") {
+        // Sixty-four records, reported by whichever thread takes each, and room for five: the same five in
+        // the same order every time.
+        core::jobs::job_system jobs = {};
+        core::jobs::job_system_desc desc = {};
+        desc.workerCount = parallel_worker_count();
+        REQUIRE(jobs.start(desc).has_value());
+        constexpr usize RECORD_COUNT = 64;
+        constexpr u32 CAPACITY = 5;
+        for (u32 round = 0; round < 16; ++round) {
+            CAPTURE(round);
+            physics::contact_collector collector = {};
+            collector.init(jobs.parallel_slot_count(RECORD_COUNT, 1), CAPACITY, false);
+            jobs.parallel_for_slots(RECORD_COUNT, 1, [&](usize begin, usize end, u32) {
+                for (usize index = begin; index < end; ++index) {
+                    const u32 body = static_cast<u32>(RECORD_COUNT - index);
+                    collector.OnContactRemoved({JPH::BodyID(body), {}, JPH::BodyID(body + 1000), {}});
+                }
+            });
+            std::vector<physics::raw_contact> merged = {};
+            merged.reserve(CAPACITY);
+            collector.merge_into(merged);
+            REQUIRE(merged.size() == CAPACITY);
+            for (u32 index = 0; index < CAPACITY; ++index) {
+                CHECK(merged[index].bodyA == index + 1);
+            }
+            CHECK(collector.budget_drop_count() == RECORD_COUNT - CAPACITY);
+            CHECK(collector.transition_drop_count() == RECORD_COUNT - CAPACITY);
+        }
+        jobs.stop();
+    }
+
+    TEST_CASE("regression - code sweep F063 records that start or end a contact rank before the ones that go on") {
+        physics::raw_contact removed = {};
+        removed.bodyA = 900;
+        removed.bodyB = 901;
+        removed.kind = physics::raw_contact_kind::REMOVED;
+        physics::raw_contact stay = {};
+        stay.bodyA = 1;
+        stay.bodyB = 2;
+        stay.kind = physics::raw_contact_kind::PERSISTED;
+        stay.rank = physics::raw_contact_rank::STAY;
+        CHECK(physics::ranks_before(removed, stay, 0));
+        CHECK_FALSE(physics::ranks_before(stay, removed, 0));
+        // Two records that are the same: neither is before the other.
+        CHECK_FALSE(physics::ranks_before(stay, stay, 7));
+        physics::raw_contact added = removed;
+        added.kind = physics::raw_contact_kind::ADDED;
+        CHECK(physics::ranks_before(added, removed, 0) != physics::ranks_before(removed, added, 0));
+
+        // Which stay ranks first changes with the step, so a short budget does not always serve the same pairs.
+        std::set<u32> winners = {};
+        for (u64 salt = 1; salt <= 64; ++salt) {
+            physics::raw_contact best = stay;
+            for (u32 body = 2; body <= 16; ++body) {
+                physics::raw_contact other = stay;
+                other.bodyA = body;
+                other.bodyB = body + 1;
+                if (physics::ranks_before(other, best, salt)) {
+                    best = other;
+                }
+            }
+            winners.insert(best.bodyA);
+        }
+        CHECK(winners.size() > 8);
     }
 }

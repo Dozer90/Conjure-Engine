@@ -135,6 +135,17 @@ void physics_world::step(f32 fixedDeltaTime) {
     }
     const u64 start = core::ticks_now();
     s.contacts.ensure_slots(s.jobSystem.contact_slot_count());
+    // After a step that lost the start of a contact, the listener hands over the pairs that go on without
+    // being in the table, as long as the table can take them (code sweep F063).
+    const bool tableFull = s.activePairs.size() >= s.pairTableCapacity;
+    s.contactsPromoting = s.contactsUntracked && !tableFull;
+    untracked_pairs untracked = untracked_pairs::AS_RECORDED;
+    if (tableFull) {
+        untracked = untracked_pairs::SKIP;
+    } else if (s.contactsPromoting) {
+        untracked = untracked_pairs::PROMOTE;
+    }
+    s.contacts.begin_step(untracked);
     s.busy.store(true, std::memory_order_release);
 
     if (s.world != nullptr) {
