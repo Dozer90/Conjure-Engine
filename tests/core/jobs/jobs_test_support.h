@@ -58,6 +58,14 @@ namespace conjure::testing {
         }
         return true;
     }
+
+    /// <summary>
+    /// A deadline no test reaches, an hour from now, for a timed wait that has to end by its condition: a
+    /// wait that is broken then fails through the test's timeout and cannot pass on the clock.
+    /// </summary>
+    [[nodiscard]] inline std::chrono::steady_clock::time_point far_deadline() {
+        return std::chrono::steady_clock::now() + std::chrono::hours(1);
+    }
 }
 
 // Declares `variable` and runs the enclosing TEST_CASE once with 0 workers (everything inline)

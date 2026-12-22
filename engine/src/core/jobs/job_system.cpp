@@ -159,6 +159,17 @@ namespace {
         monitor.blockedWaiters.fetch_sub(1, std::memory_order_seq_cst);
     }
 
+    // block_until() with a deadline: false when the deadline passed with 'ready' still false.
+    template <typename Predicate>
+    [[nodiscard]] bool block_until_deadline(Predicate &&ready, std::chrono::steady_clock::time_point deadline) {
+        completion_monitor &monitor = completion();
+        std::unique_lock lock(monitor.mutex);
+        monitor.blockedWaiters.fetch_add(1, std::memory_order_seq_cst);
+        const bool satisfied = monitor.condition.wait_until(lock, deadline, ready);
+        monitor.blockedWaiters.fetch_sub(1, std::memory_order_seq_cst);
+        return satisfied;
+    }
+
     // Spin steps a thread takes on the queue lock before it parks, at least: the bound is checked
     // between backoff runs, so a thread takes up to QUEUE_LOCK_MAX_BACKOFF_STEPS - 1 more. A critical
     // section is a handful of pointer moves, so the lock is normally free again within a few steps;
@@ -371,6 +382,10 @@ class job_system::state {
         [[nodiscard]] job_handle schedule(std::span<const std::function<void()>> jobs, job_priority priority);
         void schedule(std::span<const std::function<void()>> jobs, detail::job_counter &counter, job_priority priority);
         void wait(const detail::job_counter &counter);
+        [[nodiscard]] bool wait_until(
+          const detail::job_counter &counter,
+          std::chrono::steady_clock::time_point deadline
+        );
         void wait_idle();
         void parallel_for(usize count, usize grain, detail::range_invoke_fn invoke, const void *context);
 
@@ -407,6 +422,7 @@ class job_system::state {
           bool includeLow,
           bool awaitedOnly
         );
+        [[nodiscard]] bool try_pop_awaited(job_block &out, const detail::job_counter &awaited);
         void notify_pushed(usize pushed);
 
         // Execution.
@@ -758,6 +774,36 @@ void job_system::state::wait(const detail::job_counter &counter) {
     }
 }
 
+// A wait with a deadline, for a handle. It runs only the handle's own queued jobs, and it reads the deadline
+// before it takes each one, so a deadline that has passed takes no job and the caller can overrun it only by
+// the handle's own work. One search of the queue is enough: schedule() queues every job of a handle before it
+// returns the handle (a full queue runs the rest inline first), so a waiter that finds none of them queued
+// knows the rest are running on other threads, and it sleeps until they finish or the deadline passes. That
+// also covers a handle of another job system, which is in no lane of this one: the completion monitor is the
+// process's. A fence can be given more jobs while a thread waits for it, which is why there is no fence
+// overload. The sleep is wait()'s: finish_job() notifies when 'remaining' reaches zero, and the predicate is
+// read under the monitor's mutex, so the wake-up cannot be lost. No spin window: the caller chose to block.
+bool job_system::state::wait_until(const detail::job_counter &counter, std::chrono::steady_clock::time_point deadline) {
+    job_block job = {};
+    while (counter.remaining.load(std::memory_order_seq_cst) != 0) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        if (try_pop_awaited(job, counter)) {
+            execute(job, true);
+            continue;
+        }
+        // The loop reads the counter and the clock again, so the result is not needed here.
+        static_cast<void>(block_until_deadline(
+          [&counter] {
+              return counter.remaining.load(std::memory_order_seq_cst) == 0;
+          },
+          deadline
+        ));
+    }
+    return true;
+}
+
 void job_system::state::wait_idle() {
     // The jobs this thread is nested inside stay active until it returns from them, so they are
     // published to mIdleWaiterDepth and excluded from "idle" for every waiter of this system: two
@@ -1031,7 +1077,8 @@ bool job_system::state::pop_locked(job_block &out, bool includeLow) {
 // The newest queued job of 'awaited', from the highest priority lane that has one, LOW included. Newest first
 // because a waiter normally queued its children just before it waited, so they sit at the tail and the search
 // and the removal are short. The scan is linear in the lane length under the queue lock; it runs only for a
-// waiter past the help-depth limit, or for a thread outside the pool once every lane above LOW is empty.
+// waiter past the help-depth limit, for a thread outside the pool once every lane above LOW is empty, and for
+// wait_until(), which takes no other job.
 bool job_system::state::pop_awaited_locked(job_block &out, const detail::job_counter &awaited) {
     for (usize index = 0; index < JOB_PRIORITY_COUNT; ++index) {
         lane &source = mLanes[index];
@@ -1093,6 +1140,15 @@ bool job_system::state::try_pop_for_wait(
     }
     // Every lane above LOW is empty here, so this searches only LOW, for the jobs this thread waits for.
     return !includeLow && pop_awaited_locked(out, awaited);
+}
+
+// The newest queued job of 'awaited' from any lane (wait_until()). Lock-free when the queue is empty.
+bool job_system::state::try_pop_awaited(job_block &out, const detail::job_counter &awaited) {
+    if (mQueuedCount.load(std::memory_order_seq_cst) == 0) {
+        return false;
+    }
+    const std::scoped_lock lock(mQueueLock);
+    return pop_awaited_locked(out, awaited);
 }
 
 // Called after the lock is released.
@@ -1292,6 +1348,17 @@ void job_system::wait(const job_fence &fence) {
         return;
     }
     mState->wait(fence.mCounter);
+}
+
+bool job_system::wait_until(const job_handle &handle, std::chrono::steady_clock::time_point deadline) {
+    // 'handle' is read once, into a reference of this call's own, and every check is on that copy. This thread runs
+    // the handle's jobs, and one of them may reset or overwrite the job_handle object the caller passed in, which
+    // would otherwise free the counter under the loop.
+    const std::shared_ptr<detail::job_counter> counter = handle.mCounter;
+    if (counter == nullptr || counter->remaining.load(std::memory_order_acquire) == 0) {
+        return true;
+    }
+    return mState->wait_until(*counter, deadline);
 }
 
 void job_system::wait_idle() {

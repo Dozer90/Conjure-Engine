@@ -5,6 +5,7 @@
 #include "conjure/core/result.h"
 #include "conjure/core/types.h"
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <span>
@@ -97,8 +98,8 @@ namespace conjure::core::jobs {
     /// the calling thread, which keeps every caller deterministic and headless-testable. wait()
     /// executes queued jobs on the waiting thread, so waiting from inside a job never deadlocks; it
     /// takes no LOW job it does not wait for on a thread outside the pool and, past
-    /// JOB_HELP_DEPTH_LIMIT nested helped jobs, only the jobs it waits for. Not copyable or movable:
-    /// workers hold the address of the system.
+    /// JOB_HELP_DEPTH_LIMIT nested helped jobs, only the jobs it waits for; wait_until() takes only the
+    /// jobs it waits for. Not copyable or movable: workers hold the address of the system.
     /// </summary>
     class CONJURE_API job_system {
         private:
@@ -193,6 +194,23 @@ namespace conjure::core::jobs {
             /// meanwhile under the rules of wait(handle). Returns immediately for a complete fence.
             /// </summary>
             void wait(const job_fence &fence);
+
+            /// <summary>
+            /// Waits for the handle until 'deadline'. Returns true once the handle is complete and false when the
+            /// deadline passed first. The deadline is read before each job is taken, so a call whose deadline has
+            /// already passed takes no job. While it waits, the caller takes only this handle's own queued jobs (from
+            /// every lane, LOW included) and no other job, so it can overrun the deadline only by the handle's own
+            /// work. That work includes whatever a job of the handle waits for: a job that itself calls wait(),
+            /// wait_idle() or parallel_for() helps there under that call's own rules, so unrelated jobs can then run
+            /// inside this call. When none of the handle's jobs is queued (other threads are running them), the
+            /// caller sleeps until the handle completes or the deadline passes. Safe from any thread, including a
+            /// worker and a job. A job of the handle that the calling thread runs inside the call may reset or
+            /// overwrite the handle object; no other thread may write it during the call, and the caller cannot
+            /// choose which thread takes a job. Returns true at once for an invalid or complete handle, whatever
+            /// the deadline. Pass now() plus a duration: a deadline the clock's representation cannot hold is the
+            /// caller's error.
+            /// </summary>
+            [[nodiscard]] bool wait_until(const job_handle &handle, std::chrono::steady_clock::time_point deadline);
 
             /// <summary>
             /// Blocks until no job is queued or running, helping with queued jobs of every priority

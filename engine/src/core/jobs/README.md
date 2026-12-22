@@ -20,7 +20,7 @@ message; every consumer of the umbrella header inherits the requirement.
 
 | Type | Purpose |
 |---|---|
-| `job_system` | `start(desc)` / `stop()`, `schedule(fn)` and `schedule(span)` returning a `job_handle`, `schedule(span, fence)` signalling a caller-owned `job_fence`, `wait(handle)` / `wait(fence)`, `wait_idle()`, `parallel_for(count, grain, body)` and `parallel_for(count, body)`, `parallel_for_slots(count, grain, body)`, `parallel_slot_count(count, grain)`, `current_parallel_slot()`, `thread_index()`, `current()`, `stats()`. |
+| `job_system` | `start(desc)` / `stop()`, `schedule(fn)` and `schedule(span)` returning a `job_handle`, `schedule(span, fence)` signalling a caller-owned `job_fence`, `wait(handle)` / `wait(fence)`, `wait_until(handle, deadline)`, `wait_idle()`, `parallel_for(count, grain, body)` and `parallel_for(count, body)`, `parallel_for_slots(count, grain, body)`, `parallel_slot_count(count, grain)`, `current_parallel_slot()`, `thread_index()`, `current()`, `stats()`. |
 | `job_handle` | Shared reference to a 64-bit completion counter: `valid()`, `is_complete()`, `pending()`, `reset()`. Invalid handles are complete. |
 | `job_fence` | Caller-owned 64-bit completion counter for `schedule(span, fence)`: `is_complete()`, `pending()`. Not copyable or movable (queued jobs hold its address); batches accumulate on it until `wait(fence)`; reusable afterwards; destroying one with pending jobs asserts. |
 | `job_system_desc` | `workerCount` (0 = inline, at most `MAX_WORKER_COUNT` = 256), `maxQueuedJobs` (default 16384, at most `MAX_QUEUED_JOBS` = 2^20), `threadNamePrefix`. |
@@ -126,6 +126,25 @@ message; every consumer of the umbrella header inherits the requirement.
   - Because the queue can hold jobs a waiter must not take, a waiter that found nothing sleeps until
     `mPushGeneration` (bumped by every push) changes, not until the queue is non-empty, and repeats no search
     until a push happened, which keeps it off the queue lock.
+- **wait_until(): a wait with a deadline (code sweep F584).** For a caller that may block only so long, such as a
+  blocking asset load whose job is queued behind busy workers. It differs from `wait()` in three ways:
+  - It takes only the queued jobs of the handle it waits for, from every lane, and no other job. An unrelated long
+    job taken by the waiter could overrun the deadline by any amount. The limit is on what the waiter itself takes:
+    a job of the handle that itself waits (`wait()`, `wait_idle()`, `parallel_for()`) helps there under that
+    call's own rules, so unrelated jobs can then run inside the call. Keep such jobs off a handle that is waited
+    for with a deadline.
+  - It reads the deadline before it takes each job. A deadline that has passed takes no job and returns false, and
+    the caller can overrun a deadline only by the handle's own work.
+  - It searches the queue once and then sleeps on the completion monitor until the handle completes or the deadline
+    passes. `schedule()` queues every job of a handle before it returns the handle, so a waiter that finds none
+    queued knows the rest are running on other threads; no push can make one appear. A fence can be given more
+    jobs while a thread waits for it, which is why only a handle can be waited for this way. There is no spin
+    window: the caller chose to block.
+
+  The call reads the handle object once and keeps its own reference to the counter. A job of the handle that the
+  waiting thread runs inside the call may therefore reset or overwrite that object. No other thread may write it
+  during the call: a job that resets its own handle is safe only when the waiter is the thread that runs it, and
+  the caller cannot choose which thread takes a job.
 - **wait_idle() from inside a job.** Every thread keeps a chain of `execution_frame`s, one per
   queued job it is nested inside (through helping). Outside every job `wait_idle()` waits for the
   active count to reach zero. Inside a job the caller's own frames of that system stay active until
@@ -170,7 +189,7 @@ message; every consumer of the umbrella header inherits the requirement.
 
 ## Threading model
 
-- `schedule`, `wait`, `wait_idle`, `parallel_for`, `stats`, `is_running`, `worker_count` are safe
+- `schedule`, `wait`, `wait_until`, `wait_idle`, `parallel_for`, `stats`, `is_running`, `worker_count` are safe
   from any thread, including from inside jobs. `start`/`stop` are serialised by a lifecycle mutex;
   `stop()` must not be called from one of the system's own workers (asserts and returns).
 - `job_handle` is safe to copy and query from any thread; the system that produced it does not
@@ -197,5 +216,9 @@ dispatch on zero heap allocations when a test needs that. The main thread is des
 coverage includes `wait()`/`wait_idle()` from inside jobs, two in-flight jobs calling `wait_idle()`
 at once on 1 and 8 workers, a `wait_idle()` inside a batch job and inside a `parallel_for` range whose
 sibling of the same batch finishes after the waiter has parked, a worker of one system scheduling a
-batch into another (counted in the external slot), and `stop()`/`start()` cycling underneath four
-producer threads.
+batch into another (counted in the external slot), `stop()`/`start()` cycling underneath four
+producer threads, and `wait_until()` running only its handle's queued job, reading its deadline before each job
+of a batch, taking no job past its deadline, returning only at the deadline while a worker holds the job, waiting
+for a held job after it ran a queued one, and outliving a job, run by the waiter itself, that resets the handle it
+was given. No case can observe the sleep itself: nothing outside the job system shows whether a waiting thread
+sleeps or spins.

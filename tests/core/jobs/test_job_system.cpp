@@ -1290,6 +1290,221 @@ TEST_SUITE("core/job_system") {
     }
 
     /*-----------------------------------------------------------------------*/
+    // A timed wait for one handle (code sweep F584)
+
+    TEST_CASE("job_system - wait_until runs the handle's own queued job and no other [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle held = park_worker(system, blocker);
+
+        // The only worker sits in the gate, so both jobs stay queued, the unrelated one ahead of the target.
+        std::atomic<bool> unrelatedRan = false;
+        const job_handle unrelated = system.schedule([&unrelatedRan] {
+            unrelatedRan.store(true);
+        });
+        std::atomic<u32> targetThreadIndex = 99;
+        const job_handle target = system.schedule([&targetThreadIndex] {
+            targetThreadIndex.store(job_system::thread_index());
+        });
+        const u64 helpedBefore = system.stats().helped;
+
+        CHECK(system.wait_until(target, testing::far_deadline()));
+
+        CHECK(target.is_complete());
+        CHECK(targetThreadIndex.load() == 0);
+        CHECK_FALSE(unrelatedRan.load());
+        CHECK(system.stats().helped == helpedBefore + 1);
+
+        blocker.open.store(true, std::memory_order_release);
+        system.wait(held);
+        system.wait(unrelated);
+        CHECK(unrelatedRan.load());
+    }
+
+    TEST_CASE("job_system - wait_until with a passed deadline takes no job and returns false [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle held = park_worker(system, blocker);
+
+        std::atomic<bool> targetRan = false;
+        const job_handle target = system.schedule([&targetRan] {
+            targetRan.store(true);
+        });
+
+        // min() has passed whatever the clock reads, so the case reads no clock.
+        CHECK_FALSE(system.wait_until(target, std::chrono::steady_clock::time_point::min()));
+
+        CHECK_FALSE(targetRan.load());
+        CHECK(target.pending() == 1);
+        CHECK(system.stats().helped == 0);
+
+        blocker.open.store(true, std::memory_order_release);
+        system.wait(held);
+        system.wait(target);
+        CHECK(targetRan.load());
+    }
+
+    TEST_CASE(
+      "job_system - wait_until returns true for an invalid or complete handle whatever the deadline [parallel]"
+    ) {
+        CONJURE_JOBS_WORKER_SUBCASES(workers);
+        testing::scoped_job_system fixture(workers);
+        const std::chrono::steady_clock::time_point passed = std::chrono::steady_clock::time_point::min();
+
+        const job_handle invalid = {};
+        CHECK(fixture->wait_until(invalid, passed));
+
+        std::atomic<bool> ran = false;
+        const job_handle complete = fixture->schedule([&ran] {
+            ran.store(true);
+        });
+        fixture->wait(complete);
+        REQUIRE(complete.is_complete());
+        CHECK(fixture->wait_until(complete, passed));
+        CHECK(ran.load());
+    }
+
+    TEST_CASE("job_system - wait_until reads the deadline again before each job of a batch [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle held = park_worker(system, blocker);
+
+        // The only worker sits in the gate, so the caller has both jobs of the batch to run. Each one lasts until
+        // the deadline has passed, so the second must not be taken: a wait that read the clock only once on entry
+        // would run both and return true.
+        const std::chrono::steady_clock::time_point deadline =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
+        std::atomic<u32> ran = 0;
+        const auto untilPassed = [&ran, deadline] {
+            ran.fetch_add(1);
+            while (std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::yield();
+            }
+        };
+        const std::array<std::function<void()>, 2> jobs = {untilPassed, untilPassed};
+        const job_handle batch = system.schedule(std::span<const std::function<void()>>(jobs));
+
+        CHECK_FALSE(system.wait_until(batch, deadline));
+
+        // One job when the first clock read came before the deadline, none when this thread was held up past it.
+        CHECK(ran.load() <= 1);
+        CHECK(batch.pending() >= 1);
+
+        blocker.open.store(true, std::memory_order_release);
+        system.wait(held);
+        system.wait(batch);
+        CHECK(ran.load() == 2);
+    }
+
+    TEST_CASE("job_system - wait_until returns only at the deadline while a worker holds the job [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate holder = {};
+        // The worker is inside the target and stays there until this thread lets it go after the call, so nothing
+        // of the handle is queued, the handle cannot complete, and the only way out of the call is the deadline.
+        const job_handle target = park_worker(system, holder);
+        const u64 helpedBefore = system.stats().helped;
+        const std::chrono::steady_clock::time_point deadline =
+          std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
+
+        const bool completed = system.wait_until(target, deadline);
+        const std::chrono::steady_clock::time_point returned = std::chrono::steady_clock::now();
+
+        CHECK_FALSE(completed);
+        CHECK(returned >= deadline);
+        CHECK(target.pending() == 1);
+        CHECK(system.stats().helped == helpedBefore);
+
+        holder.open.store(true, std::memory_order_release);
+        system.wait(target);
+    }
+
+    TEST_CASE(
+      "job_system - wait_until runs the queued job of a batch, then waits for the one a worker holds [parallel]"
+    ) {
+        testing::scoped_job_system fixture(2);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle parked = park_worker(system, blocker);
+
+        // One worker sits in the gate, so one worker is free for the batch. Whichever job it takes it holds, and the
+        // other job stays queued for this thread, which can therefore not return before it is inside the wait: it
+        // has to run that job there. The job opens the gate, and the worker that leaves it takes the releaser.
+        std::atomic<bool> hold = true;
+        std::atomic<bool> started = false;
+        std::atomic<u32> ranOnCaller = 0;
+        const auto half = [&hold, &started, &ranOnCaller, &blocker] {
+            if (job_system::thread_index() != 0) {
+                started.store(true, std::memory_order_release);
+                while (hold.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                return;
+            }
+            ranOnCaller.fetch_add(1);
+            blocker.open.store(true, std::memory_order_release);
+        };
+        const std::array<std::function<void()>, 2> jobs = {half, half};
+        const job_handle target = system.schedule(std::span<const std::function<void()>>(jobs));
+        // Release the held half before failing: the fixture joins its workers, and one would spin on 'hold' for ever.
+        if (!testing::spin_until_polls([&started] { return started.load(std::memory_order_acquire); })) {
+            hold.store(false, std::memory_order_release);
+            blocker.open.store(true, std::memory_order_release);
+            system.wait(target);
+            system.wait(parked);
+            FAIL("No worker took a job of the batch");
+        }
+
+        // The releaser keeps the held half going for a number of polls after the gate opened, counted and not timed.
+        // This thread has nothing left to run by then and is one search of the queue away from its sleep, so it is
+        // waiting when the handle completes unless it was held up for that long. A wait that returns in place of
+        // waiting fails here; correct code passes however the threads are scheduled.
+        constexpr u32 HOLD_POLLS = 20'000;
+        const job_handle releaser = system.schedule([&hold] {
+            for (u32 poll = 0; poll < HOLD_POLLS; ++poll) {
+                std::this_thread::yield();
+            }
+            hold.store(false, std::memory_order_release);
+        });
+        const u64 helpedBefore = system.stats().helped;
+
+        CHECK(system.wait_until(target, testing::far_deadline()));
+
+        CHECK(target.is_complete());
+        CHECK(ranOnCaller.load() == 1);
+        CHECK(system.stats().helped == helpedBefore + 1);
+        system.wait(parked);
+        system.wait(releaser);
+    }
+
+    TEST_CASE("job_system - wait_until outlives a job that resets the handle it was given [parallel]") {
+        testing::scoped_job_system fixture(1);
+        job_system &system = fixture.system();
+        gate blocker = {};
+        const job_handle held = park_worker(system, blocker);
+
+        // The only worker sits in the gate, so this thread runs the job inside the wait. The job drops the handle's
+        // reference to the counter the wait is reading; the queue's own reference goes when the job returns.
+        job_handle target = {};
+        std::atomic<bool> ran = false;
+        target = system.schedule([&target, &ran] {
+            target.reset();
+            ran.store(true);
+        });
+
+        CHECK(system.wait_until(target, testing::far_deadline()));
+
+        CHECK(ran.load());
+        CHECK_FALSE(target.is_valid());
+
+        blocker.open.store(true, std::memory_order_release);
+        system.wait(held);
+    }
+
+    /*-----------------------------------------------------------------------*/
     // Thread identity
 
     TEST_CASE("job_system - parallel_for_slots skips zero work and rejects an empty body") {

@@ -24,7 +24,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`jobs::job_system`](job-system/jobs-job-system.md) | Thread pool with a shared, priority-laned job queue. Jobs are <code>std::function</code> objects; a system started with zero workers (or one that is not running) executes everything inline on the calling thread, which keeps every caller deterministic and headless-testable. <code>wait()</code> executes queued jobs on the waiting thread, so waiting from inside a job never deadlocks; it takes no <code>LOW</code> job it does not wait for on a thread outside the pool and, past <code>JOB_HELP_DEPTH_LIMIT</code> nested helped jobs, only the jobs it waits for. Not copyable or movable: workers hold the address of the system. |
+| [`jobs::job_system`](job-system/jobs-job-system.md) | Thread pool with a shared, priority-laned job queue. Jobs are <code>std::function</code> objects; a system started with zero workers (or one that is not running) executes everything inline on the calling thread, which keeps every caller deterministic and headless-testable. <code>wait()</code> executes queued jobs on the waiting thread, so waiting from inside a job never deadlocks; it takes no <code>LOW</code> job it does not wait for on a thread outside the pool and, past <code>JOB_HELP_DEPTH_LIMIT</code> nested helped jobs, only the jobs it waits for; <code>wait_until()</code> takes only the jobs it waits for. Not copyable or movable: workers hold the address of the system. |
 
 ## Enumerations
 

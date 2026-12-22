@@ -169,6 +169,14 @@ class CONJURE_API job_system
 
 <p>Blocks until no job is queued or running, helping with queued jobs of every priority meanwhile (<code>LOW</code> included, on any thread, and with no depth limit: it waits for all of them). From inside a job it cannot wait for the jobs the calling thread is itself executing, nor for jobs that are themselves blocked in <code><a href="#function-wait-idle-1">wait_idle</a>()</code> (two such jobs would wait for each other forever); it returns once every other job has finished. Only a call made outside every job therefore guarantees that the system is completely idle when it returns.</p>
 
+#### `wait_until` {#function-wait-until}
+
+<div class="function-declaration" id="function-wait-until-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> wait_until(
+    <span class="k">const</span> <a href="../job-handle/jobs-job-handle.html">job_handle</a> &amp;handle,
+    std::chrono::steady_clock::time_point deadline);</code></pre></div>
+
+<p>Waits for the handle until <code>deadline</code>. Returns <code>true</code> once the handle is complete and <code>false</code> when the deadline passed first. The deadline is read before each job is taken, so a call whose deadline has already passed takes no job. While it waits, the caller takes only this handle&#x27;s own queued jobs (from every lane, <code>LOW</code> included) and no other job, so it can overrun the deadline only by the handle&#x27;s own work. That work includes whatever a job of the handle waits for: a job that itself calls <code><a href="#function-wait-1">wait</a>()</code>, <code><a href="#function-wait-idle-1">wait_idle</a>()</code> or <code><a href="#function-parallel-for-1">parallel_for</a>()</code> helps there under that call&#x27;s own rules, so unrelated jobs can then run inside this call. When none of the handle&#x27;s jobs is queued (other threads are running them), the caller sleeps until the handle completes or the deadline passes. Safe from any thread, including a worker and a job. A job of the handle that the calling thread runs inside the call may reset or overwrite the handle object; no other thread may write it during the call, and the caller cannot choose which thread takes a job. Returns <code>true</code> at once for an invalid or complete handle, whatever the deadline. Pass <code>now()</code> plus a duration: a deadline the clock&#x27;s representation cannot hold is the caller&#x27;s error.</p>
+
 #### `worker_count` {#function-worker-count}
 
 <div class="function-declaration" id="function-worker-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../types.html#symbol-u32">u32</a> worker_count() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
