@@ -61,13 +61,13 @@ class CONJURE_API export_run
 <div class="function-declaration" id="function-advance-1"><pre><code><span class="k">void</span> advance(
     <a href="../export.html#symbol-export-wait">export_wait</a> wait);</code></pre></div>
 
-<p>Does the work of <code><a href="#function-current-step-1">current_step</a>()</code> and returns: the step&#x27;s whole work, blocking for as long as it takes. Before it returns it tells the progress callback the next step&#x27;s name, or &quot;done&quot;, so a host that draws between two calls shows a step before the call that works on it. A step that fails ends the run. Nothing when finished.</p>
+<p>Goes on with <code><a href="#function-current-step-1">current_step</a>()</code> and returns. A step without a tool is done in one call, which blocks for as long as the work takes (the cook is the long one). A step that runs cmake or a dotnet command starts it and returns: the calls after that return at once while it runs (<code>POLL</code>) or wait for it to exit (<code>BLOCK</code>), and the call that sees it end goes on with the step. A call that ends a step tells the progress callback the next step&#x27;s name, or &quot;done&quot;, before it returns, so a host that draws between two calls shows a step before the call that works on it. A step or a tool that fails ends the run, and so does a tool that outlives <code>export_settings::processTimeoutSeconds</code>: it is killed, with <code>POLL</code> as with <code>BLOCK</code>. Nothing when finished. Two waits for a tool remain inside a call, with <code>POLL</code> too: step 3 asks <code>dotnet --version</code> before its first command and waits for the answer, and a tool that has exited while a process it started still holds its output open is waited for until the output closes or the timeout passes.</p>
 
 #### `cancel` {#function-cancel}
 
 <div class="function-declaration" id="function-cancel-1"><pre><code><span class="k">void</span> cancel();</code></pre></div>
 
-<p>Ends the export now: the result is <code>CANCELLED</code> (core) naming the step that was next. What the finished steps wrote stays, as after a failed export, so the next export into the folder clears it. Nothing when finished.</p>
+<p>Ends the export now: the result is <code>CANCELLED</code> (core) naming the step that was next or under way. A tool that is running is killed with every process it started, and the call returns once they are gone. What the finished steps wrote stays, as after a failed export. The next export into the folder removes it only when the folder already held a finished export (step 2 goes by its <code>project.json</code>); in a folder that never did, those files stay, and the next export&#x27;s report warns that they ship with it. Nothing when finished.</p>
 
 #### `current_step` {#function-current-step}
 

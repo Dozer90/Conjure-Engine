@@ -246,13 +246,20 @@ camera leaves the older picture. `engine_context` carries no pointer to the subs
 the target.
 
 The export is resumable (code sweep F490): `export_pipeline::begin` makes every check that comes before step 1 and
-returns an `export_run`, whose `advance()` does one step a call and whose `cancel()` (or destructor) ends it with
-`CANCELLED`. `export_pipeline::run` is `begin` and a loop over `advance`, so there is one implementation of the six
-steps: the member functions of `export_run::state` in `export_pipeline.cpp`, which also holds what the steps hand to
-each other and copies of the project and the configuration. A step returns the error that ends the export, and
-`state::advance` announces the next step as soon as one ends, so a host that draws between two calls shows a step's
-name before the call that blocks for it. Step 2 records which modules ship (`shipped_module_names`) and step 4 fails
-when they changed in between, which only a host that advances over several frames can cause.
+returns an `export_run`, whose `advance()` does one step a call, or less while a tool of the step runs, and whose
+`cancel()` (or destructor) ends it with `CANCELLED`. `export_pipeline::run` is `begin` and a loop over `advance`, so
+there is one implementation of the six steps: the member functions of `export_run::state` in `export_pipeline.cpp`,
+which also holds what the steps hand to each other and copies of the project and the configuration. A step returns the
+error that ends the export, and `state::end_step` announces the next step as soon as one ends, so a host that draws
+between two calls shows a step's name before the call that blocks for it. No step waits for cmake or a dotnet command
+inside a piece (the `dotnet --version` that step 3 asks first still does): `start_tool` starts the tool as a
+`tool_run`, and `state::advance` looks at it first (`poll_tool`, which returns nothing while the tool runs and the
+caller asked with `export_wait::POLL`), then runs pieces (`state::phase`) until one starts a tool or a step ends. The
+piece that started a tool is visited again when the tool has ended and goes by what `advance` recorded
+(`report.nativeModuleBuilt`, `nextCommand`), so it starts nothing twice. `state::fail` destroys the tool, which kills
+it and what it started, before step 3's staging directory goes. Step 2 records which modules ship
+(`shipped_module_names`) and step 4 fails when they changed in between, which only a host that advances over several
+frames can cause.
 
 `export_pipeline::run` refuses (`BAD_ARGUMENTS`) the project directory itself and any folder inside the assets
 root as output, ships only `index.json` and the `.dxil` / `.spv` blobs of `shaders/` (subfolders included, `.d`

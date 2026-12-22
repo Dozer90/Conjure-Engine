@@ -17,11 +17,12 @@
 
 // The export pipeline (docs/design/06_engine_loop.md 3.6, ARCHITECTURE.md 8, R21): the one owner of
 // `conjure_editor --export <dir>` and the editor's project.export command. export_pipeline::run() is synchronous;
-// begin() and export_run::advance() let a host spread the same work over its frames, one step a call (code sweep
-// F490). All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged;
-// the first that fails ends the export with EXPORT_FAILED, the steps before it keep their output, and step 5 (a
-// copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave
-// <dir> partly cleared and partly written.
+// begin() and export_run::advance() let a host spread the same work over its frames: a step starts cmake or a dotnet
+// command, and the host looks at it between two frames instead of waiting for it (code sweep F490). All of it runs
+// on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails
+// ends the export with EXPORT_FAILED, the steps before it keep their output, and step 5 (a copy file by file) keeps
+// the files it had copied. The steps are not all-or-nothing: a failed export can leave <dir> partly cleared and
+// partly written.
 //
 //   1  build the native game module in Distribution (when <project>/module.json declares a binary)
 //   2  remove what an earlier export left in <dir>, then assets::asset_cooker::cook -> <dir>/cooked/content.cpak +
@@ -175,7 +176,9 @@ namespace conjure::engine {
     );
 
     /// <summary>
-    /// Called before each step with its name and the fraction of steps completed so far.
+    /// Called before each step with its name and the fraction of steps completed so far, and with "done" after the
+    /// last. The call comes from inside export_pipeline::run(), begin() or export_run::advance(): the callback must
+    /// not call into the run it reports on, nor destroy it.
     /// </summary>
     using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 
@@ -247,8 +250,9 @@ namespace conjure::engine {
     };
 
     /// <summary>
-    /// How export_run::advance() waits for a tool a step runs (cmake in step 1, dotnet in step 3). Both values wait
-    /// for the tool to exit for now.
+    /// What export_run::advance() does about a tool a step runs (cmake in step 1, each dotnet command of step 3).
+    /// POLL returns at once while the tool runs, for a host that draws between two calls. BLOCK waits for the tool
+    /// to exit, as export_pipeline::run() does.
     /// </summary>
     enum class export_wait : u8 {
         POLL,
@@ -291,17 +295,28 @@ namespace conjure::engine {
             [[nodiscard]] std::string_view current_step() const noexcept;
 
             /// <summary>
-            /// Does the work of current_step() and returns: the step's whole work, blocking for as long as it
-            /// takes. Before it returns it tells the progress callback the next step's name, or "done", so a host
-            /// that draws between two calls shows a step before the call that works on it. A step that fails ends
-            /// the run. Nothing when finished.
+            /// Goes on with current_step() and returns. A step without a tool is done in one call, which blocks
+            /// for as long as the work takes (the cook is the long one). A step that runs cmake or a dotnet command
+            /// starts it and returns: the calls after that return at once while it runs (POLL) or wait for it to
+            /// exit (BLOCK), and the call that sees it end goes on with the step. A call that ends a step tells the
+            /// progress callback the next step's name, or "done", before it returns, so a host that draws between
+            /// two calls shows a step before the call that works on it. A step or a tool that fails ends the run,
+            /// and so does a tool that outlives export_settings::processTimeoutSeconds: it is killed, with POLL as
+            /// with BLOCK. Nothing when finished.
+            ///
+            /// Two waits for a tool remain inside a call, with POLL too: step 3 asks `dotnet --version` before its
+            /// first command and waits for the answer, and a tool that has exited while a process it started still
+            /// holds its output open is waited for until the output closes or the timeout passes.
             /// </summary>
             void advance(export_wait wait);
 
             /// <summary>
-            /// Ends the export now: the result is CANCELLED (core) naming the step that was next. What the finished
-            /// steps wrote stays, as after a failed export, so the next export into the folder clears it. Nothing
-            /// when finished.
+            /// Ends the export now: the result is CANCELLED (core) naming the step that was next or under way. A
+            /// tool that is running is killed with every process it started, and the call returns once they are
+            /// gone. What the finished steps wrote stays, as after a failed export. The next export into the folder
+            /// removes it only when the folder already held a finished export (step 2 goes by its project.json);
+            /// in a folder that never did, those files stay, and the next export's report warns that they ship
+            /// with it. Nothing when finished.
             /// </summary>
             void cancel();
 

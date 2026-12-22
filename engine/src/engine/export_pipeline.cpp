@@ -118,10 +118,22 @@ namespace {
     }
 
     /// <summary>
-    /// Runs a tool, with 'environment' added to the inherited one, and turns a non-zero exit (or a timeout) into
-    /// EXPORT_FAILED carrying its output.
+    /// A tool a step started (start_tool) and has not seen the end of yet (poll_tool). Destroying it kills the tool
+    /// and every process the tool started.
     /// </summary>
-    [[nodiscard]] core::result<void> run_tool(
+    struct tool_run {
+        core::process process = {};
+        core::stopwatch started = {};
+        std::string step = {};
+        std::string executable = {};
+        f64 timeoutSeconds = 0.0;
+    };
+
+    /// <summary>
+    /// Starts a tool for 'step', with 'environment' added to the inherited one and its error output merged into its
+    /// output. EXPORT_FAILED naming the step when it cannot be started.
+    /// </summary>
+    [[nodiscard]] core::result<tool_run> start_tool(
       std::string_view step,
       std::string executable,
       std::vector<std::string> arguments,
@@ -136,23 +148,61 @@ namespace {
         desc.timeoutSeconds = timeoutSeconds;
         desc.mergeStderr = true;
         desc.environment = std::move(environment);
-        core::result<core::process_result> ran = core::process::run(desc);
-        if (!ran.has_value()) {
+        core::result<core::process> started = core::process::start(desc);
+        if (!started.has_value()) {
             return export_error(
               step,
-              std::format("'{}' could not be started: {}", desc.executable, ran.get_error().to_string())
+              std::format("'{}' could not be started: {}", desc.executable, started.get_error().to_string())
             );
         }
-        const core::process_result &result = ran.value();
+        return tool_run{
+          std::move(started).value(),
+          core::stopwatch(),
+          std::string(step),
+          std::move(desc.executable),
+          timeoutSeconds
+        };
+    }
+
+    /// <summary>
+    /// Looks at a tool start_tool started. With POLL it returns nothing while the tool runs inside its timeout;
+    /// with BLOCK it waits for the tool to end. Then: success for exit code 0, else EXPORT_FAILED naming the step
+    /// and carrying the end of the tool's output, or saying that it timed out (the tool and what it started are
+    /// killed then). The output is read only once the tool has ended. A tool that has exited while a process it
+    /// started keeps its output open is waited for with POLL too, until the output closes or the timeout passes:
+    /// dotnet runs with MSBuild's node reuse off for that reason, and a cmake generator that leaves a server
+    /// behind is not covered.
+    /// </summary>
+    [[nodiscard]] std::optional<core::result<void>> poll_tool(tool_run &tool, export_wait wait) {
+        // A timeout that is not positive is no limit, as core::process reads it.
+        const bool limited = tool.timeoutSeconds > 0.0;
+        const bool pastLimit = limited && tool.started.elapsed_seconds() >= tool.timeoutSeconds;
+        if (wait == export_wait::POLL && tool.process.is_running() && !pastLimit) {
+            return std::nullopt;
+        }
+        // Returns at once for a tool that has exited, unless something the tool started still holds its output open:
+        // then it waits until that closes, or until the timeout. Past the timeout it kills the tool and what it
+        // started: the limit is enforced inside wait() only.
+        const core::result<core::process_result> ended = tool.process.wait();
+        if (!ended.has_value()) {
+            return export_error(
+              tool.step,
+              std::format("'{}' could not be waited for: {}", tool.executable, ended.get_error().to_string())
+            );
+        }
+        const core::process_result &result = ended.value();
         if (result.timedOut) {
-            return export_error(step, std::format("'{}' timed out after {} s", desc.executable, timeoutSeconds));
+            return export_error(
+              tool.step,
+              std::format("'{}' timed out after {} s", tool.executable, tool.timeoutSeconds)
+            );
         }
         if (result.exitCode != 0) {
             return export_error(
-              step,
+              tool.step,
               std::format(
                 "'{}' exited with {}: {}",
-                desc.executable,
+                tool.executable,
                 result.exitCode,
                 trim_output(result.standardOutput)
               )
@@ -1015,13 +1065,23 @@ namespace {
     }
 
     /// <summary>
-    /// The dotnet commands of step 3 (managed_export_commands): the publish of the bootstrap unless 'prebuilt' names
-    /// the SDK the step copied, then the build of the game's scripts, all into 'managed'. The XML documentation files
-    /// the commands leave there are removed by the caller, on every route of step 3 (code sweep B3-DL1-EXPORT-XML).
-    /// 'artifacts' is the caller's artifacts directory, resolved, or empty for one in the staging directory.
-    /// EXPORT_FAILED naming the step when no usable .NET SDK answers (find_dotnet_sdk) or a command fails.
+    /// What step 3 needs to run its dotnet commands: the staging directory they import from, which goes when the
+    /// last of them has ended, and their argument lists in the order they run.
     /// </summary>
-    [[nodiscard]] core::result<void> build_managed(
+    struct managed_build {
+        managed_export_staging staging;     // no default: one exists only around a directory it made
+        std::vector<std::vector<std::string>> commands = {};
+    };
+
+    /// <summary>
+    /// Prepares the dotnet commands of step 3 (managed_export_commands): the publish of the bootstrap unless
+    /// 'prebuilt' names the SDK the step copied, then the build of the game's scripts, all into 'managed'. The XML
+    /// documentation files the commands leave there are removed by the caller, on every route of step 3 (code sweep
+    /// B3-DL1-EXPORT-XML). 'artifacts' is the caller's artifacts directory, resolved, or empty for one in the
+    /// staging directory. EXPORT_FAILED naming the step when the staging directory cannot be made or no usable .NET
+    /// SDK answers (find_dotnet_sdk, which waits for `dotnet --version`); the staging directory is removed again.
+    /// </summary>
+    [[nodiscard]] core::result<managed_build> prepare_managed_build(
       const export_settings &settings,
       const scripting_settings &scripting,
       const project &loaded,
@@ -1051,7 +1111,7 @@ namespace {
         if (!staged.has_value()) {
             return export_error(step, staged.get_error());
         }
-        const managed_export_staging staging = std::move(staged).value();
+        managed_export_staging staging = std::move(staged).value();
         CONJURE_LOG_INFO(
           LOG_ENGINE,
           "export: MSBuild staging directory '{}' (removed when the step ends)",
@@ -1082,17 +1142,7 @@ namespace {
             return export_error(step, sdk.get_error().message());
         }
         CONJURE_LOG_INFO(LOG_ENGINE, "export: building managed code with the .NET SDK {}", sdk.value());
-        for (std::vector<std::string> &arguments : commands) {
-            CONJURE_TRY(run_tool(
-              step,
-              settings.dotnetExecutable,
-              std::move(arguments),
-              loaded.root_directory(),
-              settings.processTimeoutSeconds,
-              managed_export_environment()
-            ));
-        }
-        return core::result<void>::success();
+        return managed_build{std::move(staging), std::move(commands)};
     }
 
     /// <summary>
@@ -1414,16 +1464,20 @@ namespace {
 // export_run::state
 
 // What a run keeps between two calls of export_run::advance(): the locals of the one function the six steps used to
-// be, and the step that is next. Each step is a function that returns the error that ends the export.
+// be, the piece of work that is next and the tool that is running. Each piece is a function that returns the error
+// that ends the export.
 struct export_run::state {
-    // One value per step, in the order of export_pipeline::STEP_NAMES, and DONE once the run has ended.
+    // The pieces a run is made of, in order, and DONE once it has ended. A step that runs tools has a piece that
+    // starts one and is visited again when the tool has ended.
     enum class phase : u8 {
-        BUILD_MODULE,
-        COOK,
-        MANAGED,
-        MODULES,
-        RUNTIME,
-        PROJECT,
+        BUILD_MODULE,       // step 1: starts cmake, or has nothing to build
+        COOK,               // step 2
+        MANAGED_BEGIN,      // step 3: the prebuilt SDK, the Conjure.Ui reference, the staging directory, the commands
+        MANAGED_COMMANDS,   // step 3: starts the next dotnet command
+        MANAGED_END,        // step 3: removes the staging directory and the documentation files
+        MODULES,            // step 4
+        RUNTIME,            // step 5
+        PROJECT,            // step 6
         DONE
     };
 
@@ -1448,10 +1502,17 @@ struct export_run::state {
     std::vector<assets::cook_runtime_component> neededComponents = {};
     // The modules that shipped when step 2 cooked (shipped_module_names): step 4 fails when they changed since.
     std::vector<std::string> cookedWithModules = {};
+    // Step 3: where the managed code goes (empty when the step publishes none), what its dotnet commands import
+    // from, and the commands, of which nextCommand is the first that has not ended.
+    std::filesystem::path managed = {};
+    std::optional<managed_export_staging> staging = {};
+    std::vector<std::vector<std::string>> commands = {};
+    usize nextCommand = 0;
     // Steps 4 and 5 set them: step 6 lists them as runtime components.
     std::vector<std::filesystem::path> moduleBinaries = {};
     std::vector<core::runtime_component_listing> shippedComponents = {};
     phase current = phase::BUILD_MODULE;
+    std::optional<tool_run> tool = {};                      // the tool 'current' started and waits for
     std::optional<core::error> endedBy = {};                // what ended the run before its last step
     bool resultTaken = false;
 
@@ -1461,26 +1522,36 @@ struct export_run::state {
     void announce(usize index);
 
     /// <summary>
-    /// Code sweep F080 (e): records the step STEP_NAMES[index] in the report, as one that did work or as one that
-    /// the settings or the project left nothing to do.
+    /// The index in STEP_NAMES of the step 'current' belongs to; STEP_NAMES.size() once the run has ended.
     /// </summary>
-    void finish(usize index, bool didWork);
+    [[nodiscard]] usize step_index() const noexcept;
+
+    /// <summary>
+    /// Ends the step 'current' belongs to. Code sweep F080 (e): the report lists it as one that did work or as one
+    /// that the settings or the project left nothing to do. Then 'next' is current, and the step it belongs to is
+    /// announced; after the last step the run ends, with "done" announced and the summary logged.
+    /// </summary>
+    void end_step(phase next, bool didWork);
 
     [[nodiscard]] core::result<void> build_module();        // step 1
     [[nodiscard]] core::result<void> cook();                // step 2
-    [[nodiscard]] core::result<void> publish_managed();     // step 3
+    [[nodiscard]] core::result<void> begin_managed();       // step 3
+    [[nodiscard]] core::result<void> start_managed_command();
+    [[nodiscard]] core::result<void> end_managed();
     [[nodiscard]] core::result<void> export_modules();      // step 4
     [[nodiscard]] core::result<void> copy_runtime();        // step 5
     [[nodiscard]] core::result<void> write_project();       // step 6
 
     /// <summary>
-    /// Runs the step 'current' names, then announces the next one, or ends the run after the last. A step that
-    /// fails ends the run with its error. Nothing once the run has ended.
+    /// Looks at the running tool, if there is one, and returns when it has not ended and 'wait' is POLL. Otherwise
+    /// runs pieces until one starts a tool, a step ends or the run ends. A tool or a piece that fails ends the run
+    /// with its error. Nothing once the run has ended.
     /// </summary>
-    void advance();
+    void advance(export_wait wait);
 
     /// <summary>
-    /// Ends the run with 'error': no later step runs.
+    /// Ends the run with 'error': the running tool and what it started are killed, then step 3's staging directory
+    /// is removed, and no later piece runs.
     /// </summary>
     void fail(core::error error);
 };
@@ -1545,13 +1616,11 @@ bool export_run::finished() const noexcept {
 }
 
 std::string_view export_run::current_step() const noexcept {
-    return finished() ? std::string_view("done") : export_pipeline::STEP_NAMES[static_cast<usize>(mState->current)];
+    return finished() ? std::string_view("done") : export_pipeline::STEP_NAMES[mState->step_index()];
 }
 
 void export_run::advance(export_wait wait) {
-    // Every tool still runs to its end inside its step, so both ways of waiting are the same call.
-    static_cast<void>(wait);
-    mState->advance();
+    mState->advance(wait);
 }
 
 void export_run::cancel() {
@@ -1707,42 +1776,97 @@ void export_run::state::announce(usize index) {
     CONJURE_LOG_INFO(LOG_ENGINE, "export: {} ({}/{})", step, index + 1, stepCount);
 }
 
-void export_run::state::finish(usize index, bool didWork) {
-    if (didWork) {
-        report.steps.emplace_back(export_pipeline::STEP_NAMES[index]);
-    } else {
-        report.skippedSteps.emplace_back(export_pipeline::STEP_NAMES[index]);
+usize export_run::state::step_index() const noexcept {
+    switch (current) {
+        case phase::BUILD_MODULE: {
+            return 0;
+        }
+        case phase::COOK: {
+            return 1;
+        }
+        case phase::MANAGED_BEGIN:
+        case phase::MANAGED_COMMANDS:
+        case phase::MANAGED_END: {
+            return 2;
+        }
+        case phase::MODULES: {
+            return 3;
+        }
+        case phase::RUNTIME: {
+            return 4;
+        }
+        case phase::PROJECT: {
+            return 5;
+        }
+        case phase::DONE: {
+            break;
+        }
     }
+    return export_pipeline::STEP_NAMES.size();
+}
+
+void export_run::state::end_step(phase next, bool didWork) {
+    const std::string_view step = export_pipeline::STEP_NAMES[step_index()];
+    if (didWork) {
+        report.steps.emplace_back(step);
+    } else {
+        report.skippedSteps.emplace_back(step);
+    }
+    // The next step is announced as soon as this one ends, not when its work starts: a host that draws between two
+    // calls then shows a step's name before the call that blocks for its work.
+    current = next;
+    if (current != phase::DONE) {
+        announce(step_index());
+        return;
+    }
+    if (progress) {
+        progress("done", 1.0f);
+    }
+    report.elapsedSeconds = watch.elapsed_seconds();
+    CONJURE_LOG_INFO(
+      LOG_ENGINE,
+      "export: {} asset(s), {} byte(s) cooked, {} module(s) into '{}' in {:.2f} s",
+      report.assetCount,
+      report.packBytes,
+      report.modulesExported,
+      output.generic_string(),
+      report.elapsedSeconds
+    );
 }
 
 core::result<void> export_run::state::build_module() {
-    // 1. Native game module.
-    std::error_code fsError = {};
-    const std::filesystem::path manifestPath = loaded.root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
-    bool hasBinary = false;
-    if (std::filesystem::is_regular_file(manifestPath, fsError)) {
-        core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
-        hasBinary = manifest.has_value() && !manifest.value().binary.empty();
-    }
-    if (hasBinary && settings.buildNativeModule) {
-        const std::string preset = build_preset_of(loaded);
-        if (preset.empty()) {
-            report.warnings.emplace_back(
-              "the game module declares a binary but project.json has no extensions.build preset; not built"
-            );
-        } else {
-            CONJURE_TRY(run_tool(
-              export_pipeline::STEP_NAMES[0],
-              settings.cmakeExecutable,
-              {"--build", "--preset", preset, "--config", "Distribution"},
-              loaded.root_directory(),
-              settings.processTimeoutSeconds,
-              {}
-            ));
-            report.nativeModuleBuilt = true;
+    // 1. Native game module. The piece is visited again once the tool it started has ended, with the module built.
+    if (!report.nativeModuleBuilt) {
+        std::error_code fsError = {};
+        const std::filesystem::path manifestPath = loaded.root_directory() / modules::MODULE_MANIFEST_FILE_NAME;
+        bool hasBinary = false;
+        if (std::filesystem::is_regular_file(manifestPath, fsError)) {
+            core::result<modules::module_manifest> manifest = modules::load_module_manifest(manifestPath);
+            hasBinary = manifest.has_value() && !manifest.value().binary.empty();
+        }
+        if (hasBinary && settings.buildNativeModule) {
+            const std::string preset = build_preset_of(loaded);
+            if (preset.empty()) {
+                report.warnings.emplace_back(
+                  "the game module declares a binary but project.json has no extensions.build preset; not built"
+                );
+            } else {
+                CONJURE_TRY_ASSIGN(
+                  tool,
+                  start_tool(
+                    export_pipeline::STEP_NAMES[0],
+                    settings.cmakeExecutable,
+                    {"--build", "--preset", preset, "--config", "Distribution"},
+                    loaded.root_directory(),
+                    settings.processTimeoutSeconds,
+                    {}
+                  )
+                );
+                return core::result<void>::success();
+            }
         }
     }
-    finish(0, report.nativeModuleBuilt);
+    end_step(phase::COOK, report.nativeModuleBuilt);
     return core::result<void>::success();
 }
 
@@ -1875,11 +1999,11 @@ core::result<void> export_run::state::cook() {
         }
         report.copiedFiles.emplace_back(export_pipeline::CONTENT_NOTICES_FILE_NAME);
     }
-    finish(1, true);
+    end_step(phase::MANAGED_BEGIN, true);
     return core::result<void>::success();
 }
 
-core::result<void> export_run::state::publish_managed() {
+core::result<void> export_run::state::begin_managed() {
     // 3. Managed. With scripting disabled in the configuration the step publishes nothing: the check before step 1
     // refused such an export unless the project disables scripting as well or the settings ask for no managed code.
     if (config.scripting.enabled && settings.publishManaged) {
@@ -1889,7 +2013,7 @@ core::result<void> export_run::state::publish_managed() {
               "published"
             );
         } else {
-            const std::filesystem::path managed = output / MANAGED_DIRECTORY;
+            managed = output / MANAGED_DIRECTORY;
             // Owner decision OWN-INSTALL: the prebuilt SDK replaces the publish of the bootstrap. Only the game's
             // scripts still need dotnet, so an export of a project without them runs no dotnet command at all.
             if (!prebuilt.empty()) {
@@ -1918,25 +2042,59 @@ core::result<void> export_run::state::publish_managed() {
             }
             const bool runsDotnet = prebuilt.empty() || !settings.scriptsProject.empty();
             if (runsDotnet) {
-                CONJURE_TRY(build_managed(settings, config.scripting, loaded, managed, artifacts, prebuilt));
+                CONJURE_TRY_ASSIGN(
+                  managed_build build,
+                  prepare_managed_build(settings, config.scripting, loaded, managed, artifacts, prebuilt)
+                );
+                staging.emplace(std::move(build.staging));
+                commands = std::move(build.commands);
             }
-            // Code sweep B3-DL1-EXPORT-XML: only IDEs read the XML documentation files of the assemblies, so they stay
-            // in the SDK folders and never ship. The publish copies the one of every assembly the bootstrap references
-            // (the SDK's PublishReferencesDocumentationFiles), and a game's own project may add more: a copy-local
-            // reference brings its xml along, and GenerateDocumentationFile writes one for the game (the template's
-            // Conjure.Managed reference is not copy-local). The commands' arguments do not ask dotnet to leave them
-            // out, so they leave here, after every command and on every route, the copy of a prebuilt SDK without
-            // game scripts included: that also removes one an earlier export into the same folder left (a folder step
-            // 2 did not clear).
-            const core::result<void> pruned = remove_managed_documentation_files(managed);
-            if (!pruned.has_value()) {
-                return export_error(export_pipeline::STEP_NAMES[2], pruned.get_error());
-            }
-            report.managedPublished = true;
-            report.copiedFiles.emplace_back(MANAGED_DIRECTORY);
         }
     }
-    finish(2, report.managedPublished);
+    current = phase::MANAGED_COMMANDS;
+    return core::result<void>::success();
+}
+
+core::result<void> export_run::state::start_managed_command() {
+    // Visited once for each command, and once more when the last has ended.
+    if (nextCommand == commands.size()) {
+        current = phase::MANAGED_END;
+        return core::result<void>::success();
+    }
+    CONJURE_TRY_ASSIGN(
+      tool,
+      start_tool(
+        export_pipeline::STEP_NAMES[2],
+        settings.dotnetExecutable,
+        std::move(commands[nextCommand]),
+        loaded.root_directory(),
+        settings.processTimeoutSeconds,
+        managed_export_environment()
+      )
+    );
+    return core::result<void>::success();
+}
+
+core::result<void> export_run::state::end_managed() {
+    // The commands have ended, and with them the use of what they imported.
+    staging.reset();
+    if (!managed.empty()) {
+        // Code sweep B3-DL1-EXPORT-XML: only IDEs read the XML documentation files of the assemblies, so they stay
+        // in the SDK folders and never ship. The publish copies the one of every assembly the bootstrap references
+        // (the SDK's PublishReferencesDocumentationFiles), and a game's own project may add more: a copy-local
+        // reference brings its xml along, and GenerateDocumentationFile writes one for the game (the template's
+        // Conjure.Managed reference is not copy-local). The commands' arguments do not ask dotnet to leave them
+        // out, so they leave here, after every command and on every route, the copy of a prebuilt SDK without
+        // game scripts included: that also removes one an earlier export into the same folder left (a folder step
+        // 2 did not clear).
+        const core::result<void> pruned = remove_managed_documentation_files(managed);
+        if (!pruned.has_value()) {
+            return export_error(export_pipeline::STEP_NAMES[2], pruned.get_error());
+        }
+        report.managedPublished = true;
+        report.copiedFiles.emplace_back(MANAGED_DIRECTORY);
+    }
+    end_step(phase::MODULES, report.managedPublished);
     return core::result<void>::success();
 }
 
@@ -1974,7 +2132,7 @@ core::result<void> export_run::state::export_modules() {
             }
         }
     }
-    finish(3, moduleManager != nullptr);
+    end_step(phase::RUNTIME, moduleManager != nullptr);
     return core::result<void>::success();
 }
 
@@ -2084,7 +2242,7 @@ core::result<void> export_run::state::copy_runtime() {
             }
         }
     }
-    finish(4, settings.copyRuntime && !settings.distributionDirectory.empty());
+    end_step(phase::PROJECT, settings.copyRuntime && !settings.distributionDirectory.empty());
     return core::result<void>::success();
 }
 
@@ -2147,68 +2305,85 @@ core::result<void> export_run::state::write_project() {
         return export_error(export_pipeline::STEP_NAMES[5], written.get_error());
     }
     report.copiedFiles.emplace_back(PROJECT_FILE_NAME);
-    finish(5, true);
+    end_step(phase::DONE, true);
     return core::result<void>::success();
 }
 
-void export_run::state::advance() {
-    core::result<void> worked = core::result<void>::success();
-    switch (current) {
-        case phase::BUILD_MODULE: {
-            worked = build_module();
-            break;
+void export_run::state::advance(export_wait wait) {
+    if (current == phase::DONE) {
+        return;
+    }
+    if (tool.has_value()) {
+        std::optional<core::result<void>> ended = poll_tool(*tool, wait);
+        if (!ended.has_value()) {
+            return;
         }
-        case phase::COOK: {
-            worked = cook();
-            break;
+        tool.reset();
+        if (!ended->has_value()) {
+            fail(std::move(*ended).get_error());
+            return;
         }
-        case phase::MANAGED: {
-            worked = publish_managed();
-            break;
+        // What the piece that started the tool goes by when it is visited again, so that it starts nothing twice.
+        if (current == phase::BUILD_MODULE) {
+            report.nativeModuleBuilt = true;
+        } else {
+            CONJURE_ASSERT(current == phase::MANAGED_COMMANDS, "only steps 1 and 3 start a tool");
+            ++nextCommand;
         }
-        case phase::MODULES: {
-            worked = export_modules();
-            break;
+    }
+    // A piece that neither starts a tool nor ends its step goes on to the next in the same call, so a call returns
+    // with a tool running, a step ended or the run ended, and an export without tools takes one call a step.
+    const usize step = step_index();
+    while (!tool.has_value() && step_index() == step) {
+        core::result<void> worked = core::result<void>::success();
+        switch (current) {
+            case phase::BUILD_MODULE: {
+                worked = build_module();
+                break;
+            }
+            case phase::COOK: {
+                worked = cook();
+                break;
+            }
+            case phase::MANAGED_BEGIN: {
+                worked = begin_managed();
+                break;
+            }
+            case phase::MANAGED_COMMANDS: {
+                worked = start_managed_command();
+                break;
+            }
+            case phase::MANAGED_END: {
+                worked = end_managed();
+                break;
+            }
+            case phase::MODULES: {
+                worked = export_modules();
+                break;
+            }
+            case phase::RUNTIME: {
+                worked = copy_runtime();
+                break;
+            }
+            case phase::PROJECT: {
+                worked = write_project();
+                break;
+            }
+            case phase::DONE: {
+                return;
+            }
         }
-        case phase::RUNTIME: {
-            worked = copy_runtime();
-            break;
-        }
-        case phase::PROJECT: {
-            worked = write_project();
-            break;
-        }
-        case phase::DONE: {
+        if (!worked.has_value()) {
+            fail(std::move(worked).get_error());
             return;
         }
     }
-    if (!worked.has_value()) {
-        fail(std::move(worked).get_error());
-        return;
-    }
-    // The next step is announced as soon as this one ends, not when its work starts: a host that draws between two
-    // calls then shows a step's name before the call that blocks for its work.
-    current = static_cast<phase>(static_cast<u8>(current) + 1);
-    if (current != phase::DONE) {
-        announce(static_cast<usize>(current));
-        return;
-    }
-    if (progress) {
-        progress("done", 1.0f);
-    }
-    report.elapsedSeconds = watch.elapsed_seconds();
-    CONJURE_LOG_INFO(
-      LOG_ENGINE,
-      "export: {} asset(s), {} byte(s) cooked, {} module(s) into '{}' in {:.2f} s",
-      report.assetCount,
-      report.packBytes,
-      report.modulesExported,
-      output.generic_string(),
-      report.elapsedSeconds
-    );
 }
 
 void export_run::state::fail(core::error error) {
     endedBy = std::move(error);
+    // In this order: the tool's processes are gone before the directory they work in is removed.
+    tool.reset();
+    staging.reset();
     current = phase::DONE;
 }

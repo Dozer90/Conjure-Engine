@@ -270,6 +270,21 @@ namespace {
     }
 
     /// <summary>
+    /// Advances 'run' with POLL until the report a stand-in tool writes to 'file' can be read, or until the run
+    /// ends, and returns the report (empty when the run ended first). The stand-in renames its report into place
+    /// whole, but on Windows the name is visible a moment before the file can be opened (the rename still holds
+    /// it), so the report's text is what the calls wait for, not the name.
+    /// </summary>
+    [[nodiscard]] std::string poll_until_report(export_run &run, const std::filesystem::path &file) {
+        std::string report = file_text(file);
+        while (!run.finished() && report.empty()) {
+            run.advance(export_wait::POLL);
+            report = file_text(file);
+        }
+        return report;
+    }
+
+    /// <summary>
     /// Checks that the report accounts for every step of export_pipeline::STEP_NAMES once (code sweep F080 (e)):
     /// 'skipped' in skippedSteps and every other step in steps, both in step order.
     /// </summary>
@@ -4787,6 +4802,50 @@ namespace {
         std::sort(names.begin(), names.end());
         return names;
     }
+
+    /// <summary>
+    /// stepwise_settings with step 1 switched on: the game module of the project at 'root' is built by 'cmake'. Writes
+    /// that module's manifest, which declares a binary, and the stub's mode when one is given. To be called after
+    /// the application has started (it would try to load the binary), on a project with an extensions.build preset.
+    /// </summary>
+    [[nodiscard]] export_settings stepwise_native_settings(
+      const std::filesystem::path &root,
+      const std::filesystem::path &outputDir,
+      const std::string &cmake,
+      std::string_view mode = {}
+    ) {
+        {
+            std::ofstream manifest(root / "module.json", std::ios::binary | std::ios::trunc);
+            REQUIRE(manifest.is_open());
+            manifest << NATIVE_MODULE_MANIFEST;
+        }
+        if (!mode.empty()) {
+            std::ofstream modeFile(root / STUB_MODE_FILE, std::ios::binary | std::ios::trunc);
+            REQUIRE(modeFile.is_open());
+            modeFile << mode << '\n';
+        }
+        export_settings settings = stepwise_settings(outputDir);
+        settings.buildNativeModule = true;
+        settings.cmakeExecutable = cmake;
+        settings.processTimeoutSeconds = 60.0;
+        return settings;
+    }
+
+    /// <summary>
+    /// A stand-in cmake that runs until a file named release.txt exists in its working directory, the project root:
+    /// a tool that cannot end before the case lets it (conjure_process_child's wait-for mode; it gives up with exit
+    /// code 4 after 60 s).
+    /// </summary>
+    [[nodiscard]] std::string stepwise_waiting_cmake(const temp_directory &directory) {
+        const core::result<std::filesystem::path> waiting = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "waiting_cmake",
+          "wait-for release.txt\n"
+        );
+        CONJURE_REQUIRE_OK(waiting);
+        return utf8(waiting.value());
+    }
 }
 
 TEST_SUITE("engine/export") {
@@ -5047,5 +5106,260 @@ TEST_SUITE("engine/export") {
         CHECK(message.find("the project's modules changed while the export ran") != std::string::npos);
         CHECK_FALSE(std::filesystem::exists(outputDir / "modules"));
         CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+    }
+
+    TEST_CASE("export_pipeline - advance with POLL returns while the tool runs and finishes after it exits") {
+        // Code sweep F490: a host that draws between two calls asks with POLL, and the call returns while cmake (or
+        // dotnet) still runs. Before the fix every call waited for the tool, and the editor's window stood still
+        // for as long as the build took.
+        log_capture logs = {};
+        temp_directory directory("engine_export_poll_tool");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "polled", {}, R"("extensions": {"build": "dist"})");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::string cmake = stepwise_waiting_cmake(directory);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const export_settings settings = stepwise_native_settings(projectDir, outputDir, cmake);
+        std::vector<std::string> announced = {};
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings, stepwise_recorder(announced));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+
+        // The first call starts the tool and returns; the next ones find it running and return as well.
+        for (u32 call = 0; call < 3; ++call) {
+            CAPTURE(call);
+            run.advance(export_wait::POLL);
+            REQUIRE_FALSE(run.finished());
+            CHECK(run.current_step() == "build_game_module");
+        }
+        CHECK(announced == std::vector<std::string>{"build_game_module"});
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked"));
+
+        // Released, the tool ends. A call that polls sees that and ends step 1, and the calls after it do the other
+        // steps. Were the tool never to see the file, it would give up after 60 s and the export would fail.
+        CONJURE_REQUIRE_OK(directory.write_text("project/release.txt", "go"));
+        while (!run.finished()) {
+            run.advance(export_wait::POLL);
+        }
+        const core::result<export_report> result = run.take_result();
+        CONJURE_REQUIRE_OK(result);
+        CHECK(result.value().nativeModuleBuilt);
+        check_steps(result.value(), {"publish_managed", "copy_runtime"});
+        CHECK(announced.size() == export_pipeline::STEP_NAMES.size() + 1);
+        CHECK(announced.back() == "done");
+        CHECK(std::filesystem::is_regular_file(outputDir / "project.json"));
+        begun.value().reset();
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - cancel while a tool runs ends with CANCELLED and runs no later step") {
+        // Nothing releases the tool here: the run ends without waiting for it. That the tool and what it started
+        // are killed is core::process's own contract, tested with it.
+        log_capture logs = {};
+        temp_directory directory("engine_export_cancel_tool");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "stopped", {}, R"("extensions": {"build": "dist"})");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        const std::string cmake = stepwise_waiting_cmake(directory);
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        const export_settings settings = stepwise_native_settings(projectDir, outputDir, cmake);
+        std::vector<std::string> announced = {};
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings, stepwise_recorder(announced));
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        run.advance(export_wait::POLL);
+        REQUIRE_FALSE(run.finished());
+        REQUIRE(run.current_step() == "build_game_module");
+
+        SUBCASE("cancel()") {
+            run.cancel();
+            CHECK(run.finished());
+            CHECK(run.current_step() == "done");
+            const core::result<export_report> result = run.take_result();
+            CONJURE_CHECK_ERROR(result, core::error_code::CANCELLED);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.get_error().message() == "export cancelled during step 'build_game_module'");
+            // A cancelled run stays ended, whichever way it is asked to go on.
+            run.advance(export_wait::BLOCK);
+            run.advance(export_wait::POLL);
+            CHECK(run.finished());
+        }
+        SUBCASE("destroying the run") {}
+
+        begun.value().reset();
+        CHECK(announced == std::vector<std::string>{"build_game_module"});
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked"));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - a tool that fails reports the same message when polled") {
+        // The two ways of waiting end a failed tool with the same words, which are the ones an export has always
+        // used: the step, the tool, its exit code and the end of its output. Each of the two exports runs the tool
+        // once.
+        log_capture logs = {};
+        temp_directory directory("engine_export_poll_failure");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        project loaded = engine_test::write_project(projectDir, "failing", {}, R"("extensions": {"build": "dist"})");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings =
+          stepwise_native_settings(projectDir, directory.path() / "out_run", CONJURE_EXPORT_TOOL_STUB_PATH, "exit 3");
+
+        const std::string expected = std::format(
+          "export step 'build_game_module' failed: '{}' exited with 3: stub failed",
+          CONJURE_EXPORT_TOOL_STUB_PATH
+        );
+        const core::result<export_report> ran = pipeline.run(settings);
+        CONJURE_CHECK_ERROR(ran, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(ran.has_value());
+        CHECK(ran.get_error().message() == expected);
+
+        settings.outputDirectory = directory.path() / "out_poll";
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        while (!run.finished()) {
+            run.advance(export_wait::POLL);
+        }
+        const core::result<export_report> polled = run.take_result();
+        CONJURE_CHECK_ERROR(polled, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(polled.has_value());
+        CHECK(polled.get_error().message() == expected);
+        CHECK(file_text(projectDir / STUB_CALLS_FILE) ==
+          "--build --preset dist --config Distribution\n--build --preset dist --config Distribution\n");
+        CHECK_FALSE(std::filesystem::exists(settings.outputDirectory / "cooked"));
+        begun.value().reset();
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - a tool that outlives the process timeout is killed when polled") {
+        // The limit holds for a host that only ever polls: the call that finds the tool past it kills the tool and
+        // ends the export with the words run() uses.
+        log_capture logs = {};
+        temp_directory directory("engine_export_poll_timeout");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "overdue", {}, R"("extensions": {"build": "dist"})");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        // conjure_process_child's sleep mode stands in for a cmake that hangs.
+        const core::result<std::filesystem::path> hanging = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "hanging_cmake",
+          "sleep 30000\n"
+        );
+        CONJURE_REQUIRE_OK(hanging);
+        const std::string cmake = utf8(hanging.value());
+        application app(project_desc(loaded, 0));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = stepwise_native_settings(projectDir, outputDir, cmake);
+        settings.processTimeoutSeconds = 0.5;
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        usize calls = 0;
+        while (!run.finished()) {
+            run.advance(export_wait::POLL);
+            ++calls;
+        }
+        // The first call started the tool and returned, so it took more than one to see the limit pass.
+        CHECK(calls > 1);
+        const core::result<export_report> result = run.take_result();
+        CONJURE_CHECK_ERROR(result, engine_error::EXPORT_FAILED);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.get_error().message() ==
+          std::format("export step 'build_game_module' failed: '{}' timed out after 0.5 s", cmake));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "cooked"));
+        begun.value().reset();
+        app.shutdown();
+    }
+
+    TEST_CASE("export_pipeline - step 3 starts its dotnet commands one after the other when polled and a cancel "
+      "removes the staging directory") {
+        // The stand-in dotnet answers --version at once. Its publish and its build each write a file when they
+        // start and then run until the case releases them (or 30 s have passed), so the case sees which command
+        // runs. The same file holds the value of MSBUILDNODEREUSE the command was given.
+        log_capture logs = {};
+        temp_directory directory("engine_export_poll_dotnet");
+        const std::filesystem::path projectDir = directory.path() / "project";
+        const std::filesystem::path outputDir = directory.path() / "out";
+        project loaded = engine_test::write_project(projectDir, "polled_dotnet");
+        CONJURE_REQUIRE_OK(directory.write_text("project/assets/data/notes.bytes", "x"));
+        CONJURE_REQUIRE_OK(directory.write_text("project/scripts/Game.csproj", "<Project />\n"));
+        CONJURE_REQUIRE_OK(directory.write_text("Boot.csproj", "<Project />\n"));
+        const core::result<std::filesystem::path> dotnet = replaying_copy(
+          directory,
+          std::filesystem::path(CONJURE_ENGINE_TEST_PROCESS_CHILD),
+          "waiting_dotnet",
+          std::format(
+            "when --version echo {}\n"
+            "when publish report publish_started.txt publish_release.txt MSBUILDNODEREUSE\n"
+            "when build report build_started.txt build_release.txt MSBUILDNODEREUSE\n"
+            "exit 2\n",
+            required_dotnet_sdk_version()
+          )
+        );
+        CONJURE_REQUIRE_OK(dotnet);
+        const std::filesystem::path publishStarted = projectDir / "publish_started.txt";
+        const std::filesystem::path buildStarted = projectDir / "build_started.txt";
+        application_desc desc = scripted_desc(loaded, false);
+        desc.config.logLevel = core::log_level::INFO;       // STAGING_LINE is an INFO line
+        application app(std::move(desc));
+        CONJURE_REQUIRE_OK(app.initialise());
+        export_pipeline pipeline(app.context());
+        export_settings settings = stepwise_settings(outputDir);
+        settings.publishManaged = true;
+        settings.bootstrapProject = directory.path() / "Boot.csproj";
+        settings.scriptsProject = projectDir / "scripts" / "Game.csproj";
+        settings.dotnetExecutable = utf8(dotnet.value());
+        settings.processTimeoutSeconds = 60.0;
+        core::result<std::unique_ptr<export_run>> begun = pipeline.begin(settings);
+        CONJURE_REQUIRE_OK(begun);
+        export_run &run = *begun.value();
+        run.advance(export_wait::POLL);
+        run.advance(export_wait::POLL);
+        REQUIRE(run.current_step() == "publish_managed");
+
+        // The next call prepares the step and starts the publish; the calls after it find the publish running. Each
+        // command is given the environment that keeps MSBuild from leaving a node behind.
+        const std::string publishReport = poll_until_report(run, publishStarted);
+        REQUIRE_FALSE(run.finished());
+        CHECK(run.current_step() == "publish_managed");
+        CHECK(publishReport.find("env=0\n") != std::string::npos);
+        CHECK_FALSE(std::filesystem::exists(buildStarted));
+        const std::vector<std::filesystem::path> staging = logged_paths(logs, STAGING_LINE);
+        REQUIRE(staging.size() == 1);
+        CHECK(std::filesystem::is_directory(staging.front()));
+
+        // Released, the publish ends. BLOCK waits for that and starts the build: the next command, not the same one
+        // again, which would have found its release file and gone on to the end of the step.
+        CONJURE_REQUIRE_OK(directory.write_text("project/publish_release.txt", "go"));
+        run.advance(export_wait::BLOCK);
+        const std::string buildReport = poll_until_report(run, buildStarted);
+        REQUIRE_FALSE(run.finished());
+        CHECK(run.current_step() == "publish_managed");
+        CHECK(buildReport.find("env=0\n") != std::string::npos);
+        CHECK(std::filesystem::is_directory(staging.front()));
+
+        // Cancelled while the build runs: the run ends at once, and the staging directory goes with it.
+        run.cancel();
+        const core::result<export_report> result = run.take_result();
+        CONJURE_CHECK_ERROR(result, core::error_code::CANCELLED);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.get_error().message() == "export cancelled during step 'publish_managed'");
+        CHECK_FALSE(std::filesystem::exists(staging.front()));
+        CHECK_FALSE(std::filesystem::exists(outputDir / "project.json"));
+        begun.value().reset();
+        app.shutdown();
     }
 }

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/engine/export.h` |
 | C++ guides | [Export and diagnostics](guides/export-and-diagnostics.md), [Engine: the application and the frame](guides/index.md) |
 
-<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. <code>export_pipeline::run()</code> is synchronous; <code>begin()</code> and <code>export_run::advance()</code> let a host spread the same work over its frames, one step a call. All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>, the steps before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave &lt;dir&gt; partly cleared and partly written.</p>
+<p>The export pipeline: the one owner of <code>conjure_editor --export &lt;dir&gt;</code> and the editor&#x27;s <code>project.export</code> command. <code>export_pipeline::run()</code> is synchronous; <code>begin()</code> and <code>export_run::advance()</code> let a host spread the same work over its frames: a step starts cmake or a dotnet command, and the host looks at it between two frames instead of waiting for it. All of it runs on the main thread, at a point where no job reads the asset database. Steps, each logged; the first that fails ends the export with <code>EXPORT_FAILED</code>, the steps before it keep their output, and step 5 (a copy file by file) keeps the files it had copied. The steps are not all-or-nothing: a failed export can leave &lt;dir&gt; partly cleared and partly written.</p>
 
 ## Structs
 
@@ -38,7 +38,7 @@ enum class export_wait : u8 {
 };
 ```
 
-How <code>export_run::advance()</code> waits for a tool a step runs (cmake in step 1, dotnet in step 3). Both values wait for the tool to exit for now.
+What <code>export_run::advance()</code> does about a tool a step runs (cmake in step 1, each dotnet command of step 3). <code>POLL</code> returns at once while the tool runs, for a host that draws between two calls. <code>BLOCK</code> waits for the tool to exit, as <code>export_pipeline::run()</code> does.
 
 ## Type Aliases
 
@@ -48,7 +48,7 @@ How <code>export_run::advance()</code> waits for a tool a step runs (cmake in st
 using progress_fn = std::function<void(std::string_view step, f32 fraction)>;
 ```
 
-Called before each step with its name and the fraction of steps completed so far.
+Called before each step with its name and the fraction of steps completed so far, and with &quot;done&quot; after the last. The call comes from inside <code>export_pipeline::run()</code>, <code>begin()</code> or <code>export_run::advance()</code>: the callback must not call into the run it reports on, nor destroy it.
 
 ## Forward Declarations
 

@@ -990,16 +990,23 @@ pumps `progress` into protocol events when invoked as a command). Steps, each lo
 the export with `EXPORT_FAILED` and the steps before it keep their output. The steps are not all-or-nothing: a failed
 export can leave `<dir>` partly cleared and partly written (amended 2026-12-15).
 
-A host that has to stay responsive while it exports calls
-`export_pipeline::begin(settings, progress) -> core::result<std::unique_ptr<export_run>>` instead, and then
-`export_run::advance()` once a frame. `begin()` makes the checks `run()` makes before step 1, with the same errors,
-and names the first step; each `advance()` does one step's work and names the next step before it returns, so the
-host draws a step's name before the call that blocks for its work. `run()` is `begin()` and a loop over `advance()`,
-so both routes write the same export. The run holds copies of the project and the engine configuration, so an edit
-between two calls does not reach it. `export_run::cancel()`, or destroying the run, ends it with `CANCELLED` (core)
-and leaves the folder as a failed export does. Step 4 fails with `EXPORT_FAILED` naming `export_modules` when the
-modules that ship are no longer the ones step 2 cooked for, which only a host that advances over several frames can
-cause: inside `run()` no module request is applied (amended 2026-12-22, code sweep F490).
+A host that has to stay responsive while it exports calls `export_pipeline::begin(settings, progress) ->
+core::result<std::unique_ptr<export_run>>` instead, and then `export_run::advance()` once a frame. `begin()` makes the
+checks `run()` makes before step 1, with the same errors, and names the first step; each `advance()` does one step's
+work and names the next step before it returns, so the host draws a step's name before the call that blocks for its
+work. A step that runs a tool (cmake in step 1, each dotnet command of step 3) starts it and returns: with
+`export_wait::POLL` the calls after that return at once while the tool runs, so the host keeps drawing, and with
+`BLOCK` a call waits for the tool to exit. What still blocks inside one call is the engine's own work: the cook above
+all, the copies of steps 4 and 5, and the `dotnet --version` that step 3 asks before its first command. One wait for a
+tool is left: a tool that has exited while a process it started keeps its output open is waited for until the output
+closes or the tool's timeout passes (dotnet runs with MSBuild's node reuse off for that reason; a cmake generator that
+leaves a server behind is not covered). `run()` is `begin()` and a loop over `advance(BLOCK)`, so both routes write
+the same export. The run holds copies of the project and the engine configuration, so an edit between two calls does
+not reach it. `export_run::cancel()`, or destroying the run, ends it with `CANCELLED` (core), kills a tool that is
+running together with every process it started, and leaves the folder as a failed export does. Step 4 fails with
+`EXPORT_FAILED` naming `export_modules` when the modules that ship are no longer the ones step 2 cooked for, which
+only a host that advances over several frames can cause: inside `run()` no module request is applied (amended
+2026-12-22, code sweep F490).
 
 1. If the project has a native game module (`<project>/module.json` with a `binary`), build it in Distribution
    through `core::process` (CMake preset named in `project.json` `extensions.build`), else skip.
