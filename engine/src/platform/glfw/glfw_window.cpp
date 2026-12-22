@@ -638,7 +638,7 @@ core::result<void> glfw_window::set_cursor_mode(cursor_mode mode) {
     clear_last_error();
     {
         // An unavailable mode is reported below as one WARN, not as an ERROR from the callback.
-        const expected_error_scope expected(GLFW_FEATURE_UNAVAILABLE, GLFW_FEATURE_UNIMPLEMENTED);
+        const expected_error_scope expected(expected_failure::CURSOR_MODE);
         glfwSetInputMode(mWindow, GLFW_CURSOR, cursor_mode_value(mode, mCursorShape));
     }
 
@@ -769,7 +769,13 @@ core::result<void> glfw_window::create_vulkan_surface(void *instance, void **sur
 core::result<std::string> glfw_window::clipboard_text() const {
     assert_main_thread("clipboard_text");
     clear_last_error();
-    const char *text = glfwGetClipboardString(mWindow);
+    const char *text = nullptr;
+    {
+        // A clipboard that holds no text (empty, or a picture) is the caller's CLIPBOARD_UNAVAILABLE below, not an
+        // ERROR of the backend (code sweep F284). A clipboard that cannot be opened is another code and still is.
+        const expected_error_scope expected(expected_failure::CLIPBOARD_TEXT);
+        text = glfwGetClipboardString(mWindow);
+    }
     if (text == nullptr) {
         return core::make_error(
           platform_error::CLIPBOARD_UNAVAILABLE,
@@ -1179,7 +1185,7 @@ GLFWcursor *glfw_window::standard_cursor_of(cursor_shape shape) {
         {
             // A desktop cursor theme may lack a shape (not-allowed and the diagonal resizes on some Linux themes):
             // the default pointer stands in, which is no error.
-            const expected_error_scope expected(GLFW_CURSOR_UNAVAILABLE);
+            const expected_error_scope expected(expected_failure::CURSOR_SHAPE);
             created = glfwCreateStandardCursor(STANDARD_CURSORS[index].glfwShape);
         }
         if (created == nullptr && last_error_code() == GLFW_CURSOR_UNAVAILABLE) {

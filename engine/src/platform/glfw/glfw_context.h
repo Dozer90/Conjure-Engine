@@ -61,10 +61,27 @@ namespace conjure::platform::glfw {
     [[nodiscard]] std::string_view error_name(int code) noexcept;
 
     /// <summary>
+    /// A GLFW call with a failure that its caller handles and reports in its own words.
+    /// </summary>
+    enum class expected_failure : u8 {
+        CURSOR_MODE,       // glfwSetInputMode(GLFW_CURSOR): the display server lacks the mode
+        CURSOR_SHAPE,      // glfwCreateStandardCursor: the desktop's cursor theme lacks the shape
+        CLIPBOARD_TEXT,    // glfwGetClipboardString: the clipboard holds no text (it is empty, or holds a picture)
+    };
+
+    /// <summary>
+    /// The GLFW error codes that are that failure of the call; a call with one such code names it twice. Every other
+    /// code of the same call stays an ERROR: a clipboard that cannot be opened reports GLFW_PLATFORM_ERROR, not the
+    /// GLFW_FORMAT_UNAVAILABLE of one that holds no text (code sweep F284).
+    /// </summary>
+    [[nodiscard]] std::array<int, 2> expected_error_codes(expected_failure call) noexcept;
+
+    /// <summary>
     /// While a scope lives, a GLFW error with one of its codes is a failure its caller handles and reports in its own
-    /// words (a cursor shape the desktop's theme lacks, a cursor mode the display server lacks): the error callback
-    /// still records it for last_error_code() but logs it at DEBUG instead of ERROR. Every other code still logs an
-    /// ERROR. Scopes nest, an inner one adding its codes to the outer ones', and end in reverse order (asserted).
+    /// words (a cursor shape the desktop's theme lacks, a cursor mode the display server lacks, a clipboard that
+    /// holds no text): the error callback still records it for last_error_code() but logs it at DEBUG instead of
+    /// ERROR. Every other code still logs an ERROR. Scopes nest, an inner one adding its codes to the outer ones',
+    /// and end in reverse order (asserted).
     /// </summary>
     class expected_error_scope {
         private:
@@ -72,6 +89,7 @@ namespace conjure::platform::glfw {
             const expected_error_scope *mOuter = nullptr;
 
         public:
+            explicit expected_error_scope(expected_failure call) noexcept;
             explicit expected_error_scope(int code) noexcept;
             expected_error_scope(int code, int otherCode) noexcept;
             ~expected_error_scope();

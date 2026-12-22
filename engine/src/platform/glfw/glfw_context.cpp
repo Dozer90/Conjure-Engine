@@ -202,6 +202,21 @@ std::string_view conjure::platform::glfw::error_name(int code) noexcept {
     }
 }
 
+std::array<int, 2> conjure::platform::glfw::expected_error_codes(expected_failure call) noexcept {
+    switch (call) {
+        case expected_failure::CURSOR_MODE:
+            return {GLFW_FEATURE_UNAVAILABLE, GLFW_FEATURE_UNIMPLEMENTED};
+        case expected_failure::CURSOR_SHAPE:
+            return {GLFW_CURSOR_UNAVAILABLE, GLFW_CURSOR_UNAVAILABLE};
+        case expected_failure::CLIPBOARD_TEXT:
+            return {GLFW_FORMAT_UNAVAILABLE, GLFW_FORMAT_UNAVAILABLE};
+    }
+    return {GLFW_NO_ERROR, GLFW_NO_ERROR};
+}
+
+expected_error_scope::expected_error_scope(expected_failure call) noexcept :
+    expected_error_scope(expected_error_codes(call)[0], expected_error_codes(call)[1]) {}
+
 expected_error_scope::expected_error_scope(int code) noexcept :
     expected_error_scope(code, code) {}
 

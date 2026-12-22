@@ -441,8 +441,9 @@ TEST_SUITE("platform/backend_conformance") {
     ) {
         CONJURE_CONFORMANCE_BEGIN();
         testing::memory_guard guard = {};
+        // No allow_errors: a clipboard without text is the caller's CLIPBOARD_UNAVAILABLE, which glfw's error callback
+        // may log at DEBUG only (code sweep F284).
         testing::log_capture logs = {};
-        logs.allow_errors();    // glfw reports an empty OS clipboard through its error callback (ERROR)
         const std::unique_ptr<window> created = create_or_fail<Factory>();
 
         // The null clipboard starts empty; the OS clipboard holds whatever the developer last copied,
@@ -1055,6 +1056,55 @@ TEST_SUITE("platform/backend_conformance") {
             CHECK_FALSE(glfw::error_expected(FEATURE_UNIMPLEMENTED));
         }
         CHECK_FALSE(glfw::error_expected(CURSOR_UNAVAILABLE));
+    }
+
+    TEST_CASE("glfw - the cursor calls name the codes they fail with when a desktop lacks a mode or a shape") {
+        constexpr int PLATFORM_ERROR = 0x00010008;
+        constexpr int CURSOR_UNAVAILABLE = 0x0001000B;
+        constexpr int FEATURE_UNAVAILABLE = 0x0001000C;
+        constexpr int FEATURE_UNIMPLEMENTED = 0x0001000D;
+        REQUIRE(glfw::error_name(CURSOR_UNAVAILABLE) == "GLFW_CURSOR_UNAVAILABLE");
+        REQUIRE(glfw::error_name(FEATURE_UNAVAILABLE) == "GLFW_FEATURE_UNAVAILABLE");
+        REQUIRE(glfw::error_name(FEATURE_UNIMPLEMENTED) == "GLFW_FEATURE_UNIMPLEMENTED");
+        const std::array<int, 2> mode = glfw::expected_error_codes(glfw::expected_failure::CURSOR_MODE);
+        CHECK(mode[0] == FEATURE_UNAVAILABLE);
+        CHECK(mode[1] == FEATURE_UNIMPLEMENTED);
+        const std::array<int, 2> shape = glfw::expected_error_codes(glfw::expected_failure::CURSOR_SHAPE);
+        CHECK(shape[0] == CURSOR_UNAVAILABLE);
+        CHECK(shape[1] == CURSOR_UNAVAILABLE);
+        {
+            const glfw::expected_error_scope changing(glfw::expected_failure::CURSOR_MODE);
+            CHECK(glfw::error_expected(FEATURE_UNAVAILABLE));
+            CHECK(glfw::error_expected(FEATURE_UNIMPLEMENTED));
+            CHECK_FALSE(glfw::error_expected(CURSOR_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(PLATFORM_ERROR));
+        }
+        {
+            const glfw::expected_error_scope creating(glfw::expected_failure::CURSOR_SHAPE);
+            CHECK(glfw::error_expected(CURSOR_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(FEATURE_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(PLATFORM_ERROR));
+        }
+    }
+
+    TEST_CASE("regression - code sweep F284 a clipboard without text is an expected failure of reading it") {
+        // Reading a clipboard that holds no text logged an ERROR of the backend, though the caller answers
+        // CLIPBOARD_UNAVAILABLE for it and nothing is wrong. The error callback logs at DEBUG what the scope of the
+        // call expects: the code of a clipboard without text, and not the one of a clipboard that cannot be opened.
+        constexpr int PLATFORM_ERROR = 0x00010008;
+        constexpr int FORMAT_UNAVAILABLE = 0x00010009;
+        REQUIRE(glfw::error_name(PLATFORM_ERROR) == "GLFW_PLATFORM_ERROR");
+        REQUIRE(glfw::error_name(FORMAT_UNAVAILABLE) == "GLFW_FORMAT_UNAVAILABLE");
+        const std::array<int, 2> codes = glfw::expected_error_codes(glfw::expected_failure::CLIPBOARD_TEXT);
+        CHECK(codes[0] == FORMAT_UNAVAILABLE);
+        CHECK(codes[1] == FORMAT_UNAVAILABLE);
+        CHECK_FALSE(glfw::error_expected(FORMAT_UNAVAILABLE));
+        {
+            const glfw::expected_error_scope reading(glfw::expected_failure::CLIPBOARD_TEXT);
+            CHECK(glfw::error_expected(FORMAT_UNAVAILABLE));
+            CHECK_FALSE(glfw::error_expected(PLATFORM_ERROR));
+        }
+        CHECK_FALSE(glfw::error_expected(FORMAT_UNAVAILABLE));
     }
 
     TEST_CASE("regression - code sweep F281 [window] glfw fullscreen extras follow every shown unminimised window") {
