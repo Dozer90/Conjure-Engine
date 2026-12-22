@@ -1,7 +1,8 @@
 # conjure_platform_tests: one file per public header plus the topic files docs/design/11_platform.md
-# section 10 names, and test_content_scale.cpp over the private content_scale.h of the glfw backend's
-# scale rules. Everything runs headless on the null backend; the glfw half of the conformance
-# suite is tagged [window] and skips (exit 77) without CONJURE_TEST_WINDOW=1.
+# section 10 names, and test_content_scale.cpp and test_key_modifiers.cpp over the private content_scale.h and
+# key_modifiers.h of the glfw backend's scale and modifier rules. Everything runs headless on the null
+# backend; the glfw half of the conformance suite is tagged [window] and skips (exit 77) without
+# CONJURE_TEST_WINDOW=1.
 
 if(NOT TARGET conjure::platform)
     return()
@@ -20,6 +21,7 @@ conjure_add_test_module(platform
         test_input.cpp
         test_input_state.cpp
         test_key.cpp
+        test_key_modifiers.cpp
         test_log_category.cpp
         test_monitor.cpp
         test_mouse_button.cpp

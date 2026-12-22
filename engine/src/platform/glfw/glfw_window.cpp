@@ -1,6 +1,7 @@
 #include "platform/glfw/glfw_window.h"
 #include "platform/glfw/glfw_context.h"
 #include "platform/glfw/glfw_native.h"
+#include "platform/key_modifiers.h"
 #include "conjure/platform/log_category.h"
 #include "conjure/platform/platform_error.h"
 
@@ -1238,7 +1239,10 @@ void glfw_window::on_key(GLFWwindow *window, int keyCode, int scancode, int acti
     value.keyCode = to_key(keyCode);
     value.scancode = scancode;
     value.action = to_action(action);
-    value.modifiers = to_modifiers(modifiers);
+    // GLFW stores an event in its key states before it calls here, so the key on the other side reads as it is now.
+    const key paired = detail::paired_modifier_key(value.keyCode);
+    const bool pairedDown = paired != key::UNKNOWN && glfwGetKey(window, static_cast<int>(paired)) == GLFW_PRESS;
+    value.modifiers = detail::event_modifiers(value.keyCode, value.action, to_modifiers(modifiers), pairedDown);
     self->mPending.push_back(event(value));
 }
 

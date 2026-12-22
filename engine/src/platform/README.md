@@ -73,6 +73,9 @@ test harness - consumes three types: `window`, `event` and `input_state`.
   `glfw::expected_error_codes` names, per GLFW call, the codes that are a failure its caller reports itself: a
   cursor mode or shape the desktop lacks, and a clipboard that holds no text (`GLFW_FORMAT_UNAVAILABLE`, so
   `clipboard_text()` logs no ERROR for it; a clipboard that cannot be opened still does).
+  A key event's modifier flags follow `key_modifiers.h`: the flag of a modifier key itself comes from the event
+  (set by its press, cleared by its release unless the key on the other side is held), because X11 and Wayland
+  report the modifiers as they were before the event, where Win32 and Cocoa report them as it leaves them.
 - **Null backend** reports `framebuffer_size() == round(window_size() * nullContentScale)`, the same content scale on
   its virtual monitor (until `simulate_monitor_scale(vec2)` changes the monitor's `contentScale` alone: the window's
   `content_scale()` and framebuffer stay, no event is queued, as on a Windows or X11 monitor at 150 %, whose framebuffer
