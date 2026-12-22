@@ -186,6 +186,15 @@ namespace conjure::editor {
         return count;
     }
 
+    bool command_dispatcher::owes_response(u32 clientId) const noexcept {
+        if (pending_count(clientId) > 0) {
+            return true;
+        }
+        return std::any_of(mCompleted.begin(), mCompleted.end(), [clientId](const protocol_response &response) {
+            return response.clientId == clientId;
+        });
+    }
+
     void command_dispatcher::complete(u64 ticket, protocol_response response) {
         const auto position = std::find_if(mPending.begin(), mPending.end(), [ticket](const pending_request &pending) {
             return pending.ticket == ticket;

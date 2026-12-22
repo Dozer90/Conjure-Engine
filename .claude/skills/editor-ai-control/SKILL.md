@@ -57,7 +57,7 @@ that starts the editor with its own pipes, as `--ai-stdio` needs, may run either
 | `--trust-store <file>` | keep remembered answers in `<file>` instead of the user's trust store |
 | `--headless` | null platform, renderer, audio and script host; no window |
 | `--ai-port <n>` | TCP port; default 47820 and nine more are tried when busy; `0` disables the server |
-| `--ai-stdio` | requests on stdin, responses and events on stdout, logs on stderr (not with `--exec`) |
+| `--ai-stdio` | requests on stdin, responses and events on stdout, logs on stderr (not with `--exec`). When stdin ends, every request sent before is still taken and answered (256 a frame), then a headless session without a TCP port exits 0, so a command list can be piped in. The requests behind an asynchronous one do not wait for it, more than eight pending answer `BUSY` and did not run, and an `editor.quit` in the list ends the session without the answers still pending: use `--exec`, which waits for each answer, for a list whose steps depend on each other |
 | `--ai-token <t>` | use `<t>` instead of the generated full-control token; stdio clients must then present a token too. Visible in the process list: only where no other user shares the machine. An empty value is refused |
 | `--ai-inspect-token <t>` | use `<t>` instead of the generated inspect-only token (section 1.1); stdio clients must then present a token too. Must differ from `--ai-token` |
 | `--exec <file>` | run a JSON array or NDJSON of requests, then exit: 0 all ok, 1 a request failed, 2 the project or engine failed to start (also: the project is not trusted, section 1.2), 3 bad arguments or a file that is missing or does not parse (checked before the engine starts, so it fails at once). Never 4: a run that loses the graphics device exits with what its requests reported |
@@ -76,7 +76,10 @@ The bound port is written to `<project>/.conjure/ai_port` and the two tokens to 
 (full control) and `ai_token_inspect` (inspect only, section 1.1), one line each; the token files exist first
 and only your user can read them. Read the port and the token you were asked to use instead of guessing, and
 strip the line end. Connect to `127.0.0.1:<port>`, send newline-terminated JSON, read newline-terminated
-JSON. A line above 16 MiB disconnects the client (`MESSAGE_TOO_LARGE`).
+JSON. A line above 16 MiB disconnects the client: what was sent before it is still run and answered, then
+`MESSAGE_TOO_LARGE` is the last line you get. The lines behind it are never read and get no answer, and the exit
+code of a headless `--ai-stdio` session stays 0. Over TCP, what your socket has not taken by then is cut, so a
+connection that ends without `MESSAGE_TOO_LARGE`, or in the middle of a line, may mean this as well.
 
 ```bash
 port=$(tr -d '\r\n' < "<project>/.conjure/ai_port")

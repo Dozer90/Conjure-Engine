@@ -27,6 +27,7 @@
 #include "conjure/scene/scene_manager.h"
 #include "editor/core/protocol/stdio_transport.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -106,6 +107,36 @@ namespace {
         editor.pump(1);
         REQUIRE(editor.context().project() != nullptr);
         REQUIRE(editor.context().project()->description().name == "other");
+    }
+
+    /// <summary>
+    /// The ids of the successful responses among the lines of 'output', in the order they were written. Events
+    /// and failed responses are left out.
+    /// </summary>
+    [[nodiscard]] std::vector<i64> answered_ids(const std::string &output) {
+        std::vector<i64> ids = {};
+        std::istringstream lines(output);
+        std::string line = {};
+        while (std::getline(lines, line)) {
+            const core::result<protocol_response> response = parse_response(line);
+            if (response.has_value() && response.value().ok && response.value().id.root().is_number()) {
+                ids.push_back(response.value().id.root().as_i64());
+            }
+        }
+        return ids;
+    }
+
+    /// <summary>
+    /// Pumps 'editor' a frame at a time until its server says the standard input's client is closed, at most
+    /// 'limit' frames, and returns how many frames that took.
+    /// </summary>
+    u32 pump_until_stdio_closed(editor_test::headless_editor &editor, u32 limit) {
+        u32 frames = 0;
+        while (!editor.application().server().stdio_closed() && frames < limit) {
+            editor.pump(1);
+            ++frames;
+        }
+        return frames;
     }
 }
 
@@ -1155,5 +1186,149 @@ TEST_SUITE("editor/editor_context") {
             CAPTURE(text);
             CHECK_FALSE(parse_shading_mode(text).has_value());
         }
+    }
+
+    TEST_CASE("regression - #356 every request piped into standard input is answered before its client is closed") {
+        // Before the fix the end of standard input closed the client one poll later and threw away the requests
+        // that still waited behind the 256 a frame takes: of 1,000 piped requests 256 were answered, and a
+        // headless --ai-stdio session then exited with code 0.
+        constexpr usize REQUESTS = 1000;
+        std::string piped = {};
+        for (usize id = 1; id <= REQUESTS; ++id) {
+            piped += std::format(R"({{"id":{},"cmd":"entity.create","args":{{"name":"piped_{}"}}}})", id, id);
+            piped += '\n';
+        }
+        // The streams outlive the editor, whose server owns the transport that reads and writes them.
+        std::istringstream input(piped);
+        std::ostringstream output = {};
+        editor_test::headless_editor editor = {};
+        protocol_server &server = editor.application().server();
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        const usize entitiesBefore = editor.context().world().entity_count();
+
+        // Four frames take 1,000 requests at 256 a frame, and the close follows; the limit is far past that.
+        const u32 frames = pump_until_stdio_closed(editor, 64);
+        CHECK(server.stdio_closed());
+        CHECK(frames >= 4);
+        const std::vector<i64> answered = answered_ids(output.str());
+        REQUIRE(answered.size() == REQUESTS);
+        // In the order they were sent.
+        CHECK(answered.front() == 1);
+        CHECK(answered.back() == static_cast<i64>(REQUESTS));
+        CHECK(std::is_sorted(answered.begin(), answered.end()));
+        CHECK(editor.context().world().entity_count() == entitiesBefore + REQUESTS);
+        CHECK(server.backlog_count() == 0);
+    }
+
+    TEST_CASE("regression - #356 a request that takes several frames is answered although standard input has ended") {
+        // Before the fix the close that followed the end of the input cancelled what the client still waited for:
+        // the wait below was never answered.
+        std::istringstream input(
+          "{\"id\":1,\"cmd\":\"entity.create\",\"args\":{\"name\":\"first\"}}\n"
+          "{\"id\":2,\"cmd\":\"editor.wait_frames\",\"args\":{\"frames\":5}}\n"
+        );
+        std::ostringstream output = {};
+        editor_test::headless_editor editor = {};
+        protocol_server &server = editor.application().server();
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+
+        // Two frames in, the input's end has been noticed and the wait is still parked: the client stays.
+        editor.pump(2);
+        CHECK_FALSE(server.stdio_closed());
+        CHECK(editor.context().dispatcher().pending_count() == 1);
+        CHECK(answered_ids(output.str()) == std::vector<i64>{1});
+
+        const u32 frames = pump_until_stdio_closed(editor, 64);
+        CHECK(server.stdio_closed());
+        CHECK(frames < 64);
+        CHECK(answered_ids(output.str()) == std::vector<i64>{1, 2});
+        CHECK(editor.context().dispatcher().pending_count() == 0);
+    }
+
+    TEST_CASE("regression - #356 the requests piped ahead of a line past the size limit are answered before the "
+      "session ends") {
+        // Before the fix that line disconnected the client at once: the output stopped there, so not one of the
+        // requests ahead of it was answered, and all but the 256 of that frame were dropped unrun.
+        constexpr usize LINE_LIMIT = 256;
+        constexpr usize CREATED = 599;
+        std::string piped = {};
+        for (usize id = 1; id <= CREATED; ++id) {
+            piped += std::format(R"({{"id":{},"cmd":"entity.create","args":{{"name":"ahead_{}"}}}})", id, id);
+            piped += '\n';
+        }
+        // The last request ahead of the bad line takes several frames.
+        piped += std::format(R"({{"id":{},"cmd":"editor.wait_frames","args":{{"frames":5}}}})", CREATED + 1);
+        piped += '\n';
+        piped += std::string(LINE_LIMIT * 2, 'x');
+        piped += '\n';
+        piped += std::format(R"({{"id":{},"cmd":"entity.create","args":{{"name":"behind"}}}})", CREATED + 2);
+        piped += '\n';
+        std::istringstream input(piped);
+        std::ostringstream output = {};
+        editor_test::headless_editor editor = {};
+        protocol_server &server = editor.application().server();
+        CONJURE_REQUIRE_OK(
+          server.add_transport(std::make_unique<stdio_transport>(input, output, false, LINE_LIMIT))
+        );
+        const usize entitiesBefore = editor.context().world().entity_count();
+
+        const u32 frames = pump_until_stdio_closed(editor, 64);
+        CHECK(server.stdio_closed());
+        // More than the three frames the requests take at 256 a frame: the wait is answered first.
+        CHECK(frames > 3);
+        CHECK(frames < 64);
+        const std::vector<i64> answered = answered_ids(output.str());
+        REQUIRE(answered.size() == CREATED + 1);
+        CHECK(answered.front() == 1);
+        CHECK(answered.back() == static_cast<i64>(CREATED + 1));
+        CHECK(std::is_sorted(answered.begin(), answered.end()));
+        // The bad line was refused on the last line of the output, behind every answer, and nothing behind it ran.
+        const std::string written = output.str();
+        const usize refusal = written.find("MESSAGE_TOO_LARGE");
+        REQUIRE(refusal != std::string::npos);
+        CHECK(written.find('\n', refusal) == written.size() - 1);
+        CHECK(editor.context().world().entity_count() == entitiesBefore + CREATED);
+        CHECK(editor.context().dispatcher().pending_count() == 0);
+    }
+
+    TEST_CASE("regression - #356 requests held behind a project.open are answered although standard input has ended") {
+        // project.open restarts the engine after its frame, and the requests read with it are held for the new
+        // project (code sweep F091). The end of the input is reported while they are held: before the fix that
+        // closed the client, and the held requests went with it.
+        // The streams outlive the editor, whose server owns the transport that reads and writes them.
+        std::istringstream input = {};
+        std::ostringstream output = {};
+        editor_test::headless_editor editor = {};
+        const std::filesystem::path next = editor.project_directory() / "piped";
+        editor_test::write_project(next, "Piped");
+        editor.trust_project(next);
+        const std::vector<std::pair<std::string_view, core::json::document>> commands = {
+          {"project.open", core::json::object({{"path", next.generic_string()}, {"discard", true}})},
+          {"scene.new", core::json::object({{"name", "piped"}, {"path", "scenes/piped.scene.json"}})},
+          {"entity.create", core::json::object({{"name", "made after the open"}})},
+          {"scene.save", core::json::document::object()},
+        };
+        std::string piped = {};
+        for (usize index = 0; index < commands.size(); ++index) {
+            protocol_request request = {};
+            request.id = make_id(static_cast<i64>(index) + 1);
+            request.command = std::string(commands[index].first);
+            request.args = commands[index].second;
+            piped += serialise(request);
+            piped += '\n';
+        }
+        input.str(piped);
+        protocol_server &server = editor.application().server();
+        CONJURE_REQUIRE_OK(server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+
+        const u32 frames = pump_until_stdio_closed(editor, 64);
+        CHECK(server.stdio_closed());
+        CHECK(frames < 64);
+        CHECK(answered_ids(output.str()) == std::vector<i64>{1, 2, 3, 4});
+        REQUIRE(editor.context().project() != nullptr);
+        CHECK(editor.context().project()->description().name == "Piped");
+        const std::filesystem::path saved = next / "assets" / "scenes" / "piped.scene.json";
+        REQUIRE(std::filesystem::is_regular_file(saved));
+        CHECK(editor_test::read_text_file(saved).find("made after the open") != std::string::npos);
     }
 }

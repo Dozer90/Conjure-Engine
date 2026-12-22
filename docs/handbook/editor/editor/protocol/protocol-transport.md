@@ -17,7 +17,7 @@ kind: header
 
 | File | Description |
 |---|---|
-| [`inbound_line`](protocol-transport/inbound-line.md) | One complete line received from a client. <code>oversized</code> marks a line that exceeded the limit (text is then empty): the server answers <code>MESSAGE_TOO_LARGE</code> and disconnects. |
+| [`inbound_line`](protocol-transport/inbound-line.md) | One complete line received from a client. <code>oversized</code> marks a line that exceeded the limit (text is then empty): the server reads nothing more of the client, answers what it sent before, then answers the line with <code>MESSAGE_TOO_LARGE</code> and disconnects the client. |
 
 ## Classes
 

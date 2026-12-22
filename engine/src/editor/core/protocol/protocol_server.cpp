@@ -103,6 +103,10 @@ namespace conjure::editor {
             }
         }
         if (options.aiStdio) {
+            // Tied, as the standard library starts them, every read of std::cin first flushes std::cout and waits for
+            // its lock. The main thread holds that lock while it is blocked on an output pipe that is full, so the
+            // reading thread would stop as well, and with it a script that writes its whole list before it reads.
+            std::cin.tie(nullptr);
             std::unique_ptr<stdio_transport> stdio = std::make_unique<stdio_transport>(std::cin, std::cout, true);
             stdio->set_client_id_allocator([this]() {
                 return mEvents->register_client({});
@@ -145,7 +149,11 @@ namespace conjure::editor {
         return *mLocalLoopback;
     }
 
-    void protocol_server::poll(std::vector<protocol_request> &outRequests, usize maxRequests) {
+    void protocol_server::poll(
+      std::vector<protocol_request> &outRequests,
+      usize maxRequests,
+      const host_busy_query &hostBusy
+    ) {
         std::vector<u32> opened = {};
         std::vector<inbound_line> lines = {};
         std::vector<u32> closed = {};
@@ -160,19 +168,18 @@ namespace conjure::editor {
             for (inbound_line &line : lines) {
                 client_state *client = find(line.clientId);
                 if (client == nullptr || !client->connected || client->closing) {
-                    // Nothing after a disconnect (oversized line, failed handshake) is parsed or executed.
+                    // Nothing after a disconnect or an oversized line is parsed or executed.
                     continue;
                 }
                 if (line.oversized) {
-                    send_line(
-                      line.clientId,
+                    stop_reading(
+                      *client,
                       serialise(make_error_response(
                         null_id().root(),
                         protocol_error_code::MESSAGE_TOO_LARGE,
                         std::format("a line exceeded the limit of {} bytes", MAX_MESSAGE_BYTES)
                       ))
                     );
-                    disconnect(line.clientId);
                     continue;
                 }
                 core::result<protocol_request> parsed = parse_request(line.text);
@@ -181,13 +188,13 @@ namespace conjure::editor {
                     // A line that is not JSON (or too long) has no id to echo; a malformed request may have one.
                     const core::json::document id =
                       code == protocol_error_code::INVALID_REQUEST ? usable_id_of(line.text) : null_id();
-                    send_line(
-                      line.clientId,
-                      serialise(make_error_response(id.root(), code, parsed.get_error().message()))
-                    );
+                    std::string answer = serialise(make_error_response(id.root(), code, parsed.get_error().message()));
                     if (code == protocol_error_code::MESSAGE_TOO_LARGE) {
-                        disconnect(line.clientId);
-                    } else if (!client->spoke) {
+                        stop_reading(*client, std::move(answer));
+                        continue;
+                    }
+                    send_line(line.clientId, answer);
+                    if (!client->spoke) {
                         // Whoever opens with something else than a request is not a protocol client. The case
                         // that matters is a web page posting to the port: its first line is the HTTP request
                         // line, and the JSON it smuggled into the body must never be read (code sweep F187).
@@ -209,13 +216,25 @@ namespace conjure::editor {
                 }
                 mBacklog.push_back(std::move(request));
             }
+            const bool stdio = mTransports[index]->kind() == transport_kind::STDIO;
             for (const u32 id : closed) {
+                client_state *client = find(id);
+                if (stdio && client != nullptr && client->connected && (!client->closing || client->draining)) {
+                    // Standard input ended. That is no broken connection: what arrived before the end is still run
+                    // and answered, and close_drained_clients() closes the client after it (#356).
+                    client->inputEnded = true;
+                    client->draining = true;
+                    continue;
+                }
                 on_client_closed(id);
-            }
-            if (!closed.empty() && mTransports[index]->kind() == transport_kind::STDIO) {
-                mStdioClosed = true;
+                if (stdio) {
+                    mStdioClosed = true;
+                }
             }
         }
+        // Before this poll hands anything out: what an earlier poll handed out has reached the host by now, so the
+        // host can answer for all of it.
+        close_drained_clients(hostBusy);
         const usize count = std::min(maxRequests, mBacklog.size());
         for (usize index = 0; index < count; ++index) {
             outRequests.push_back(std::move(mBacklog[index]));
@@ -294,9 +313,12 @@ namespace conjure::editor {
         if (client == nullptr || !client->connected) {
             return;
         }
+        // At once: a client that was kept for its answers is kept no longer.
         client->closing = true;
+        client->draining = false;
         protocol_transport *transport = transport_of(*client);
         if (transport != nullptr) {
+            send_last_line(*client, *transport);
             transport->disconnect(clientId);
         }
     }
@@ -491,6 +513,61 @@ namespace conjure::editor {
         mClosedQueue.push_back(clientId);
         CONJURE_LOG_INFO(LOG_EDITOR, "ai protocol: client {} disconnected", clientId);
         mEvents->emit(editor_event::CLIENT_DISCONNECTED, core::json::object({{"clientId", clientId}}));
+    }
+
+    void protocol_server::stop_reading(client_state &client, std::string lastLine) noexcept {
+        // Not disconnect(): the requests that arrived before the bad line were sent in good order, so they are still
+        // run and answered. close_drained_clients() sends the answer to the bad line behind theirs, as the client's
+        // last line, and tells the transport (#356). From here on the client no longer counts as an agent.
+        client.closing = true;
+        client.draining = true;
+        client.lastLine = std::move(lastLine);
+    }
+
+    void protocol_server::send_last_line(client_state &client, protocol_transport &transport) {
+        if (!client.lastLine.empty()) {
+            transport.send(client.id, client.lastLine);
+            client.lastLine.clear();
+        }
+    }
+
+    void protocol_server::close_drained_clients(const host_busy_query &hostBusy) {
+        // No ++index after a close: on_client_closed erases the client from mClients.
+        for (usize index = 0; index < mClients.size();) {
+            client_state &client = mClients[index];
+            const u32 id = client.id;
+            if (!client.connected) {
+                // on_client_closed leaves such an entry where it is.
+                ++index;
+                continue;
+            }
+            if (client.draining) {
+                const auto ofClient = [id](const protocol_request &request) {
+                    return request.clientId == id;
+                };
+                if (std::any_of(mBacklog.begin(), mBacklog.end(), ofClient) || (hostBusy && hostBusy(id))) {
+                    ++index;
+                    continue;
+                }
+            } else if (!client.inputEnded) {
+                // Open, or disconnected with a transport that reports the close itself.
+                ++index;
+                continue;
+            }
+            // Nothing is owed to the client any more, or it was disconnected after its input had ended, which its
+            // transport reports no second time: its output ends as well. A transport that does report the close
+            // finds no client by then.
+            const bool stdio = client.kind == transport_kind::STDIO;
+            protocol_transport *transport = transport_of(client);
+            if (transport != nullptr) {
+                send_last_line(client, *transport);
+                transport->disconnect(id);
+            }
+            on_client_closed(id);
+            if (stdio) {
+                mStdioClosed = true;
+            }
+        }
     }
 
     void protocol_server::take_closed(std::vector<u32> &out) {

@@ -70,14 +70,16 @@ ui/panels/             one file per panel; toolbar_panel is the fixed strip unde
 
 ## How a command runs
 
-1. A transport yields a line; `protocol_server::poll` parses it (`PARSE_ERROR`, `INVALID_REQUEST`,
-   `MESSAGE_TOO_LARGE` answered immediately) and caps requests per frame; the backlog carries over.
+1. A transport yields a line; `protocol_server::poll` parses it (`PARSE_ERROR` and `INVALID_REQUEST` answered
+   immediately) and caps requests per frame; the backlog carries over.
    `line_splitter` frames the bytes with a per-line limit and reports an oversized line as a marker at its
    position in the stream; the server marks the client `closing` on `MESSAGE_TOO_LARGE`, on a failed token
    handshake and on a first line that is not a request ("Who may connect"), and ignores the client's remaining
-   lines of that poll. After a client's first request a line that is not valid UTF-8 is a `PARSE_ERROR` and
-   keeps the client connected (04_editor.md table 6 lists `IO_ERROR` + disconnect; the
-   robustness tests pin the gentler behaviour, so the design table is the one to update).
+   lines. The last two disconnect at once. After a line past the limit the client is `draining`: the requests that
+   arrived before the bad line are still run and answered, then `MESSAGE_TOO_LARGE` is sent as the client's last
+   line (`client_state::lastLine`) and the transport is told (#356).
+   After a client's first request a line that is not valid UTF-8 is a `PARSE_ERROR` and
+   keeps the client connected, like any other malformed line.
 2. `command_dispatcher::dispatch`: unknown name -> `UNKNOWN_COMMAND` with `didYouMean`; a command the client's
    token does not open -> `UNAUTHORISED` (see "Who may connect"); the compiled JSON Schema
    of the arguments -> `INVALID_ARGS` naming the path; `REQUIRES_PROJECT`, `REQUIRES_SCENE`, `EDITING_ONLY`,
@@ -245,7 +247,9 @@ trust re-check dropped it) emits `warning {code: "PROJECT_OPEN_FAILED", message,
 `--ai-stdio` reads stdin
 in 64 KiB chunks through a `line_splitter` on a reader thread whose state is shared through a `shared_ptr`: the
 thread is left blocked at exit (documented) and never touches the destroyed transport. Once standard input
-ends, `protocol_server::stdio_closed()` turns true and a headless `--ai-stdio` editor without a TCP server quits
+has ended and every request that arrived before its end is answered (`protocol_server::poll` keeps the client until
+its backlog is empty and `editor_context::holds_work_of` finds nothing of it held, pending or unanswered, #356),
+`protocol_server::stdio_closed()` turns true and a headless `--ai-stdio` editor without a TCP server quits
 with 0 (`editor_application::run`). A headless session with a transport is paced
 (`make_engine_desc` sets `pacing.paceForcedDelta`, 06_engine_loop.md 3.3): 60 frames a second or `--target-hz`,
 so it sleeps between requests; `--exec`, `--export` and a session without a transport run unpaced (F726).

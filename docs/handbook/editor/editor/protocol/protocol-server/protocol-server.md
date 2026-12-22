@@ -153,7 +153,7 @@ class CONJURE_API protocol_server
 <div class="function-declaration" id="function-disconnect-1"><pre><code><span class="k">void</span> disconnect(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> clientId);</code></pre></div>
 
-<p>Disconnects one client (its pending replies are the dispatcher&#x27;s to cancel).</p>
+<p>Disconnects one client at once, whatever of it still waits (its pending replies are the dispatcher&#x27;s to cancel). A client that sent a line past the size limit and was kept for its answers is sent <code>MESSAGE_TOO_LARGE</code> as its last line here as well. Over TCP, what the socket has not taken by then is cut, that line included.</p>
 
 #### `flush` {#function-flush}
 
@@ -187,9 +187,10 @@ class CONJURE_API protocol_server
 
 <div class="function-declaration" id="function-poll-1"><pre><code><span class="k">void</span> poll(
     std::vector&lt;<a href="../protocol-message/protocol-request.html">protocol_request</a>&gt; &amp;outRequests,
-    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> maxRequests = DEFAULT_REQUESTS_PER_FRAME);</code></pre></div>
+    <a href="../../../../engine/core/types.html#symbol-usize">usize</a> maxRequests = DEFAULT_REQUESTS_PER_FRAME,
+    <span class="k">const</span> <a href="../protocol-server.html#symbol-protocol-server-host-busy-query">host_busy_query</a> &amp;hostBusy = {});</code></pre></div>
 
-<p>Accepts, reads and parses: new clients are registered with the broadcaster (<code>client.connected</code> is emitted to the others), lines become requests (<code>PARSE_ERROR</code> / <code>INVALID_REQUEST</code> responses are sent at once), the token handshake is enforced, closed clients are unregistered. Three things disconnect a client and drop its later lines of the same poll: <code>MESSAGE_TOO_LARGE</code>, a failed handshake, and a first line that is not a request (<code>PARSE_ERROR</code> or <code>INVALID_REQUEST</code> before any line of the client parsed; on every transport, so that an HTTP request sent to the port by a web page ends at its request line and the JSON in its body is never read). At most <code>maxRequests</code> are returned; the rest wait for the next poll.</p>
+<p>Accepts, reads and parses: new clients are registered with the broadcaster (<code>client.connected</code> is emitted to the others), lines become requests (<code>PARSE_ERROR</code> / <code>INVALID_REQUEST</code> responses are sent at once), the token handshake is enforced, closed clients are unregistered. Three things end the reading of a client, so that none of its later lines is parsed: <code>MESSAGE_TOO_LARGE</code>, a failed handshake, and a first line that is not a request (<code>PARSE_ERROR</code> or <code>INVALID_REQUEST</code> before any line of the client parsed; on every transport, so that an HTTP request sent to the port by a web page ends at its request line and the JSON in its body is never read). The last two disconnect the client at once. At most <code>maxRequests</code> are returned; the rest wait for the next poll. The end of standard input is no broken connection: every request that arrived before it is still handed out, run and answered. Its client is closed by the first poll that finds none of its requests waiting here and for which <code>hostBusy</code> answers <code>false</code> (no query: the host holds none). A line past the size limit is treated the same way on every transport: nothing after it is read, but the requests that arrived before it were sent in good order, so they are run and answered first. The answer to the line itself, <code>MESSAGE_TOO_LARGE</code>, is the last line the client gets, and the client is disconnected behind it. Over TCP an answer is queued, and what the socket has not taken when the client is disconnected is cut, as the last response of a disconnected client always could be. A client disconnected with <code><a href="#function-disconnect-1">disconnect</a>()</code> (a refused handshake, a first line that is no request, too many bytes queued for it), and a TCP or loopback client that left, is closed by the poll that hears of it, as before, and its waiting requests are dropped.</p>
 
 #### `port_file` {#function-port-file}
 
@@ -251,7 +252,7 @@ class CONJURE_API protocol_server
 
 <div class="function-declaration" id="function-stdio-closed-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> stdio_closed() <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
 
-<p>True once a stdio transport reported its client closed (standard input ended, or the client was disconnected). A headless --ai-stdio editor without a TCP server quits on it.</p>
+<p>True once the stdio transport&#x27;s client was closed: standard input ended and every request that arrived before its end was answered (see <code><a href="#function-poll-1">poll</a>()</code>), or the client was disconnected. A headless --ai-stdio editor without a TCP server quits on it.</p>
 
 #### `stop` {#function-stop}
 
@@ -291,6 +292,11 @@ class CONJURE_API protocol_server
 <div class="function-declaration" id="function-check-handshake-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> check_handshake(
     <a href="client-state.html">client_state</a> &amp;client,
     <span class="k">const</span> <a href="../protocol-message/protocol-request.html">protocol_request</a> &amp;request);</code></pre></div>
+
+#### `close_drained_clients` {#function-close-drained-clients}
+
+<div class="function-declaration" id="function-close-drained-clients-1"><pre><code><span class="k">void</span> close_drained_clients(
+    <span class="k">const</span> <a href="../protocol-server.html#symbol-protocol-server-host-busy-query">host_busy_query</a> &amp;hostBusy);</code></pre></div>
 
 #### `deliver_event` {#function-deliver-event}
 
@@ -334,11 +340,23 @@ class CONJURE_API protocol_server
 
 <div class="function-declaration" id="function-rewrite-token-files-1"><pre><code><span class="k">void</span> rewrite_token_files();</code></pre></div>
 
+#### `send_last_line` {#function-send-last-line}
+
+<div class="function-declaration" id="function-send-last-line-1"><pre><code><span class="k">void</span> send_last_line(
+    <a href="client-state.html">client_state</a> &amp;client,
+    <a href="../protocol-transport/protocol-transport.html">protocol_transport</a> &amp;transport);</code></pre></div>
+
 #### `send_line` {#function-send-line}
 
 <div class="function-declaration" id="function-send-line-1"><pre><code><span class="k">void</span> send_line(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> clientId,
     std::string_view line);</code></pre></div>
+
+#### `stop_reading` {#function-stop-reading}
+
+<div class="function-declaration" id="function-stop-reading-1"><pre><code><span class="k">void</span> stop_reading(
+    <a href="client-state.html">client_state</a> &amp;client,
+    std::string lastLine) <span class="k">noexcept</span>;</code></pre></div>
 
 #### `transport_of` {#function-transport-of}
 

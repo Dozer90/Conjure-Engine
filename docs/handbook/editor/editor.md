@@ -78,11 +78,13 @@ one copy of their values.
 
 ### How a command runs
 
-1. A transport yields a line; `protocol_server::poll` parses it (`PARSE_ERROR`, `INVALID_REQUEST`,
-   `MESSAGE_TOO_LARGE` answered at once) and caps requests per frame, carrying the backlog over. `line_splitter`
+1. A transport yields a line; `protocol_server::poll` parses it (`PARSE_ERROR` and `INVALID_REQUEST` answered
+   at once) and caps requests per frame, carrying the backlog over. `line_splitter`
    frames the bytes with the 16 MiB limit and reports an oversized line as a marker; the server marks the client
    `closing` on `MESSAGE_TOO_LARGE`, on a failed token handshake and on a first line that is not a request
-   ([The gate](#the-gate-tokens-and-the-first-line)). After a client's first request a line that is not valid
+   ([The gate](#the-gate-tokens-and-the-first-line)). `MESSAGE_TOO_LARGE` is the last line such a client gets: the
+   requests it sent before the oversized line are answered first, and the lines behind it are never read.
+   After a client's first request a line that is not valid
    UTF-8 is a `PARSE_ERROR` that keeps the client connected; the robustness tests verify this behaviour.
 2. `command_dispatcher::dispatch`: unknown name -> `UNKNOWN_COMMAND` with `didYouMean` (none for a name over 128
    bytes, whose edit distance would stall the frame; the message quotes at most 128 bytes, cut on a code point

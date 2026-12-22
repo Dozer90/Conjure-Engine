@@ -22,7 +22,9 @@
 // over string streams) poll() reads the stream itself. The reader state is shared with the thread through a
 // shared_ptr: a thread blocked in a read when the transport is destroyed (the documented --ai-stdio exit path)
 // keeps the state alive and never touches the transport. Responses and events are written and flushed on the
-// main thread.
+// main thread. The end of the input is reported as the client's close, one poll after the last lines, and only
+// the reading ends with it: lines sent later are still written, until disconnect(), because the answers to the
+// requests that arrived before the end are still owed (protocol_server closes the client once they went out).
 
 namespace conjure::editor {
 
@@ -50,8 +52,8 @@ namespace conjure::editor {
             bool mStarted = false;
             bool mOpened = false;
             bool mEofSeen = false;                           // EOF noticed by a poll; the next poll reports the close
-            bool mClosedReported = false;
-            bool mDisconnected = false;
+            bool mClosedReported = false;                    // the close was reported; nothing more is read
+            bool mDisconnected = false;                      // disconnect() was called; nothing more is written
 
         public:
             /// <summary>

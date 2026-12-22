@@ -31,7 +31,8 @@ namespace conjure::editor {
 
     /// <summary>
     /// One complete line received from a client. 'oversized' marks a line that exceeded the limit (text is
-    /// then empty): the server answers MESSAGE_TOO_LARGE and disconnects.
+    /// then empty): the server reads nothing more of the client, answers what it sent before, then answers
+    /// the line with MESSAGE_TOO_LARGE and disconnects the client.
     /// </summary>
     struct inbound_line {
         std::string text = "";
@@ -79,7 +80,9 @@ namespace conjure::editor {
             virtual void send(u32 clientId, std::string_view line) = 0;
 
             /// <summary>
-            /// Closes a client; the next poll() reports it closed.
+            /// Closes a client: nothing more is sent to it. The next poll() reports it closed, unless the
+            /// transport has reported that client closed already (standard input, whose end of input is its
+            /// close report).
             /// </summary>
             virtual void disconnect(u32 clientId) = 0;
 

@@ -14,6 +14,7 @@
 #include "conjure/core/types.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -23,9 +24,11 @@
 // (access, open transaction bookkeeping is the undo stack's), parses inbound lines into requests, serialises
 // responses and events, applies the token handshake, the first-line rule, the MESSAGE_TOO_LARGE disconnect
 // and the backlog policy (drop `log` events above 8 MiB, disconnect above 64 MiB), and keeps the audit log of
-// the commands its clients had dispatched. Main thread only: the transports report connects and disconnects
-// through poll() on that thread (the stdio reader thread only fills its own queue), so the client list and the
-// counts read from it need no lock.
+// the commands its clients had dispatched. A client that left is closed by the poll that hears of it and its
+// waiting requests are dropped. Two clients stay until what they sent is answered (poll()): the client of standard
+// input once its input has ended, and a client that sent a line past the size limit, of which nothing more is
+// read. Main thread only: the transports report connects and disconnects through poll() on that thread (the stdio
+// reader thread only fills its own queue), so the client list and the counts read from it need no lock.
 //
 // Who must present a token (decisions D23 and D24 of 04_editor.md, code sweep F740 and F187): a TCP client
 // always, because any program of the machine and any web page can reach a loopback port; a stdio or loopback
@@ -52,9 +55,16 @@ namespace conjure::editor {
         transport_kind kind = transport_kind::LOCAL;
         usize transportIndex = 0;
         u64 droppedLogEvents = 0;                           // since the last events.dropped report
+        std::string lastLine = "";                          // the answer to its line past the size limit, kept back:
+                                                            // the last line it gets, just before the disconnect
         access_level access = access_level::NONE;           // what the transport gave or the last hello granted
         bool connected = true;
-        bool closing = false;                               // disconnect() was called; later lines are ignored
+        bool closing = false;                               // the server reads no further line of it (disconnect(),
+                                                            // or a line past the size limit); no agent any more
+        bool inputEnded = false;                            // standard input ended: its transport reports no close
+                                                            // after that
+        bool draining = false;                              // what it sent is still run and answered; closed once
+                                                            // nothing of it waits (poll())
         bool spoke = false;                                 // a line of the client parsed as a request
 
         /// <summary>
@@ -77,6 +87,13 @@ namespace conjure::editor {
             /// </summary>
             static constexpr usize TOKEN_SEARCH_BYTES = KIB;
 
+            /// <summary>
+            /// Asked by poll() about a client it keeps only until its requests are answered (its standard input
+            /// has ended, or it sent a line past the size limit): true while the host still holds a request of
+            /// that client, runs one, or has an answer to one that it has not sent yet.
+            /// </summary>
+            using host_busy_query = std::function<bool(u32 clientId)>;
+
         private:
             event_broadcaster *mEvents = nullptr;
             std::vector<std::unique_ptr<protocol_transport>> mTransports = {};
@@ -95,7 +112,7 @@ namespace conjure::editor {
             bool mTokenExplicit = false;                    // --ai-token / set_token gave mToken
             bool mInspectTokenExplicit = false;             // --ai-inspect-token / set_inspect_token gave it
             bool mRunning = false;
-            bool mStdioClosed = false;                      // a stdio transport reported its client closed
+            bool mStdioClosed = false;                      // the stdio transport's client was closed
 
         public:
             explicit protocol_server(event_broadcaster &events);
@@ -145,14 +162,32 @@ namespace conjure::editor {
             /// <summary>
             /// Accepts, reads and parses: new clients are registered with the broadcaster (client.connected is
             /// emitted to the others), lines become requests (PARSE_ERROR / INVALID_REQUEST responses are sent
-            /// at once), the token handshake is enforced, closed clients are unregistered. Three things
-            /// disconnect a client and drop its later lines of the same poll: MESSAGE_TOO_LARGE, a failed
+            /// at once), the token handshake is enforced, closed clients are unregistered. Three things end
+            /// the reading of a client, so that none of its later lines is parsed: MESSAGE_TOO_LARGE, a failed
             /// handshake, and a first line that is not a request (PARSE_ERROR or INVALID_REQUEST before any
             /// line of the client parsed; on every transport, so that an HTTP request sent to the port by a
-            /// web page ends at its request line and the JSON in its body is never read). At most maxRequests
-            /// are returned; the rest wait for the next poll.
+            /// web page ends at its request line and the JSON in its body is never read). The last two
+            /// disconnect the client at once. At most maxRequests are returned; the rest wait for the next
+            /// poll.
+            ///
+            /// The end of standard input is no broken connection: every request that arrived before it is
+            /// still handed out, run and answered. Its client is closed by the first poll that finds none of
+            /// its requests waiting here and for which hostBusy answers false (no query: the host holds none).
+            /// A line past the size limit is treated the same way on every transport: nothing after it is
+            /// read, but the requests that arrived before it were sent in good order, so they are run and
+            /// answered first. The answer to the line itself, MESSAGE_TOO_LARGE, is the last line the client
+            /// gets, and the client is disconnected behind it. Over TCP an answer is queued, and what the
+            /// socket has not taken when the client is disconnected is cut, as the last response of a
+            /// disconnected client always could be.
+            /// A client disconnected with disconnect() (a refused handshake, a first line that is no request,
+            /// too many bytes queued for it), and a TCP or loopback client that left, is closed by the poll
+            /// that hears of it, as before, and its waiting requests are dropped.
             /// </summary>
-            void poll(std::vector<protocol_request> &outRequests, usize maxRequests = DEFAULT_REQUESTS_PER_FRAME);
+            void poll(
+              std::vector<protocol_request> &outRequests,
+              usize maxRequests = DEFAULT_REQUESTS_PER_FRAME,
+              const host_busy_query &hostBusy = {}
+            );
 
             /// <summary>
             /// Queues a response for its client (clientId 0 is the local UI: nothing is sent).
@@ -172,7 +207,10 @@ namespace conjure::editor {
             void stop();
 
             /// <summary>
-            /// Disconnects one client (its pending replies are the dispatcher's to cancel).
+            /// Disconnects one client at once, whatever of it still waits (its pending replies are the
+            /// dispatcher's to cancel). A client that sent a line past the size limit and was kept for its
+            /// answers is sent MESSAGE_TOO_LARGE as its last line here as well. Over TCP, what the socket has
+            /// not taken by then is cut, that line included.
             /// </summary>
             void disconnect(u32 clientId);
 
@@ -352,8 +390,9 @@ namespace conjure::editor {
             void set_project_root(const std::filesystem::path &projectRoot);
 
             /// <summary>
-            /// True once a stdio transport reported its client closed (standard input ended, or the client was
-            /// disconnected). A headless --ai-stdio editor without a TCP server quits on it.
+            /// True once the stdio transport's client was closed: standard input ended and every request that
+            /// arrived before its end was answered (see poll()), or the client was disconnected. A headless
+            /// --ai-stdio editor without a TCP server quits on it.
             /// </summary>
             [[nodiscard]] bool stdio_closed() const noexcept {
                 return mStdioClosed;
@@ -365,6 +404,9 @@ namespace conjure::editor {
             void send_line(u32 clientId, std::string_view line);
             void on_client_opened(usize transportIndex, u32 clientId);
             void on_client_closed(u32 clientId);
+            void stop_reading(client_state &client, std::string lastLine) noexcept;
+            void send_last_line(client_state &client, protocol_transport &transport);
+            void close_drained_clients(const host_busy_query &hostBusy);
             void deliver_event(u32 clientId, const protocol_event &event);
             [[nodiscard]] bool check_handshake(client_state &client, const protocol_request &request);
             [[nodiscard]] bool has_tcp_transport() const noexcept;

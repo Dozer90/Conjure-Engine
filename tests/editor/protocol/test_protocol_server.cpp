@@ -482,12 +482,102 @@ TEST_SUITE("editor/protocol/protocol_server") {
         server.poll(requests);
         REQUIRE(requests.size() == 1);
         CHECK(requests[0].id.root().as_i64() == 1);
+        // The answer to the oversized line is the client's last line (#356): it is not there while the request
+        // ahead of it was only just handed out, and it comes with the poll that finds nothing of the client waiting.
+        CHECK(responses_of(client.receive_all()).empty());
+        server.poll(requests);
         const std::vector<std::string> replies = responses_of(client.receive_all());
         REQUIRE(replies.size() == 1);
         CHECK(replies[0].find("MESSAGE_TOO_LARGE") != std::string::npos);
-        server.poll(requests);
         CHECK_FALSE(client.is_connected());
         CHECK(server.client_count() == 0);
+    }
+
+    TEST_CASE("regression - #356 the requests ahead of an oversized line are handed out and answered before the "
+      "client is disconnected") {
+        // Before the fix the oversized line disconnected the client at once: what it had sent before, in good
+        // order, was dropped with it, and an answer on its way could no longer be sent.
+        event_broadcaster events = {};
+        protocol_server server(events);
+        std::unique_ptr<loopback_transport> loopback = std::make_unique<loopback_transport>(32);
+        loopback_transport *transport = loopback.get();
+        CONJURE_REQUIRE_OK(server.add_transport(std::move(loopback)));
+        loopback_client client = transport->connect();
+        std::vector<protocol_request> requests = {};
+        bool busy = true;
+        const auto hostBusy = [&busy](u32) {
+            return busy;
+        };
+        server.poll(requests, 2, hostBusy);
+        // One packet: three requests, an oversized line, then a request that is never read.
+        client.send_raw(
+          std::string(R"({"id":1,"cmd":"a"})") + "\n" + R"({"id":2,"cmd":"a"})" + "\n" + R"({"id":3,"cmd":"a"})" +
+          "\n" + std::string(100, 'x') + "\n" + R"({"id":4,"cmd":"b"})" + "\n"
+        );
+        server.poll(requests, 2, hostBusy);
+        REQUIRE(requests.size() == 2);
+        // The bad line is not answered yet: its answer follows the answers to what came before it. The client
+        // counts as on its way out, but it stays.
+        std::vector<std::string> replies = responses_of(client.receive_all());
+        CHECK(replies.empty());
+        CHECK(client.is_connected());
+        CHECK(server.client_count() == 1);
+        const client_state *state = server.client(client.client_id());
+        REQUIRE(state != nullptr);
+        CHECK(state->closing);
+
+        // The third request waited behind the cap of two a poll.
+        server.poll(requests, 2, hostBusy);
+        REQUIRE(requests.size() == 3);
+        CHECK(requests[2].id.root().as_i64() == 3);
+        CHECK(client.is_connected());
+        // Its answer still reaches the client.
+        protocol_response response = make_ok_response(requests[2].id.root(), core::json::document::object());
+        response.clientId = client.client_id();
+        server.send(response);
+        replies = responses_of(client.receive_all());
+        REQUIRE(replies.size() == 1);
+        CHECK(replies[0].find(R"("id":3,"ok":true)") != std::string::npos);
+        // The host still runs one of them: the client stays, and the bad line is still unanswered.
+        server.poll(requests, 2, hostBusy);
+        CHECK(client.is_connected());
+        CHECK(server.client_count() == 1);
+        CHECK(responses_of(client.receive_all()).empty());
+
+        // What the client still gets, in this order, before it is gone.
+        std::vector<std::string> lastLines = {};
+        SUBCASE("until the host has answered them: that answer comes first, the answer to the bad line last") {
+            protocol_response late = make_ok_response(requests[0].id.root(), core::json::document::object());
+            late.clientId = client.client_id();
+            server.send(late);
+            busy = false;
+            lastLines = {R"("id":1,"ok":true)", "MESSAGE_TOO_LARGE"};
+        }
+        SUBCASE("or until the client leaves by itself, which waits for nothing") {
+            client.disconnect();
+        }
+        SUBCASE("or until the server disconnects it for another reason, which waits for nothing either") {
+            server.disconnect(client.client_id());
+            lastLines = {"MESSAGE_TOO_LARGE"};
+        }
+        server.poll(requests, 2, hostBusy);
+        // A transport that reports the close a poll later finds no client: the close is told once.
+        server.poll(requests, 2, hostBusy);
+        CHECK_FALSE(client.is_connected());
+        CHECK(server.client_count() == 0);
+        // Whenever the server ends the connection, the answer to the bad line is the last line the client gets.
+        replies = responses_of(client.receive_all());
+        REQUIRE(replies.size() == lastLines.size());
+        for (usize index = 0; index < lastLines.size(); ++index) {
+            CAPTURE(index);
+            CHECK(replies[index].find(lastLines[index]) != std::string::npos);
+        }
+        // The request behind the oversized line was never read.
+        CHECK(requests.size() == 3);
+        std::vector<u32> closed = {};
+        server.take_closed(closed);
+        REQUIRE(closed.size() == 1);
+        CHECK(closed[0] == client.client_id());
     }
 
     TEST_CASE("regression - a failed handshake answers UNAUTHORISED once however many lines were queued") {
@@ -591,6 +681,78 @@ TEST_SUITE("editor/protocol/protocol_server") {
         CHECK(fixture.server.backlog_count() == 0);
         CHECK(fixture.server.client_count() == 0);
         CHECK_FALSE(fixture.events.has_client(client.client_id()));
+    }
+
+    TEST_CASE("regression - #356 protocol_server keeps the standard-input client until its backlog is handed out") {
+        // Before the fix the client was closed one poll after the end of its input, and its backlog went with it.
+        server_fixture fixture = {};
+        std::string piped = {};
+        for (int id = 1; id <= 5; ++id) {
+            piped += std::format("{{\"id\":{},\"cmd\":\"editor.state\"}}\n", id);
+        }
+        std::istringstream input(piped);
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(fixture.server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        const std::vector<protocol_request> first = fixture.poll(2);
+        REQUIRE(first.size() == 2);
+        CHECK(first[0].id.root().as_i64() == 1);
+        CHECK(fixture.server.backlog_count() == 3);
+        // The transport reports the end of the input here; three requests still wait.
+        const std::vector<protocol_request> second = fixture.poll(2);
+        REQUIRE(second.size() == 2);
+        CHECK(second[0].id.root().as_i64() == 3);
+        CHECK_FALSE(fixture.server.stdio_closed());
+        CHECK(fixture.server.client_count() == 1);
+        const std::vector<protocol_request> third = fixture.poll(2);
+        REQUIRE(third.size() == 1);
+        CHECK(third[0].id.root().as_i64() == 5);
+        // A response to a request handed out after the end of the input still reaches the output.
+        protocol_response response = make_ok_response(third[0].id.root(), core::json::document::object());
+        response.clientId = third[0].clientId;
+        fixture.server.send(response);
+        CHECK(output.str().find("\"id\":5") != std::string::npos);
+        // Nothing of the client waits any more: the next poll closes it.
+        CHECK(fixture.poll(2).empty());
+        CHECK(fixture.server.stdio_closed());
+        CHECK(fixture.server.client_count() == 0);
+    }
+
+    TEST_CASE("regression - #356 protocol_server keeps the standard-input client while the host still runs its "
+      "requests") {
+        server_fixture fixture = {};
+        std::istringstream input("{\"id\":1,\"cmd\":\"editor.wait_frames\"}\n");
+        std::ostringstream output = {};
+        CONJURE_REQUIRE_OK(fixture.server.add_transport(std::make_unique<stdio_transport>(input, output, false)));
+        std::vector<protocol_request> requests = {};
+        u32 asked = 0;
+        bool busy = true;
+        const auto hostBusy = [&asked, &busy](u32 clientId) {
+            asked = clientId;
+            return busy;
+        };
+        fixture.server.poll(requests, protocol_server::DEFAULT_REQUESTS_PER_FRAME, hostBusy);
+        REQUIRE(requests.size() == 1);
+        // The end of the input is reported in the second poll. The host says it still runs a request of that
+        // client, so the client stays, for as long as the host says so.
+        for (int poll = 0; poll < 3; ++poll) {
+            CAPTURE(poll);
+            fixture.server.poll(requests, protocol_server::DEFAULT_REQUESTS_PER_FRAME, hostBusy);
+            CHECK_FALSE(fixture.server.stdio_closed());
+            CHECK(fixture.server.client_count() == 1);
+        }
+        CHECK(asked == requests[0].clientId);
+        CHECK(requests.size() == 1);
+        SUBCASE("until the host is done with them") {
+            busy = false;
+        }
+        SUBCASE("or until the server disconnects the client, which does not wait for the host") {
+            // The transport has reported this client's end already and reports nothing more of it: the server's
+            // own pass over the clients whose input ended is what closes it.
+            fixture.server.disconnect(asked);
+        }
+        fixture.server.poll(requests, protocol_server::DEFAULT_REQUESTS_PER_FRAME, hostBusy);
+        CHECK(fixture.server.stdio_closed());
+        CHECK(fixture.server.client_count() == 0);
     }
 
     TEST_CASE("protocol_server - events are serialised to subscribed clients") {
@@ -1818,8 +1980,9 @@ TEST_SUITE("editor/protocol/protocol_server") {
 
     TEST_CASE("protocol_server - an agent the server disconnects stops counting at once") {
         // The server drops an agent itself after a line past the limit (or a backlog past DISCONNECT_BACKLOG_BYTES):
-        // it is on its way out from that poll on, though the transport reports it closed only at the next one, and
-        // the status bar must not show it as connected in between. Without a token the agent is one from the start.
+        // it is on its way out from that poll on, though it is closed only by a later one (here the next, which
+        // finds its first request handed out), and the status bar must not show it as connected in between. Without
+        // a token the agent is one from the start.
         constexpr usize LINE_LIMIT = 64;
         event_broadcaster events = {};
         protocol_server server(events);
@@ -1831,10 +1994,11 @@ TEST_SUITE("editor/protocol/protocol_server") {
         CONJURE_REQUIRE_OK(server.add_transport(std::move(stdio)));
         std::vector<protocol_request> requests = {};
         server.poll(requests);
-        // Its first line was taken, its second answered MESSAGE_TOO_LARGE and the agent disconnected.
+        // Its first line was taken, its second ended the reading and the agent is on its way out. The second is not
+        // answered yet: its answer is the agent's last line (#356).
         REQUIRE(requests.size() == 1);
         CHECK(requests[0].command == "editor.state");
-        CHECK(output.str().find("MESSAGE_TOO_LARGE") != std::string::npos);
+        CHECK(output.str().find("MESSAGE_TOO_LARGE") == std::string::npos);
         const client_state *agent = server.client(transport->client_id());
         REQUIRE(agent != nullptr);
         CHECK(agent->authenticated());
@@ -1843,6 +2007,8 @@ TEST_SUITE("editor/protocol/protocol_server") {
         CHECK(server.client_count() == 1);
         CHECK(server.agent_count() == 0);
         server.poll(requests);
+        // The answer to the bad line is the agent's last line, written by the poll that closes it (#356).
+        CHECK(output.str().find("MESSAGE_TOO_LARGE") != std::string::npos);
         CHECK(server.client_count() == 0);
         CHECK(server.agent_count() == 0);
     }

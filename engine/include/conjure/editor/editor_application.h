@@ -116,7 +116,8 @@ namespace conjure::editor {
             /// --export: runs project.export and returns 0 or 1. --exec: runs the requests initialise() parsed
             /// and returns the headless runner's exit code (2 when --out cannot be written). --export wins when
             /// both are given. Otherwise frames until quit; returns the exit code. A headless --ai-stdio session
-            /// without a TCP server quits by itself and returns 0 once standard input ends.
+            /// without a TCP server quits by itself and returns 0 once standard input has ended and every request
+            /// that arrived before is answered (a pending one with TIMEOUT at the latest).
             /// </summary>
             [[nodiscard]] int run();
 

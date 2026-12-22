@@ -131,6 +131,12 @@ namespace conjure::editor {
             }
 
             /// <summary>
+            /// True while an answer is owed to the client: one of its requests is pending, or the response to
+            /// one completed and resolve_completed() has not taken it yet.
+            /// </summary>
+            [[nodiscard]] bool owes_response(u32 clientId) const noexcept;
+
+            /// <summary>
             /// Completes a parked request (called by async_reply). A failure of client 0 (the UI, which does not
             /// wait for its answers) is logged as a WARN naming the command.
             /// </summary>

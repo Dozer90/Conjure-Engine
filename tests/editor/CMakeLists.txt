@@ -386,6 +386,18 @@ if(TARGET conjure::editor_kit AND TARGET conjure::editor_ui AND TARGET conjure::
     set_tests_properties(editor.kit_labels PROPERTIES LABELS "build" TIMEOUT 120)
 endif()
 
+# A command list piped into --ai-stdio by a script that reads nothing until it has written everything (#356). It needs
+# a child whose input and output are both pipes, which core::process does not give, so it is a Python entry. Its label
+# is that of the [process] cases, whose CI step runs it.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND AND TARGET conjure_editor)
+    add_test(NAME editor.piped_command_list
+        COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/piped_command_list.py"
+            "$<TARGET_FILE:${editorProcessTarget}>"
+    )
+    set_tests_properties(editor.piped_command_list PROPERTIES LABELS "editor;process" TIMEOUT 300)
+endif()
+
 # Every public header of both libraries must compile on its own (build-only check, part of ALL).
 conjure_header_check(conjure_editor_core)
 if(TARGET conjure::editor_kit)

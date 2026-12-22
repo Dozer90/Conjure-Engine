@@ -884,6 +884,12 @@ namespace conjure::editor {
         private:
             void bind_engine(engine::application &engine);
             void forward_log_events();
+
+            /// <summary>
+            /// True while something of the client is still with the editor: a request held back behind a
+            /// project.open, one that is pending, or an answer not sent yet.
+            /// </summary>
+            [[nodiscard]] bool holds_work_of(u32 clientId) const noexcept;
     };
 
     /// <summary>

@@ -171,6 +171,13 @@ class CONJURE_API command_dispatcher
 
 <p>Responses of asynchronous commands issued by client 0 (the UI).</p>
 
+#### `owes_response` {#function-owes-response}
+
+<div class="function-declaration" id="function-owes-response-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> owes_response(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while an answer is owed to the client: one of its requests is pending, or the response to one completed and <code><a href="#function-resolve-completed-1">resolve_completed</a>()</code> has not taken it yet.</p>
+
 #### `pending_count` {#function-pending-count}
 
 <div class="function-declaration" id="function-pending-count-1"><pre><code>[[<span class="na">nodiscard</span>]] <a href="../../../engine/core/types.html#symbol-usize">usize</a> pending_count(

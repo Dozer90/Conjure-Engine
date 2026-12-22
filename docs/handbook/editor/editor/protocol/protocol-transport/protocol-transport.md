@@ -78,7 +78,7 @@ class CONJURE_API protocol_transport
 <div class="function-declaration" id="function-disconnect-1"><pre><code><span class="k">virtual</span> <span class="k">void</span> disconnect(
     <a href="../../../../engine/core/types.html#symbol-u32">u32</a> clientId) = <span class="mi">0</span>;</code></pre></div>
 
-<p>Closes a client; the next <code><a href="#function-poll-1">poll</a>()</code> reports it closed.</p>
+<p>Closes a client: nothing more is sent to it. The next <code><a href="#function-poll-1">poll</a>()</code> reports it closed, unless the transport has reported that client closed already (standard input, whose end of input is its close report).</p>
 
 #### `flush` {#function-flush}
 

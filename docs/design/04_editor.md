@@ -713,6 +713,24 @@ transport (`--ai-port 0` without `--ai-stdio`) are batch runs and keep running t
 - `stdio_transport`: one `core::jobs::dedicated_thread("editor-stdin")` blocks on `std::getline` and
   pushes lines into a mutex-guarded `std::deque<std::string>`; the main thread drains it in `poll()` and
   writes with `std::fwrite` + `fflush`. With `--ai-stdio`, logging goes to stderr and file, never stdout.
+  The end of standard input is no broken connection: every request that arrived before it is still taken and
+  answered, at 256 a frame, and only then is the client closed. `protocol_server::poll` keeps the client while one of
+  its requests waits in the backlog, is held or pending in the editor, or has an answer that was not sent yet
+  (`editor_context::tick` answers for the editor), and a headless `--ai-stdio` session without a TCP server quits
+  with 0 after that. A command list can therefore be piped in, and a last request that takes several frames
+  is answered before the exit. Piped requests do not wait for each other: the ones behind an asynchronous request
+  are dispatched while it is pending, more than eight pending ones of a client answer `BUSY` and did not run, and an
+  `editor.quit` ends the session without the answers still pending. A list whose steps depend on each other belongs
+  to `--exec`, which waits for each answer (3.11). The script may write its whole list before it reads anything:
+  `protocol_server::start` unties `std::cin` from `std::cout`, so the reading thread never waits for a main thread
+  that is blocked on a full output pipe. A line past the size limit ends a client's input in the same way, on every
+  transport: the lines behind it are never read and get no answer, but the requests that arrived before it were
+  sent in good order, so they are run and answered first. `MESSAGE_TOO_LARGE`, the answer to the line itself, stays
+  the client's final line, and the client is disconnected behind it; a headless `--ai-stdio` session still quits
+  with 0. Over TCP the final line is not certain to arrive: what the socket has not taken when the client is
+  disconnected is cut. A TCP or loopback client that leaves is closed at once, as before, and its waiting requests are dropped
+  (amended 2026-12-23, #356: the client was closed one poll after the end of input, so of 1,000 piped requests 256
+  were answered, and the session still exited 0; a line past the limit dropped the requests ahead of it).
 - `loopback_transport`: in-process pair for tests and the UI's AI session panel.
 
 ### 3.13 Play-mode persist
@@ -2052,7 +2070,7 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 
 | Situation | Behaviour |
 |---|---|
-| Malformed JSON line | `PARSE_ERROR` response with `id:null`; client kept, unless it is the client's first line |
+| Malformed JSON line, invalid UTF-8 among it | `PARSE_ERROR` response with `id:null`; client kept, unless it is the client's first line |
 | A client's first line is not a request (not JSON, or JSON without `cmd`) | `PARSE_ERROR` / `INVALID_REQUEST`, then the client is disconnected; its later lines are not read (D24) |
 | A first request that is not `session.hello` with the token, on a transport that requires it | `UNAUTHORISED` (the message names `.conjure/ai_token`, never a token), then the client is disconnected (D23) |
 | A later `session.hello` with a wrong token | `UNAUTHORISED`; the client keeps the access it had |
@@ -2061,7 +2079,7 @@ Listed in 3.16.1 ([`04b_editor_widget_kit.md`](04b_editor_widget_kit.md)): `kit.
 | The token file cannot be written (FAT or exFAT volume, something in the way) | WARN without the token; no `ai_token`; `ai_port` is still written; TCP clients need `--ai-token` (D23). The same, with its own WARN, for `ai_token_inspect` and `--ai-inspect-token` (D25) |
 | The audit log cannot be created or written (a folder at its path, a full disk) | one WARN; no records until the project changes; every command runs as usual (D26) |
 | The audit log's full file cannot be moved to `ai_audit.1.log` (a folder has the name, a program holds a file open) | the full file is emptied in place: the size bound is kept, its records are not (D26) |
-| Line > 16 MiB (`protocol::MAX_MESSAGE_BYTES`) or invalid UTF-8 | final `MESSAGE_TOO_LARGE` / `IO_ERROR` response with `id:null`, then the client is disconnected (R15) |
+| Line > 16 MiB (`protocol::MAX_MESSAGE_BYTES`) | no later line of the client is read; the requests that arrived before the line are still run and answered, then the final `MESSAGE_TOO_LARGE` response with `id:null`, then the client is disconnected (R15; amended 2026-12-23, #356: the requests ahead of the line were dropped with the client) |
 | Missing `cmd` / non-object `args` | `INVALID_REQUEST` |
 | Unknown command | `UNKNOWN_COMMAND` with `details.didYouMean` |
 | Schema violation | `INVALID_ARGS`; message names the offending path |

@@ -11,7 +11,7 @@ kind: header
 | File Path | `engine/include/conjure/editor/protocol/protocol_server.h` |
 | C++ guides | [Access tokens and the audit log](../guides/access-and-audit.md), [The AI control protocol](../guides/ai-protocol.md), [The editor](../guides/index.md), [The toolbar and the status bar](../guides/toolbar-and-status-bar.md) |
 
-<p>The protocol server: owns the transports, the per-client state (access, open transaction bookkeeping is the undo stack&#x27;s), parses inbound lines into requests, serialises responses and events, applies the token handshake, the first-line rule, the <code>MESSAGE_TOO_LARGE</code> disconnect and the backlog policy (drop <code>log</code> events above 8 MiB, disconnect above 64 MiB), and keeps the audit log of the commands its clients had dispatched. Main thread only: the transports report connects and disconnects through <code>poll()</code> on that thread (the stdio reader thread only fills its own queue), so the client list and the counts read from it need no lock.</p>
+<p>The protocol server: owns the transports, the per-client state (access, open transaction bookkeeping is the undo stack&#x27;s), parses inbound lines into requests, serialises responses and events, applies the token handshake, the first-line rule, the <code>MESSAGE_TOO_LARGE</code> disconnect and the backlog policy (drop <code>log</code> events above 8 MiB, disconnect above 64 MiB), and keeps the audit log of the commands its clients had dispatched. A client that left is closed by the poll that hears of it and its waiting requests are dropped. Two clients stay until what they sent is answered (<code>poll()</code>): the client of standard input once its input has ended, and a client that sent a line past the size limit, of which nothing more is read. Main thread only: the transports report connects and disconnects through <code>poll()</code> on that thread (the stdio reader thread only fills its own queue), so the client list and the counts read from it need no lock.</p>
 
 ## Structs
 
@@ -24,6 +24,16 @@ kind: header
 | File | Description |
 |---|---|
 | [`protocol_server`](protocol-server/protocol-server.md) |  |
+
+## Type Aliases
+
+### `protocol_server::host_busy_query` {#symbol-protocol-server-host-busy-query}
+
+```cpp
+using host_busy_query = std::function<bool(u32 clientId)>;
+```
+
+Asked by <code>poll()</code> about a client it keeps only until its requests are answered (its standard input has ended, or it sent a line past the size limit): <code>true</code> while the host still holds a request of that client, runs one, or has an answer to one that it has not sent yet.
 
 <!-- doc-content:notes:start -->
 

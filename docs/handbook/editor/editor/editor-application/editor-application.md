@@ -198,7 +198,7 @@ class CONJURE_API editor_application final : public editor_host
 
 <div class="function-declaration" id="function-run-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">int</span> run();</code></pre></div>
 
-<p>--export: runs <code>project.export</code> and returns 0 or 1. --exec: runs the requests <code><a href="#function-initialise-1">initialise</a>()</code> parsed and returns the headless runner&#x27;s exit code (2 when --out cannot be written). --export wins when both are given. Otherwise frames until quit; returns the exit code. A headless --ai-stdio session without a TCP server quits by itself and returns 0 once standard input ends.</p>
+<p>--export: runs <code>project.export</code> and returns 0 or 1. --exec: runs the requests <code><a href="#function-initialise-1">initialise</a>()</code> parsed and returns the headless runner&#x27;s exit code (2 when --out cannot be written). --export wins when both are given. Otherwise frames until quit; returns the exit code. A headless --ai-stdio session without a TCP server quits by itself and returns 0 once standard input has ended and every request that arrived before is answered (a pending one with <code>TIMEOUT</code> at the latest).</p>
 
 #### `server` {#function-server}
 

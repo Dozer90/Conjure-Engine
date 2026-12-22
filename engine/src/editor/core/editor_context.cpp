@@ -468,13 +468,19 @@ namespace conjure::editor {
 
         // 1. Transports. The requests held back behind a project.open come first, so each client's requests keep
         // their order; new ones are polled only while the cap leaves room (poll still accepts and closes clients).
-        // A held request of a client that left is dropped, as the server drops the backlog of a closed client.
+        // A held request of a client that left is dropped, as the server drops the backlog of a closed client. The
+        // client of standard input does not leave when its input ends, and no client leaves for a line past the
+        // size limit: the server asks here whether anything of it is still held, running or unanswered, and closes
+        // it only after that (#356).
         mInbound.clear();
         if (mServer != nullptr) {
             const usize room = mDeferredInbound.size() < mRequestsPerFrame
                                  ? mRequestsPerFrame - mDeferredInbound.size()
                                  : 0;
-            mServer->poll(mInbound, room);
+            const auto holdsWork = [this](u32 clientId) {
+                return holds_work_of(clientId);
+            };
+            mServer->poll(mInbound, room, holdsWork);
             std::vector<u32> closed = {};
             mServer->take_closed(closed);
             for (const u32 clientId : closed) {
@@ -541,6 +547,16 @@ namespace conjure::editor {
         if (mServer != nullptr) {
             mServer->flush();
         }
+    }
+
+    bool editor_context::holds_work_of(u32 clientId) const noexcept {
+        if (mDispatcher->owes_response(clientId)) {
+            return true;
+        }
+        const auto ofClient = [clientId](const protocol_request &request) {
+            return request.clientId == clientId;
+        };
+        return std::any_of(mDeferredInbound.begin(), mDeferredInbound.end(), ofClient);
     }
 
     void editor_context::register_response_sink(u32 clientId, response_sink sink) {

@@ -469,6 +469,34 @@ TEST_SUITE("editor/command_dispatcher") {
         editor.context().events().unregister_client(client);
     }
 
+    TEST_CASE("command_dispatcher - owes_response holds from an asynchronous dispatch until its answer was taken") {
+        // What the protocol server asks before it closes the client of standard input (#356).
+        editor_test::headless_editor editor = {};
+        command_dispatcher &dispatcher = editor.context().dispatcher();
+        std::optional<protocol_response> captured = std::nullopt;
+        const u32 client = editor.context().events().register_client({});
+        editor.context().register_response_sink(client, [&captured](const protocol_response &response) {
+            captured = response;
+        });
+        CHECK_FALSE(dispatcher.owes_response(client));
+        (void) dispatcher.dispatch(request_of("editor.wait_frames", core::json::object({{"frames", 3}}), client, 5));
+        // Owed to that client, and to no other.
+        CHECK(dispatcher.owes_response(client));
+        CHECK_FALSE(dispatcher.owes_response(client + 1));
+        editor.pump(1);
+        CHECK(dispatcher.owes_response(client));
+        editor.pump(4);
+        REQUIRE(captured.has_value());
+        CHECK_FALSE(dispatcher.owes_response(client));
+        // A request cancelled with its client is owed nothing either.
+        (void) dispatcher.dispatch(request_of("editor.wait_frames", core::json::object({{"frames", 3}}), client, 6));
+        CHECK(dispatcher.owes_response(client));
+        dispatcher.cancel_client(client);
+        CHECK_FALSE(dispatcher.owes_response(client));
+        editor.context().unregister_response_sink(client);
+        editor.context().events().unregister_client(client);
+    }
+
     TEST_CASE("command_dispatcher - the ninth pending request of a client is BUSY") {
         editor_test::headless_editor editor = {};
         command_dispatcher &dispatcher = editor.context().dispatcher();

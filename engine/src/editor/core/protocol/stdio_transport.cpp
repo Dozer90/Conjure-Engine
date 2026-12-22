@@ -81,6 +81,10 @@ namespace conjure::editor {
             }
             return;
         }
+        if (mClosedReported) {
+            // The end of the input was reported: nothing more can arrive.
+            return;
+        }
         if (!mThreaded) {
             while (read_chunk(*mState)) {
             }
@@ -98,12 +102,12 @@ namespace conjure::editor {
             line.clientId = mClientId;
             outLines.push_back(std::move(line));
         }
-        // The close is reported one poll after the end of input so the responses to the last lines still
-        // reach the output stream.
-        if (eof && !mClosedReported) {
+        // The end of the input is reported as the client's close, one poll after its last lines. Only the input has
+        // ended: the output stays open until disconnect(), so that the answers to what arrived before the end can
+        // still be written (#356).
+        if (eof) {
             if (mEofSeen) {
                 mClosedReported = true;
-                mDisconnected = true;
                 outClosed.push_back(mClientId);
             } else {
                 mEofSeen = true;
@@ -142,7 +146,7 @@ namespace conjure::editor {
     }
 
     usize stdio_transport::client_count() const noexcept {
-        return mOpened && !mDisconnected ? 1 : 0;
+        return mOpened && !mDisconnected && !mClosedReported ? 1 : 0;
     }
 
     bool stdio_transport::read_chunk(reader_state &state) {

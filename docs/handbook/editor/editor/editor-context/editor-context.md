@@ -670,6 +670,13 @@ class CONJURE_API editor_context
 
 <div class="function-declaration" id="function-forward-log-events-1"><pre><code><span class="k">void</span> forward_log_events();</code></pre></div>
 
+#### `holds_work_of` {#function-holds-work-of}
+
+<div class="function-declaration" id="function-holds-work-of-1"><pre><code>[[<span class="na">nodiscard</span>]] <span class="k">bool</span> holds_work_of(
+    <a href="../../../engine/core/types.html#symbol-u32">u32</a> clientId) <span class="k">const</span> <span class="k">noexcept</span>;</code></pre></div>
+
+<p>True while something of the client is still with the editor: a request held back behind a <code>project.open</code>, one that is pending, or an answer not sent yet.</p>
+
 <!-- doc-content:notes:start -->
 
 <!-- doc-content:notes:end -->

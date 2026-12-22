@@ -69,6 +69,26 @@ TEST_SUITE("editor/protocol/stdio_transport") {
         transport.stop();
     }
 
+    TEST_CASE("regression - #356 stdio_transport writes responses after the end of input until it is disconnected") {
+        // Before the fix the transport dropped everything sent once it had reported the end of its input, so the
+        // answer to a request that was still running then could not reach standard output.
+        std::istringstream input("{\"id\":1,\"cmd\":\"a\"}\n");
+        std::ostringstream output = {};
+        stdio_transport transport(input, output, false);
+        CONJURE_REQUIRE_OK(transport.start());
+        (void) poll(transport);
+        const polled ended = poll(transport);
+        CHECK(ended.closed.size() == 1);
+        // The end of the input is reported once, and nothing more is read.
+        CHECK(poll(transport).closed.empty());
+        transport.send(transport.client_id(), "{\"id\":1,\"ok\":true}");
+        CHECK(output.str() == "{\"id\":1,\"ok\":true}\n");
+        transport.disconnect(transport.client_id());
+        transport.send(transport.client_id(), "dropped");
+        CHECK(output.str() == "{\"id\":1,\"ok\":true}\n");
+        transport.stop();
+    }
+
     TEST_CASE("stdio_transport - an oversized line is flagged and a disconnect stops output") {
         std::istringstream input(std::string(32, 'x') + "\nok\n");
         std::ostringstream output = {};
