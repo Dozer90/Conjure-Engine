@@ -108,7 +108,7 @@ TEST_SUITE("engine/render_transform") {
         app.shutdown();
     }
 
-    TEST_CASE("render_transform - interpolatePhysics off yields the current pose") {
+    TEST_CASE("render_transform - interpolatePhysics off renders the entity where it is") {
         application app(engine_test::make_desc(half_step_frames(false)));
         CONJURE_REQUIRE_OK(app.initialise());
         CHECK_FALSE(app.context().scenes->transforms().interpolation_enabled());
@@ -116,8 +116,9 @@ TEST_SUITE("engine/render_transform") {
         const ecs::world &world = *app.context().world;
         CONJURE_REQUIRE_OK(app.step_frame());
         CONJURE_REQUIRE_OK(app.step_frame());
-        CHECK(approx_equal(render_position(world, posed.parent), math::vec3(0.0f, 2.0f, 0.0f), 1.0e-3f));
-        CHECK(approx_equal(render_position(world, posed.child), math::vec3(1.0f, 2.0f, 0.0f), 1.0e-3f));
+        // The poses of the component (0 and 2 up) are not read: the body is at the origin, and so it is drawn.
+        CHECK(approx_equal(render_position(world, posed.parent), math::vec3(0.0f, 0.0f, 0.0f), 1.0e-3f));
+        CHECK(approx_equal(render_position(world, posed.child), math::vec3(1.0f, 0.0f, 0.0f), 1.0e-3f));
         app.shutdown();
     }
 

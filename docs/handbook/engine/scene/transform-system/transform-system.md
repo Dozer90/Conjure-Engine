@@ -101,7 +101,7 @@ class CONJURE_API transform_system
 <div class="function-declaration" id="function-set-interpolation-enabled-1"><pre><code><span class="k">void</span> set_interpolation_enabled(
     <span class="k">bool</span> enabled) <span class="k">noexcept</span>;</code></pre></div>
 
-<p>When disabled, interpolated entities render their current pose (alpha 1).</p>
+<p>When disabled, <code><a href="../components/interpolated-transform.html">interpolated_transform</a></code> is left out of the pass: every entity renders its <code><a href="../components/world-transform.html">world_transform</a></code>. The poses of that component are written by fixed steps alone, so a caller disables it for the frames in which no step keeps them current, as the editor does while editing; an entity that is moved there is then drawn where it is. Takes effect at the next run, which rewrites the render pose of every entity that carries the component and of what hangs on it.</p>
 
 ### Private
 

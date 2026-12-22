@@ -119,7 +119,7 @@ TEST_SUITE("scene/transform_system") {
         CONJURE_CHECK_APPROX(translation_of(fixture.world_matrix(child)), math::vec3(1.0f, 0.0f, 0.0f));
     }
 
-    TEST_CASE("transform_system - interpolation disabled uses current pose") {
+    TEST_CASE("transform_system - interpolation disabled draws from the world transform") {
         scene_fixture fixture = {};
         scene::scene &target = fixture.active();
         scene::transform_system &system = fixture.manager.transforms();
@@ -135,15 +135,57 @@ TEST_SUITE("scene/transform_system") {
         CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(2.0f, 0.0f, 0.0f));
         CONJURE_CHECK_APPROX(translation_of(fixture.world_matrix(body)), math::vec3(10.0f, 0.0f, 0.0f));
 
+        // Disabled: the poses of the component are not read, so the entity is drawn where it is.
         system.set_interpolation_enabled(false);
         CHECK_FALSE(system.interpolation_enabled());
         fixture.step_transform();
-        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(4.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(10.0f, 0.0f, 0.0f));
         CHECK(system.last_stats().renderRecomputed == 1);
 
         system.set_interpolation_enabled(true);
         fixture.step_transform();
         CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(2.0f, 0.0f, 0.0f));
+    }
+
+    TEST_CASE("regression - #363 with interpolation disabled a moved entity and its child are drawn where they are") {
+        scene_fixture fixture = {};
+        scene::scene &target = fixture.active();
+        scene::transform_system &system = fixture.manager.transforms();
+        const ecs::entity body = fixture.create("body");
+        const ecs::entity wheel = fixture.create("wheel", body);
+        CONJURE_REQUIRE_OK(target.set_local_transform(body, at(10.0f, 0.0f, 0.0f)));
+        CONJURE_REQUIRE_OK(target.set_local_transform(wheel, at(1.0f, 0.0f, 0.0f)));
+        // The poses a fixed step left behind; no step runs in this case, so nobody writes them again.
+        scene::interpolated_transform pose = {};
+        pose.previous.position = math::vec3(0.0f, 0.0f, 0.0f);
+        pose.current.position = math::vec3(4.0f, 0.0f, 0.0f);
+        CONJURE_REQUIRE_OK(fixture.world.add<scene::interpolated_transform>(body, pose));
+        fixture.frame.interpolationAlpha = 0.5f;
+
+        fixture.step_transform();
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(2.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(wheel)), math::vec3(3.0f, 0.0f, 0.0f));
+
+        system.set_interpolation_enabled(false);
+        fixture.step_transform();
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(10.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(wheel)), math::vec3(11.0f, 0.0f, 0.0f));
+
+        CONJURE_REQUIRE_OK(target.set_local_transform(body, at(12.0f, 0.0f, 0.0f)));
+        fixture.step_transform();
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(12.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(wheel)), math::vec3(13.0f, 0.0f, 0.0f));
+
+        // Nothing moved since: the pass has nothing to write.
+        fixture.step_transform();
+        CHECK(system.last_stats().renderRecomputed == 0);
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(wheel)), math::vec3(13.0f, 0.0f, 0.0f));
+
+        // Enabled again: both follow the poses once more.
+        system.set_interpolation_enabled(true);
+        fixture.step_transform();
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(body)), math::vec3(2.0f, 0.0f, 0.0f));
+        CONJURE_CHECK_APPROX(translation_of(fixture.render_matrix(wheel)), math::vec3(3.0f, 0.0f, 0.0f));
     }
 
     TEST_CASE("compute_world_transform - composes the chain exactly") {

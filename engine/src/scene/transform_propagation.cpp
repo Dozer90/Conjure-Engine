@@ -97,7 +97,7 @@ void transform_system::run(ecs::system_context &context) {
     }
     const u32 runId = mRunCounter;
     const u64 since = context.since_version();
-    const f32 alpha = mInterpolationEnabled ? context.frame().interpolationAlpha : 1.0f;
+    const f32 alpha = context.frame().interpolationAlpha;
 
     mCounters.entitiesVisited.store(0, std::memory_order_relaxed);
     mCounters.worldRecomputed.store(0, std::memory_order_relaxed);
@@ -272,7 +272,10 @@ void transform_system::process_chunk(const level_chunk &item, u32 runId, f32 alp
             ++worldWrites;
         }
 
-        const bool self = poses != nullptr;
+        // With interpolation disabled the poses are not read at all: nothing says that a fixed step wrote them
+        // since the entity last moved (set_interpolation_enabled). A row that was drawn from them until now
+        // still has its flag, so this run rewrites its render pose from its world pose, and its children's.
+        const bool self = poses != nullptr && mInterpolationEnabled;
         const bool subtree = self || parent_in_interpolated_subtree(parentData);
         const bool hadSubtree = has_flag(states[row].flags, transform_state_flags::INTERPOLATED_SUBTREE);
         if (self) {

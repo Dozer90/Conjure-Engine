@@ -106,7 +106,12 @@ namespace conjure::scene {
             void run(ecs::system_context &context);
 
             /// <summary>
-            /// When disabled, interpolated entities render their current pose (alpha 1).
+            /// When disabled, interpolated_transform is left out of the pass: every entity renders its
+            /// world_transform. The poses of that component are written by fixed steps alone, so a caller
+            /// disables it for the frames in which no step keeps them current, as the editor does while
+            /// editing; an entity that is moved there is then drawn where it is. Takes effect at the next
+            /// run, which rewrites the render pose of every entity that carries the component and of what
+            /// hangs on it.
             /// </summary>
             void set_interpolation_enabled(bool enabled) noexcept {
                 mInterpolationEnabled = enabled;

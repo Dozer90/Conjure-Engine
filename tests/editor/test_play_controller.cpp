@@ -7,6 +7,7 @@
 
 #include "conjure/assets/asset_manager.h"
 #include "conjure/core/json/document.h"
+#include "conjure/core/math.h"
 #include "conjure/core/uuid.h"
 #include "conjure/editor/persist_list.h"
 #include "conjure/editor/play_controller.h"
@@ -17,8 +18,10 @@
 #include "conjure/engine/engine_time.h"
 #include "conjure/engine/layer.h"
 #include "conjure/engine/project.h"
+#include "conjure/scene/components.h"
 #include "conjure/scene/scene.h"
 #include "conjure/scene/scene_manager.h"
+#include "conjure/scene/transform_system.h"
 #include "conjure/scripting/native_api.h"
 #include "conjure/scripting/null_script_host.h"
 #include "conjure/scripting/script_class_registry.h"
@@ -87,6 +90,102 @@ namespace {
             }
     };
 }
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+
+namespace {
+
+    /// <summary>
+    /// A "Body" entity at (1, 2) with a "Child" one up on it, in a headless editor: gives the body its components,
+    /// moves it as the gizmo and the inspector do, and checks where the two are and where they are drawn. What is drawn
+    /// is render_world_transform. The entities are found by their guid each time: play.stop makes them anew.
+    /// </summary>
+    class play_controller_drawn_body {
+        private:
+            struct places {
+                math::vec3 is = math::vec3(0.0f);
+                math::vec3 drawn = math::vec3(0.0f);
+            };
+
+        private:
+            editor_test::headless_editor *mEditor = nullptr;
+            std::string mBody = {};
+            std::string mChild = {};
+
+        public:
+            explicit play_controller_drawn_body(editor_test::headless_editor &editor) :
+                mEditor(&editor),
+                mBody(editor.create_entity("Body")),
+                mChild(editor.create_entity("Child", mBody)) {
+                place(1.0f, 2.0f);
+                (void) mEditor->ok("entity.set_transform", core::json::object({
+                  {"entity", mChild},
+                  {"position", core::json::array({0.0f, 1.0f, 0.0f})},
+                }));
+            }
+
+        public:
+            /// <summary>
+            /// Adds a component to the body.
+            /// </summary>
+            void add(std::string_view type, core::json::document value) {
+                (void) mEditor->ok("component.add", core::json::object({
+                  {"entity", mBody},
+                  {"type", std::string(type)},
+                  {"value", std::move(value)},
+                }));
+            }
+
+            /// <summary>
+            /// Moves the body to (x, y, 0).
+            /// </summary>
+            void place(f32 x, f32 y) {
+                (void) mEditor->ok("entity.set_transform", core::json::object({
+                  {"entity", mBody},
+                  {"position", core::json::array({x, y, 0.0f})},
+                }));
+            }
+
+            /// <summary>
+            /// Checks that the body and its child are drawn where they are, the child one up on the body.
+            /// </summary>
+            void check_drawn_where_they_are() const {
+                const places ofBody = places_of(mBody);
+                CHECK(ofBody.drawn.x == doctest::Approx(ofBody.is.x));
+                CHECK(ofBody.drawn.y == doctest::Approx(ofBody.is.y));
+                const places ofChild = places_of(mChild);
+                CHECK(ofChild.is.x == doctest::Approx(ofBody.is.x));
+                CHECK(ofChild.is.y == doctest::Approx(ofBody.is.y + 1.0f));
+                CHECK(ofChild.drawn.x == doctest::Approx(ofChild.is.x));
+                CHECK(ofChild.drawn.y == doctest::Approx(ofChild.is.y));
+            }
+
+            /// <summary>
+            /// Checks that the body is at (x, y) and that it and its child are drawn where they are.
+            /// </summary>
+            void check_drawn_at(f32 x, f32 y) const {
+                CAPTURE(x);
+                CAPTURE(y);
+                const places ofBody = places_of(mBody);
+                CHECK(ofBody.is.x == doctest::Approx(x));
+                CHECK(ofBody.is.y == doctest::Approx(y));
+                check_drawn_where_they_are();
+            }
+
+        private:
+            [[nodiscard]] places places_of(const std::string &guid) const {
+                const ecs::entity entity = mEditor->scene().find_guid(core::uuid::parse(guid).value());
+                const ecs::world &world = mEditor->scene().world();
+                const scene::world_transform *is = world.get<scene::world_transform>(entity);
+                const scene::render_world_transform *drawn = world.get<scene::render_world_transform>(entity);
+                REQUIRE(is != nullptr);
+                REQUIRE(drawn != nullptr);
+                return places{math::vec3(is->matrix[3]), math::vec3(drawn->matrix[3])};
+            }
+    };
+}
+
+#endif
 
 TEST_SUITE("editor/play_controller") {
 
@@ -1181,6 +1280,130 @@ TEST_SUITE("editor/play_controller") {
         CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
         editor.pump(1);
         CHECK(instance->anti_aliasing() == PROJECT_ANTI_ALIASING);
+    }
+#endif
+
+#if defined(CONJURE_WITH_PHYSICS) && CONJURE_WITH_PHYSICS
+    TEST_CASE("regression - #363 an entity with a body is drawn where it is moved to while editing") {
+        // On an entity that carries interpolated_transform the scene drew from that component alone, and only a fixed
+        // step writes the component. While editing none runs, so the entity, and a child that hangs on it, stayed
+        // drawn where the body component had found it. The editor now has the scene leave the component out there.
+        editor_test::headless_editor editor = {};
+        play_controller_drawn_body bodies(editor);
+        SUBCASE("a DYNAMIC rigid_body") {
+            bodies.add("rigid_body", core::json::object({{"motionType", "DYNAMIC"}}));
+            bodies.add("box_collider", core::json::object({}));
+        }
+        SUBCASE("a KINEMATIC rigid_body") {
+            bodies.add("rigid_body", core::json::object({{"motionType", "KINEMATIC"}}));
+            bodies.add("box_collider", core::json::object({}));
+        }
+        SUBCASE("a character_controller") {
+            bodies.add("character_controller", core::json::object({}));
+        }
+        const scene::transform_system &transforms = editor.context().scene_manager().transforms();
+        editor.pump(1);
+        CHECK_FALSE(transforms.interpolation_enabled());
+        bodies.check_drawn_at(1.0f, 2.0f);
+
+        // Moved as the gizmo and the inspector move it.
+        bodies.place(6.0f, 2.0f);
+        editor.pump(1);
+        bodies.check_drawn_at(6.0f, 2.0f);
+        bodies.place(6.0f, 5.0f);
+        editor.pump(2);
+        bodies.check_drawn_at(6.0f, 5.0f);
+
+        // Through a play session, whose steps write the component, and back to editing.
+        (void) editor.ok("play.start");
+        editor.pump(3);
+        (void) editor.ok("play.stop");
+        editor.pump(1);
+        CHECK_FALSE(transforms.interpolation_enabled());
+        bodies.check_drawn_at(6.0f, 5.0f);
+        bodies.place(9.0f, 5.0f);
+        editor.pump(1);
+        bodies.check_drawn_at(9.0f, 5.0f);
+    }
+
+    TEST_CASE("regression - #363 an entity with a body is drawn where it is before a session's first step and while "
+              "play is paused") {
+        // A play session's steps write interpolated_transform, so there the scene draws from it: but not before the
+        // session's first step, when it still holds what the editor left in it, and not while play is paused, when no
+        // step runs and an entity that is moved would stay drawn where the last one left it.
+        editor_test::headless_editor editor = {};
+        play_controller_drawn_body bodies(editor);
+        SUBCASE("a DYNAMIC rigid_body") {
+            bodies.add("rigid_body", core::json::object({{"motionType", "DYNAMIC"}}));
+            bodies.add("box_collider", core::json::object({}));
+        }
+        SUBCASE("a KINEMATIC rigid_body") {
+            bodies.add("rigid_body", core::json::object({{"motionType", "KINEMATIC"}}));
+            bodies.add("box_collider", core::json::object({}));
+        }
+        SUBCASE("a character_controller") {
+            bodies.add("character_controller", core::json::object({}));
+        }
+        const scene::transform_system &transforms = editor.context().scene_manager().transforms();
+        engine::application &app = editor.context().engine();
+        editor.pump(1);
+        bodies.place(6.0f, 2.0f);
+        editor.pump(1);
+
+        // Frames of the session with no step of it yet: time stands still, as it does for the frames a fast display
+        // shows before the first step is due.
+        const u64 stepsBefore = app.time().fixedStepIndex;
+        (void) editor.ok("play.start");
+        app.set_time_scale(0.0f);
+        editor.pump(2);
+        REQUIRE(app.time().fixedStepIndex == stepsBefore);
+        CHECK_FALSE(transforms.interpolation_enabled());
+        bodies.check_drawn_at(6.0f, 2.0f);
+
+        // Once its steps run, the scene draws from what they write.
+        app.set_time_scale(1.0f);
+        editor.pump(3);
+        REQUIRE(app.time().fixedStepIndex > stepsBefore);
+        CHECK(transforms.interpolation_enabled());
+
+        // Paused: drawn where the last step left it, and where it is moved to.
+        (void) editor.ok("play.pause");
+        editor.pump(1);
+        CHECK_FALSE(transforms.interpolation_enabled());
+        bodies.check_drawn_where_they_are();
+        bodies.place(3.0f, 4.0f);
+        editor.pump(1);
+        bodies.check_drawn_at(3.0f, 4.0f);
+
+        // Resumed, in the frames before the next step is due: still drawn where it was moved to, not back where
+        // the last step had left it. A display faster than the fixed rate shows such frames after every resume.
+        const u64 stepsAtResume = app.time().fixedStepIndex;
+        app.set_time_scale(0.0f);
+        (void) editor.ok("play.resume");
+        editor.pump(2);
+        REQUIRE(app.time().fixedStepIndex == stepsAtResume);
+        CHECK_FALSE(transforms.interpolation_enabled());
+        bodies.check_drawn_at(3.0f, 4.0f);
+        app.set_time_scale(1.0f);
+        editor.pump(3);
+        REQUIRE(app.time().fixedStepIndex > stepsAtResume);
+        CHECK(transforms.interpolation_enabled());
+        (void) editor.ok("play.pause");
+        editor.pump(1);
+        CHECK_FALSE(transforms.interpolation_enabled());
+
+        // A single step shows the step that ran.
+        (void) editor.ok("play.step", core::json::object({{"fixedSteps", 1}}));
+        CHECK_FALSE(transforms.interpolation_enabled());
+        bodies.check_drawn_where_they_are();
+
+        (void) editor.ok("play.resume");
+        editor.pump(2);
+        CHECK(transforms.interpolation_enabled());
+        (void) editor.ok("play.stop");
+        editor.pump(1);
+        CHECK_FALSE(transforms.interpolation_enabled());
+        bodies.check_drawn_at(6.0f, 2.0f);
     }
 #endif
 }
